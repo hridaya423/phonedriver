@@ -1,6 +1,9 @@
 //! Touches: resolving a target, the actions themselves, focus, and scrolling to an element.
 
 use super::look::Skip;
+use super::typing::{
+    NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, no_field_for_secret, not_set, one_run,
+};
 use super::*;
 use phonedriver_core::device::LONG_ERASE;
 
@@ -1370,13 +1373,19 @@ impl Actor {
                         && !s.last.as_ref().is_some_and(|l| l.in_web_view(f.r#ref))
                 });
                 let can_set = device.info().capabilities.contains(Capabilities::TEXT_SET);
+                let can_place = device.info().capabilities.contains(Capabilities::FIELD_SET);
+                let placed = secret && can_place;
                 let masked = secret || field.as_ref().is_some_and(is_secure);
                 let whole = into.is_some() && !append;
-                let mode = mode.unwrap_or(if hidden && native && can_set && (whole || !masked) {
+                let mode = if placed {
                     TypeMode::Set
                 } else {
-                    TypeMode::Paste
-                });
+                    mode.unwrap_or(if hidden && native && can_set && (whole || !masked) {
+                        TypeMode::Set
+                    } else {
+                        TypeMode::Paste
+                    })
+                };
                 let (cap, reason) = match mode {
                     TypeMode::Paste => (Capabilities::TEXT_PASTE, "this device cannot paste"),
                     TypeMode::Set => (
@@ -1385,7 +1394,9 @@ impl Actor {
                     ),
                     TypeMode::Keys => (Capabilities::TEXT_KEYS, "this device cannot type keys"),
                 };
-                self.need(cap, Op::Text, reason)?;
+                if !placed {
+                    self.need(cap, Op::Text, reason)?;
+                }
                 if !secret
                     && !text.is_empty()
                     && let Some((f, kind)) = field
@@ -1411,6 +1422,25 @@ impl Actor {
                             "a replayed secret is typed only into a password or one-time code field, and {which}; set PHONEDRIVER_REPLAY_SECRET_ANY_FIELD=1 where the replay runs to type it into any field"
                         ),
                     });
+                }
+                let web = field
+                    .as_ref()
+                    .is_some_and(|f| s.last.as_ref().is_some_and(|l| l.in_web_view(f.r#ref)));
+                if placed {
+                    let Some(f) = &field else {
+                        return Err(no_field_for_secret());
+                    };
+                    if web {
+                        return Err(not_set(f.r#ref, NO_FIELD_THERE));
+                    }
+                    if !(into.is_some() && !append) && is_secure(f) && f.value.is_some() {
+                        return Err(Error::Refused {
+                            detail: format!(
+                                "nothing was typed: @{} is a password field that holds text, which reads only as dots, so a secret cannot be added to it; type into it without append, which replaces what it holds",
+                                f.r#ref
+                            ),
+                        });
+                    }
                 }
                 let focus_tap = match (&into, tap_at) {
                     (Some(t), Some(at)) => {
@@ -1500,7 +1530,20 @@ impl Actor {
                 let meant_for = self.typing_app(s);
                 device.key_maybe_twice();
                 self.still_typing_into(s).await?;
-                if let Some(held) = held.filter(|_| wipe) {
+                let mut emptied_in_place = false;
+                if let (true, false, Some(f), Some(app)) =
+                    (wipe && can_place, web, &field, &meant_for)
+                {
+                    let empty = TextInput::SetValue(String::new());
+                    emptied_in_place = match self.set_where_it_is(s, f, app, &empty).await {
+                        Err(Error::Unsupported { .. }) => false,
+                        set => set?,
+                    };
+                    if !emptied_in_place || !(replace && text.is_empty()) {
+                        self.still_typing_into(s).await?;
+                    }
+                }
+                if let Some(held) = held.filter(|_| wipe && !emptied_in_place) {
                     let emptied = if can_set {
                         TextInput::SetValue(String::new())
                     } else {
@@ -1533,9 +1576,42 @@ impl Actor {
                     (TypeMode::Set, false) => TextInput::SetValue(format!("{before}{text}")),
                     (TypeMode::Keys, _) => TextInput::Keystrokes(text.clone()),
                 };
-                if !(replace && text.is_empty()) {
+                if placed {
+                    let (Some(f), Some(app)) = (&field, &meant_for) else {
+                        return Err(no_field_for_secret());
+                    };
+                    let whole = TextInput::SetSecret(if replace {
+                        text.clone()
+                    } else {
+                        format!("{before}{text}")
+                    });
                     let t = Instant::now();
-                    let typed = self.watching(device.text(input)).await;
+                    let set = self.set_where_it_is(s, f, app, &whole).await;
+                    self.lap("text", t);
+                    match set {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            self.still_typing_into(s).await?;
+                            return Err(not_set(f.r#ref, NO_FIELD_THERE));
+                        }
+                        Err(Error::Unsupported { reason, .. }) => {
+                            return Err(not_set(f.r#ref, reason));
+                        }
+                        Err(e) => return Err(withhold(e, secure)),
+                    }
+                } else if !(replace && text.is_empty()) {
+                    let t = Instant::now();
+                    let in_runs = mode != TypeMode::Set
+                        && device.info().id.starts_with("sim:")
+                        && text.chars().count() > RUN_CHARS;
+                    let typed = match (&field, &meant_for) {
+                        (Some(f), Some(app)) if in_runs => {
+                            let held = if replace { 0 } else { before.chars().count() };
+                            let run = one_run(mode, secure);
+                            self.type_in_runs(s, f.r#ref, app, &text, held, run).await
+                        }
+                        _ => self.watching(device.text(input)).await,
+                    };
                     self.lap("text", t);
                     typed.map_err(|e| withhold(e, secure))?;
                 }
@@ -1577,10 +1653,15 @@ impl Actor {
                 } else {
                     ""
                 };
+                let keyed = if secret && !placed && self.asks_front_each_touch() {
+                    SECRET_AS_KEYS
+                } else {
+                    ""
+                };
                 let said = match (&field, replace && text.is_empty()) {
                     (Some(f), true) => format!("cleared @{}", f.r#ref),
                     (None, true) => "cleared the field".to_string(),
-                    (_, false) => format!("typed {what}{unzoomed}{twice}"),
+                    (_, false) => format!("typed {what}{unzoomed}{twice}{keyed}"),
                 };
                 let summary = approved_summary(format!("{brought}{said}"), approved);
                 let expect = if replace {

@@ -13,7 +13,7 @@ use phonedriver_core::device::{
     FrameRef, Gesture, Image, ImageFormat, Key, LogReply, LogRequest, Quality, Recorded, Result,
     ScreenState, ShellReply, ShellRequest, TextInput, Url, host_shell,
 };
-use phonedriver_core::element::Role;
+use phonedriver_core::element::{Element, Role};
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::geometry::Size;
 use phonedriver_core::network::{LogWait, LogWaited};
@@ -237,6 +237,10 @@ fn typed(t: &TextInput) -> Result<Vec<serde_json::Value>> {
         }
     })
 }
+
+/// `1` types a Simulator's secrets as keys, as any text, instead of setting them on their field: for a web page's
+/// field, which cannot be set. Keys can reach an app that comes up while they are sent (decision D625).
+const SIM_SECRET_KEYS: &str = "PHONEDRIVER_SIM_SECRET_KEYS";
 
 /// `1` makes a Simulator read its tree and press its buttons through the runner, which is started with the device,
 /// as before decision D156: one run with it tells whether a change in a Simulator's behaviour comes from simio's reads.
@@ -741,7 +745,12 @@ impl IosDevice {
                 os,
                 screen,
                 density,
-                capabilities: Self::CAPABILITIES,
+                capabilities: if simio_reads && std::env::var(SIM_SECRET_KEYS).as_deref() != Ok("1")
+                {
+                    Self::CAPABILITIES | Capabilities::FIELD_SET
+                } else {
+                    Self::CAPABILITIES
+                },
             },
             screen: Mutex::new(screen),
             udid,
@@ -1753,6 +1762,25 @@ impl Device for IosDevice {
             self.input(Op::Text, request).await?;
         }
         Ok(())
+    }
+
+    async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
+        let value = match &t {
+            TextInput::SetValue(v) | TextInput::SetSecret(v) => v,
+            _ => {
+                return Err(Error::Unsupported {
+                    op: Op::Text,
+                    reason: "a field is set to a value, not typed into",
+                });
+            }
+        };
+        let Some(simio) = &self.simio else {
+            return Err(Error::Unsupported {
+                op: Op::Text,
+                reason: "only a Simulator's field can be set where it is",
+            });
+        };
+        simio.lock().await.set_value(&app.0, field, value).await
     }
 
     // Seen on a Mac mini with Xcode 27 and iOS 26.5, 2026-11-25: `simctl addmedia` of a PNG and of a JPEG failed

@@ -11,6 +11,7 @@ use phonedriver_core::device::{
     Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
     ShellRequest, TextInput, Url, WebPage,
 };
+use phonedriver_core::element::Element;
 use phonedriver_core::error::Error;
 use phonedriver_core::files::Shelf;
 use phonedriver_core::geometry::{Rect, Size};
@@ -288,6 +289,11 @@ impl Device for ScopedDevice {
     async fn text(&self, t: TextInput) -> Result<()> {
         self.clear("typing").await?;
         self.inner.text(t).await
+    }
+
+    async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
+        self.clear("typing").await?;
+        self.inner.set_field(app, field, t).await
     }
 
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
