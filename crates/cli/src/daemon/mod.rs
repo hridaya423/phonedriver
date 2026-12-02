@@ -16,6 +16,7 @@ pub mod farm;
 pub mod files;
 mod forks;
 pub mod guard;
+pub mod heal;
 pub mod ios;
 pub mod journal;
 pub mod ledger;
@@ -76,6 +77,8 @@ pub const ACTOR_METHODS: &[&str] = &[
     "act",
     "wait",
     "check",
+    "assert",
+    "heal",
     "batch",
     "find",
     "where",
@@ -856,6 +859,8 @@ impl Daemon {
                         Call::Batch(batch)
                     }
                     "check" => Call::Check(rpc::params(params)?),
+                    "assert" => Call::Assert(rpc::params(params)?),
+                    "heal" => Call::Heal(rpc::params(params)?),
                     _ => Call::Wait(rpc::params(params)?),
                 };
                 let looked = Instant::now();

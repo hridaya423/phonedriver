@@ -21,6 +21,9 @@ fn a_modal_is_in_front(screen: Option<&Rendered>) -> bool {
     })
 }
 
+const PROCESS_ENDED: &str =
+    "the app's process ended during this step; macOS had written no crash report yet";
+
 /// How long a launch looks for a Simulator app's crash report after the app is gone: 4 looks, 250 ms apart.
 pub(super) const SIMULATOR_CRASH_LOOKS: usize = 4;
 pub(super) const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -307,6 +310,7 @@ impl Actor {
             self.on_screen(s, on).await?;
         }
         let kept = Kept::of(&p.action, s);
+        let watched = matches!(p.action, Action::Launch { .. }) && every_request(&p.expect);
         let before = s
             .last
             .as_ref()
@@ -351,7 +355,10 @@ impl Actor {
         if let Some(taping) = &mut self.recording {
             taping.step(began, &self.secrets.masked(&result.summary), result.at);
         }
-        if let Some(step) = kept.step(&result) {
+        if let Some(mut step) = kept.step(&result) {
+            if watched {
+                step["expect"] = json!(["net"]);
+            }
             s.journal.push_act(step, before);
         }
         result.woke = woke;
@@ -372,7 +379,7 @@ impl Actor {
             };
             let device = self.device()?;
             let simulator = device.info().id.starts_with("sim:");
-            let crash = device.logs(&asked).await.ok().and_then(|r| r.crash);
+            let mut crash = device.logs(&asked).await.ok().and_then(|r| r.crash);
             let gone = simulator
                 && !to_home
                 && app != SPRINGBOARD
@@ -380,6 +387,14 @@ impl Actor {
                     .as_ref()
                     .and_then(|last| last.header.app.as_ref())
                     .is_some_and(|now| now.id == SPRINGBOARD);
+            // Observed on the iOS 26.5 Simulator: 6 of 6 taps that crashed the app replied before macOS had written
+            // the report, and the app was already out of `launchctl list` (decision D393).
+            if gone
+                && crash.is_none()
+                && device.running(&AppId(app.clone())).await.ok().flatten() == Some(false)
+            {
+                crash = Some(PROCESS_ENDED.into());
+            }
             match crash {
                 Some(what) => result.crashed = Some(Crashed { app, what }),
                 None if gone => self.why.went_home(app, sent),
@@ -897,7 +912,7 @@ impl Actor {
                         let running = device.running(&found.id).await? == Some(true);
                         let watched = running && device.watching(&found.id).await?;
                         (
-                            !watched,
+                            restart || !watched,
                             running && !watched && device.watch_needs_restart(),
                         )
                     } else {

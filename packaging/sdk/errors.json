@@ -167,9 +167,9 @@
    "doc": "The arguments do not fit the tool."
   },
   {
-   "code": null,
-   "name": "assertion_failed",
-   "doc": "An `assert` did not hold; `data` has kind, expected, actual, waited_ms. Not built yet: waits for agent ci."
+   "code": -32032,
+   "name": "assert_failed",
+   "doc": "An `assert` did not hold; `data` has kind, expected, actual, waited_ms (and step in a replay). The CLI exits 6."
   }
  ]
 }

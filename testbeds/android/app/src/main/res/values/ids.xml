@@ -61,4 +61,6 @@
     <item name="delete" type="id" />
     <item name="camera" type="id" />
     <item name="crop" type="id" />
+    <item name="q7" type="id" />
+    <item name="q8" type="id" />
 </resources>
