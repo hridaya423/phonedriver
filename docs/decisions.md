@@ -7720,7 +7720,7 @@ No reply should say `the tap before this was not delivered`, and `press backspac
 
 ## D713. Safari's field is closed after the other device took the link, and Close is sent again if the field stayed (2026-12-02)
 
-**Observed** on an iOS 26.5 Simulator: Close sent within 0.45 s of the tap on the bar did nothing in 11 of 12 tries, and at 0.7 s after it closed the field in 4 of 4. The first live beam closed at once, left the field over the keyboard, and spent 2 s waiting for it to go.
+**Observed** on an iOS 26.5 Simulator: Close sent 0, 0.15 or 0.3 s after the tap on the bar returned did nothing in 12 of 12 tries, at 0.45 s in 3 of 4, and at 0.7 s it closed the field in 4 of 4. The first live beam closed at once, left the field over the keyboard, and spent 2 s waiting for it to go.
 
 **Choice.** The client reads the address, opens it on the other device while the field is still rising, then asks `beam_read close`, which taps Close and taps it again 600 ms later while the field is still there, for 3 s. The field is also closed when the open fails or the address is refused. A reply says when it stayed open. A field that was already open when `beam` came is read and left.
 
@@ -7760,7 +7760,7 @@ No reply should say `the tap before this was not delivered`, and `press backspac
 
 ## D718. What `beam` does not run on, and what its reply claims (2026-12-02)
 
-**Choice.** An `ios:` device at either end, one device named twice, and a farm host's device are refused before anything is read. `beam url` opens without settling and its reply names both ends and the address; it names no app on the other device, since a Simulator opening a link from its home screen was read as still showing the home screen. `open`'s own `but … has not drawn yet` is carried over.
+**Choice.** An `ios:` device at either end, one device named twice, and a farm host's device are refused before anything is read; the farm refusal says which host to run on, as every command that stays on its machine does (D557). `beam url` opens without settling and its reply names both ends and the address; it names no app on the other device, since a Simulator opening a link from its home screen was read as still showing the home screen. `open`'s own `but … has not drawn yet` is carried over.
 
 **Why not on an iPhone.** No phone was connected, and the Safari taps were seen only on a Simulator.
 

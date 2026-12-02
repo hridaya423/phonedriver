@@ -1394,6 +1394,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Skill
         | Verb::Version => None,
         Verb::DiffBuilds { .. } => Some("`diff-builds` installs builds from this machine's files"),
+        Verb::Beam { .. } => Some("`beam` takes no farm host's device"),
         Verb::Checkpoint { .. }
         | Verb::Rewind { .. }
         | Verb::Snapshot { .. }
@@ -1429,7 +1430,6 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Logs { .. }
         | Verb::Network { .. }
         | Verb::Camera { .. }
-        | Verb::Beam { .. }
         | Verb::Location { .. }
         | Verb::Listen { .. }
         | Verb::Posture { .. }
@@ -1460,7 +1460,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
 }
 
 /// `host/device` split into the two, for a name of that shape.
-pub(crate) fn of_a_host(device: &str) -> Option<(&str, &str)> {
+fn of_a_host(device: &str) -> Option<(&str, &str)> {
     let (host, rest) = device.split_once('/')?;
     let named = !host.is_empty()
         && host
@@ -1477,6 +1477,10 @@ pub fn run(cli: Cli) -> ExitCode {
     let positional = match &verb {
         Verb::Boot { name } => name.as_deref(),
         Verb::Fork { args, .. } => args.first().map(String::as_str),
+        Verb::Beam { from, to, .. } => [from, to]
+            .into_iter()
+            .map(String::as_str)
+            .find(|d| of_a_host(d).is_some()),
         _ => None,
     };
     if let Some(why) = stays_here(&verb)

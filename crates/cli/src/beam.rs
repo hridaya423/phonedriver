@@ -37,13 +37,13 @@ fn on(device: &str, share: bool, mut params: Value) -> Value {
 }
 
 async fn resolved(client: &mut Client, given: &str) -> Result<String, Failure> {
-    if crate::commands::of_a_host(given).is_some() {
-        return refused(format!(
-            "`beam` reads one device and writes another through this machine's daemon, so it does not reach {given}, a farm host's device"
-        ));
-    }
     let reply = client.call("device", json!({"device": given})).await?;
     let id = reply["device"].as_str().unwrap_or(given).to_string();
+    if id.contains('/') {
+        return refused(format!(
+            "`beam` takes no farm host's device, and {given} is {id}"
+        ));
+    }
     if id.starts_with("ios:") {
         return refused(format!(
             "`beam` is proven between Android emulators and iOS Simulators and not yet on an iPhone or iPad, so it does not run on {id}; `open <url>` and `screenshot` work there one device at a time"
@@ -91,12 +91,12 @@ fn is_web(url: &str) -> bool {
 }
 
 async fn read(client: &mut Client, ends: &Ends<'_>, what: &str) -> Result<Value, Failure> {
-    Ok(client
+    client
         .call(
             "beam_read",
             on(ends.from, ends.share, json!({"what": what})),
         )
-        .await?)
+        .await
 }
 
 /// Reads the address, opens it on the other device, then leaves the field Safari showed it in: the other device

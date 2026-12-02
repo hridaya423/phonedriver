@@ -13,8 +13,8 @@ const BAR: &str = "TabBarItemTitle";
 const CLOSE: &str = "CancelBarItemButton";
 const OPENS_WITHIN: Duration = Duration::from_secs(4);
 const CLOSES_WITHIN: Duration = Duration::from_secs(3);
-// Seen on the iOS 26.5 Simulator: Close does nothing while the field still rises. Sent within 0.45 s of the tap on
-// the bar it was dropped in 11 of 12 tries, and 0.7 s after in 0 of 4.
+// Seen on the iOS 26.5 Simulator: Close does nothing while the field still rises. Sent 0 to 0.3 s after the tap on
+// the bar returned it was dropped in 12 of 12 tries, at 0.45 s in 3 of 4, and at 0.7 s in 0 of 4.
 const CLOSE_AGAIN: Duration = Duration::from_millis(600);
 const BAR_STEP: Duration = Duration::from_millis(50);
 const OTHERS: &str = "`beam` also takes `clipboard` or `screenshot`";
