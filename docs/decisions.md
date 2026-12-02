@@ -8095,6 +8095,8 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Left out.** Log lines, network requests, VPN state and compound conditions. A program that needs one of them can run `phonedriver wait` itself.
 
+**Evidence.** An API 37 emulator on a Windows PC, a notification posted with `cmd notification post`, timed from the post to the program's first line: 20 of 20, median 0.77 s, best 0.43 s, worst 1.56 s (guest load 1.0 and 0.9). A testbed tab showing the text, opened with `am start`: 10 of 10, median 0.59 s, worst 0.66 s. The testbed launched from the home screen: 10 of 10, median 0.98 s, worst 1.34 s. An iOS 26.5 Simulator on a Mac mini, `xcrun simctl push`: 10 of 10, median 0.38 s, worst 0.56 s. A testbed tab showing the text, by relaunching the testbed: 10 of 10, median 1.46 s, worst 2.61 s. The testbed launched: 10 of 10, median 0.84 s, worst 1.49 s (the Mac's load between 7 and 31).
+
 ## D730. A watch looks with a read that takes no lease and keeps nothing (2026-12-02, #62)
 
 **Choice.** Each look is one daemon call, `sense`, that reads the one thing the condition asks about and touches nothing. It takes no lease, keeps no session state, is not announced to watchers of the live page and writes no trace line unless it fails; a failed look's line keeps the length of the words it looked for. The command line looks again 400 ms after each reply and decides itself what is new. When the watch ends, a last `sense` drops the device's connection if no session holds the device. A look that fails ends the watch with that error.
@@ -8143,4 +8145,6 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Choice.** Ctrl-C or SIGTERM on Unix, Ctrl-C or Ctrl-Break on Windows. A run that is still going gets 1 s and is then left to end by itself; firings not yet run are counted in the last line. The watch sends nothing to the device but the reads. `watch-phone` refuses an `ios:` device, a farm host's device, `--display hidden`, an app it cannot find and a program it cannot start, each with the reason, before it watches. A physical Android phone is not refused: it is read over the same adb connection as an emulator.
 
-**Not proven.** A physical Android phone and a physical iPhone: no phone was used. A farm host's device. Traffic: the watch adds no connection of ours beyond the local adb server's, or on a Simulator the files on the Mac and the runner's local port; this was checked by listing the processes' sockets, not by capturing packets.
+**Not proven.** A physical Android phone and a physical iPhone: no phone was used. A farm host's device.
+
+**Evidence.** The sockets of phonedriver's processes, listed while notifications fired the program. Windows, `netstat -ano`, 259 samples over 25 s and 22 firings: one remote address, the daemon's connection to the adb server at `127.0.0.1:5037`; no listening or UDP socket; the watching process had none. Mac mini, `lsof -i` over the watch, the daemon and its helpers, 133 samples over 25 s and 13 firings: no internet socket in any sample. This lists sockets; packets were not captured.

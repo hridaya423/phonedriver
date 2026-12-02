@@ -659,8 +659,17 @@ A notification's text is its sender's: a line whose text reads as an instruction
 | `text:Order shipped` | each time the text appears on screen, matched as `wait` matches it. |
 | `app:Chat` | each time the app (a name or an id) comes to the front. |
 
+On an iOS Simulator, with a push sent while it watched:
+
 ```
-WATCH_EXAMPLE
+$ cat hook.sh
+#!/bin/sh
+echo "$PHONEDRIVER_WATCH_APP_NAME said: $PHONEDRIVER_WATCH_TEXT"
+$ phonedriver watch-phone --on notification:code --run ./hook.sh
+watching sim:A1B2C3D4-0000-0000-0000-000000000000 for a notification with "code" · each firing runs ./hook.sh · 1 up now, which does not fire · Ctrl-C stops
+fired 1 · Testbed · "Bank" "Your code is 482913" · now
+Testbed said: Your code is 482913
+ok stopped watching after 5 s · 1 firing
 ```
 
 The program is started directly, with no shell, and gets what fired in its environment. Nothing a sender wrote goes through a command line.
@@ -679,7 +688,7 @@ On macOS and Linux name an executable, or a script with a `#!` line and its exec
 
 Runs happen one at a time, in order. A run that fails is said (`firing 2: ./hook.sh exited 1`) and the watch goes on. What is already up or on screen when the watch starts does not fire. A notification posted again under the same tag fires again; an ongoing one (a download) fires once. A text or an app must be gone for two looks before it fires again, and a notification posted and cleared between two looks (400 ms apart, plus the read) is not seen.
 
-The watch only reads. It takes no lease, so the program can drive the same device with `phonedriver`; while a long call holds the device, nothing is looked at. Ctrl-C stops it (also SIGTERM, or Ctrl-Break on Windows); a program still running after 1 s is left to end by itself. `--json` prints one object a line (`watching`, `fired`, `failed`, `stopped`) and sends the program's output to standard error. It is a command of the CLI only.
+The watch only reads, and nothing in it leaves the computer: on Android the daemon talks to the local adb server, and on a Simulator it reads from the Mac. It takes no lease, so the program can drive the same device with `phonedriver`; while a long call holds the device, nothing is looked at. Ctrl-C stops it (also SIGTERM, or Ctrl-Break on Windows); a program still running after 1 s is left to end by itself. `--json` prints one object a line (`watching`, `fired`, `failed`, `stopped`) and sends the program's output to standard error. It is a command of the CLI only.
 
 Checked on API 37 emulators and iOS 26.5 Simulators. It refuses a physical iPhone or iPad and a farm host's device. A physical Android phone runs but has not been tried. Decisions D729 to D736.
 
