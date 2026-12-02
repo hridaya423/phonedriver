@@ -7130,3 +7130,16 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Rejected.** Sending only the absolute path: `save` would write the person's home folder into a file meant to be committed. Resolving a step's path against the steps file's folder: what replayed before did so only when the daemon happened to start there, and CI runs from the checkout's root.
 
 **Limits.** A client that speaks the daemon's protocol itself and sends a relative path is still read from the daemon's folder.
+
+## D657. An iPad Simulator's home indicator is a bar too (2026-12-02, amends D283 and D392)
+
+**Found.** D392 refused nothing on an iPad that it should not have: its Evidence never ran one, and the claim that an iPad Simulator names no top bar was wrong, since D283 had found the iPad's status bar by hit test and `pixels` without `--region` kept and matched a baseline at once (iPad Pro 11-inch (M5), iOS 26.5, 834 x 1210). What did fail was the bottom: the home indicator, 270 x 5 points at y 1197 to 1202, is drawn for about a second after a launch and then faded. A baseline kept right after `simctl launch` and checked 4 s later failed 18 of 20, and 10 of 10 on a second run of the same build, each at `280,1192 (280x16)`.
+
+**Choice.** The bottom 20 points of a Simulator iPad whose device type says it has no Home button are one of its bars, as the bottom 34 are on such an iPhone (D277). `pixels` ends its default region there, and a change drawn wholly inside is not a tap's answer.
+
+**Rejected.** Excluding the strip in `pixels` alone: the same fading line would still count as what a tap changed, which is why the iPhone's strip is a bar. Waiting the indicator out before a baseline: it comes back with every launch.
+
+**Evidence.** Red then green: `device::tests::system_bars::an_ipad_with_no_home_button_has_its_indicator_s_strip`; `-p phonedriver-ios` 317 and 6 passed. Live, the same 20 rounds: 20 of 20 passed. Saved runs with no `--region`: a restart and the assertion 10 of 10, a restart, a tap and the assertion 10 of 10, mini load 17 to 81. Dark appearance, a changed label and another tab each exit 6; two taps in the tab bar and back matches the baseline.
+
+**Limits.** An iPad Simulator held sideways still names no bar and needs `--region`; it was not rotated here. Physical iPhones and iPads report no bars (D277) and need `--region`. Measured on one iPad model and iOS 26.5. What an app draws in the bottom 20 points of an iPad is not compared unless `--region` takes it in.
+

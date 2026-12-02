@@ -7676,3 +7676,12 @@ All live counts on `pd-v2-ci` (iOS 26.5, iPhone 17, own short-lived Simulator on
 - **Other verbs checked**: `replay`, `bisect`, `camera show`, `location walk`, `record -o`, `screenshot -o`, `listen -o`, `env --from/--save`, `why`, `bug`, `heatmap`, `compare`, `matrix`, `store-shots`, `teach`, `ios setup --ddi`, `dev`, `files`, `storage`, `drain`, `routes`, `perf`: each reads or writes on the command line's side, or already sends an absolute path, or takes no host path.
 - **Red** (win-pc, tests only): `mcp::an_apps_install_names_the_file_in_the_servers_folder` and `replay::an_install_names_the_file_in_the_callers_folder_and_the_saved_step_keeps_the_path_as_written` FAILED, 0 passed, 2 failed.
 - **Green** (win-pc): `cargo test --locked --no-fail-fast -p phonedriver --test all -- mcp:: replay:: dev:: farm:: scenes` 213 passed, 0 failed.
+
+## 2026-12-02 v5/ci2: `pixels` with no `--region` on an iPad Simulator (D657)
+
+- **Own Simulator**: `pd-v2-ci2-pad`, iPad Pro 11-inch (M5), iOS 26.5. The limit written in D392 (an iPad needs `--region`) was never run and was wrong: the first command kept and matched the whole screen.
+- **Red, live**: baseline kept right after a launch, checked 4 s later: 2 of 20 passed, and 0 of 10 again, each differing at `280,1192 (280x16)`. Screenshots after a launch show the home indicator at y 1197 to 1202 in the first 1.4 s and none after.
+- **Red, unit**: `an_ipad_with_no_home_button_has_its_indicator_s_strip` FAILED. **Green**: `cargo test --locked -p phonedriver-ios` 317 and 6 passed, 0 failed.
+- **Green, live** (fixed build): the same rounds 20 of 20; saved restart-then-`pixels` 10 of 10; saved restart, tap, `pixels` 10 of 10; load 17 to 81. Dark appearance, a changed label, another tab: exit 6 each.
+- **Not exercised**: an iPad held sideways, a physical iPad.
+

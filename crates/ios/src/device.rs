@@ -395,18 +395,26 @@ enum Watch {
 struct Known {
     /// The screen width SpringBoard's status bar was read at, and where the bar ends.
     status_bar: Option<(f32, f32)>,
-    /// An iPhone whose device type says it has no Home button, so a home indicator at its bottom.
-    home_indicator: bool,
+    /// The height of the home indicator's strip, on a device type that says it has no Home button.
+    home_indicator: Option<f32>,
+}
+
+/// The strip at the bottom that the system draws the home indicator in, in points, on a device type with no Home button:
+/// 34 on an iPhone 17 Pro, where it drew at y 860 to 864 of 874 (D277), and 20 on an iPad Pro 11-inch (M5), where it
+/// drew at y 1197 to 1202 of 1210 (D657), both iOS 26.5. Nothing reports it.
+fn home_strip(family: Option<u64>, home_button: Option<u64>) -> Option<f32> {
+    match (family, home_button) {
+        (Some(1), Some(2)) => Some(34.0),
+        (Some(2), Some(2)) => Some(20.0),
+        _ => None,
+    }
 }
 
 /// The parts of a Simulator's screen held upright that the system draws by itself, as far as the Simulator said
 /// (decisions D277, D283): SpringBoard's status bar, from the top to where its items end, when it was read at this
-/// width; and the home indicator's strip on an iPhone whose device type says it has no Home button. The strip is
-/// the 34 points measured on an iPhone 17 Pro (iOS 26.5), where the indicator drew at y 860 to 864 of 874 and apps
-/// end above 840; nothing reports it. What was not said is not a bar.
+/// width; and the home indicator's strip ([`home_strip`]). What was not said is not a bar.
 fn bars(s: Size, known: Known) -> Vec<phonedriver_core::geometry::Rect> {
     use phonedriver_core::geometry::Rect;
-    const HOME_INDICATOR: f32 = 34.0;
     if s.w > s.h {
         return Vec::new();
     }
@@ -421,12 +429,12 @@ fn bars(s: Size, known: Known) -> Vec<phonedriver_core::geometry::Rect> {
             h: bottom,
         });
     }
-    if known.home_indicator {
+    if let Some(strip) = known.home_indicator {
         bars.push(Rect {
             x: 0.0,
-            y: s.h - HOME_INDICATOR,
+            y: s.h - strip,
             w: s.w,
-            h: HOME_INDICATOR,
+            h: strip,
         });
     }
     bars
@@ -478,7 +486,7 @@ struct Parts {
     simio_reads: bool,
     ready_wait: Duration,
     accessibility: Option<JoinHandle<()>>,
-    home_indicator: bool,
+    home_indicator: Option<f32>,
 }
 
 /// While an input runs, settle polls wait: a poll between the requests of one input (the tree read and the tap of
@@ -590,7 +598,7 @@ impl IosDevice {
         let ready_wait = AX_TURNED_ON_WAIT;
         let home_indicator = simio
             .as_ref()
-            .is_some_and(|io| io.family == Some(1) && io.home_button == Some(2));
+            .and_then(|io| home_strip(io.family, io.home_button));
         let (runner, screen, density, os, locked) = if lazy {
             let io = simio.as_ref().expect("lazy needs simio");
             (
@@ -701,7 +709,7 @@ impl IosDevice {
             simio_reads: false,
             ready_wait: Duration::ZERO,
             accessibility: None,
-            home_indicator: false,
+            home_indicator: None,
         })
     }
 
@@ -2675,6 +2683,27 @@ mod tests {
             bars.iter().any(|bar| bar.contains(r))
         }
 
+        /// The iPad Pro 11-inch (M5) Simulator drew a home indicator 270 x 5 points at y 1197 of 1210 for about a second
+        /// after a launch: 18 of 20 baselines kept right after one failed `assert pixels` four seconds later.
+        #[test]
+        fn an_ipad_with_no_home_button_has_its_indicator_s_strip() {
+            let ipad = Size {
+                w: 834.0,
+                h: 1210.0,
+            };
+            let b = bars(
+                ipad,
+                Known {
+                    status_bar: Some((834.0, 24.0)),
+                    home_indicator: home_strip(Some(2), Some(2)),
+                },
+            );
+            assert!(inside(&b, rect(282.0, 1197.0, 270.0, 5.0)), "{b:?}");
+            assert!(!inside(&b, rect(380.0, 1160.0, 60.0, 25.0)), "{b:?}");
+            assert_eq!(home_strip(Some(2), Some(1)), None);
+            assert_eq!(home_strip(Some(1), Some(2)), Some(34.0));
+        }
+
         /// An iPad's status bar is 24 points and its navigation bar starts under it, so the title is the app's.
         #[test]
         fn an_ipad_keeps_its_navigation_title_out_of_the_bars() {
@@ -2686,7 +2715,7 @@ mod tests {
                 ipad,
                 Known {
                     status_bar: Some((820.0, 24.0)),
-                    home_indicator: false,
+                    home_indicator: None,
                 },
             );
             assert!(!inside(&b, rect(300.0, 30.0, 220.0, 30.0)), "{b:?}");
@@ -2702,7 +2731,7 @@ mod tests {
                 iphone,
                 Known {
                     status_bar: Some((390.0, 47.0)),
-                    home_indicator: true,
+                    home_indicator: Some(34.0),
                 },
             );
             assert!(!inside(&b, rect(100.0, 50.0, 190.0, 8.0)), "{b:?}");
@@ -2716,7 +2745,7 @@ mod tests {
             assert_eq!(bars(iphone, Known::default()), Vec::new());
             let other_width = Known {
                 status_bar: Some((874.0, 24.0)),
-                home_indicator: false,
+                home_indicator: None,
             };
             assert_eq!(bars(iphone, other_width), Vec::new());
         }
