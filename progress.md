@@ -7863,3 +7863,31 @@ Live on `pd-v3-demo`. The new unit tests were red on win-pc before each fix.
 - **Not exercised**: a physical iPhone or iPad; Android live (D665 and D666 are in the CLI and are held by tests that need no device); a forked Simulator's log after a kill; `env` and `matrix` on iOS, the runner hand-over (D574, D575) and personas beyond earlier rounds; `recipe` and layout had not merged.
 - **Whole run** (6513da9c, v0.2.0 1cc5e6ff merged), Mac mini in the build lock, cleaned first: `-p phonedriver -p phonedriver-ios` 373, 1382, 324 and 6 passed, 0 failed; clippy `--workspace --all-targets -- -D warnings` clean. win-pc, cleaned first: 367, 1359, 176, 17, 413, 7, 29, 33 passed, 0 failed; clippy and `+stable` clippy clean. fmt, the SKILL.md copy, packaging 20 of 20. `pd-v3-demo` is as it was found; the mini's build folder is deleted.
 - 2026-12-02: hunt-ios round 12 merged (D634, D665, D666). XCTest's log is put back by the next daemon start or `daemon stop` after a kill -9 (live, 3 cases); `replay --heal` never heals a step whose target is a `{{blank}}` (it had tapped the wrong control and overwritten the blank with `--write`); `heatmap` ignores cropped and full-resolution screenshots. The merged tree equals the branch tree; its whole runs: mini 373, 1382, 324, 6, win-pc 367, 1359, 176, 17, 413, 7, 29, 33 passed, 0 failed, clippy clean.
+- 2026-12-02: `runner_live::a_device_build_is_signed_under_the_id_that_holds_the_team` passed on the MacBook (the mini's signing certificate has expired): `cargo test --locked -p phonedriver-ios --test all -- --ignored runner_live::a_device_build_is_signed`, 1 passed. The build is signed with the runner id and the team, and a second build is reused.
+
+## 2026-12-02: the multiplexed iOS runner (#8, D670 to D675), branch v5/runner
+
+`v0.2.0` merged at `1cc5e6ff`. iPhone 17 Simulator, iOS 26.5, Mac mini M4. No physical iPhone was connected.
+
+**What changed.** The runner reads ahead; inputs run one at a time in order and reads are answered also while an input runs (D671). A tap is answered 40 ms after its lift and the iOS device asks `landed` at once; reads, the next touch and a polled device's settle wait for it, and a settled call reports a tap XCTest failed (D672, D673). `PHONEDRIVER_SIM_HID=0` sends a Simulator's touches through the runner, which is how all of this was proven (D670). `press backspace` erased nothing on iOS and now types U+0008 (D675). Screenshot capture stays on the main run loop: off it, a capture took 109 ms against 64 (D674, `docs/spikes/ios-runner-dispatch.md`).
+
+**Gate: 30 taps without settle and 30 settled, before (original runner, `170d8f22`) and after, interleaved on one Simulator, `PHONEDRIVER_SIM_RUNNER=1 PHONEDRIVER_SIM_HID=0`, final tree.** Every run's testbed log held 32 taps per block in the order sent. "Polled" is the same Simulator with simio's frame helper made to exit, so the screen is read by runner screenshots as a physical iPhone without CoreDevice is.
+
+| ms, p50 / p95 | before | after |
+|---|---|---|
+| frames: tap to reply (`--no-settle`) | 334 / 341 | 150 / 161 |
+| frames: tap to settled reply | 467 / 475 | 412 / 419 |
+| polled: tap to reply (`--no-settle`) | 424 / 470 | 249 / 277 |
+| polled: tap to settled reply | 955 / 1046 | 957 / 1050 |
+
+Finger up to reply fell from 217 to 36 ms (frames, p50). A polled settled reply is unchanged, by design: its settle starts when XCTest confirms.
+
+**Found by the gate itself.** Asking `landed` only when a read came saved 84 ms of 175 on the polled Simulator (335 / 399 ms), because the request and the read each waited behind a polled screenshot (`841afcc5`). Waiting for it before every settle lost the settled gain where frames follow (468 against 467 ms) (`3b5cf124`).
+
+**Ordering.** `e2e_ios::fifty_taps_through_the_runner_land_in_order` 50 of 50; `taps_keys_and_swipes_through_the_runner_land_in_order` 8 rounds in order. `test_runner.py::test_a_snapshot_sent_during_a_long_drag_answers_before_it` and `test_taps_sent_together_all_land_in_order`: red before D671, green after. 20 taps sent to XCTest with no wait: 1 landed, 19 failed, which is why the runner queues.
+
+**Whole runs, final tree.** Mac mini: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios` 2084 passed, 0 failed, 122 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean. `--ignored e2e_ios::` 17 of 17; `device_live:: runner_live::` with two Simulators 28 of 29 (`a_device_build_is_signed...`: the mini's signing certificate has expired); `test_runner.py` 16 of 16; `test_server.py` 9 of 9. win-pc: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2399 passed, 1 failed, 100 ignored; the failure is `mcp::a_handoff_is_one_call...`, which wants the reply to say `3s` of wall time, and passed 3 of 3 alone. clippy clean with the default and the stable toolchain; `cargo fmt --all --check` clean.
+
+**Secrets and guard.** `secret_property::` in both whole runs; `PROPTEST_CASES=3000 ... a_secret_reaches...` passed on win-pc at `ca09704d`; break B1 failed it as it should on the final tree. `guard_property::` in both whole runs; no file on that skill's list changed.
+
+**Not done.** The 480 to 250 ms gate on a physical iPhone. The optional Core Animation quiescence race. The daemon still sends the runner one request at a time and runs one command at a time on a device, so no command's reply comes sooner because a read can overtake a gesture.

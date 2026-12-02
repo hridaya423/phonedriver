@@ -1438,11 +1438,12 @@ pub(crate) mod fake {
                         return;
                     }
                     served += 1;
-                    let _ = write_frame(
-                        &mut stream,
-                        &json!({"id": req["id"], "ok": true, "from": name}),
-                    )
-                    .await;
+                    let reply = if name == "loses-a-tap" && req["op"] == "landed" {
+                        json!({"id": req["id"], "ok": false, "error": {"code": "failed", "message": "event synthesis failed"}})
+                    } else {
+                        json!({"id": req["id"], "ok": true, "from": name})
+                    };
+                    let _ = write_frame(&mut stream, &reply).await;
                 }
             }
         });

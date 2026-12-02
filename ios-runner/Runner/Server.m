@@ -150,26 +150,31 @@ static const char *PUListenHost = "0.0.0.0";
 - (void)handle:(NSData *)body on:(nw_connection_t)connection proof:(nullable NSString *)proof
 {
     PUHandler handler = _handler;
+    if (!proof) [self readFrom:connection authorized:YES];
     CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
+        void (^send)(NSDictionary *) = ^(NSDictionary *reply) {
+            if (proof) {
+                NSMutableDictionary *proven = [reply mutableCopy];
+                proven[@"proof"] = proof;
+                reply = proven;
+            }
+            NSData *frame = PUFrame(reply);
+            dispatch_data_t data = dispatch_data_create(frame.bytes, frame.length, self->_queue, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+            nw_connection_send(connection, data, NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, true, ^(nw_error_t sendError) {
+                if (sendError) {
+                    [self drop:connection];
+                } else if (proof) {
+                    [self readFrom:connection authorized:YES];
+                }
+            });
+        };
         NSError *error = nil;
         NSDictionary *request = PUParse(body, &error);
-        NSDictionary *reply = request
-            ? handler(request)
-            : @{@"ok": @NO, @"error": @{@"code": PUErrorCodeName(error), @"message": error.localizedDescription}};
-        if (proof) {
-            NSMutableDictionary *proven = [reply mutableCopy];
-            proven[@"proof"] = proof;
-            reply = proven;
+        if (request) {
+            handler(request, send);
+        } else {
+            send(@{@"ok": @NO, @"error": @{@"code": PUErrorCodeName(error), @"message": error.localizedDescription}});
         }
-        NSData *frame = PUFrame(reply);
-        dispatch_data_t data = dispatch_data_create(frame.bytes, frame.length, self->_queue, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-        nw_connection_send(connection, data, NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, true, ^(nw_error_t sendError) {
-            if (sendError) {
-                [self drop:connection];
-            } else {
-                [self readFrom:connection authorized:YES];
-            }
-        });
     });
     CFRunLoopWakeUp(CFRunLoopGetMain());
 }

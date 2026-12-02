@@ -8,6 +8,10 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **XCTest's log comes back after a daemon that was killed** (D634): the next daemon's start and `daemon stop` put it back, also on a Simulator since shut down, and `doctor` says when it is off and why.
 - **`replay --heal` leaves a target filled from a `{{blank}}`** (D665): with a value that was not on the screen it tapped whatever sat in the saved place, and `--write` replaced the blank.
 - **`heatmap` no longer draws taps over a cut-out** (D666): after `screenshot --within`, `--unlabeled`, `--unexplained` or a `store-shots` picture the spots were in the wrong places.
+- **The iOS runner answers a tap 40 ms after the finger lifts** (D672, D673), not about 200 ms later when XCTest confirms it. This is a physical iPhone's tap, and a Simulator's with `PHONEDRIVER_SIM_HID=0`; a Simulator's usual taps do not go through the runner. Reads, the next touch and the settle still wait for XCTest, so a `--no-settle` tap returns about 180 ms sooner and a settled one about 50 ms sooner (iOS 26.5 Simulator). A settled call still reports a tap XCTest failed; after `--no-settle` the next call does, and sends nothing. Not proven on a physical iPhone.
+- **The iOS runner answers a read while an input runs** (D671): inputs run one at a time, in order, and reads no longer wait behind them. The daemon still runs one command at a time on a device.
+- **`press backspace` erases a character on iOS** (D675): it hid the keyboard and erased nothing. Proven on a Simulator.
+- **`PHONEDRIVER_SIM_HID=0` sends a Simulator's touches through the iOS runner** (D670), as a physical iPhone's go.
 - **A secret typed on a Simulator no longer reaches its system log** (D633): XCTest logged the value of a plain field at every screen read; its log is off while phonedriver uses the runner there.
 - **A link that starts an app and crashes it names that app** (D632): from the home screen or another app, the reply showed only the home screen.
 - **A bug report no longer carries your device's name** (D631): `why`, `bug` and `doctor` name a Simulator by its device type and an iPhone by its model.
