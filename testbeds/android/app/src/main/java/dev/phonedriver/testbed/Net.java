@@ -43,14 +43,14 @@ final class Net {
             + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
             + "<style>body{font:16px sans-serif;margin:8px 16px}button{display:block;width:100%;margin:6px 0;"
             + "padding:10px;font-size:16px}p{margin:6px 0}</style></head><body>"
-            + "<button onclick=\"order()\">Place order</button>"
+            + "<button onclick=\"sync()\">Sync notes</button>"
             + "<button onclick=\"cart()\">Add to cart</button>"
             + "<button onclick=\"fetch('/api/address',{method:'POST'})\">Save address</button>"
             + "<button onclick=\"coupon()\">Apply coupon</button>"
             + "<p id='out'>Cart empty</p>"
             + "<script>var n=0,o=0;"
-            + "function order(){o++;var p=function(){return fetch('/api/order',{method:'POST'})};"
-            + "p();p().then(function(){out.textContent='Order placed '+o;});}"
+            + "function sync(){o++;var p=function(){return fetch('/api/sync',{method:'POST'})};"
+            + "p();p().then(function(){out.textContent='Notes synced '+o;});}"
             + "function cart(){fetch('/api/cart',{method:'POST'}).then(function(){out.textContent='Added '+(++n);});}"
             + "var c=0;function coupon(){fetch('/api/coupon',{method:'POST'}).then(function(){"
             + "out.textContent='Coupon rejected '+(++c);});}"
@@ -120,7 +120,7 @@ final class Net {
                 status = 200;
                 body = GHOST_PAGE;
                 type = "text/html";
-            } else if (bare.equals("/api/order") || bare.equals("/api/cart")) {
+            } else if (bare.equals("/api/sync") || bare.equals("/api/cart")) {
                 status = 200;
             } else if (bare.equals("/api/coupon")) {
                 status = 422;

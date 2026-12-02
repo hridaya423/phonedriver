@@ -4,7 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
-- **`ghost`: drive the phone by hand and phonedriver flags the silent bugs** (D645 to D652, Android): `phonedriver ghost --steps tour.steps` watches a person's touches and names, by step, a request sent twice for one touch, a late-frame spike, a crash, an unanswered app, a dead or rage tap and an error response the screen never showed, in `ghost.md`. It sends nothing to the phone, and the saved steps replay. Requests are seen from Chrome and debug web views; frame times are judged on an emulator.
+- **`ghost`: drive the phone by hand and phonedriver flags the silent bugs** (D645 to D653, Android): `phonedriver ghost --steps tour.steps` watches a person's touches and names, by step, a request sent twice for one touch, a late-frame spike, a crash, an unanswered app, a dead or rage tap and an error response the screen never showed, in `ghost.md`. It sends nothing to the phone, and the saved steps replay. Requests are seen from Chrome and debug web views; frame times are judged on an emulator.
 - **A deep link that crashes the app says `crashed:`** (D630): `open` was left out of the crash read, so the reply showed the home screen, `bug` named no crash and a replay passed over it.
 - **A long field that kept its old text is erased again** (D627, iPhone and Simulator): replacing a bio that ended in an emoji removed only the emoji and appended the new text.
 - **Ctrl-C stops `location walk`, `routes --fuzz` and `drain`** (D628): they ran on after the client had gone, and the next command waited for them.

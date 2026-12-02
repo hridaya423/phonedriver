@@ -420,3 +420,24 @@ async fn a_plain_teaching_answers_with_no_findings_and_reads_no_performance() {
     assert!(done.get("findings").is_none(), "{done}");
     assert!(!fake.calls().iter().any(|c| matches!(c, Call::Perf(..))));
 }
+
+#[tokio::test]
+async fn a_device_with_no_touches_of_its_own_is_refused_by_what_ghost_needs() {
+    let home = tempfile::tempdir().unwrap();
+    let fake = Arc::new(device(tree(&["Add"])).without_touches());
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake)),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    let said = d
+        .call("watcher", "teach", json!({"ghost": true}))
+        .await
+        .unwrap_err()
+        .message;
+    assert!(
+        said.contains("ghost watches the phone's own touches"),
+        "{said}"
+    );
+}

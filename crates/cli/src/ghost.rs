@@ -1,4 +1,4 @@
-//! What `ghost` flags in what it watched while a person drove (decisions D645 to D654), and the findings file it
+//! What `ghost` flags in what it watched while a person drove (decisions D645 to D653), and the findings file it
 //! writes. A window is one step: from its touch down to the next touch, or until the screen is still.
 
 use std::time::Duration;
@@ -14,6 +14,9 @@ use crate::heatmap::{RAGE_TAPS, RAGE_WITHIN_MS, SPOT_RADIUS};
 /// sent twice. A page that polls repeats itself further apart than this.
 const TWICE_WITHIN: Duration = Duration::from_secs(2);
 const CHANGING: [&str; 4] = ["POST", "PUT", "PATCH", "DELETE"];
+/// A step's window runs for seconds and holds smooth frames either side of a stall, which D447's share alone dilutes:
+/// this many frames late on the UI thread are a stall wherever they are at least this percent of the window's.
+const STALL: (u32, u32) = (16, 25);
 const HIDDEN: &str = "(path left out: a password or code was on screen)";
 
 /// One step and what was seen while it was the newest touch.
@@ -171,6 +174,14 @@ fn crash_words(crash: &str, hide: bool) -> String {
     format!("{class} (message left out: a password or code was on screen)")
 }
 
+fn janked(f: &Sample) -> bool {
+    let (least, percent) = STALL;
+    f.notable() == Some(true)
+        || f.emulator
+            && f.slow_ui >= least
+            && u64::from(f.slow_ui) * 100 >= u64::from(f.frames) * u64::from(percent)
+}
+
 /// What one window shows by itself. `hide` leaves addresses and crash messages out, since either can repeat what a
 /// person typed into a password field, which is never read and so cannot be masked.
 pub fn in_window(w: &Window, hide: bool, now: Instant) -> Vec<Finding> {
@@ -182,7 +193,7 @@ pub fn in_window(w: &Window, hide: bool, now: Instant) -> Vec<Finding> {
         found.push(Finding::of(w, "not_responding", format!("\"{said}\"")));
     }
     found.extend(twice(w, hide));
-    if let Some(f) = w.frames.as_ref().filter(|f| f.notable() == Some(true)) {
+    if let Some(f) = w.frames.as_ref().filter(|f| janked(f)) {
         found.push(Finding::of(
             w,
             "jank",
@@ -428,6 +439,40 @@ mod tests {
                 "step 4 tap \"Recalculate\": jank: 25 of 27 frames late on the UI thread, worst 150 ms"
             ]
         );
+    }
+
+    #[test]
+    fn a_stall_among_many_smooth_frames_is_jank_and_a_busy_smooth_window_is_not() {
+        let window = |step, frames, slow_ui| Window {
+            frames: Some(Sample {
+                app: "a".into(),
+                named: false,
+                frames,
+                janky: slow_ui,
+                worst_ms: 150,
+                slow_ui,
+                mem_before_mb: None,
+                mem_after_mb: None,
+                emulator: true,
+            }),
+            ..tap(step, "Go", step as u64 * 5000)
+        };
+        let flagged: Vec<usize> = findings(
+            &[
+                window(1, 55, 21),
+                window(2, 62, 21),
+                window(3, 46, 12),
+                window(4, 37, 8),
+                window(5, 600, 18),
+                window(6, 40, 15),
+            ],
+            false,
+            Instant::now(),
+        )
+        .iter()
+        .map(|f| f.step)
+        .collect();
+        assert_eq!(flagged, [1, 2]);
     }
 
     #[test]

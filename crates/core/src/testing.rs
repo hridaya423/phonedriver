@@ -190,6 +190,7 @@ pub struct FakeDevice {
     snapshots: Mutex<Option<Snapshots>>,
     after_load: Mutex<Option<RawTree>>,
     touches: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Touch>>>,
+    no_touches: bool,
     other_route: Mutex<Option<Vec<RawTree>>>,
 }
 
@@ -316,6 +317,7 @@ impl FakeDevice {
             snapshots: Mutex::new(None),
             after_load: Mutex::new(None),
             touches: Mutex::new(None),
+            no_touches: false,
             other_route: Mutex::new(None),
         }
     }
@@ -862,6 +864,12 @@ impl FakeDevice {
         self
     }
 
+    /// The same device with no touches of its own to give, as a Simulator.
+    pub fn without_touches(mut self) -> FakeDevice {
+        self.no_touches = true;
+        self
+    }
+
     /// The same device with a page whose requests it sees: tests add them to `request_log()`.
     pub fn with_requests(mut self) -> FakeDevice {
         self.requests = Some(std::sync::Arc::default());
@@ -1123,6 +1131,12 @@ impl Device for FakeDevice {
     }
 
     async fn touches(&self) -> Result<tokio::sync::mpsc::UnboundedReceiver<Touch>> {
+        if self.no_touches {
+            return Err(Error::Unsupported {
+                op: Op::Teach,
+                reason: "this fake gives no touches",
+            });
+        }
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         *lock(&self.touches) = Some(tx);
         Ok(rx)

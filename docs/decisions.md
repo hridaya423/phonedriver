@@ -7183,19 +7183,23 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Why not `live --ghost`.** A person who drives the phone with their hands has no page open, and one who does gets the same watcher by taking over while `ghost` runs.
 
+**Limits.** The saved steps replay under the approval guard like any others: a step a person took that spends money or deletes is held on replay (D27). Seen live: a testbed button labelled `Place order` stopped the replay at its step, and the button is `Sync notes` now.
+
 ## D646. A finding belongs to the window of one step (2026-12-02)
 
 **Choice.** A step's window opens when its touch becomes a step and closes at the next touch off the keyboard, or when the screen has been still 1.2 s, at least 1.5 s have passed since the finger lifted, and a second look 1 s later finds no new change and no further frame late on the app's UI thread; a request not yet answered holds it open, 10 s at most. The late-frame half was added after the testbed's jank run was split: with the person alone its 25 frames took 3.5 to 3.8 s, watched 6.9 to 7.4 s, the video went quiet inside it, and one watched run in three was not flagged. Requests belong to the window they began in. Frames are those drawn between two closes, so an animation still running when the person touches again is counted for the next step. Typing on the keyboard opens no window.
+
+**Limits.** Being connected slows an emulator that encodes video in software. On `emulator-5570` the planted 25-frame run took 3.5 to 4.2 s with no phonedriver, 7.1 to 8.7 s with an idle daemon streaming, 6.1 to 8.1 s under `teach` and 6.0 to 7.4 s under `ghost` (guest load 3.9 to 7.4): the cost is the video stream, and the watcher adds nothing these counts can see. A flagged stutter on such an emulator is longer than the app alone would show.
 
 ## D647. One request sent twice for one touch, and an error the screen never showed (2026-12-02)
 
 **Choice.** Two or more `POST`, `PUT`, `PATCH` or `DELETE` requests with the same whole URL, begun within 2 s of each other in one window, are a `duplicate request`. Reads are left alone, and so is a page that polls further apart. A request answered 400 or more, or with no answer, is `error not shown` when the screen at the window's close shows no text it did not show at the touch.
 
-**Limits.** Bodies are not seen, so two different writes to one address within 2 s read as one sent twice. Any new text counts as the screen answering, so a screen with a running timer hides an unshown error. An answer that comes after the person has touched again is not judged. Requests are seen only where D214 sees them.
+**Limits.** Bodies are not seen, so two different writes to one address within 2 s read as one sent twice. Any new text counts as the screen answering, so a screen with a running timer hides an unshown error. An answer that comes after the person has touched again is not judged. Requests are seen only where D214 sees them, and a request the first step sends before the page's debugging socket is attached is missed.
 
-## D648. Jank is the emulator's slow-UI-thread rule, without its memory half (2026-12-02)
+## D648. Jank is the emulator's slow-UI-thread count, without D447's memory half (2026-12-02)
 
-**Choice.** A window is `jank` when at least 8 of its frames, and 75% of them, were late on the app's UI thread (D447's measured rule). Memory growth is not flagged: a person's session opens screens, and a first web view grows more than 20 MB with nothing wrong. A phone's frames are not judged, as in D447, and the findings say so. A window whose app was not the one counted at the previous close is not judged.
+**Choice.** A window is `jank` when at least 8 of its frames, and 75% of them, were late on the app's UI thread (D447's measured rule), or when at least 16, and 25% of them, were. The second half was added by the live gate: on `Pixel_API_37_c` the planted stall of 25 frames read 21 to 29 late of 51 to 62 frames in its step's window, since the button's ripple and the repaint draw smooth frames beside it, and 5 watched sessions of 5 missed it. Counted there between the same touches with phonedriver connected and nothing watching, the 44 windows without the stall read at most 12 late (of 21 to 46 frames) and the 4 with it at least 21. Memory growth is not flagged: a person's session opens screens, and a first web view grows more than 20 MB with nothing wrong. A phone's frames are not judged, as in D447, and the findings say so. A window whose app was not the one counted at the previous close is not judged.
 
 ## D649. A crash and an unanswered app (2026-12-02)
 
@@ -7205,7 +7209,7 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Choice.** A tap is silent when the element list did not change, no request began and nothing crashed. Three silent taps within 40 pt, three of them within 2 s, are one `rage tap` over those steps (D540's rule). A silent tap alone is a `dead tap` only when its window closed because the screen went still and the frames show no pixel left changed below the status bar since the screen last rested: a press that is drawn and goes away leaves none, and a box that moved does.
 
-**Limits.** Where something on the screen moves by itself the frames cannot say, and no dead tap is named. A scroll or swipe that changes nothing is not flagged.
+**Limits.** The pictures compared are brightness only: a change of hue at the same brightness reads as nothing changed. Where something on the screen moves by itself the frames cannot say, and no dead tap is named. A scroll or swipe that changes nothing is not flagged.
 
 ## D651. What a person types into a password field cannot be masked, so addresses go (2026-12-02)
 
@@ -7218,3 +7222,13 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 ## D652. The findings file (2026-12-02)
 
 **Choice.** Markdown: a count, one line per finding (`step 4 tap "Recalculate": jank: 25 of 27 frames late on the UI thread, worst 150 ms`), what was watched, and a `Not watched:` line for each signal the device or the session lacked. Step numbers are the lines of the `--steps` file, `--app`'s launch included. The reply repeats the findings, so nobody has to open the file to know. It is written owner-only, as steps are (D105).
+
+## D653. `ghost` is Android's: a Simulator is refused (2026-12-02)
+
+**Question.** Can an iOS Simulator be watched the same way?
+
+**Found, from the code.** The iOS device reads no touches of its own (`Device::touches` is not implemented there) and no frame counters (`Device::perf` is not either). It does have a request log after `launch --net`, pixel changes, and crash reports, which macOS writes up to 40 s late (D603).
+
+**Choice.** `ghost` on a device with no touches of its own is refused with what it needs. A teaching driven from the live page's takeover (D231) could carry the watcher, but it would judge no jank and would close most windows before a crash report exists, so it was not built.
+
+**Not proven.** No Simulator was run for this: the refusal is tested against a fake with no touches.
