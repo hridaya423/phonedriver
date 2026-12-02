@@ -8187,3 +8187,9 @@ At the last check the testbed was running again. Android logs a start from recen
 - **One sitting on a wrong emulator.** `emu lock any` gave a serial that another agent had started as an API 26 AVD. Every `profile new` was refused, no user was made, nothing was counted; the testbed there was reinstalled and its data and logcat cleared. The gate script now checks `emu avd name` and the API level before it touches anything.
 - **Leftovers.** After each crash the users were still on the emulator's disk; each was removed after a restart under lock (`pm remove-user`, `pm list users`: user 0 only). The daemon that idled out while the emulator was down logged `Android user 12 of ... could not be removed and is still on the device`, as D616 says.
 
+
+## 2026-12-02: `type --secret` on Android (D737)
+
+- `AndroidDevice` declared `Capabilities::all()`, so D625's `FIELD_SET` sent every secret down the Simulator's path and nothing was typed. It now names each capability.
+- Red: `cargo test -p phonedriver-android --lib android_declares` failed with `FIELD_SET` in the declared list. Green: 187 passed, 0 failed.
+- Live, API 37 emulator (win-pc): `type --secret --into password` -> `ok typed into @e9 · verified`; testbed `"field":"password","len":14`; reply, daemon home and logcat hold the secret 0 times; plain `type` into the field refused.
