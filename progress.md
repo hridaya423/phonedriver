@@ -7450,3 +7450,18 @@ The fixes for these four were written with their tests and no failing run was se
 - rewritten file named (the `modified` arm removed): `a_file_rewritten_at_the_same_size_is_named` FAILED, `left: []`; restored, 1 passed.
 - one line a table (the count and each row pushed as lines of their own): `the_diff_names_each_changed_entry_row_and_file_and_masks_secrets` FAILED, `"row orders.db/orders: 1 -> 2 rows", "row orders.db/orders: added 2|tea|2"`; restored, 1 passed.
 - `drain` times a lock within its window (`within` replaced by the lock as read): `a_lock_held_before_the_window_counts_only_the_window_and_one_taken_inside_is_cut_at_it` FAILED, `left: Some(19000)`, `right: Some(9000)`; restored, 1 passed.
+
+## deepsight2: routes and storage on the iOS Simulator (2026-12-02, D595 to D603)
+
+Changed: `crates/ios/src/simsight.rs` (Info.plist routes, data folder storage), `crates/ios/src/crash.rs` (this Simulator only, by `captureTime`), the fuzzer waits for a late report and skips an address the device cannot send, the testbed has a storage screen and a planted crash behind `putb://<number>`.
+
+Mac mini, iOS 26.5, a Simulator made for this and deleted after:
+
+- `routes`: `link putb://*  dev.phonedriver.testbed`. `open putb://tab/<text,list,taps,gestures,storage>` landed 5 of 5 by the testbed's log.
+- `storage`, 10 rounds of `Write pref`, `Write row`, `Write file`: 10 of 10 named exactly those three (value, row count and file name checked against the testbed's log) beside the testbed's own `putb.log`. 5 quiet rounds named nothing else.
+- Token and secret: `authToken: added •••(58)`, `note: added •••`; the app's preferences held both on disk; raw token 0 and secret 0 in the output and the daemon's home files.
+- `routes --fuzz`, 10 runs: the planted crash reported 10 of 10 as `EXC_BREAKPOINT (SIGTRAP) in SceneDelegate.open(_:)`, no other crash line, 17 inputs and 1 unsent, 50 to 52 s a run. The first run after a fresh build waited for its report and took 73 s.
+
+Found while proving it, and fixed: a Simulator's crash went unnamed (the report was written 23.9 s after the crash; with the testbed past macOS's 25 reports, `Log limit exceeded`, none was written at all, so these runs used the testbed built as `PRODUCT_NAME=DsBed`); reports of another Simulator's testbed lay in the same folder and `crash_of` matched the bundle id alone.
+
+Failing first (win-pc): the two `crash_of` tests and the two late-report fuzz tests failed before the change (`one wait of 35 s for the run, not one a crash: 95s`), 5 of 5 `crash::` and 7 of 7 `routes::` pass after; clippy `-D warnings` clean.
