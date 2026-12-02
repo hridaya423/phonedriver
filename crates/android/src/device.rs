@@ -61,6 +61,7 @@ pub struct AndroidDevice {
     _launched: std::sync::Arc<Launched>,
     settings: tokio::sync::OnceCell<std::sync::Arc<SettingsIndex>>,
     net: devtools::Follower,
+    trees: crate::treecache::TreeMemo,
     zones: crate::zones::Zones,
     late_key: std::sync::atomic::AtomicBool,
     placed: std::sync::atomic::AtomicBool,
@@ -136,6 +137,7 @@ impl AndroidDevice {
             _launched: launched,
             settings: tokio::sync::OnceCell::new(),
             net: devtools::Follower::default(),
+            trees: Default::default(),
         })
     }
 
@@ -471,9 +473,20 @@ impl Device for AndroidDevice {
         self.hidden_display
     }
 
+    fn call_begins(&self, only_looks: bool) {
+        self.trees.call_begins(only_looks)
+    }
+
+    fn take_remarks(&self) -> Vec<String> {
+        self.trees.take_remarks()
+    }
+
     async fn tree(&self) -> Result<RawTree> {
-        let reply = self.simple(Op::Tree, json!({"op": "tree"})).await?;
-        let tree = map::raw_tree(&reply, self.density)?;
+        let held = self.trees.held();
+        let request = self.trees.request(held.as_deref());
+        let reply = self.simple(Op::Tree, request).await?;
+        let tree = self.trees.accept(held, &reply, self.density)?;
+        crate::treecache::report(&self.trees, &self.info.id, &reply, &tree, self.density);
         if let Some(app) = web_view_app(&tree) {
             self.net.saw(&self.adb, &self.serial, &app);
         }
@@ -1518,6 +1531,7 @@ impl Device for AndroidDevice {
         if let Some(map) = reply.as_object_mut() {
             map.remove("id");
             map.remove("ok");
+            map.remove("gen");
             map.insert("density".into(), self.density.into());
         }
         Ok(Some(reply.to_string()))

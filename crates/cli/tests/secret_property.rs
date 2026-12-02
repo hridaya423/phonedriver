@@ -190,6 +190,9 @@ enum Step {
     Setting {
         restore: bool,
     },
+    /// The device learns something that repeats every earlier secret, which the daemon keeps in the trace and
+    /// `why` (decision D641).
+    Remark,
     /// A person takes the phone over on the live page, types a password into the password field and hands it
     /// back (decision D172). The daemon is not told it is secret.
     Takeover,
@@ -256,6 +259,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => Just(Step::Files),
         1 => any::<bool>().prop_map(|echoes| Step::Handoff { echoes }),
         1 => Just(Step::Takeover),
+        1 => Just(Step::Remark),
         1 => any::<bool>().prop_map(|all| Step::Requests { all }),
         1 => Just(Step::Teach),
         3 => any::<(bool, bool, bool, bool)>().prop_map(
@@ -601,6 +605,10 @@ async fn session(
                 "record stop",
                 call("s", "record", json!({"action": "stop"})).await,
             ),
+            Step::Remark => {
+                fake.remark(&format!("the screen of {} changed", secrets.join(" ")));
+                ("a remark", call("s", "snapshot", json!({})).await)
+            }
             Step::Requests { all } => {
                 *sent.lock().unwrap() = secrets
                     .iter()
@@ -1174,6 +1182,7 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         Step::Requests { all: true },
         Step::Requests { all: false },
         Step::Teach,
+        Step::Remark,
         Step::Snapshot,
         Step::Journal,
     ];

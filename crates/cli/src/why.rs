@@ -159,6 +159,18 @@ pub fn report(d: &Value) -> String {
     if n == 0 {
         out.push_str("(none: the calls kept only looked at the screen)\n");
     }
+    let noted: Vec<&str> = c
+        .iter()
+        .filter_map(|call| call["remarks"].as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !noted.is_empty() {
+        out.push_str("\nNoted about the device:\n");
+        for line in noted {
+            out.push_str(&format!("  {line}\n"));
+        }
+    }
     if let Some(screen) = c
         .iter()
         .rev()
