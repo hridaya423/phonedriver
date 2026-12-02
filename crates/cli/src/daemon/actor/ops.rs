@@ -1107,7 +1107,11 @@ impl Actor {
             _ => None,
         };
         let part = part.filter(|_| !p.unlabeled);
-        let shot = device.screenshot(Quality(100)).await;
+        let shot = if p.pixels {
+            device.screenshot_pixels().await
+        } else {
+            device.screenshot(Quality(100)).await
+        };
         // Observed on GitHub's Linux runner (2026-11-24): the video stream ended, and the reconnect below ran
         // while this handle still held the old control connection open, so the agent kept the lane and
         // answered "lane in use" until the wait for it ran out.

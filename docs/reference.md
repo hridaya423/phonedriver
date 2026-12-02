@@ -1391,6 +1391,58 @@ On Android it turns on the system UI's demo mode (global `sysui_demo_allowed`, t
 
 An iPhone is refused, since iOS has no way to set its status bar. `demo on` is refused in a session scoped with `--app`, as `record` is; `demo off` is not. `demo` has no MCP tool. Experimental: the words and the values may change. Decisions D315 to D317.
 
+### Pin the environment a run depends on
+
+A run that shows the date, the language or the theme looks different on another machine or another day. `phonedriver env set` pins what it depends on, on an Android emulator or the iOS Simulator, and writes down what each value was:
+
+```
+$ phonedriver env set locale=de-DE tz=Europe/Berlin clock=24 font=1.3 theme=dark animations=off demo=on
+ok pinned animations=off (was on), clock=24 (was default), font=1.3 (was 1.0), locale=de-DE (was en-US), theme=dark (was light), tz=Europe/Berlin (was Europe/London), demo=on · `phonedriver env restore` puts it back
+$ phonedriver env
+env pinned since 2026-12-01 22:53: animations=off (was on), clock=24 ... · `phonedriver env restore` puts it back
+$ phonedriver env restore
+ok put back animations=on, clock=default, font=1.0, locale=en-US, theme=light, tz=Europe/London, demo=off
+```
+
+The keys: `locale` (`de-DE`, `zh-Hans-CN`), `tz` (`Europe/Berlin`), `clock` (`12` or `24`), `font` (a scale, 1 is the default), `theme` (`light` or `dark`), `animations` (`on` or `off`) and `demo` (`on` or `off`, the status bar of `demo`). `env` alone says what is pinned, or what the device holds now. The Simulator pins `locale`, `clock`, `font`, `theme` and `demo`: `tz` (it follows the Mac) and `animations` (iOS has none) are refused with that reason, and an app that is running keeps the language it started with. A font scale becomes the nearest of iOS's 12 text sizes, so `font=1.3` is the size `extra-extra-extra-large` (scale 1.35) and the pin reports `1.3`, what was asked, when the Simulator holds the nearest size (D532). A physical phone refuses every key. `env set` under an app scope is refused.
+
+`env set ... --save run.env` also writes the pairs to a file, one `key=value` a line, and `env set --from run.env` reads one. `phonedriver replay run.steps` pins the `run.env` beside the steps (same name) before the first step and puts it back after the last, also when a step fails; its reply starts `env ... pinned for this run, from run.env` and ends `env put back ...`. `--env other.env` pins another file and `--no-env` pins nothing. A replay refuses to start when the device is pinned already (by `env set`, or by another run): `env restore` first, or `--no-env`. MCP `replay` does the same.
+
+What was pinned is a file, `env-before/<device>.json` under the phonedriver home. If the daemon is killed during a replay, the replay starts another and puts the device back through it. If the replay is killed too, the next phonedriver call that reaches the device from a new daemon puts it back; until then the device stays pinned. A pin that `env set` made stays until `env restore`. Decisions D465 to D467. Not proven on a physical phone or an iPhone: they refuse.
+
+### One run under every setting: `matrix` and `i18n`
+
+```
+$ phonedriver matrix checkout.steps --locale en-US,de-DE,ja-JP --theme light,dark --font 1,1.3 --text
+matrix checkout.steps · 3 locale x 2 theme x 2 font = 12 runs · 12 passed, 0 failed · 1 clipped, 1 untranslated
+clipped at step 1: "Zahlungsinformationen speichern" shows "Zahlungsinfo..." · 4 of the runs: de-DE light 1; de-DE light 1.3; de-DE dark 1...
+untranslated at step 1: "Sign out" is as in en-US · 4 of the runs: de-DE light 1; ...
+```
+
+Each run pins its values with `env` (`.env` beside the steps supplies the rest), replays, and puts them back. The lists are `--locale`, `--theme`, `--font`, `--tz` and `--clock`. A run that fails prints `failed <run>: <why>` and keeps a screenshot of the screen it stopped on in `--out` (default `matrix-<name>/`). One device runs its runs one after another; `--on a,b,c` spreads them over those devices at once (forks, several emulators, or a phone and a tablet for two sizes). `i18n checkout.steps --locales en-US,de-DE,ja-JP` is `matrix --locale` with `--text`: the first locale is the one the others are compared with.
+
+`--text` reads the screen after each step. **Cut text:** a label the tree holds whole that the pixels show ending in an ellipsis, or short by a quarter (read with the platform's OCR: Vision on macOS, Windows OCR on Windows, so a language the OCR has no pack for is not checked); a label under 8 characters is left alone. **Untranslated text:** a string a language of another family shows exactly as the first locale does. A name is not reported: every word starts with a capital letter or a digit (`Acme Pay`, `Wi-Fi`), and so is a string of under 4 letters, a link, an address, and what `--keep "Sign out,Beta"` lists; a one-word string that starts with a capital counts as a name. Decisions D468 to D470. Proven on an Android emulator only; the iPhone's slow-network and thermal conditions are not used.
+
+### Pictures for the App Store and Play Store: `store-shots`
+
+```
+$ phonedriver shot home                  # in a session: mark the moment; `save` keeps it as a step
+$ phonedriver store-shots checkout.steps --sizes android-phone,android-tablet-10 --locales en-US,de-DE
+store-shots checkout.steps · 8 pictures in store-shots-checkout/ · 8 at the store size · manifest.json
+```
+
+Each size and language replays the run with the screen size (Android emulators: `size=` of `env`), the language and the dressed status bar (`demo on`) pinned, and puts them back. The pictures are `<out>/<size>/<locale>/<name>.png` and `manifest.json` lists each with its pixel size read from the file, the size the store takes, and whether they are equal. Sizes, read from Apple's and Google's pages on 2026-12-02: `iphone-6.9` 1320x2868, `iphone-6.7` 1290x2796, `iphone-6.5` 1284x2778, `iphone-6.3` 1206x2622, `ipad-13` 2064x2752, `android-phone` 1080x1920, `android-tablet-7` 1080x1920, `android-tablet-10` 1440x2560 (D472). A Simulator or a phone is the size of its model, so for an iPhone or iPad `--sizes` names the size the device is, and the manifest says when it is not; on the iPhone 17 Simulator `--sizes iphone-6.3` gave 1206x2622 files that matched, and `iphone-6.9` gave the same files marked `exact: false` (D532). A plain `replay` passes a `shot` step by. Decision D471.
+
+### Shaking a run: `replay --chaos`
+
+```
+$ phonedriver replay checkout.steps --chaos 7:50
+...
+chaos seed 7 (50%): rotate before step 2, notification before step 3
+```
+
+Between steps, a seeded choice of: the screen rotated for three seconds, the app sent to the background and back, a low-memory signal, a notification, three seconds without Wi-Fi and mobile data. The same seed injects the same ones in the same gaps (`SEED:PERCENT`, 30 percent without one). When a step fails, its message is followed by that line: the interruptions that came before it. Nothing is injected before a step that spends money, deletes or changes an account, and the settings an interruption changes are put back by the device itself, also if phonedriver is killed. Android emulators only: a phone and the iOS Simulator refuse. Decision D474.
+
 ### Files to and from the device
 
 ```

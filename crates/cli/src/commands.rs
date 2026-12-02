@@ -648,6 +648,20 @@ pub(crate) enum Verb {
         /// Experimental.
         #[arg(long = "as", value_name = "NAME=DEVICE", value_parser = crate::scene::parse_person)]
         people: Vec<(String, String)>,
+        /// Pin the environment this file holds for the run (`phonedriver env`) instead of the `.env` file beside the
+        /// steps, and put it back afterwards.
+        #[arg(long, value_name = "FILE")]
+        env: Option<PathBuf>,
+        /// Leave the `.env` file beside the steps alone: run on the device as it is.
+        #[arg(long)]
+        no_env: bool,
+        /// Shake the run on an Android emulator: between steps, a rotation, the app sent to the background and
+        /// back, a low-memory signal, a notification, or three seconds without network, chosen by this seed
+        /// (`--chaos 7`, or `--chaos 7:50` for an interruption in half of the gaps; 30 percent otherwise). The same
+        /// seed shakes the same places. The reply names the interruptions and the step that broke. A step that
+        /// spends money or deletes is never interrupted before it.
+        #[arg(long, value_name = "SEED[:PERCENT]")]
+        chaos: Option<String>,
     },
     /// Watch a built app and land back on the screen being worked on after each build: once the file stops
     /// changing, install it, start it, go down the saved path to that screen (`paths/<app id>/<NAME>.steps`, as
@@ -703,6 +717,114 @@ pub(crate) enum Verb {
         /// `on` or `off`; without it, say whether the status bar is dressed.
         #[arg(value_parser = ["on", "off"])]
         action: Option<String>,
+    },
+    /// Pin the environment a run depends on (Android emulators and the iOS Simulator): `env set locale=de-DE tz=Europe/Berlin
+    /// clock=24 font=1.3 theme=dark animations=off demo=on` pins each and writes down what it was, `env restore` puts
+    /// it all back, and `env` alone says what is pinned. `--from run.env` reads the pairs from a file and `--save
+    /// run.env` writes them to one; `replay run.steps` pins the `run.env` beside the steps, and puts it back
+    /// afterwards, also when the run fails or the daemon dies.
+    Env {
+        /// `set` or `restore`; without one, say what is pinned.
+        #[arg(value_parser = ["set", "restore"])]
+        action: Option<String>,
+        /// With `set`: `key=value` pairs. The keys are locale, tz, clock, font, theme, animations and demo.
+        pairs: Vec<String>,
+        /// With `set`: read the pairs from this file (pairs on the command line win).
+        #[arg(long, value_name = "FILE")]
+        from: Option<PathBuf>,
+        /// With `set`: write the pairs to this file, for `replay` to pin beside the steps.
+        #[arg(long, value_name = "FILE")]
+        save: Option<PathBuf>,
+    },
+    /// Run a saved run under every combination of settings and say which runs failed and where:
+    /// `phonedriver matrix checkout.steps --locale en-US,de-DE --theme light,dark --font 1,1.3`. Each run pins its
+    /// values (`env`), replays, and puts them back, on one device after another, or on several at once with
+    /// `--on a,b,c`. A failed run keeps a screenshot in the folder `--out` names (`matrix-<name>`). With `--text`
+    /// the screen after each step is also checked for text cut short on screen and, across `--locale`s, for text
+    /// that did not change with the language (the first locale is the one to compare with).
+    Matrix {
+        /// The steps file.
+        file: PathBuf,
+        /// Locales, such as `en-US,de-DE,ja-JP`.
+        #[arg(long, value_delimiter = ',')]
+        locale: Vec<String>,
+        /// `light`, `dark` or both.
+        #[arg(long, value_delimiter = ',')]
+        theme: Vec<String>,
+        /// Font scales, such as `1,1.3,2`.
+        #[arg(long, value_delimiter = ',')]
+        font: Vec<String>,
+        /// Time zones, such as `Europe/Berlin,Asia/Tokyo`.
+        #[arg(long, value_delimiter = ',')]
+        tz: Vec<String>,
+        /// `12` and `24`.
+        #[arg(long, value_delimiter = ',')]
+        clock: Vec<String>,
+        /// Devices to spread the runs over, at once; each device runs its share one after another.
+        #[arg(long, value_delimiter = ',')]
+        on: Vec<String>,
+        /// Check each screen for cut text, and for text that stays the same across locales.
+        #[arg(long)]
+        text: bool,
+        /// With `--text`: strings that are the same in every language on purpose.
+        #[arg(long, value_delimiter = ',')]
+        keep: Vec<String>,
+        /// Where failure screenshots go.
+        #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
+        /// A value for `{{name}}` in the file's text, as in `replay`.
+        #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var)]
+        vars: Vec<(String, String)>,
+    },
+    /// `matrix` over locales with the text checks on: `phonedriver i18n checkout.steps --locales en-US,de-DE,ja-JP`
+    /// replays the run in each language and reports text cut short and text left untranslated.
+    I18n {
+        /// The steps file.
+        file: PathBuf,
+        /// The locales; the first is the one the others are compared with.
+        #[arg(long, value_delimiter = ',', required = true)]
+        locales: Vec<String>,
+        /// Devices to spread the runs over.
+        #[arg(long, value_delimiter = ',')]
+        on: Vec<String>,
+        /// Strings that are the same in every language on purpose.
+        #[arg(long, value_delimiter = ',')]
+        keep: Vec<String>,
+        /// Where screenshots go.
+        #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
+        /// A value for `{{name}}` in the file's text.
+        #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var)]
+        vars: Vec<(String, String)>,
+    },
+    /// Take the pictures an app store asks for, at each moment a `shot` step of the saved run marks: `phonedriver
+    /// store-shots checkout.steps --sizes android-phone,android-tablet-10 --locales en-US,de-DE`. Each size and
+    /// language pins its environment (`env`: the size on an Android emulator, the language, and the status bar
+    /// dressed as `demo on` does), replays, takes the pictures into `--out` (`store-shots-<name>/<size>/<locale>/<shot>.png`),
+    /// checks each file's pixel size against the store's, and writes `manifest.json`. An iPhone or iPad is the size
+    /// of its model: name that size with `--sizes`.
+    StoreShots {
+        /// The steps file.
+        file: PathBuf,
+        /// Store sizes: iphone-6.9, iphone-6.7, iphone-6.5, iphone-6.3, ipad-13, android-phone, android-tablet-7,
+        /// android-tablet-10.
+        #[arg(long, value_delimiter = ',')]
+        sizes: Vec<String>,
+        /// Locales, such as `en-US,de-DE`.
+        #[arg(long, value_delimiter = ',')]
+        locales: Vec<String>,
+        /// Where the pictures and the manifest go.
+        #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
+        /// A value for `{{name}}` in the file's text.
+        #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var)]
+        vars: Vec<(String, String)>,
+    },
+    /// Mark this moment of the session as a store screenshot: `phonedriver shot home` leaves a `shot "home"` step in
+    /// the run that `save` writes. A plain `replay` passes it by; `store-shots` takes the picture there.
+    Shot {
+        /// A name for the picture: letters, digits, `-`, `_` and `.`.
+        name: String,
     },
     /// Print the last log lines of the app in front, or of the named app, and its last crash (Android).
     Logs {
@@ -1525,6 +1647,9 @@ async fn execute_verb(
                 any_build: false,
                 until: None,
                 people: Vec::new(),
+                env: None,
+                no_env: true,
+                chaos: None,
             };
             return Box::pin(execute_with(client, down, None, g)).await;
         }
@@ -1880,6 +2005,9 @@ async fn execute_verb(
             any_build,
             until,
             people,
+            env,
+            no_env,
+            chaos,
         } => {
             if !people.is_empty()
                 && g.device.is_some()
@@ -1894,7 +2022,108 @@ async fn execute_verb(
             run.screens = screens;
             run.any_build = any_build;
             run.until = until;
-            run.play(client, &act, &with, g.json).await
+            if let Some(spec) = &chaos {
+                let id = client.call("device", with(json!({}))).await?["device"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                if !id.starts_with("android:emulator-") {
+                    return Err(Failure::Local(
+                        "--chaos shakes an Android emulator only: an iPhone is its owner's, and the iOS Simulator has no rotation, memory warning or network switch that phonedriver can send and put back. `matrix` and `env` run on both".into(),
+                    ));
+                }
+                run.chaos = Some(crate::chaos::parse(spec).map_err(Failure::Local)?);
+            }
+            let Some((pinned, pairs)) =
+                crate::envfile::chosen(&steps_file(&file), env.as_deref(), no_env)
+                    .map_err(Failure::Local)?
+            else {
+                let played = run.play(client, &act, &with, g.json).await;
+                return with_chaos_line(played, &run, g.json);
+            };
+            let pin = pin_for_a_run(client, &with, &pinned, &pairs).await?;
+            let played = run.play(client, &act, &with, g.json).await;
+            let played = with_chaos_line(played, &run, g.json);
+            let back = put_back_after_a_run(client, &with).await;
+            with_env_lines(played, &pin, back, g.json)
+        }
+        Verb::Env {
+            action,
+            pairs,
+            from,
+            save,
+        } => env_verb(client, &with, action, pairs, from, save, g.json).await,
+        Verb::StoreShots {
+            file,
+            sizes,
+            locales,
+            out,
+            vars,
+        } => {
+            crate::storeshots::run(
+                client,
+                g,
+                crate::storeshots::Args {
+                    file: steps_file(&file),
+                    sizes,
+                    locales,
+                    out,
+                    vars,
+                },
+            )
+            .await
+        }
+        Verb::Shot { name } => {
+            client.call("mark", with(json!({"name": name}))).await?;
+            Ok(format!(
+                "ok marked shot \"{name}\": `save` keeps it as a step, and `store-shots` takes the picture there"
+            ))
+        }
+        Verb::Matrix {
+            file,
+            locale,
+            theme,
+            font,
+            tz,
+            clock,
+            on,
+            text,
+            keep,
+            out,
+            vars,
+        } => {
+            let axes: crate::matrix::Axes = [
+                ("locale", locale),
+                ("theme", theme),
+                ("font", font),
+                ("tz", tz),
+                ("clock", clock),
+            ]
+            .into_iter()
+            .filter(|(_, v)| !v.is_empty())
+            .collect();
+            crate::matrix::run(
+                client,
+                g,
+                matrix_args(file, axes, on, text, keep, out, vars)?,
+            )
+            .await
+        }
+        Verb::I18n {
+            file,
+            locales,
+            on,
+            keep,
+            out,
+            vars,
+        } => {
+            let axes: crate::matrix::Axes = vec![("locale", locales)];
+            crate::matrix::run(
+                client,
+                g,
+                matrix_args(file, axes, on, true, keep, out, vars)?,
+            )
+            .await
         }
         Verb::Record { action, output } => {
             let mut params = json!({"action": action});
@@ -2328,6 +2557,249 @@ fn read_picture(path: &std::path::Path) -> Result<Vec<u8>, String> {
 }
 
 /// `internet` is `internet.steps` when no file has the bare name.
+/// Pins the pairs of a run's `.env` file for the length of the run (decision D466). The reply is the line the replay
+/// starts with.
+pub(crate) async fn pin_for_a_run(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+    file: &std::path::Path,
+    pairs: &[(String, String)],
+) -> Result<String, Failure> {
+    let values: serde_json::Map<String, Value> =
+        pairs.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+    let r = client
+        .call(
+            "env",
+            with(json!({"action": "set", "values": values, "scoped": true})),
+        )
+        .await;
+    let r = match r {
+        Ok(r) => r,
+        Err(f) => {
+            let back = put_back_after_a_run(client, with).await;
+            let after = match back {
+                Ok(line) | Err(line) => line,
+            };
+            return Err(Failure::Local(format!(
+                "no step ran: {} could not be pinned: {}\n{after}",
+                file.display(),
+                f.message()
+            )));
+        }
+    };
+    let pinned: Vec<String> = r["pins"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| {
+            format!(
+                "{}={}",
+                p["key"].as_str().unwrap_or_default(),
+                p["value"].as_str().unwrap_or_default()
+            )
+        })
+        .chain(
+            r["demo"]
+                .as_bool()
+                .filter(|d| *d)
+                .map(|_| "demo=on".to_string()),
+        )
+        .collect();
+    let left = r["left"]
+        .as_str()
+        .map(|l| format!("{l}\n"))
+        .unwrap_or_default();
+    Ok(format!(
+        "{left}env {} pinned for this run, from {}",
+        pinned.join(", "),
+        file.display()
+    ))
+}
+
+/// Puts the run's environment back. A daemon killed during the run is started again, because the record of what
+/// to put back is a file (observed: `kill -9` of the daemon mid-run, decision D467).
+pub(crate) async fn put_back_after_a_run(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+) -> Result<String, String> {
+    let mut attempt = client.call("env", with(json!({"action": "restore"}))).await;
+    for _ in 0..5 {
+        let Err(f) = &attempt else { break };
+        // Seen on Windows after the daemon was killed: a client that connects at once reaches its dying pipe
+        // (`The pipe is being closed`), and a new daemon's agent is refused while the dead one's still holds
+        // UiAutomation, for a few seconds.
+        if !(f.daemon_gone() || f.message().contains("UiAutomation")) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        match Client::connect(client.session().to_string()).await {
+            Ok(fresh) => {
+                *client = fresh;
+                attempt = client.call("env", with(json!({"action": "restore"}))).await;
+            }
+            Err(f) => attempt = Err(f),
+        }
+    }
+    attempt
+        .map(|r| {
+            format!(
+                "env {}",
+                r["line"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim_start_matches("ok ")
+            )
+        })
+        .map_err(|f| {
+            format!(
+                "env is still pinned: {}; `phonedriver env restore` tries again",
+                f.message()
+            )
+        })
+}
+
+/// A replay's answer with the lines about its environment: before the steps what was pinned, after them what was
+/// put back, and on a failure a note that adds to its message.
+fn with_env_lines(
+    played: Result<String, Failure>,
+    pin: &str,
+    back: Result<String, String>,
+    json: bool,
+) -> Result<String, Failure> {
+    let after = match &back {
+        Ok(line) | Err(line) => line.clone(),
+    };
+    match played {
+        Ok(out) if json => {
+            let mut v: Value =
+                serde_json::from_str(&out).unwrap_or_else(|_| json!({"replay": out}));
+            v["env"] = json!({"pinned": pin, "after": after, "put_back": back.is_ok()});
+            Ok(v.to_string())
+        }
+        Ok(out) => Ok(format!("{pin}\n{out}\n{after}")),
+        Err(Failure::Local(m)) => Err(Failure::Local(format!("{m}\n{after}"))),
+        Err(Failure::Rpc(mut e)) => {
+            e.message = format!("{}\n{after}", e.message);
+            Err(Failure::Rpc(e))
+        }
+    }
+}
+
+/// `env`: what is pinned, `set` pins, `restore` puts back.
+async fn env_verb(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+    action: Option<String>,
+    pairs: Vec<String>,
+    from: Option<PathBuf>,
+    save: Option<PathBuf>,
+    json_out: bool,
+) -> Result<String, Failure> {
+    let local = |m: String| Failure::Local(m);
+    let params = match action.as_deref() {
+        None | Some("restore") if !pairs.is_empty() || from.is_some() || save.is_some() => {
+            return Err(local(format!(
+                "pairs, --from and --save go with `set`: phonedriver env set {}",
+                pairs.first().map_or("theme=dark", String::as_str)
+            )));
+        }
+        None => json!({}),
+        Some("restore") => json!({"action": "restore"}),
+        _ => {
+            let mut all: Vec<(String, String)> = match &from {
+                Some(file) => crate::envfile::read(file).map_err(local)?,
+                None => Vec::new(),
+            };
+            for pair in &pairs {
+                let (key, value) = phonedriver_core::env::parse(pair).map_err(local)?;
+                all.retain(|(k, _)| *k != key);
+                all.push((key, value));
+            }
+            if all.is_empty() {
+                return Err(local(format!(
+                    "env set needs pairs, such as {}",
+                    phonedriver_core::env::WORDS
+                )));
+            }
+            if let Some(file) = &save {
+                crate::envfile::write(file, &all).map_err(local)?;
+            }
+            let values: serde_json::Map<String, Value> =
+                all.into_iter().map(|(k, v)| (k, json!(v))).collect();
+            json!({"action": "set", "values": values})
+        }
+    };
+    let r = client.call("env", with(params)).await?;
+    if json_out {
+        return Ok(r.to_string());
+    }
+    let line = r["line"].as_str().unwrap_or_default().to_string();
+    Ok(match &save {
+        Some(file) if action.as_deref() == Some("set") => {
+            format!(
+                "{line}\nsaved {}: `replay` pins it beside the steps of the same name",
+                file.display()
+            )
+        }
+        _ => line,
+    })
+}
+
+/// A replay's answer with the line about the interruptions of `--chaos`: after a good run what it survived, after a
+/// failure the interruptions that came before the step that broke.
+fn with_chaos_line(
+    played: Result<String, Failure>,
+    run: &Replay,
+    json: bool,
+) -> Result<String, Failure> {
+    let Some(chaos) = &run.chaos else {
+        return played;
+    };
+    let line = chaos.said();
+    match played {
+        Ok(out) if json => {
+            let mut v: Value =
+                serde_json::from_str(&out).unwrap_or_else(|_| json!({"replay": out}));
+            v["chaos"] = json!(line);
+            Ok(v.to_string())
+        }
+        Ok(out) => Ok(format!("{out}\n{line}")),
+        Err(Failure::Local(m)) => Err(Failure::Local(format!("{m}\n{line}"))),
+        Err(Failure::Rpc(mut e)) => {
+            e.message = format!("{}\n{line}", e.message);
+            Err(Failure::Rpc(e))
+        }
+    }
+}
+
+fn matrix_args(
+    file: PathBuf,
+    axes: crate::matrix::Axes,
+    on: Vec<String>,
+    text: bool,
+    keep: Vec<String>,
+    out: Option<PathBuf>,
+    vars: Vec<(String, String)>,
+) -> Result<crate::matrix::Args, Failure> {
+    let mut checked: crate::matrix::Axes = Vec::new();
+    for (key, values) in axes {
+        let mut each = Vec::new();
+        for v in values {
+            each.push(phonedriver_core::env::check(key, v.trim()).map_err(Failure::Local)?);
+        }
+        checked.push((key, each));
+    }
+    Ok(crate::matrix::Args {
+        file: steps_file(&file),
+        axes: checked,
+        on,
+        text,
+        keep,
+        out,
+        vars,
+    })
+}
+
 fn steps_file(file: &std::path::Path) -> PathBuf {
     if file.extension().is_none() && !file.exists() {
         file.with_extension("steps")
@@ -3773,6 +4245,12 @@ pub(crate) struct Replay {
     pub names: Vec<String>,
     /// The device given to each of them.
     pub people: Vec<(String, String)>,
+    /// Reads the screen after each step, for `matrix --text`.
+    pub probe: Option<crate::matrix::Probe>,
+    /// Where a `shot` step puts its picture, for `store-shots`.
+    pub shots: Option<crate::storeshots::Sink>,
+    /// Interruptions between the steps, for `--chaos`.
+    pub chaos: Option<crate::chaos::Chaos>,
 }
 
 /// The screen after a replayed step against the screenshot kept for it.
@@ -3835,6 +4313,9 @@ impl Replay {
             until: None,
             names,
             people: Vec::new(),
+            probe: None,
+            shots: None,
+            chaos: None,
         })
     }
 
@@ -3945,6 +4426,7 @@ impl Replay {
                 }
             }
             "shell" => format!("shell {}", params["command"].as_str().unwrap_or_default()),
+            "shot" => format!("shot \"{}\"", params["name"].as_str().unwrap_or_default()),
             method => format!("{method} {params}"),
         }
     }
@@ -4128,6 +4610,13 @@ impl Replay {
             });
             let mut hint = None;
             crate::client::doing(format!("step {} of {total}", i + 1));
+            if let Some(chaos) = &self.chaos
+                && i + 1 > self.from
+                && !crate::chaos::spends_or_deletes(&Replay::describe(step))
+                && let Some(kind) = chaos.pick(i + 1)
+            {
+                chaos.inject(client, with, i + 1, kind).await?;
+            }
             let outcome = match (step["manual"].as_str(), step["method"].as_str()) {
                 (Some(what), _) => Err(refused(what)),
                 (None, Some("act")) => match with_secret(&step["params"]["action"]) {
@@ -4176,6 +4665,10 @@ impl Replay {
                 }
                 (None, Some(method @ ("wait" | "check" | "shell" | "setting" | "app"))) => {
                     client.call(method, with(own_params(&step["params"]))).await
+                }
+                (None, Some("shot")) => {
+                    crate::storeshots::take(self.shots.as_ref(), client, with, &step["params"])
+                        .await
                 }
                 (None, Some("files")) => {
                     let mut params = own_params(&step["params"]);
@@ -4266,6 +4759,9 @@ impl Replay {
                 }
             }
             done.push(line);
+            if let Some(probe) = &self.probe {
+                probe.look(client, with, i + 1).await;
+            }
         }
         let with = &|params| on(&self.steps[last - 1], with(params));
         let devices = cast

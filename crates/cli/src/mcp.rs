@@ -2434,6 +2434,9 @@ impl Mcp {
                 any_build: a.any_build.unwrap_or(false),
                 until: None,
                 people,
+                env: None,
+                no_env: false,
+                chaos: None,
             }
         };
         self.run_with_orders(a.device, verb, expect, keep).await
