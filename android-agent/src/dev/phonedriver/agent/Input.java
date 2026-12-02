@@ -1,5 +1,6 @@
 package dev.phonedriver.agent;
 
+import android.os.Build;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.InputEvent;
@@ -47,9 +48,16 @@ final class Input {
         }
     }
 
+    private static void aim(InputEvent e) {
+        // Before Android 10 an event cannot name a display, and each try left a stack trace in logcat (API 26).
+        if (Build.VERSION.SDK_INT >= 29) {
+            InputManager.setDisplayId(e, Hidden.displayId());
+        }
+    }
+
     private static void inject(InputEvent e, int mode) {
         Stop.refuseIfStopped();
-        InputManager.setDisplayId(e, Hidden.displayId());
+        aim(e);
         if (!ServiceManager.getInputManager().injectInputEvent(e, mode)) {
             throw new IllegalStateException("the system rejected an input event");
         }
@@ -194,7 +202,7 @@ final class Input {
         }
         MotionEvent ev = motion(MotionEvent.ACTION_CANCEL, active, downTime, SystemClock.uptimeMillis());
         try {
-            InputManager.setDisplayId(ev, Hidden.displayId());
+            aim(ev);
             ServiceManager.getInputManager().injectInputEvent(ev, FINISH);
         } finally {
             ev.recycle();

@@ -231,10 +231,13 @@ impl Ring {
         secrets.dedup();
         let mut calls = json!(calls);
         super::secrets::hide_value(&mut calls, &secrets);
+        let mut kept = json!(k.steps.iter().map(|(_, step)| step).collect::<Vec<_>>());
+        super::secrets::left_to_a_person(&mut kept, &secrets);
         let mut steps = json!(
             k.steps
                 .iter()
-                .map(|(t, step)| json!({"t": ms(*t), "step": step}))
+                .zip(kept.as_array().into_iter().flatten())
+                .map(|((t, _), step)| json!({"t": ms(*t), "step": step}))
                 .collect::<Vec<_>>()
         );
         super::secrets::hide_value(&mut steps, &secrets);

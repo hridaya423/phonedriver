@@ -9,6 +9,11 @@ use serde_json::Value;
 
 /// Where the photo library keeps its originals, from what `simctl list devices -j` printed.
 pub fn dcim(devices: &str, udid: &str) -> Option<PathBuf> {
+    Some(data(devices, udid)?.join("Media").join("DCIM"))
+}
+
+/// The Simulator's data folder, from what `simctl list devices -j` printed.
+pub fn data(devices: &str, udid: &str) -> Option<PathBuf> {
     let devices: Value = serde_json::from_str(devices).ok()?;
     let data = devices["devices"]
         .as_object()?
@@ -17,7 +22,7 @@ pub fn dcim(devices: &str, udid: &str) -> Option<PathBuf> {
         .flatten()
         .find(|d| d["udid"] == udid)?["dataPath"]
         .as_str()?;
-    Some(Path::new(data).join("Media").join("DCIM"))
+    Some(PathBuf::from(data))
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {

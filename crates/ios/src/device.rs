@@ -17,6 +17,7 @@ use phonedriver_core::element::{Element, Role};
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::geometry::Size;
 use phonedriver_core::network::{LogWait, LogWaited};
+use phonedriver_core::notice::Notices;
 use phonedriver_core::raw::RawTree;
 use phonedriver_video::frame_store::{Frame, FrameStore};
 use serde_json::{Value, json};
@@ -292,8 +293,23 @@ impl Lazy {
     }
 
     /// Sends `req` to the runner once: an input that failed after it was sent may have reached the screen.
-    async fn send(&self, op: Op, req: Value) -> Result<Value> {
-        self.get().await?.client.request(op, req).await
+    async fn send<F: Future<Output = bool>>(
+        &self,
+        op: Op,
+        req: Value,
+        still_booted: impl FnOnce() -> F,
+    ) -> Result<Value> {
+        let runner = self.get().await?;
+        let sent = runner.client.request(op, req).await;
+        if !matches!(sent, Err(Error::DeviceGone { .. })) || !still_booted().await {
+            return sent;
+        }
+        // Seen with the runner killed between two calls (iOS 26.5 Simulator): the next `open` answered that the
+        // Simulator had been shut down, and said to boot it (decision D753).
+        self.forget(&runner).await;
+        Err(Error::Transport {
+            detail: "the XCTest runner stopped under this input, which may or may not have reached the screen; the next call starts another, and `phonedriver snapshot` shows the screen".into(),
+        })
     }
 
     /// Sends a read. A Simulator's runner that another process started and left (a `device_live` run) stopped while
@@ -364,9 +380,11 @@ pub struct IosDevice {
     activity: Arc<Activity>,
     events: broadcast::Sender<DeviceEvent>,
     poller: JoinHandle<()>,
+    follower: Option<JoinHandle<()>>,
     recording: tokio::sync::Mutex<Option<SimRecording>>,
     simio: Option<Arc<tokio::sync::Mutex<SimIo>>>,
     system: tokio::sync::OnceCell<std::path::PathBuf>,
+    data: tokio::sync::OnceCell<std::path::PathBuf>,
     /// What the Simulator said of its bars so far (decision D283).
     known: Arc<Mutex<Known>>,
     /// The screen width the status bar was last asked for: once per width, since a Simulator that said nothing about
@@ -752,14 +770,14 @@ impl IosDevice {
             keyboard: AtomicBool::new(false),
             followed: AtomicBool::new(frames.is_some()),
         });
-        if let Some(frames) = frames {
+        let follower = frames.map(|frames| {
             tokio::spawn(follow(
                 frames,
                 store.clone(),
                 activity.clone(),
                 events.clone(),
-            ));
-        }
+            ))
+        });
         let poller = tokio::spawn(poll(
             matches!(host, Host::Simulator),
             runner.clone(),
@@ -798,9 +816,11 @@ impl IosDevice {
             activity,
             events,
             poller,
+            follower,
             recording: tokio::sync::Mutex::new(None),
             simio: simio.map(|io| Arc::new(tokio::sync::Mutex::new(io))),
             system: tokio::sync::OnceCell::new(),
+            data: tokio::sync::OnceCell::new(),
             asked: Mutex::new(None),
             net: Arc::new(phonedriver_core::requests::Requests::default()),
             watch: Mutex::new(None),
@@ -930,14 +950,14 @@ impl IosDevice {
 
     async fn request(&self, op: Op, req: Value) -> Result<Value> {
         self.quiet_the_runner().await;
-        self.runner
-            .read(op, req, || async {
-                matches!(self.host, Host::Simulator)
-                    && crate::simulator::Simulator::list()
-                        .await
-                        .is_ok_and(|all| all.iter().any(|s| s.udid == self.udid))
-            })
-            .await
+        self.runner.read(op, req, || self.still_booted()).await
+    }
+
+    async fn still_booted(&self) -> bool {
+        matches!(self.host, Host::Simulator)
+            && crate::simulator::Simulator::list()
+                .await
+                .is_ok_and(|all| all.iter().any(|s| s.udid == self.udid))
     }
 
     /// Sends an input to the runner once an earlier tap is confirmed. A tap answered early is asked after at once,
@@ -950,12 +970,12 @@ impl IosDevice {
             return Err(before_this(e));
         }
         let early = req["early"] == true;
-        let reply = self.runner.send(op, req).await?;
+        let reply = self.runner.send(op, req, || self.still_booted()).await?;
         if early {
             let runner = self.runner.clone();
             tokio::spawn(async move {
                 *tap = runner
-                    .send(Op::Gesture, json!({"op": "landed"}))
+                    .send(Op::Gesture, json!({"op": "landed"}), || async { false })
                     .await
                     .err();
             });
@@ -1215,6 +1235,9 @@ impl IosDevice {
 impl Drop for IosDevice {
     fn drop(&mut self) {
         self.poller.abort();
+        if let Some(follower) = &self.follower {
+            follower.abort();
+        }
         if matches!(self.host, Host::Simulator) {
             restore_xctest_log(&self.udid, &self.runner.home);
         }
@@ -2481,6 +2504,33 @@ impl Device for IosDevice {
         Ok(serde_json::from_value(reply).ok())
     }
 
+    async fn notifications(&self) -> Result<Notices> {
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Notifications,
+                reason: "a physical iPhone's notifications cannot be listed; an Android device's and an iOS Simulator's can",
+            });
+        }
+        let data = self
+            .data
+            .get_or_try_init(|| async {
+                let devices = crate::simulator::devices_holding(&self.udid).await?;
+                crate::simfiles::data(&devices, &self.udid).ok_or_else(|| Error::Transport {
+                    detail: format!(
+                        "simctl does not say where the data of Simulator {} is",
+                        self.udid
+                    ),
+                })
+            })
+            .await?;
+        Ok(Notices {
+            now_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
+            notices: crate::simnotify::read(data).map_err(|detail| Error::Transport { detail })?,
+        })
+    }
+
     async fn foreground(&self) -> Result<Option<AppId>> {
         self.await_tap().await;
         if let (true, Some(simio)) = (self.reads.simio.load(Ordering::Relaxed), &self.simio)
@@ -3035,6 +3085,62 @@ mod tests {
         assert!(!until_locked(&never, LOCK_SETTLE).await);
     }
 
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_dropped_connection_ends_the_helper_that_followed_the_simulators_screen() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            "#!/bin/sh\necho $$ > \"$0.pid\"\necho '{\"ok\":true}'\nexec sleep 30\n",
+        );
+        let frames = Frames::start(home.path(), "U-FOLLOWED", POLL_SCALE)
+            .await
+            .unwrap();
+        let pid_file = std::fs::read_dir(home.path().join("simio"))
+            .unwrap()
+            .map(|dir| dir.unwrap().path().join("simio.pid"))
+            .next()
+            .unwrap();
+        let pid = std::fs::read_to_string(pid_file).unwrap();
+        let alive = || {
+            let ps = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", pid.trim()])
+                .output()
+                .unwrap();
+            let state = String::from_utf8_lossy(&ps.stdout);
+            !state.trim().is_empty() && !state.trim_start().starts_with('Z')
+        };
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-FOLLOWED".into(),
+            udid: "U-FOLLOWED".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-FOLLOWED", home.path()),
+            simio: None,
+            frames: Some(frames),
+            simio_reads: false,
+            ready_wait: Duration::ZERO,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(alive());
+        drop(device);
+        for _ in 0..100 {
+            if !alive() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let _ = std::process::Command::new("kill").arg(pid.trim()).status();
+        panic!("the helper outlived the connection");
+    }
+
     #[test]
     fn only_the_fifteen_seconds_after_a_launch_wait_longer() {
         assert_eq!(read_wait(None), Duration::from_secs(5));
@@ -3412,12 +3518,32 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn an_input_to_a_runner_that_stopped_says_so_and_the_next_goes_to_a_new_one() {
+            let (lazy, token, _home) = lazy("LOST-NEXT").await;
+            let _first = fake::runner(&token, "LOST-NEXT", "first", Some(0)).await;
+            let tap = || json!({"op": "tap", "x": 10, "y": 10});
+            let r = lazy.send(Op::Gesture, tap(), || async { true }).await;
+            assert!(
+                matches!(&r, Err(Error::Transport { detail }) if detail.contains("runner stopped")),
+                "{r:?}"
+            );
+            let mut second = fake::runner(&token, "LOST-NEXT", "second", None).await;
+            let r = lazy.send(Op::Gesture, tap(), || async { true }).await;
+            assert_eq!(r.unwrap()["from"], "second");
+            assert_eq!(second.recv().await.unwrap()["op"], "tap");
+        }
+
+        #[tokio::test]
         async fn an_input_is_sent_once_whatever_fails_after_it() {
             let (lazy, token, _home) = lazy("LOST-INPUT").await;
             let mut first = fake::runner(&token, "LOST-INPUT", "first", Some(0)).await;
             let mut second = fake::runner(&token, "LOST-INPUT", "second", None).await;
             let r = lazy
-                .send(Op::Gesture, json!({"op": "tap", "x": 10, "y": 10}))
+                .send(
+                    Op::Gesture,
+                    json!({"op": "tap", "x": 10, "y": 10}),
+                    || async { false },
+                )
                 .await;
             assert!(gone(&r), "{r:?}");
             assert_eq!(first.recv().await.unwrap()["op"], "tap");

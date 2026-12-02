@@ -3,6 +3,7 @@ package dev.phonedriver.testbed;
 import android.Manifest;
 import android.app.Activity;
 import android.app.DatePickerDialog;
+import android.os.Build;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -85,6 +86,12 @@ final class Forms {
         return r;
     }
 
+    private static void state(View v, CharSequence description) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            v.setStateDescription(description);
+        }
+    }
+
     static View screen(Activity a) {
         LinearLayout root = new LinearLayout(a);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -108,14 +115,14 @@ final class Forms {
         String[] plans = {"Free", "Pro", "Team"};
         plan.setAdapter(new ArrayAdapter<>(a, android.R.layout.simple_spinner_dropdown_item, plans));
         plan.setContentDescription("Plan");
-        plan.setStateDescription(plans[0]);
+        state(plan, plans[0]);
         plan.setOnItemSelectedListener(
                 new AdapterView.OnItemSelectedListener() {
                     boolean first = true;
 
                     @Override
                     public void onItemSelected(AdapterView<?> p, View v, int i, long id) {
-                        plan.setStateDescription(plans[i]);
+                        state(plan, plans[i]);
                         if (first) {
                             first = false;
                             return;
@@ -138,14 +145,14 @@ final class Forms {
         Button date = new Button(a);
         date.setText("Date");
         date.setAllCaps(false);
-        date.setStateDescription("2026-01-15");
+        state(date, "2026-01-15");
         date.setOnClickListener(
                 v -> new DatePickerDialog(
                                 a,
                                 0,
                                 (d, y, m, day) -> {
                                     String iso = String.format(Locale.ROOT, "%04d-%02d-%02d", y, m + 1, day);
-                                    date.setStateDescription(iso);
+                                    state(date, iso);
                                     log("date", iso);
                                 },
                                 2026,
