@@ -7174,3 +7174,13 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Proof.** `--test all aimed_ios::an_address_that_ends_the_app_in_front_says_so_as_a_tap_does`, red then green. Live after: the reply ends `crashed: dev.phonedriver.testbed stopped during this action`, `bug` waits for macOS's report and marks the step, and a replay of its steps prints `· crashed:` on that line.
 
 **Limits.** An address that starts an app which was not in front, and crashes it, is not read: which app took the address is not known on a Simulator.
+
+## D631. A report names a device by its type or model, never by the name its owner gave it (2026-12-02, amends D292)
+
+**Why.** `why` and `bug` are made to be handed on, and a Simulator's `model` is its name: a report said `Device: pd-v3-demo, iOS 26.5`, and a person's name in it would have gone with it. The issue template asks for `phonedriver doctor`'s output, which listed Simulators by name and an iPhone by its owner's (`DeviceName`).
+
+**Choice.** A device whose `info().model` is a given name says what a report calls it (`Device::shared_model`: a Simulator, `<device type> Simulator`). The daemon keeps that with the kept calls, so a report after `release` has it too, and `why::shared` writes it as the model and replaces the name in every string. A `why` with no screen kept no longer takes an iPhone's model from its listing. `doctor` prints a Simulator's device type and an iPhone's model. `devices` still prints names: it is the list a device is picked from.
+
+**Proof.** `--test all replay::what_why_and_bug_write_holds_no_name_a_person_gave_the_device` (held and released: page, steps files, `bug --md`, README) and `doctor::tests::no_name_a_person_gave_a_device_is_printed_since_the_output_is_pasted_into_issues`, both red then green. LIVEPROOF631
+
+**Limits.** A name of 3 characters or fewer is replaced only where it is a whole value, and a name the app itself shows in a screenshot stays.

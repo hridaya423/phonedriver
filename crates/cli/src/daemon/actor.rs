@@ -1106,6 +1106,7 @@ impl Actor {
             }
         });
         self.recent = Some((self.now(), Input::WindowChanged));
+        self.why.named(&*device);
         self.live = Some(Live {
             device,
             display,

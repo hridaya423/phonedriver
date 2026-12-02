@@ -98,6 +98,7 @@ pub struct FakeDevice {
     back_via: Option<&'static str>,
     bars: Vec<Rect>,
     web_page_lags: bool,
+    shared_model: Option<String>,
     trees: Mutex<Vec<RawTree>>,
     calls: Mutex<Vec<Call>>,
     clipboard: Mutex<Option<String>>,
@@ -208,6 +209,7 @@ impl FakeDevice {
             back_via: None,
             bars: Vec::new(),
             web_page_lags: false,
+            shared_model: None,
             info: DeviceInfo {
                 id: "fake:1".into(),
                 model: "Fake".into(),
@@ -511,6 +513,13 @@ impl FakeDevice {
 
     pub fn with_id(mut self, id: &str) -> FakeDevice {
         self.info.id = id.into();
+        self
+    }
+
+    /// A device its owner named `given`, which a shared report calls `shared`.
+    pub fn given_name(mut self, given: &str, shared: &str) -> FakeDevice {
+        self.info.model = given.into();
+        self.shared_model = Some(shared.into());
         self
     }
 
@@ -1182,6 +1191,10 @@ impl Device for FakeDevice {
 
     fn web_page_lags(&self) -> bool {
         self.web_page_lags
+    }
+
+    fn shared_model(&self) -> Option<String> {
+        self.shared_model.clone()
     }
 
     async fn read_what_scrolls(&self) -> bool {

@@ -2175,6 +2175,54 @@ async fn what_why_writes_names_no_device_id_and_no_folder_of_this_computer() {
     );
 }
 
+/// A report is made to be handed on, so a name its owner gave the device is nowhere in it: a Simulator goes by its
+/// device type (a report from a named Simulator said `Device: <that name>, iOS 26.5`).
+#[tokio::test(flavor = "multi_thread")]
+async fn what_why_and_bug_write_holds_no_name_a_person_gave_the_device() {
+    const NAME: &str = "Quillon's test phone";
+    for released in [false, true] {
+        let fake = Arc::new(
+            FakeDevice::new(vec![field("")])
+                .with_id("sim:FAKE-UDID")
+                .given_name(NAME, "iPhone 17 Simulator"),
+        );
+        fake.install(&[("com.example", "Example")]);
+        let (home, socket) = served_from(Arc::new(Itself(fake.clone()))).await;
+        for args in [
+            &["launch", "com.example", "--restart"][..],
+            &["tap", "Field"],
+        ] {
+            let (ok, shown) = run(&home, &socket, args).await;
+            assert!(ok, "{args:?}: {shown}");
+        }
+        if released {
+            let (ok, shown) = run(&home, &socket, &["release"]).await;
+            assert!(ok, "{shown}");
+        }
+        let away = tempfile::tempdir().unwrap();
+        let page = away.path().join("run.html");
+        let (ok, shown) = run(&home, &socket, &["why", "-o", page.to_str().unwrap()]).await;
+        assert!(ok, "{shown}");
+        let mut written = vec![
+            std::fs::read_to_string(&page).unwrap(),
+            std::fs::read_to_string(away.path().join("run.steps")).unwrap(),
+        ];
+        let (ok, md) = run(&home, &socket, &["bug", "--md"]).await;
+        assert!(ok, "{md}");
+        assert!(md.contains("Device: iPhone 17 Simulator, "), "{md}");
+        written.push(md);
+        let report = away.path().join("report");
+        let (ok, shown) = run(&home, &socket, &["bug", "-o", report.to_str().unwrap()]).await;
+        assert!(ok, "{shown}");
+        for name in ["README.md", "steps.steps"] {
+            written.push(std::fs::read_to_string(report.join(name)).unwrap());
+        }
+        for kept in written {
+            assert!(!kept.contains("Quillon"), "released={released}:\n{kept}");
+        }
+    }
+}
+
 /// Decision D502: the screen a bug report holds is a snapshot, whose first line names the device by its id.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_bug_writes_names_no_device_id() {

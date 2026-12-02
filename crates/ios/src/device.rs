@@ -357,6 +357,8 @@ enum Host {
 pub struct IosDevice {
     host: Host,
     info: DeviceInfo,
+    /// A Simulator's device type, for a report; its name is its owner's.
+    shared_model: Option<String>,
     screen: Mutex<Size>,
     udid: String,
     runner: Arc<Lazy>,
@@ -622,7 +624,7 @@ impl IosDevice {
                 hello.locked,
             )
         };
-        IosDevice::assemble(Parts {
+        let mut device = IosDevice::assemble(Parts {
             host: Host::Simulator,
             id: format!("sim:{}", sim.udid),
             udid: sim.udid.clone(),
@@ -638,7 +640,9 @@ impl IosDevice {
             ready_wait,
             accessibility: Some(accessibility),
             home_indicator,
-        })
+        })?;
+        device.shared_model = Some(format!("{} Simulator", sim.kind));
+        Ok(device)
     }
 
     /// The Runner tier on a attached physical device: builds the runner signed with `team`, starts it and reaches its
@@ -759,6 +763,7 @@ impl IosDevice {
             events.clone(),
         ));
         Ok(IosDevice {
+            shared_model: None,
             host,
             info: DeviceInfo {
                 id,
@@ -1272,6 +1277,10 @@ async fn installed_apps(services: &mut Services, id: &str) -> Result<Vec<App>> {
 impl Device for IosDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
+    }
+
+    fn shared_model(&self) -> Option<String> {
+        self.shared_model.clone()
     }
 
     async fn tree(&self) -> Result<RawTree> {
