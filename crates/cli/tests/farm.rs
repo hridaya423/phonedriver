@@ -888,6 +888,10 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         ("why", &[]),
         ("mcp", &[]),
         ("expose", &["com.example", "--list"]),
+        ("perf", &[]),
+        ("storage", &["com.example"]),
+        ("drain", &["com.example", "--begin"]),
+        ("routes", &["com.example"]),
     ];
     let mut wrong = Vec::new();
     for command in &commands {
