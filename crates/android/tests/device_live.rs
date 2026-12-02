@@ -476,6 +476,14 @@ async fn two_lanes_of_one_phone_take_their_own_taps_at_the_same_time() {
         .await
         .expect("the daemon's own newer connection takes lane a (D515)");
     assert_eq!(again.info().id, format!("android:{serial}+a"));
+    again
+        .launch(&AppId(testbed::PACKAGE.into()), false)
+        .await
+        .unwrap();
+    again
+        .screenshot(Quality(100))
+        .await
+        .expect("the newer connection to lane a has a picture while the older one is held");
     assert!(
         a.tree().await.is_err(),
         "the older connection to lane a stayed open"
