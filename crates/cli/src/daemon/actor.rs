@@ -35,6 +35,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use self::orders::Standing;
+use self::press::Press;
 use super::DeviceSource;
 use super::checkbox;
 use super::journal::{self, Kept};
@@ -112,6 +113,8 @@ const READ_LAG: Duration = Duration::from_millis(120);
 const FIRST_READ_MIN_WINDOW: Duration = Duration::from_millis(400);
 const FIRST_READ: Duration = Duration::from_millis(100);
 const TOGGLE_WAIT: Duration = Duration::from_secs(3);
+/// How long a tap on a control with a state of its own waits for the state to show, when the screen after it does not.
+const CONFIRM_WAIT: Duration = Duration::from_secs(1);
 const MAX_CHECKBOXES: usize = 16;
 const TREE_STEP: Duration = Duration::from_millis(100);
 /// How long a settle about to say `no change` waits for frames the device says it presented and the video has not
@@ -363,6 +366,7 @@ pub fn spawn(
         cold_until: None,
         keyboard_seen: false,
         keyboard_since: None,
+        aimed_on: None,
         warm: None,
         started_cold: false,
         awake: None,
@@ -585,6 +589,8 @@ struct Actor {
     keyboard_seen: bool,
     /// When the reads began to list the keyboard that is listed now.
     keyboard_since: Option<Instant>,
+    /// The screen the last tap was aimed on, for what a tap on a control with a state is checked against (D379).
+    aimed_on: Option<Rendered>,
     /// `Some` while a call with standing orders runs; a `launch` or `open` then sets it to whether the app it brought
     /// to the front already had a process, so its first screen is the page it was left on (D176).
     warm: Option<bool>,
@@ -656,6 +662,7 @@ mod ops;
 mod orders;
 mod person;
 pub mod pick;
+mod press;
 mod report;
 pub mod set;
 mod sight;

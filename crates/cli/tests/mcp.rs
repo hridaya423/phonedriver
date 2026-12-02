@@ -1941,6 +1941,53 @@ async fn logs_take_since_and_replay_takes_screens_inside_its_folder_and_snapshot
 }
 
 #[tokio::test]
+async fn replay_fails_a_tap_that_did_not_select_its_tab() {
+    let bar = |selected: &str| {
+        let flag = |l: &str| if l == selected { "vVes" } else { "vVe" };
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+            {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+            {{"p":0,"w":1,"cls":"com.google.android.material.tabs.TabLayout$TabView","text":"Home","b":[0,700,180,760],"f":"{}","a":["tap"]}},
+            {{"p":0,"w":1,"cls":"com.google.android.material.tabs.TabLayout$TabView","text":"Search","b":[180,700,360,760],"f":"{}","a":["tap"]}}]}}"#,
+            flag("Home"),
+            flag("Search")
+        );
+        phonedriver_core::raw::RawTree::from_android_json(
+            &json,
+            phonedriver_core::geometry::Scale { density: 1.0 },
+        )
+        .unwrap()
+    };
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![bar(
+        "Home",
+    )]));
+    let rig = rig_with(fake.clone()).await;
+    let file = rig.home.path().join("tab.steps");
+    std::fs::write(
+        &file,
+        format!(
+            "{}\n",
+            json!({"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "Search"}}}, "changed": true})
+        ),
+    )
+    .unwrap();
+    let path = file.to_str().unwrap();
+    let r = rig.call("replay", json!({"file": path})).await;
+    let text = texts(&r).join("\n");
+    assert_eq!(r.is_error, Some(true), "{text}");
+    assert!(
+        text.starts_with(
+            "step 1 of 1 (tap \"Search\") failed: not confirmed: \"Search\" is not selected"
+        ),
+        "{text}"
+    );
+    fake.set_tree(bar("Home"));
+    fake.on_gesture(move |_| Some(vec![bar("Search")]));
+    let r = rig.call("replay", json!({"file": path})).await;
+    assert!(texts(&r)[0].starts_with("replayed 1 step in "), "{r:?}");
+}
+
+#[tokio::test]
 async fn replay_saves_only_a_steps_file_inside_its_folder_and_over_nothing_but_steps() {
     let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![tree(&[
         "One",

@@ -607,6 +607,39 @@ impl Actor {
         e
     }
 
+    /// A tap on a control with a state of its own is confirmed by that state in the screen after it, not by any change:
+    /// a keyboard leaving the screen changes the tree whether or not the tap reached the control (D379).
+    pub(super) async fn confirm(
+        &mut self,
+        s: &mut Session,
+        press: Press,
+        mut r: ActionResult,
+    ) -> Result<ActionResult, Error> {
+        let started = Instant::now();
+        let mut now = None;
+        let verdict = loop {
+            let seen = press.verdict(now.as_ref().or(s.last.as_ref()));
+            match seen {
+                Some(false) if started.elapsed() < CONFIRM_WAIT => {
+                    tokio::time::sleep(TREE_STEP).await;
+                    now = Some(self.fresh(s).await?);
+                }
+                other => break other,
+            }
+        };
+        if verdict == Some(false) {
+            let shows = press.words();
+            r.summary = format!("{}{shows}", crate::wire::NOT_CONFIRMED);
+            r.verified = Some(false);
+            r.unverified = Some(crate::daemon::verify::Unverified {
+                shows,
+                hint: "the tap may not have reached it (a keyboard that was leaving takes a touch): `snapshot` shows the screen as it is, and the same tap again is safe when it is still off".into(),
+                wrong: false,
+            });
+        }
+        Ok(r)
+    }
+
     /// A web checkbox or radio repaints after the screen has looked settled (up to 3 s on a page that has just loaded in the
     /// emulator), so a read right away still shows the old state and the reply says nothing changed.
     pub(super) async fn await_toggle(

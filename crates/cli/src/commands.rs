@@ -3946,6 +3946,17 @@ impl Replay {
             }
             return Err(refused(&why));
         }
+        if r["verified"] == false
+            && r["summary"]
+                .as_str()
+                .is_some_and(|w| w.starts_with(crate::wire::NOT_CONFIRMED))
+        {
+            let mut why = r["summary"].as_str().unwrap_or_default().to_string();
+            if let Some(hint) = r["unverified"]["hint"].as_str() {
+                why.push_str(&format!(" ({hint})"));
+            }
+            return Err(refused(&why));
+        }
         if submit {
             let mut enter = act(json!({"kind": "press", "key": "enter"}));
             add_saved_orders(&mut enter, saved).map_err(Failure::Local)?;
@@ -5027,8 +5038,15 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         return Ok(result.to_string());
     }
     let r: ActionResult = decode(result)?;
-    let mut head = format!("ok {}", r.summary);
+    let unconfirmed =
+        r.verified == Some(false) && r.summary.starts_with(crate::wire::NOT_CONFIRMED);
+    let mut head = if unconfirmed {
+        r.summary.clone()
+    } else {
+        format!("ok {}", r.summary)
+    };
     match (&r.verified, &r.unverified) {
+        _ if unconfirmed => {}
         (Some(true), _) => head.push_str(" · verified"),
         (Some(false), Some(u)) => head.push_str(&format!(" · NOT verified: {}", u.shows)),
         (Some(false), None) => head.push_str(" · NOT verified"),

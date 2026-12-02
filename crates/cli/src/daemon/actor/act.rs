@@ -45,7 +45,9 @@ impl Actor {
             });
         }
         let now = self.fresh(s).await?;
-        s.resolve(target, &now)
+        let resolved = s.resolve(target, &now);
+        self.aimed_on = Some(now);
+        resolved
     }
 
     /// Wakes a dark screen, swipes a swipe-only lock screen away, and refuses a PIN lock (architecture 6.3).
@@ -507,6 +509,13 @@ impl Actor {
                 let approved = self
                     .guard_tap(s, &consent, &target, found.as_ref(), at)
                     .await?;
+                let press = Press::of(
+                    self.aimed_on.as_ref(),
+                    found.as_ref(),
+                    count.unwrap_or(1),
+                    long.is_some(),
+                    p.settle,
+                );
                 let started = self.begin_action();
                 self.bars_touched = device
                     .system_bars()
@@ -560,7 +569,12 @@ impl Actor {
                 if !p.settle {
                     return Ok(landed(r));
                 }
-                Box::pin(self.after_the_press(s, r, ripple_only, cfg, summary, at, target)).await
+                let r = Box::pin(self.after_the_press(s, r, ripple_only, cfg, summary, at, target))
+                    .await?;
+                match press {
+                    Some(press) => self.confirm(s, press, r).await,
+                    None => Ok(r),
+                }
             }
             Action::Swipe {
                 direction,
