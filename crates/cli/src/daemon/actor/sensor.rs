@@ -209,10 +209,15 @@ impl Actor {
         self.device()?.sensor(SensorOp::Posture(posture)).await?;
         s.journal
             .push(journal::call("posture", json!({"state": posture.name()})));
-        Ok(json!({
-            "summary": format!("posture {} · the hinge is at {}°; undo with `posture open`", posture.name(), posture.angle()),
-            "state": posture.name(),
-        }))
+        let mut summary = format!(
+            "posture {} · the hinge is at {}°",
+            posture.name(),
+            posture.angle()
+        );
+        if posture != Posture::Open {
+            summary.push_str("; undo with `posture open`");
+        }
+        Ok(json!({"summary": summary, "state": posture.name()}))
     }
 }
 

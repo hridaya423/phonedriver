@@ -114,6 +114,13 @@ async fn a_posture_is_told_to_the_device_and_the_step_is_kept() {
 }
 
 #[tokio::test]
+async fn opening_a_posture_offers_nothing_to_undo() {
+    let (d, _fake, _home) = rig();
+    let said = call(&d, "posture", json!({"state": "open"})).await.unwrap();
+    assert_eq!(said["summary"], "posture open · the hinge is at 180°");
+}
+
+#[tokio::test]
 async fn an_unknown_posture_names_the_ones_there_are() {
     let (d, fake, _home) = rig();
     let said = call(&d, "posture", json!({"state": "tent2"}))
