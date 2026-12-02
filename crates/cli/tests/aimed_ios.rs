@@ -921,3 +921,65 @@ async fn an_address_that_ends_the_app_in_front_says_so_as_a_tap_does() {
         }
     }
 }
+
+/// A link can start an app that was not in front and crash it before the reply, which showed the home screen alone
+/// (the gap D630 left): on a Simulator the app is the one installed app that claims the link's scheme.
+#[tokio::test(start_paused = true)]
+async fn an_address_that_starts_an_app_and_crashes_it_names_that_app() {
+    use phonedriver_core::routes::{Link, Path, Routes};
+    let claims = Routes {
+        links: vec![Link {
+            scheme: "shop".into(),
+            host: None,
+            path: Path::Any,
+            activity: String::new(),
+        }],
+        exported: Vec::new(),
+    };
+    let alone = &[("com.example", "Example"), (HOME, "SpringBoard")][..];
+    let both = &[("com.example", "Example"), ("com.other.app", "Other")][..];
+    for (from, apps, running, url, blamed) in [
+        (HOME, alone, &[][..], "shop://boom", Some("com.example")),
+        (HOME, alone, &["com.example"][..], "shop://boom", None),
+        (
+            "com.mail",
+            alone,
+            &["com.mail"][..],
+            "SHOP://boom",
+            Some("com.example"),
+        ),
+        (HOME, alone, &[][..], "mail://boom", None),
+        (HOME, both, &[][..], "shop://boom", None),
+    ] {
+        let fake = Arc::new(
+            FakeDevice::new(vec![screen(from, &["Inbox"], false)])
+                .with_id("sim:FAKE-UDID")
+                .with_routes(claims.clone()),
+        );
+        fake.install(apps);
+        let home = tempfile::tempdir().unwrap();
+        let d = Daemon::new(
+            Arc::new(OneDevice(fake.clone())),
+            Config {
+                home: home.path().to_path_buf(),
+            },
+        );
+        fake.set_foreground(Some(AppId(from.into())));
+        fake.set_running(running);
+        fake.answer_logs(report(None));
+        let later = fake.clone();
+        fake.on_open(move |_| {
+            later.set_trees(vec![screen(HOME, &["Fitness", "Watch"], false)]);
+            None
+        });
+        d.call("default", "snapshot", json!({})).await.unwrap();
+        let r = act(&d, json!({"action": {"kind": "open", "url": url}}))
+            .await
+            .unwrap();
+        assert_eq!(
+            r["crashed"]["app"].as_str(),
+            blamed,
+            "{from} {url} running={running:?}: {r:#}"
+        );
+    }
+}

@@ -160,6 +160,7 @@ fn read(config: Option<PathBuf>) -> Result<(PathBuf, config::File), String> {
             })?
         }
     };
+    let path = std::path::absolute(&path).unwrap_or(path);
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let file = config::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;

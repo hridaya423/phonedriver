@@ -25,7 +25,7 @@ fn a_modal_is_in_front(screen: Option<&Rendered>) -> bool {
     })
 }
 
-const PROCESS_ENDED: &str =
+pub(super) const PROCESS_ENDED: &str =
     "the app's process ended during this step; macOS had written no crash report yet";
 
 /// How long a launch looks for a Simulator app's crash report after the app is gone: 4 looks, 250 ms apart.
@@ -299,6 +299,11 @@ impl Actor {
         }
         let leaves = matches!(&p.action, Action::Launch { .. } | Action::Open { .. });
         let launches = matches!(&p.action, Action::Launch { .. });
+        let link = match &p.action {
+            Action::Open { url, .. } => Some(url.clone()),
+            _ => None,
+        };
+        self.opened = None;
         let mut standing = Standing::of(&p, leaves, s.last.clone())?;
         if matches!(p.action, Action::Set { .. }) {
             standing.orders.clear();
@@ -375,6 +380,7 @@ impl Actor {
                 return Err(e);
             }
         };
+        let was_front = front.clone();
         if let Some(app) = front.filter(|_| !launches && result.observation.kind == Kind::Full) {
             let t = Instant::now();
             let asked = LogRequest {
@@ -411,6 +417,13 @@ impl Actor {
                 result.crashed = Some(Crashed { app, what });
             }
             self.lap("crash_log", t);
+        }
+        if let Some(link) = link.filter(|_| result.crashed.is_none()) {
+            let t = Instant::now();
+            result.crashed = self
+                .linked_app_crashed(s, &link, was_front.as_deref(), began, sent)
+                .await?;
+            self.lap("link_crash", t);
         }
         s.idle = match s.idle.take() {
             _ if !result.settled || result.changed => None,
@@ -1154,6 +1167,7 @@ impl Actor {
                 let t = Instant::now();
                 let handler = device.open_url(&Url(url.clone()), target.as_ref()).await?;
                 self.lap("open_url", t);
+                self.opened = target.clone().or_else(|| handler.clone());
                 if self.warm.is_some() {
                     self.warm =
                         Some(running == Some(true) || (handler.is_some() && handler == leaving));

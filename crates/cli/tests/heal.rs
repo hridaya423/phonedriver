@@ -6,7 +6,7 @@ use phonedriver::daemon::{Config, Daemon};
 use phonedriver_core::device::Device;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
-use phonedriver_core::testing::FakeDevice;
+use phonedriver_core::testing::{Call, FakeDevice};
 use serde_json::{Value, json};
 
 fn grid(row: &[(&str, &str)]) -> RawTree {
@@ -195,6 +195,36 @@ async fn a_control_that_spends_or_deletes_is_never_rebound_to_or_from() {
         .unwrap_err();
     assert!(e.message.contains("spends or deletes"), "{}", e.message);
     let _ = &from.fake;
+}
+
+/// A target a run fills from `--var` is the caller's word for what to tap, and what stood where the saved value had is
+/// not it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_target_filled_from_a_variable_is_never_healed_to_another_control() {
+    for (target, heals) in [("{{plan}}", false), ("b7", true)] {
+        let fake = Arc::new(FakeDevice::new(vec![row(&["b4", "b5", "b6", "Starter"])]));
+        let device: Arc<dyn Device> = fake.clone();
+        let (home, socket) = crate::replay::served_from(Arc::new(OneDevice(device))).await;
+        let file = home.path().join("plan.steps");
+        let steps = json!({"method": "act",
+            "params": {"action": {"kind": "tap", "target": {"text": target, "role": "button"}}},
+            "near": near_b7()})
+        .to_string()
+            + "\n";
+        std::fs::write(&file, &steps).unwrap();
+        let mut args = vec!["replay", file.to_str().unwrap(), "--heal", "--write"];
+        if !heals {
+            args.extend(["--var", "plan=Platinum"]);
+        }
+        let (ok, shown) = crate::replay::run(&home, &socket, &args).await;
+        let tapped = fake.calls().iter().any(|c| matches!(c, Call::Gesture(_)));
+        assert_eq!((ok, tapped), (heals, heals), "{target}: {shown}");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap() != steps,
+            heals,
+            "{target}: {shown}"
+        );
+    }
 }
 
 async fn heal_on(id: &str) -> Result<Value, RpcError> {

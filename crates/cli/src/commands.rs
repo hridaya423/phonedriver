@@ -2414,6 +2414,7 @@ async fn execute_verb(
                 ));
             }
             let mut run = Replay::read(&steps_file(&file), from, vars)?;
+            run.folder = g.folder.clone();
             run.people = people;
             run.screens = screens;
             run.any_build = any_build;
@@ -2815,6 +2816,7 @@ async fn execute_verb(
             } else {
                 json!({"action": action, "app": target, "permissions": permissions})
             };
+            let p = from_here(p, g.folder.as_deref())?;
             let r = client.call("app", with(p)).await?;
             if g.json {
                 return Ok(r.to_string());
@@ -3026,7 +3028,7 @@ async fn execute_verb(
                 (std::env::home_dir().unwrap_or_default(), "~"),
             ]
             .map(|(f, words)| (f.display().to_string(), words));
-            let id = d["device"].clone();
+            let (id, named) = (d["device"].clone(), d["named"].clone());
             let d = crate::why::shared(&d, &folders);
             let shot = match client
                 .call("screenshot", with(json!({"marks": false, "inline": true})))
@@ -3058,7 +3060,7 @@ async fn execute_verb(
                 .map(|r| show_requests(&r, true));
             let steps_text: String = steps.iter().map(|s| format!("{s}\n")).collect();
             let seen = crate::why::shared(
-                &json!({"device": id, "screen": screen, "requests": requests}),
+                &json!({"device": id, "named": named, "screen": screen, "requests": requests}),
                 &folders,
             );
             let extra = crate::bug::Extras {
@@ -4701,6 +4703,21 @@ fn own_params(params: &Value) -> Value {
     params
 }
 
+/// An `app` call as the daemon takes it. The daemon runs in a folder of its own, so an install's `path` goes absolute,
+/// against `folder` (the MCP server's) or the working directory, and `given` keeps it as written for the saved step.
+fn from_here(mut params: Value, folder: Option<&std::path::Path>) -> Result<Value, Failure> {
+    if params["action"] == "install"
+        && let Some(given) = params["path"].as_str().map(str::to_string)
+    {
+        let path = folder.map_or_else(|| PathBuf::from(&given), |f| f.join(&given));
+        let path = std::path::absolute(path)
+            .map_err(|e| Failure::Local(format!("cannot resolve {given}: {e}")))?;
+        params["path"] = json!(path);
+        params["given"] = json!(given);
+    }
+    Ok(params)
+}
+
 fn secret_hint(why: &NoSecret, n: usize, total: usize) -> String {
     let first = match why {
         NoSecret::NoVariable => format!(
@@ -5027,6 +5044,8 @@ pub(crate) struct Replay {
     /// Find the control of a step again when it is gone (decision D385), and write the steps back when asked.
     pub heal: bool,
     pub write: bool,
+    /// The steps whose target holds a blank: what fills it is the caller's word, so none of them is healed (D665).
+    blanked: std::collections::BTreeSet<usize>,
     /// The people the steps name, when the file is a scene (decision D340).
     pub names: Vec<String>,
     /// The device given to each of them.
@@ -5039,6 +5058,8 @@ pub(crate) struct Replay {
     pub chaos: Option<crate::chaos::Chaos>,
     /// Reads the screen, picture and time after each step, for `diff-builds`.
     pub watch: Option<crate::diffbuilds::Watch>,
+    /// Where a step's install path is looked for: the MCP server's folder, else the working directory.
+    pub folder: Option<PathBuf>,
 }
 
 /// ` · crashed: <what>` for a replayed step after which the app stopped, so a replay of a bug report shows the bug.
@@ -5096,6 +5117,16 @@ impl Replay {
         let id = variables::run_id();
         values.insert(variables::RUN.into(), id.clone());
         let name = file.display().to_string();
+        let blanked = steps
+            .iter()
+            .enumerate()
+            .filter(|(_, step)| {
+                ["target", "into"]
+                    .iter()
+                    .any(|field| !variables::names_in(&step["params"]["action"][field]).is_empty())
+            })
+            .map(|(i, _)| i)
+            .collect();
         let (steps, used) = variables::fill(&steps, from, &values)
             .map_err(|missing| missing_variables(&name, &missing))?;
         Ok(Replay {
@@ -5110,12 +5141,14 @@ impl Replay {
             keep_going: false,
             heal: false,
             write: false,
+            blanked,
             names,
             people: Vec::new(),
             probe: None,
             shots: None,
             chaos: None,
             watch: None,
+            folder: None,
         })
     }
 
@@ -5461,7 +5494,7 @@ impl Replay {
             let mut hint = None;
             let mended;
             let mut mended_note = None;
-            let step = if self.heal {
+            let step = if self.heal && !self.blanked.contains(&i) {
                 match heal_step(client, with, step).await {
                     Ok(Some((new, record))) => {
                         mended_note = record["why"].as_str().map(str::to_string);
@@ -5593,10 +5626,16 @@ impl Replay {
                 (
                     None,
                     Some(
-                        method @ ("wait" | "check" | "shell" | "setting" | "app" | "location"
-                        | "network" | "posture"),
+                        method @ ("wait" | "check" | "shell" | "setting" | "location" | "network"
+                        | "posture"),
                     ),
                 ) => client.call(method, with(own_params(&step["params"]))).await,
+                (None, Some("app")) => {
+                    match from_here(own_params(&step["params"]), self.folder.as_deref()) {
+                        Ok(params) => client.call("app", with(params)).await,
+                        Err(e) => Err(e),
+                    }
+                }
                 (None, Some("camera")) => {
                     let mut params = own_params(&step["params"]);
                     let from = params
@@ -7107,6 +7146,10 @@ fn stop_daemon() -> ExitCode {
     if left > 0 {
         println!("ended {left} iOS runner a daemon that was killed had left running");
     }
+    phonedriver_ios::simulator::keep_forks_in(socket::home().join("sims"));
+    rt.block_on(phonedriver_ios::device::put_back_xctest_logs(
+        &socket::home(),
+    ));
     ExitCode::SUCCESS
 }
 
@@ -7195,6 +7238,7 @@ fn run_daemon(trace: TraceOptions) -> ExitCode {
             }
         };
         println!("ready {}", std::process::id());
+        phonedriver_ios::device::put_back_xctest_logs(&socket::home()).await;
         match daemon.serve_on(listener).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
