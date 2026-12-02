@@ -177,25 +177,6 @@ impl Actor {
             }
         }
         self.lap("tree", t);
-        // A sheet that is closing leaves the Simulator's tree stale for up to a second after its pixels are gone, and
-        // two reads in that time agree on the stale screen: Contacts' `Done` listed the sheet half torn down 7 times in
-        // 15 under load (D525). A tap made inside one is reported no sooner than `SHEET_AWAY` after it, from reads that
-        // agree.
-        if self.live_tree()
-            && let State::Done {
-                changed: true,
-                elapsed,
-                ..
-            } = &st
-            && in_a_sheet(s.last.as_ref())
-        {
-            let spent = *elapsed + t.elapsed();
-            if spent < SHEET_AWAY {
-                tokio::time::sleep(SHEET_AWAY - spent).await;
-                tree = self.device()?.tree().await?;
-                (agreed, read_at, ready, tree_heard) = (false, None, false, None);
-            }
-        }
         // A live tree read begun after the frames went still is of the still screen, unless it still shows the screen
         // from before the action: on the test iPhone (iOS 27.0.1) a read after `press home` could give the app that
         // had left.
@@ -427,18 +408,6 @@ fn front_app(tree: &RawTree) -> Option<&str> {
         .iter()
         .find(|w| w.kind == "application")
         .and_then(|w| w.package.as_deref())
-}
-
-/// How long after a tap made inside a sheet the Simulator's tree is read for the reply.
-const SHEET_AWAY: Duration = Duration::from_millis(1500);
-
-/// Whether a sheet is over the screen: iOS puts a dismissing view over a popover and a grabber on a page sheet.
-fn in_a_sheet(screen: Option<&Rendered>) -> bool {
-    screen.is_some_and(|l| {
-        l.elements
-            .iter()
-            .any(|e| e.dismisses_a_popup() || e.label.as_deref() == Some("Sheet Grabber"))
-    })
 }
 
 fn shows_a_change(prev: &Rendered, now: &Rendered) -> bool {
