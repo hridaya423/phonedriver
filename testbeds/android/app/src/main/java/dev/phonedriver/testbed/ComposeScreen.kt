@@ -107,4 +107,27 @@ object ComposeScreen {
         }
         return view
     }
+
+    /** "Compose later" changes the text under it three seconds after the tap, with no touch at that moment. */
+    @JvmStatic
+    fun later(activity: Activity): View {
+        val view = ComposeView(activity)
+        view.setContent {
+            var n by remember { mutableStateOf(0) }
+            var asked by remember { mutableStateOf(0) }
+            androidx.compose.runtime.LaunchedEffect(asked) {
+                if (asked > 0) {
+                    kotlinx.coroutines.delay(3000)
+                    n += 1
+                    Events.emit(Events.put(Events.put(Events.put(Events.event("tree"), "what", "compose"), "n", n),
+                        "t", android.os.SystemClock.uptimeMillis()))
+                }
+            }
+            Column(Modifier.fillMaxSize()) {
+                Button(onClick = { asked += 1 }) { Text("Compose later") }
+                Text("Composed $n")
+            }
+        }
+        return view
+    }
 }

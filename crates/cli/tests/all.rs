@@ -143,6 +143,8 @@ mod storage;
 mod teach;
 #[path = "trace.rs"]
 mod trace;
+#[path = "tree_reads.rs"]
+mod tree_reads;
 #[path = "watch.rs"]
 mod watch;
 #[path = "why.rs"]

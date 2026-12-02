@@ -6921,7 +6921,7 @@ See D477.
 
 **Rejected.** Writing it false once and leaving it (the doubled rows). Not starting the runner for the banner check: the translator's tree does not hold SpringBoard's banner (D156), and typing starts the runner anyway. Remembering a list the translator stopped giving: that would print a tree the device did not report.
 
-**Limits.** iOS 26.5 Simulator only; an iPhone or iPad is read through the runner and its preferences are not written. A runner left running by a daemon that died left the value true; D573 writes it at connect.
+**Limits.** iOS 26.5 Simulator only; an iPhone or iPad is read through the runner and its preferences are not written. A runner left running by a daemon that died left the value true; since D574 every read sets what it needs.
 
 
 ## D571. A diff says when a list's row count changed (2026-12-02)
@@ -6956,7 +6956,35 @@ See D477.
 
 **Rejected.** Writing it before every simio read: each write is a `simctl spawn`, 0.22 s on every read. Writing it when a daemon stops: a killed daemon runs no stop, which is the case at hand.
 
-**Limits.** iOS 26.5 Simulator only. Something else that attaches XCTest while a daemon holds the Simulator (a person's own UI tests, or a second daemon with another `PHONEDRIVER_HOME`) still sets the value true until this daemon next starts a runner or connects again.
+**Limits.** iOS 26.5 Simulator only. Something else that attaches XCTest while a daemon holds the Simulator (a person's own UI tests, or a second daemon with another `PHONEDRIVER_HOME`) still sets the value true until this daemon next starts a runner or connects again. D574 replaces this write and D570's with a check before every read.
+
+## D574. Every read of a Simulator's tree first sets `AutomationEnabled` as it needs it (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5, two daemons with two `PHONEDRIVER_HOME`s). The first read the testbed's list with simio; the second started its runner, and XCTest wrote the value true: the first daemon's next read listed 14 rows as `text` under new refs, and so did the one 5 s later. The other way round, a daemon reading Settings' General page through its runner listed `About` twice after the other had connected and written false (D573).
+
+**Choice.** Before a read by simio the value is made false, before one by the runner true. The daemon reads the Simulator's `com.apple.Accessibility.plist` on this Mac (in the default device set or its own fork set) and runs `simctl spawn … defaults write` only when the value there is not the one needed, or the file cannot be read. This replaces the writes at connect, after a runner's start and at a hand-over, so who changed the value no longer matters.
+
+**Cost.** One file read before each tree read of a Simulator. The 0.22 s write is paid only after something changed the value. Two daemons that take turns on one Simulator, one on each side, pay it at each turn.
+
+**Evidence.** The file showed each of 6 `defaults write`s by the time `simctl` returned (217 to 239 ms), and showed XCTest's own write as a runner attached. `e2e_ios::another_daemon_s_runner_does_not_change_how_this_one_lists_rows` and `another_daemon_s_reads_do_not_double_the_rows_this_one_s_runner_lists` both failed before (rows as `text`; `About` 2 times) and passed after, with the killed-daemon test (D573) and the rest of `e2e_ios`, 12 of 12. Unit: `device::tests::automation_is_read_from_the_preferences_file_and_is_unknown_without_one`.
+
+**Rejected.** `defaults read` or a write before every read: a `simctl spawn` on each. Watching the file: a read is the only moment the value matters. Refusing a second daemon on a Simulator: someone's own UI tests set the value too.
+
+**Limits.** iOS 26.5 Simulator only. A change that lands between the check and the end of that read is seen by the next read. Only the preference is put right: two XCTest runners on one Simulator can end each other, which this does not address. A person's own UI test run was not tried; the second daemon's runner attaches XCTest the same way.
+
+## D575. A runner given at the start is replaced for the same Simulator and home (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5). A Simulator started with its runner (`PHONEDRIVER_SIM_RUNNER=1`, or simio unavailable) kept the runner without the Simulator's id or `PHONEDRIVER_HOME`. When that runner stopped, the read that found it gone (the D270 retry) started a new one for an empty id in a folder `runner/` under the daemon's working directory. The reply was `the runner built but no .xctestrun file is in runner/<hash>/dd/Build/Products`, and the 52 MB folder stayed. It was first seen with two daemons on one Simulator, one runner ending the other. The retry came after 0.1.8, so no release has this.
+
+**Choice.** The runner given at the start is kept with the same id and home as one started later.
+
+**Cost.** None on the paths that worked. A read after the runner stopped now waits for a new runner, as a Simulator that started without one already did.
+
+**Evidence.** `e2e_ios::a_runner_started_with_the_device_is_started_again_after_it_stops` failed with the reply above and left `crates/cli/runner/` (52 MB), and passes now. `lost_runner::a_runner_given_at_the_start_is_replaced_for_the_same_device_and_home` covers it without a Simulator.
+
+**Rejected.** Never replacing a runner given at the start: the D270 failure would stay for these Simulators.
+
+**Limits.** iOS 26.5 Simulator only. A physical device's reads are not retried, so its path is unchanged.
 
 ## D561. A newer video connection takes its lane too (2026-12-02)
 
@@ -7120,6 +7148,52 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Choice.** `Device::crash_report_delay` is zero except on a Simulator, where it is 40 s, as D504 waits. When the app's process ended and no crash was named, the fuzzer looks again every 2 s up to that long, once for each link; nothing is sent meanwhile, so the report is the last input's. After one wait that ends with nothing the run waits no more.
 
 **Limits.** A later crash of a link already waited for may be reported unnamed. Past macOS's 25 reports no crash of that app is named until old reports are removed; the crash is still reported. `launch` still looks for 1 s (D356), so a report this late is named only by a later `why` or `bug` (D504).
+
+## D635. A tree read answers `same` only when nothing was heard, drawn or done since its walk (Android, 2026-12-02)
+
+**Measured first** on an API 37 emulator with a throwaway probe (`docs/spikes/incremental-tree.md`). A Compose text change, a WebView DOM change and a text set inside a view group that swallows its accessibility events all changed the tree and sent `UiAutomation` no event. Events alone would have answered `same` for each. `getWindowContentFrameStats` costs 1.1 to 1.5 ms a window there and leaves the newest frame's present time undefined, so it cannot carry an under-1 ms read.
+
+**Choice.** The agent keeps each lane's last walk, and three things dirty it: any accessibility event on the lane's display (every type is now subscribed; content events of the bars left out of the tree are ignored; settle still hears only window-state and windows-changed), a frame composed on a mirror of the display at a sixteenth of its size that nobody reads the pixels of (`Sentinel`), and any op that acts. A walk is trusted for `same` only if it began 300 ms after the last of those, the screen is on, the mirror is open, no WebView is on it (its tree is built behind its drawing), no Compose view on it is childless, and no app on it has been caught changing unannounced.
+
+**Not chosen.** Re-walking only the subtree an event names, which the plan's wording allows: apps that send nothing have no subtree to name, and a view that grows moves its neighbours without naming them. Frame stats, for their cost and their gap.
+
+**Limits.** A change is seen as soon as its event or frame arrives: a read inside the 80 to 100 ms an emulator takes from an app changing a view to composing it, for a change with no event, can still answer `same`. A change that draws nothing and says nothing is only found by D637. Each lane keeps one more virtual display open while a host reads it.
+
+## D636. A changed screen is walked whole and sent as a patch of the last walk (Android, 2026-12-02)
+
+**Choice.** The `tree` request names the generation the host holds (`have`). After a walk the agent answers `same` if it equals that walk, else a patch (runs of the old nodes and the new ones, plus every parent index) when that is shorter than the nodes, else the whole tree. The host (`crates/android/src/treecache.rs`) rebuilds the wire tree and parses it with the same code as a whole reply, so refs come from the same input. A reply that does not fit what is held is an error and the next read asks for the whole tree.
+
+**Proof.** The patch planner (`TreeDelta`, plain Java, `android-agent/test.sh`) rebuilds 3,788 random edits on a desktop JVM, and the host applies 24 of its patches in `treecache::tests`. Live, `PHONEDRIVER_TREE_AUDIT=1` sends a whole walk beside every reply (D638).
+
+## D637. A change nobody hears or sees is sampled, and its app is walked from then on (Android, 2026-12-02)
+
+**Choice.** The 32nd read in a row that would answer `same`, or the first more than 10 s after its walk, walks and compares. A difference with no event, frame or act since the cached walk, still none 250 ms later, marks the packages of the changed windows. While one of them is on screen every read walks, for as long as the agent runs. The reply that found it carries the walked tree and `distrusted`; the daemon's log names the packages once, and so do the trace and `why` of the call that learned it (D641). It is not put in a command's reply: the reply is already right and an agent has nothing to do with it.
+
+**Limits.** Until the sample, a call that only looks reads such a change as unchanged: at most 31 reads, or 10 s. A call that can act never does (D640). A WebView is never trusted, so it does not wait for the sample.
+
+## D638. `PHONEDRIVER_TREE_AUDIT` counts replies that differ from a whole walk (Android, 2026-12-02)
+
+**Choice.** With the variable set where the daemon starts, every `tree` request asks for `audit`; the daemon's log gets one line a read, `tree audit same|patch|whole match|raced|MISMATCH (n nodes)`. `raced` is a difference while something was heard or drawn during the audit walk itself. It writes no tree text. It exists to count the gate and to check a device that behaves oddly; it doubles the work of a read.
+
+## D639. The under-1 ms gate for an unchanged read is met inside the agent; from the host the floor is the adb round trip (Android, 2026-12-02)
+
+**Measured** on API 37, 33 and 26 emulators, guest load under 5, 200 reads a block from the host and 300 inside the agent. A `same` answered inside the agent takes 0.03 to 0.06 ms at p50 and 0.04 to 0.08 ms at p95. The same read from the host over a local adb server takes 1.6 to 4.4 ms at p50, which was 11 to 52 ms before the cache. What is left is the request and reply crossing adb.
+
+**Choice.** The gate counts the agent's side. Getting the host's side under 1 ms would need the agent to push trees nobody asked for, which spends the saving on a screen that animates and is a different protocol; nothing yet shows an agent waiting on those milliseconds.
+
+**Limits.** A block's p95 from the host can be a walk: the sample, or the 300 ms of walks after a redraw.
+
+## D640. Only a call that only looks may be told `same`; every read of a call that can act is walked (Android, 2026-12-02)
+
+**Choice.** The daemon tells the device as each call starts whether it only looks (`snapshot`, `screenshot`, `find`, `where`, `wait`, `assert`). For every other call each `tree` request carries `fresh`, which has the agent walk and compare even when nothing was heard or drawn; it may still answer `same` or a patch of that walk. The first looking call after such a call also names no tree held, so a change made past the agent (an `adb` command) is not answered from an earlier walk. A device that is never told walks every time.
+
+**Why.** A change that draws nothing and announces nothing is found only by sampling (D637). That is tolerable for a look and not for a call that aims a tap, asks the approval guard, or reports what an action did.
+
+**Limits.** A tap or a batch gains nothing from the cache but the bytes: its reads cost a walk, as before. A `wait` or `assert` is a look, so it can see an invisible, unannounced change up to 31 reads or 10 s late.
+
+## D641. What a read learns about the device goes to the trace and `why`, not into replies (2026-12-02)
+
+**Choice.** A device may leave remarks, today only D637's distrusted packages. The daemon takes them after each call, writes them as `remarks` on that call's trace line and `why` entry, and `why --text` and `bug` list them under "Noted about the device".
 
 ## D625. A Simulator's secret is set on the aimed field, and no key carries it (2026-12-02)
 

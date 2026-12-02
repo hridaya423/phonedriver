@@ -2,13 +2,16 @@ package dev.phonedriver.agent;
 
 import android.net.LocalSocket;
 import java.io.IOException;
+import com.genymobile.scrcpy.display.DisplayInfo;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * One screen a host connection works on: the phone's own, or a hidden display of its own (decision D73). A thread
@@ -49,10 +52,56 @@ final class Lane {
     private LocalSocket videoSocket;
     volatile boolean videoEvicted;
     private boolean videoTaken;
+    final TreeCache tree = new TreeCache();
+    volatile boolean dark;
+    volatile Set<Integer> barWindows = Collections.emptySet();
+    private final AtomicLong stirs = new AtomicLong();
+    private volatile long stirredAt = System.nanoTime();
+    private Sentinel sentinel;
+    private boolean unwatchable;
 
     private Lane(String name, Hidden hidden) {
         this.name = name;
         this.hidden = hidden;
+    }
+
+    /** Something on this lane's display may have changed. */
+    void stir() {
+        stirredAt = System.nanoTime();
+        stirs.incrementAndGet();
+    }
+
+    long stirs() {
+        return stirs.get();
+    }
+
+    long stirredAt() {
+        return stirredAt;
+    }
+
+    synchronized boolean watched() {
+        return sentinel != null;
+    }
+
+    synchronized void watch(DisplayInfo di) {
+        if (unwatchable || (sentinel != null && sentinel.fits(di))) {
+            return;
+        }
+        unwatch();
+        try {
+            sentinel = Sentinel.open(this, di);
+        } catch (Exception e) {
+            unwatchable = true;
+            System.err.println("tree: no mirror of display " + displayId() + ", so every read walks it: " + e);
+        }
+        stir();
+    }
+
+    private synchronized void unwatch() {
+        if (sentinel != null) {
+            sentinel.close();
+            sentinel = null;
+        }
     }
 
     static Lane here() {
@@ -159,6 +208,7 @@ final class Lane {
         if (kind == 'C') {
             lane.controlTaken = false;
             lane.controlSocket = null;
+            lane.unwatch();
             Lane.class.notifyAll();
             if (lane.hidden != null) {
                 lane.closed = true;

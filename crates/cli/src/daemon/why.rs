@@ -608,6 +608,9 @@ impl Daemon {
         if let Some((shown, size)) = handle.held.borrow().seen.clone() {
             call["screen"] = screen(&shown, size);
         }
+        if !seen.remarks.is_empty() {
+            call["remarks"] = json!(seen.remarks);
+        }
         super::secrets::hide_value(&mut call, secrets);
         handle
             .why
