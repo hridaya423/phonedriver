@@ -11,6 +11,7 @@ pub mod checkbox;
 mod checkpoints;
 pub mod collect;
 pub mod dressing;
+pub mod farm;
 pub mod files;
 mod forks;
 pub mod guard;
@@ -221,6 +222,7 @@ pub struct Daemon {
     agents: Mutex<std::collections::HashSet<String>>,
     connections: AtomicUsize,
     greeted: AtomicUsize,
+    farm: farm::Farm,
     last_activity: Mutex<Instant>,
     stop: Notify,
 }
@@ -287,6 +289,7 @@ impl Daemon {
             agents: Mutex::default(),
             connections: AtomicUsize::new(0),
             greeted: AtomicUsize::new(0),
+            farm: farm::Farm::default(),
             last_activity: Mutex::new(Instant::now()),
             stop: Notify::new(),
         })
@@ -500,7 +503,7 @@ impl Daemon {
                     .map(|(device, s)| json!({"kind": "stopped", "device": device, "stopped": true, "on": s.on, "at": s.at}))
                     .collect();
                 Ok(json!({
-                    "devices": watch::shown(&self.devices().await?),
+                    "devices": watch::shown(&self.devices_of_the_farm(false).await?),
                     "stopped": stopped,
                     "approvals": self.watchers.open(),
                     "recent": recent,
@@ -618,7 +621,10 @@ impl Daemon {
                 self.shutdown();
                 Ok(json!({"pid": std::process::id()}))
             }
-            "devices" => Ok(self.devices().await?),
+            "devices" => Ok(self.devices_of_the_farm(true).await?),
+            "farm_up" => self.farm_up(params).await,
+            "farm_down" => Ok(self.farm_down()),
+            "farm_status" => Ok(self.farm_status()),
             "device" => Ok(json!({"device": self.resolve(params["device"].as_str()).await?})),
             "hidden" => {
                 let extra: Vec<String> = params["ids"]
@@ -656,6 +662,9 @@ impl Daemon {
                 })
                 .map_err(|e| RpcError::invalid_params(e.to_string()))?;
                 if method == "release" && common.device.is_none() {
+                    if self.farm.is_up() {
+                        self.release_on_hosts(session).await;
+                    }
                     return Ok(self.release_everywhere(session).await);
                 }
                 let merged;
@@ -1229,7 +1238,7 @@ impl Daemon {
     }
 
     async fn watch_devices(&self) -> Option<Value> {
-        self.devices().await.ok()
+        self.devices_of_the_farm(false).await.ok()
     }
 
     async fn devices(&self) -> Result<Value, Error> {
@@ -1308,6 +1317,7 @@ impl Daemon {
                 () = self.stop.notified() => break,
                 () = tokio::time::sleep_until(deadline) => {
                     let idle = self.connections.load(Ordering::SeqCst) == 0
+                        && !self.farm.is_up()
                         && Instant::now() >= deadline;
                     if idle { break }
                     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -1333,6 +1343,7 @@ impl Daemon {
         let mut took: Vec<(String, String)> = Vec::new();
         let mut queued: Option<String> = None;
         let mut hung_up = false;
+        let mut legs = farm::Legs::default();
         loop {
             if hung_up {
                 break;
@@ -1342,6 +1353,11 @@ impl Daemon {
                     Ok(Some(line)) => line,
                     _ => break,
                 },
+                pushed = legs.pushed(), if legs.any() => {
+                    let Some(note) = pushed else { continue };
+                    if write.write_all(format!("{note}\n").as_bytes()).await.is_err() { break }
+                    continue;
+                }
                 note = async { video.as_mut().unwrap().0.recv().await }, if video.is_some() => {
                     let Some(note) = note else { video = None; continue };
                     let note = json!({"jsonrpc": "2.0", "method": "video", "params": note});
@@ -1374,6 +1390,7 @@ impl Daemon {
                     }
                     if req.method == "hello" {
                         wants_progress = req.params["progress"] == true;
+                        legs.remember_hello(&req.params);
                     }
                     if let Some(named) = req.params["session"].as_str()
                         && !sessions.iter().any(|s| s == named)
@@ -1410,46 +1427,64 @@ impl Daemon {
                         Vec::new()
                     };
                     let hangup = Arc::new(AtomicBool::new(false));
-                    let call = progress::hung_up_by(
-                        Some(hangup.clone()),
-                        progress::told(
-                            (wants_progress || watched).then_some(sink),
-                            self.call(&session, &req.method, req.params),
-                        ),
-                    );
-                    tokio::pin!(call);
-                    let result = loop {
-                        tokio::select! {
-                            result = &mut call => break result,
-                            line = lines.next_line(), if queued.is_none() => match line {
-                                Ok(Some(line)) => queued = Some(line),
-                                _ => {
-                                    hung_up = true;
-                                    hangup.store(true, Ordering::SeqCst);
-                                    if req.method != "wait" {
+                    let (result, remote) = {
+                        let call = progress::hung_up_by(
+                            Some(hangup.clone()),
+                            progress::told((wants_progress || watched).then_some(sink), async {
+                                match self.target(&req.method, &req.params).await {
+                                    Ok(farm::Target::Local) => {
+                                        (self.call(&session, &req.method, req.params).await, false)
+                                    }
+                                    Ok(farm::Target::Host { host, params }) => (
+                                        self.relay(&mut legs, &host, &req.id, &req.method, &params)
+                                            .await,
+                                        true,
+                                    ),
+                                    Err(e) => (Err(e), false),
+                                }
+                            }),
+                        );
+                        tokio::pin!(call);
+                        loop {
+                            tokio::select! {
+                                result = &mut call => break result,
+                                line = lines.next_line(), if queued.is_none() => match line {
+                                    Ok(Some(line)) => queued = Some(line),
+                                    _ => {
+                                        hung_up = true;
+                                        hangup.store(true, Ordering::SeqCst);
+                                        if req.method != "wait" {
+                                            break call.await;
+                                        }
+                                        break (Err(RpcError::from(Error::Refused {
+                                            detail: "the client went away".into(),
+                                        })), false);
+                                    }
+                                },
+                                Some(message) = said.recv() => {
+                                    if watched {
+                                        let mut told = json!(message);
+                                        secrets::hide_value(&mut told, &secrets);
+                                        self.watchers.tell(json!({"kind": "progress", "session": session, "message": told}));
+                                    }
+                                    if !wants_progress {
+                                        continue;
+                                    }
+                                    let note = json!({"jsonrpc": "2.0", "method": "progress", "params": {"message": message}});
+                                    if write.write_all(format!("{note}\n").as_bytes()).await.is_err() {
                                         break call.await;
                                     }
-                                    break Err(RpcError::from(Error::Refused {
-                                        detail: "the client went away".into(),
-                                    }));
-                                }
-                            },
-                            Some(message) = said.recv() => {
-                                if watched {
-                                    let mut told = json!(message);
-                                    secrets::hide_value(&mut told, &secrets);
-                                    self.watchers.tell(json!({"kind": "progress", "session": session, "message": told}));
-                                }
-                                if !wants_progress {
-                                    continue;
-                                }
-                                let note = json!({"jsonrpc": "2.0", "method": "progress", "params": {"message": message}});
-                                if write.write_all(format!("{note}\n").as_bytes()).await.is_err() {
-                                    break call.await;
                                 }
                             }
                         }
                     };
+                    for note in legs.take_notes() {
+                        let _ = write.write_all(format!("{note}\n").as_bytes()).await;
+                    }
+                    let mut result = result;
+                    if req.method == "watch" && !remote && self.farm.is_up() {
+                        self.merge_watch(&mut legs, &session, &mut result).await;
+                    }
                     while let Ok(message) = said.try_recv() {
                         if watched {
                             let mut told = json!(message);
@@ -1464,6 +1499,7 @@ impl Daemon {
                         }
                     }
                     if req.method == "video"
+                        && !remote
                         && video.is_none()
                         && let Ok(started) = &result
                         && let Some(device) = started["device"].as_str()
@@ -1478,6 +1514,7 @@ impl Daemon {
                         video = Some((rx, AbortOnDrop(task)));
                     }
                     if req.method == "takeover"
+                        && !remote
                         && let Ok(r) = &result
                         && r["taken"] == true
                         && let Some(device) = r["device"].as_str()

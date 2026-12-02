@@ -39,6 +39,8 @@ mod expect;
 mod expose;
 #[path = "support/fakes.rs"]
 mod fakes;
+#[path = "farm.rs"]
+mod farm;
 #[path = "files.rs"]
 mod files;
 #[path = "files_mcp.rs"]

@@ -369,15 +369,41 @@ Exit codes: `0` done, `1` the command failed, `2` the command line is wrong, `3`
 
 ### Use a device on another machine
 
-The daemon listens on a Unix socket and nowhere else. To drive a simulator or phone that is plugged into another machine, forward that socket over `ssh` and point the CLI at the local end:
+Put each machine that has devices in a `phonedriver.toml` (the nearest one from the working directory upward, else the one in phonedriver's home) and run `phonedriver up`. It needs the same `phonedriver` version on every machine and `ssh` that works without a prompt; nothing listens on any machine, and there is no tunnel to make:
+
+```toml
+[hosts.winbox]
+ssh = "me@winbox"
+binary = "C:/tools/phonedriver.exe"
+home = "C:/tools/pd-home"
+adb_server = "tcp:127.0.0.1:5037"
+sdk = "D:/Android/Sdk"
+
+[hosts.minibox]
+ssh = "minibox"
+```
+
+Only `ssh` is needed; `binary` is the host's path to phonedriver (default `phonedriver`), `home` its `PHONEDRIVER_HOME`, `adb_server` and `sdk` its `ADB_SERVER_SOCKET` and `ANDROID_HOME`, and `shell` (`sh`, `cmd` or `powershell`) lets a path hold a space.
+
+```sh
+phonedriver up
+phonedriver devices
+phonedriver --device winbox/android:emulator-5554 snapshot
+phonedriver status
+phonedriver down
+```
+
+`up` connects every host at once and prints a row each: `up`, its version and how many devices, or `down` and why. `devices` lists every host's devices as `host/id`. A bare id works when only one host has it. Every command takes a device of a host as it takes a local one: `screenshot -o`, `record`, `files`, `live`, `why`, `replay` and a scene (`--as alice=winbox/android:emulator-5554 --as bob=minibox/sim:UDID`). A path you give is on your machine: `record -o clip.mp4` writes `clip.mp4` here (the host also keeps its own copy under its `tmp` folder for a day, as for a local run), and a file over 256 MiB is refused before it is sent. Saved runs, scenes and pixel baselines are files on your machine.
+
+If a link drops, the next call says `host winbox is down: <why>` (exit code 4) and the link comes back by itself after 1 s, then 2 s, up to 30 s; `phonedriver status` shows each host. A host on another version is refused and both versions are named; a host binary older than this feature says it is too old and what to install. Approvals, the stop switch and the live page work as for a local phone: the question reaches you, and your answer goes to the host that has the phone.
+
+The old way still works for one device: forward the host's daemon socket yourself and point `PHONEDRIVER_SOCKET` at it.
 
 ```sh
 ssh -N -L /tmp/phonedriver-mini.sock:/Users/you/.phonedriver/run/daemon.sock mini &
 export PHONEDRIVER_SOCKET=/tmp/phonedriver-mini.sock
 phonedriver snapshot
 ```
-
-On the other machine, run any `phonedriver` command once, or `phonedriver daemon`, so that the socket exists. Both machines need the same `phonedriver` version. If the forward is down, the error names `PHONEDRIVER_SOCKET`.
 
 Two things differ from a local run. `phonedriver screenshot` prints a path on the machine that has the device; `phonedriver screenshot shot.png` (or `-o shot.png`) writes the file on your machine instead. The MCP `screenshot` tool returns the image itself, so it works unchanged.
 
