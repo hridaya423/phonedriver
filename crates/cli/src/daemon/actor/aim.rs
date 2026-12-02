@@ -1,10 +1,12 @@
 //! A touch lands on the screen it was aimed at (decision D362): before each touch the front application window and
 //! the windows over it are read from the newest tree, and a touch that would land on something else is not sent.
 
+use phonedriver_core::error::Banner;
 use phonedriver_core::taken::{self, Aimed, Front, Took};
 
 use super::act::{SIMULATOR_CRASH_LOOK_EVERY, SIMULATOR_CRASH_LOOKS};
 use super::*;
+use crate::daemon::verify::takes_keys_of;
 
 const SWITCH_LOOKS: u32 = 15;
 const SWITCH_LOOK_EVERY: Duration = Duration::from_millis(200);
@@ -112,6 +114,46 @@ impl Actor {
         let checked = self.check_aim(s, path, start, tap).await;
         self.lap("aim", began);
         checked
+    }
+
+    /// Keys go to whatever has the keyboard, not to a point, so where the front app is asked for (D357) it is asked
+    /// for again before each run of them: text typed or erased in an app that came up meanwhile cannot be taken back
+    /// (decision D566). The app's name is cheap to ask for; a tree settles it when the name differs, as an alert the
+    /// system hosts over the app answers with the system's name.
+    pub(super) async fn still_typing_into(&mut self, s: &Session) -> Result<(), Error> {
+        let Some(want) = self.typing_app(s) else {
+            return Ok(());
+        };
+        let began = Instant::now();
+        let device = self.device()?;
+        let mut front = device.foreground().await?.map(|app| app.0);
+        if front.as_ref().is_some_and(|f| *f != want) {
+            let heard = self.windows_heard;
+            let tree = device.tree().await?;
+            front = taken::front(&tree, self.screen_size()).package;
+            self.see(&tree, heard);
+        }
+        self.lap("aim", began);
+        match front {
+            Some(front) if !takes_keys_of(&want, &front) => Err(self.took(Took::App, Some(&front))),
+            _ => Ok(()),
+        }
+    }
+
+    /// The app the call's keys are meant for, where the app in front is asked for before them.
+    pub(super) fn typing_app(&self, s: &Session) -> Option<String> {
+        if !self.asks_front_each_touch() {
+            return None;
+        }
+        match &self.aimed {
+            Some(front) => front.package.clone(),
+            None => s
+                .last
+                .as_ref()
+                .filter(|_| !s.unsure)
+                .and_then(|last| last.header.app.as_ref())
+                .map(|app| app.id.clone()),
+        }
     }
 
     async fn check_aim(
@@ -314,6 +356,19 @@ impl Actor {
             }
         }
         failed
+    }
+
+    /// The system window over the app on the newest tree read, for a target that was not found on it.
+    pub(super) fn banner(&self) -> Option<Banner> {
+        let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = guard.as_ref()?;
+        let screen = self.screen_size();
+        let (cover, bounds) = taken::system_over_front(&seen.tree, screen)?;
+        Some(Banner {
+            who: self.who(cover.package.as_deref()),
+            call: cover.call,
+            top: bounds.y + bounds.h / 2.0 < screen.h / 3.0,
+        })
     }
 
     pub(super) fn took(&self, kind: Took, package: Option<&str>) -> Error {

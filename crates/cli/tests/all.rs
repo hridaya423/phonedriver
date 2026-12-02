@@ -9,6 +9,8 @@ mod aimed_ios;
 mod ambient;
 #[path = "app_scope.rs"]
 mod app_scope;
+#[path = "camera.rs"]
+mod camera;
 #[path = "checkpoint.rs"]
 mod checkpoint;
 #[path = "cli.rs"]
@@ -69,6 +71,8 @@ mod init;
 mod lanes;
 #[path = "live.rs"]
 mod live;
+#[path = "location.rs"]
+mod location;
 #[path = "logs.rs"]
 mod logs;
 #[path = "mcp.rs"]
@@ -109,6 +113,8 @@ mod scenes_mcp;
 mod scratch;
 #[path = "secret_property.rs"]
 mod secret_property;
+#[path = "sensors.rs"]
+mod sensors;
 #[path = "set.rs"]
 mod set;
 #[path = "setting.rs"]

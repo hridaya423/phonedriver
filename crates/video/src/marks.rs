@@ -423,6 +423,12 @@ pub(crate) fn decode(png: &[u8]) -> Result<Canvas, String> {
     Ok(Canvas { w, h, rgb })
 }
 
+/// A PNG's width, height and pixels, three bytes each.
+pub fn rgb(png: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let c = decode(png)?;
+    Ok((c.w as u32, c.h as u32, c.rgb))
+}
+
 pub(crate) fn encode(w: usize, h: usize, rgb: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, w as u32, h as u32);

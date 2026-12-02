@@ -156,14 +156,8 @@ mod tests {
     }
 
     #[test]
-    fn a_report_is_dated_by_when_the_app_crashed_and_not_by_when_its_file_was_written() {
+    fn of_two_reports_the_later_crash_wins_not_the_later_file() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("Example-rewritten.ips"),
-            report(APP, SIM, ago(600), "SIGSEGV", "old()"),
-        )
-        .unwrap();
-        assert_eq!(crash_of(dir.path(), SIM, APP, ago(60)), None);
         std::fs::write(
             dir.path().join("Example-new.ips"),
             report(APP, SIM, ago(30), "SIGTRAP", "new()"),
@@ -180,5 +174,19 @@ mod tests {
             Some("EXC_BREAKPOINT (SIGTRAP) in new()")
         );
         assert_eq!(crash_of(dir.path(), SIM, "dev.other", ago(60)), None);
+    }
+
+    #[test]
+    fn an_older_report_that_macos_writes_to_again_is_not_a_new_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Example-old.ips");
+        std::fs::write(&path, report(APP, SIM, ago(600), "SIGTRAP", "old()")).unwrap();
+        std::fs::File::options()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(SystemTime::now())
+            .unwrap();
+        assert_eq!(crash_of(dir.path(), SIM, APP, ago(60)), None);
     }
 }

@@ -538,6 +538,20 @@ pub fn log_stream_command(app_container: Option<&str>) -> std::result::Result<St
     ))
 }
 
+/// A running `simctl spawn`, ended with SIGTERM when dropped: simctl passes it to the program inside the Simulator.
+/// SIGKILL ends simctl alone, and a `log stream` in the Simulator then runs on until it next has a line to write.
+pub(crate) struct Spawned(pub(crate) tokio::process::Child);
+
+impl Drop for Spawned {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0.id() {
+            let _ = std::process::Command::new("kill")
+                .args(["-TERM", &pid.to_string()])
+                .status();
+        }
+    }
+}
+
 /// Follows `xcrun simctl <args>` (a `log stream`) until a line holds one of `req`'s patterns or `req.timeout` ends.
 /// The stream's own header lines come before the first line that starts with a date and are not counted.
 pub async fn simctl_follow(args: &[String], req: &LogWait) -> Result<LogWaited> {
@@ -547,12 +561,12 @@ pub async fn simctl_follow(args: &[String], req: &LogWait) -> Result<LogWaited> 
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
         .spawn()
+        .map(Spawned)
         .map_err(|e| Error::Transport {
             detail: format!("cannot run xcrun simctl (is Xcode installed?): {e}"),
         })?;
-    let mut lines = BufReader::new(child.stdout.take().ok_or_else(|| Error::Transport {
+    let mut lines = BufReader::new(child.0.stdout.take().ok_or_else(|| Error::Transport {
         detail: "the log stream has no output to read".into(),
     })?)
     .lines();

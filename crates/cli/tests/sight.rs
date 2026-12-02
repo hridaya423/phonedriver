@@ -73,6 +73,7 @@ fn sight() -> Sight {
     };
     Sight {
         framework: "Flutter debug build".into(),
+        note: None,
         root: BUILT_IN.into(),
         made: vec![
             made("ListView", 113, None),
@@ -339,6 +340,7 @@ async fn a_react_native_dev_build_names_its_elements_by_id_and_by_text_and_never
     };
     fake.show_sight(FakeSight::Answer(Sight {
         framework: "React Native dev build".into(),
+        note: None,
         root: "C:/Users/someone-made-up/shop".into(),
         made: vec![
             carrier("b1", at("Button", 129, 7)),
@@ -369,4 +371,115 @@ async fn a_react_native_dev_build_names_its_elements_by_id_and_by_text_and_never
     let on_disk = everything_under(home.path());
     assert!(on_disk.contains("App.tsx:129"), "the trace holds the reply");
     assert!(!on_disk.contains("someone-made-up") && !shown.contains("someone-made-up"));
+}
+
+fn layout_sight() -> Sight {
+    let view = |widget: &str, file: &str, line, id: Option<&str>, text: Option<&str>| Made {
+        widget: widget.into(),
+        file: file.into(),
+        line,
+        identifier: id.map(Into::into),
+        text: text.map(Into::into),
+        exact: true,
+        ..Made::default()
+    };
+    Sight {
+        framework: "Android layouts".into(),
+        note: None,
+        root: String::new(),
+        made: vec![
+            view(
+                "Button",
+                "res/layout/shop.xml",
+                7,
+                Some("b1"),
+                Some("Elevated"),
+            ),
+            view(
+                "ImageButton",
+                "res/layout/shop.xml",
+                19,
+                Some("icon_star"),
+                None,
+            ),
+            view("TextView", "res/layout/shop.xml", 11, None, Some("Total")),
+            view("Button", "res/layout/shop.xml", 30, None, Some("Open")),
+            view("Button", "res/layout/abc_dialog.xml", 4, None, Some("Pay")),
+            view("Button", "res/layout/cart.xml", 9, None, Some("Pay")),
+        ],
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_android_layout_view_is_placed_at_its_line_and_a_library_layout_is_left_out_of_a_project()
+ {
+    let (d, fake, _home) = setup("com.example.shop", None);
+    fake.show_sight(FakeSight::Answer(layout_sight()));
+    let r = ok(&d, "snapshot", json!({"source": true})).await;
+    let text = r["text"].as_str().unwrap();
+    assert!(
+        text.contains("@e1 button \"Elevated\"  ← res/layout/shop.xml:7\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("#icon_star  ← res/layout/shop.xml:19\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\"Total\"  ← res/layout/shop.xml:11\n"),
+        "{text}"
+    );
+    assert!(text.contains("@e6 button \"Pay\"\n"), "two layouts: {text}");
+    assert!(
+        text.ends_with("\nsource: Android layouts, 5 of 6 elements"),
+        "{text}"
+    );
+
+    let work = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(work.path().join("app/src/main/res/layout")).unwrap();
+    std::fs::write(work.path().join("app/src/main/res/layout/shop.xml"), "").unwrap();
+    std::fs::write(work.path().join("app/src/main/res/layout/cart.xml"), "").unwrap();
+    std::fs::create_dir_all(work.path().join("app/build/res/layout")).unwrap();
+    std::fs::write(work.path().join("app/build/res/layout/abc_dialog.xml"), "").unwrap();
+    let r = ok(
+        &d,
+        "where",
+        json!({"target": {"id": "icon_star"}, "folder": work.path()}),
+    )
+    .await;
+    assert_eq!(
+        r["line"],
+        "app/src/main/res/layout/shop.xml:19  ImageButton"
+    );
+    let r = ok(
+        &d,
+        "where",
+        json!({"target": {"text": "Pay"}, "folder": work.path()}),
+    )
+    .await;
+    assert_eq!(r["line"], "app/src/main/res/layout/cart.xml:9  Button");
+    let e = err(&d, "where", json!({"target": {"text": "Pay"}})).await;
+    assert!(format!("{e:?}").contains("made in 2 places"), "{e:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_audit_finding_on_a_placed_element_gets_its_fix_only_when_the_source_is_asked_for() {
+    let (d, fake, _home) = setup("com.example.shop", None);
+    fake.show_sight(FakeSight::Answer(layout_sight()));
+    let plain = ok(&d, "snapshot", json!({"audit": true})).await;
+    let text = plain["text"].as_str().unwrap();
+    assert!(
+        text.contains("@e2 button #icon_star: no name a screen reader can say"),
+        "{text}"
+    );
+    assert!(!text.contains("fix "), "no source was asked for: {text}");
+    assert_eq!(sights(&fake), 0);
+    let r = ok(&d, "snapshot", json!({"audit": true, "source": true})).await;
+    let text = r["text"].as_str().unwrap();
+    assert!(
+        text.contains(
+            "@e2 button #icon_star: no name a screen reader can say\n  fix res/layout/shop.xml:19: add android:contentDescription=\"Icon star\" to the <ImageButton>"
+        ),
+        "{text}"
+    );
 }

@@ -178,6 +178,22 @@ async fn a_wrong_value_is_refused_with_what_is_right_and_nothing_changes() {
     assert!(!home.path().join("env-before").exists());
 }
 
+/// Decision D563: the device is asked whether it has each value before any is written.
+#[tokio::test(start_paused = true)]
+async fn a_value_the_device_does_not_have_is_refused_before_anything_is_written() {
+    let (d, fake, home) = setup();
+    fake.env_refuses("locale", "zz", "locale=zz: no language `zz`");
+    let e = refused(
+        &d,
+        json!({"action": "set", "values": {"theme": "dark", "locale": "zz"}}),
+    )
+    .await;
+    assert!(e.message.contains("no language `zz`"), "{e:?}");
+    assert_eq!(value(&fake, "theme").as_deref(), Some("light"));
+    assert!(!record_path(&home).exists());
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_phone_is_refused_whatever_the_value() {
     let fake = Arc::new(FakeDevice::new(vec![tree(&["One"])]).lacking(Capabilities::FRAMES));
