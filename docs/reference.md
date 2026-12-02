@@ -1525,12 +1525,12 @@ The file is owner-only (0600) on macOS and Linux. Text typed with `--secret` is 
 `phonedriver bug` writes what a person who reads an issue needs, from the calls the daemon kept for the device (the same ones `why` reads), into a folder here:
 
 ```
-$ phonedriver bug
-ok wrote bug-2026-12-01-2354 (README.md, steps.steps, screen.png) · 6 steps · nothing was sent anywhere
+$ phonedriver bug -o bugdir
+ok wrote bugdir (README.md, steps.steps, screen.png) · 4 steps · nothing was sent anywhere
 $ phonedriver bug --md > report.md
 ```
 
-`README.md` holds the device by model and OS, the app and its build, the steps and what each replied (a crash or a not-responding dialog is marked), the screen now as `snapshot --source` prints it with the source line of each element the app gives one for, the requests that failed (`logs --net --failed`), and the line that replays the run. `steps.steps` is the file `why` writes: the steps from the last launch of the app with `--restart` (or every kept step), as `save` writes them, so `phonedriver replay steps.steps` does the run again with no model. `screen.png` is the screen as it is. `--last 3` keeps the last three steps only, and `--md` prints the report with the steps inside it and writes no folder. A typed secret is in none of it: a step that typed one names the variable to set (`PHONEDRIVER_SECRET_1`), and the screenshot shows what the screen shows, as the video of `why` does. No device id, no serial and no folder of this computer is written, and nothing leaves this machine: sending the folder is up to you. There is no `perf` section: this build has no `perf`. On iOS the report has the same parts, and the steps file was not replayed on an iPhone. Decisions D502 and D503.
+`README.md` holds the device by model and OS, the app and its build, the steps and what each replied (a crash or a not-responding dialog is marked), the screen now as `snapshot --source` prints it with the source line of each element the app gives one for, the requests that failed (`logs --net --failed`), and the line that replays the run. `steps.steps` is the file `why` writes: the steps from the last launch of the app with `--restart` (or every kept step), as `save` writes them, so `phonedriver replay steps.steps` does the run again with no model. `screen.png` is the screen as it is. `--last 3` keeps the last three steps only, and `--md` prints the report with the steps inside it and writes no folder. A typed secret is in none of it: a step that typed one names the variable to set (`PHONEDRIVER_SECRET_1`), and the screenshot shows what the screen shows, as the video of `why` does. No device id, no serial and no folder of this computer is written, and nothing leaves this machine: sending the folder is up to you. There is no `perf` section: this build has no `perf`. It was run on an Android emulator; it is not proven on an iOS Simulator or an iPhone. Decisions D502 and D503.
 
 ### Shell
 
