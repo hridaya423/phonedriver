@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::wire::{HANDOFF_TIMEOUT_MS, HumanCondition, Until};
+use phonedriver_core::taken::{self, Took};
 
 /// With no `until`, a person is taken to have finished when the screen is another one and nothing has moved on it
 /// for this long. A screen that keeps a spinner, a video or a countdown never goes quiet; `until` is for those.
@@ -15,6 +16,14 @@ impl Actor {
         s: &mut Session,
         p: BatchParams,
     ) -> Result<BatchResult, Error> {
+        self.aim_afresh();
+        self.hold_aim = true;
+        let result = Box::pin(self.batch_steps(s, p)).await;
+        self.hold_aim = false;
+        result
+    }
+
+    async fn batch_steps(&mut self, s: &mut Session, p: BatchParams) -> Result<BatchResult, Error> {
         let baseline = s.last.clone();
         let mut done = Vec::new();
         let mut failed = None;
@@ -70,6 +79,9 @@ impl Actor {
                             Ok(None) => {}
                             Err(e) => acted = Err(e),
                         }
+                    }
+                    if leaves || matches!(&params.action, Action::Press { .. }) {
+                        self.aimed = None;
                     }
                     if leaves {
                         cold = self.started_cold;
@@ -288,9 +300,10 @@ impl Actor {
             detail: format!("{why}; nothing was read"),
         })?;
         if let Some(expected) = p.equals.as_deref().filter(|e| !reading.equals(e)) {
+            let shows = reading.shown_against(expected);
             return Err(Error::NotAsExpected {
                 what: reading.name,
-                shows: reading.value,
+                shows,
                 expected: expected.to_string(),
             });
         }
@@ -440,7 +453,7 @@ impl Actor {
         let Some(log) = self.device()?.requests() else {
             return Err(Error::Unsupported {
                 op: Op::Page,
-                reason: "this device's requests cannot be seen; on Android, those of a page in Chrome or in a debug build's web view can",
+                reason: "this device's requests cannot be seen; on Android, those of a page in Chrome or in a debug build's web view can, and on the iOS Simulator those of an app launched with `net`",
             });
         };
         let since = s.acted_at.map_or_else(Instant::now, |at| self.base + at);
@@ -469,6 +482,7 @@ impl Actor {
                     .find_map(|r| r.line(now));
                 let seen = match (running, seen.len()) {
                     (Some(line), _) => line,
+                    (None, 0) if self.device()?.watches_launches() => "no request was seen since the last action: on the iOS Simulator requests are seen from an app launched with `net` (`launch <app> --net`)".to_string(),
                     (None, 0) => "no request was seen since the last action: requests are seen from a page in Chrome or in a debug build's web view".to_string(),
                     (None, 1) => "1 other request was seen since the last action".to_string(),
                     (None, n) => format!("{n} other requests were seen since the last action"),
@@ -730,9 +744,12 @@ impl Actor {
         let deadline = started + timeout;
         let mut reads = 0u32;
         let mut last_read = false;
+        let mut began = None;
         loop {
             let tree = device.tree().await?;
             reads += 1;
+            let front = taken::front(&tree, self.screen_size());
+            let began = began.get_or_insert_with(|| front.clone());
             let rendered = self.build(s, &tree, None);
             let found = matches!(
                 s.seek(target, &rendered, None, true),
@@ -790,12 +807,20 @@ impl Actor {
                 });
             }
             if last_read {
+                let took = (front.package.is_some()
+                    && began.package.is_some()
+                    && (front.package != began.package || front.call != began.call))
+                    .then(|| {
+                        let kind = if front.call { Took::Call } else { Took::App };
+                        format!("; {}", self.took_words(kind, front.package.as_deref()))
+                    });
                 return Err(Error::Timeout {
                     waited_ms: started.elapsed().as_millis() as u32,
                     condition: format!(
-                        "{} to {}",
+                        "{} to {}{}",
                         describe(target),
-                        if present { "appear" } else { "be gone" }
+                        if present { "appear" } else { "be gone" },
+                        took.unwrap_or_default()
                     ),
                 });
             }

@@ -16,7 +16,8 @@ pub const OUTSIDE_NAME: &str = "outside the app scope";
 
 /// A window narrower or shorter than this share of the screen is an edge strip or a divider, not content.
 const THIN: f32 = 0.05;
-/// The most of the screen's height a status or navigation bar takes.
+/// The most of the screen's longer side a status or navigation bar takes: a bar is as thick turned on its side, and
+/// a tenth of the shorter side left the landscape status bar listed (first-time-user round, 2026-12-01).
 const BAR_HEIGHT: f32 = 0.1;
 /// The package of Android's status and navigation bars. Another app's overlay window is reported to accessibility as
 /// a system window too, so a bar's shape alone does not make it a bar.
@@ -180,11 +181,11 @@ fn is_chooser(tree: &RawTree, w: &RawWindow) -> bool {
         })
 }
 
-fn is_bar(w: &RawWindow, screen: Size) -> bool {
+pub(crate) fn is_bar(w: &RawWindow, screen: Size) -> bool {
     w.kind == "system"
         && w.package.as_deref() == Some(SYSTEM_UI)
         && w.bounds.w >= 0.98 * screen.w
-        && w.bounds.h <= BAR_HEIGHT * screen.h
+        && w.bounds.h <= BAR_HEIGHT * screen.w.max(screen.h)
         && (w.bounds.y <= 0.5 || w.bounds.y + w.bounds.h >= screen.h - 0.5)
 }
 
@@ -312,6 +313,19 @@ mod tests {
         assert!(r.outside.is_empty(), "{:?}", r.outside);
         assert_eq!(labels(&r), ["Mine"]);
         assert!(r.windows.iter().any(|w| w.kind == "input_method"));
+        assert!(!r.windows.iter().any(|w| w.id == 3));
+    }
+
+    #[test]
+    fn a_status_bar_in_landscape_is_a_bar_as_it_is_in_portrait() {
+        let landscape = Size { w: 800.0, h: 400.0 };
+        let bar = r#"{"id":3,"type":"system","package":"com.android.systemui","layer":1,"bounds":[0,0,800,52]}"#;
+        let t = tree(
+            &format!("{},{bar}", app_window(1, "com.mine")),
+            &[root(1), text(1, 0, "Mine"), root(3), text(3, 2, "10:24 PM")].join(","),
+        );
+        let r = scope("com.mine").redact(t, landscape);
+        assert!(r.outside.is_empty(), "{:?}", r.outside);
         assert!(!r.windows.iter().any(|w| w.id == 3));
     }
 

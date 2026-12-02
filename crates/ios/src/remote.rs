@@ -287,7 +287,7 @@ mod tests {
             assert!(read(home.path(), udid).is_none(), "{udid}");
             assert!(forget(home.path(), udid).is_err(), "{udid}");
         }
-        assert!(write(home.path(), "00008110-001E04900239801E", &record).is_ok());
+        assert!(write(home.path(), "00008110-000000000000001E", &record).is_ok());
         assert!(!home.path().join("A.plist").exists());
     }
 
