@@ -665,6 +665,7 @@ impl Device for AndroidDevice {
         };
         let refused = |detail: String| Error::Refused { detail };
         let keys = match step {
+            EnvStep::Check(_) => return Ok(Vec::new()),
             EnvStep::Read(keys) => keys.clone(),
             EnvStep::Put(values) => {
                 sh(crate::env::put_command(values).map_err(refused)?).await?;

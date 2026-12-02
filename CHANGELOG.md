@@ -4,6 +4,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`env` refuses a locale the Simulator's iOS does not have** (D563): `locale=zz` answered `ok pinned`. It now answers ``locale=zz: this Simulator's iOS has no language `zz` ``, from the runtime's own locale data.
+- **A refusal no longer offers a value a Simulator then refuses** (D564): `size=1080x1920` suggested `size=1080x1920@420`, and the example pairs held `tz` and `animations`.
+- **`daemon stop` leaves no `log stream` in the Simulator** (D565, iOS): one stayed behind after every `launch --net`.
 - **An approval given in one app sends nothing in another** (D560): after `Allow`, the repeated call tapped a button that read the same in whatever app had come to the front, or scrolled that app looking for the target (seen with Settings on an iOS Simulator). The approval now carries the app the question named, and with another app in front the call is refused: `the person approved "Pay now" in Testbed, and Settings is in front now; nothing was sent`.
 - **A tap inside a sheet that closes it is answered with the screen under it** (D525, iOS): Contacts' and Maps' `Done` listed the sheet half torn down 7 times in 15 under load, because the Simulator's tree stays on the sheet for up to a second after its pixels are gone. A tap that redraws 40% of the screen or more inside a sheet is read 1.5 s after it, from reads that agree; taps that only move focus pay nothing (0 of 40 half torn down, was 7 of 15).
 - **A British-English Simulator's popover is recognised** (D526, iOS): its dismissing view is `dismiss pop-up`; the modal wait and the sheet's buttons looked for `dismiss popup`.

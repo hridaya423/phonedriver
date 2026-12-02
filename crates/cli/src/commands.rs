@@ -718,8 +718,8 @@ pub(crate) enum Verb {
         #[arg(value_parser = ["on", "off"])]
         action: Option<String>,
     },
-    /// Pin the environment a run depends on (Android emulators and the iOS Simulator): `env set locale=de-DE tz=Europe/Berlin
-    /// clock=24 font=1.3 theme=dark animations=off demo=on` pins each and writes down what it was, `env restore` puts
+    /// Pin the environment a run depends on (Android emulators and the iOS Simulator): `env set locale=de-DE clock=24
+    /// font=1.3 theme=dark demo=on`, and on Android `tz` and `animations` too, pins each and writes down what it was, `env restore` puts
     /// it all back, and `env` alone says what is pinned. `--from run.env` reads the pairs from a file and `--save
     /// run.env` writes them to one; `replay run.steps` pins the `run.env` beside the steps, and puts it back
     /// afterwards, also when the run fails or the daemon dies.

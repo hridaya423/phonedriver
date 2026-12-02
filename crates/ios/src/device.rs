@@ -1304,6 +1304,28 @@ impl Device for IosDevice {
             simctl(&args).await
         };
         let keys: Vec<String> = match step {
+            EnvStep::Check(values) => {
+                for (key, value) in values {
+                    let Some(locale) = value
+                        .as_deref()
+                        .filter(|_| key == phonedriver_core::env::LOCALE)
+                    else {
+                        continue;
+                    };
+                    let system = self
+                        .system
+                        .get_or_try_init(|| crate::simulator::runtime_root(&self.udid))
+                        .await?;
+                    if let Some(missing) =
+                        crate::simenv::Locales::of(system).and_then(|l| l.missing(locale))
+                    {
+                        return Err(refused(format!(
+                            "locale={locale}: this Simulator's iOS has no {missing}"
+                        )));
+                    }
+                }
+                return Ok(Vec::new());
+            }
             EnvStep::Read(keys) => keys.clone(),
             EnvStep::Put(values) => {
                 for (key, value) in values {
@@ -1333,7 +1355,7 @@ impl Device for IosDevice {
                     .iter()
                     .find(|(k, _)| *k == key)
                     .and_then(|(_, v)| v.as_deref()),
-                EnvStep::Read(_) => None,
+                EnvStep::Read(_) | EnvStep::Check(_) => None,
             };
             let value =
                 crate::simenv::reported(&key, wanted, crate::simenv::parse(&key, &out, failed));
