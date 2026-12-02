@@ -4,6 +4,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **The TypeScript and Python SDKs' `assert` methods work** (D658): all eight threw `NotBuilt`. One that does not hold throws `AssertFailed` with `kind`, `expected`, `actual` and `waited_ms`. Over MCP `assert value` takes its target as `check` does, and `assert pixels` is accepted as the only step of a `batch`.
+- **`assert pixels` says a baseline was taken in another theme or system** (D659): `FILE.json` was written and never read, so only another size was named and the rest read as changed regions.
 - **A slow emulator no longer reads as `device ... disconnected`** (D656, Android): when the video fell more than 1.5 s further behind than the agent expected, phonedriver dropped the device, killed its own agent and ended a running recording, so a replay with `record: true` on a CI emulator stopped at a step. The agent must still answer within 1.5 s; once it has, the video is waited for 30 s longer than the agent expects. The replay action also keeps `adb devices -l` and the adb server's log beside a failed run on Linux.
 - **`assert pixels` of an iPad Simulator's whole screen no longer fails on the home indicator** (D657): the indicator shows for about a second after a launch, and a baseline kept then failed 4 s later (`280,1192 (280x16)`, 18 of 20). The bottom 20 points are now the system's, as the bottom 34 are on an iPhone.
 - **`apps install app/build.apk` installs the file in your folder** (D655): a relative path was opened in the folder the daemon happened to start in, so it failed, or installed another build of the same name. A saved run keeps the path as written. `up --config` now reports the config file by its full path.

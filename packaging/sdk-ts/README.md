@@ -41,10 +41,12 @@ It needs the `phonedriver` binary (`npx -y phonedriver --version` fetches it; or
 | `replay(file, {save, from, vars, anyBuild, screens, as})` | run a saved steps file |
 | `logs`, `shell`, `apps`, `devices`, `release` | the same tools as the CLI's |
 | `call(tool, args)` | any other tool of the server (`setting`, `clipboard`, `files`, `network`, `checkpoint`) |
-| `assertText`, `assertNoText`, `assertValue`, `assertScreen`, `assertPixels`, `assertAudit`, `assertNetClean`, `assertNetSeen` | throw `NotBuilt` until phonedriver's `assert` command lands |
+| `assertText(text, {timeoutMs})`, `assertNoText(text)`, `assertValue(target, expected, {timeoutMs})`, `assertScreen(landmark, {timeoutMs})` | hold the screen to a condition; one that does not hold throws `AssertFailed` |
+| `assertPixels(baseline, {region, tolerance, update})` | the screen against a baseline `.png` in the `cwd` of `connect`; `update: true` keeps one |
+| `assertAudit()`, `assertNetClean()`, `assertNetSeen(request, {timeoutMs})` | no unnamed or faulty controls; no failed request; a request seen |
 | `close()` | release the device and end the session |
 
-Every result has `.text`, exactly what the CLI and MCP print. `check` is the assertion that exists today: it reads an element and touches nothing.
+Every result has `.text`, exactly what the CLI and MCP print. `AssertFailed` carries `data.kind`, `data.expected`, `data.actual` and `data.waited_ms`.
 
 ## Refusals are typed
 

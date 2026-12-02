@@ -5930,6 +5930,8 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Choice.** The tool list is capped by what a model rereads every turn (`crates/cli/tests/mcp.rs`), so `assert` is a step of `batch` as `check` is (D113). `pixels` is not a step of a batch: it reads a file of the person's machine.
 
+**Amended 2026-12-02 (D658).** Over MCP `pixels` is now accepted as the only step of a batch, which the server runs itself.
+
 ## D385. `replay --heal` finds a renamed control by its place, and refuses what a person would not call the same control (2026-12-02)
 
 **Found.** A saved tap names a label and an id. A release that renames the label and the id ends the replay with `no element matches "b7"`, though the control is where it was.
@@ -6383,6 +6385,8 @@ A build whose app crashes during the replay fails it, as `dev` counts a crash: a
 ## D403. `assert` is a stub until the command lands (2026-12-02)
 
 **Choice.** `assertText`, `assertNoText`, `assertValue`, `assertScreen`, `assertPixels`, `assertAudit`, `assertNetClean` and `assertNetSeen` (Python `assert_text` and so on) exist, take the arguments of the `assert` command's design (a kind, an expected value, `timeout`), and throw `NotBuilt`, whose hint says to use `check`. They reach the server as a step in `batch` like `check`, and a failure arrives as `AssertFailed` (an `AssertionError` in Python) with `kind`, `expected`, `actual` and `waited_ms` in `data`, once the command is in this tree.
+
+**Amended 2026-12-02 (D658).** The command landed and the stubs are gone, with `NotBuilt`.
 
 ## D404. The packages are named and not published (2026-12-02)
 
@@ -7284,3 +7288,26 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Evidence.** Red then green: `device::tests::system_bars::an_ipad_with_no_home_button_has_its_indicator_s_strip`; `-p phonedriver-ios` 317 and 6 passed. Live, the same 20 rounds: 20 of 20 passed. Saved runs with no `--region`: a restart and the assertion 10 of 10, a restart, a tap and the assertion 10 of 10, mini load 17 to 81. Dark appearance, a changed label and another tab each exit 6; two taps in the tab bar and back matches the baseline.
 
 **Limits.** An iPad Simulator held sideways still names no bar and needs `--region`; it was not rotated here. Physical iPhones and iPads report no bars (D277) and need `--region`. Measured on one iPad model and iOS 26.5. What an app draws in the bottom 20 points of an iPad is not compared unless `--region` takes it in.
+
+## D658. The SDKs' assertions are `batch` steps, and `pixels` is one the server runs itself (2026-12-02, amends D384, D397 and D403)
+
+**Found.** `assert` shipped (D380 to D384) and both SDKs still threw `NotBuilt` from all eight assert methods. Wiring them met three gaps: a `value` step over MCP wanted its target as an object (`{"text": "Total"}`) where `check` takes the words; the SDKs moved a step's `timeout_ms` to the batch, which an assertion does not read, so a given limit would have been dropped; and `pixels` was refused in a batch.
+
+**Choice.** The eight methods are verbs in `verbs.json` (`step: "assert"`, a fixed `that`), so they are generated and the server test of D397 sends every argument. The server parses a string `target` as `check` does and a string `region` as the command line does. A step keeps its own `timeout_ms`. A batch whose only step is `assert pixels` is run by the MCP server through the daemon's `assert`: it reads the baseline and `update` keeps it, as the command line does, with the same refusal under `CI`. The model names the file, so a baseline ends in `.png`, and `update` writes only inside the server's folder, through no `..` or link, to a new file or over a baseline `assert` kept before (its `.json` says so), as D105 does for saved runs. The tool list and its descriptions are unchanged. `NotBuilt` is removed: nothing else used it. `assertNoText` has no time limit, because `no-text` is read once (D381) and the stub's `timeout_ms` would have done nothing.
+
+**Rejected.** A tool of its own for `assert` or for `pixels`: the list is reread every turn (D384). The daemon reading the baseline: its folder is not the caller's (D655). `pixels` among other steps: each file would have to be read before the batch and written after it, and a failed step in between leaves a half-kept set.
+
+**Evidence.** Red then green: `mcp::an_assert_value_step_takes_its_target_as_check_does_and_its_failure_is_data_in_meta`, `mcp::a_pixels_assert_alone_in_a_batch_is_held_to_the_baseline_in_the_servers_folder`, `mcp::a_pixels_update_over_mcp_writes_only_a_baseline_inside_the_servers_folder`; nine tests in each SDK against its fake server. Live from each SDK against an API 37 emulator, in `progress.md`.
+
+**Limits.** `update` over MCP with `CI` set is refused as on the command line. A baseline is read from any `.png` the server can read, as a replay reads any `.steps` file. `assertNetClean` and `assertNetSeen` were not run live from an SDK.
+
+## D659. What a baseline was taken on is read back (2026-12-02, amends D382)
+
+**Found.** `assert pixels --update` wrote `FILE.json` with the baseline's size, theme and system, and no caller ever read it: the daemon's test passed the same fields in by hand. A baseline from another size still said so, from the picture itself; one from another theme or major system was reported as `N regions changed`.
+
+**Choice.** `attach_baseline`, which the command line, `replay` and the MCP server share, sends the `.json` beside the picture when it has the three fields.
+
+**Evidence.** Red then green: `assertion::tests::what_a_baseline_was_taken_on_goes_with_it`. Live, both SDKs, a baseline whose `.json` was edited to say `dark`: `home.png was taken on another screen: baseline was 411x923 dark on Android API 37, this device is 411x923 light on Android API 37`.
+
+**Limits.** A baseline kept without its `.json` (copied alone) is compared by size only. A saved run whose `.json` names another major system now fails with that reason where it used to compare the pictures.
+

@@ -9,7 +9,6 @@ from phonedriver import (
     ERROR_CLASSES,
     AssertFailed,
     NotAsExpected,
-    NotBuilt,
     Phone,
     PhonedriverError,
     ServerError,
@@ -85,9 +84,36 @@ def test_screenshot_gives_the_png_and_the_size_line(logged: Phone) -> None:
     assert shot.text == "360x800 at scale 1"
 
 
-def test_assert_methods_wait_for_the_servers_assert_command(logged: Phone) -> None:
-    with pytest.raises(NotBuilt):
-        logged.assert_text("Order placed")
+ASSERTS = [
+    (lambda p: p.assert_text("Order placed", timeout_ms=0), {"that": "text", "text": "Order placed", "timeout_ms": 0}),
+    (lambda p: p.assert_no_text("Error"), {"that": "no-text", "text": "Error"}),
+    (lambda p: p.assert_value("Total", "€24.99", timeout_ms=100), {"that": "value", "target": "Total", "equals": "€24.99", "timeout_ms": 100}),
+    (lambda p: p.assert_screen("Cart"), {"that": "screen", "text": "Cart"}),
+    (
+        lambda p: p.assert_pixels("home.png", region="0,40,80,80", tolerance=1.5, update=True),
+        {"that": "pixels", "baseline": "home.png", "region": "0,40,80,80", "tolerance": 1.5, "update": True},
+    ),
+    (lambda p: p.assert_audit(), {"that": "audit"}),
+    (lambda p: p.assert_net_clean(), {"that": "net-clean"}),
+    (lambda p: p.assert_net_seen("/api/cart", timeout_ms=1000), {"that": "net-seen", "text": "/api/cart", "timeout_ms": 1000}),
+]
+
+
+@pytest.mark.parametrize("run, step", ASSERTS, ids=[s["that"] for _, s in ASSERTS])
+def test_each_assert_is_one_batch_step_with_its_own_time_limit(logged: Phone, run: Any, step: Dict[str, Any]) -> None:
+    assert f"asserted {step['that']}" in run(logged).text
+    assert sent(logged)[-1] == {"name": "batch", "arguments": {"steps": [{"tool": "assert", **step}], "device": "android:emulator-5554"}}
+
+
+def test_an_assert_that_does_not_hold_raises_assert_failed_with_what_it_saw(logged: Phone) -> None:
+    with pytest.raises(AssertionError) as caught:
+        logged.assert_text("Receipt")
+    e = caught.value
+    assert isinstance(e, AssertFailed)
+    assert (e.kind, e.code) == ("assert_failed", -32032)
+    assert {k: e.data[k] for k in ("kind", "expected", "actual", "waited_ms")} == {
+        "kind": "text", "expected": '"Receipt" on the screen', "actual": '"Cart"', "waited_ms": 5000,
+    }
 
 
 @pytest.mark.parametrize("kind", ERRORS, ids=[e["name"] for e in ERRORS])

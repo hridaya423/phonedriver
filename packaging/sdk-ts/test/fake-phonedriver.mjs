@@ -27,6 +27,10 @@ function call(tool, args) {
   }
   if (tool === "batch") {
     const step = args.steps[0];
+    if (step.tool === "assert") {
+      if (step.text === "Receipt") return refusal("assert_failed", { kind: step.that, expected: '"Receipt" on the screen', actual: '"Cart"', waited_ms: 5000, step: 1 });
+      return text(`ok 1 step\n1. asserted ${step.that}`);
+    }
     if (step.tool === "check") {
       if (step.equals !== undefined && step.equals !== "€24.99") return refusal("not_as_expected", { what: step.target, shows: "€24.99", expected: step.equals });
       return text(`1. "${step.target}" = "€24.99"${step.as ? ` · ${step.as}` : ""}`);

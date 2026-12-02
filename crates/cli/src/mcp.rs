@@ -720,6 +720,10 @@ impl LaunchArgs {
     }
 }
 
+fn is_pixels(step: &serde_json::Value) -> bool {
+    step["tool"] == "assert" && step["that"] == "pixels"
+}
+
 /// A step of `batch`: `tool` and that tool's arguments, as the wire steps the tool itself would send. A `tap` or
 /// `type` with `then` is several, as it is on its own, and a `wait` keeps its own `timeout_ms`. A `type` step keeps
 /// its `secret`: the daemon masks a step's secret as it masks one typed alone (decision D70). A step that names a
@@ -745,6 +749,14 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
     }
     if tool == "assert" {
         let mut step = rest;
+        if let Some(target) = step["target"].as_str() {
+            step["target"] = crate::commands::parse_target(target);
+        }
+        if let Some(region) = step["region"].as_str() {
+            let area = crate::assertion::parse_region(region)
+                .map_err(|_| format!("`region` is `x,y,width,height` in points, not {region:?}"))?;
+            step["region"] = json!(area);
+        }
         step["kind"] = json!("assert");
         return Ok(vec![step]);
     }
@@ -1381,6 +1393,57 @@ impl Mcp {
         serde_json::to_value(reply).map_err(|e| e.to_string())
     }
 
+    /// `assert pixels` over MCP (decision D658): its baseline is a file, which this server reads and `update` keeps
+    /// as the command line does, so it is the only step of its batch and goes to the daemon's `assert` itself.
+    async fn pixels(&self, device: Option<String>, raw: Vec<serde_json::Value>) -> CallToolResult {
+        let mut params = match batch_steps(raw) {
+            Ok(mut steps) => steps.swap_remove(0),
+            Err(why) => return bad(&why),
+        };
+        if let Some(fields) = params.as_object_mut() {
+            fields.remove("kind");
+            if let Some(other) = fields.keys().find(|k| k.starts_with("baseline_")) {
+                return bad(&format!("an assert step has no `{other}`"));
+            }
+        }
+        let Some(name) = params["baseline"].as_str().map(PathBuf::from) else {
+            return bad("assert `pixels` takes `baseline`, the picture's file");
+        };
+        let update = params["update"] == true;
+        let folder = match self.working_folder() {
+            Ok(folder) => folder,
+            Err(why) => return bad(&why),
+        };
+        if let Err(why) = baseline(&folder, &name, update) {
+            return bad(&why);
+        }
+        let globals = self.globals(device);
+        if let Some(device) = &globals.device {
+            params["device"] = json!(device);
+        }
+        crate::commands::put_display(&mut params, globals.display);
+        let result = self
+            .with_client(async |client| {
+                crate::assertion::refuse_update_in_ci(update)?;
+                crate::assertion::attach_baseline(&mut params, &folder)?;
+                let reply = client.call("assert", params).await?;
+                if update {
+                    crate::assertion::keep(&reply, &folder.join(&name))?;
+                }
+                Ok(reply["summary"].as_str().unwrap_or("asserted").to_string())
+            })
+            .await;
+        self.reply(&globals, result).await
+    }
+
+    fn working_folder(&self) -> Result<PathBuf, String> {
+        match &self.folder {
+            Some(f) => Ok(f.clone()),
+            None => std::env::current_dir()
+                .map_err(|e| format!("cannot read the working directory: {e}")),
+        }
+    }
+
     async fn chain(
         &self,
         channel: Channel<'_>,
@@ -1409,6 +1472,15 @@ impl Mcp {
             expect: if keep { Vec::new() } else { expect.clone() },
         };
         match tool {
+            Touch::Batch(a) if a.steps.iter().any(is_pixels) => {
+                Outcome::Done(if a.steps.len() == 1 && expect.is_empty() {
+                    self.pixels(a.device, a.steps).await
+                } else {
+                    bad(
+                        "`pixels` reads a baseline file: send it as the only step of its batch, with no `expect`",
+                    )
+                })
+            }
             Touch::Batch(a) => {
                 let extras = extras(a.autonomous);
                 self.chain(channel, a.device, a.steps, a.timeout_ms, extras)
@@ -2253,36 +2325,77 @@ fn replayable(
     Ok(folder.join(file))
 }
 
-/// Where MCP `replay` may save (decision D105): a `.steps` file inside `folder` (a relative path, or an absolute
-/// one inside it), reached through no `..` and no link out of it, that is new or already a steps file. An agent
-/// chooses the path, and without this a save could replace any file the server can write, such as a `.env`.
-fn savable(folder: &std::path::Path, file: &std::path::Path) -> Result<(), String> {
-    use std::path::Component;
+/// `file` joined to `folder`, when it stays inside: no `..`, and no link out of it on the way.
+fn within(folder: &std::path::Path, file: &std::path::Path) -> Result<PathBuf, String> {
     let shown = file.display();
-    if file.components().any(|c| c == Component::ParentDir) {
+    if file
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
         return Err(format!(
             "{shown} has `..` in it: save to a path inside {}",
             folder.display()
         ));
     }
-    if file.extension().is_none_or(|e| e != "steps") {
-        return Err(format!(
-            "{shown} does not end in .steps: a saved run is a .steps file"
-        ));
-    }
     let path = folder.join(file);
-    let inside = |p: &std::path::Path| {
-        let (Ok(p), Ok(f)) = (p.canonicalize(), folder.canonicalize()) else {
-            return true;
-        };
-        p.starts_with(f)
-    };
-    if !path.starts_with(folder) || path.parent().is_some_and(|p| p.exists() && !inside(p)) {
+    let there = path
+        .ancestors()
+        .skip(1)
+        .find(|p| p.symlink_metadata().is_ok());
+    let linked_out = there.is_some_and(|p| match (p.canonicalize(), folder.canonicalize()) {
+        (Ok(p), Ok(f)) => !p.starts_with(f),
+        _ => true,
+    });
+    if !path.starts_with(folder) || linked_out {
         return Err(format!(
             "{shown} is not inside {}: save to a relative path there",
             folder.display()
         ));
     }
+    Ok(path)
+}
+
+/// Where MCP `assert pixels` reads a baseline and `update` keeps one (decision D658): a `.png`, and to keep one, a
+/// path inside `folder` that is new or a baseline `assert` kept before, which the `.json` beside it says.
+fn baseline(folder: &std::path::Path, file: &std::path::Path, update: bool) -> Result<(), String> {
+    let shown = file.display();
+    if file.extension().is_none_or(|e| e != "png") {
+        return Err(format!(
+            "{shown} does not end in .png: a baseline is a .png picture"
+        ));
+    }
+    if !update {
+        return Ok(());
+    }
+    let path = within(folder, file)?;
+    let sidecar = crate::assertion::sidecar(&path);
+    let present = |p: &std::path::Path| match std::fs::symlink_metadata(p) {
+        Err(_) => Ok(false),
+        Ok(m) if m.is_file() => Ok(true),
+        Ok(_) => Err(format!(
+            "{shown} or the .json beside it is a link or a folder: keep a baseline under a new name"
+        )),
+    };
+    let (picture, taken) = (present(&path)?, present(&sidecar)?);
+    if (picture || taken) && crate::assertion::taken_on(&sidecar).is_none() {
+        return Err(format!(
+            "{shown} is not a baseline `assert` kept: it is kept as it is; keep one under a new name"
+        ));
+    }
+    Ok(())
+}
+
+/// Where MCP `replay` may save (decision D105): a `.steps` file inside `folder` (a relative path, or an absolute
+/// one inside it), reached through no `..` and no link out of it, that is new or already a steps file. An agent
+/// chooses the path, and without this a save could replace any file the server can write, such as a `.env`.
+fn savable(folder: &std::path::Path, file: &std::path::Path) -> Result<(), String> {
+    let shown = file.display();
+    if file.extension().is_none_or(|e| e != "steps") {
+        return Err(format!(
+            "{shown} does not end in .steps: a saved run is a .steps file"
+        ));
+    }
+    let path = within(folder, file)?;
     match std::fs::symlink_metadata(&path) {
         Err(_) => Ok(()),
         Ok(m) if m.file_type().is_symlink() => Err(format!(
@@ -2493,12 +2606,9 @@ impl Mcp {
         )
     )]
     async fn replay(&self, Parameters(mut a): Parameters<ReplayArgs>) -> CallToolResult {
-        let folder = match &self.folder {
-            Some(f) => f.clone(),
-            None => match std::env::current_dir() {
-                Ok(f) => f,
-                Err(e) => return bad(&format!("cannot read the working directory: {e}")),
-            },
+        let folder = match self.working_folder() {
+            Ok(folder) => folder,
+            Err(why) => return bad(&why),
         };
         let file = folder.join(&a.file);
         let mut expect = Vec::new();
