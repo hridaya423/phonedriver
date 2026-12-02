@@ -677,6 +677,42 @@ async fn a_tap_waits_for_frames_the_stream_has_not_delivered_yet() {
     );
 }
 
+/// A settle waits only for large changes after the first one, so a label that redraws late inside the quiet period
+/// leaves the settle's time as it was. `drawn` asks when the screen last drew anything larger than a caret.
+#[tokio::test(start_paused = true)]
+async fn an_action_asked_when_the_screen_last_drew_says_when_a_small_late_change_came() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    for asked in [true, false] {
+        let shown = fake.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            shown.push_frame(big_frame(u64::from(asked) * 10 + 1));
+            tokio::time::sleep(Duration::from_millis(190)).await;
+            let mut label = big_frame(u64::from(asked) * 10 + 2);
+            label.changed_area_pt2 = 900.0;
+            shown.push_frame(label);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let mut caret = big_frame(u64::from(asked) * 10 + 3);
+            caret.changed_area_pt2 = 90.0;
+            shown.push_frame(caret);
+        });
+        let mut params = tap_point(10.0, 10.0);
+        if asked {
+            params["drawn"] = json!(true);
+        }
+        let r = ok(&d, "default", "act", params).await;
+        if asked {
+            let drawn = r["drawn_ms"].as_u64().unwrap_or_default();
+            assert!((230..=250).contains(&drawn), "{r}");
+        } else {
+            assert_eq!(r.get("drawn_ms"), None, "{r}");
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_tap_whose_frame_never_arrives_is_seen_changing_by_the_tree_before_the_500_ms_window_ends()
  {

@@ -1567,6 +1567,21 @@ store-shots checkout.steps · 8 pictures in store-shots-checkout/ · 8 at the st
 
 Each size and language replays the run with the screen size (Android emulators: `size=` of `env`), the language and the dressed status bar (`demo on`) pinned, and puts them back. The pictures are `<out>/<size>/<locale>/<name>.png` and `manifest.json` lists each with its pixel size read from the file, the size the store takes, and whether they are equal. Sizes, read from Apple's and Google's pages on 2026-12-02: `iphone-6.9` 1320x2868, `iphone-6.7` 1290x2796, `iphone-6.5` 1284x2778, `iphone-6.3` 1206x2622, `ipad-13` 2064x2752, `android-phone` 1080x1920, `android-tablet-7` 1080x1920, `android-tablet-10` 1440x2560 (D472). A Simulator or a phone is the size of its model, so for an iPhone or iPad `--sizes` names the size the device is, and the manifest says when it is not; on the iPhone 17 Simulator `--sizes iphone-6.3` gave 1206x2622 files that matched, and `iphone-6.9` gave the same files marked `exact: false` (D532). A plain `replay` passes a `shot` step by. `store-shots` exits 1 when a run failed, and refuses a run with no `shot` step and a bad locale before any picture (D534). Decision D471.
 
+### What changed between two builds: `diff-builds`
+
+```
+$ phonedriver --device sim:<udid> diff-builds release.steps --old old/Testbed.app --new new/Testbed.app
+diff-builds release.steps: 5 differences · old 1.0 (1), new 1.0 (1) · 3 runs of each, in turns
+step 2 open putb://tab/release: button "Pay" now reads "Pay now"
+step 2 open putb://tab/release: 2 regions of the screen differ (1.1% of it)
+step 2 open putb://tab/release: new finding: text "Prices include tax": contrast under 3:1
+step 3 tap "Load total": 3 regions of the screen differ (1.5% of it)
+step 3 tap "Load total": last drew 52 → 214 ms after the action (median of 3)
+report: diff-builds-2026-12-02-0926/report.html
+```
+
+The steps file must start with `launch <app> --restart`. Each of `--runs` (3) rounds plays it on the old build and then the new on one Android emulator or iOS Simulator, removing the app and installing the build before every run, so its data goes too. A difference counts only when every round shows it. After each step it compares what the screen says, its pixels (not the status bar, nor spots that move between two runs of one build), the audit's findings with text contrast under 3:1, and when the screen last drew or settled; at the end the app's memory (20 MB and 10% more counts). It exits 1 when something differs, with the report on stdout, and 0 when nothing does; `report.html` shows the two screens of each step side by side and `report.json` holds every run's times and memory. `--out` names the folder and `--var` fills blanks as in `replay`. A physical phone or tablet is refused, as are two builds of different apps. A time needs two runs, and is reported when the new build is 100 ms and more than the runs' own scatter behind. On an emulator with software rendering a delay of 150 ms can be below that scatter. The pictures show what the screens showed; the words are masked of secrets. Decisions D607 to D613.
+
 ### Test personas: `replay --persona`
 
 ```

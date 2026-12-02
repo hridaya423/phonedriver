@@ -5509,10 +5509,9 @@ impl Replay {
                 return Err(failure);
             }
             let replied = outcome.as_ref().ok().map(|r| {
+                let ms = |key: &str| r[key].as_u64().and_then(|ms| u32::try_from(ms).ok());
                 (
-                    r["settle_ms"]
-                        .as_u64()
-                        .and_then(|ms| u32::try_from(ms).ok()),
+                    (ms("settle_ms"), ms("drawn_ms")),
                     r["crashed"]["what"].as_str().map(str::to_string),
                 )
             });
@@ -5564,8 +5563,8 @@ impl Replay {
             if let Some(probe) = &self.probe {
                 probe.look(client, with, i + 1).await;
             }
-            if let (Some(watch), Some((settle_ms, crashed))) = (&self.watch, replied) {
-                watch.look(client, with, i + 1, settle_ms, crashed).await;
+            if let (Some(watch), Some((times, crashed))) = (&self.watch, replied) {
+                watch.look(client, with, i + 1, times, crashed).await;
             }
         }
         let with = &|params| on(&self.steps[last - 1], with(params));

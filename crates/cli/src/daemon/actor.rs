@@ -378,6 +378,7 @@ pub fn spawn(
         moving_before: false,
         action_began: None,
         drew: false,
+        drawn_ms: None,
         untouched: Vec::new(),
         late_content: false,
         unobserved: None,
@@ -605,6 +606,8 @@ struct Actor {
     action_began: Option<std::time::Instant>,
     /// Whether the last settle saw the screen draw a significant change after its action began.
     drew: bool,
+    /// How long after its action began the screen last drew, in the first settle of the call in hand.
+    drawn_ms: Option<u32>,
     /// The summaries of the taps in a row, on a Simulator, after which nothing was drawn (D246).
     untouched: Vec<String>,
     /// The next reply is of content that arrived after the first window, and is read once the tree has held still.
@@ -1400,6 +1403,8 @@ impl Actor {
             Call::Screenshot(p) => to_value(self.screenshot(s, p).await?),
             Call::Act(p) => {
                 let (began, all) = (Instant::now(), every_request(&p.expect));
+                let asks_drawn = p.drawn;
+                self.drawn_ms = None;
                 let perf = self
                     .perf_begin(asks_perf(&p.expect), Some(&p.action))
                     .await?;
@@ -1408,7 +1413,10 @@ impl Actor {
                     Err(e) => return Err(self.with_screen(s, e).await),
                 };
                 done.observation.empty = nothing_to_act_on(s);
-                let reply = self.with_requests(to_value(done), began, all).await;
+                let mut reply = self.with_requests(to_value(done), began, all).await;
+                if let Some(ms) = self.drawn_ms.filter(|_| asks_drawn) {
+                    reply["drawn_ms"] = json!(ms);
+                }
                 self.perf_end(s, perf, reply).await
             }
             Call::Wait(p) => {

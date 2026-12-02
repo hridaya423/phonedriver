@@ -6930,3 +6930,47 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** Two crashes of one app less than 2 s apart can still share a report: the window starts 2 s before the action (`CRASH_MARGIN`).
 
+
+## D607. `diff-builds` plays one saved run on two builds, in turns on one device (2026-12-02)
+
+**Choice.** `phonedriver diff-builds flow.steps --old <file> --new <file>`, a command only. Each of `--runs` (3) rounds runs the old build, then the new: the app is removed, the file installed, and the steps replayed (the build check off). The file must start with `launch <app> --restart`, so that every run starts alike. It exits 0 when nothing differs and 1 when something does, and writes `report.html` (the two screens of each step side by side) and `report.json`. It refuses, before anything is removed, a physical phone or tablet, a file that does not exist, a flow that starts otherwise, and later a build that installs another app than the flow launches.
+
+**Why one device in turns.** Two forked devices would run at once but under different load, and a fork needs a snapshot-capable emulator and 4 GB of disk each. Alternating builds on one device puts the same drift of the machine into both.
+
+**Limits.** The app's data goes with each removal. A build that needs a sign-in or a permission must get it in the flow. A flow step that spends or deletes is refused as in any replay (D31).
+
+## D608. A difference counts only when every pair of runs shows it (2026-12-02)
+
+**Choice.** Run n of the old build is compared with run n of the new. What a screen says is compared element by element, paired by role, text and id, then role and text, then id, then role within 60 points; a line (`button "Pay" now reads "Pay now"`, `new:`, `gone:`) is reported only when every pair gives it, so a clock or a counter that moves by itself is not a difference. A flow that stops, or a crash, is reported with the build it happened on. A device that is gone ends the command instead of counting as a difference.
+
+## D609. Pixels that move between two runs of one build are noise (2026-12-02)
+
+**Observed** on the API 37 emulator, two identical builds: the gesture bar at the bottom had not drawn in some screenshots taken after a launch.
+
+**Choice.** The regions of D510 (`compare.rs`) between the two builds' pictures, without the status bar's, without any region that also differs between two runs of one build, and without regions in the bottom 48 points that no element covers (the navigation bar or home indicator). A region is reported only when every pair shows one.
+
+**Limits.** A change to a spot that also animates is hidden. An unlabelled control in the bottom 48 points is taken for the system's.
+
+## D610. A step is slower by when the screen last drew, and by how long it took to settle (2026-12-02)
+
+**Observed** on an iOS 26.5 Simulator with 150 ms planted before a label redraws: the settle took 270 to 283 ms on both builds, since after the first change it waits only for changes over 4,096 pt² and the label was 928 pt². The frames showed it: the label drew 70 to 95 ms after the tap on the old build and 233 to 247 ms on the new.
+
+**Choice.** The daemon's `act` takes `drawn` and answers `drawn_ms`, when the screen last drew a change larger than a blinking caret before the settle ended. `diff-builds` reports `last drew a → b ms after the action`, or else `settled in a → b ms`, when the new median is 100 ms and more than either build's own scatter behind the old one and every new run is behind every old one. One run of each says nothing about time.
+
+**Limits.** A change that comes after 250 ms of quiet is not waited for; it then shows as a screen that differs. On the API 37 emulator on the Windows build machine (software rendering) a 150 ms delay after a tap is below the noise: with phonedriver stopped, one tap of the unchanged testbed took up to 86 ms on the UI thread and 309 ms to the finished frame, and with it, taps of the old build settled in 532 to 2,460 ms. It is not reported there.
+
+## D611. The audit's findings are compared, with contrast, and a rename is not a new finding (2026-12-02)
+
+**Choice.** Each step's `--audit` findings, refs taken off, and one line for each enabled text, heading, button, link, tab or menu item whose contrast in the picture is under 3:1 (D587's measure and threshold). A finding gained or lost counts when every pair shows it. A control that was renamed and keeps the same problem at a new size is neither.
+
+**Limits.** D587's: contrast between 3:1 and 4.5:1 is not reported, and the element's box is measured, not the letters'.
+
+## D612. Memory is read once, at the end of each run (2026-12-02)
+
+**Choice.** A daemon method `memory` (command line only, no MCP tool): Android's `dumpsys meminfo` as `perf` reads it (D445), and on a Simulator the resident size of the processes whose executable is inside the app's bundle. Memory grew when the new median is 20 MB and 10% above the old.
+
+**Limits.** One reading a run, after the last step. A Simulator's resident size counts shared pages. A physical iPhone is not read.
+
+## D613. The report's words are masked; its pictures are the screens (2026-12-02)
+
+**Choice.** Every step and difference passes the daemon's mask before it is printed or written. The pictures in `report.html` show what the device showed, as `why`'s do (D218): a secret a field shows in clear is in them.

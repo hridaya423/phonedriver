@@ -7,7 +7,7 @@ use assert_cmd::Command;
 use async_trait::async_trait;
 use fakes::tree;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{Capabilities, Device, TextInput};
+use phonedriver_core::device::{AppOp, Capabilities, Device, TextInput};
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
@@ -2708,7 +2708,9 @@ async fn diff_builds_installs_each_build_in_turn_and_reports_a_label_only_one_of
         } else {
             "Pay"
         };
-        Some(vec![tree(&[label])])
+        // A launch that draws what is already on the screen waits out the first-change wait.
+        let started = format!("started {}", calls.len());
+        Some(vec![tree(&[label, &started])])
     });
     let (home, socket) = served(fake.clone()).await;
     let path = |n: &str| home.path().join(n).to_str().unwrap().to_string();
@@ -2767,8 +2769,19 @@ async fn diff_builds_installs_each_build_in_turn_and_reports_a_label_only_one_of
     if !ok || !said.contains("no difference in 2 steps") {
         wrong.push(format!("identical builds: success {ok}: {said}"));
     }
-    if installs() != 4 {
-        wrong.push(format!("2 runs of each build: {} installs", installs()));
+    let changes: String = fake
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            Call::Install(_) => Some('i'),
+            Call::AppOp(AppOp::Uninstall, _) => Some('u'),
+            _ => None,
+        })
+        .collect();
+    if changes != "uiuiuiui" {
+        wrong.push(format!(
+            "2 runs of each build, each on a fresh install: {changes}"
+        ));
     }
 
     let (ok, said) = run(

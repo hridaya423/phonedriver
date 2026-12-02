@@ -7,6 +7,7 @@ use std::sync::Mutex;
 
 use base64::Engine;
 use phonedriver_core::builds::{self, Item, Wording};
+use phonedriver_core::contrast::Pixels;
 use phonedriver_core::geometry::Rect;
 use phonedriver_core::render::plural;
 use serde_json::{Value, json};
@@ -29,6 +30,8 @@ pub struct Args {
 pub struct Look {
     pub step: usize,
     pub settle_ms: Option<u32>,
+    /// When the screen last drew after the step's action.
+    pub drawn_ms: Option<u32>,
     pub crashed: Option<String>,
     pub items: Vec<Item>,
     pub findings: Vec<String>,
@@ -36,6 +39,9 @@ pub struct Look {
     /// The height of the status bar in the picture's pixels.
     pub bar_px: f32,
 }
+
+/// How long after a step the screen is read.
+const FADE: std::time::Duration = std::time::Duration::from_millis(400);
 
 /// What a replay of `diff-builds` reads after each step.
 #[derive(Debug, Default)]
@@ -47,24 +53,29 @@ impl Watch {
         client: &mut Client,
         with: &(dyn Fn(Value) -> Value + Sync),
         step: usize,
-        settle_ms: Option<u32>,
+        (settle_ms, drawn_ms): (Option<u32>, Option<u32>),
         crashed: Option<String>,
     ) {
         let mut look = Look {
             step,
             settle_ms,
+            drawn_ms,
             crashed,
             ..Look::default()
         };
+        // Seen on the iOS 26.5 Simulator: a pressed button was still fading back when its step had settled, and was
+        // boxed as a difference in the build that redrew later.
+        tokio::time::sleep(FADE).await;
         let shot = client
             .call("screenshot", with(json!({"marks": false, "inline": true})))
             .await
             .ok()
             .and_then(|r| decode::<ScreenshotResult>(&r).ok());
-        let mut bar_points = 0.0;
+        let (mut bar_points, mut per_point) = (0.0, 1.0);
         if let Some(shot) = shot {
+            per_point = shot.scale.max(1.0);
             look.bar_px = shot.status_bar.unwrap_or(0) as f32;
-            bar_points = look.bar_px / shot.scale.max(1.0);
+            bar_points = look.bar_px / per_point;
             look.png = shot
                 .data_b64
                 .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
@@ -76,8 +87,19 @@ impl Watch {
             .ok()
             .and_then(|r| decode::<Observation>(&r).ok());
         if let Some(seen) = snapshot {
-            look.items = builds::items(seen.elements.as_deref().unwrap_or_default(), bar_points);
+            let elements = seen.elements.as_deref().unwrap_or_default();
+            look.items = builds::items(elements, bar_points);
             look.findings = builds::findings(&seen.text);
+            if let Ok((w, h, rgb)) = phonedriver_video::marks::rgb(&look.png) {
+                let pixels = Pixels {
+                    w,
+                    h,
+                    rgb,
+                    per_point,
+                };
+                look.findings
+                    .extend(builds::faint(elements, &pixels, bar_points));
+            }
         }
         self.0.lock().unwrap_or_else(|e| e.into_inner()).push(look);
     }
@@ -136,6 +158,9 @@ fn at(run: &Run, step: usize) -> Option<&Look> {
     run.looks.iter().find(|l| l.step == step)
 }
 
+/// How high, in points, the system's navigation bar or home indicator is at the most.
+const BOTTOM_BAR: f32 = 48.0;
+
 /// The regions that differ after `step` in every pair of runs and in no two runs of one build, with the share of the
 /// screen they cover.
 fn pixels(old: &[Run], new: &[Run], step: usize) -> Option<(String, Vec<Rect>)> {
@@ -149,15 +174,25 @@ fn pixels(old: &[Run], new: &[Run], step: usize) -> Option<(String, Vec<Rect>)> 
         .first()
         .and_then(|r| at(r, step))
         .map_or(0.0, |l| l.bar_px);
+    let items: Vec<&Item> = old
+        .iter()
+        .chain(new)
+        .filter_map(|r| at(r, step))
+        .flat_map(|l| &l.items)
+        .collect();
     let size = |p: &crate::compare::Picture| (p.width, p.height);
     let moved = |a: &crate::compare::Picture, b: &crate::compare::Picture| {
         if size(a) != size(b) {
             return Vec::new();
         }
+        // A picture of a screen is one pixel to the point.
+        let bottom = a.height as f32 - BOTTOM_BAR;
+        let the_systems =
+            |r: &Rect| r.y >= bottom && !items.iter().any(|i| i.at.clip(*r).is_some());
         crate::compare::regions(a, b)
             .0
             .into_iter()
-            .filter(|r| r.y + r.h > bar)
+            .filter(|r| r.y + r.h > bar && !the_systems(r))
             .collect()
     };
     let mut within = Vec::new();
@@ -201,11 +236,19 @@ fn pixels(old: &[Run], new: &[Run], step: usize) -> Option<(String, Vec<Rect>)> 
     ))
 }
 
-/// The time step `step` took to settle in each run that reached it.
-fn settled(runs: &[Run], step: usize) -> Vec<u32> {
+/// A time of step `step`'s action in each run that reached it.
+fn times(runs: &[Run], step: usize, which: fn(&Look) -> Option<u32>) -> Vec<u32> {
     runs.iter()
-        .filter_map(|r| at(r, step).and_then(|l| l.settle_ms))
+        .filter_map(|r| at(r, step).and_then(which))
         .collect()
+}
+
+fn settled(runs: &[Run], step: usize) -> Vec<u32> {
+    times(runs, step, |l| l.settle_ms)
+}
+
+fn drawn(runs: &[Run], step: usize) -> Vec<u32> {
+    times(runs, step, |l| l.drawn_ms)
 }
 
 fn memories(runs: &[Run]) -> Vec<u64> {
@@ -260,9 +303,14 @@ pub fn differences(old: &[Run], new: &[Run], steps: &[String]) -> Vec<Difference
         if let Some((what, regions)) = pixels(old, new, step) {
             add(&mut found, Some(step), "pixels", what, regions);
         }
-        let (was, is) = (settled(old, step), settled(new, step));
-        if let Some((a, b)) = builds::slower(&was, &is) {
-            let what = format!("settled in {a} → {b} ms (median of {})", is.len());
+        let slowed = builds::slower(&drawn(old, step), &drawn(new, step))
+            .map(|(a, b)| format!("last drew {a} → {b} ms after the action"))
+            .or_else(|| {
+                builds::slower(&settled(old, step), &settled(new, step))
+                    .map(|(a, b)| format!("settled in {a} → {b} ms"))
+            });
+        if let Some(what) = slowed {
+            let what = format!("{what} (median of {})", both.len());
             add(&mut found, Some(step), "slower", what, Vec::new());
         }
         let audit = |gained: bool| {
@@ -270,6 +318,11 @@ pub fn differences(old: &[Run], new: &[Run], steps: &[String]) -> Vec<Difference
                 both.iter()
                     .map(|(a, b)| {
                         let (more, less) = builds::more_and_less(&a.findings, &b.findings);
+                        let (more, less) = builds::without_renamed(
+                            more,
+                            less,
+                            &builds::wording(&a.items, &b.items),
+                        );
                         if gained { more } else { less }
                     })
                     .collect(),
@@ -386,7 +439,7 @@ async fn once(
     build: &mut Build<'_>,
 ) -> Result<(), Failure> {
     let listed = client.call("apps", with(json!({}))).await?;
-    let there = listed["apps"]
+    let there = listed
         .as_array()
         .is_some_and(|a| a.iter().any(|a| a["id"] == *app || a["name"] == *app));
     if there {
@@ -423,7 +476,7 @@ async fn once(
     let mut replay = Replay::read(&args.file, 1, args.vars.clone())?;
     replay.any_build = true;
     replay.watch = Some(Watch::default());
-    let act = |action: Value| with(json!({"action": action, "settle": true}));
+    let act = |action: Value| with(json!({"action": action, "settle": true, "drawn": true}));
     let played = replay.play(client, &act, with, true).await;
     let stopped = match played {
         Ok(_) => None,
@@ -611,6 +664,7 @@ pub async fn run(
         "runs": args.runs,
         "steps": steps,
         "settle_ms": (1..=steps.len()).map(|n| json!({"old": settled(&old.runs, n), "new": settled(&new.runs, n)})).collect::<Vec<_>>(),
+        "drawn_ms": (1..=steps.len()).map(|n| json!({"old": drawn(&old.runs, n), "new": drawn(&new.runs, n)})).collect::<Vec<_>>(),
         "memory_kb": {"old": memories(&old.runs), "new": memories(&new.runs)},
         "differences": found.iter().map(|d| json!({"step": d.step, "kind": d.kind, "what": d.what})).collect::<Vec<_>>(),
     });
@@ -752,6 +806,25 @@ mod tests {
     }
 
     #[test]
+    fn a_step_that_draws_its_last_change_later_is_slower_though_it_settles_at_the_same_time() {
+        let run = |drawn| {
+            let mut seen = look(1, 280, "Pay", "1");
+            seen.drawn_ms = Some(drawn);
+            run_of(vec![seen], 1)
+        };
+        let old = [run(70), run(95), run(80)];
+        let new = [run(233), run(247), run(240)];
+        assert_eq!(
+            lines(&differences(&old, &new, &steps())),
+            vec![(
+                Some(1),
+                "slower",
+                "last drew 80 → 240 ms after the action (median of 3)"
+            )]
+        );
+    }
+
+    #[test]
     fn pixels_that_differ_between_the_builds_and_hold_still_within_each_are_a_difference() {
         let shot = |dark| Look {
             step: 1,
@@ -776,6 +849,28 @@ mod tests {
             "{found:?}"
         );
         assert_eq!(found[0].regions.len(), 1);
+    }
+
+    /// Seen on the API 37 emulator: the gesture bar at the bottom had not drawn yet in some screenshots after a
+    /// launch, and two identical builds differed in "1 region".
+    #[test]
+    fn a_bar_the_system_draws_at_the_bottom_with_no_element_in_it_is_not_a_difference() {
+        let shot = |dark, items: Vec<Item>| Look {
+            step: 1,
+            png: png(dark),
+            items,
+            ..Look::default()
+        };
+        let run = |look| [run_of(vec![look], 1)];
+        let old = run(shot(None, vec![]));
+        let new = run(shot(Some((8, 288)), vec![]));
+        assert_eq!(lines(&differences(&old, &new, &steps())), vec![]);
+        let tab = || vec![item("Home", 280.0)];
+        let old = run(shot(None, tab()));
+        let new = run(shot(Some((8, 288)), tab()));
+        let found = differences(&old, &new, &steps());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].kind, "pixels");
     }
 
     #[test]

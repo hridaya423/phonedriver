@@ -448,6 +448,7 @@ impl Actor {
                 .contains(Capabilities::TEXT_SET)
         {
             let replaced = ActParams {
+                drawn: false,
                 action: Action::Type {
                     text: String::new(),
                     into: Some(target),
@@ -475,6 +476,7 @@ impl Actor {
             let (approval, approved, ask) = (p.approval, p.approved.clone(), p.ask.clone());
             let timeout_ms = p.timeout_ms;
             let sub = move |action: Action| ActParams {
+                drawn: false,
                 action,
                 approval,
                 approved: approved.clone(),

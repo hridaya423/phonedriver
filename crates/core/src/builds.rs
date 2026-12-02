@@ -2,7 +2,8 @@
 //! the elements of each screen, the time each step took to settle, the memory at the end, the audit's findings and
 //! the regions of pixels.
 
-use crate::element::Element;
+use crate::contrast::{self, Pixels};
+use crate::element::{Element, ElementState, Role};
 use crate::geometry::Rect;
 
 /// A step is slower when the new build's median settle is this much longer than the old one's, and every new run
@@ -134,7 +135,8 @@ fn median(runs: &[u64]) -> Option<u64> {
         _ => Some((runs[mid - 1] + runs[mid]) / 2),
     }
 }
-/// The two medians, when the step is slower on the new build. Fewer than two runs of either say nothing.
+/// The two medians, when the step is slower on the new build: by `SLOWER_MS`, by more than either build's own runs
+/// scatter, and with every new run behind every old one. Fewer than two runs of either say nothing.
 pub fn slower(old: &[u32], new: &[u32]) -> Option<(u32, u32)> {
     if old.len() < 2 || new.len() < 2 || new.iter().min() <= old.iter().max() {
         return None;
@@ -143,8 +145,10 @@ pub fn slower(old: &[u32], new: &[u32]) -> Option<(u32, u32)> {
         median(&runs.iter().map(|r| u64::from(*r)).collect::<Vec<_>>())
             .and_then(|m| u32::try_from(m).ok())
     };
+    let scatter = |runs: &[u32]| runs.iter().max().zip(runs.iter().min()).map(|(a, b)| a - b);
+    let noise = scatter(old)?.max(scatter(new)?);
     let (old, new) = (ms(old)?, ms(new)?);
-    (new >= old + SLOWER_MS).then_some((old, new))
+    (new >= old + SLOWER_MS.max(noise)).then_some((old, new))
 }
 
 /// The two medians in kilobytes, when memory grew.
@@ -152,6 +156,72 @@ pub fn grew(old: &[u64], new: &[u64]) -> Option<(u64, u64)> {
     let (old, new) = (median(old)?, median(new)?);
     let more = new.checked_sub(old)?;
     (more >= GREW.0 && more * 100 >= old * GREW.1).then_some((old, new))
+}
+
+/// The texts on a screen, below `top` points, whose contrast in `pixels` fails WCAG AA at every size (under 3:1,
+/// decision D587), as finding lines. Disabled elements and password fields are not read.
+pub fn faint(elements: &[Element], pixels: &Pixels, top: f32) -> Vec<String> {
+    elements
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.role,
+                Role::Text | Role::Heading | Role::Button | Role::Link | Role::Tab | Role::MenuItem
+            )
+        })
+        .filter(|e| e.state.contains(ElementState::ENABLED))
+        .filter(|e| !e.state.contains(ElementState::PASSWORD))
+        .filter(|e| e.bounds.y + e.bounds.h > top)
+        .filter_map(|e| {
+            let said = e
+                .label
+                .as_deref()
+                .or(e.value.as_deref())
+                .filter(|t| !t.is_empty())?;
+            let found = contrast::measure(pixels, e.bounds)?;
+            (!contrast::passes_aa(found.ratio, true))
+                .then(|| format!("{} \"{said}\": contrast under 3:1", e.role.name()))
+        })
+        .collect()
+}
+
+/// Takes out the findings that only follow an element's new wording: the same problem of a control that now reads
+/// `to` where it read `from`, whatever its size now is.
+pub fn without_renamed(
+    mut gained: Vec<String>,
+    mut lost: Vec<String>,
+    changes: &[Wording],
+) -> (Vec<String>, Vec<String>) {
+    let unsized_line = |line: &str| match line.rsplit_once("\": ") {
+        Some((name, problem)) => format!(
+            "{name}\": {}",
+            problem
+                .chars()
+                .filter(|c| !c.is_ascii_digit())
+                .collect::<String>()
+        ),
+        None => line.to_string(),
+    };
+    for change in changes {
+        let Wording::Changed { from, to, .. } = change else {
+            continue;
+        };
+        let (was, is) = (format!("\"{from}\""), format!("\"{to}\""));
+        lost.retain(|line| {
+            if !line.contains(&was) {
+                return true;
+            }
+            let renamed = unsized_line(&line.replacen(&was, &is, 1));
+            match gained.iter().position(|g| unsized_line(g) == renamed) {
+                Some(at) => {
+                    gained.remove(at);
+                    false
+                }
+                None => true,
+            }
+        });
+    }
+    (gained, lost)
 }
 
 /// The findings of an audit as `snapshot` prints them, without the refs, which differ between runs.
@@ -199,6 +269,7 @@ pub fn lasting(across: &[Rect], within: &[Rect]) -> Vec<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::element::{Actions, Ref, Source};
 
     fn item(role: &'static str, text: &str, y: f32) -> Item {
         Item {
@@ -274,6 +345,12 @@ mod tests {
         assert_eq!(slower(&[300, 600, 310], &[460, 470, 455]), None);
         assert_eq!(slower(&[310], &[460]), None);
         assert_eq!(slower(&[460, 470, 455], &[300, 320, 310]), None);
+        // Runs that scatter wider than the builds differ say nothing: an emulator's frame times scattered by 400 ms.
+        assert_eq!(slower(&[300, 700, 320], &[710, 1100, 715]), None);
+        assert_eq!(
+            slower(&[300, 700, 320], &[750, 1100, 760]),
+            Some((320, 760))
+        );
     }
 
     #[test]
@@ -306,6 +383,78 @@ mod tests {
         assert_eq!(
             more_and_less(&old, &new),
             (vec!["b".to_string()], vec!["a".to_string()])
+        );
+    }
+
+    fn element(role: Role, label: &str, y: f32, state: ElementState) -> Element {
+        Element {
+            r#ref: Ref(1),
+            role,
+            label: Some(label.into()),
+            value: None,
+            hint: None,
+            id: None,
+            bounds: rect(0.0, y, 100.0, 40.0),
+            state,
+            actions: Actions::empty(),
+            position: None,
+            collection: None,
+            source: Source::Tree,
+            children: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_text_under_three_to_one_is_a_finding_unless_it_is_disabled_or_under_the_status_bar() {
+        let (w, h) = (100u32, 400u32);
+        let mut rgb = vec![255u8; (w * h * 3) as usize];
+        let mut ink = |top: u32, shade: u8| {
+            for y in top + 10..top + 30 {
+                for x in (10..90).step_by(4) {
+                    let at = ((y * w + x) * 3) as usize;
+                    rgb[at..at + 3].fill(shade);
+                }
+            }
+        };
+        for (top, shade) in [(0, 0xbd), (100, 0x33), (200, 0xbd), (300, 0xbd)] {
+            ink(top, shade);
+        }
+        let pixels = Pixels {
+            w,
+            h,
+            rgb,
+            per_point: 1.0,
+        };
+        let on = ElementState::ENABLED;
+        let elements = [
+            element(Role::Text, "10:00", 0.0, on),
+            element(Role::Text, "Total", 100.0, on),
+            element(Role::Text, "Prices include tax", 200.0, on),
+            element(Role::Button, "Off", 300.0, ElementState::empty()),
+        ];
+        assert_eq!(
+            faint(&elements, &pixels, 50.0),
+            vec!["text \"Prices include tax\": contrast under 3:1".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_finding_a_renamed_control_keeps_is_not_a_new_one() {
+        let changes = [Wording::Changed {
+            role: "button",
+            from: "Pay".into(),
+            to: "Pay now".into(),
+        }];
+        let lines = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let gained = lines(&[
+            "button \"Pay now\": 63x20pt, under 44x44pt",
+            "button \"Pay now\": contrast under 3:1",
+            "button \"x\": 20x20pt, under 44x44pt",
+        ]);
+        let lost = lines(&["button \"Pay\": 28x20pt, under 44x44pt"]);
+        assert_eq!(
+            without_renamed(gained.clone(), lost, &changes),
+            (gained[1..].to_vec(), Vec::new())
         );
     }
 

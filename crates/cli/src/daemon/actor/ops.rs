@@ -519,6 +519,7 @@ impl Actor {
                 ),
             })?;
             let act = ActParams {
+                drawn: false,
                 action: Action::Open {
                     url: link,
                     app: None,
