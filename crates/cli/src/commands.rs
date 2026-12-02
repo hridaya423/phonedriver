@@ -3419,6 +3419,19 @@ pub(crate) fn files_folder() -> Option<std::path::PathBuf> {
 
 /// What a step's `act` is told of the step after it (`ActParams::next`, decision D127): the element that step taps
 /// or types into, and the screen it was saved on. A step saved by position, a wait, a key and a launch name none.
+/// A tap on a Simulator whose reply says nothing was drawn and the tree is as it was: the touch was dropped, as one
+/// is when an app has just been restarted and takes none yet (decision D531). A reason the reply gives (disabled,
+/// covered, not responding) is an answer, not a drop.
+fn touch_was_dropped(r: &Value) -> bool {
+    r["changed"] == false
+        && r["observation"]["changed"] != true
+        && r["ok"] != false
+        && matches!(
+            r["nochange"]["reason"].as_str(),
+            None | Some("undrawn" | "before")
+        )
+}
+
 fn touched_next(step: Option<&Value>) -> Option<Value> {
     let step = step.filter(|s| s["manual"].is_null() && s["method"] == "act")?;
     let action = &step["params"]["action"];
@@ -4143,7 +4156,13 @@ impl Replay {
                                     }))
                                 })
                                 .flatten();
-                        Replay::act(
+                        let again = (step["changed"] == true
+                            && action["kind"] == "tap"
+                            && on(step, json!({}))["device"]
+                                .as_str()
+                                .is_some_and(|id| id.starts_with("sim:")))
+                        .then(|| (action.clone(), next.clone()));
+                        let first = Replay::act(
                             client,
                             act,
                             action,
@@ -4152,7 +4171,33 @@ impl Replay {
                             next,
                             &step["expect"],
                         )
-                        .await
+                        .await;
+                        match (first, again) {
+                            (Ok(r), Some((action, next))) if touch_was_dropped(&r) => {
+                                crate::client::doing(format!(
+                                    "step {} of {total}, tapping again",
+                                    i + 1
+                                ));
+                                Replay::act(
+                                    client,
+                                    act,
+                                    action,
+                                    &step["on"],
+                                    field_only,
+                                    next,
+                                    &step["expect"],
+                                )
+                                .await
+                                .map(|mut r| {
+                                    let said = r["summary"].as_str().unwrap_or_default();
+                                    r["summary"] = json!(format!(
+                                        "{said} (tapped again: the first touch drew nothing)"
+                                    ));
+                                    r
+                                })
+                            }
+                            (first, _) => first,
+                        }
                     }
                     Err(why) => {
                         hint = Some(secret_hint(&why, i + 1, total));

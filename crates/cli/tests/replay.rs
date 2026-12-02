@@ -20,7 +20,7 @@ struct One(Arc<FakeDevice>);
 impl DeviceSource for One {
     async fn list(&self) -> Result<Vec<Listed>, Error> {
         Ok(vec![Listed {
-            id: "fake:1".into(),
+            id: self.0.info().id.clone(),
             model: "Fake".into(),
             os: None,
             tier: "fake".into(),
@@ -2210,6 +2210,68 @@ async fn a_saved_tap_that_only_drew_its_press_replays_either_way_and_one_that_ch
     let (replayed, said) = run(&home, &socket, &["replay", changed]).await;
     if replayed || !said.contains("it changed nothing this time") {
         wrong.push(format!("an element change that did not come: {said}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A Simulator's app that was just restarted can drop the first touch: nothing is drawn and the tree is as it was. A
+/// replayed tap whose saved step changed the screen is sent once more then; a second tap that also changes nothing
+/// still stops the replay, and a device that is not a Simulator is not tapped twice (D531).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replayed_tap_a_simulator_dropped_is_sent_once_more_and_only_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut wrong = Vec::new();
+    for (id, drops, passes) in [
+        ("sim:0EF08F28", 1, true),
+        ("sim:0EF08F28", 2, false),
+        ("emu:1", 1, false),
+    ] {
+        let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]).with_id(id));
+        let dropped = Arc::new(AtomicUsize::new(0));
+        fake.on_gesture({
+            let dropped = dropped.clone();
+            move |_| {
+                if dropped.load(Ordering::SeqCst) > 0 {
+                    dropped.fetch_sub(1, Ordering::SeqCst);
+                    return None;
+                }
+                Some(vec![tree(&["One", "Two", "Three"])])
+            }
+        });
+        let (home, socket) = served(fake.clone()).await;
+        let steps = home.path().join("tap.steps");
+        let steps = steps.to_str().unwrap();
+        run(&home, &socket, &["snapshot"]).await;
+        run(&home, &socket, &["tap", "One"]).await;
+        let (saved, said) = run(&home, &socket, &["save", steps]).await;
+        assert!(saved, "{said}");
+        assert!(
+            std::fs::read_to_string(steps)
+                .unwrap()
+                .contains(r#""changed":true"#)
+        );
+        fake.set_tree(tree(&["One", "Two"]));
+        run(&home, &socket, &["snapshot"]).await;
+        let before = fake
+            .calls()
+            .iter()
+            .filter(|c| matches!(c, phonedriver_core::testing::Call::Gesture(_)))
+            .count();
+        dropped.store(drops, Ordering::SeqCst);
+        let (replayed, said) = run(&home, &socket, &["replay", steps]).await;
+        let taps = fake
+            .calls()
+            .iter()
+            .filter(|c| matches!(c, phonedriver_core::testing::Call::Gesture(_)))
+            .count()
+            - before;
+        if replayed != passes {
+            wrong.push(format!("{id}, {drops} dropped: replayed {replayed}: {said}"));
+        }
+        let wanted = if id.starts_with("sim:") { 2.min(drops + 1) } else { 1 };
+        if taps != wanted {
+            wrong.push(format!("{id}, {drops} dropped: {taps} taps, wanted {wanted}"));
+        }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
