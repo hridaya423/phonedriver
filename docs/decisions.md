@@ -6173,7 +6173,7 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Choice.** The same list of reads (`ONLY_READS`) leaves the clause off for them.
 
-**Evidence.** `farm::a_link_that_drops_under_a_read_does_not_say_the_action_may_have_happened`. Live: ssh killed as a `snapshot` started, 4 of 5 tries answered after the link had come back and one said the host dropped.
+**Evidence.** `farm::a_link_that_drops_under_a_read_does_not_say_the_action_may_have_happened`. Live from the MacBook: ssh killed and a `snapshot` sent at once, 5 of 5 answered `host mini dropped during this call: …` with no such clause; sent 0.5 s or later after the kill, 3 of 3 were answered, the link being back.
 
 ## D405. A host is reached through `phonedriver daemon --stdio` over ssh, with no listener and no tunnel (2026-12-02)
 
