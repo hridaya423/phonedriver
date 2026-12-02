@@ -154,29 +154,31 @@ impl Actor {
             self.aim_read(&tree, heard);
         }
         let heard_at = std::mem::take(&mut self.window_heard_at);
-        let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(seen) = guard.as_ref() else {
-            return Ok(());
+        let (refused, note, other_app) = {
+            let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(seen) = guard.as_ref() else {
+                return Ok(());
+            };
+            let screen = self.screen_size();
+            let aimed = start.map(|e| Aimed {
+                bounds: e.bounds,
+                label: e.label.as_deref(),
+                id: e.id.as_deref(),
+            });
+            let front = taken::front(&seen.tree, screen);
+            let names_a_control = tap && start.is_some() && want.call;
+            let other_app =
+                front.package.is_some() && want.package.is_some() && front.package != want.package;
+            let refused = if front.call && !names_a_control {
+                Some((true, front.package.clone()))
+            } else if let Some(cover) = taken::covering(&seen.tree, screen, path, aimed.as_ref()) {
+                Some((cover.call, cover.package))
+            } else {
+                other_app.then(|| (false, front.package.clone()))
+            };
+            let note = self.touch_note(heard_at, seen, stale, &front, path, refused.is_none());
+            (refused, note, other_app)
         };
-        let screen = self.screen_size();
-        let aimed = start.map(|e| Aimed {
-            bounds: e.bounds,
-            label: e.label.as_deref(),
-            id: e.id.as_deref(),
-        });
-        let front = taken::front(&seen.tree, screen);
-        let names_a_control = tap && start.is_some() && want.call;
-        let other_app =
-            front.package.is_some() && want.package.is_some() && front.package != want.package;
-        let refused = if front.call && !names_a_control {
-            Some((true, front.package.clone()))
-        } else if let Some(cover) = taken::covering(&seen.tree, screen, path, aimed.as_ref()) {
-            Some((cover.call, cover.package))
-        } else {
-            other_app.then(|| (false, front.package.clone()))
-        };
-        let note = self.touch_note(heard_at, seen, stale, &front, path, refused.is_none());
-        drop(guard);
         self.settles.push(note);
         match refused {
             Some((call, package)) => {
