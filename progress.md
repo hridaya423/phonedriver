@@ -7036,3 +7036,10 @@ Binary: a debug build of 038612bf from the Mac mini on the MacBook; testbeds nat
 - **Whole runs** before the two fixes: mini `phonedriver` 299 + 1133, core 327, ios 271; win-pc 291 + 1110, core 327, ios 267; clippy clean. After them: see the next entry.
 
 - **Whole runs after the two phone fixes** (2026-12-02, tree `xray-ios`): mini `phonedriver` 299 + 1133, core 327, ios 273; win-pc 291 + 1110, core 327, ios 269; all `test result: ok`; clippy clean on the mini; `cargo fmt --all --check` clean.
+
+## 2026-12-02: second phone window (v5/xray-ios, D424)
+
+- **Item 1, the `still running after 977 ms` line**: tests of four theories on synthetic captures (late request, retry on a new connection, late response, answer with the close); only a request read late gives the line. Traced the Testbed's own packets over 100 POST taps: the host gets each packet 0 to 999 ms after the phone sent it (median 614 ms), and one connection lost its SYN. Fixed: `Requests::settled` (core tests), a connection is taken up at its request when its SYN is missed (`pcap` test), a reused connection's end is timed from its own packet (`pcap` test, red first: `closed by the server after 3.0 s`). `Save address`: 99 of 100 before, 150 of 150 after.
+- **Item 3, the packet service after a reinstall**: reinstall then `launch --net --restart`, 10 of 10 right (6.5 to 7.1 s each, 11.9 s for the first). Not reproduced; `Capture::stop` waits for the old capture to let go before a new one opens (test).
+- **Item 2, timing**: 10 alternating blocks of 5 quiet taps: medians on 3115 ms, off 3104 ms (difference 11 ms; each condition spans 100 ms); 0 net lines.
+- **Trace**: a temporary `PD_PCAP_TRACE` of the Testbed's own flows was used and removed before the commit.

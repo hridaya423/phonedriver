@@ -1634,6 +1634,7 @@ impl Device for IosDevice {
                         "the iPhone did not open its packet service (com.apple.pcapd): {e}"
                     ),
                 })?;
+            self.net.set_delivery_lag(crate::pcap::DELIVERY_LAG);
             let capture = crate::pcap::Capture::start(
                 idevice::services::pcapd::PcapdClient::new(socket),
                 &exe,

@@ -4,6 +4,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -256,18 +257,52 @@ fn decoded(text: &str) -> String {
 pub struct Requests {
     kept: Mutex<VecDeque<Request>>,
     changed: watch::Sender<u64>,
+    lag: AtomicU64,
 }
+
+/// The method of a connection seen before its request was read.
+pub const CONNECTING: &str = "TCP";
 
 impl Default for Requests {
     fn default() -> Requests {
         Requests {
             kept: Mutex::new(VecDeque::new()),
             changed: watch::channel(0).0,
+            lag: AtomicU64::new(0),
         }
     }
 }
 
 impl Requests {
+    /// How late the source of this log can be with what it saw: a phone's packet service hands them over in batches.
+    pub fn set_delivery_lag(&self, lag: Duration) {
+        self.lag.store(lag.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// Waits while a request since `since` is a connection whose request has not been read and could still arrive
+    /// within the delivery lag, so that a reply made now names the request and not only its connection.
+    pub async fn settled(&self, since: Instant) {
+        let lag = Duration::from_millis(self.lag.load(Ordering::Relaxed));
+        loop {
+            let wait = self
+                .kept
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter(|r| {
+                    r.began >= since && r.method == CONNECTING && r.outcome == Outcome::Running
+                })
+                .map(|r| lag.saturating_sub(r.began.elapsed()))
+                .max();
+            match wait {
+                Some(left) if !left.is_zero() => {
+                    tokio::time::sleep(left.min(Duration::from_millis(50))).await
+                }
+                _ => return,
+            }
+        }
+    }
+
     fn change(&self, f: impl FnOnce(&mut VecDeque<Request>) -> bool) {
         let changed = f(&mut self.kept.lock().unwrap_or_else(|e| e.into_inner()));
         if changed {
@@ -343,6 +378,41 @@ mod tests {
     use super::*;
 
     const PAGE: &str = "https://shop.example/cart";
+
+    #[tokio::test]
+    async fn a_reply_waits_out_the_delivery_lag_for_a_connection_whose_request_is_not_read_yet() {
+        let log = Requests::default();
+        log.set_delivery_lag(Duration::from_millis(200));
+        let since = Instant::now();
+        log.began("c1", CONNECTING, "http://shop.example:8080/…", "");
+        let at = Instant::now();
+        log.settled(since).await;
+        let waited = at.elapsed();
+        assert!(
+            waited >= Duration::from_millis(190) && waited < Duration::from_millis(400),
+            "{waited:?}"
+        );
+
+        log.began("c2", CONNECTING, "http://shop.example:8080/…", "");
+        log.began("c2", "POST", "http://shop.example:8080/api/address", "");
+        log.ended("c1", Outcome::Status(200), Duration::from_millis(5));
+        let at = Instant::now();
+        log.settled(since).await;
+        assert!(
+            at.elapsed() < Duration::from_millis(50),
+            "a request that was read is not waited for"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_log_with_no_lag_never_waits() {
+        let log = Requests::default();
+        let since = Instant::now();
+        log.began("c1", CONNECTING, "http://shop.example:8080/…", "");
+        let at = Instant::now();
+        log.settled(since).await;
+        assert!(at.elapsed() < Duration::from_millis(50));
+    }
 
     fn req(method: &str, url: &str, outcome: Outcome, ms: Option<u64>) -> Request {
         Request {

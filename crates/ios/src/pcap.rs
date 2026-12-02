@@ -24,6 +24,9 @@ const QUIET: Duration = Duration::from_secs(1);
 /// Numbers the flows of every capture of the process, so a later capture into the same log never takes an earlier
 /// one's rows.
 static FLOWS: AtomicU64 = AtomicU64::new(0);
+/// How late the phone's packet service can be with a packet: it hands them over in batches, and the packets of a
+/// Testbed's POSTs reached the host between 0 and 997 ms after the phone sent them.
+pub const DELIVERY_LAG: Duration = Duration::from_millis(1200);
 /// How many addresses and names the app was given are kept to name its connections.
 const NAMES: usize = 512;
 
@@ -380,6 +383,39 @@ impl Flows {
         }
     }
 
+    /// A connection of the app begins: at its SYN, or, when the capture missed the SYN, at its first request.
+    fn open(&mut self, from: Endpoint, to: Endpoint, at_us: u64, now: Instant, midway: bool) {
+        let id = format!("tcp{}", FLOWS.fetch_add(1, Ordering::Relaxed));
+        let flow = Flow {
+            id: id.clone(),
+            server: to,
+            kind: Kind::Unknown,
+            name: self.names.get(&to.0).cloned(),
+            began_us: at_us,
+            began: now,
+            seen: now,
+            last_us: at_us,
+            connected: midway,
+            answered: false,
+            sent_data: false,
+            done: false,
+            bytes: 0,
+            pending: None,
+            requests: 0,
+            open: None,
+            exchanges: 0,
+        };
+        let shown = self.display(&flow, to.1 != 443 && to.1 != 80);
+        let scheme = if to.1 == 80 { "http" } else { "https" };
+        self.log.began(
+            &id,
+            phonedriver_core::requests::CONNECTING,
+            &format!("{scheme}://{shown}/…"),
+            "",
+        );
+        self.flows.insert((from, to), flow);
+    }
+
     fn tcp(&mut self, seg: &Segment<'_>, t: &Tcp<'_>, at_us: u64, now: Instant) {
         let from = (seg.src, t.sport);
         let to = (seg.dst, t.dport);
@@ -391,33 +427,14 @@ impl Flows {
             None
         };
         let Some(key) = key else {
-            if t.flags & SYN != 0 && t.flags & ACK == 0 {
-                let id = format!("tcp{}", FLOWS.fetch_add(1, Ordering::Relaxed));
-                let mut flow = Flow {
-                    id: id.clone(),
-                    server: to,
-                    kind: Kind::Unknown,
-                    name: self.names.get(&to.0).cloned(),
-                    began_us: at_us,
-                    began: now,
-                    seen: now,
-                    last_us: at_us,
-                    connected: false,
-                    answered: false,
-                    sent_data: false,
-                    done: false,
-                    bytes: 0,
-                    pending: None,
-                    requests: 0,
-                    open: None,
-                    exchanges: 0,
-                };
-                let shown = self.display(&flow, to.1 != 443 && to.1 != 80);
-                let scheme = if to.1 == 80 { "http" } else { "https" };
-                self.log
-                    .began(&id, "TCP", &format!("{scheme}://{shown}/…"), "");
-                flow.seen = now;
-                self.flows.insert((from, to), flow);
+            let opening = t.flags & SYN != 0 && t.flags & ACK == 0;
+            let midway = t.flags & SYN == 0
+                && (http_request(t.payload).is_some() || server_name(t.payload).is_some());
+            if opening || midway {
+                self.open(from, to, at_us, now, midway);
+                if midway {
+                    self.tcp(seg, t, at_us, now);
+                }
             }
             return;
         };
@@ -833,6 +850,14 @@ mod tests {
         assert_eq!(
             said("late_request", u64::MAX),
             ["POST shop.example:8080/api/address 422 in 1.0 s"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_connection_whose_syn_the_capture_missed_is_taken_up_at_its_request() {
+        assert_eq!(
+            said("syn_missed", u64::MAX),
+            ["POST shop.example:8080/api/address 422 in 7 ms"]
         );
     }
 
