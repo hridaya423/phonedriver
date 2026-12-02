@@ -7645,13 +7645,17 @@ The 3:1 rule is replaced by D592.
 
 **Choice.** Nothing in the command sequence is changed and `profile new` gets no memory refusal: neither the host's memory nor the guest's was short in anything measured, and the exits did not come back. The cost is written in the reference. A free-memory refusal needs a measured shortage first.
 
-## D623. A third account is not shipped: the limit stays at two (2026-12-02, adds to D615)
+## D623. A second lane's profile is a work profile, so one app has three accounts (2026-12-02, amends D615 and D620)
 
 **Question.** Plan #27 asks for four accounts. A device holds one clone profile (P9).
 
-**Reading.** One timeboxed round on API 37 emulators, with the same lane and typing path and each user's files read with `run-as`. A MANAGED profile as the second account beside user 0 passed the two-account scene 5 of 5. A PRIVATE profile passed 2 of 2, and the third run ended when the emulator process died (D624). Three accounts at once (user 0, a clone and a managed profile, the third typing non-ASCII text, which arrived whole): by hand before any code, one sitting was lost to D624 and the next passed 2 of 2; with the code, in which a second lane's `profile new` made a managed profile and the reply said `a work profile made now`, round 1 passed with each user's files holding its own account only, and the emulator process died during round 2's replay (D624).
+**Reading.** API 37 emulators, with the same lane and typing path and each user's files read with `run-as`. A MANAGED profile as the second account beside user 0 passed the two-account scene 5 of 5. A PRIVATE profile passed 2 of 2, and the third run ended when the emulator process died (D624). Three accounts (user 0, a clone and a managed profile, the third typing non-ASCII text, which arrived whole) lost two sittings to the same fault on emulators with Vulkan on, and passed with it off (D624).
 
-**Choice.** Neither a third nor a fourth account ships: three did not pass 5 of 5, and a second round was not run. `profile new` makes a clone only, and a second lane's is refused (D615). The managed fallback and its tests are this branch, not merged: when Android refuses `profile new` a clone and phonedriver already has a profile on the device (asked after the refusal, because two lanes can ask at once), a managed profile is made under the lane's name, the reply says `a work profile made now`, and a third is refused with the `profile rm` for each lane that holds one. A clone something else made is refused as before. Merging it needs the three-account gate, 5 of 5.
+**Choice.** When Android refuses `profile new` a clone and phonedriver already has a profile on the device (asked after the refusal, because two lanes can ask at once), a managed profile is made under the lane's name (`pm create-user --profileOf 0 --managed`), the reply says `a work profile made now`, and the `profile` reply carries `managed`, read from the user's flags. A device then holds three accounts of an app: user 0's, the clone's and the work profile's. A third `profile new` is refused with Android's words and the `profile rm` for each lane that holds one. A clone that something else made is refused as before, with no managed profile in its place. No flag chooses the kind: the first profile stays the clone the first batch proved. D620 called typing into a managed profile untried; on an emulator it no longer is.
+
+**Not shipped.** A PRIVATE profile as a fourth account: it did not pass 5 of 5, and it was not run with Vulkan off.
+
+**Evidence.** Red then green: `profile::tests::a_second_lane_is_given_a_work_profile_and_a_third_is_refused`, `profile::tests::a_lane_that_loses_the_race_for_the_clone_gets_the_work_profile`, `profiles::a_profile_reply_says_when_it_is_a_work_profile`. Live, three accounts on one API 37 emulator started with `-feature -Vulkan`: `profile new` on two lanes, a scene of 20 steps, each user's files holding its own account and only what was sent to it, then `release` leaving user 0 alone, 5 of 5; the same scene under `replay --profile` for both accounts, 3 of 3. Numbers in `progress.md`.
 
 ## D624. Three emulator exits were faults in the host's graphics driver (2026-12-02, adds to D622)
 
@@ -7659,7 +7663,9 @@ The 3:1 rule is replaced by D592.
 
 **Reading.** These three exits have a cause: the host's graphics driver failed under the emulator. What leads it there is not known. Faults on emulators with profiles and none on the others is a lead, not a proof: the day's runs of user 0 and a clone, among them 20 profiles made and removed on one boot, had none of the three. The two exits of D622 left no such event, so this is not claimed to be their cause.
 
-**Choice.** Nothing in phonedriver changes; the reference says what happened. A software renderer for the emulator was not tried.
+**With Vulkan off.** The three-account runs were made again on an emulator started with `-feature -Vulkan`, still `-gpu host`: 8 of 8 passed between 21:05 and 22:01 UTC on one boot, and the Windows logs of that window hold no fault of the NVIDIA driver. Eight runs after three faults is a small count: it names a setting that held, not a proven cause.
+
+**Choice.** Nothing in phonedriver changes; the reference says to start such an emulator on a Windows computer with an NVIDIA card with `-feature -Vulkan`. A software renderer was not needed and not tried.
 
 ## D658. The SDKs' assertions are `batch` steps, and `pixels` is one the server runs itself (2026-12-02, amends D384, D397 and D403)
 
