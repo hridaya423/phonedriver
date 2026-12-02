@@ -7685,3 +7685,14 @@ All live counts on `pd-v2-ci` (iOS 26.5, iPhone 17, own short-lived Simulator on
 - **Green, live** (fixed build): the same rounds 20 of 20; saved restart-then-`pixels` 10 of 10; saved restart, tap, `pixels` 10 of 10; load 17 to 81. Dark appearance, a changed label, another tab: exit 6 each.
 - **Not exercised**: an iPad held sideways, a physical iPad.
 
+## 2026-12-02 v5/ci2: the replay action's `device disconnected` (D656)
+
+- **CI logs** (`gh run view`, read only): 0a1f775c failed on `launch` right after `record start` with `device ... disconnected`; 4587cfea on `screenshot` with `adb refused host:transport:emulator-5554: device offline`; 0fb3913d and a98917ae on `timed out after 2000 ms waiting for the first video frame` with the recording lost.
+- **Reproduced** on a fresh API 35 swiftshader guest of my own on win-pc (not through `pdv2`): `record start` answered `device android:emulator-5580 disconnected` after 8.4 s; the guest log has the agent alive after the error and gone 0.7 s later.
+- **That guest was a mistake**: it was a sixth emulator against the runbook's limit, and win-pc's shared adb server died twice with `std::bad_alloc` (about 12:33 and at 12:40:23 win-pc time). Commit free memory 3.5 GB with it, 15.8 GB after stopping it. Not run again; told the orchestrator at the time.
+- **Measured** on emulator-5558 with the barrier's times logged (temporary build): 78 barriers, every answer within 323 ms, 14 past the old allowance, the latest 13.1 s past, all came.
+- **Fix**: red then green in `-p phonedriver-android --lib barrier` (11 passed). Live, same emulator, 6 guest busy loops, old and new in turn: old 8 of 8 runs lost the recording or `record start`, new 0 of 8.
+- **Action**: the failure branch run in WSL against a fake `adb` and a fake failing `phonedriver` wrote `a.adb.txt` with both. The workflow itself was not run on GitHub.
+- **emulator-5558**: showed `Application Not Responding: system` when locked; `pdv2 emu restart` failed to boot it once (320 s) and booted it in 64 s on the second try. Unlocked after.
+- **Not fixed**: the adb-side `device offline` of 4587cfea; not reproduced.
+

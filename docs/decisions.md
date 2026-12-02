@@ -7143,3 +7143,17 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** An iPad Simulator held sideways still names no bar and needs `--region`; it was not rotated here. Physical iPhones and iPads report no bars (D277) and need `--region`. Measured on one iPad model and iOS 26.5. What an app draws in the bottom 20 points of an iPad is not compared unless `--region` takes it in.
 
+## D656. An answered barrier that is late is a slow encoder, not a lost device (2026-12-02, amends D74)
+
+**Problem.** The replay action's Android job on `main` stopped with `device android:emulator-5554 disconnected` (the run on 0a1f775c: `record start` answered, and the `launch` after it failed 2.5 s later, 0.3 s of it spent in the device). Two runs of other commits lost a recording the same way and then missed a first video frame.
+
+**Found.** `caught_up` gave the agent 1.5 s to answer a `video_barrier`, and the barrier 1.5 s plus the agent's `wait_ms` to come back through the stream, and called anything later `DeviceGone`. The daemon then dropped the connection, which kills its own agent and ends a recording, and reconnected. On a fresh API 35 `swiftshader_indirect` guest, `record start` answered `disconnected` after 8.4 s; the guest's log shows the agent restarting the small stream after the error, so it was alive, and dying 0.7 s later, with no crash and no kill by the system. On a loaded API 37 emulator with the barrier's times logged, the agent answered all 78 barriers within 323 ms; 14 came back later than the old allowance (1 of 41 right after a boot, 13 of 37 later), the worst 13.1 s past `wait_ms`, and all 78 came.
+
+**Choice.** The agent keeps 1.5 s to answer: one that is gone does not. Once it has answered, the barrier is waited for 30 s longer than `wait_ms`, the margin a control request already has. The replay action keeps `adb devices -l` and the end of the adb server's log beside a run that stops on Linux.
+
+**Rejected.** Lengthening the answer's limit too: a killed agent with sockets still open (D74's reason for the barrier) is found by its silence, and no answer later than 323 ms was seen. Running the failed step again after the reconnect: the reconnect is what lost the recording, and a tap sent twice is another bug. Recording at the capped size on a software encoder: it changes what every emulator recording looks like, to avoid a verdict that was wrong.
+
+**Evidence.** Red then green: `device::barrier_tests::a_barrier_later_than_the_agent_guessed_is_waited_for_once_the_agent_has_answered`; `an_agent_that_answers_but_whose_stream_delivers_nothing_is_gone` and `an_agent_that_never_answers_is_gone_not_a_source_of_the_last_frame` still hold. Live, emulator-5558 with 6 busy loops in the guest, the testbed's two saved runs each inside a recording, old and new build in turn: the old build lost the recording 7 times and refused `record start` once in 8 runs; the new one 8 of 8 whole, no failed call.
+
+**Limits.** A video stream that stops while its agent still answers is now found after 30 s plus `wait_ms`, not 1.5 s. The CI run on 4587cfea failed differently, `adb refused host:transport:emulator-5554: device offline` while recording: adb itself had dropped the emulator, which this does not touch; its cause is not established, and nothing from the run said why, which is what the action now keeps. The workflow was not run on GitHub: nothing was pushed. The CI trace does not say which of the two waits ran out in the run on 0a1f775c.
+
