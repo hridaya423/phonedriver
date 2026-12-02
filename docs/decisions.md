@@ -7309,6 +7309,12 @@ The 3:1 rule is replaced by D592.
 
 **Choice.** Elements of a window that `taken::over_front` would name (another package, above the front application window, not the keyboard, an alert or a bar) are not checked. Where the only application window is a dialog that counts as an alert (a permission request), it is the front one for this (observed with the same notification over the testbed's `map` screen). The reply's hint already says that window is there. When the shade or a dialog is itself in front, it is checked.
 
+## D709. An unnamed touch target reaching a little past a tappable image does not cover it (2026-12-02)
+
+**Observed** on the home screen of an API 37 emulator: 4 overlaps on the Pixel launcher's search widget. Its background pill is a tappable `ImageView` named `Google search`, 48pt tall. Over it lie four clickable `FrameLayout`s with no name, 56pt tall, that draw nothing and reach 4pt above and below the pill. The named `ImageButton`s lie exactly inside the pill and were never reported.
+
+**Choice.** An element with no label that lies on a tappable image and reaches at most 8pt past it is not an overlap. 8pt is the touch-area slack the overlap rule already allows (Compose). A named control reaching past the image, and an unnamed one reaching further, are still reported.
+
 ## D590. Recipes are steps files with `#` lines, built into the binary (2026-12-02)
 
 **Choice.** `recipes/*.steps` in the repository, embedded at build so an installed package and a checkout read the same ones. The `#` lines at the top give a title, `platform: android|ios|any` and `proven:`. `replay` skips `#` lines in any steps file. `recipe run` checks the device's platform before the first step and plays it as `replay` does.
@@ -7638,6 +7644,22 @@ The 3:1 rule is replaced by D592.
 **Ruled out, as far as measured.** Host memory running out: no resource-exhaustion or application event, and free commit never below 6.8 GB in the sampled rounds. Guest memory running out: never below 3.0 GB available. GPU memory: never above 4.7 of 12 GB. Removing a user as the trigger: `release` took 1 to 4 s, raised neither the emulator's nor the guest's memory, and 20 users came and went on one boot. Not ruled out: a fault in the emulator or its GPU path under a loaded host, since the crash dump was never read.
 
 **Choice.** Nothing in the command sequence is changed and `profile new` gets no memory refusal: neither the host's memory nor the guest's was short in anything measured, and the exits did not come back. The cost is written in the reference. A free-memory refusal needs a measured shortage first.
+
+## D623. A third account is not shipped: the limit stays at two (2026-12-02, adds to D615)
+
+**Question.** Plan #27 asks for four accounts. A device holds one clone profile (P9).
+
+**Reading.** One timeboxed round on API 37 emulators, with the same lane and typing path and each user's files read with `run-as`. A MANAGED profile as the second account beside user 0 passed the two-account scene 5 of 5. A PRIVATE profile passed 2 of 2, and the third run ended when the emulator process died (D624). Three accounts at once (user 0, a clone and a managed profile, the third typing non-ASCII text, which arrived whole): by hand before any code, one sitting was lost to D624 and the next passed 2 of 2; with the code, in which a second lane's `profile new` made a managed profile and the reply said `a work profile made now`, round 1 passed with each user's files holding its own account only, and the emulator process died during round 2's replay (D624).
+
+**Choice.** Neither a third nor a fourth account ships: three did not pass 5 of 5, and a second round was not run. `profile new` makes a clone only, and a second lane's is refused (D615). The managed fallback and its tests are kept on a local branch, not merged.
+
+## D624. Three emulator exits were faults in the host's graphics driver (2026-12-02, adds to D622)
+
+**Observed.** On the Windows host (RTX 4070 Ti, NVIDIA 617.42), each time `nvlddmkm` 153, a message from the NVIDIA OpenGL driver for an emulator process and then its crash in `nvoglv64.dll`, 0xc0000409. 18:40:43 UTC, "unable to recover from a kernel exception", during a `replay` step on two lanes (user 0 and a private profile). 19:11:09, "a TDR has been detected", while an emulator with user 0, a clone and a managed profile and one lane's display open sat idle. 20:27:53, the kernel exception again, during the replay of three accounts. The Windows logs of that day from midnight hold no other fault of the NVIDIA driver, though up to five emulators ran, and all three hit an emulator that had profiles on it. After a restart the users were still there, and `pm remove-user` removed them.
+
+**Reading.** These three exits have a cause: the host's graphics driver failed under the emulator. What leads it there is not known. Faults on emulators with profiles and none on the others is a lead, not a proof: the day's runs of user 0 and a clone, among them 20 profiles made and removed on one boot, had none of the three. The two exits of D622 left no such event, so this is not claimed to be their cause.
+
+**Choice.** Nothing in phonedriver changes; the reference says what happened. A software renderer for the emulator was not tried.
 
 ## D658. The SDKs' assertions are `batch` steps, and `pixels` is one the server runs itself (2026-12-02, amends D384, D397 and D403)
 
@@ -8007,3 +8029,11 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Choice.** That error, for an address with no `:`, is `no app on this device opens …`, with the hint to use a link such as `https:`. It is the wording an unhandled scheme already gets. The iOS 27.0 Simulator answers the same. A `-50` for an address with a scheme stays as it was: none was seen.
 
 **Proof.** `-p phonedriver-ios a_link_no_app_handles_is_refused_in_words_and_any_other_failure_is_left_alone`, red then green.
+
+## D737. Android names each capability it has (2026-12-02)
+
+**Seen** on the unreleased v0.2.0: `type --secret --into password` on an Android emulator exited 1 with `nothing was typed: on a Simulator a secret is set on its field ... and no field was found`. `AndroidDevice` declared `Capabilities::all()`, so D625's `FIELD_SET` turned on for it and the daemon took the Simulator's path, which Android has no `set_field` for. No test saw it: the fake device leaves `FIELD_SET` out unless a test asks for it.
+
+**Choice.** Android lists its capabilities one by one, and a test pins the list by name. A flag added to `Capabilities` is off on Android until someone adds it there and to the test, as both iOS device types already do.
+
+**Evidence.** The pinning test failed on `Capabilities::all()` with `FIELD_SET` in the list. Live on an API 37 emulator on a Windows PC: `ok typed into @e9 · verified`, the testbed logged `"field":"password","len":14`, the reply, the files under the daemon's home and the device log held the secret 0 times, and a plain `type` into that field was refused with the password-field error.

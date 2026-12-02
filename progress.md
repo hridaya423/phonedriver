@@ -8191,3 +8191,33 @@ Found and fixed, each with a test red first:
 - A second `beam url` right after the first failed, 3 rounds of 3 on iOS 27.0: Safari dropped the one tap on its bar (D712, amended). With the fix 9 of 9 back to back, 3 of 3 of a scrolled article and 10 of 10 in a row.
 
 Checked on iOS 27.0 and found as documented: tap, type, `type --secret`, `press backspace`, the five bad addresses, `snapshot --layout` on the testbed's planted bugs (every one named, `frozen` after `Update total`), the changed-window refusal (a system dialog raced against the check, delays 0.35, 0.5 and 0.7 s), six built-in recipes and their refusals, beam `url` both ways, `clipboard` both ways, `screenshot` to the emulator, the screenshot, same-device and secret refusals, no typed secret in the system log and XCTest's log setting back after `daemon stop`.
+
+## 2026-12-02: `lanes2`, the third and fourth account: not shipped (D623, D624)
+
+- **What was tried.** API 37 emulators on win-pc, the two-account scene's lane and typing path, per-user `run-as` reads, only user 0 left after each counted run.
+- **MANAGED beside user 0** (user made by hand as `phonedriver-b`): 5 of 5; user 0 held `Alice kNNN` and an empty inbox, user N `Bob kNNN` and `hi from alice kNNN`.
+- **PRIVATE beside user 0:** 2 of 2 passed; run 3 ended when the emulator process died, NVIDIA kernel exception 18:40:43 UTC.
+- **Three accounts, by hand** (clone by `profile new`, managed by hand; the third types `Carol é漢字` and `olá de carol ñ 😀`): first sitting lost to an NVIDIA TDR at 19:11:09 before round 1; second 2 of 2.
+- **Three accounts, with code** (second lane's `profile new` falls back to a managed profile). Red then green on win-pc: `cargo test -p phonedriver-android --lib profile::` 2 failed then 8 passed; `cargo test -p phonedriver --test all profiles::` 1 failed then 16 passed. Gate `profile new` on `+b` and `+c`, scene, reads, `release`: round 1 passed (`+b runs as Android user 10, a clone profile made now`, `+c runs as Android user 11, a work profile made now`; user 0 `Alice t148`, inbox empty; user 10 `Bob t148`, inbox both lines; user 11 `Carol é漢字 t148`, inbox empty; release removed 11 and 10; only user 0). Round 2: emulator process died during the replay, NVIDIA kernel exception 20:27:53. Gate of 5 not met, so nothing of it ships; the code is on local branch `v5/lanes2-third`.
+- **One sitting on a wrong emulator.** `emu lock any` gave a serial that another agent had started as an API 26 AVD. Every `profile new` was refused, no user was made, nothing was counted; the testbed there was reinstalled and its data and logcat cleared. The gate script now checks `emu avd name` and the API level before it touches anything.
+- **Leftovers.** After each crash the users were still on the emulator's disk; each was removed after a restart under lock (`pm remove-user`, `pm list users`: user 0 only). The daemon that idled out while the emulator was down logged `Android user 12 of ... could not be removed and is still on the device`, as D616 says.
+
+- Dependabot #78/#77 applied as 18a60aa2 (clap 4.6.10, interprocess 2.4.10, rmcp 3.12.0, plist 1.10.5, taiki-e/install-action 2.90.11): farm-test deps green: win-pc 403/1426/186/17/433/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 409/1449/333/6 passed 0 failed, clippy clean; packaging 20/20.
+
+
+## 2026-12-02: `type --secret` on Android (D737)
+
+- `AndroidDevice` declared `Capabilities::all()`, so D625's `FIELD_SET` sent every secret down the Simulator's path and nothing was typed. It now names each capability.
+- Red: `cargo test -p phonedriver-android --lib android_declares` failed with `FIELD_SET` in the declared list. Green: 187 passed, 0 failed.
+- Live, API 37 emulator (win-pc): `type --secret --into password` -> `ok typed into @e9 · verified`; testbed `"field":"password","len":14`; reply, daemon home and logcat hold the secret 0 times; plain `type` into the field refused.
+
+
+## 2026-12-02 v5/layout: the Pixel home screen's search widget (D709)
+
+- **Cause**, from a dump of the widget's frames: the four overlaps were not the named buttons, which lie exactly inside the pill. They were four unnamed clickable `FrameLayout`s, 56dp tall and drawing nothing, over a 48dp tappable `ImageView`, reaching 4pt above and below it. An exemption for elements wholly inside the image, as first described, would have exempted nothing.
+- **Fix**: an element with no label that lies on a tappable image and reaches 8pt or less past it is no overlap. A named control there, and an unnamed one reaching further, still are.
+- **Red then green** (win-pc): `unnamed_touch_targets_a_little_past_a_tappable_background_image_do_not_cover_it` first listed the live lines (48x48, 208x48, 48x48, 48x48), then passed; 15 layout and contrast tests ok.
+- **Live, API 37 emulator, one sitting**: home screen, a build without the two calls: 4 findings; with them: `nothing drawn wrong found`. `drawn`: the planted overlaps `Pay now`/`Cancel order` 76x24pt and `Delivery estimate`/`Arrives Thursday` 83x14pt still found.
+- **D589 over a permission dialog, live**: `cmd notification post` posts at default importance and shows no heads-up. An expired Clock timer does. With it over the location dialog on `map`: a build without the dialog fallback, 2 findings (`Stop` and `Add 1 min` overlapped); this build, none, before and after. The reply's hint does not name that window over a dialog; reference.md says so. Timer dismissed, shell notification removed.
+- **Reference**: stock iOS controls' contrast findings are written down as expected.
+- ghost2 item 0 (D737) and layout follow-up (D709) merged: farm-test capslayout: win-pc 1426 cli passed, android lib 1 timing flake (still running after 3 ms vs 0) fixed in the test, then android lib 5x 187 passed, clippy clean; other suites 0 failed; mini 409/1449/333/6 passed 0 failed, clippy clean.
