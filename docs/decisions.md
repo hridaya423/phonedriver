@@ -7981,3 +7981,11 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Choice.** Android lists its capabilities one by one, and a test pins the list by name. A flag added to `Capabilities` is off on Android until someone adds it there and to the test, as both iOS device types already do.
 
 **Evidence.** The pinning test failed on `Capabilities::all()` with `FIELD_SET` in the list. Live on an API 37 emulator on a Windows PC: `ok typed into @e9 · verified`, the testbed logged `"field":"password","len":14`, the reply, the files under the daemon's home and the device log held the secret 0 times, and a plain `type` into that field was refused with the password-field error.
+
+## D746. On iOS, contrast findings on stock controls are counted in one line after the app's own (2026-12-02)
+
+**Observed** on an iOS 26.5 Simulator: `snapshot --layout` listed Apple's own tints on most screens (system blue button text 3.4:1 on white, tab labels 3.2 to 3.3:1, blue on a bordered button's grey 2.8:1). The numbers are right, and the lines cost tokens on every screen and bury what the app drew wrong. Android's Settings, Clock and Contacts on API 37 had no contrast finding.
+
+**Choice.** A stock control, from the element tree alone: an `XCUIElementTypeButton`, or anything inside a `TabBar`, `NavigationBar`, `Toolbar`, `Alert` or `Sheet`, unless it is inside a `WebView`. Its contrast finding sorts after every other finding and the reply counts them in one line with the lowest ratio; `snapshot --layout --all` and `matrix --layout --all` list them, and `--json` always holds them, marked `stock_ratio`. Overlap, cut, offscreen and frozen findings are never counted apart. No Android class is a stock control.
+
+**Not by colour.** Matching Apple's colours would change with the OS version, dark mode and increased contrast. The cost is that the tree gives an app's own button the same class, so a badly coloured one is counted with Apple's; the lowest ratio in the line shows when one is far worse than Apple's tints.

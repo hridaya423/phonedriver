@@ -364,9 +364,14 @@ pub(crate) enum Verb {
         #[arg(long)]
         audit: bool,
         /// Add what is drawn wrong: texts and controls that cover each other, text cut short or off the screen's side,
-        /// text under WCAG AA's 3:1 contrast, and a screen that did not redraw since this session's last `--layout`.
+        /// text under WCAG AA's contrast (4.5:1, or 3:1 for large text), and a screen that did not redraw since this
+        /// session's last `--layout`.
         #[arg(long)]
         layout: bool,
+        /// With `--layout`: list the contrast findings on stock iOS buttons and bars, which are otherwise counted in
+        /// one line.
+        #[arg(long, requires = "layout")]
+        all: bool,
         /// After each element, the file and line of the app's code that made it: a Flutter or React Native debug build, or an Android app's layout views.
         #[arg(long)]
         source: bool,
@@ -850,6 +855,9 @@ pub(crate) enum Verb {
         /// Check each screen for what is drawn wrong, as `snapshot --layout` does.
         #[arg(long)]
         layout: bool,
+        /// With `--layout`: list the contrast findings on stock iOS buttons and bars too.
+        #[arg(long, requires = "layout")]
+        all: bool,
         /// Where failure screenshots go.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
@@ -2208,12 +2216,13 @@ async fn execute_verb(
             pixels,
             audit,
             layout,
+            all,
             source,
             save_fixture,
             fixture_dir,
         } => {
             let mut p = json!({
-                "diff": diff, "interactive": interactive, "max_lines": max_lines, "pixels": pixels, "audit": audit, "layout": layout,
+                "diff": diff, "interactive": interactive, "max_lines": max_lines, "pixels": pixels, "audit": audit, "layout": layout, "layout_all": all,
                 "no_settle": g.no_settle, "elements": g.json, "capture": save_fixture.is_some(),
             });
             if source {
@@ -2544,6 +2553,7 @@ async fn execute_verb(
                         vars,
                         personas: persona,
                         layout: false,
+                        all: false,
                     },
                 )
                 .await;
@@ -2669,6 +2679,7 @@ async fn execute_verb(
             text,
             keep,
             layout,
+            all,
             out,
             vars,
         } => {
@@ -2685,6 +2696,7 @@ async fn execute_verb(
             .collect();
             let mut args = matrix_args(file, axes, on, text, keep, out, vars)?;
             args.layout = layout;
+            args.all = all;
             crate::matrix::run(client, g, args).await
         }
         Verb::DiffBuilds {
@@ -3676,6 +3688,7 @@ fn matrix_args(
         vars,
         personas: Vec::new(),
         layout: false,
+        all: false,
     })
 }
 
