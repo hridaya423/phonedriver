@@ -1,0 +1,7 @@
+# Settings, Network & internet, Internet
+# platform: android
+# proven: Android API 37 emulator, 2026-12-02
+{"method": "act", "params": {"action": {"kind": "launch", "app": "com.android.settings", "restart": true}, "settle": true}, "summary": "launched com.android.settings"}
+{"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "Network & internet"}}, "settle": true}, "summary": "tapped \"Network & internet\""}
+{"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "Internet"}}, "settle": true}, "summary": "tapped \"Internet\""}
+{"method": "wait", "params": {"condition": {"appears": {"role": null, "text": "Network preferences"}}, "timeout_ms": 10000}, "summary": "waited for \"Network preferences\""}

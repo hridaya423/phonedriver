@@ -9,10 +9,13 @@ const CHECKIN: &str = "--- phonedriver checkin";
 /// battery statistics, each after a mark. The app's uid is not known to it: [`parse`] picks the app's lines.
 pub const COMMAND: &str = "cut -d' ' -f1 /proc/uptime; echo '--- phonedriver power'; dumpsys power; echo '--- phonedriver checkin'; dumpsys batterystats --checkin";
 
-/// The numeric user id of a package, from the line `appId=10234` of `dumpsys package`.
+/// The numeric user id of a package, from the line `appId=10234` of `dumpsys package`, `userId=10234` on Android 13.
 pub fn uid_of(package_dump: &str) -> Option<u32> {
     package_dump.lines().find_map(|l| {
-        let rest = l.trim().strip_prefix("appId=")?;
+        let l = l.trim();
+        let rest = l
+            .strip_prefix("appId=")
+            .or_else(|| l.strip_prefix("userId="))?;
         rest.split(|c: char| !c.is_ascii_digit())
             .next()?
             .parse()
@@ -104,6 +107,18 @@ fn checkin(text: &str, uid: u32) -> (Option<u64>, Option<f64>) {
     (cpu, power)
 }
 
+/// The device's time on its battery, from `9,0,l,bt,<starts>,<battery realtime ms>,...` of the checkin form.
+fn on_battery(text: &str) -> Option<u64> {
+    text.lines().find_map(|l| {
+        l.trim()
+            .strip_prefix("9,0,l,bt,")?
+            .split(',')
+            .nth(1)?
+            .parse()
+            .ok()
+    })
+}
+
 /// The reading in the output of [`COMMAND`] for the app whose user id is `uid`.
 pub fn parse(output: &str, uid: u32, emulator: bool) -> Reading {
     let (head, rest) = output.split_once(POWER).unwrap_or((output, ""));
@@ -119,6 +134,7 @@ pub fn parse(output: &str, uid: u32, emulator: bool) -> Reading {
         wake_locks: wake_locks(power, uid),
         cpu_ms,
         power_mah,
+        on_battery_ms: on_battery(checkin_text),
         emulator,
     }
 }
@@ -134,7 +150,8 @@ Wake Locks: size=2
   PARTIAL_WAKE_LOCK              'WindowManager' ACQ=-5s (uid=1000 pid=900 ws=null)
 ";
 
-    const CHECKIN_DUMP: &str = "9,1000,l,pwi,uid,41.2,1,0,0
+    const CHECKIN_DUMP: &str = "9,0,l,bt,0,37853545,5349300,41322909,8818664,1796198855591,35550645,3046397,3500,3412000,3412000,0
+9,1000,l,pwi,uid,41.2,1,0,0
 9,10234,l,cpu,2000,400,0
 9,10234,l,pwi,uid,0.0412,1,0,0
 9,10235,l,cpu,1,1,0
@@ -144,6 +161,13 @@ Wake Locks: size=2
     fn the_uid_comes_from_the_package_dump() {
         assert_eq!(uid_of("  appId=10234\n  gids=[3003]"), Some(10234));
         assert_eq!(uid_of("nothing"), None);
+        assert_eq!(
+            uid_of(
+                "    uid=10240 gids=[] type=0 prot=signature\n  Package [a.b] (7f14aff):\n    userId=10240\n"
+            ),
+            Some(10240),
+            "Android 13 says userId where Android 14 says appId"
+        );
     }
 
     #[test]
@@ -168,6 +192,7 @@ Wake Locks: size=2
         );
         assert_eq!(r.cpu_ms, Some(2_400));
         assert_eq!(r.power_mah, Some(0.0412));
+        assert_eq!(r.on_battery_ms, Some(37_853_545));
         let other = parse(&out, 1000, false);
         assert_eq!(other.wake_locks[0].tag, "WindowManager");
     }

@@ -275,6 +275,7 @@ pub enum Call {
     Teach(crate::wire::TeachParams),
     /// A person lifted the stop (decision D238): the device is told it may take input again.
     Resume,
+    BeamRead(crate::wire::BeamReadParams),
 }
 
 impl Call {
@@ -741,11 +742,13 @@ mod aim;
 mod approval;
 mod appsight;
 mod assert;
+mod beam;
 mod checkpoint;
 pub mod demo;
 pub mod env;
 mod ghost;
 mod jumps;
+mod layout;
 mod linked;
 mod look;
 mod observe;
@@ -1666,6 +1669,7 @@ impl Actor {
             Call::Posture(p) => self.posture(s, p).await?,
             Call::Listen(p) => self.listen(p).await?,
             Call::Camera(p) => self.camera(s, p).await?,
+            Call::BeamRead(p) => Box::pin(self.beam_read(s, p)).await?,
             Call::Location(p) => self.location(s, p).await?,
             Call::Perf => self.perf_summary(s).await?,
             Call::Memory(p) => {
@@ -1677,8 +1681,9 @@ impl Actor {
             Call::Routes(p) => self.routes(s, p).await?,
             Call::Notifications(p) => self.notifications(p).await?,
             Call::Files(p) => {
+                let unsaved = p.unsaved;
                 let done = self.files(s, p).await?;
-                if let Some(name) = done["pushed"].as_str() {
+                if let Some(name) = done["pushed"].as_str().filter(|_| !unsaved) {
                     s.journal.push(journal::call(
                         "files",
                         json!({"push": name, "to": done["to"]}),
@@ -1738,6 +1743,7 @@ fn acts(call: &Call) -> bool {
             | Call::Files(_)
             | Call::Checkpoint(_)
             | Call::Camera(_)
+            | Call::BeamRead(_)
             | Call::Location(_)
             | Call::Posture(_)
             | Call::Listen(_)
@@ -2044,6 +2050,7 @@ fn delivered(s: &Session, summary: String, via: Option<&'static str>) -> ActionR
             elements: None,
             capture: None,
             empty: false,
+            layout: None,
         },
     }
 }

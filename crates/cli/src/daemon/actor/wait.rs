@@ -228,6 +228,7 @@ impl Actor {
                     elements: None,
                     capture: None,
                     empty: false,
+                    layout: None,
                 };
                 s.set_last(Some(rendered));
                 ActionResult {
@@ -340,6 +341,7 @@ impl Actor {
             elements: None,
             capture: None,
             empty: false,
+            layout: None,
         };
         s.set_last(Some(now));
         let mut step = step;
@@ -451,6 +453,7 @@ impl Actor {
                 elements: None,
                 capture: None,
                 empty: false,
+                layout: None,
             },
         })
     }
@@ -791,6 +794,7 @@ impl Actor {
                     elements: None,
                     capture: None,
                     empty: false,
+                    layout: None,
                 };
                 s.set_last(Some(rendered));
                 return Ok(ActionResult {
@@ -1004,6 +1008,7 @@ impl Actor {
             elements: None,
             capture: None,
             empty: false,
+            layout: None,
         };
         s.set_last(Some(now));
         Ok(ActionResult {
@@ -1080,6 +1085,7 @@ impl Actor {
             elements: None,
             capture: None,
             empty: false,
+            layout: None,
         };
         s.set_last(Some(rendered));
         Ok(ActionResult {
