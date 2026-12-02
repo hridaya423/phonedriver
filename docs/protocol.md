@@ -231,6 +231,10 @@ JSON-RPC `error` with `code` from the table, `message`, and `data: {code_name, h
 | -32019 | needs_approval (a tap or `type --submit` that spends money, deletes an account, or is in a category named in `ask`, without an `approval`; `data.label`, `data.app`, `data.category` (`payment`, `account`, `send`, `delete`, `install`), `data.details`; decisions D27 and D31) |
 | -32016 | not_reached (`data.end` is `ended`, `stuck` or `limit`; `data.scrolls`, `data.last`) |
 
+### The farm link (D405)
+
+`phonedriver daemon --stdio` speaks one JSON object per line on stdin and stdout, ASCII only (`\uXXXX` for the rest), so any shell and terminal carries it. The host sends first: `{"farm":1,"version":"<phonedriver version>"}`; the agent machine refuses a version that is not its own (D411) and answers with its own. After that every frame names a channel `ch` (a number the agent machine picks): `{"ch":1,"open":true}` opens a connection to the host daemon's socket; `{"ch":1,"line":"<one protocol line, as section 1 defines it>"}` goes either way, unchanged; `{"ch":1,"close":true,"why":"…"}` ends it. Files use `{"ch":1,"stage":true}` (the host makes a staging folder under its `tmp`), `{"ch":1,"put":"<path>"}` then `{"ch":1,"data":"<base64>","eof":false}` frames of at most 48 KiB, answered by `{"ch":1,"stored":"<path>"}`; `{"ch":1,"get":"<path>"}` is answered by `data` frames; `{"ch":1,"del":"<path>"}` removes a staged file. A path outside the host's `tmp` and a file over 256 MiB are refused. A call that cannot reach a host fails with `-32040` (`host_down`).
+
 ## 2. Daemon ↔ Android agent
 
 Two adb `localabstract:` streams to the agent's socket. The host writes one byte first on each stream to name it: `C` for control, `V` for video. The agent rejects a third stream.
@@ -242,7 +246,7 @@ Frames: `u32 big-endian length` + UTF-8 JSON. Requests carry `id`; replies echo 
 ```json
 → {"id":1,"op":"hello","version":"0.1.0","token":"<64 hex chars written to the agent's stdin at launch>"}
 ← {"id":1,"ok":true,"api":37,"model":"Pixel 9","density":2.625,"display":{"w":1080,"h":2400,"rotation":0}}
-(a `hello` that carries "display":"hidden", and for a lane "lane":"<name>", opens a virtual display for this connection and adds "hidden_display":<id> to the reply; `display` is then that display's size. The video connection's first frame carries the same two fields. Refusals: `hidden display: <why>`, `lane in use: <name>`)
+(a `hello` that carries "display":"hidden", and for a lane "lane":"<name>", opens a virtual display for this connection and adds "hidden_display":<id> to the reply; `display` is then that display's size. The video connection's first frame carries the same two fields. A control `hello` for a lane that an older control connection holds takes the lane: the agent shuts the older connection and waits up to 3 s for its thread to let go (D515); `lane in use: <name>` is the refusal after that. Other refusals: `hidden display: <why>`)
 ```
 
 `hello` with the right token must be the first frame on the control stream. On the video stream, the frame after the `V` byte is `u32 length + {"token": "..."}`. A wrong or missing token closes the stream with no reply.

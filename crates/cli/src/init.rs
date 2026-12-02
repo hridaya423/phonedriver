@@ -52,7 +52,7 @@ impl Server {
         let by_name = on_path(NAME).and_then(|p| p.canonicalize().ok());
         let command = match (&exe, by_name) {
             (Ok(exe), Some(named)) if *exe == named => NAME.to_string(),
-            (Ok(exe), _) => exe.display().to_string(),
+            (Ok(exe), _) => phonedriver_core::render::plain_path(exe),
             (Err(_), _) => NAME.to_string(),
         };
         Server {
@@ -153,7 +153,23 @@ fn with_server(
     Ok(Some(text))
 }
 
+/// With `PHONEDRIVER_SCRATCH_ROOT` set, a place this module would write that is not under it. A test or an agent's
+/// harness sets it beside the scratch HOME, so a variable it forgot (APPDATA, CODEX_HOME) fails the run and does not
+/// write a person's real config: twice on 2026-12-01 a test run on win-pc wrote the owner's own VS Code and Codex
+/// files.
+fn outside_scratch(path: &Path) -> Option<String> {
+    let root = std::env::var_os("PHONEDRIVER_SCRATCH_ROOT")?;
+    let plain = |p: &Path| p.to_string_lossy().replace('\\', "/").to_lowercase();
+    let root = plain(&PathBuf::from(root));
+    let target = plain(path);
+    (!target.starts_with(root.trim_end_matches('/')))
+        .then(|| format!("{} is outside PHONEDRIVER_SCRATCH_ROOT", path.display()))
+}
+
 fn in_file(file: &Path, key: &str, server: &Server, dry_run: bool) -> Outcome {
+    if let Some(why) = outside_scratch(file) {
+        return Outcome::Failed(why);
+    }
     let existing = std::fs::read_to_string(file).ok();
     let text = match with_server(existing.as_deref(), key, server) {
         Ok(None) => return Outcome::Already,
@@ -196,6 +212,13 @@ fn claude(server: &Server, dry_run: bool) -> Outcome {
     if dry_run {
         return Outcome::Did(format!("would run: claude {}", args.join(" ")));
     }
+    if let Some(why) = outside_scratch(
+        &std::env::home_dir()
+            .unwrap_or_default()
+            .join(".claude.json"),
+    ) {
+        return Outcome::Failed(why);
+    }
     match Command::new(program).args(&args).output() {
         Ok(out) if out.status.success() => Outcome::Did("added, for every project".into()),
         Ok(out) if said(&out).contains("already exists") => Outcome::Already,
@@ -213,6 +236,13 @@ fn codex(server: &Server, dry_run: bool) -> Outcome {
     if dry_run {
         return Outcome::Did(format!("would run: codex {}", args.join(" ")));
     }
+    let codex_home = std::env::var_os("CODEX_HOME").map_or_else(
+        || std::env::home_dir().unwrap_or_default().join(".codex"),
+        PathBuf::from,
+    );
+    if let Some(why) = outside_scratch(&codex_home) {
+        return Outcome::Failed(why);
+    }
     let has = Command::new(&program).args(["mcp", "get", NAME]).output();
     if has.is_ok_and(|out| out.status.success()) {
         return Outcome::Already;
@@ -229,12 +259,14 @@ fn vs_code_user(home: &Path) -> PathBuf {
         home.join("Library/Application Support/Code/User")
     } else if cfg!(windows) {
         std::env::var_os("APPDATA")
-            .map_or_else(|| home.join("AppData/Roaming"), PathBuf::from)
-            .join("Code/User")
+            .map_or_else(|| home.join("AppData").join("Roaming"), PathBuf::from)
+            .join("Code")
+            .join("User")
     } else {
         std::env::var_os("XDG_CONFIG_HOME")
             .map_or_else(|| home.join(".config"), PathBuf::from)
-            .join("Code/User")
+            .join("Code")
+            .join("User")
     }
 }
 
@@ -250,6 +282,9 @@ fn file_agent(dir: PathBuf, file: &str, key: &str, server: &Server, dry_run: boo
 fn with_skill(skills: &Path, dry_run: bool) -> Result<String, String> {
     use std::io::Write;
     let file = skills.join(NAME).join("SKILL.md");
+    if let Some(why) = outside_scratch(&file) {
+        return Err(why);
+    }
     match std::fs::read_to_string(&file) {
         Ok(has) if has == SKILL => return Ok(format!("skill already at {}", file.display())),
         Ok(_) => {
@@ -277,8 +312,15 @@ fn with_skill(skills: &Path, dry_run: bool) -> Result<String, String> {
 
 /// Adds the server to each agent found and prints one line for each; with `skill`, the line also says what became
 /// of the skill in that agent's folder. Unless `register_only`, the doctor checks follow. False when an agent that
-/// was found could not be given the server, or the skill it was to get.
-pub fn run(home: &Path, dry_run: bool, register_only: bool, skill: bool) -> ExitCode {
+/// was found could not be given the server, or the skill it was to get. The checks probe only `device` when one is
+/// given, as `doctor --device` does.
+pub fn run(
+    home: &Path,
+    device: Option<&str>,
+    dry_run: bool,
+    register_only: bool,
+    skill: bool,
+) -> ExitCode {
     let server = Server::here();
     let user = std::env::home_dir().unwrap_or_default();
     let agents = agents(&server, dry_run);
@@ -316,7 +358,7 @@ pub fn run(home: &Path, dry_run: bool, register_only: bool, skill: bool) -> Exit
             .any(|(_, o, _)| matches!(o, Outcome::Failed(_)));
     if !register_only && !dry_run {
         println!();
-        crate::doctor::run(home, None, false, false);
+        crate::doctor::run(home, device, false, false);
     }
     if failed {
         ExitCode::from(1)
@@ -363,6 +405,26 @@ pub fn agents(server: &Server, dry_run: bool) -> [(&'static str, Outcome, &'stat
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn the_command_written_to_a_config_is_a_path_a_person_would_write() {
+        let command = Server::here().command;
+        assert!(!command.starts_with(r"\\?\"), "{command}");
+        assert!(
+            std::path::Path::new(&command).exists() || !command.contains('\\'),
+            "{command}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn vs_codes_folder_is_named_with_one_kind_of_separator() {
+        let shown = vs_code_user(std::path::Path::new(r"C:\Users\someone"))
+            .display()
+            .to_string();
+        assert!(!shown.contains('/'), "{shown}");
+    }
+
     use super::*;
 
     fn npx() -> Server {

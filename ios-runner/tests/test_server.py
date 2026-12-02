@@ -97,7 +97,7 @@ class ServerTests(unittest.TestCase):
 
     def test_a_hello_with_only_the_public_values_is_refused(self):
         outsider = self.connect(token=None)
-        reply = outsider.call("hello", version="0.2.0", udid="00008110-001E04900239801E", build="0123456789abcdef")
+        reply = outsider.call("hello", version="0.2.0", udid="00008110-000000000000001E", build="0123456789abcdef")
         self.assertEqual(reply["error"]["code"], "unauthorized", reply)
 
     def test_a_first_frame_read_off_the_network_does_not_open_a_second_connection(self):

@@ -32,6 +32,7 @@ pub mod settle;
 pub mod sight;
 pub mod similar;
 pub mod storage;
+pub mod taken;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod text;

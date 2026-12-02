@@ -128,9 +128,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return;
         }
         NotificationManager nm = getSystemService(NotificationManager.class);
+        boolean headsUp = intent.getBooleanExtra("headsup", false);
+        String channel = headsUp ? "testbed-high" : "testbed";
         nm.createNotificationChannel(
-                new NotificationChannel("testbed", "Testbed", NotificationManager.IMPORTANCE_DEFAULT));
-        nm.notify(1, new Notification.Builder(this, "testbed")
+                new NotificationChannel(
+                        channel,
+                        "Testbed",
+                        headsUp
+                                ? NotificationManager.IMPORTANCE_HIGH
+                                : NotificationManager.IMPORTANCE_DEFAULT));
+        nm.notify(1, new Notification.Builder(this, channel)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentTitle("phonedriver")
                 .setContentText(text)

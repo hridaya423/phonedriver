@@ -1665,14 +1665,14 @@ mod tests {
     #[test]
     #[cfg(feature = "android")]
     fn a_physical_android_phone_is_told_that_its_volume_keys_stop_the_agent() {
-        let said = stop_check("android:AS6N6R2223005087").unwrap();
+        let said = stop_check("android:HX8TEST000000001").unwrap();
         assert_eq!(said.status, Status::Ok);
         assert_eq!(
             said.detail,
             "Volume Down twice on a phone stops the agent; tell the agent to go on, or run `phonedriver resume`"
         );
         assert!(stop_check("android:emulator-5554").is_none());
-        assert!(stop_check("ios:00008110-001E04900239801E").is_none());
+        assert!(stop_check("ios:00008110-000000000000001E").is_none());
     }
 
     #[test]

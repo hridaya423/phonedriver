@@ -1,6 +1,7 @@
 //! Reading the screen: the start of an action, settling, snapshots and the reads that fill a snapshot in.
 
 use super::*;
+use phonedriver_core::taken::{self, Took};
 
 impl Actor {
     /// Starts an action's clock. What the device reported before it is not the action's doing, but a rotation or a
@@ -17,7 +18,6 @@ impl Actor {
         self.behind_us = None;
         self.during.clear();
         self.animating.clear();
-        let mut gone = false;
         if let Some(l) = &mut self.live {
             if let Some(m) = &l.motion {
                 m.arm();
@@ -29,18 +29,8 @@ impl Actor {
                     .device_us
                     .map(|t| self.shown_to.map_or(t, |s| s.max(t)));
             }
-            while let Ok(event) = l.events.try_recv() {
-                match event {
-                    DeviceEvent::Locked(_) => self.awake = None,
-                    DeviceEvent::DisplayChanged { screen, .. } => {
-                        l.screen = screen;
-                        self.awake = None;
-                    }
-                    DeviceEvent::Gone | DeviceEvent::DensityChanged => gone = true,
-                    DeviceEvent::WindowChanged { .. } | DeviceEvent::Stopped { .. } => {}
-                }
-            }
         }
+        let gone = self.hear_events();
         if gone {
             self.live = None;
             self.awake = None;
@@ -94,7 +84,7 @@ impl Actor {
         next: &crate::wire::Next,
         tree: &RawTree,
     ) -> Option<(Rect, bool)> {
-        let now = self.build(s, tree, None);
+        let now = self.rendered(s, tree, None);
         let found = s.resolve(&next.target, &now).ok()?;
         let bounds = found.element.map(|e| e.bounds)?;
         let holds = !now.header.partial
@@ -303,16 +293,17 @@ impl Actor {
                         Some(Probe {
                             tree: newest.tree,
                             at: newest.at,
+                            heard: newest.heard,
                             stable: true,
                             ready: true,
                         }),
                     );
                 }
-                if let (Some((at, read)), Some(last)) = (inflight.take(), last)
+                if let (Some((at, heard, read)), Some(last)) = (inflight.take(), last)
                     && at >= last + READ_LAG
                     && let Ok(tree) = read.await
                 {
-                    reads.push(Read { at, tree });
+                    reads.push(Read { at, heard, tree });
                 }
                 let probed = last.filter(|_| settled).and_then(|l| probe_of(reads, l));
                 return (st, probed);
@@ -342,7 +333,11 @@ impl Actor {
                 if wanted {
                     let device = device.clone();
                     looked_at = now;
-                    inflight = Some((now, Box::pin(async move { device.tree().await })));
+                    inflight = Some((
+                        now,
+                        self.windows_heard,
+                        Box::pin(async move { device.tree().await }),
+                    ));
                 }
             }
             tokio::select! {
@@ -356,7 +351,7 @@ impl Actor {
                         unseen.push(at);
                     }
                 }
-                (at, read) = finished(&mut inflight) => {
+                (at, heard, read) = finished(&mut inflight) => {
                     if let Ok(tree) = read {
                         if det.last_significant().is_none() {
                             probed_at = self.now();
@@ -395,13 +390,14 @@ impl Actor {
                                         Some(Probe {
                                             tree,
                                             at,
+                                            heard,
                                             stable: true,
                                             ready: true,
                                         }),
                                     );
                                 }
                             }
-                            reads.push(Read { at, tree });
+                            reads.push(Read { at, heard, tree });
                         }
                     }
                 }
@@ -512,6 +508,13 @@ impl Actor {
         if unreadable {
             text.1.push_str(WEB_VIEW_UNREADABLE);
         }
+        if let Some(cover) = taken::over_front(&tree, self.screen_size()) {
+            let kind = if cover.call { Took::Call } else { Took::App };
+            text.1.push_str(&format!(
+                "\nhint: {} is over part of this screen: a touch there reaches it, not the app",
+                self.over_words(kind, cover.package.as_deref())
+            ));
+        }
         let capture = if p.capture {
             device.capture_tree().await?
         } else {
@@ -545,8 +548,40 @@ impl Actor {
 
     /// Fetches the screen as it is now for resolving a target. It does not replace what the agent was last shown.
     pub(super) async fn fresh(&mut self, s: &mut Session) -> Result<Rendered, Error> {
-        let tree = self.device()?.tree().await?;
+        self.hear_events();
+        let heard = self.windows_heard;
+        let device = self.device()?;
+        let mut tree = device.tree().await?;
+        let shown_up = self
+            .shown
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(keyboard_up);
+        self.keyboard_seen |= shown_up;
+        if !keyboard_up(&tree) && field_focused(&tree) && self.keyboard_seen {
+            let until = Instant::now() + KEYBOARD_APPEARS_WAIT;
+            while !keyboard_up(&tree) && Instant::now() < until {
+                tokio::time::sleep(TREE_STEP).await;
+                tree = device.tree().await?;
+            }
+        }
+        if keyboard_up(&tree) {
+            self.keyboard_seen = true;
+        }
+        if keyboard_up(&tree) && device.info().id.starts_with("ios:") {
+            let since = *self.keyboard_since.get_or_insert_with(Instant::now);
+            let rest = KEYBOARD_SETTLE.saturating_sub(since.elapsed());
+            if !rest.is_zero() {
+                tokio::time::sleep(rest).await;
+                tree = device.tree().await?;
+            }
+        }
+        if !keyboard_up(&tree) {
+            self.keyboard_since = None;
+        }
         let mut rendered = self.build(s, &tree, None);
+        self.aim_read(&tree, heard);
         if s.ocr {
             self.merge_pixels(s, &mut rendered).await?;
         }
@@ -584,6 +619,39 @@ impl Actor {
         );
         s.set_last(Some(now));
         e
+    }
+
+    /// A tap on a control with a state of its own is confirmed by that state in the screen after it, not by any change:
+    /// a keyboard leaving the screen changes the tree whether or not the tap reached the control (D379).
+    pub(super) async fn confirm(
+        &mut self,
+        s: &mut Session,
+        press: Press,
+        mut r: ActionResult,
+    ) -> Result<ActionResult, Error> {
+        let started = Instant::now();
+        let mut now = None;
+        let verdict = loop {
+            let seen = press.verdict(now.as_ref().or(s.last.as_ref()));
+            match seen {
+                Some(false) if started.elapsed() < CONFIRM_WAIT => {
+                    tokio::time::sleep(TREE_STEP).await;
+                    now = Some(self.fresh(s).await?);
+                }
+                other => break other,
+            }
+        };
+        if verdict == Some(false) {
+            let shows = press.words();
+            r.summary = format!("{}{shows}", crate::wire::NOT_CONFIRMED);
+            r.verified = Some(false);
+            r.unverified = Some(crate::daemon::verify::Unverified {
+                shows,
+                hint: "the tap may not have reached it (a keyboard that was leaving takes a touch): `snapshot` shows the screen as it is, and the same tap again is safe when it is still off".into(),
+                wrong: false,
+            });
+        }
+        Ok(r)
     }
 
     /// A web checkbox or radio repaints after the screen has looked settled (up to 3 s on a page that has just loaded in the
@@ -803,4 +871,14 @@ impl Fed<'_> {
     fn last_significant(&self) -> Option<Duration> {
         self.det.last_significant()
     }
+}
+
+pub(super) fn keyboard_up(tree: &RawTree) -> bool {
+    tree.windows.iter().any(|w| w.kind == "input_method")
+}
+
+pub(super) fn field_focused(tree: &RawTree) -> bool {
+    tree.nodes
+        .iter()
+        .any(|n| n.flags.contains(NodeFlags::FOCUSED | NodeFlags::EDITABLE))
 }

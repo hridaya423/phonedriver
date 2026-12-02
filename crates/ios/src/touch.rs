@@ -8,6 +8,10 @@ use crate::display::Display;
 
 /// Time between touch reports while a finger moves (120 Hz).
 pub const TICK_MS: u32 = 8;
+/// A finger that stops before it lifts creeps this many points either way at each report. The phone's list flung 23
+/// rows after a 488-point drag that held still for 150 ms (the app saw no touch samples in the hold, so its velocity
+/// was the drag's); with the creep it moved 7 to 8 rows, as far as the finger.
+const CREEP: f32 = 0.5;
 /// A tap has no duration of its own; the finger stays down this long.
 pub const TAP_HOLD_MS: u32 = 30;
 
@@ -47,7 +51,20 @@ pub fn schedule(g: &Gesture, display: &Display) -> Vec<Step> {
             .iter()
             .enumerate()
             .map(|(i, path)| {
-                let (x, y) = display.panel_point(position_at(path, t));
+                let mut at = position_at(path, t);
+                let end = path[path.len() - 1];
+                let rest = path
+                    .iter()
+                    .rposition(|p| p.at != end.at)
+                    .map(|i| path[i + 1].t_ms);
+                if touching && rest.is_some_and(|rest| t > rest && t < end.t_ms) {
+                    at.y += if (t / TICK_MS).is_multiple_of(2) {
+                        CREEP
+                    } else {
+                        -CREEP
+                    };
+                }
+                let (x, y) = display.panel_point(at);
                 TouchscreenContact {
                     identity: i as u8,
                     touching,
@@ -180,6 +197,28 @@ mod tests {
         assert_eq!(last.at_ms, TAP_HOLD_MS);
         assert!(!last.contacts[0].touching);
         assert!(steps.windows(2).all(|w| w[1].at_ms > w[0].at_ms));
+    }
+
+    #[test]
+    fn a_finger_that_holds_before_the_lift_keeps_creeping_so_the_list_does_not_fling() {
+        let g = Gesture {
+            fingers: vec![vec![
+                at(500.0, 1500.0, 0),
+                at(500.0, 500.0, 100),
+                at(500.0, 500.0, 250),
+            ]],
+        };
+        let steps = schedule(&g, SCREEN);
+        let held: Vec<_> = steps
+            .iter()
+            .filter(|s| s.at_ms > 100 && s.at_ms < 250)
+            .map(|s| s.contacts[0].y)
+            .collect();
+        let last = steps.last().unwrap();
+        let end = last.contacts[0].y;
+        assert!(!last.contacts[0].touching);
+        assert!(held.iter().any(|&y| y != end), "{held:?}");
+        assert!(held.iter().all(|&y| y.abs_diff(end) <= 2 * 33), "{held:?}");
     }
 
     #[test]

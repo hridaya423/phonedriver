@@ -701,8 +701,24 @@ async fn run_logged(cmd: &mut Command, log: &Path, what: &str) -> Result<()> {
 
 static CLAIMED: Mutex<Option<HashSet<u16>>> = Mutex::new(None);
 
-/// A port this process uses for a runner, so two simulators started at once never pick the same one.
-struct PortClaim(u16);
+/// A port this process uses for a runner, so two simulators started at once never pick the same one. A runner that
+/// this process starts also holds a lock file for the port: two daemons on one Mac (each with its own home) that
+/// started runners at the same moment both found 27753 free, and one runner died with `bind 127.0.0.1:27753 Address
+/// already in use` and exit status 0, 1 of 20 sessions under load.
+struct PortClaim(u16, Option<std::fs::File>);
+
+fn lock_port(port: u16) -> Option<std::fs::File> {
+    let dir = std::env::temp_dir().join("phonedriver-runner-ports");
+    std::fs::create_dir_all(&dir).ok()?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(format!("{port}.lock")))
+        .ok()?;
+    file.try_lock().ok()?;
+    Some(file)
+}
 
 impl PortClaim {
     fn take(port: u16) -> Option<PortClaim> {
@@ -711,7 +727,14 @@ impl PortClaim {
             .unwrap_or_else(|e| e.into_inner())
             .get_or_insert_with(HashSet::new)
             .insert(port);
-        fresh.then(|| PortClaim(port))
+        fresh.then(|| PortClaim(port, None))
+    }
+
+    /// As `take`, and no other process of this user holds the port's lock.
+    fn take_exclusive(port: u16) -> Option<PortClaim> {
+        let mut claim = PortClaim::take(port)?;
+        claim.1 = Some(lock_port(port)?);
+        Some(claim)
     }
 
     fn is_claimed(port: u16) -> bool {
@@ -792,15 +815,6 @@ impl Runner {
                 }
             }
         }
-        let (port, claim) = free
-            .into_iter()
-            .find_map(|p| PortClaim::take(p).map(|c| (p, c)))
-            .ok_or_else(|| Error::Transport {
-                detail: format!(
-                    "no free runner port between {PORT_BASE} and {}",
-                    PORT_BASE + PORT_COUNT - 1
-                ),
-            })?;
         if crate::simulator::shut_down(udid).await {
             return Err(Error::DeviceGone { id: device.clone() });
         }
@@ -808,58 +822,95 @@ impl Runner {
         let token = Token::generate()?;
         token.keep(home, udid)?;
         let log = home.join("runner").join(format!("{udid}.log"));
-        let file = std::fs::File::create(&log).map_err(|e| Error::Transport {
-            detail: format!("cannot write {}: {e}", log.display()),
-        })?;
-        let err = file.try_clone().map_err(|e| Error::Transport {
-            detail: format!("cannot write {}: {e}", log.display()),
-        })?;
-        let mut child = test_without_building(&build.xctestrun, udid, home)
-            .env("TEST_RUNNER_PHONEDRIVER_PORT", port.to_string())
-            .env("TEST_RUNNER_PHONEDRIVER_BUILD", &build.hash)
-            .env("TEST_RUNNER_PHONEDRIVER_TOKEN", token.env())
-            .stdin(std::process::Stdio::null())
-            .stdout(file)
-            .stderr(err)
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| Error::Transport {
-                detail: format!("cannot run xcodebuild: {e}"),
-            })?;
-        let deadline = Instant::now() + SIMULATOR_READY_WAIT;
+        let mut candidates = free.into_iter();
         loop {
-            if let Ok(client) = Client::connect(port, &device).await
-                && let Some(Greeting::Ours(hello)) = answers(&client, &token, udid).await
-            {
-                return Ok(Runner {
-                    client,
-                    hello,
-                    port,
-                    child: Some(child),
-                    session: None,
-                    _claim: Some(claim),
-                });
-            }
-            if let Ok(Some(status)) = child.try_wait() {
-                return Err(Error::Transport {
+            let (port, claim) = candidates
+                .find_map(|p| PortClaim::take_exclusive(p).map(|c| (p, c)))
+                .ok_or_else(|| Error::Transport {
                     detail: format!(
-                        "the runner exited ({status}) before answering; see {}",
-                        keep_failed(&log).display()
+                        "no free runner port between {PORT_BASE} and {}",
+                        PORT_BASE + PORT_COUNT - 1
                     ),
-                });
+                })?;
+            let file = std::fs::File::create(&log).map_err(|e| Error::Transport {
+                detail: format!("cannot write {}: {e}", log.display()),
+            })?;
+            let err = file.try_clone().map_err(|e| Error::Transport {
+                detail: format!("cannot write {}: {e}", log.display()),
+            })?;
+            let mut child = test_without_building(&build.xctestrun, udid, home)
+                .env("TEST_RUNNER_PHONEDRIVER_PORT", port.to_string())
+                .env("TEST_RUNNER_PHONEDRIVER_BUILD", &build.hash)
+                .env("TEST_RUNNER_PHONEDRIVER_TOKEN", token.env())
+                .stdin(std::process::Stdio::null())
+                .stdout(file)
+                .stderr(err)
+                .kill_on_drop(true)
+                .spawn()
+                .map_err(|e| Error::Transport {
+                    detail: format!("cannot run xcodebuild: {e}"),
+                })?;
+            let deadline = Instant::now() + SIMULATOR_READY_WAIT;
+            loop {
+                if let Ok(client) = Client::connect(port, &device).await
+                    && let Some(Greeting::Ours(hello)) = answers(&client, &token, udid).await
+                {
+                    return Ok(Runner {
+                        client,
+                        hello,
+                        port,
+                        child: Some(child),
+                        session: None,
+                        _claim: Some(claim),
+                    });
+                }
+                if let Ok(Some(status)) = child.try_wait() {
+                    if port_was_taken(&log) {
+                        break;
+                    }
+                    if test_service_is_gone(&log) {
+                        return Err(Error::Transport {
+                            detail: format!(
+                                "the Simulator's test service is gone (its testmanagerd socket is missing); shut the Simulator down and boot it again: `xcrun simctl shutdown {udid}`, then `xcrun simctl boot {udid}`; see {}",
+                                keep_failed(&log).display()
+                            ),
+                        });
+                    }
+                    return Err(Error::Transport {
+                        detail: format!(
+                            "the runner exited ({status}) before answering; see {}",
+                            keep_failed(&log).display()
+                        ),
+                    });
+                }
+                if Instant::now() >= deadline {
+                    return Err(Error::Timeout {
+                        waited_ms: SIMULATOR_READY_WAIT.as_millis() as u32,
+                        condition: format!(
+                            "the runner to answer on port {port}; see {}",
+                            keep_failed(&log).display()
+                        ),
+                    });
+                }
+                tokio::time::sleep(POLL).await;
             }
-            if Instant::now() >= deadline {
-                return Err(Error::Timeout {
-                    waited_ms: SIMULATOR_READY_WAIT.as_millis() as u32,
-                    condition: format!(
-                        "the runner to answer on port {port}; see {}",
-                        keep_failed(&log).display()
-                    ),
-                });
-            }
-            tokio::time::sleep(POLL).await;
         }
     }
+}
+
+/// Whether xcodebuild's log says the Simulator's testmanagerd socket is not there: seen on a Simulator that had run for 17
+/// hours, every runner start failing with exit status 65 for 20 minutes until it was shut down and booted again.
+fn test_service_is_gone(log: &Path) -> bool {
+    std::fs::read_to_string(log).is_ok_and(|text| {
+        text.contains("testmanagerd") && text.contains("no file was found at that path")
+    })
+}
+
+/// Whether the runner's log says its port was in use: a daemon that was closed a moment before leaves the port with
+/// connections in TIME_WAIT, which the Mac's `bind` with `SO_REUSEADDR` does not see and the runner's listener
+/// refuses; 13 of 100 close-then-open cycles of one daemon, each on port 27753. The next free port is tried.
+fn port_was_taken(log: &Path) -> bool {
+    std::fs::read_to_string(log).is_ok_and(|text| text.contains("Address already in use"))
 }
 
 fn keep_failed(log: &Path) -> PathBuf {
@@ -1366,6 +1417,41 @@ pub(crate) mod fake {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_log_that_says_the_test_service_socket_is_missing_is_told_from_any_other_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("r.log");
+        std::fs::write(&log, "Testing failed:\n\tPhonedriverRunner-Runner encountered an error (Failed to establish communication with the test runner. (Underlying Error: Simulator indicated unix domain socket for testmanagerd at path /private/var/tmp/com.apple.launchd.6Fkv69WvJV/com.apple.testmanagerd.unix-domain.socket, but no file was found at that path.))").unwrap();
+        assert!(test_service_is_gone(&log));
+        std::fs::write(&log, "Testing failed: the device is locked").unwrap();
+        assert!(!test_service_is_gone(&log));
+    }
+
+    #[test]
+    fn a_runner_log_that_says_its_port_was_in_use_is_told_from_any_other_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("r.log");
+        std::fs::write(&log, "[listener] Error Address already in use starting inbox socket: 0, local: 127.0.0.1:27753").unwrap();
+        assert!(port_was_taken(&log));
+        std::fs::write(&log, "Testing failed: the device is locked").unwrap();
+        assert!(!port_was_taken(&log));
+        assert!(!port_was_taken(&dir.path().join("missing.log")));
+    }
+
+    #[test]
+    fn a_port_another_process_has_locked_is_not_taken_until_it_lets_go() {
+        let port = 40_111;
+        let held = lock_port(port).unwrap();
+        assert!(PortClaim::take_exclusive(port).is_none());
+        assert!(!PortClaim::is_claimed(port));
+        drop(held);
+        let claim = PortClaim::take_exclusive(port).unwrap();
+        assert!(PortClaim::is_claimed(port));
+        drop(claim);
+        assert!(!PortClaim::is_claimed(port));
+        assert!(lock_port(port).is_some());
+    }
+
+    #[test]
     fn only_the_runners_of_this_home_are_orphans_to_end() {
         let home = Path::new("/Users/me/.phonedriver");
         let listing = "  101 /Applications/Xcode.app/usr/bin/xcodebuild test-without-building -xctestrun /Users/me/.phonedriver/runner/ab12/dd/x.xctestrun -destination id=U1\n\
@@ -1831,7 +1917,7 @@ mod tests {
             "0f8c198b18fb0011-device",
             "4aa8a282c62f4dee",
             "4aa8a282c62f4dee-device",
-            "00008110-001E04900239801E.log",
+            "00008110-000000000000001E.log",
             "notes",
         ] {
             std::fs::create_dir(root.path().join(name)).unwrap();

@@ -40,6 +40,40 @@ fn screen(title: &str) -> RawTree {
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
 
+fn alert_screen() -> RawTree {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}],"nodes":[
+        {"p":-1,"w":1,"cls":"XCUIElementTypeApplication","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"XCUIElementTypeAlert","text":"Testbed alert","b":[40,300,320,500],"f":"vVe"},
+        {"p":1,"w":1,"cls":"XCUIElementTypeButton","text":"B1","b":[200,420,320,480],"f":"vVe","a":["tap"]}]}"#;
+    RawTree::from_ios_json(json).unwrap()
+}
+
+fn page_screen() -> RawTree {
+    let rows: String = (0..8)
+        .map(|i| {
+            format!(
+                r#",{{"p":0,"w":1,"cls":"XCUIElementTypeButton","text":"Row {i}","b":[0,{},360,{}],"f":"vVe","a":["tap"]}}"#,
+                100 + i * 60,
+                150 + i * 60
+            )
+        })
+        .collect();
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"XCUIElementTypeApplication","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"XCUIElementTypeButton","text":"B1","b":[0,20,360,60],"f":"vVe","a":["tap"]}}{rows}]}}"#
+    );
+    RawTree::from_ios_json(&json).unwrap()
+}
+
+fn sheet_screen() -> RawTree {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}],"nodes":[
+        {"p":-1,"w":1,"cls":"XCUIElementTypeApplication","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"XCUIElementTypeOther","text":"dismiss popup","b":[0,0,360,800],"f":"vVe"},
+        {"p":1,"w":1,"cls":"XCUIElementTypeButton","text":"B1","b":[100,420,260,480],"f":"vVe","a":["tap"]}]}"#;
+    RawTree::from_ios_json(json).unwrap()
+}
+
 fn setup(id: &str) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
     let fake = Arc::new(
         FakeDevice::new(vec![screen("Home")])
@@ -721,4 +755,102 @@ async fn an_android_emulator_launch_of_an_app_that_lists_nothing_answers_as_a_ph
 async fn a_launch_on_a_physical_android_phone_keeps_its_window() {
     let r = launch("android:R58M123", true, false).await;
     assert!(r["settle_ms"].as_u64().unwrap() >= 3000, "{r}");
+}
+
+/// The first alert after the frame stream began: the Simulator's screen buffer did not show the alert's box, and the
+/// tree has it in front (D358).
+#[tokio::test(start_paused = true)]
+async fn an_alert_the_tree_put_in_front_is_not_called_undrawn() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    fake.set_tree(alert_screen());
+    let one = tap(&d, "B1").await;
+    assert_ne!(one["nochange"], json!({"reason": "undrawn"}), "{one}");
+    assert_eq!(one["changed"], true, "{one}");
+    assert!(one.get("untouched").is_none(), "{one}");
+}
+
+/// A sheet or alert takes a touch only after it has been presented: the reply to the tap that put it up comes later than
+/// one that put up an ordinary screen (350 ms here).
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_puts_up_a_modal_replies_only_after_it_takes_touches() {
+    async fn took(next: RawTree) -> Duration {
+        let (d, fake, _home) = setup("sim:DEAD");
+        started(&d, &fake).await;
+        let (f, at) = (fake.clone(), tokio::time::Instant::now());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            f.set_tree(next);
+            frame(&f, 40.0);
+        });
+        tap(&d, "B1").await;
+        at.elapsed()
+    }
+    let plain = took(screen("Saved")).await;
+    for modal in [alert_screen(), sheet_screen()] {
+        let with = took(modal).await;
+        assert!(
+            with >= Duration::from_millis(1900),
+            "{with:?}, 1.55 s without the wait"
+        );
+        assert!(plain < Duration::from_millis(1000), "{plain:?}");
+    }
+}
+
+fn pushed_list(selected: bool, pushed: bool) -> RawTree {
+    let flags = if selected { "vVes" } else { "vVe" };
+    let mut nodes = vec![
+        r#"{"p":-1,"w":1,"cls":"XCUIElementTypeApplication","b":[0,0,360,800],"f":"vVe"}"#
+            .to_string(),
+        format!(
+            r#"{{"p":0,"w":1,"cls":"XCUIElementTypeButton","text":"B1","b":[0,100,360,160],"f":"{flags}","a":["tap"]}}"#
+        ),
+    ];
+    for i in 2..=5 {
+        nodes.push(format!(
+            r#"{{"p":0,"w":1,"cls":"XCUIElementTypeButton","text":"B{i}","b":[0,{},360,{}],"f":"vVe","a":["tap"]}}"#,
+            100 + i * 60,
+            160 + i * 60
+        ));
+    }
+    if pushed {
+        for t in ["Back", "Title"] {
+            nodes.push(format!(
+                r#"{{"p":0,"w":1,"cls":"XCUIElementTypeButton","text":"{t}","b":[0,0,100,40],"f":"vVe","a":["tap"]}}"#
+            ));
+        }
+    }
+    RawTree::from_ios_json(&format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800],"layer":1}}],"nodes":[{}]}}"#,
+        nodes.join(",")
+    ))
+    .unwrap()
+}
+
+/// The app was stalled while the tap landed, so its page was pushed after the screen buffer stopped changing: the
+/// tapped control is selected in the tree and the page's elements are there (a replayed `tap General` in CI, D530).
+#[tokio::test(start_paused = true)]
+async fn a_tap_whose_own_control_changed_in_the_tree_is_not_called_undrawn() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    fake.set_tree(pushed_list(false, false));
+    started(&d, &fake).await;
+    fake.set_tree(pushed_list(true, true));
+    let r = tap(&d, "B1").await;
+    assert_eq!(r["observation"]["kind"], "diff", "{r}");
+    assert_eq!(r["changed"], true, "{r}");
+    assert_ne!(r["nochange"], json!({"reason": "undrawn"}), "{r}");
+    assert!(r["nochange"].is_null(), "{r}");
+}
+
+/// A cold runner's frames come late, or the Simulator's screen buffer does not show a page that was pushed: a tree that
+/// shows a new screen is believed over the frames (a replayed `tap General` in CI: `it changed nothing this time`).
+#[tokio::test(start_paused = true)]
+async fn a_new_screen_the_tree_shows_is_not_called_undrawn() {
+    let (d, fake, _home) = setup("sim:DEAD");
+    started(&d, &fake).await;
+    fake.set_tree(page_screen());
+    let one = tap(&d, "B1").await;
+    assert_eq!(one["changed"], true, "{one}");
+    assert_ne!(one["nochange"], json!({"reason": "undrawn"}), "{one}");
+    assert_eq!(one["observation"]["kind"], "full", "{one}");
 }

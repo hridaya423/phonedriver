@@ -30,6 +30,8 @@ pub enum Call {
     Launch(AppId),
     /// A launch that asked for the app's first screen.
     Relaunch(AppId),
+    /// A launch made so that the app's requests are heard.
+    LaunchWatched(AppId),
     Grant(AppId, Vec<String>),
     Revoke(AppId, Vec<String>),
     Push(AppId, String),
@@ -121,6 +123,9 @@ pub struct FakeDevice {
     drain: Option<Mutex<std::collections::VecDeque<crate::drain::Reading>>>,
     routes: Option<crate::routes::Routes>,
     on_open: Mutex<Option<Box<dyn Fn(&str) -> Option<String> + Send>>>,
+    watches: bool,
+    watch_restarts: bool,
+    watched: Mutex<Option<AppId>>,
     shell: Mutex<ShellReply>,
     page: Mutex<Option<WebPage>>,
     sight: Mutex<FakeSight>,
@@ -226,6 +231,9 @@ impl FakeDevice {
             drain: None,
             routes: None,
             on_open: Mutex::new(None),
+            watches: false,
+            watch_restarts: true,
+            watched: Mutex::new(None),
             shell: Mutex::new(ShellReply::default()),
             page: Mutex::new(None),
             sight: Mutex::new(FakeSight::Refuse),
@@ -399,6 +407,11 @@ impl FakeDevice {
     pub fn set_launch_takes(&self, reads: usize) {
         self.launch_reads
             .store(reads, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The app in front, as `foreground` reports it until a launch changes it.
+    pub fn set_foreground(&self, app: Option<AppId>) {
+        *lock(&self.foreground) = app;
     }
 
     /// The app `open_url` reports as handling a link that names no app.
@@ -768,6 +781,18 @@ impl FakeDevice {
         lock(self.perf.as_ref().expect("a device made `with_perf`")).push_back(reading);
     }
 
+    /// The same device, whose requests are heard only from an app started for them (`launch_watched`).
+    pub fn with_watched_launches(mut self) -> FakeDevice {
+        self.watches = true;
+        self.with_requests()
+    }
+
+    /// A device that hears an app's requests from outside it, so an app that runs is watched without a restart.
+    pub fn with_watch_from_outside(mut self) -> FakeDevice {
+        self.watch_restarts = false;
+        self.with_watched_launches()
+    }
+
     pub fn request_log(&self) -> std::sync::Arc<crate::requests::Requests> {
         self.requests
             .clone()
@@ -1103,6 +1128,29 @@ impl Device for FakeDevice {
         } else {
             Call::Launch(app.clone())
         })
+    }
+
+    fn watches_launches(&self) -> bool {
+        self.watches
+    }
+
+    fn watch_needs_restart(&self) -> bool {
+        self.watch_restarts
+    }
+
+    async fn watching(&self, app: &AppId) -> Result<bool> {
+        Ok(lock(&self.watched).as_ref() == Some(app) && lock(&self.running).contains(app))
+    }
+
+    async fn launch_watched(&self, app: &AppId) -> Result<()> {
+        *lock(&self.watched) = Some(app.clone());
+        let mut running = lock(&self.running);
+        if !running.contains(app) {
+            running.push(app.clone());
+        }
+        drop(running);
+        *lock(&self.foreground) = Some(app.clone());
+        self.record(Call::LaunchWatched(app.clone()))
     }
 
     async fn running(&self, app: &AppId) -> Result<Option<bool>> {

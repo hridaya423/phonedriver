@@ -1,0 +1,226 @@
+//! Decision D357: on an iPhone or a Simulator, which raises no window events, the app in front is asked for before
+//! each touch, and a touch is sent only into the app the call was aimed at.
+
+use crate::fakes::OneDevice;
+
+use std::sync::Arc;
+
+use phonedriver::daemon::rpc::RpcError;
+use phonedriver::daemon::{Config, Daemon};
+use phonedriver_core::device::{AppId, Device};
+use phonedriver_core::geometry::Scale;
+use phonedriver_core::raw::RawTree;
+use phonedriver_core::testing::{Call, FakeDevice};
+use serde_json::{Value, json};
+
+const HOME: &str = "com.apple.springboard";
+const ROW: &str = r#""cls":"android.widget.TextView""#;
+
+fn screen(package: &str, labels: &[&str], alert: bool) -> RawTree {
+    let rows: String = labels
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let top = 100 + 50 * i as i32;
+            format!(
+                r#",{{"p":1,"w":1,{ROW},"text":"{l}","b":[0,{top},360,{}],"f":"vVe","a":["tap"]}}"#,
+                top + 50
+            )
+        })
+        .collect();
+    let alert_window = if alert {
+        r#",{"id":2,"type":"alert","package":"com.apple.springboard","layer":3,"bounds":[40,300,320,500]}"#
+    } else {
+        ""
+    };
+    let alert_nodes = if alert {
+        r#",{"p":-1,"w":2,"cls":"android.widget.Button","text":"Allow","b":[60,420,300,480],"f":"vVe","a":["tap"]}"#.to_string()
+    } else {
+        String::new()
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"{package}","bounds":[0,0,360,800]}}{alert_window}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,700],"f":"vVeS","a":["scroll_down"],"coll":{{"rows":1000,"cols":1}}}}{rows}{alert_nodes}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+fn setup(trees: Vec<RawTree>) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+    let fake = Arc::new(FakeDevice::new(trees).with_id("sim:FAKE-UDID"));
+    fake.install(&[
+        ("com.example", "Example"),
+        ("com.other.app", "Other"),
+        (HOME, "SpringBoard"),
+    ]);
+    let home = tempfile::tempdir().unwrap();
+    let d = Daemon::new(
+        Arc::new(OneDevice(fake.clone())),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    (d, fake, home)
+}
+
+async fn front(fake: &FakeDevice, app: &str) {
+    fake.launch(&AppId(app.into()), false).await.unwrap();
+}
+
+async fn act(d: &Daemon, params: Value) -> Result<Value, RpcError> {
+    d.call("default", "act", params).await
+}
+
+fn scroll_until(text: &str) -> Value {
+    json!({"action": {"kind": "scroll", "direction": "down", "until": {"text": text}}})
+}
+
+fn tap(text: &str) -> Value {
+    json!({"action": {"kind": "tap", "target": {"text": text}}})
+}
+
+fn sent(fake: &FakeDevice) -> usize {
+    fake.calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Gesture(_)))
+        .count()
+        + fake.scrolls()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_home_screen_after_a_crash_is_named_as_that_and_gets_no_swipe() {
+    let (d, fake, _home) = setup(vec![
+        screen("com.example", &["Row 0", "Row 1"], false),
+        screen("com.example", &["Row 5", "Row 6"], false),
+        screen(HOME, &["Fitness", "Watch"], false),
+    ]);
+    front(&fake, "com.example").await;
+    let e = act(&d, scroll_until("Never there")).await.unwrap_err();
+    assert_eq!(
+        e.message,
+        "another app took the screen (the home screen); nothing more was sent"
+    );
+    assert_eq!(fake.scrolls(), 2, "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_home_screen_after_a_crash_with_a_report_says_the_app_crashed_and_how() {
+    let (d, fake, _home) = setup(vec![
+        screen("com.example", &["Row 0", "Row 1"], false),
+        screen("com.example", &["Row 5", "Row 6"], false),
+        screen(HOME, &["Fitness", "Watch"], false),
+    ]);
+    fake.answer_logs(phonedriver_core::device::LogReply {
+        text: String::new(),
+        crash: Some("EXC_BREAKPOINT (SIGTRAP) in Feed.reload()".into()),
+    });
+    front(&fake, "com.example").await;
+    let e = act(&d, scroll_until("Never there")).await.unwrap_err();
+    assert_eq!(
+        e.message,
+        "Example crashed (EXC_BREAKPOINT (SIGTRAP) in Feed.reload()); the home screen took the screen; nothing more was sent"
+    );
+    assert_eq!(fake.scrolls(), 2, "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_batch_keeps_its_aim_so_a_step_after_a_switch_is_not_sent_even_for_a_name_both_apps_have()
+{
+    let (d, fake, _home) = setup(vec![
+        screen("com.example", &["Row 0", "Row 1"], false),
+        screen("com.other.app", &["Row 0", "Row 1"], false),
+    ]);
+    front(&fake, "com.example").await;
+    let steps = ["Row 0", "Row 1", "Row 0"].map(|t| tap(t)["action"].clone());
+    let r = d
+        .call("default", "batch", json!({"steps": steps}))
+        .await
+        .unwrap();
+    let said = r["failed"]["error"]["message"].as_str().unwrap();
+    assert!(
+        said.starts_with("another app took the screen (")
+            && said.ends_with("); nothing more was sent"),
+        "{r}"
+    );
+    assert_eq!(r["failed"]["step"], 2, "{r}");
+    assert_eq!(sent(&fake), 1, "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_saved_step_is_not_sent_when_another_app_is_in_front_though_the_last_screen_was_its_app()
+{
+    let (d, fake, _home) = setup(vec![screen("com.example", &["Row 0", "Row 1"], false)]);
+    front(&fake, "com.example").await;
+    act(&d, tap("Row 0")).await.unwrap();
+    front(&fake, "com.other.app").await;
+    let mut step = tap("Row 1");
+    step["on"] = json!({"app": "com.example", "over": false});
+    let e = act(&d, step).await.unwrap_err();
+    assert!(
+        e.message.starts_with(
+            "this step was saved on com.example, and com.other.app is in front; nothing was touched"
+        ),
+        "{e:?}"
+    );
+    assert_eq!(sent(&fake), 1, "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_tap_that_itself_opens_another_app_is_sent_and_the_next_call_aims_at_that_app() {
+    let (d, fake, _home) = setup(vec![
+        screen("com.example", &["Row 0", "Row 1"], false),
+        screen("com.other.app", &["Page", "Back"], false),
+    ]);
+    front(&fake, "com.example").await;
+    act(&d, tap("Row 1")).await.unwrap();
+    front(&fake, "com.other.app").await;
+    act(&d, tap("Back")).await.unwrap();
+    assert_eq!(sent(&fake), 2, "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_launch_that_leaves_a_system_alert_in_front_names_the_alert_and_not_a_quit() {
+    let (d, fake, _home) = setup(vec![screen(HOME, &["Fitness"], true)]);
+    front(&fake, HOME).await;
+    fake.set_quits_at_launch(true);
+    let r = act(&d, json!({"action": {"kind": "launch", "app": "Example"}}))
+        .await
+        .unwrap();
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("but an alert is in front") && summary.contains("Example is not"),
+        "{summary}"
+    );
+    assert!(!summary.contains("quit at start"), "{summary}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn launch_open_and_home_go_to_the_device_whatever_is_in_front() {
+    let (d, fake, _home) = setup(vec![screen(HOME, &["Fitness"], false)]);
+    front(&fake, HOME).await;
+    act(&d, json!({"action": {"kind": "launch", "app": "Example"}}))
+        .await
+        .unwrap();
+    front(&fake, "com.other.app").await;
+    act(&d, json!({"action": {"kind": "press", "key": "home"}}))
+        .await
+        .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_alert_the_springboard_hosts_over_the_app_is_answered_not_refused() {
+    let (d, fake, _home) = setup(vec![screen("com.example", &["Row 0"], true)]);
+    front(&fake, "com.example").await;
+    act(&d, tap("Allow")).await.unwrap();
+    assert_eq!(sent(&fake), 1, "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_keyboard_and_the_apps_own_screens_are_not_another_app() {
+    let (d, fake, _home) = setup(vec![screen("com.example", &["Row 0", "Row 1"], false)]);
+    front(&fake, "com.example").await;
+    for text in ["Row 0", "Row 1", "Row 0"] {
+        act(&d, tap(text)).await.unwrap();
+    }
+    assert_eq!(sent(&fake), 3);
+}

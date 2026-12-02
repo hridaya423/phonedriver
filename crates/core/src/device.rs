@@ -515,6 +515,26 @@ pub trait Device: Send + Sync {
     /// Brings `app` to the front. With `fresh` it opens on its first screen, whatever screens its task still holds.
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()>;
     async fn foreground(&self) -> Result<Option<AppId>>;
+    /// Whether this device hears of an app's requests only from a launch made for them (decision D420).
+    fn watches_launches(&self) -> bool {
+        false
+    }
+    /// Whether an app that runs without being watched must be stopped to be watched; false where the requests are
+    /// heard from outside the app.
+    fn watch_needs_restart(&self) -> bool {
+        true
+    }
+    /// Whether `app` runs now under a launch made for its requests.
+    async fn watching(&self, _app: &AppId) -> Result<bool> {
+        Ok(false)
+    }
+    /// Brings `app` to the front, started so that its requests are heard (decision D420).
+    async fn launch_watched(&self, _app: &AppId) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::Launch,
+            reason: "this device hears no app's requests from a launch",
+        })
+    }
     /// Whether `app` has a process now, so a launch can tell a cold start from bringing a running app to the
     /// front. `None` when the platform cannot tell.
     async fn running(&self, _app: &AppId) -> Result<Option<bool>> {
