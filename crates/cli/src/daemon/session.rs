@@ -63,6 +63,12 @@ pub struct Session {
     pub handed_back: bool,
     /// When this session first called on the device: `logs --net` lists the requests seen since.
     pub opened: Option<tokio::time::Instant>,
+    /// What the actions run under the `perf` order cost the app (decision D445).
+    pub perf: phonedriver_core::perf::Log,
+    /// The data an app had when `storage --begin` was asked, held in memory only (decision D453).
+    pub storage: Option<(String, phonedriver_core::storage::Snapshot)>,
+    /// The counters of an app when `drain --begin` was asked (decision D450).
+    pub drain: Option<(String, phonedriver_core::drain::Reading)>,
 }
 
 /// How many dropped text fields a session remembers.

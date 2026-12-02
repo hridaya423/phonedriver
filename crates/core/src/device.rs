@@ -432,6 +432,36 @@ pub trait Device: Send + Sync {
     fn requests(&self) -> Option<std::sync::Arc<crate::requests::Requests>> {
         None
     }
+    /// What `app` drew since the counters were last reset, and the memory it holds now (decision D445). With `reset`
+    /// the frame counters start again after the read, so the next read counts the frames of what comes between.
+    async fn perf(&self, _app: &AppId, _reset: bool) -> Result<crate::perf::Reading> {
+        Err(Error::Unsupported {
+            op: Op::Perf,
+            reason: "this device reads no frame times or memory per app; an Android device does",
+        })
+    }
+    /// What `app` keeps on disk now: its preference files, its files and its SQLite tables (decision D452).
+    async fn storage(&self, _app: &AppId) -> Result<crate::storage::Snapshot> {
+        Err(Error::Unsupported {
+            op: Op::Storage,
+            reason: "this device cannot read an app's data; an Android emulator, or a debuggable app on a phone, can",
+        })
+    }
+    /// The counters that say what `app` costs a battery: the wake locks its uid holds now, its CPU time and the
+    /// device's power estimate for it (decision D449).
+    async fn drain(&self, _app: &AppId) -> Result<crate::drain::Reading> {
+        Err(Error::Unsupported {
+            op: Op::Drain,
+            reason: "this device reads no battery counters per app; an Android device does",
+        })
+    }
+    /// The links `app` answers and the components that answer an intent filter (decision D456).
+    async fn routes(&self, _app: &AppId) -> Result<crate::routes::Routes> {
+        Err(Error::Unsupported {
+            op: Op::Routes,
+            reason: "this device lists no routes of an app; an Android device does",
+        })
+    }
     /// Waits until `frames()` has delivered what the screen showed when this was called. `None` when the device
     /// cannot tell, and its stream is taken as current. `Some(Ok(Some(t)))`: the device last presented a frame at
     /// `t` on its own clock (`FrameRef::device_us`), so the frames are not all delivered until one stamped `t` or

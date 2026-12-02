@@ -218,6 +218,10 @@ pub enum Op {
     Files,
     Teach,
     Demo,
+    Perf,
+    Storage,
+    Drain,
+    Routes,
     Env,
 }
 
@@ -249,6 +253,10 @@ impl Op {
             Op::Files => "files",
             Op::Teach => "teach",
             Op::Demo => "demo",
+            Op::Perf => "perf",
+            Op::Storage => "storage",
+            Op::Drain => "drain",
+            Op::Routes => "routes",
             Op::Env => "env",
         }
     }

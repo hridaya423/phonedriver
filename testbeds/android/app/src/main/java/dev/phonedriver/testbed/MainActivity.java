@@ -64,6 +64,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         setContentView(root);
         notifyFrom(getIntent());
         touches = touchesFrom(getIntent());
+        product(getIntent());
         select(tabFrom(getIntent()), rowFrom(getIntent()));
     }
 
@@ -107,7 +108,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         super.onNewIntent(intent);
         notifyFrom(intent);
         touches = touchesFrom(intent);
+        product(intent);
         select(tabFrom(intent), rowFrom(intent));
+    }
+
+    /** `dev.phonedriver.testbed://product/<id>`: the planted crash, an id that is not a number (or none) throws. */
+    private static void product(Intent intent) {
+        Uri u = intent == null ? null : intent.getData();
+        if (u == null || !"product".equals(u.getHost())) {
+            return;
+        }
+        long id = Long.parseLong(u.getPathSegments().get(0));
+        Events.emit(Events.put(Events.event("product"), "id", id));
     }
 
     private void notifyFrom(Intent intent) {
@@ -233,6 +245,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "net": screen = Net.screen(this); break;
             case "peer": screen = Peer.screen(this); break;
             case "nochange": screen = NoChange.screen(this); break;
+            case "perf": screen = Perf.screen(this); break;
+            case "storage": screen = Storage.screen(this); break;
             case "l10n": screen = L10n.screen(this); break;
             case "draft": screen = Draft.screen(this); break;
             case "compose": screen = ComposeScreen.create(this); break;

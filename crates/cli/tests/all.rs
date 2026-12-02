@@ -27,6 +27,8 @@ mod dev;
 mod device_choice;
 #[path = "device_list.rs"]
 mod device_list;
+#[path = "drain.rs"]
+mod drain;
 #[path = "dx.rs"]
 mod dx;
 #[path = "e2e.rs"]
@@ -79,6 +81,8 @@ mod network;
 mod nochange;
 #[path = "ocr.rs"]
 mod ocr;
+#[path = "perf.rs"]
+mod perf;
 #[path = "pickers.rs"]
 mod pickers;
 #[path = "pixels.rs"]
@@ -95,6 +99,8 @@ mod replay;
 mod requests;
 #[path = "support/rig.rs"]
 mod rig;
+#[path = "routes.rs"]
+mod routes;
 #[path = "scenes.rs"]
 mod scenes;
 #[path = "scenes_mcp.rs"]
@@ -121,6 +127,8 @@ mod start;
 mod states;
 #[path = "stop.rs"]
 mod stop;
+#[path = "storage.rs"]
+mod storage;
 #[path = "teach.rs"]
 mod teach;
 #[path = "trace.rs"]
