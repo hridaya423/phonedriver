@@ -279,11 +279,12 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
         .map(|(_, pairs)| pairs)
         .unwrap_or_default();
     let all = cells(&args.axes, &base);
-    if all.is_empty() {
+    if args.axes.is_empty() || all.is_empty() {
         return Err(Failure::Local(
             "matrix needs at least one list of values, such as `--locale en-US,de-DE --theme light,dark`".into(),
         ));
     }
+    Replay::read(steps, 1, args.vars.clone())?;
     let devices: Vec<Option<String>> = if args.on.is_empty() {
         vec![g.device.clone()]
     } else {
@@ -323,7 +324,11 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
         results.extend(joined.map_err(|e| Failure::Local(format!("a run stopped: {e}")))??);
     }
     results.sort_by(|a, b| a.1.cell.id.cmp(&b.1.cell.id));
-    Ok(report(&args, &all, &devices, &results, g.json))
+    let said = report(&args, &all, &devices, &results, g.json);
+    if results.iter().any(|(_, o)| o.failed.is_some()) {
+        return Err(Failure::Report(said));
+    }
+    Ok(said)
 }
 
 struct Finding {

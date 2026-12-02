@@ -265,6 +265,7 @@ impl Actor {
         let prepared = self.prepare(&p.action).await;
         self.lap("prepare", t);
         let (woke, unlocked) = prepared?;
+        self.still_in_the_approved_app(s, &p).await?;
         if let Some(scope) = self.scope.clone()
             && !matches!(&p.action, Action::Launch { .. } | Action::Open { .. })
             && !matches!(&p.action, Action::Press { key } if matches!(key.as_str(), "back" | "home" | "lock"))

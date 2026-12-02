@@ -175,6 +175,7 @@ runs:
             phonedriver screenshot "$out/$name.png" > /dev/null 2>&1
             phonedriver logs --head 0 > "$out/$name.logs.txt" 2>&1
             cp "${PHONEDRIVER_HOME:-$HOME/.phonedriver}"/runner/*.log "${PHONEDRIVER_HOME:-$HOME/.phonedriver}"/daemon.log "$out/" 2> /dev/null
+            cp -R "${PHONEDRIVER_HOME:-$HOME/.phonedriver}"/traces "$out/" 2> /dev/null
             echo "::error file=$f::$result"
           fi
           [ "$RECORD" = true ] && phonedriver record stop > /dev/null
