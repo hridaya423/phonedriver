@@ -101,7 +101,7 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-12-02, #20 (D572): a new method, `jumps`, replies with one line of the labels of an app's shortcuts (device text, no caller text) through `Daemon::call`; to an MCP session it answers `line: null`. A refused `launch --jump` quotes the name the caller gave, which is not secret text. On win-pc: `secret_property::` in the whole run, and break B1 by hand failed as it should (`step 0 (shell): the reply holds the secret`). The property does not generate `jumps`. The sync commit is not moved.
 
-2026-12-02, #5 follow-ups (D641): a new field the daemon writes, `remarks` on a trace line and a `why` call: lines a device leaves about itself. The property generates it (`Step::Remark`: the fake device remarks every earlier secret, then a `snapshot`), and break B16 drops the trace's mask on it. The sync commit is not moved.
+2026-12-02, #5 follow-ups (D641): a new field the daemon writes, `remarks` on a trace line and a `why` call: lines a device leaves about itself. The property generates it (`Step::Remark`: the fake device remarks every earlier secret, then a `snapshot`), and break B16 drops the trace's mask on it. On win-pc: `secret_property::` passed in the whole run, and B16 failed it (`step 24 (a remark): traces\....jsonl holds the secret Ty1mW4zR8nB3c`). The sync commit is not moved.
 
 2026-12-02, D625 to D627 (`actor/act.rs`, the new `actor/typing.rs`, `core/device.rs`, `core/testing.rs`, `daemon/stop.rs`, `daemon/scope.rs`): on a Simulator a secret goes through a new door, `Device::set_field`, which sets the aimed field and sends no key. The property now draws sessions on a fake Simulator too (`sim` in 3 of 10), where the field setter maps the field it is given to the note or the password field; the fixed sessions run both ways and `every_kind_of_step_works_on_the_fake_phone` asserts two typed, one refused and two set there. `Call::FieldSet` holds a `TextInput`, so its `Debug` prints a count. On win-pc: `secret_property::` 4 passed, `--lib secrets` 6 passed, breaks B1 and B10 failed as they should. The sync commit is not moved.
 
@@ -160,7 +160,7 @@ The script writes the file back with a new modification time, which is what make
 | B13 the trace keeps what a person typed on the live page (`trace.rs`) | property, fixed sessions |
 | B14 an action's end event keeps its `lines` unmasked (`mod.rs`) | nothing: the reply the lines are made from is masked first |
 | B15 a taught step's line keeps a label that shows a secret (`actor/teach.rs`) | property, fixed sessions |
-| B16 the trace keeps a device's remark unmasked (`trace.rs`) | property, fixed sessions |
+| B16 the trace keeps a device's remark unmasked (`trace.rs`) | property, every-step session |
 
 Before a commit that touches the covered files, run at least one break in the area you changed and confirm it still fails. A check that cannot fail is dead.
 
