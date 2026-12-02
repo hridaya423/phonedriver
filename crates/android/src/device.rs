@@ -561,7 +561,8 @@ impl Device for AndroidDevice {
                 Op::OpenUrl,
                 json!({"op": "open_url", "url": url.0, "package": app.map(|a| a.0.as_str())}),
             )
-            .await?;
+            .await
+            .map_err(map::open_refused)?;
         Ok(reply["package"].as_str().map(|p| AppId(p.to_string())))
     }
 
@@ -1168,6 +1169,51 @@ impl Device for AndroidDevice {
             )
             .await?;
         Ok(version(&out.stdout_text()))
+    }
+
+    async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
+        package_name(app)?;
+        let out = self
+            .adb
+            .shell(&self.serial, &crate::perf::command(&app.0, reset))
+            .await?;
+        Ok(crate::perf::parse(
+            &out.stdout_text(),
+            reset,
+            self.serial.starts_with("emulator-"),
+        ))
+    }
+
+    async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
+        package_name(app)?;
+        let package = self
+            .adb
+            .shell(&self.serial, &format!("dumpsys package {}", app.0))
+            .await?
+            .stdout_text();
+        let uid = crate::drain::uid_of(&package).ok_or_else(|| Error::Transport {
+            detail: format!("{} has no user id on this device: is it installed?", app.0),
+        })?;
+        let out = self.adb.shell(&self.serial, crate::drain::COMMAND).await?;
+        Ok(crate::drain::parse(
+            &out.stdout_text(),
+            uid,
+            self.serial.starts_with("emulator-"),
+        ))
+    }
+
+    async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
+        package_name(app)?;
+        crate::storage::read(&self.adb, &self.serial, &app.0).await
+    }
+
+    async fn routes(&self, app: &AppId) -> Result<phonedriver_core::routes::Routes> {
+        package_name(app)?;
+        let out = self
+            .adb
+            .shell(&self.serial, &format!("dumpsys package {}", app.0))
+            .await?;
+        Ok(crate::routes::parse(&out.stdout_text(), &app.0))
     }
 
     async fn hardware_serial(&self) -> Result<Option<String>> {

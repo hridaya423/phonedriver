@@ -269,6 +269,9 @@ final class Video {
         long startedNs = System.nanoTime();
         boolean any = false;
         while (true) {
+            if (lane.videoEvicted) {
+                throw new IOException("a newer video connection took this lane");
+            }
             if (lane.syncRequested) {
                 lane.syncRequested = false;
                 Bundle b = new Bundle();

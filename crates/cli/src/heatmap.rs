@@ -1,0 +1,458 @@
+//! `heatmap` (decision D540 to D543): every tap of recorded runs drawn on the screens it landed on, with the spots
+//! tapped to no effect marked. It reads what the daemon's traces already keep (the touch of each tap, the reply, and,
+//! with `PHONEDRIVER_TRACE_SCREENS=1`, the screenshots) and records nothing.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use phonedriver_video::heat::{self, Kind, Panel, Spot};
+use serde_json::Value;
+
+/// A spot is taps within this many points of its centre.
+const SPOT_RADIUS: f32 = 40.0;
+/// A rage-tap is this many taps that changed nothing...
+const RAGE_TAPS: usize = 3;
+/// ... within this many milliseconds.
+const RAGE_WITHIN_MS: u64 = 2000;
+/// The screens drawn, the busiest first; the others are counted in the report.
+const PANELS_MAX: usize = 4;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tap {
+    pub x: f32,
+    pub y: f32,
+    pub t: u64,
+    pub changed: bool,
+    pub label: Option<String>,
+    pub screen: Option<PathBuf>,
+    pub run: String,
+}
+
+fn drew_nothing(reply: &str) -> bool {
+    let reply = reply.to_lowercase();
+    ["no change", "nothing changed", "nothing was drawn"]
+        .iter()
+        .any(|p| reply.contains(p))
+}
+
+fn quoted(reply: &str) -> Option<String> {
+    let start = reply.find('"')? + 1;
+    let end = reply[start..].find('"')? + start;
+    Some(reply[start..end].to_string()).filter(|t| !t.is_empty())
+}
+
+/// The taps of one trace file, each with the newest screenshot the trace kept before it.
+pub fn read_trace(text: &str, dir: &Path, run: &str) -> Vec<Tap> {
+    let mut taps = Vec::new();
+    let mut screen: Option<PathBuf> = None;
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        match v["method"].as_str() {
+            Some("screenshot") => {
+                if let Some(name) = v["screen"].as_str() {
+                    screen = Some(dir.join(name));
+                }
+            }
+            Some("act") if v["params"]["action"]["kind"] == "tap" && v["ok"] == true => {
+                let touches: Vec<&Value> = v["touches"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|t| t["sent"] != false && t["from"][0].is_number())
+                    .collect();
+                let last = touches.iter().filter_map(|t| t["at_ms"].as_u64()).max();
+                let reply = v["reply"].as_str().unwrap_or_default();
+                let at = v["t"].as_u64().unwrap_or(0);
+                let changed = v["changed"].as_bool().unwrap_or(!drew_nothing(reply));
+                let count = v["params"]["action"]["count"].as_u64().unwrap_or(1).max(1);
+                let each = if touches.len() == 1 { count } else { 1 };
+                for touch in &touches {
+                    let after = match (last, touch["at_ms"].as_u64()) {
+                        (Some(last), Some(own)) => last - own,
+                        _ => 0,
+                    };
+                    let tap = Tap {
+                        x: touch["from"][0].as_f64().unwrap_or(0.0) as f32,
+                        y: touch["from"][1].as_f64().unwrap_or(0.0) as f32,
+                        t: at.saturating_sub(after),
+                        changed,
+                        label: quoted(reply),
+                        screen: screen.clone(),
+                        run: run.to_string(),
+                    };
+                    taps.extend(std::iter::repeat_n(tap, each as usize));
+                }
+            }
+            _ => {}
+        }
+    }
+    taps
+}
+
+pub struct Found {
+    pub spot: Spot,
+    pub label: Option<String>,
+    pub runs: usize,
+}
+
+/// The spots of some taps: taps within [`SPOT_RADIUS`] of one another, each with its kind.
+pub fn spots(taps: &[&Tap]) -> Vec<Found> {
+    let mut groups: Vec<Vec<&Tap>> = Vec::new();
+    for tap in taps {
+        let near = groups.iter_mut().find(|g| {
+            let (cx, cy) = centre(g);
+            ((tap.x - cx).powi(2) + (tap.y - cy).powi(2)).sqrt() <= SPOT_RADIUS
+        });
+        match near {
+            Some(g) => g.push(tap),
+            None => groups.push(vec![tap]),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|mut g| {
+            let (x, y) = centre(&g);
+            g.sort_by_key(|t| t.t);
+            let silent = g.iter().filter(|t| !t.changed).count();
+            let rage = g.windows(RAGE_TAPS).any(|w| {
+                w.iter().all(|t| !t.changed) && w[RAGE_TAPS - 1].t - w[0].t <= RAGE_WITHIN_MS
+            });
+            let kind = if rage {
+                Kind::Rage
+            } else if silent == g.len() {
+                Kind::Dead
+            } else {
+                Kind::Tap
+            };
+            let mut labels: BTreeMap<&str, usize> = BTreeMap::new();
+            for t in &g {
+                if let Some(l) = &t.label {
+                    *labels.entry(l).or_default() += 1;
+                }
+            }
+            let mut runs: Vec<&str> = g.iter().map(|t| t.run.as_str()).collect();
+            runs.sort();
+            runs.dedup();
+            Found {
+                spot: Spot {
+                    x,
+                    y,
+                    taps: g.len() as u32,
+                    kind,
+                },
+                label: labels
+                    .into_iter()
+                    .max_by_key(|(_, n)| *n)
+                    .map(|(l, _)| l.to_string()),
+                runs: runs.len(),
+            }
+        })
+        .collect()
+}
+
+fn centre(g: &[&Tap]) -> (f32, f32) {
+    let n = g.len() as f32;
+    (
+        g.iter().map(|t| t.x).sum::<f32>() / n,
+        g.iter().map(|t| t.y).sum::<f32>() / n,
+    )
+}
+
+/// The trace files an argument names: a file, a folder of them, or the id of one in the daemon's folder.
+fn files(arg: &Path, traces: &Path) -> Result<Vec<PathBuf>, String> {
+    let named = if arg.is_dir() {
+        let mut all: Vec<PathBuf> = std::fs::read_dir(arg)
+            .map_err(|e| format!("cannot read {}: {e}", arg.display()))?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+            .collect();
+        all.sort();
+        all
+    } else if arg.is_file() {
+        vec![arg.to_path_buf()]
+    } else {
+        let id = traces.join(format!("{}.jsonl", arg.display()));
+        if id.is_file() {
+            vec![id]
+        } else {
+            return Err(format!(
+                "{} is no trace file, folder or trace id (the daemon keeps traces in {})",
+                arg.display(),
+                traces.display()
+            ));
+        }
+    };
+    Ok(named)
+}
+
+struct Screen {
+    png: Option<Vec<u8>>,
+    signature: Vec<u8>,
+    taps: Vec<Tap>,
+}
+
+pub fn run(inputs: &[PathBuf], out: &Path, traces: &Path) -> Result<String, String> {
+    let inputs: Vec<PathBuf> = if inputs.is_empty() {
+        vec![traces.to_path_buf()]
+    } else {
+        inputs.to_vec()
+    };
+    let mut taps: Vec<Tap> = Vec::new();
+    let mut runs = 0usize;
+    for arg in &inputs {
+        for file in files(arg, traces)? {
+            let text = std::fs::read_to_string(&file)
+                .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+            let dir = file.parent().unwrap_or(Path::new("."));
+            let id = file
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let mut found = read_trace(&text, dir, &id);
+            if !found.is_empty() {
+                runs += 1;
+            }
+            taps.append(&mut found);
+        }
+    }
+    if taps.is_empty() {
+        return Err("no tap in those traces: a trace keeps the touch of each tap the daemon sent. Run the flow, then `phonedriver heatmap` them; start the daemon with `PHONEDRIVER_TRACE_SCREENS=1` for the screens under the spots".into());
+    }
+    let mut screens: Vec<Screen> = Vec::new();
+    for tap in &taps {
+        let png = tap.screen.as_ref().and_then(|p| std::fs::read(p).ok());
+        let signature = png
+            .as_deref()
+            .and_then(|b| heat::signature(b).ok())
+            .unwrap_or_default();
+        let at = screens.iter_mut().find(|s| {
+            if signature.is_empty() {
+                s.signature.is_empty()
+            } else {
+                heat::same_screen(&s.signature, &signature)
+            }
+        });
+        match at {
+            Some(s) => s.taps.push(tap.clone()),
+            None => screens.push(Screen {
+                png,
+                signature,
+                taps: vec![tap.clone()],
+            }),
+        }
+    }
+    screens.sort_by_key(|s| std::cmp::Reverse(s.taps.len()));
+    let shown = screens.len().min(PANELS_MAX);
+    let mut found: Vec<Vec<Found>> = Vec::new();
+    for s in &screens {
+        let refs: Vec<&Tap> = s.taps.iter().collect();
+        found.push(spots(&refs));
+    }
+    let spot_lists: Vec<Vec<Spot>> = found[..shown]
+        .iter()
+        .map(|f| f.iter().map(|x| x.spot).collect())
+        .collect();
+    let mut panels = Vec::new();
+    for (i, s) in screens[..shown].iter().enumerate() {
+        let size = match s
+            .png
+            .as_deref()
+            .and_then(phonedriver_core::device::png_size)
+        {
+            Some(size) => size,
+            None => {
+                let w = s.taps.iter().map(|t| t.x).fold(0.0, f32::max) + 80.0;
+                let h = s.taps.iter().map(|t| t.y).fold(0.0, f32::max) + 80.0;
+                (w.max(360.0) as u32, h.max(640.0) as u32)
+            }
+        };
+        panels.push(Panel {
+            png: s.png.as_deref(),
+            size,
+            spots: &spot_lists[i],
+        });
+    }
+    let png = heat::draw(&panels)?;
+    std::fs::write(out, png).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+    let dead: Vec<&Found> = found
+        .iter()
+        .flatten()
+        .filter(|f| f.spot.kind == Kind::Dead)
+        .collect();
+    let rage: Vec<&Found> = found
+        .iter()
+        .flatten()
+        .filter(|f| f.spot.kind == Kind::Rage)
+        .collect();
+    let mut lines = vec![format!(
+        "heatmap {} · {} on {} in {} · {} dead, {} rage-tap{}",
+        out.display(),
+        phonedriver_core::render::plural(taps.len() as u64, "tap"),
+        phonedriver_core::render::plural(screens.len() as u64, "screen"),
+        phonedriver_core::render::plural(runs as u64, "run"),
+        dead.len(),
+        rage.len(),
+        if rage.len() == 1 { "" } else { "s" },
+    )];
+    if screens.len() > shown {
+        lines[0].push_str(&format!(" · the {shown} busiest screens are drawn"));
+    }
+    for (what, list) in [("rage-tap", &rage), ("dead zone", &dead)] {
+        for f in list {
+            let name = f
+                .label
+                .as_deref()
+                .map(|l| format!(" \"{l}\""))
+                .unwrap_or_default();
+            lines.push(format!(
+                "{what}{name} at {:.0},{:.0} · {} in {}, none changed anything",
+                f.spot.x,
+                f.spot.y,
+                phonedriver_core::render::plural(f.spot.taps as u64, "tap"),
+                phonedriver_core::render::plural(f.runs as u64, "run"),
+            ));
+        }
+    }
+    lines.push("blue: taps that did something · orange: dead zone · red: rage-tap".into());
+    Ok(lines.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(
+        t: u64,
+        kind: &str,
+        reply: &str,
+        touches: &[(u64, f64, f64)],
+        screen: Option<&str>,
+    ) -> String {
+        let touches: Vec<Value> = touches
+            .iter()
+            .map(|(at, x, y)| serde_json::json!({"at_ms": at, "from": [x, y], "to": [x, y], "sent": true}))
+            .collect();
+        let mut v = serde_json::json!({
+            "t": t, "method": "act", "ok": true, "reply": reply, "touches": touches,
+            "params": {"action": {"kind": kind}},
+        });
+        if let Some(s) = screen {
+            v = serde_json::json!({"t": t, "method": "screenshot", "ok": true, "screen": s});
+        }
+        v.to_string()
+    }
+
+    #[test]
+    fn a_trace_gives_the_taps_with_the_screenshot_before_each() {
+        let text = [
+            line(900, "", "", &[], Some("a-1.png")),
+            line(
+                1000,
+                "tap",
+                "tapped @e3 \"Dead\" · no change after 1255 ms",
+                &[(50, 200.0, 400.0)],
+                None,
+            ),
+            line(2000, "swipe", "swiped", &[(60, 1.0, 1.0)], None),
+            line(
+                3000,
+                "tap",
+                "tapped @e4 \"Works\"",
+                &[(70, 100.0, 300.0)],
+                None,
+            ),
+        ]
+        .join("\n");
+        let taps = read_trace(&text, Path::new("/x"), "r1");
+        assert_eq!(taps.len(), 2);
+        assert_eq!(taps[0].label.as_deref(), Some("Dead"));
+        assert!(!taps[0].changed && taps[1].changed);
+        assert_eq!(taps[0].screen.as_deref(), Some(Path::new("/x/a-1.png")));
+    }
+
+    #[test]
+    fn a_tap_with_a_count_is_that_many_taps_and_the_trace_says_whether_anything_changed() {
+        let v = serde_json::json!({
+            "t": 9000, "method": "act", "ok": true, "reply": "tapped 3 times @e3 \"Dead\"",
+            "changed": false, "params": {"action": {"kind": "tap", "count": 3}},
+            "touches": [{"at_ms": 5, "from": [206.0, 142.0], "sent": true}],
+        });
+        let taps = read_trace(&v.to_string(), Path::new("."), "r");
+        assert_eq!(taps.len(), 3);
+        assert!(taps.iter().all(|t| !t.changed));
+        let refs: Vec<&Tap> = taps.iter().collect();
+        assert_eq!(spots(&refs)[0].spot.kind, Kind::Rage);
+    }
+
+    #[test]
+    fn a_count_tap_keeps_each_touch_at_its_own_time() {
+        let text = line(
+            5000,
+            "tap",
+            "tapped @e3 \"Dead\" 4 times · no change",
+            &[
+                (100, 10.0, 10.0),
+                (350, 10.0, 10.0),
+                (600, 11.0, 10.0),
+                (850, 10.0, 11.0),
+            ],
+            None,
+        );
+        let taps = read_trace(&text, Path::new("."), "r");
+        let times: Vec<u64> = taps.iter().map(|t| t.t).collect();
+        assert_eq!(times, [4250, 4500, 4750, 5000]);
+    }
+
+    fn tap(x: f32, y: f32, t: u64, changed: bool, run: &str) -> Tap {
+        Tap {
+            x,
+            y,
+            t,
+            changed,
+            label: Some("Dead".into()),
+            screen: None,
+            run: run.into(),
+        }
+    }
+
+    #[test]
+    fn a_spot_tapped_to_no_effect_is_dead_and_three_quick_ones_are_a_rage_tap() {
+        let taps = [
+            tap(200.0, 400.0, 0, false, "r1"),
+            tap(205.0, 402.0, 60_000, false, "r2"),
+            tap(100.0, 100.0, 0, true, "r1"),
+            tap(100.0, 101.0, 90_000, false, "r2"),
+        ];
+        let refs: Vec<&Tap> = taps.iter().collect();
+        let found = spots(&refs);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].spot.kind, Kind::Dead);
+        assert_eq!(found[0].spot.taps, 2);
+        assert_eq!(found[0].runs, 2);
+        assert_eq!(found[1].spot.kind, Kind::Tap);
+        let quick = [
+            tap(50.0, 50.0, 1000, false, "r"),
+            tap(50.0, 50.0, 1800, false, "r"),
+            tap(51.0, 50.0, 2900, false, "r"),
+        ];
+        let refs: Vec<&Tap> = quick.iter().collect();
+        assert_eq!(spots(&refs)[0].spot.kind, Kind::Rage);
+        let slow = [
+            tap(50.0, 50.0, 1000, false, "r"),
+            tap(50.0, 50.0, 2800, false, "r"),
+            tap(51.0, 50.0, 4600, false, "r"),
+        ];
+        let refs: Vec<&Tap> = slow.iter().collect();
+        assert_eq!(spots(&refs)[0].spot.kind, Kind::Dead);
+        let changed = [
+            tap(50.0, 50.0, 1000, false, "r"),
+            tap(50.0, 50.0, 1200, true, "r"),
+            tap(51.0, 50.0, 1400, false, "r"),
+        ];
+        let refs: Vec<&Tap> = changed.iter().collect();
+        assert_eq!(spots(&refs)[0].spot.kind, Kind::Tap);
+    }
+}

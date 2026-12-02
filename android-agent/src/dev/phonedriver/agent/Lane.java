@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 final class Lane {
     static final Lane MAIN = new Lane("", null);
     private static final long TAKEOVER_NS = 3_000_000_000L;
+    private static final long VIDEO_TAKEOVER_NS = 10_000_000_000L;
 
     private static final InheritableThreadLocal<Lane> HERE = new InheritableThreadLocal<Lane>() {
         @Override
@@ -45,6 +46,8 @@ final class Lane {
     int screenH;
     private boolean controlTaken;
     private LocalSocket controlSocket;
+    private LocalSocket videoSocket;
+    volatile boolean videoEvicted;
     private boolean videoTaken;
 
     private Lane(String name, Hidden hidden) {
@@ -82,7 +85,7 @@ final class Lane {
                 }
                 Lane held = hidden ? HIDDEN.get(name) : MAIN;
                 if (held != null) {
-                    held.dropControl();
+                    shut(held.controlSocket);
                 }
                 Lane.class.wait(Math.min(left / 1_000_000L, 50L) + 1);
             }
@@ -112,8 +115,7 @@ final class Lane {
         }
     }
 
-    private void dropControl() {
-        LocalSocket s = controlSocket;
+    private static void shut(LocalSocket s) {
         if (s == null) {
             return;
         }
@@ -127,13 +129,29 @@ final class Lane {
         }
     }
 
-    /** The lane a video connection belongs to, or null when it has none open or already has its video. */
-    static synchronized Lane claimVideo(boolean hidden, String name) {
+    /**
+     * The lane a video connection belongs to, or null when no such lane is open. A video connection that already holds
+     * it is the host's own earlier one, as for control, and is ended first: left in place, the newer connection was
+     * dropped here and its host never got a frame (decision D561). Null also when the older one has not let go in time.
+     */
+    static synchronized Lane claimVideo(boolean hidden, String name, LocalSocket socket) throws InterruptedException {
+        long until = System.nanoTime() + VIDEO_TAKEOVER_NS;
         Lane lane = hidden ? HIDDEN.get(name) : MAIN;
-        if (lane == null || lane.videoTaken) {
-            return null;
+        while (lane != null && lane.videoTaken) {
+            long left = until - System.nanoTime();
+            if (left <= 0) {
+                return null;
+            }
+            lane.videoEvicted = true;
+            shut(lane.videoSocket);
+            Lane.class.wait(Math.min(left / 1_000_000L, 50L) + 1);
+            lane = hidden ? HIDDEN.get(name) : MAIN;
         }
-        lane.videoTaken = true;
+        if (lane != null) {
+            lane.videoTaken = true;
+            lane.videoEvicted = false;
+            lane.videoSocket = socket;
+        }
         return lane;
     }
 
@@ -149,6 +167,8 @@ final class Lane {
             }
         } else {
             lane.videoTaken = false;
+            lane.videoSocket = null;
+            Lane.class.notifyAll();
         }
     }
 

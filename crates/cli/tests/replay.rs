@@ -2384,9 +2384,59 @@ async fn a_replayed_tap_a_simulator_dropped_is_sent_once_more_and_only_once() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A socket in front of the daemon's that shows each request to `before` ahead of the daemon, so a test changes the
+/// device between a reply and the request after it however slow the machine is.
+async fn watched(
+    home: &tempfile::TempDir,
+    daemon: &std::path::Path,
+    before: impl Fn(&Value) + Send + Sync + 'static,
+) -> PathBuf {
+    use interprocess::local_socket::traits::tokio::Listener as _;
+    use phonedriver::daemon::socket;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let front = if cfg!(windows) {
+        PathBuf::from(format!(
+            r"\\.\pipe\phonedriver-test-{}-{}-watched",
+            std::process::id(),
+            home.path().file_name().unwrap().to_string_lossy()
+        ))
+    } else {
+        home.path().join("run").join("w.sock")
+    };
+    let listener = socket::listen(&front).await.unwrap();
+    let (daemon, before) = (daemon.to_path_buf(), Arc::new(before));
+    tokio::spawn(async move {
+        while let Ok(client) = listener.accept().await {
+            let (daemon, before) = (daemon.clone(), before.clone());
+            tokio::spawn(async move {
+                let behind = socket::connect(&daemon).await.unwrap();
+                let (asked, mut answer) = tokio::io::split(client);
+                let (mut said, mut ask) = tokio::io::split(behind);
+                let forward = async {
+                    let mut lines = BufReader::new(asked).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        if let Ok(request) = serde_json::from_str(&line) {
+                            before(&request);
+                        }
+                        if ask.write_all(format!("{line}\n").as_bytes()).await.is_err() {
+                            break;
+                        }
+                    }
+                };
+                tokio::select! {
+                    () = forward => {}
+                    _ = tokio::io::copy(&mut said, &mut answer) => {}
+                }
+            });
+        }
+    });
+    front
+}
+
 /// Replays a saved tap that opened a third row on a `sim:` device whose first touch draws nothing, and says how many
-/// taps arrived and what the replay said. `after` runs once the reply to the first tap has been given (the tap's own
-/// reads have stopped for a moment).
+/// taps arrived and what the replay said. `after` runs before the first read the replay makes to see whether a
+/// Simulator that drew nothing answers again: a read that does not wait for the screen to settle, which only that
+/// check sends.
 async fn replayed_after_a_silent_first_touch(
     after: impl FnOnce(Arc<FakeDevice>) + Send + 'static,
 ) -> (bool, usize, String) {
@@ -2394,32 +2444,13 @@ async fn replayed_after_a_silent_first_touch(
     let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]).with_id("sim:0EF08F28"));
     let taps = Arc::new(AtomicUsize::new(0));
     let silent = Arc::new(AtomicBool::new(false));
-    let after = Arc::new(std::sync::Mutex::new(Some(after)));
     fake.on_gesture({
-        let fake = Arc::downgrade(&fake);
-        let (taps, silent, after) = (taps.clone(), silent.clone(), after.clone());
+        let (taps, silent) = (taps.clone(), silent.clone());
         move |_| {
-            if !silent.load(Ordering::SeqCst) {
-                return Some(vec![tree(&["One", "Two", "Three"])]);
+            if silent.load(Ordering::SeqCst) && taps.fetch_add(1, Ordering::SeqCst) == 0 {
+                return None;
             }
-            if taps.fetch_add(1, Ordering::SeqCst) > 0 {
-                return Some(vec![tree(&["One", "Two", "Three"])]);
-            }
-            let (fake, after) = (fake.upgrade()?, after.lock().unwrap().take()?);
-            std::thread::spawn(move || {
-                let mut last = (fake.tree_reads(), std::time::Instant::now());
-                loop {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                    let now = fake.tree_reads();
-                    if now != last.0 {
-                        last = (now, std::time::Instant::now());
-                    } else if last.1.elapsed() > std::time::Duration::from_millis(120) {
-                        break;
-                    }
-                }
-                after(fake);
-            });
-            None
+            Some(vec![tree(&["One", "Two", "Three"])])
         }
     });
     let (home, socket) = served(fake.clone()).await;
@@ -2432,7 +2463,21 @@ async fn replayed_after_a_silent_first_touch(
     fake.set_tree(tree(&["One", "Two"]));
     run(&home, &socket, &["snapshot"]).await;
     silent.store(true, Ordering::SeqCst);
-    let (replayed, said) = run(&home, &socket, &["replay", steps]).await;
+    let after = std::sync::Mutex::new(Some(after));
+    let front = watched(&home, &socket, {
+        let (fake, taps) = (fake.clone(), taps.clone());
+        move |request| {
+            if taps.load(Ordering::SeqCst) > 0
+                && request["method"] == "snapshot"
+                && request["params"]["no_settle"] == true
+                && let Some(after) = after.lock().unwrap().take()
+            {
+                after(fake.clone());
+            }
+        }
+    })
+    .await;
+    let (replayed, said) = run(&home, &front, &["replay", steps]).await;
     (replayed, taps.load(Ordering::SeqCst), said)
 }
 
@@ -2624,6 +2669,91 @@ async fn matrix_and_store_shots_fail_when_a_run_fails_and_refuse_what_cannot_run
         wrong.push(format!("a phone: success {ok}: {said}"));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `replay --persona` runs the saved file once for each persona, in the order given, with that persona's values in
+/// the blanks, and the device gets them as written. What it cannot fill is refused before anything is typed (D537).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persona_replay_types_each_personas_values_into_the_device() {
+    let fake = Arc::new(FakeDevice::new(vec![field("")]).lacking(Capabilities::FRAMES));
+    fake.on_text(|t| match t {
+        TextInput::Paste(v) | TextInput::SetValue(v) | TextInput::Keystrokes(v) => {
+            Some(vec![field(v)])
+        }
+        _ => None,
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let step = |text: &str| {
+        let step = json!({"method": "act", "params": {"action": {"kind": "type", "text": text, "into": {"text": "Field", "role": "text_field"}}}, "summary": "typed into @e1"});
+        format!("{step}\n")
+    };
+    std::fs::write(home.path().join("name.steps"), step("{{name}}")).unwrap();
+    std::fs::write(home.path().join("promo.steps"), step("{{name}} {{promo}}")).unwrap();
+    let typed = || -> Vec<String> {
+        fake.calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                phonedriver_core::testing::Call::Text(
+                    TextInput::Paste(v) | TextInput::SetValue(v) | TextInput::Keystrokes(v),
+                ) if !v.is_empty() => Some(v),
+                _ => None,
+            })
+            .collect()
+    };
+    let replay = async |args: &[&str]| {
+        let mut c = Command::cargo_bin("phonedriver").unwrap();
+        c.current_dir(home.path())
+            .env("PHONEDRIVER_HOME", home.path())
+            .env("PHONEDRIVER_SOCKET", &socket)
+            .env_remove("PHONEDRIVER_SESSION")
+            .env_remove("PHONEDRIVER_DEVICE")
+            .arg("replay")
+            .args(args);
+        let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+            .await
+            .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.success(), said)
+    };
+    let name = |persona: &str| {
+        phonedriver_core::personas::get(persona)
+            .unwrap()
+            .vars()
+            .into_iter()
+            .find(|(k, _)| k == "name")
+            .unwrap()
+            .1
+    };
+
+    let (ok, said) = replay(&["promo.steps", "--persona", "leap-day"]).await;
+    assert!(!ok && said.contains("does not give {{promo}}"), "{said}");
+    assert!(typed().is_empty(), "{:?}", typed());
+
+    let (ok, said) = replay(&["name.steps", "--persona", "rtl-arabic,leap-day"]).await;
+    assert!(ok, "{said}");
+    assert!(said.contains("2 personas = 2 runs · 2 passed"), "{said}");
+    assert!(
+        said.find("ok rtl-arabic") < said.find("ok leap-day"),
+        "{said}"
+    );
+    assert_eq!(typed(), [name("rtl-arabic"), name("leap-day")], "{said}");
+    let left: Vec<_> = std::fs::read_dir(home.path())
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("personas-") || n.starts_with("matrix-"))
+        .collect();
+    assert!(
+        left.is_empty(),
+        "a run that passed leaves no folder: {left:?}"
+    );
+
+    let (ok, said) = replay(&["promo.steps", "--persona", "leap-day", "--var", "promo=X"]).await;
+    assert!(ok, "{said}");
+    assert_eq!(typed()[2], format!("{} X", name("leap-day")), "{said}");
 }
 
 /// Rows 40 to 52 of a list, 50 points each from y 100, Android-shaped: `id` gives a row its resource id, and `last`

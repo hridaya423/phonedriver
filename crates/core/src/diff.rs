@@ -9,6 +9,9 @@ const NEW_SCREEN_SHARE: f32 = 0.6;
 /// A screen that came back is told as a diff against the one it replaced when at most this share of its lines differ.
 const BACK_SHARE: f32 = 0.25;
 
+/// A screen the agent left is remembered, and told as back, for this many calls.
+pub const BACK_CALLS: u32 = 8;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
     Label,
@@ -28,6 +31,11 @@ pub enum Change {
     Removed(Ref),
     /// The screen the agent was shown before the one it was last shown is on screen again.
     Uncovered,
+    /// A screen the agent was shown `calls` calls ago, other than the one before the last, is on screen again.
+    Back {
+        calls: u32,
+        title: String,
+    },
     /// The keyboard came up (`true`) or went away. Its own element is never listed: the header says it is shown.
     Keyboard(bool),
     Changed {
@@ -61,10 +69,19 @@ fn covered(word: Option<&str>) -> String {
     word.unwrap_or("(none)").into()
 }
 
+/// A screen that is back is compared with how the agent saw it calls ago, not with the field the call just wrote, so
+/// nothing is left out of it as an echo.
+fn is_back(changes: &[Change]) -> bool {
+    matches!(changes.first(), Some(Change::Back { .. }))
+}
+
 /// Leaves out what a verified `type` into `target` already says (decision D87): the field taking focus, a secure
 /// field's text changing, and, after a replace (`replaced`), its new text, which is the text the reply names. A new
 /// label stays: on iOS a field's name can change when it takes text.
 pub fn drop_echo(changes: &mut Vec<Change>, next: &Rendered, target: Ref, replaced: bool) {
+    if is_back(changes) {
+        return;
+    }
     let secure = next
         .index_of(target)
         .is_some_and(|i| is_secure(&next.elements[i]));
@@ -95,6 +112,9 @@ pub fn drop_echo(changes: &mut Vec<Change>, next: &Rendered, target: Ref, replac
 /// Leaves out the changes of state and value of the fields a `set` read back itself (decision D147): its reply says
 /// what each field shows, so the diff does not say it again. Anything else that changed stays.
 pub fn drop_set(changes: &mut Vec<Change>, fields: &[Ref]) {
+    if is_back(changes) {
+        return;
+    }
     changes.retain(|c| {
         !matches!(c, Change::Changed { r#ref, field: Field::State | Field::Value, .. } if fields.contains(r#ref))
     });
@@ -121,6 +141,50 @@ pub fn diff_below(prev: &Rendered, next: &Rendered, below: Option<&Rendered>) ->
         }
         _ => plain,
     }
+}
+
+/// The screen among `shown` (each with how many calls ago the agent saw it) that `next` almost is: the same app, at
+/// most 2 to `BACK_CALLS` calls ago, and at most `BACK_SHARE` of `next`'s lines differ. The one with the fewest
+/// differences wins, the newest of equals. Its position in `shown` and the reply: a diff that starts with the `Back`
+/// line. Refs are session-stable, so every line of the diff names the element the agent saw under that ref.
+pub fn back_to(next: &Rendered, shown: &[(u32, &Rendered)]) -> Option<(usize, DiffOrFull)> {
+    let limit = next.elements.len() as f32 * BACK_SHARE;
+    let app = |r: &Rendered| r.header.app.as_ref().map(|a| a.id.clone());
+    let (at, calls, mut changes) = shown
+        .iter()
+        .enumerate()
+        .filter(|(_, (calls, s))| (2..=BACK_CALLS).contains(calls) && app(s) == app(next))
+        .filter_map(|(at, (calls, s))| match diff(s, next) {
+            DiffOrFull::Diff(c) if c.len() as f32 <= limit => Some((at, *calls, c)),
+            _ => None,
+        })
+        .min_by_key(|(_, calls, c)| (c.len(), *calls))?;
+    changes.insert(
+        0,
+        Change::Back {
+            calls,
+            title: title(next),
+        },
+    );
+    Some((at, DiffOrFull::Diff(changes)))
+}
+
+/// What a screen is called when the agent is told it is back: its first heading, else its first labeled text.
+fn title(r: &Rendered) -> String {
+    let named = |role: Role| {
+        r.elements
+            .iter()
+            .filter(|e| e.role == role && r.listed(e))
+            .find_map(|e| e.label.as_deref().filter(|l| !l.trim().is_empty()))
+    };
+    named(Role::Heading)
+        .or_else(|| named(Role::Text))
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|l| match l.char_indices().nth(40) {
+            Some((i, _)) => format!("{}…", &l[..i]),
+            None => l,
+        })
+        .unwrap_or_default()
 }
 
 /// A screen that became cut, or whole again, is told in full: only a full snapshot prints the line that says so.
@@ -348,6 +412,21 @@ impl DiffOrFull {
                     }
                     .into(),
                 ),
+                Change::Back { calls, title } => {
+                    let name = if title.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", quote(title))
+                    };
+                    lines.push(format!(
+                        "screen from {calls} calls ago{name} is back{}",
+                        if changes.len() == 1 {
+                            ", unchanged"
+                        } else {
+                            ", except:"
+                        }
+                    ));
+                }
                 Change::Added(r) => {
                     if let Some(i) = next.index_of(*r) {
                         match &plan[i] {
@@ -1012,6 +1091,117 @@ mod tests {
         assert_eq!(diff_below(&dialog, &other, Some(&a)), DiffOrFull::Full);
         let back = screen(&mut t, &buttons(&TEN));
         assert_eq!(diff_below(&dialog, &back, None), DiffOrFull::Full);
+    }
+
+    fn titled(t: &mut RefTable, title: &str, labels: &[&str]) -> Rendered {
+        let mut nodes = vec![node(
+            0,
+            "title",
+            "android.widget.TextView",
+            &format!(r#""text":"{title}","f":"vVe""#),
+        )];
+        nodes.extend(buttons(labels));
+        screen(t, &nodes)
+    }
+
+    #[test]
+    fn a_screen_from_several_calls_ago_is_told_by_what_differs_and_named_by_its_title() {
+        let mut t = RefTable::default();
+        let list = titled(&mut t, "Alarms", &TEN);
+        let detail = titled(&mut t, "Edit alarm", &["Save", "Delete"]);
+        let mut later = TEN;
+        later[9] = "K";
+        let back = titled(&mut t, "Alarms", &later);
+        let (at, reply) = back_to(&back, &[(3, &list), (2, &detail)]).unwrap();
+        assert_eq!(at, 0);
+        assert_eq!(
+            reply.text(&back),
+            "screen from 3 calls ago (\"Alarms\") is back, except:\n- @e11\n+ @e14 button \"K\""
+        );
+        let same = titled(&mut t, "Alarms", &later);
+        assert_eq!(
+            back_to(&same, &[(4, &back)]).unwrap().1.text(&same),
+            "screen from 4 calls ago (\"Alarms\") is back, unchanged"
+        );
+    }
+
+    #[test]
+    fn a_screen_seen_one_call_ago_or_more_than_eight_ago_is_not_told_as_back() {
+        let mut t = RefTable::default();
+        let list = titled(&mut t, "Alarms", &TEN);
+        let again = titled(&mut t, "Alarms", &TEN);
+        assert!(back_to(&again, &[(1, &list)]).is_none());
+        assert!(back_to(&again, &[(BACK_CALLS + 1, &list)]).is_none());
+        assert!(back_to(&again, &[(BACK_CALLS, &list)]).is_some());
+    }
+
+    #[test]
+    fn a_screen_that_differs_by_more_than_a_quarter_or_belongs_to_another_app_is_not_told_as_back()
+    {
+        let mut t = RefTable::default();
+        let list = titled(&mut t, "Alarms", &TEN);
+        let other = titled(
+            &mut t,
+            "Alarms",
+            &["P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y"],
+        );
+        assert!(back_to(&other, &[(3, &list)]).is_none());
+        let mut elsewhere = titled(&mut t, "Alarms", &TEN);
+        elsewhere.header.app = Some(crate::render::AppLine {
+            id: "com.other".into(),
+            name: None,
+        });
+        assert!(back_to(&elsewhere, &[(3, &list)]).is_none());
+    }
+
+    #[test]
+    fn the_closest_of_several_remembered_screens_is_the_one_told() {
+        let mut t = RefTable::default();
+        let mut older = TEN;
+        older[8] = "X";
+        older[9] = "Y";
+        let far = titled(&mut t, "Alarms", &older);
+        let near = titled(&mut t, "Alarms", &TEN);
+        let back = titled(&mut t, "Alarms", &TEN);
+        let (at, _) = back_to(&back, &[(5, &far), (6, &near)]).unwrap();
+        assert_eq!(at, 1);
+    }
+
+    #[test]
+    fn a_screen_with_no_title_is_told_without_one() {
+        let mut t = RefTable::default();
+        let list = screen(&mut t, &buttons(&TEN));
+        let back = screen(&mut t, &buttons(&TEN));
+        assert_eq!(
+            back_to(&back, &[(2, &list)]).unwrap().1.text(&back),
+            "screen from 2 calls ago is back, unchanged"
+        );
+    }
+
+    #[test]
+    fn a_screen_that_is_back_keeps_the_new_values_of_the_fields_a_call_wrote() {
+        let mut t = RefTable::default();
+        let next = screen(&mut t, &buttons(&["A"]));
+        let field = next.elements[0].r#ref;
+        let changed = Change::Changed {
+            r#ref: field,
+            field: Field::Value,
+            from: "\"old\"".into(),
+            to: "\"new\"".into(),
+        };
+        let back = vec![
+            Change::Back {
+                calls: 3,
+                title: String::new(),
+            },
+            changed,
+        ];
+        let mut set = back.clone();
+        drop_set(&mut set, &[field]);
+        assert_eq!(set, back);
+        let mut typed = back.clone();
+        drop_echo(&mut typed, &next, field, true);
+        assert_eq!(typed, back);
     }
 
     #[test]

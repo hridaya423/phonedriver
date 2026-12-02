@@ -482,8 +482,12 @@ impl Actor {
             within: p.within,
             max_lines: p.max_lines,
         };
+        let counted = s.last.is_none() || (p.diff && s.last.is_some());
         let text = if p.diff && s.last.is_some() {
-            match s.diff_for_reply(&rendered).ok_or_else(unreachable_state)? {
+            match s
+                .diff_for_snapshot(&rendered)
+                .ok_or_else(unreachable_state)?
+            {
                 DiffOrFull::Diff(changes) => {
                     (Kind::Diff, DiffOrFull::Diff(changes).text(&rendered))
                 }
@@ -545,6 +549,10 @@ impl Actor {
             empty: false,
         };
         s.set_last(Some(rendered));
+        if !counted {
+            s.was_shown(true);
+        }
+        s.whole_unless(filters == Filters::default());
         Ok(obs)
     }
 
