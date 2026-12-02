@@ -210,6 +210,11 @@ pub enum Button {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Url(pub String);
 
+/// More backspaces than this, alone in a [`TextInput::Keystrokes`], empty a field on an iPhone or Simulator by
+/// selecting all and deleting once. An app with a long field deletes about 20 characters a second, so a longer run was
+/// still deleting after the reply, into whatever came to the front.
+pub const LONG_ERASE: usize = 32;
+
 /// Text to enter. `Debug` never prints the text, because it may be a secret.
 #[derive(Clone, PartialEq, Eq)]
 pub enum TextInput {

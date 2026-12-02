@@ -6451,3 +6451,17 @@ See D477.
 
 **Limits.** `--chaos` refuses on the Simulator with its reason. A physical iPhone is not touched.
 
+
+## D566. Keys are sent only into the app they were meant for (iPhone and Simulator, 2026-12-02)
+
+**Observed** on an iPhone 17 Simulator (iOS 26.5). A testbed field held 300 characters; `type <text> --into` it, and Contacts' new-contact form brought to the front 2.5 s later (2 of 2): the backspaces still queued erased Contacts' first name, the text landed there, and the reply was `ok typed … verified`. D362 asks for the front app before a touch; keys name no point and were not asked about.
+
+**Choice.** Where the app in front is asked for (D357), it is asked for again before the erase of a `type`, before its text, before a second attempt, before its Enter, and before a `press` of a keyboard key. A different app, confirmed by a tree, ends the call: `another app took the screen (Contacts); nothing more was sent`. A reply read in another app than the keys were meant for is `NOT verified: <app> came to the front while this was typed`, whatever its fields hold, and a batch stops there; after `--submit`, whose Enter may open another app, the old verdicts stand. The Home Screen's own search opening Spotlight counts as the same typing: without that, `type --into Search` on the Home Screen was refused (seen live).
+
+**Limit.** The Simulator goes on naming the app it is leaving for a moment, so a switch that is under way as the keys go can take them: with Contacts launched 0.2 to 0.7 s into the command, some or all of the keys still reached it, and at 2.5 s none did. The reply says `NOT verified` and names the app. Nothing outside iOS can make a key's delivery depend on which app gets it. A physical iPhone was not tried. An Android device checks in its agent (D517) and is unchanged.
+
+## D567. A long field on an iPhone or Simulator is emptied by selecting all (2026-12-02)
+
+**Observed** (iOS 26.5). Backspaces are applied at about 20 a second: `clear` of a field with 400 characters replied `NOT verified: the field would not clear` at 12 s while the deleting went on to about 18 s, and text typed meanwhile was eaten.
+
+**Choice.** More than 32 backspaces are a Command-A and one delete, with a bare Shift sent first. The first modified key after an app starts is still dropped at times: after `launch --restart`, `clear` of a long field left all but one character (3 of 3 at 400, 2 of 3 at 60) and a replace kept 59 of 60. So the daemon reads the field after a long erase, and when exactly one character went, in two reads, sends the erase once more for the rest. After: `clear` and replace 12 of 12 and a further 6 of 6 after a restart; a replace of a 300-character field replies in 1.4 s.

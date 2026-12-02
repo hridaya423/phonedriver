@@ -2,6 +2,7 @@
 
 use super::look::Skip;
 use super::*;
+use phonedriver_core::device::LONG_ERASE;
 
 /// The share of its container a `scroll` keeps from each end.
 const GESTURE_AREA: &str = "system gesture area";
@@ -26,6 +27,7 @@ pub(super) const SIMULATOR_CRASH_LOOK_EVERY: Duration = Duration::from_millis(25
 
 /// How long a Simulator takes after its lock screen is gone before its app takes touches.
 const SIMULATOR_UNLOCK_SETTLE: Duration = Duration::from_millis(1_000);
+const ERASE_WAIT: Duration = Duration::from_secs(1);
 
 impl Actor {
     /// Where a target is now. Only a ref or text target needs the screen, so a point costs no tree read.
@@ -1194,6 +1196,9 @@ impl Actor {
                     })
                     .map(|app| (app, started));
                 device.key_maybe_twice();
+                if serde_json::from_value::<Key>(Value::String(key.replace('-', "_"))).is_ok() {
+                    self.still_typing_into(s).await?;
+                }
                 let via = self.watching(press(&*device, &key)).await?;
                 let mut summary = match via {
                     Some(how) => format!("pressed {key} via {how}"),
@@ -1239,6 +1244,7 @@ impl Actor {
                     secure,
                     mode: Some("set"),
                     submitted: false,
+                    app: None,
                 };
                 self.finish(
                     s,
@@ -1478,7 +1484,9 @@ impl Actor {
                     self.lap("focus", focus);
                 }
                 let before = held.clone().unwrap_or_default();
+                let meant_for = self.typing_app(s);
                 device.key_maybe_twice();
+                self.still_typing_into(s).await?;
                 if let Some(held) = held.filter(|_| wipe) {
                     let emptied = if can_set {
                         TextInput::SetValue(String::new())
@@ -1489,6 +1497,19 @@ impl Actor {
                     let wiped = device.text(emptied).await;
                     self.lap("wipe", t);
                     wiped.map_err(|e| withhold(e, secure))?;
+                    let chars = held.chars().count();
+                    if !can_set
+                        && chars > LONG_ERASE
+                        && let Some(f) = &field
+                        && self.only_one_went(s, f.r#ref, chars).await?
+                    {
+                        self.still_typing_into(s).await?;
+                        let rest = TextInput::Keystrokes("\u{8}".repeat(chars - 1));
+                        device.text(rest).await.map_err(|e| withhold(e, secure))?;
+                    }
+                    if !(replace && text.is_empty()) {
+                        self.still_typing_into(s).await?;
+                    }
                 }
                 let input = match (mode, secure) {
                     (TypeMode::Paste, true) => TextInput::PasteSecret(text.clone()),
@@ -1526,6 +1547,7 @@ impl Actor {
                         .await?;
                 }
                 if submit {
+                    self.still_typing_into(s).await?;
                     self.watching(device.key(Key::Enter)).await?;
                 }
                 let what = match &field {
@@ -1566,6 +1588,7 @@ impl Actor {
                     secure,
                     mode: Some(mode_name(mode)),
                     submitted: submit,
+                    app: meant_for,
                 };
                 let again = !chosen && !submit && !text.is_empty();
                 let rekey = again
@@ -1631,6 +1654,7 @@ impl Actor {
                     return Ok(first);
                 };
                 let started = self.begin_action();
+                self.still_typing_into(s).await?;
                 device.text(input).await.map_err(|e| withhold(e, secure))?;
                 let summary = if device.key_maybe_twice() && !summary.contains(TEXT_TWICE) {
                     format!("{summary}{TEXT_TWICE}")
@@ -1898,6 +1922,40 @@ impl Actor {
         });
         self.lap("nochange", t);
         Ok(r)
+    }
+
+    /// A Simulator drops the first modified key after an app starts, a bare Shift before it notwithstanding: the
+    /// select-all of a long erase then does nothing and its delete takes one character (6 of 6 first replaces after a
+    /// restart, iOS 26.5, 2026-12-02). True when `field` shows one character fewer than the `held` it did, in two
+    /// reads in a row.
+    async fn only_one_went(
+        &mut self,
+        s: &mut Session,
+        field: Ref,
+        held: usize,
+    ) -> Result<bool, Error> {
+        let started = Instant::now();
+        let mut short_by_one = 0;
+        while started.elapsed() < ERASE_WAIT && short_by_one < 2 {
+            let tree = self.device()?.tree().await?;
+            let now = self.build(s, &tree, None);
+            let Some(i) = now.index_of(field) else {
+                return Ok(false);
+            };
+            let left = now.elements[i]
+                .value
+                .as_deref()
+                .map_or(0, |v| v.chars().count());
+            if left + 1 == held {
+                short_by_one += 1;
+            } else if left == held {
+                short_by_one = 0;
+            } else {
+                return Ok(false);
+            }
+            tokio::time::sleep(TREE_STEP).await;
+        }
+        Ok(short_by_one == 2)
     }
 
     /// Waits for `field` to take focus. Gives back `had_focus` when it still has it after the wait, as the tap did

@@ -5,6 +5,7 @@ use phonedriver_core::taken::{self, Aimed, Front, Took};
 
 use super::act::{SIMULATOR_CRASH_LOOK_EVERY, SIMULATOR_CRASH_LOOKS};
 use super::*;
+use crate::daemon::verify::takes_keys_of;
 
 /// The newest tree read, and how many window events had been heard when the read began: an event heard since means
 /// this read may be out of date.
@@ -109,6 +110,46 @@ impl Actor {
         let checked = self.check_aim(s, path, start, tap).await;
         self.lap("aim", began);
         checked
+    }
+
+    /// Keys go to whatever has the keyboard, not to a point, so where the front app is asked for (D357) it is asked
+    /// for again before each run of them: text typed or erased in an app that came up meanwhile cannot be taken back
+    /// (decision D566). The app's name is cheap to ask for; a tree settles it when the name differs, as an alert the
+    /// system hosts over the app answers with the system's name.
+    pub(super) async fn still_typing_into(&mut self, s: &Session) -> Result<(), Error> {
+        let Some(want) = self.typing_app(s) else {
+            return Ok(());
+        };
+        let began = Instant::now();
+        let device = self.device()?;
+        let mut front = device.foreground().await?.map(|app| app.0);
+        if front.as_ref().is_some_and(|f| *f != want) {
+            let heard = self.windows_heard;
+            let tree = device.tree().await?;
+            front = taken::front(&tree, self.screen_size()).package;
+            self.see(&tree, heard);
+        }
+        self.lap("aim", began);
+        match front {
+            Some(front) if !takes_keys_of(&want, &front) => Err(self.took(Took::App, Some(&front))),
+            _ => Ok(()),
+        }
+    }
+
+    /// The app the call's keys are meant for, where the app in front is asked for before them.
+    pub(super) fn typing_app(&self, s: &Session) -> Option<String> {
+        if !self.asks_front_each_touch() {
+            return None;
+        }
+        match &self.aimed {
+            Some(front) => front.package.clone(),
+            None => s
+                .last
+                .as_ref()
+                .filter(|_| !s.unsure)
+                .and_then(|last| last.header.app.as_ref())
+                .map(|app| app.id.clone()),
+        }
     }
 
     async fn check_aim(
