@@ -52,7 +52,8 @@ final class TreeCache {
         boolean audit = q.optBoolean("audit");
         boolean sample = false;
         if (have == generation && held != null && holds(lane, held)) {
-            sample = unchanged >= SAMPLE_EVERY - 1 || System.nanoTime() - held.at > WALK_HOLDS_NS;
+            sample = q.optBoolean("fresh") || unchanged >= SAMPLE_EVERY - 1
+                    || System.nanoTime() - held.at > WALK_HOLDS_NS;
             if (!sample) {
                 unchanged++;
                 JSONObject r = Json.put(Json.put(new JSONObject(), "gen", generation), "same", true);

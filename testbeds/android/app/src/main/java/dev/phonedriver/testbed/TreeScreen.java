@@ -13,6 +13,7 @@ import android.widget.TextView;
 
 final class TreeScreen {
     private static final long LATER_MS = 3000;
+    private static final long GHOST_MS = 9000;
 
     private static void log(String what, int n) {
         Events.emit(Events.put(Events.put(Events.put(Events.event("tree"), "what", what), "n", n),
@@ -104,7 +105,7 @@ final class TreeScreen {
         root.addView(button(a, "Ghost later", () -> ghost.postDelayed(() -> {
             ghost.n++;
             log("ghost", ghost.n);
-        }, LATER_MS)));
+        }, GHOST_MS)));
 
         TextView slider = new TextView(a);
         slider.setText("Slider");
@@ -126,6 +127,10 @@ final class TreeScreen {
         TextView below = new TextView(a);
         below.setText("Below everything");
         root.addView(below);
+        android.widget.EditText field = new android.widget.EditText(a);
+        field.setHint("Tree field");
+        field.setSingleLine(true);
+        root.addView(field);
         return root;
     }
 

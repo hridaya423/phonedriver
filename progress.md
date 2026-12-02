@@ -7706,3 +7706,41 @@ Device side (the cache called inside the agent, 300 reads a block, percentiles o
 **Not built.** #4 (`act` in one round trip, crash push). Where a tap's time goes on win-pc's local adb, 5 taps on `Grow`: the traced `act` took 569 to 946 ms, of which settle 435 to 779, input 7 to 29, resolve 4 to 73, zones 33 to 115, tree 0. #11 would find a new connection holding no tree (`TreeMemo` starts empty), so its first read is whole.
 
 **Not proven.** Physical phones; Flutter and games; the mirror's cost in SurfaceFlinger and battery; `replay taps` failed once at step 1 on a minutes-old API 33 guest and passed 2 of 2 after.
+
+## 2026-12-02: tree follow-ups (D639 to D641, branch v5/tree)
+
+**Asked by the orchestrator:** record the gate's floor, see the rebuild tests fail, say a distrusted app in the trace, and make sure no call that acts can be answered from an old walk.
+
+**Rebuild tests red on purpose** (win-pc, `cargo test -p phonedriver-android --lib treecache`, `treecache.rs` mutated there and restored, md5 equal after):
+
+```
+== mutation 1: the first item of every patch is dropped
+treecache::tests::a_patched_tree_is_the_tree_a_whole_reply_would_have_given --- FAILED
+treecache::tests::every_patch_the_agent_planner_wrote_rebuilds_its_list --- FAILED
+test result: FAILED. 3 passed; 2 failed
+== mutation 2: a copied run starts one node late
+treecache::tests::a_patched_tree_is_the_tree_a_whole_reply_would_have_given --- FAILED
+treecache::tests::every_patch_the_agent_planner_wrote_rebuilds_its_list --- FAILED
+test result: FAILED. 3 passed; 2 failed
+== restored
+test result: ok. 5 passed; 0 failed
+```
+
+**An action could read stale, fixed (D640).** The agent walked once after an acting op, but any later read of the same call, and every read that aimed it, could be `same`. Now only a call that only looks lets a read rest. Red first: `snapshot: [false]` from the daemon test and 2 `treecache` tests failing; then `tree_reads` 2 passed and `treecache` 7 passed. The trace test was red with `[]` remarks.
+
+**Live on an emulator (API 37, `emulator-5570`, testbed `3df23a59`, a change that draws and announces nothing, a fresh agent each round).** Each line: what the testbed logged, a look before the action (stale), the action's reply, a look after.
+
+```
+tap: app "n":1 | look before: Ghost 0 | tap reply: ok tapped @e17 "Below everything" [Ghost 0 Ghost 1 ] | look after: Ghost 1
+type: app "n":1 | look before: Ghost 0 | type reply: ok typed into @e18 · verified [Ghost 0 Ghost 1 ] | look after: Ghost 1
+scroll: app "n":1 | look before: Ghost 0 | scroll reply: ok scrolled down [Ghost 0 Ghost 1 ] | look after: Ghost 1
+key: app "n":1 | look before: Ghost 0 | key reply: ok pressed enter [Ghost 0 Ghost 1 ] | look after: Ghost 1
+launch: app "n":1 | look before: Ghost 0 | launch reply: ok launched phonedriver testbed · new screen  (the Taps tab, listed whole)
+looks only: look 23 after the change: Ghost 1
+trace: "remarks":["dev.phonedriver.testbed changed the screen with no accessibility event and nothing drawn; every read of it is walked from now on"]
+why --text: Noted about the device: (the same line)
+snapshot replies holding it: 0
+```
+
+`launch` opens another tab, so only the stale look before it and the fresh reply are shown. Rounds whose first look already read `Ghost 1` (the 10 s sample got there first) proved nothing and are not listed. The first sitting there ran the guest to load 39 and an `Application Not Responding: system` dialog; `pdv2 emu restart tree` killed it and it did not boot, because `emu-restart.sh` removes the AVD's lock files under `~/.android/avd` while `Pixel_API_37_e` lives in `D:\avd`. With those two stale locks removed and task `pdemu5` run again it booted in 248 s, 6 GB. The sitting ended with the testbed built from `/c/pd-v2/base` (`cf846f12`) installed.
+

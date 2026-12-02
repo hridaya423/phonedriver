@@ -444,6 +444,13 @@ pub trait Device: Send + Sync {
         None
     }
     async fn tree(&self) -> Result<RawTree>;
+    /// Told as each call starts whether it only looks. Only such a call's tree reads may rest on an earlier walk;
+    /// every read of a call that can act is walked (decision D640). A device never told walks every time.
+    fn call_begins(&self, _only_looks: bool) {}
+    /// Drains what was learned about the device that a call's trace line and `why` keep and no reply says (D641).
+    fn take_remarks(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// `None` when the device has no frame stream and settle polls screenshots.
     fn frames(&self) -> Option<watch::Receiver<FrameRef>>;
     /// What the frame stream shows moving by itself, for a device whose `frames()` come from a `FrameStore`.

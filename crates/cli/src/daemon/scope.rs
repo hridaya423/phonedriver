@@ -153,6 +153,12 @@ impl Device for ScopedDevice {
         self.inner.notice()
     }
 
+    fn call_begins(&self, only_looks: bool) {
+        self.inner.call_begins(only_looks)
+    }
+    fn take_remarks(&self) -> Vec<String> {
+        self.inner.take_remarks()
+    }
     async fn tree(&self) -> Result<RawTree> {
         self.seen().await
     }

@@ -469,12 +469,20 @@ impl Device for AndroidDevice {
         self.hidden_display
     }
 
+    fn call_begins(&self, only_looks: bool) {
+        self.trees.call_begins(only_looks)
+    }
+
+    fn take_remarks(&self) -> Vec<String> {
+        self.trees.take_remarks()
+    }
+
     async fn tree(&self) -> Result<RawTree> {
         let held = self.trees.held();
-        let request = crate::treecache::TreeMemo::request(held.as_deref());
+        let request = self.trees.request(held.as_deref());
         let reply = self.simple(Op::Tree, request).await?;
         let tree = self.trees.accept(held, &reply, self.density)?;
-        crate::treecache::report(&self.info.id, &reply, &tree, self.density);
+        crate::treecache::report(&self.trees, &self.info.id, &reply, &tree, self.density);
         if let Some(app) = web_view_app(&tree) {
             self.net.saw(&self.adb, &self.serial, &app);
         }

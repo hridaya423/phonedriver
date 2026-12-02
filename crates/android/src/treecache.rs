@@ -1,5 +1,6 @@
 //! The tree the agent last sent this connection, which its next replies may be told in terms of (decision D636).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use phonedriver_core::error::Error;
@@ -15,7 +16,12 @@ pub(crate) struct Held {
 }
 
 #[derive(Default)]
-pub(crate) struct TreeMemo(Mutex<Option<Arc<Held>>>);
+pub(crate) struct TreeMemo {
+    held: Mutex<Option<Arc<Held>>>,
+    looking: AtomicBool,
+    acted: AtomicBool,
+    remarks: Mutex<Vec<String>>,
+}
 
 fn unfit(detail: &str) -> Error {
     Error::Transport {
@@ -81,13 +87,33 @@ fn parsed(
 
 impl TreeMemo {
     pub(crate) fn held(&self) -> Option<Arc<Held>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    pub(crate) fn request(held: Option<&Held>) -> Value {
+    /// A call that can act may have changed what nothing on the device will announce, so the next call that looks
+    /// starts from no held tree (decision D640).
+    pub(crate) fn call_begins(&self, only_looks: bool) {
+        if !only_looks {
+            self.acted.store(true, Ordering::SeqCst);
+        } else if self.acted.swap(false, Ordering::SeqCst) {
+            *self.held.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        self.looking.store(only_looks, Ordering::SeqCst);
+    }
+
+    pub(crate) fn take_remarks(&self) -> Vec<String> {
+        std::mem::take(&mut *self.remarks.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// `fresh` has the agent walk even when it could say `same`: so for every read but those of a call that only
+    /// looks.
+    pub(crate) fn request(&self, held: Option<&Held>) -> Value {
         let mut request = json!({"op": "tree"});
         if let Some(held) = held {
             request["have"] = held.generation.into();
+        }
+        if !self.looking.load(Ordering::SeqCst) {
+            request["fresh"] = true.into();
         }
         if auditing() {
             request["audit"] = true.into();
@@ -104,7 +130,7 @@ impl TreeMemo {
         density: f32,
     ) -> Result<RawTree, Error> {
         let taken = Self::take(base.as_deref(), reply, density);
-        let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
         match taken {
             Ok((tree, new)) => {
                 if let Some(new) = new
@@ -161,13 +187,26 @@ fn auditing() -> bool {
     *ON.get_or_init(|| std::env::var_os("PHONEDRIVER_TREE_AUDIT").is_some())
 }
 
-/// Says in the daemon's log what a reply caught: an app that changes unannounced, and under audit how the tree it
-/// stood for compares with a whole one. No tree text is written.
-pub(crate) fn report(device: &str, reply: &Value, tree: &RawTree, density: f32) {
-    if let Some(apps) = reply.get("distrusted") {
-        eprintln!(
-            "{device}: {apps} changed its screen with no accessibility event and nothing drawn; its screen is walked on every read from now on"
+/// Keeps what a reply caught, an app that changes unannounced, as a remark for the call's trace, and says it in the
+/// daemon's log; under audit the log also says how the tree the reply stood for compares with a whole one. No tree
+/// text is written.
+pub(crate) fn report(memo: &TreeMemo, device: &str, reply: &Value, tree: &RawTree, density: f32) {
+    let apps: Vec<&str> = reply["distrusted"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !apps.is_empty() {
+        let remark = format!(
+            "{} changed the screen with no accessibility event and nothing drawn; every read of it is walked from now on",
+            apps.join(", ")
         );
+        eprintln!("{device}: {remark}");
+        memo.remarks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(remark);
     }
     let Some(whole) = reply.get("audit") else {
         return;
@@ -231,11 +270,12 @@ mod tests {
     #[test]
     fn an_unchanged_reply_is_the_tree_already_held() {
         let memo = TreeMemo::default();
-        assert_eq!(TreeMemo::request(None), json!({"op": "tree"}));
+        memo.call_begins(true);
+        assert_eq!(memo.request(None), json!({"op": "tree"}));
         let first = memo.accept(None, &full(4, &screen()), 2.0).unwrap();
         let held = memo.held();
         assert_eq!(
-            TreeMemo::request(held.as_deref()),
+            memo.request(held.as_deref()),
             json!({"op": "tree", "have": 4})
         );
         let again = memo
@@ -287,10 +327,61 @@ mod tests {
     }
 
     #[test]
+    fn a_read_may_rest_on_an_earlier_walk_only_while_a_call_that_looks_runs() {
+        let memo = TreeMemo::default();
+        let asked = |memo: &TreeMemo| memo.request(memo.held().as_deref());
+        assert_eq!(asked(&memo), json!({"op": "tree", "fresh": true}));
+        memo.accept(None, &full(4, &screen()), 2.0).unwrap();
+        memo.call_begins(true);
+        assert_eq!(asked(&memo), json!({"op": "tree", "have": 4}));
+        memo.call_begins(true);
+        assert_eq!(asked(&memo), json!({"op": "tree", "have": 4}));
+        memo.call_begins(false);
+        assert_eq!(
+            asked(&memo),
+            json!({"op": "tree", "have": 4, "fresh": true})
+        );
+        memo.call_begins(true);
+        assert_eq!(
+            asked(&memo),
+            json!({"op": "tree"}),
+            "after a call that acted"
+        );
+    }
+
+    #[test]
+    fn an_app_that_changed_unannounced_is_one_remark() {
+        let memo = TreeMemo::default();
+        let tree = memo.accept(None, &full(4, &screen()), 2.0).unwrap();
+        report(
+            &memo,
+            "android:x",
+            &json!({"gen": 4, "distrusted": []}),
+            &tree,
+            2.0,
+        );
+        assert!(memo.take_remarks().is_empty());
+        report(
+            &memo,
+            "android:x",
+            &json!({"gen": 5, "distrusted": ["a.b", "c.d"]}),
+            &tree,
+            2.0,
+        );
+        let said = memo.take_remarks();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].starts_with("a.b, c.d changed the screen"),
+            "{said:?}"
+        );
+        assert!(memo.take_remarks().is_empty());
+    }
+
+    #[test]
     fn a_late_reply_does_not_replace_a_newer_tree() {
         let memo = TreeMemo::default();
         memo.accept(None, &full(6, &screen()), 2.0).unwrap();
         memo.accept(None, &full(5, &screen()[..1]), 2.0).unwrap();
-        assert_eq!(TreeMemo::request(memo.held().as_deref())["have"], json!(6));
+        assert_eq!(memo.request(memo.held().as_deref())["have"], json!(6));
     }
 }
