@@ -177,7 +177,7 @@ impl Run {
         let steps = text
             .lines()
             .enumerate()
-            .filter(|(_, l)| !l.trim().is_empty())
+            .filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
             .map(|(i, l)| {
                 serde_json::from_str::<Value>(l)
                     .map_err(|e| format!("line {} of {shown} is not a step: {e}", i + 1))

@@ -779,6 +779,12 @@ pub(crate) enum Verb {
         #[arg(short, long, value_name = "FILE", default_value = "heatmap.png")]
         out: PathBuf,
     },
+    /// Saved runs for common system flows: `recipe list`, `recipe run android-settings-display`,
+    /// `recipe pull <git address>`.
+    Recipe {
+        #[command(subcommand)]
+        what: RecipeCommand,
+    },
     /// Run a saved run under every combination of settings and say which runs failed and where:
     /// `phonedriver matrix checkout.steps --locale en-US,de-DE --theme light,dark --font 1,1.3`. Each run pins its
     /// values (`env`), replays, and puts them back, on one device after another, or on several at once with
@@ -1296,6 +1302,29 @@ pub(crate) enum Verb {
 }
 
 #[derive(Subcommand, Clone)]
+pub(crate) enum RecipeCommand {
+    /// The recipes built in and the ones pulled, each with the blanks it needs and the systems it was proven on.
+    List,
+    /// Replay a recipe in one call: `recipe run ios-safari-url --var url=https://example.com`.
+    Run {
+        /// A recipe as `recipe list` names it.
+        name: String,
+        /// A value for `{{name}}` in the recipe, as in `replay`.
+        #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var)]
+        vars: Vec<(String, String)>,
+    },
+    /// Clone a set of recipes from the git address you give, and nothing else, into `~/.phonedriver/recipes/<name>`.
+    /// Only `.steps` and text files are taken, and a recipe may only drive the screen.
+    Pull {
+        /// The git address to clone: https, ssh, `git@` or `file`.
+        url: String,
+        /// The set's name; the address's last part without it.
+        #[arg(long = "as", value_name = "NAME")]
+        name: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Clone)]
 pub(crate) enum DaemonCommand {
     /// Stop the running daemon and the iOS runners it started. Succeeds when none is running.
     Stop,
@@ -1345,6 +1374,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Daemon { .. }
         | Verb::Up { .. }
         | Verb::Down
+        | Verb::Recipe { .. }
         | Verb::Heatmap { .. }
         | Verb::Status
         | Verb::Compare { .. }
@@ -1484,6 +1514,24 @@ pub fn run(cli: Cli) -> ExitCode {
                 }
             }
         }
+        Verb::Recipe {
+            what: RecipeCommand::List,
+        } => {
+            println!("{}", crate::recipe::list(&socket::home()));
+            ExitCode::SUCCESS
+        }
+        Verb::Recipe {
+            what: RecipeCommand::Pull { url, name },
+        } => match crate::recipe::pull(&socket::home(), &url, name.as_deref()) {
+            Ok(text) => {
+                println!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("error: {why}");
+                ExitCode::from(1)
+            }
+        },
         Verb::Expose { app, list } => crate::expose::run(cli.device, &app, list),
         Verb::Live { port } => crate::live::run(port),
         Verb::Compare {
@@ -2439,6 +2487,16 @@ async fn execute_verb(
             from,
             save,
         } => env_verb(client, &with, action, pairs, from, save, g.json).await,
+        Verb::Recipe {
+            what: RecipeCommand::Run { name, vars },
+        } => {
+            let recipe = crate::recipe::find(&socket::home(), &name).map_err(Failure::Local)?;
+            let id = client.call("device", with(json!({}))).await?;
+            crate::recipe::fits(&recipe, id["device"].as_str().unwrap_or_default())
+                .map_err(Failure::Local)?;
+            let run = Replay::parse(&format!("recipe {}", recipe.name), &recipe.text, 1, vars)?;
+            run.play(client, &act, &with, g.json).await
+        }
         Verb::StoreShots {
             file,
             sizes,
@@ -3185,6 +3243,7 @@ async fn execute_verb(
         | Verb::Mcp
         | Verb::Expose { .. }
         | Verb::Heatmap { .. }
+        | Verb::Recipe { .. }
         | Verb::Skill
         | Verb::Version => Ok(String::new()),
     }
@@ -5039,26 +5098,32 @@ impl Replay {
     ) -> Result<Replay, Failure> {
         let text = std::fs::read_to_string(file)
             .map_err(|e| Failure::Local(format!("cannot read {}: {e}", file.display())))?;
+        Replay::parse(&file.display().to_string(), &text, from, vars)
+    }
+
+    /// `read` for steps already in hand, named `name` in what is said of them. A line that starts with `#` is a
+    /// note, not a step.
+    pub fn parse(
+        name: &str,
+        text: &str,
+        from: usize,
+        vars: Vec<(String, String)>,
+    ) -> Result<Replay, Failure> {
         let (lines, steps): (Vec<usize>, Vec<Value>) = text
             .lines()
             .enumerate()
-            .filter(|(_, l)| !l.trim().is_empty())
+            .filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
             .map(|(i, l)| {
                 serde_json::from_str::<Value>(l)
                     .map(|step| (i + 1, step))
                     .map_err(|e| {
-                        Failure::Local(format!(
-                            "line {} of {} is not a step: {e}",
-                            i + 1,
-                            file.display()
-                        ))
+                        Failure::Local(format!("line {} of {name} is not a step: {e}", i + 1))
                     })
             })
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
             .unzip();
-        let names = crate::scene::names(&file.display().to_string(), &steps, &lines)
-            .map_err(Failure::Local)?;
+        let names = crate::scene::names(name, &steps, &lines).map_err(Failure::Local)?;
         let mut values: std::collections::BTreeMap<String, String> = vars.into_iter().collect();
         if values.contains_key(variables::RUN) {
             return Err(Failure::Local(format!(
@@ -5068,7 +5133,7 @@ impl Replay {
         }
         let id = variables::run_id();
         values.insert(variables::RUN.into(), id.clone());
-        let name = file.display().to_string();
+        let name = name.to_string();
         let (steps, used) = variables::fill(&steps, from, &values)
             .map_err(|missing| missing_variables(&name, &missing))?;
         Ok(Replay {

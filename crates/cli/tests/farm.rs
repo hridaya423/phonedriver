@@ -863,6 +863,10 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         ("replay", &["r.steps"]),
         ("assert", &["text", "Remote one"]),
         ("bisect", &["r.steps", "old.apk", "new.apk"]),
+        (
+            "recipe",
+            &["run", "open-url", "--var", "url=https://example.com"],
+        ),
         ("dev", &["absent.apk", "--once"]),
         ("teach", &["--stop"]),
         ("record", &["stop"]),

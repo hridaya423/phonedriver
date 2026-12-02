@@ -7194,3 +7194,16 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 **Choice.** A session keeps the texts and pixels of its last layout check. An element at a frame where the last check read other words, over pixels that did not change (every channel within 8), where the reader still finds the old words and not the new, is frozen. All three are required, so a label no screen shows (an image's description) is never a finding, and one whose words were at that frame before is not read. Texts are matched by place, not ref: iOS gives a text whose words changed a new ref (the testbed's planted total on the Simulator).
 
 **Limits.** It needs two layout checks in one session; `matrix --layout` makes one after each step. A frozen drawing with no text in it is not found.
+
+## D590. Recipes are steps files with `#` lines, built into the binary (2026-12-02)
+
+**Choice.** `recipes/*.steps` in the repository, embedded at build so an installed package and a checkout read the same ones. The `#` lines at the top give a title, `platform: android|ios|any` and `proven:`. `replay` skips `#` lines in any steps file. `recipe run` checks the device's platform before the first step and plays it as `replay` does.
+
+**Rejected.** A folder installed beside the binary: the four install paths (npm, cargo, the release archive, a checkout) would each need it.
+
+## D591. A recipe may only drive the screen, and `pull` takes only text from the address named (2026-12-02)
+
+**Choice.** Every recipe, built in or pulled, is checked when it is read: methods `act`, `wait`, `check` and `shot`; no secret step (a stranger's file could name a variable that holds your password and type it into its own page); no `device`, `on` or standing orders. `recipe pull` accepts https, ssh, `git@` and `file` addresses (`ext::` runs a command), clones one commit with `GIT_ALLOW_PROTOCOL` set and no prompt, refuses a set holding anything but `.steps`, `.md`, `.txt` and a licence, or any file over 256 KB, and keeps nothing it refused. Nothing is fetched at any other time (D9).
+
+**Limits.** A recipe's taps are not read for meaning: one can open an address or press a button that buys or deletes. The reply of `pull` says to read it first.
+

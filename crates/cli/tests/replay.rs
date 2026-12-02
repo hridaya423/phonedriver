@@ -2806,6 +2806,60 @@ async fn snapshot_layout_and_matrix_layout_report_two_buttons_that_cover_each_ot
     );
 }
 
+/// A recipe is a saved run the binary carries; it replays in one call, refuses the other platform before anything is
+/// sent, and a steps file may open with `#` lines (D590).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recipe_runs_in_one_call_and_the_other_platforms_is_refused_before_anything_is_sent() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One"])]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake.clone()).await;
+    let (ok, said) = run(&home, &socket, &["recipe", "list"]).await;
+    assert!(
+        ok && said.contains("open-url") && said.contains("--var url="),
+        "{said}"
+    );
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "recipe",
+            "run",
+            "open-url",
+            "--var",
+            "url=https://example.com",
+        ],
+    )
+    .await;
+    assert!(ok, "{said}");
+    let opened = fake
+        .calls()
+        .into_iter()
+        .filter(|c| matches!(c, phonedriver_core::testing::Call::OpenUrl(..)))
+        .count();
+    assert_eq!(opened, 1, "{:?}", fake.calls());
+    let sim = Arc::new(
+        FakeDevice::new(vec![tree(&["One"])])
+            .lacking(Capabilities::FRAMES)
+            .with_id("sim:E02F"),
+    );
+    let (home, socket) = served(sim.clone()).await;
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &["recipe", "run", "android-settings-display"],
+    )
+    .await;
+    assert!(!ok && said.contains("is for Android"), "{said}");
+    assert!(sim.calls().is_empty(), "{:?}", sim.calls());
+    let steps = home.path().join("headed.steps");
+    std::fs::write(
+        &steps,
+        "# A title\n# platform: any\n{\"method\":\"wait\",\"params\":{\"condition\":{\"appears\":{\"role\":null,\"text\":\"One\"}},\"timeout_ms\":300},\"summary\":\"w\"}\n",
+    )
+    .unwrap();
+    let (ok, said) = run(&home, &socket, &["replay", steps.to_str().unwrap()]).await;
+    assert!(ok, "{said}");
+}
+
 /// Rows 40 to 52 of a list, 50 points each from y 100, Android-shaped: `id` gives a row its resource id, and `last`
 /// labels one more row at the bottom (y 750).
 fn list_rows(id: impl Fn(u32) -> Option<String>, last: Option<&str>) -> RawTree {
