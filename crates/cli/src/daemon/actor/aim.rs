@@ -90,6 +90,19 @@ impl Actor {
         start: Option<&Element>,
         tap: bool,
     ) -> Result<(), Error> {
+        let began = Instant::now();
+        let checked = self.check_aim(s, path, start, tap).await;
+        self.lap("aim", began);
+        checked
+    }
+
+    async fn check_aim(
+        &mut self,
+        s: &Session,
+        path: &[Point],
+        start: Option<&Element>,
+        tap: bool,
+    ) -> Result<(), Error> {
         let want = match &self.aimed {
             Some(front) => front.clone(),
             None => Front {
