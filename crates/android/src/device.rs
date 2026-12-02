@@ -619,7 +619,7 @@ impl Device for AndroidDevice {
     }
 
     async fn apps(&self) -> Result<Vec<App>> {
-        let reply = self.simple(Op::Apps, json!({"op": "apps"})).await?;
+        let reply = app_list(&self.control).await?;
         Ok(reply["apps"]
             .as_array()
             .map(|apps| {
@@ -1650,6 +1650,52 @@ fn video_lines(log: &[String]) -> Vec<&str> {
             l.starts_with("stream V ") || l.starts_with("video") || l.starts_with("encoder ")
         })
         .collect()
+}
+
+/// Android loads a label for every app: 26 s on an API 33 emulator a few minutes after its boot, and past 30 s the
+/// link was taken for dead (D583).
+const APPS_RUNS_FOR: std::time::Duration = std::time::Duration::from_secs(90);
+
+async fn app_list(control: &Control) -> Result<Value> {
+    control
+        .request(Op::Apps, json!({"op": "apps"}), APPS_RUNS_FOR)
+        .await
+}
+
+#[cfg(test)]
+mod app_list_tests {
+    use std::time::Duration;
+
+    use serde_json::json;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::broadcast;
+
+    use super::app_list;
+    use crate::agent::{read_frame, write_frame};
+    use crate::control::Control;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_phone_still_starting_is_given_time_to_list_its_apps() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (mut agent, _) = listener.accept().await.unwrap();
+        let (events, _) = broadcast::channel(4);
+        let control = Control::new("android:x".into(), host, 2.0, events);
+        let _agent = tokio::spawn(async move {
+            let asked = read_frame(&mut agent).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(45)).await;
+            write_frame(
+                &mut agent,
+                &json!({"id": asked["id"], "ok": true, "apps": []}),
+            )
+            .await
+            .unwrap();
+            agent
+        });
+        app_list(&control).await.unwrap();
+    }
 }
 
 #[cfg(test)]

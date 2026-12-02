@@ -6535,3 +6535,13 @@ The home screen's package comes from the resolver of the HOME intent (`cmd packa
 **Choice.** The jar is deployed when its path holds as many bytes as the jar, counted on the device (`wc -c`) in the shell that starts the agent and in `deploy`, so a short or empty file is pushed over. No extra round trip.
 
 **Limits.** A file of the right size with wrong bytes passes; none was seen, and hashing on the device would depend on a tool that old releases may lack. A `sync` after the push would narrow the window and not close it.
+
+## D583. Listing the apps holds nothing back (2026-12-02)
+
+**Question.** On an Android emulator a few minutes after a cold boot, a replay failed at its first step with `device … disconnected`, the snapshot that followed failed the same way, and the next replay passed.
+
+**Cause (measured, API 33 emulator).** The agent answered `apps` (every app with its label) in 26,276 ms while a `tree` took 3 to 5 ms, and it answered every request but gestures and shell commands on one thread in turn. The daemon lists the apps as it connects, so whatever came next waited behind the listing, and the host takes a request unanswered for 30 s for a dead link. The first replay after a cold boot failed so in 2 of 4.
+
+**Choice.** `apps` is answered beside the shell commands, off the thread of the other requests, and the host gives it 120 s in all.
+
+**Limits.** With this change, one of two cold boots that finished still failed its first step, after 122 s: the listing itself was longer than that, and whether it would have ended is not known; the snapshot taken after it answered. A launch by name still waits for the listing. A guest in that state also puts up `isn't responding` dialogs, which stop a replay at its next step with the dialog named; that is the guest's.

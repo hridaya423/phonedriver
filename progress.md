@@ -7431,3 +7431,11 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
 
 - Found on the API 33 lead (own AVD on win-pc's D:, cold boots after `taskkill` of the emulator): 12 of 12 replays failed at step 1 with `the agent exited with code 134 before it was ready:`; the jar at its path was 0 bytes.
 - Red: `agent_lifecycle_live::a_jar_that_lost_its_bytes_is_pushed_again` on that guest, same error. Green: 3 of 3; the lifecycle file 9 of 9, 2 passes; `replay taps.steps` 3 of 3 on the guest that held the empty jar; later cold boots that came up with a 0-byte jar pushed it again. `agent::tests::only_a_jar_with_all_its_bytes_passes_the_check` passes on Linux (WSL; `phonedriver-android --lib` 160 of 160).
+
+## 2026-12-02: hunt-android, D583 (listing the apps on a phone just started)
+
+- The tree agent's lead, `replay taps` failing once at step 1 on a minutes-old API 33 guest: with D582 in, the first replay after a cold boot failed at step 1 with `device … disconnected` in 2 of 4 boots with the guest held, and the replays after it passed. Instrumented agent: `op 2 apps took 26276 ms`, `tree` 3 to 5 ms.
+- Red: `device::app_list_tests::a_phone_still_starting_is_given_time_to_list_its_apps` (Linux) and `agent_live::listing_the_apps_does_not_hold_back_the_request_after_it` (API 33: `apps` answered first). Green: `phonedriver-android --lib` 160 of 160 on Linux; the live test 3 of 3.
+- End to end with the fix, 2 cold boots that finished: one passed step 1; one failed step 1 after 122 s (the listing was longer than its 120 s) and its snapshot answered. Two later boots to time the listing did not finish booting (guest load 18 at the second). Not pursued.
+- After step 1, those boots stop at step 2 on `Pixel Launcher isn't responding`, which the reply names: the guest.
+- The own AVD, its scheduled task and `system-images;android-33` are deleted.
