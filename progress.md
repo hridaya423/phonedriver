@@ -7222,6 +7222,13 @@ Builds: `v4/iphone5` with `v0.2.0` eccd9e24 and `v4/hunt-ios` 541e9a13 (D357 str
 - **The artifact** (`gh run download 46796898182`): `step 2 of 5 (tap "General") failed: it changed nothing this time`; step 1 `Settings has not drawn its first screen after 218 s`; the runner log has two of its own reads 169 s apart (t 14.6 s, 183.8 s). The screen after the failure shows the General page. D516 (a whole new screen is believed) did not cover it: the reply would have been a difference.
 - **Reproduced on the mini** (`stall.sh`, `stall2.sh` in `~/pd-v2/hunt-ios-sess`): Settings stopped with `kill -STOP` from 0.3 s after the tap, `kill -CONT` after N s. `tap General`: N=1 `new screen`; N=3, 6, 15 `nothing was drawn after the tap; the changes below drew nothing` with `~ @e4 button "General" (none) → selected`; `replay settings.steps --from 2` at N=6 and 12: the CI's exact error, 2 of 2.
 - **Fix** (D530): the tapped control listed as changed or gone in the difference means the app took the touch. Test `a_tap_whose_own_control_changed_in_the_tree_is_not_called_undrawn` red then green; `deadtaps::` 29 passed; the same two replays pass (4 steps, 7.5 s and 13.6 s).
+## 2026-12-02: `hunt-ios` round 7, CI replay failure run 46803167153 (D531)
+
+- **The artifact**: `step 2 of 5 (tap "General") failed: it changed nothing this time` with the Settings root as the saved screen; step 1 `restarted Settings`. Runner log: eight reads at t 0.78 to 2.34 s, none for 44 s, then the tap's reads from 46.95 s. `daemon.log` has two lines. So the tap was sent into a Simulator just back from a stall and took no effect.
+- **Not reproduced as a true drop on the mini**: Settings stopped 3 s and 6 s (`replay --from 2`), the whole Simulator process tree stopped 6 s (`freeze.sh`, gave the D530 reply, already fixed), SpringBoard and backboardd stopped 4 s (`freeze2.sh`): the touch queued and landed every time.
+- **Fix** (D531): `replay` taps a saved changing tap once more on a `sim:` device when the reply says nothing was drawn and the tree is as it was. Test `a_replayed_tap_a_simulator_dropped_is_sent_once_more_and_only_once` red (1 tap, CI's line) then green (2 taps; 2 drops stop; non-sim 1 tap). `replay testbeds/ios/runs/settings.steps` x6 on the mini: passed, 6.7 to 7.3 s, no `tapped again`.
+- **Amended after review**: the retap waits for two prompt `snapshot --diff` reads (under 1 s each, up to 10 s); a diff that shows a change means the touch landed late (no second tap); a stall past 10 s stops the run. Tests `a_replayed_tap_that_landed_late_is_not_tapped_again` (red on the first version: 2 taps; green: 1) and `a_replayed_tap_is_not_repeated_while_the_simulator_stays_slow` (1 tap, `stopped answering`); the dropped case still gives 2 taps. A late diff is empty text of kind `diff`, since a snapshot's `changed` is always true.
+
 ## 2026-12-02 merge: guard D362, sheet, iphone5, hunt-ios rounds 3-6 into v0.2.0
 
 - Stacked merges 9a3c28f4 (guard D362), ca8c5acf (sheet D361/D511-D514), 47238eb0 (iphone5 D370-D379, D521), d9f987b9 (hunt-ios D516-D524). Two faults from the hand-resolved conflicts, both fixed here:
@@ -7268,6 +7275,11 @@ Hosts below are named `winbox` (a Windows PC with Android emulators) and `minibo
 - **Change**: `Daemon::relay` stops waiting for the host's reply when the hang-up flag D523 sets is raised, and closes the call's channel to the host; the host's daemon then sees its client go away and stops by D523's own rule.
 - **Green**: the same test passes (the host's count stops growing, under 15). Mini: `farm:: guard:: daemon::` 444 passed, 0 failed; `cargo clippy --locked -p phonedriver --all-targets -D warnings` clean; `cargo fmt --all --check` clean. No Simulator or emulator was used; the mini's `target` was a copy-on-write clone of `base`'s and is removed again.
 
+## 2026-12-02: `hunt-ios` round 7, item 1: the closing sheet in Contacts' `Done` (D525, D526)
+
+- **Caught**: `c9.sh` (Contacts add and delete, two busy loops): 7 of 15, then 16 of 30 (a fix gated on a capability the Simulator lacks, so the old code), 7 of 30 half torn down; replies at about 620 ms, the good ones 1.6 s with a `stabilize` phase. `ax2.sh` (a snapshot loop after `Done`): in the bad runs a read at 0.8 s lists 30 elements, the next read blocks 0.5 s and lists the final 14.
+- **Fix** D525 (wait 1.5 s after a tap in a sheet that redrew 40% of the screen): 0 of 40 (50% threshold: 1 of 30). Focus taps in the sheet 600 to 955 ms. Test red then green. A first try waited after every tap in a sheet: 0 of 30 but every focus tap took 1.9 s, dropped.
+- **D526**: this Simulator is British English, `dismiss pop-up`; the modal wait (D355) and the sheet buttons (D358) matched only `dismiss popup`.
 ## 2026-12-02 merge: farm (D405-D414) and xray-ios iPhone half (D420-D424) into v0.2.0
 
 - xray-ios merged as e46d045f: its branch already held cda89e5b, so the merged tree equals the branch tree, which ran whole on both machines (mini 307+1199, core 346, ios 298; win 301+1176, core 346, ios 294).
