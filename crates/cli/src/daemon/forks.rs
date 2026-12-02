@@ -8,7 +8,7 @@ use phonedriver_core::error::{DeviceSummary, Error};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Daemon, DeviceSource, actor, named, names};
+use super::{Asked, Daemon, DeviceSource, named, names};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(super) struct Record {
@@ -67,16 +67,16 @@ impl Daemon {
             .get(id)
             .filter(|a| !a.jobs.is_closed())
             .map(|a| a.held.borrow().clone())?;
-        let live = !held.terminal
-            || held
-                .last_call
-                .is_some_and(|t| t.elapsed() < actor::TERMINAL_HOLD);
+        let live = held.live();
         held.session.filter(|_| live)
     }
 
     /// The device a request names, among those that are on and those that are off.
     async fn forkable(&self, requested: Option<&str>) -> Result<DeviceSummary, Error> {
-        let on = self.source.list().await?;
+        let on = self
+            .source
+            .list_asking(&|_| false, requested.map_or(Asked::All, Asked::Named))
+            .await?;
         let mut every: Vec<DeviceSummary> = on
             .iter()
             .map(|l| DeviceSummary {

@@ -51,6 +51,8 @@ Support code: `crates/cli/tests/support/guard_rig.rs` (screens `checkout()` and 
 
 2026-12-02, D668: the batch loop (`actor/wait.rs`) writes each step's number and `changed` onto the touches the step left for the trace, after the step ran. Which taps are held and what an answer covers are unchanged. `--test all -- guard::` ran on win-pc in the targeted run, `guard_property` in the round's whole run. The sync commit is not moved.
 
+2026-12-02, D691: the batch loop (`actor/wait.rs`) writes `after_new_screen` onto the touches a later step left for the trace, after the step ran. Which taps are held and what an answer covers are unchanged. `--test all -- guard:: guard_property::` passed on win-pc. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

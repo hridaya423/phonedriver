@@ -51,7 +51,11 @@ rl.on("line", (line) => {
   const m = JSON.parse(line);
   if (log) appendFileSync(log, line + "\n");
   if (m.method === "initialize") {
-    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "0" } } }) + "\n");
+    if (process.env.FAKE_PID) appendFileSync(process.env.FAKE_PID, `${process.pid}\n`);
+    const answer = process.env.FAKE_INIT_ERROR
+      ? { error: { code: -32603, message: "not today" } }
+      : { result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "0" } } };
+    setTimeout(() => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...answer }) + "\n"), Number(process.env.FAKE_START_MS ?? 0));
   } else if (m.method === "tools/call") {
     if (m.params.name === "die") process.exit(3);
     if (m.params.name === "hang") return;
@@ -62,4 +66,5 @@ rl.on("line", (line) => {
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: call(m.params.name, m.params.arguments ?? {}) }) + "\n");
   }
 });
-rl.on("close", () => process.exit(0));
+if (!process.env.FAKE_INIT_ERROR) rl.on("close", () => process.exit(0));
+else setInterval(() => {}, 1000);

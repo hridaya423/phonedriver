@@ -23,6 +23,9 @@ pub struct Reading {
     pub cpu_ms: Option<u64>,
     /// The device's estimate of the app's power use since it began counting, in milliampere hours.
     pub power_mah: Option<f64>,
+    /// How long the device has run on its battery since it began counting, in milliseconds; it stands still while
+    /// the device charges.
+    pub on_battery_ms: Option<u64>,
     pub emulator: bool,
 }
 
@@ -43,6 +46,8 @@ pub struct Report {
     pub wake_locks: Vec<WakeLock>,
     pub cpu_ms: Option<u64>,
     pub power_mah: Option<f64>,
+    /// A phone that charged for the whole window: its battery statistics counted nothing.
+    pub on_charge: bool,
     pub emulator: bool,
 }
 
@@ -65,6 +70,8 @@ fn within(lock: &WakeLock, before: &Reading, window_ms: u64) -> WakeLock {
 
 pub fn report(app: &str, window: Window, before: &Reading, after: &Reading) -> Report {
     let window_ms = after.up_ms.saturating_sub(before.up_ms);
+    let on_charge = !after.emulator
+        && matches!((before.on_battery_ms, after.on_battery_ms), (Some(a), Some(b)) if b <= a);
     Report {
         app: app.to_string(),
         window,
@@ -77,8 +84,9 @@ pub fn report(app: &str, window: Window, before: &Reading, after: &Reading) -> R
         cpu_ms: after
             .cpu_ms
             .zip(before.cpu_ms)
-            .map(|(a, b)| a.saturating_sub(b)),
-        power_mah: if after.emulator {
+            .map(|(a, b)| a.saturating_sub(b))
+            .filter(|_| !on_charge),
+        power_mah: if after.emulator || on_charge {
             None
         } else {
             after
@@ -86,6 +94,7 @@ pub fn report(app: &str, window: Window, before: &Reading, after: &Reading) -> R
                 .zip(before.power_mah)
                 .map(|(a, b)| (a - b).max(0.0))
         },
+        on_charge,
         emulator: after.emulator,
     }
 }
@@ -129,6 +138,9 @@ impl Report {
             )),
             (Some(mah), _) => parts.push(format!("{mah:.2} mAh")),
             (None, true) => parts.push("power estimate needs a phone".to_string()),
+            (None, false) if self.on_charge => {
+                parts.push("cpu and power are not counted while the phone charges".to_string())
+            }
             (None, false) => {}
         }
         format!(
@@ -147,6 +159,7 @@ impl Report {
             "wake_locks": self.wake_locks,
             "cpu_ms": self.cpu_ms,
             "power_mah": self.power_mah,
+            "on_charge": self.on_charge,
             "emulator": self.emulator,
             "line": self.line(),
         })
@@ -176,6 +189,7 @@ mod tests {
                 .collect(),
             cpu_ms: Some(cpu_ms),
             power_mah: Some(mah),
+            on_battery_ms: None,
             emulator,
         }
     }
@@ -208,6 +222,29 @@ mod tests {
         assert_eq!(
             r.line(),
             "dev.example over 120 s since the baseline: no wake lock held, cpu 0.1 s, 0.50 mAh (0.25 mAh/min)"
+        );
+    }
+
+    #[test]
+    fn a_phone_on_charge_gets_its_wake_locks_and_no_cpu_or_power_figure() {
+        let mut a = reading(0, 0, 0.0, &[("jobs:drain", 1_000)], false);
+        let mut b = reading(30_000, 0, 0.0, &[("jobs:drain", 31_000)], false);
+        a.on_battery_ms = Some(37_853_545);
+        b.on_battery_ms = Some(37_853_545);
+        let r = report("dev.example", Window::Background, &a, &b);
+        assert_eq!(
+            r.line(),
+            "dev.example over 30 s in the background: wake lock \"jobs:drain\" held for 30 s, cpu and power are not counted while the phone charges"
+        );
+        let v = r.to_value();
+        assert!(v["power_mah"].is_null() && v["cpu_ms"].is_null(), "{v}");
+        assert_eq!(v["on_charge"], true);
+        b.on_battery_ms = Some(37_883_545);
+        let off = report("dev.example", Window::Background, &a, &b);
+        assert!(
+            off.line().ends_with("cpu 0.0 s, 0.00 mAh (0.00 mAh/min)"),
+            "{}",
+            off.line()
         );
     }
 

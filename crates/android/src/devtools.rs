@@ -605,14 +605,20 @@ mod tests {
             .iter()
             .filter_map(|r| r.line(now))
             .collect();
+        let waited = start.elapsed().as_millis();
+        let running = lines[1]
+            .strip_prefix("GET /api/ping still running after ")
+            .and_then(|s| s.strip_suffix(" ms"))
+            .and_then(|s| s.parse::<u128>().ok());
+        assert!(running.is_some_and(|ms| ms <= waited), "{lines:?}");
         assert_eq!(
-            lines,
+            [&lines[0], &lines[2]],
             [
                 "POST /api/address 422 in 310 ms",
-                "GET /api/ping still running after 0 ms",
                 "GET 127.0.0.1:1/x failed in 12 ms"
             ]
         );
+        assert_eq!(lines.len(), 3);
     }
 
     #[test]

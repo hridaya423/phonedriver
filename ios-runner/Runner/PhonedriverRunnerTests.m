@@ -182,8 +182,7 @@ static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
             if (error && string) *error = PUError(PURunnerErrorBadRequest, @"url is not a valid URL");
             return nil;
         }
-        [XCUIDevice.sharedDevice.system openURL:url];
-        return @{};
+        return PUOpenURL(url, error) ? @{} : nil;
     }
     if (error) *error = PUError(PURunnerErrorBadRequest, [NSString stringWithFormat:@"unknown op %@", op]);
     return nil;

@@ -526,6 +526,9 @@ pub struct DeviceEntry {
     /// The person stopped the agent on this device (decision D238).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<crate::daemon::stop::Stop>,
+    /// Why the device was asked about itself and gave nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_answering: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -548,6 +551,10 @@ pub struct ScreenshotResult {
     /// the device names one beside its reads, as an iOS Simulator does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_bar: Option<u32>,
+    /// The row of the picture at which a strip the system draws along the bottom begins, where the device names one,
+    /// as an iOS Simulator does its home indicator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_strip: Option<u32>,
     /// The screen point of the picture's top left pixel, when the picture is the part `within` asked for. A pixel
     /// `px,py` of it is the screen point `origin.x + px / scale`, `origin.y + py / scale`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

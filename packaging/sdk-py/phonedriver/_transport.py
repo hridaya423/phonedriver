@@ -11,6 +11,8 @@ from ._generated import ERROR_CLASSES, ERROR_CODES
 from ._results import Reply
 
 _STDERR_KEPT = 4000
+# A start is not a call: with a 200 ms call limit a loaded Windows host failed `initialize`.
+_START_TIMEOUT = 30.0
 _NAME_THE_DEVICE = {"ambiguous_device", "no_device"}
 _DEVICE_HINT = "In the SDK, pass `device` to connect() or set PHONEDRIVER_DEVICE."
 
@@ -54,15 +56,20 @@ class Transport:
             ) from None
         threading.Thread(target=self._read, daemon=True).start()
         threading.Thread(target=self._drain, daemon=True).start()
-        self._request(
-            "initialize",
-            {
-                "protocolVersion": "2025-06-18",
-                "capabilities": {},
-                "clientInfo": {"name": "phonedriver-sdk", "version": "0.1.0"},
-            },
-        )
-        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        try:
+            self._request(
+                "initialize",
+                {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "phonedriver-sdk", "version": "0.1.0"},
+                },
+                max(self._call_timeout, _START_TIMEOUT),
+            )
+            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        except BaseException:
+            self.close()
+            raise
 
     def _read(self) -> None:
         assert self._child.stdout is not None
@@ -98,14 +105,15 @@ class Transport:
         except (BrokenPipeError, OSError):
             raise self._closed or ServerError("phonedriver mcp is not reading") from None
 
-    def _request(self, method: str, params: Dict[str, Any]) -> Any:
+    def _request(self, method: str, params: Dict[str, Any], timeout: Optional[float] = None) -> Any:
+        timeout = self._call_timeout if timeout is None else timeout
         with self._cond:
             ident = self._next
             self._next += 1
         self._send({"jsonrpc": "2.0", "id": ident, "method": method, "params": params})
         with self._cond:
-            if not self._cond.wait_for(lambda: ident in self._answers or self._closed, self._call_timeout):
-                raise ServerError(f"{method} got no answer in {self._call_timeout:g} s")
+            if not self._cond.wait_for(lambda: ident in self._answers or self._closed, timeout):
+                raise ServerError(f"{method} got no answer in {timeout:g} s")
             if ident in self._answers:
                 answer = self._answers.pop(ident)
                 if "error" in answer:

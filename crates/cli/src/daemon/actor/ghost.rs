@@ -398,10 +398,10 @@ impl Watch {
         if reading.emulator {
             self.saw("frame times");
         } else {
-            self.missing.insert(format!(
-                "jank: frame times are {}",
-                phonedriver_core::perf::NOT_JUDGED
-            ));
+            // The window rule was counted on emulators only; a phone's frames are judged per action (D604), not
+            // over a window.
+            self.missing
+                .insert("jank: frame times are not judged on this device yet".to_string());
         }
     }
 }
