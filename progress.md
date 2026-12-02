@@ -8177,6 +8177,21 @@ Whole run on the merged tree (7382579d) on win-pc: 2828 passed, 0 failed, 104 ig
 At the last check the testbed was running again. Android logs a start from recents at 20:16:56 UTC, three minutes after the cleanup, right after a swipe on the navigation bar, with the shell user as caller. This work ran nothing on the phone then, and what did is not known. No touch was logged afterwards; the testbed was force-stopped again, home screen, unlocked, no agent file.
 - beam and deepsight2 merged at 9bfa95d6: farm-test beamds green: win-pc 403/1426/186/17/433/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 409/1449/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty.
 
+## hunt-ios round 14: the iOS Simulator after v0.2.0 1e5e6b90 and 5a0819c6 (2026-12-02, D669, D691 to D694, D712)
+
+Mac mini `pd-v3-demo` (iOS 26.5) and the MacBook's `pd-mb-1` (iOS 27.0), binaries built on the mini; beam's other end was emulator-5562 over an SSH adb tunnel.
+
+Found and fixed, each with a test red first:
+
+- `heatmap` drew a tap over a screen it had not landed on (D691).
+- `replay --screens` reported the home indicator as a changed region on the same build (D692).
+- A session was idle from when its last call began: a 35 s `wait` lost the device the moment it ended (D693).
+- With a `--secret` registered, an opened address holding it stood whole in `runner/<udid>.log` and the result bundle (D694, a lead from the beam agent). `--test all e2e_ios::a_secret_in_an_opened_address_is_never_written_down` red then green on pd-v3-demo; on pd-mb-1 no file under the home and no unified-log line held it.
+- `open example.com` answered `connection error` with a hint to run `doctor` (D669).
+- A second `beam url` right after the first failed, 3 rounds of 3 on iOS 27.0: Safari dropped the one tap on its bar (D712, amended). With the fix 9 of 9 back to back, 3 of 3 of a scrolled article and 10 of 10 in a row.
+
+Checked on iOS 27.0 and found as documented: tap, type, `type --secret`, `press backspace`, the five bad addresses, `snapshot --layout` on the testbed's planted bugs (every one named, `frozen` after `Update total`), the changed-window refusal (a system dialog raced against the check, delays 0.35, 0.5 and 0.7 s), six built-in recipes and their refusals, beam `url` both ways, `clipboard` both ways, `screenshot` to the emulator, the screenshot, same-device and secret refusals, no typed secret in the system log and XCTest's log setting back after `daemon stop`.
+
 ## 2026-12-02: `lanes2`, the third and fourth account: not shipped (D623, D624)
 
 - **What was tried.** API 37 emulators on win-pc, the two-account scene's lane and typing path, per-user `run-as` reads, only user 0 left after each counted run.
@@ -8235,3 +8250,9 @@ At the last check the testbed was running again. Android logs a start from recen
 - **Whole run** on 0271e001 (v0.2.0 c8dd4ef9 merged), win-pc, `phonedriver`, `-core`, `-android`, `-video`: 397, 1422, 186, 17, 422, 7, 30, 33 passed, 0 failed; clippy `--workspace --all-targets -D warnings` clean; `generate.mjs --check` exit 0; `cargo fmt --all --check` clean.
 - **Whole run on the tip**, 117a4f57 (v0.2.0 fbc7ad4b merged), win-pc, the same four packages: 404, 1444, 187, 17, 433, 7, 30, 33 passed, 0 failed, 100 ignored; clippy `--workspace --all-targets -D warnings` clean; `generate.mjs --check` exit 0; `cargo fmt --all --check` clean. The live resets and the dx runs above were on 0271e001; the merge in between touched `actor.rs` and `mod.rs` without conflict.
 - ci2 merged at d60c4a9a: farm-test ci2b green: win-pc 404/1444/187/17/434/7/30/33 passed 0 failed, clippy clean, SDK 4/58/59; mini 410/1467/333/6 passed 0 failed, clippy clean; packaging 20/20.
+
+Whole run on de357448 (this branch with v0.2.0 at cd4d9751): win-pc 2542 passed, 0 failed, 100 ignored; Mac mini 2202 passed, 0 failed, 123 ignored; packaging 20 of 20; `cargo fmt --all --check` clean; the plugin's `SKILL.md` equals the root one. Clippy first failed on both over one test of this round (`fetch_update`, deprecated in newer Rust); after 7e3b0750 clippy `-D warnings` was clean on both (win-pc default and stable) and the 19 beam tests passed on both.
+
+Not exercised: a physical iPhone or iPad (so D677, and D694 and D712 on a phone), a live Android heatmap beside a Simulator's (D667), beam between two Simulators.
+
+Seen on the machines: emulator-5562 exited during this round's cleanup (its log ends `DisplaySurfaceGlContextHelper context was preempted`; no `nvlddmkm` event in the 15 minutes) and was restarted with `pdv2 emu restart`.

@@ -475,6 +475,32 @@ async fn an_agent_takes_a_device_a_terminal_session_left_idle_for_30_seconds_and
     assert_eq!(listed[0]["leased_by"], "agent");
 }
 
+/// A session whose call is running, or has just ended, is not idle. Seen on an iOS Simulator: another session took
+/// the device the moment a 35 s `wait` ended, and `devices` read the holder as 33 s idle while its call ran (D693).
+#[tokio::test(start_paused = true)]
+async fn a_call_longer_than_30_seconds_does_not_leave_its_session_idle() {
+    let (source, _) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let call = |session: &'static str, method: &'static str, params: Value| {
+        let d = d.clone();
+        tokio::spawn(async move { d.call(session, method, params).await })
+    };
+    let never = json!({"condition": {"appears": {"text": "Never"}}, "timeout_ms": 40_000});
+    let waiting = call("default", "wait", never);
+    tokio::time::sleep(Duration::from_secs(33)).await;
+    let listed = ok(&d, "default", "devices", json!({})).await;
+    assert_eq!(listed[0]["lease_idle_s"], 0, "{listed}");
+    assert_eq!(listed[0]["lease_live"], true, "{listed}");
+    let queued = call("agent", "snapshot", json!({}));
+    waiting.await.unwrap().expect_err("the wait times out");
+    let busy = queued.await.unwrap().expect_err("the holder just finished");
+    assert_eq!(busy.code, -32004, "{busy:?}");
+    assert!(busy.data["idle_s"].as_u64().unwrap() <= 1, "{busy:?}");
+    tokio::time::sleep(Duration::from_secs(31)).await;
+    ok(&d, "agent", "snapshot", json!({})).await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_mcp_session_keeps_its_device_for_the_whole_lease() {
     let (source, _) = FakeSource::with(vec![tree(&["One"])]);

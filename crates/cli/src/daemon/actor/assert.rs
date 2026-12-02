@@ -510,7 +510,7 @@ impl Actor {
 
     /// Where a strip the system draws along the bottom begins in a picture `height` pixels high, or `height` where
     /// the device names none. A Simulator's home indicator differed from its baseline after a tap on 4 of 6 restarts.
-    fn above_the_system_strip(&self, height: usize) -> usize {
+    pub(super) fn above_the_system_strip(&self, height: usize) -> usize {
         let (Ok(device), Some(live)) = (self.device(), self.live.as_ref()) else {
             return height;
         };

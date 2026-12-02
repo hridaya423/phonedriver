@@ -232,6 +232,11 @@ pub fn without_clock(mut report: Report, height: f32) -> Report {
 
 /// Leaves out what changed wholly inside the top `top` pixels of the pictures, where the system's status bar is: its
 /// clock, notification icons and battery change on their own between two screenshots of one app screen.
+fn flatten_from(picture: &mut Picture, end: usize) {
+    let from = end.min(picture.height) * picture.width;
+    picture.luma[from..].fill(0);
+}
+
 fn below(mut report: Report, top: f32) -> Report {
     let above = |r: Rect| r.y + r.h <= top;
     report.text.retain(|c| !above(at(c)));
@@ -296,10 +301,22 @@ pub fn text_changes(before: &[TextBox], after: &[TextBox], regions: &[Rect]) -> 
 /// Compares two PNG screenshots of one size. Text is read from both only when pixels differ.
 /// True when no pixels below the top `top` changed between two pictures of one screen.
 pub fn still(before_png: &[u8], after_png: &[u8], top: f32) -> Result<bool, String> {
-    let (before, after) = (decode(before_png)?, decode(after_png)?);
+    still_above(before_png, after_png, top, usize::MAX)
+}
+
+/// As [`still`], with the rows from `end` down left out too.
+pub fn still_above(
+    before_png: &[u8],
+    after_png: &[u8],
+    top: f32,
+    end: usize,
+) -> Result<bool, String> {
+    let (mut before, mut after) = (decode(before_png)?, decode(after_png)?);
     if (before.width, before.height) != (after.width, after.height) {
         return Ok(false);
     }
+    flatten_from(&mut before, end);
+    flatten_from(&mut after, end);
     let (regions, share) = regions(&before, &after);
     Ok(below(
         Report {
@@ -315,15 +332,28 @@ pub fn still(before_png: &[u8], after_png: &[u8], top: f32) -> Result<bool, Stri
 
 /// What changed between two pictures of one screen, leaving out the top `top` pixels (the status bar's, or none).
 pub fn compare(before_png: &[u8], after_png: &[u8], top: f32) -> Result<Report, String> {
-    let before =
+    compare_above(before_png, after_png, top, usize::MAX)
+}
+
+/// As [`compare`], with the rows from `end` down (a strip the system draws along the bottom) left out too.
+pub fn compare_above(
+    before_png: &[u8],
+    after_png: &[u8],
+    top: f32,
+    end: usize,
+) -> Result<Report, String> {
+    let mut before =
         decode(before_png).map_err(|e| format!("the first picture cannot be read: {e}"))?;
-    let after = decode(after_png).map_err(|e| format!("the second picture cannot be read: {e}"))?;
+    let mut after =
+        decode(after_png).map_err(|e| format!("the second picture cannot be read: {e}"))?;
     if (before.width, before.height) != (after.width, after.height) {
         return Err(format!(
             "the pictures are {}x{} and {}x{}; compare two screenshots of one device",
             before.width, before.height, after.width, after.height
         ));
     }
+    flatten_from(&mut before, end);
+    flatten_from(&mut after, end);
     let (regions, share) = regions(&before, &after);
     let mut report = below(
         Report {
