@@ -329,6 +329,9 @@ impl Device for Stoppable {
     fn web_page_lags(&self) -> bool {
         self.inner.web_page_lags()
     }
+    fn shared_model(&self) -> Option<String> {
+        self.inner.shared_model()
+    }
     async fn read_what_scrolls(&self) -> bool {
         self.inner.read_what_scrolls().await
     }
