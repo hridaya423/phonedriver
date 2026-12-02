@@ -820,7 +820,7 @@ pub(crate) enum Verb {
     /// compares what the screen says, its pixels, the time the step took to settle and the audit's findings, and at
     /// the end the app's memory. The file starts with `launch <app> --restart`. The app is removed and installed
     /// before every run, with its data. Exits 0 when nothing differs and 1 when something does, and writes
-    /// `report.html` and `report.json`.
+    /// `report.html`, `report.json`, and `summary.md` with a `step-<n>.png` of both screens for a pull request.
     DiffBuilds {
         /// The steps file.
         file: PathBuf,
