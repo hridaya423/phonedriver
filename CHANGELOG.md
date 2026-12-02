@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A released iOS Simulator no longer leaves a helper reading its screen**: each release, expired lease or finished watch left one `simio` process running until the daemon stopped, so a long-lived daemon collected them.
 - **`watch-phone` runs a program of yours when something happens on the phone** (D729 to D736): `phonedriver watch-phone --on notification --run ./hook.sh` runs it once for each notification that arrives, `--on text:...` each time a text appears and `--on app:...` each time an app comes to the front. The program is started with no shell and gets what fired in environment variables, so a notification's words are never read as a command. It only reads the device, holds no lease and makes no network connection of ours. Checked on API 37 emulators and iOS 26.5 Simulators; a physical iPhone and a farm host's device are refused, and a physical Android phone has not been tried.
 - **Notifications are listed on an iOS Simulator** (D731): `notifications` and `wait notification:` answered that iOS cannot list them. A physical iPhone still does.
 - **A notification's text is no longer cut at a line that ends in `)`** (D735, Android): a two-line text could be listed as its first line.

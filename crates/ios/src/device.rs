@@ -362,6 +362,7 @@ pub struct IosDevice {
     activity: Arc<Activity>,
     events: broadcast::Sender<DeviceEvent>,
     poller: JoinHandle<()>,
+    follower: Option<JoinHandle<()>>,
     recording: tokio::sync::Mutex<Option<SimRecording>>,
     simio: Option<Arc<tokio::sync::Mutex<SimIo>>>,
     system: tokio::sync::OnceCell<std::path::PathBuf>,
@@ -744,14 +745,14 @@ impl IosDevice {
             keyboard: AtomicBool::new(false),
             followed: AtomicBool::new(frames.is_some()),
         });
-        if let Some(frames) = frames {
+        let follower = frames.map(|frames| {
             tokio::spawn(follow(
                 frames,
                 store.clone(),
                 activity.clone(),
                 events.clone(),
-            ));
-        }
+            ))
+        });
         let poller = tokio::spawn(poll(
             matches!(host, Host::Simulator),
             runner.clone(),
@@ -790,6 +791,7 @@ impl IosDevice {
             activity,
             events,
             poller,
+            follower,
             recording: tokio::sync::Mutex::new(None),
             simio: simio.map(|io| Arc::new(tokio::sync::Mutex::new(io))),
             system: tokio::sync::OnceCell::new(),
@@ -1147,6 +1149,9 @@ impl IosDevice {
 impl Drop for IosDevice {
     fn drop(&mut self) {
         self.poller.abort();
+        if let Some(follower) = &self.follower {
+            follower.abort();
+        }
         if matches!(self.host, Host::Simulator) {
             restore_xctest_log(&self.udid, &self.runner.home);
         }
@@ -2989,6 +2994,62 @@ mod tests {
         assert!(began.elapsed() < Duration::from_millis(1300));
         let never = AtomicBool::new(false);
         assert!(!until_locked(&never, LOCK_SETTLE).await);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_dropped_connection_ends_the_helper_that_followed_the_simulators_screen() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            "#!/bin/sh\necho $$ > \"$0.pid\"\necho '{\"ok\":true}'\nexec sleep 30\n",
+        );
+        let frames = Frames::start(home.path(), "U-FOLLOWED", POLL_SCALE)
+            .await
+            .unwrap();
+        let pid_file = std::fs::read_dir(home.path().join("simio"))
+            .unwrap()
+            .map(|dir| dir.unwrap().path().join("simio.pid"))
+            .next()
+            .unwrap();
+        let pid = std::fs::read_to_string(pid_file).unwrap();
+        let alive = || {
+            let ps = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", pid.trim()])
+                .output()
+                .unwrap();
+            let state = String::from_utf8_lossy(&ps.stdout);
+            !state.trim().is_empty() && !state.trim_start().starts_with('Z')
+        };
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-FOLLOWED".into(),
+            udid: "U-FOLLOWED".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-FOLLOWED", home.path()),
+            simio: None,
+            frames: Some(frames),
+            simio_reads: false,
+            ready_wait: Duration::ZERO,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(alive());
+        drop(device);
+        for _ in 0..100 {
+            if !alive() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let _ = std::process::Command::new("kill").arg(pid.trim()).status();
+        panic!("the helper outlived the connection");
     }
 
     #[test]
