@@ -20,10 +20,11 @@ impl Actor {
         }
         self.unobserved = None;
         let device = self.device()?;
-        self.watching(device.landed()).await?;
-        let started = if device.frames_follow() {
+        let follows = device.frames_follow();
+        let started = if follows {
             started
         } else {
+            self.watching(device.landed()).await?;
             self.now()
         };
         let t = Instant::now();
@@ -40,6 +41,10 @@ impl Actor {
             .map(|(next, arrives)| (&mut *s, next, *arrives));
         let (st, probe) = self.settle_probing(cfg, started, true, ready).await;
         self.lap("settle", t);
+        // Frames that follow the screen were heard from the input on, so only the input's own failure is left to ask.
+        if follows {
+            device.landed().await?;
+        }
         let next = next.as_ref().map(|(next, _)| next);
         self.report(s, st, probe, summary, via, verify, next).await
     }
