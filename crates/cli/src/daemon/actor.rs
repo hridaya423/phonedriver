@@ -288,6 +288,19 @@ impl Call {
     fn only_watches(&self) -> bool {
         matches!(self, Call::Wait(_))
     }
+
+    /// Nothing is done to the device, so a tree read may rest on an earlier walk (decision D640).
+    fn only_looks(&self) -> bool {
+        matches!(
+            self,
+            Call::Snapshot(_)
+                | Call::Screenshot(_)
+                | Call::Wait(_)
+                | Call::Assert(_)
+                | Call::Find(_)
+                | Call::Where(_)
+        )
+    }
 }
 
 /// A call that waited this long behind another says so (D354).
@@ -388,6 +401,7 @@ pub fn spawn(
         keyboard_since: None,
         aimed_on: None,
         warm: None,
+        opened: None,
         started_cold: false,
         awake: None,
         zones: None,
@@ -624,6 +638,8 @@ struct Actor {
     /// `Some` while a call with standing orders runs; a `launch` or `open` then sets it to whether the app it brought
     /// to the front already had a process, so its first screen is the page it was left on (D176).
     warm: Option<bool>,
+    /// The app the last `open` named or the device says took its link.
+    opened: Option<AppId>,
     /// The last `launch` or `open` started its app with standing orders in force: its first-run pages may still be
     /// coming, so a `batch` keeps the page rule for its next target (D177).
     started_cold: bool,
@@ -696,6 +712,7 @@ pub mod demo;
 pub mod env;
 mod ghost;
 mod jumps;
+mod linked;
 mod look;
 mod observe;
 mod ops;
@@ -810,6 +827,10 @@ impl Actor {
                         other => other,
                     };
                     let phases = std::mem::take(&mut self.phases);
+                    if let Ok(device) = self.device() {
+                        let remarks = device.take_remarks();
+                        self.settles.extend(remarks.into_iter().map(|r| json!({"remark": r})));
+                    }
                     let settles = std::mem::take(&mut self.settles);
                     match self.teaching.as_mut().filter(|t| teaches && result.is_ok() && t.reply.is_none()) {
                         Some(t) => {
@@ -1107,6 +1128,7 @@ impl Actor {
             }
         });
         self.recent = Some((self.now(), Input::WindowChanged));
+        self.why.named(&*device);
         self.live = Some(Live {
             device,
             display,
@@ -1127,6 +1149,9 @@ impl Actor {
         display: DisplayMode,
         call: Call,
     ) -> Result<Value, Error> {
+        if let Ok(device) = self.device() {
+            device.call_begins(call.only_looks());
+        }
         if matches!(call, Call::Release | Call::Forget) {
             let mut left = self.settings_left().await;
             let holds = self.lease.as_ref().is_some_and(|l| l.session == session);
@@ -1484,7 +1509,7 @@ impl Actor {
             Call::App(p) => {
                 let step = journal::call(
                     "app",
-                    json!({"action": p.action, "app": p.app, "path": p.path, "permissions": p.permissions}),
+                    json!({"action": p.action, "app": p.app, "path": p.given.as_ref().or(p.path.as_ref()), "permissions": p.permissions}),
                 );
                 let done = self.app(s, p).await?;
                 s.journal.push(step);

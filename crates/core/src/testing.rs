@@ -98,7 +98,11 @@ pub struct FakeDevice {
     back_via: Option<&'static str>,
     bars: Vec<Rect>,
     web_page_lags: bool,
+    shared_model: Option<String>,
     trees: Mutex<Vec<RawTree>>,
+    looking: std::sync::atomic::AtomicBool,
+    reads_may_rest: Mutex<Vec<bool>>,
+    remarks: Mutex<Vec<String>>,
     calls: Mutex<Vec<Call>>,
     clipboard: Mutex<Option<String>>,
     foreground: Mutex<Option<AppId>>,
@@ -209,6 +213,7 @@ impl FakeDevice {
             back_via: None,
             bars: Vec::new(),
             web_page_lags: false,
+            shared_model: None,
             info: DeviceInfo {
                 id: "fake:1".into(),
                 model: "Fake".into(),
@@ -220,6 +225,9 @@ impl FakeDevice {
                     - Capabilities::LIVE_TREE
                     - Capabilities::FIELD_SET,
             },
+            looking: Default::default(),
+            reads_may_rest: Default::default(),
+            remarks: Default::default(),
             trees: Mutex::new(trees.into_iter().rev().collect()),
             calls: Mutex::new(Vec::new()),
             clipboard: Mutex::new(None),
@@ -516,6 +524,13 @@ impl FakeDevice {
         self
     }
 
+    /// A device its owner named `given`, which a shared report calls `shared`.
+    pub fn given_name(mut self, given: &str, shared: &str) -> FakeDevice {
+        self.info.model = given.into();
+        self.shared_model = Some(shared.into());
+        self
+    }
+
     /// The same device without some capabilities, as the polled iOS tier lacks `FRAMES`.
     pub fn lacking(mut self, caps: Capabilities) -> FakeDevice {
         self.info.capabilities -= caps;
@@ -765,6 +780,16 @@ impl FakeDevice {
         self.tree_reads.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// For each tree read since this was last asked, whether it was allowed to rest on an earlier walk.
+    pub fn reads_that_may_rest(&self) -> Vec<bool> {
+        std::mem::take(&mut *lock(&self.reads_may_rest))
+    }
+
+    /// Something the device learned, for the next call to take with `take_remarks`.
+    pub fn remark(&self, line: &str) {
+        lock(&self.remarks).push(line.into());
+    }
+
     pub fn calls(&self) -> Vec<Call> {
         lock(&self.calls).clone()
     }
@@ -990,8 +1015,18 @@ impl Device for FakeDevice {
         self.notice
     }
 
+    fn call_begins(&self, only_looks: bool) {
+        self.looking
+            .store(only_looks, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn take_remarks(&self) -> Vec<String> {
+        std::mem::take(&mut *lock(&self.remarks))
+    }
+
     async fn tree(&self) -> Result<RawTree> {
         lock(&self.order).push("tree");
+        lock(&self.reads_may_rest).push(self.looking.load(std::sync::atomic::Ordering::SeqCst));
         self.tree_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         for event in lock(&self.during_tree).drain(..) {
@@ -1196,6 +1231,10 @@ impl Device for FakeDevice {
 
     fn web_page_lags(&self) -> bool {
         self.web_page_lags
+    }
+
+    fn shared_model(&self) -> Option<String> {
+        self.shared_model.clone()
     }
 
     async fn read_what_scrolls(&self) -> bool {

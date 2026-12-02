@@ -33,8 +33,12 @@ use crate::notifications;
 use crate::settings;
 
 const FIRST_FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
-/// A screenshot proves the stream is current within this: one control round trip and the barrier's way back.
+/// An agent that has not answered a barrier within this is gone. On a loaded API 37 emulator it answered within
+/// 323 ms.
 const BARRIER_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+/// How long past what the agent said it was behind an answered barrier is waited for in the stream. On a loaded API 37
+/// emulator it came up to 13.1 s past, and a verdict of gone after 1.5 s ended recordings on a live emulator (D656).
+const BEHIND_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// How long `record start` waits for the full-size stream's first picture. On a loaded API 37 emulator a new encoder's
 /// first keyframe came 247 to 646 ms after it was asked for (D320).
 const FULL_SIZE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
@@ -57,6 +61,7 @@ pub struct AndroidDevice {
     _launched: std::sync::Arc<Launched>,
     settings: tokio::sync::OnceCell<std::sync::Arc<SettingsIndex>>,
     net: devtools::Follower,
+    trees: crate::treecache::TreeMemo,
     zones: crate::zones::Zones,
     late_key: std::sync::atomic::AtomicBool,
     placed: std::sync::atomic::AtomicBool,
@@ -132,6 +137,7 @@ impl AndroidDevice {
             _launched: launched,
             settings: tokio::sync::OnceCell::new(),
             net: devtools::Follower::default(),
+            trees: Default::default(),
         })
     }
 
@@ -467,9 +473,20 @@ impl Device for AndroidDevice {
         self.hidden_display
     }
 
+    fn call_begins(&self, only_looks: bool) {
+        self.trees.call_begins(only_looks)
+    }
+
+    fn take_remarks(&self) -> Vec<String> {
+        self.trees.take_remarks()
+    }
+
     async fn tree(&self) -> Result<RawTree> {
-        let reply = self.simple(Op::Tree, json!({"op": "tree"})).await?;
-        let tree = map::raw_tree(&reply, self.density)?;
+        let held = self.trees.held();
+        let request = self.trees.request(held.as_deref());
+        let reply = self.simple(Op::Tree, request).await?;
+        let tree = self.trees.accept(held, &reply, self.density)?;
+        crate::treecache::report(&self.trees, &self.info.id, &reply, &tree, self.density);
         if let Some(app) = web_view_app(&tree) {
             self.net.saw(&self.adb, &self.serial, &app);
         }
@@ -1514,6 +1531,7 @@ impl Device for AndroidDevice {
         if let Some(map) = reply.as_object_mut() {
             map.remove("id");
             map.remove("ok");
+            map.remove("gen");
             map.insert("density".into(), self.density.into());
         }
         Ok(Some(reply.to_string()))
@@ -1743,10 +1761,10 @@ async fn watchable(video: &VideoStream, device: &str, limit: std::time::Duration
 /// Asks the agent to write barrier `id` into the video stream and waits for it to arrive, so the frame a screenshot
 /// serves is the newest the agent has produced. Observed on API 26 through an adb tunnel: after the agent was
 /// killed (which is what a second daemon does), neither socket reported it for 5 to 21 s, the stream looked open,
-/// a screenshot answered with the last frame and tree reads hung. A barrier that does not come back means the
-/// device is gone as far as this connection is concerned, so the caller reconnects. The agent holds the barrier
-/// until its encoder has given out what the screen showed when it was asked, and says in `wait_ms` how far behind
-/// the encoder is, which is added to `limit`.
+/// a screenshot answered with the last frame and tree reads hung. An agent that does not answer within `limit`, or
+/// whose barrier never comes, means the device is gone as far as this connection is concerned, so the caller
+/// reconnects. The agent holds the barrier until its encoder has given out what the screen showed when it was asked,
+/// and says in `wait_ms` how far behind the encoder is; an answered barrier is waited for [`BEHIND_WAIT`] longer.
 async fn caught_up<F>(
     video: &VideoStream,
     device: &str,
@@ -1758,13 +1776,11 @@ where
 {
     let gone = || Error::DeviceGone { id: device.into() };
     let id = video.next_barrier();
-    let asked = std::time::Instant::now();
     let reply = tokio::time::timeout(limit, ask(id))
         .await
         .map_err(|_| gone())??;
     let behind = std::time::Duration::from_millis(reply["wait_ms"].as_u64().unwrap_or(0));
-    let left = limit.saturating_sub(asked.elapsed()) + behind;
-    if video.wait_barrier(id, left).await {
+    if video.wait_barrier(id, BEHIND_WAIT + behind).await {
         Ok(reply)
     } else {
         Err(gone())
@@ -1879,7 +1895,24 @@ mod barrier_tests {
         );
     }
 
+    /// Measured on a loaded API 37 emulator: the agent answered every barrier within 323 ms, and 13 of 37 came back
+    /// more than 1.5 s past what it said it was behind, the latest 13.1 s past. Every one came.
     #[tokio::test]
+    async fn a_barrier_later_than_the_agent_guessed_is_waited_for_once_the_agent_has_answered() {
+        let (mut agent, video) = open_stream();
+        agent.write_all(&header()).await.unwrap();
+        let late = tokio::spawn(async move {
+            tokio::time::sleep(LIMIT * 3).await;
+            agent.write_all(&barrier_packet(1)).await.unwrap();
+            agent
+        });
+        caught_up(&video, "android:x", LIMIT, |_| async { Ok(json!({})) })
+            .await
+            .unwrap();
+        late.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn an_agent_that_answers_but_whose_stream_delivers_nothing_is_gone() {
         let (_agent, video) = open_stream();
         let e = caught_up(&video, "android:x", LIMIT, |_| async { Ok(json!({})) })

@@ -291,6 +291,12 @@ impl Device for Stoppable {
     fn notice(&self) -> Option<&'static str> {
         self.inner.notice()
     }
+    fn call_begins(&self, only_looks: bool) {
+        self.inner.call_begins(only_looks)
+    }
+    fn take_remarks(&self) -> Vec<String> {
+        self.inner.take_remarks()
+    }
     async fn tree(&self) -> Result<RawTree> {
         self.inner.tree().await
     }
@@ -319,6 +325,9 @@ impl Device for Stoppable {
     }
     fn web_page_lags(&self) -> bool {
         self.inner.web_page_lags()
+    }
+    fn shared_model(&self) -> Option<String> {
+        self.inner.shared_model()
     }
     async fn read_what_scrolls(&self) -> bool {
         self.inner.read_what_scrolls().await

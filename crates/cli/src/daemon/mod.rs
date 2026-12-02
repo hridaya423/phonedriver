@@ -383,7 +383,7 @@ impl Daemon {
         self.secrets.with(carried.clone());
         let seen =
             watch::on_a_device(method).then(|| watch::Seen::new(self.watchers.next_action()));
-        let (mut result, phases, settles, seen) = SEEN
+        let (mut result, phases, settles, mut seen) = SEEN
             .scope(
                 std::cell::RefCell::new(seen),
                 PHASES.scope(
@@ -405,6 +405,12 @@ impl Daemon {
         }
         let secrets = self.secrets.with(carried);
         secrets::hide(&mut result, &secrets);
+        if let Some(seen) = &mut seen {
+            seen.remarks = settles
+                .iter()
+                .filter_map(|v| v["remark"].as_str().map(str::to_string))
+                .collect();
+        }
         if let Some(seen) = seen {
             self.finish(session, method, &params, &result, seen, &secrets);
         }
