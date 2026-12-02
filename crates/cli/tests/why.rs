@@ -278,13 +278,13 @@ async fn a_steps_picture_is_not_marked_once_the_stream_has_caught_up_past_its_en
     assert!(kept["video"]["until"].as_u64().unwrap() >= tap["t1"].as_u64().unwrap());
 }
 
-/// Frames of a large change pushed every 60 ms for 6 s, each shown at `shown()`.
-fn frames_for_six_seconds(
+/// Frames of a large change pushed every 60 ms until the test ends, each shown at `shown()`.
+fn frames_without_end(
     fake: Arc<FakeDevice>,
     shown: impl Fn() -> Option<std::time::Instant> + Send + 'static,
 ) {
     tokio::spawn(async move {
-        for seq in 1..=100u64 {
+        for seq in 1u64.. {
             fake.push_frame(phonedriver_core::device::FrameRef {
                 seq,
                 shown_by: shown(),
@@ -309,7 +309,7 @@ async fn a_tap_that_changed_nothing_says_so_though_the_earlier_steps_frames_arri
     let s = served(fake.clone()).await;
     s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
     let before = std::time::Instant::now() - std::time::Duration::from_secs(4);
-    frames_for_six_seconds(fake.clone(), move || Some(before));
+    frames_without_end(fake.clone(), move || Some(before));
     let r = s
         .daemon
         .call("agent", "act", crate::watch::tap("Two"))
@@ -468,7 +468,7 @@ async fn a_screen_that_moves_while_the_stream_is_behind_says_both() {
     let later = fake.clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(700)).await;
-        frames_for_six_seconds(later, || Some(std::time::Instant::now()));
+        frames_without_end(later, || Some(std::time::Instant::now()));
     });
     let r = s
         .daemon
@@ -501,7 +501,7 @@ async fn a_screen_that_moves_during_the_tap_still_says_still_animating() {
     let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
     let s = served(fake.clone()).await;
     s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
-    frames_for_six_seconds(fake.clone(), || Some(std::time::Instant::now()));
+    frames_without_end(fake.clone(), || Some(std::time::Instant::now()));
     let r = s
         .daemon
         .call("agent", "act", crate::watch::tap("Two"))
