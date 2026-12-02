@@ -47,6 +47,8 @@ Support code: `crates/cli/tests/support/guard_rig.rs` (screens `checkout()` and 
 
 2026-11-30, D291: `actor.rs`'s signal branch, while teaching, reads queued touches before marking the screen changed. Teaching sends no input to the device and holds no approval, so what is held and what an answer covers are unchanged. The whole run on the Mac mini includes `guard::` and `guard_property::`. The sync commit is not moved.
 
+2026-12-02, #21 (D546): `actor.rs` changed in one match arm (`moved_beyond`); what is held and what an answer covers are unchanged. `guard_property::` 16 passed and break B1 failed 12 of 16 as it should on the Mac mini. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

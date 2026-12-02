@@ -6352,7 +6352,7 @@ See D477.
 
 **Choice.** Refs are session-stable (`RefTable`), and the remembered screen is compared with the new one by ref: a line is left out only when the element under the ref has the same label, value, hint, state, place and cover as when it was shown. A screen is remembered only when the agent was shown all of it: a `snapshot --interactive`, `--within` or `--max-lines`, and a screen with text read from pixels, never enter. Everything is forgotten when the session forgets its last screen (a restart, a restore, a release). `snapshot` prints the whole screen; `snapshot --diff` compares with the screen before only.
 
-**Evidence.** `daemon::session::tests::over_thousands_of_random_returns_every_line_a_short_reply_leaves_out_is_the_line_a_full_screen_prints` walks 200 sessions of 60 screens, applies each reply to what an agent holds and compares it with the full render, and passes with more than 1,000 `screen from` replies. Live on the iOS Simulator (iPhone 17, iOS 26.5), a loop of 28 calls over the testbed's Taps, List and Text tabs: every `screen from` reply (15) was compared with a `snapshot` taken straight after, 350 lines, 0 differed; 10 of 10 taps on refs taken only from the replies hit the control the testbed's log named.
+**Evidence.** `daemon::session::tests::over_thousands_of_random_returns_every_line_a_short_reply_leaves_out_is_the_line_a_full_screen_prints` walks 200 sessions of 60 screens, applies each reply to what an agent holds and compares it with the full render, and passes with more than 1,000 `screen from` replies. Live on the iOS Simulator (iPhone 17, iOS 26.5), a loop of 28 calls over the testbed's Taps, List and Text tabs: every `screen from` reply (15) was compared with a `snapshot` taken straight after, 350 lines, 0 differed; 10 of 10 taps on refs taken only from the replies hit the control the testbed's log named. The same loop on an Android emulator (API 37, win-pc): 15 `screen from` replies, 315 lines compared, 0 differed, 10 of 10 ref taps hit.
 
 **Limits.** A list's row count and an element's position in a collection are not compared by any diff, so a short reply does not mention a change in them either.
 
@@ -6360,10 +6360,11 @@ See D477.
 
 **Measured** (tokens are characters over 4).
 - Live, iOS Simulator, the 28-call loop of D547 run with the build before and the build with the memory: reply text 11,324 characters before, 4,610 after, a cut of 59%. 15 replies came back as `screen from`; 10 of 10 ref taps hit in both builds.
-- Offline (`node bench/screen-memory.mjs <traces>`), on the full-text traces of the build before in that loop: 24 replies, 10 told as back, 46.9% cut of the observation text.
+- Live, Android emulator (API 37), the same loop: 10,792 characters before and 4,102 after, a cut of 62%; 15 replies came back as `screen from`; 10 of 10 ref taps hit in both builds.
+- Offline (`node bench/screen-memory.mjs <traces>`), on the full-text traces of the build before in those loops: iOS 24 replies, 10 told as back, 46.9% cut of the observation text; Android 18 replies, 10 told as back, 48.8%.
 - Offline, on every full-text trace the farm homes held (64 sessions, 2,259 replies, all from bug hunts on a Simulator, few of them list-detail work): 9.6% over all, 10.6% over the 8 sessions where a screen came back; one 21-reply session cut 41%.
 
-**Gate.** The plan's 15% on list-detail loops is met on the recorded list-detail loop (47% offline, 59% live), and is not met over the farm's traces taken together, which are mostly not list-detail loops. The offline replay compares the text of screens, since a trace keeps no tree; it approximates the match rule line by line.
+**Gate.** The plan's 15% on list-detail loops is met on the recorded list-detail loops (47% and 49% offline, 59% and 62% live), and is not met over the farm's traces taken together, which are mostly not list-detail loops. The offline replay compares the text of screens, since a trace keeps no tree; it approximates the match rule line by line.
 
 ## D549. No trace-mined reflex is promoted: no hint clears 90% of 20 cases (2026-12-02)
 
