@@ -7724,7 +7724,7 @@ The script rewrites a picture link only on a line that is wholly one `diff-build
 
 **Proof.** `--test all assert::replay_screens_leaves_out_a_strip_the_system_draws_along_the_bottom`, red (`screen: 1 region changed, no text`) then green, and live on `pd-v3-demo`.
 
-**Limits.** `diff-builds` still compares the strip: its runs each install the build afresh, and no difference from the indicator was seen there (1 comparison of 3 rounds). An Android device names no bottom strip, so nothing changes there. A change under the indicator is not seen.
+**Limits.** `diff-builds` still compares the strip: its runs each install the build afresh, and no difference from the indicator was seen there (1 comparison of 3 rounds). An Android device names no bottom strip, so nothing changes there. A change under the indicator is not seen. On the same build, step 3 of the testbed rounds still sometimes says `screen: 1 region changed`: the `Load total` button fading back after the press.
 
 ## D693. A session is idle from when its last call ends (2026-12-02, amends D52)
 
@@ -7830,3 +7830,14 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 
 **Evidence.** `action/test_pr_visuals.py` runs the replay step's own script out of `action.yml` with a stand-in `phonedriver`: with `a/pay`, `b/Pay`, `pay-1`, `why? stops`, `x stops` and `x stops.logs` every run keeps its own files, none with a refused character, and `pr-visuals` gives the same runs the same names; kept screens are taken from the folders the rule names. Both tests failed on the old script. `**`, a line given twice, a literal path with a `?` beside one it would match, and a path with no file, under `/bin/bash` 3.2: the replay listed fewer files under `**` before, and both sides list and name the same runs now. No runner has uploaded such an artifact.
 
+## D694. The iOS runner opens a link through XCTest's daemon proxy (2026-12-02)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 26.5, Xcode 27.0). With a secret registered, `open putb://tab/taps?token=<secret>` and `open https://example.com/?q=<secret>` answered with the secret masked, and so did the trace, but both addresses stood whole in `runner/<udid>.log` (`Opening default application for URL …`) and in the runner's result bundle (its output file, and 18 lines of the session log).
+
+**Choice.** `open_url` sends `_XCT_openDefaultApplicationForURL:completion:` on `XCTRunnerDaemonSession`'s daemon proxy, which writes no XCTest activity. A failure keeps XCTest's words (`Failed to open the default app for a URL: …`), which `map::unhandled_url` reads. It applies to every address: the runner is never told which text is secret.
+
+**Rejected.** `XCUIDevice.system openURL:` and the session's `openDefaultApplicationForURL:completion:`: both log above the proxy. `simctl openurl`: it writes the address into the Simulator's unified log (`CoreSimulatorBridge`, `Opening URL (…)`), asks "Open in …?" for a custom scheme, and a phone has no such command.
+
+**Proof.** `--test all e2e_ios::a_secret_in_an_opened_address_is_never_written_down`, red (the session log held the secret) then green. Live: after both addresses were opened no file under the home held the secret, the Simulator's unified log held Safari's own `webpageURL` line alone, and `nosuchscheme://x` and `http://[bad` answered as before.
+
+**Limits.** The app that receives the address logs what it likes: Safari writes its own page address into the Simulator's unified log. Not run on a physical iPhone. The method is private XCTest, as the rest of `XCTestPrivate.h`.

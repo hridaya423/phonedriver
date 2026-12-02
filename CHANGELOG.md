@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A secret in a link no longer lands in the iOS runner's log** (D694): `open` with an address that held a `--secret` answered with it masked, and XCTest wrote the whole address into `runner/<udid>.log` and the result bundle under `PHONEDRIVER_HOME`. The runner now opens links without that log. Seen on a Simulator.
 - **A command-line session no longer loses its device the moment a long call ends** (D693): its 30 s of idle counted from when the call began, so after a 35 s `wait` another session took the phone at once, and `devices` and `doctor` read it as free while the call still ran.
 - **`replay --screens` no longer reports a changed region for a Simulator's home indicator** (D692): on the build that kept the screens, a step said `screen: 1 region changed, no text` when the indicator was drawn in one picture and not the other.
 - **`heatmap` no longer draws a tap over a screen it did not land on** (D691): after a tap that opened a page, the next page's taps lay over the first screenshot, so a tap on About in Settings was drawn on Action Button. They are on the grey sheet until the next `screenshot`.

@@ -359,7 +359,7 @@ Every request carries `id` and `op`. A reply echoes `id` and adds `ok: true` plu
 | `button` | `name: "home"|"volume_up"|"volume_down"|"lock"|"landscape"|"portrait"` | `{}`; volume is `unsupported` on the Simulator; `landscape` and `portrait` set `XCUIDevice.orientation` (decision D78) |
 | `activate` | `bundle_id` | `{}` |
 | `calendar_names` | none | `{locale, months, am, pm}` as the Android op gives them, from `NSDateFormatter` in the Gregorian calendar: each month's `monthSymbols`, `standaloneMonthSymbols`, `shortMonthSymbols` and `shortStandaloneMonthSymbols` in the system's language and then the same four in English, and `AMSymbol`, `PMSymbol` in both. English is there because an app with no translation for the system's language is drawn in English (decision D126) |
-| `open_url` | `url` | `{}` (`XCUIDevice.shared.system.openURL`; unlike `simctl openurl`, raises no "Open in …?" confirmation) |
+| `open_url` | `url` | `{}` (XCTest's daemon proxy, `_XCT_openDefaultApplicationForURL:completion:`, so the address is written in no log the runner keeps, decision D694; unlike `simctl openurl`, raises no "Open in …?" confirmation) |
 
 `snapshot` covers the first of `XCAXClient_iOS activeApplications` (the foreground app). Its attribute list is fixed (label, value, identifier, frame, element type, traits, placeholder value, native focus); a request-chosen list was planned and dropped because nothing needs it.
 
