@@ -7562,3 +7562,5 @@ Emulator notes: emulator-5558 left adb during a fuzz sitting (the saved log hold
 - **Whole run on the Mac mini** (`-p phonedriver -p phonedriver-ios`, under `mini-build.lock`): 364, 1301, 304, 6 passed, 0 failed; clippy `-D warnings` on the workspace clean. The mini target and the lock were removed after.
 - No sensor was recounted live. `C:\pd-v2\sensors\target` deleted after.
 
+
+- 2026-12-02: sensors merged (a2364441, D480 to D494: camera show, location and walks, network, posture, listen). Conflicts in CHANGELOG and progress only; 11 shared code files auto-merged, so the whole suite ran on the merged tree: win-pc 358, 1290, 167, 17, 408, 7, 29, 33 passed, mini 364, 1313, 308, 6 passed, 0 failed, clippy clean on both, fmt clean, packaging 20 of 20. An older duplicate changelog entry ("A missed target is answered…") removed.
