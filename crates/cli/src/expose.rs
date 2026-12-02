@@ -419,6 +419,9 @@ impl Run {
             heal: false,
             write: false,
             people: Vec::new(),
+            env: None,
+            no_env: true,
+            chaos: None,
         };
         let mut g = g.clone();
         g.json = true;

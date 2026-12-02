@@ -755,3 +755,273 @@ async fn a_scroll_stops_on_the_host_between_drags_when_its_client_goes_away() {
         "{before} drags had gone out when the client left; {stopped} after 1.5 s and {later} after 3.5 s: the host kept scrolling"
     );
 }
+
+/// `env` and `shot` (`mark`) reach a host's device, and a replay's pin made through a host is put back there when the
+/// agent machine's client goes away (D556, D533).
+#[tokio::test]
+async fn env_and_shot_reach_a_hosts_device_and_a_dropped_replay_pin_is_put_back_there() {
+    let mut f = farm(
+        ("fake:local", "Local phone"),
+        &[("winbox", "android:emulator-5554", "Pixel")],
+    )
+    .await;
+    let host = f.hosts[0].device.clone();
+    host.with_env(&[("theme", Some("light"))]);
+    let theme = || host.env_values().unwrap()["theme"].clone();
+    let device = "winbox/android:emulator-5554";
+    f.client
+        .call("mark", json!({"device": device, "name": "home"}))
+        .await
+        .unwrap();
+    f.client
+        .call(
+            "env",
+            json!({"device": device, "action": "set", "values": {"theme": "dark"}, "scoped": true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(theme().as_deref(), Some("dark"));
+    drop(f.client);
+    for _ in 0..200 {
+        if theme().as_deref() == Some("light") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(theme().as_deref(), Some("light"));
+}
+
+/// Every method the daemon hands to a device's actor is also one the farm sends to a host (D556).
+#[test]
+fn every_method_that_runs_on_a_device_is_routed_to_a_host() {
+    for method in phonedriver::daemon::ACTOR_METHODS {
+        assert!(phonedriver::daemon::routed_to_a_host(method), "{method}");
+    }
+}
+
+/// Every command the CLI has, run for a host's device: it is either sent to the host or refused with where to run it
+/// (D557). A new command fails here until it is listed.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_host() {
+    let f = farm(
+        ("fake:local", "Local phone"),
+        &[("winbox", "android:emulator-5554", "Pixel")],
+    )
+    .await;
+    f.hosts[0].device.with_env(&[("theme", Some("light"))]);
+    let help = std::process::Command::new(assert_cmd::cargo::cargo_bin("phonedriver"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    let help = String::from_utf8(help.stdout).unwrap();
+    let commands: Vec<&str> = help
+        .lines()
+        .skip_while(|l| *l != "Commands:")
+        .skip(1)
+        .take_while(|l| !l.is_empty())
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|w| *w != "help")
+        .collect();
+    assert!(commands.len() > 50, "{commands:?}");
+    let scratch = tempfile::tempdir().unwrap();
+    std::fs::write(
+        scratch.path().join("r.steps"),
+        "{\"method\":\"shot\",\"params\":{\"name\":\"home\"}}\n",
+    )
+    .unwrap();
+    const REFUSED: &[&str] = &[
+        "boot", "fork", "doctor", "pair", "untether", "init", "start", "ios",
+    ];
+    const NAMES_NO_DEVICE: &[&str] = &[
+        "devices", "daemon", "up", "down", "status", "compare", "live", "skill", "version",
+    ];
+    let runs: &[(&str, &[&str])] = &[
+        ("checkpoint", &["list"]),
+        ("rewind", &["nothing"]),
+        ("snapshot", &[]),
+        ("screenshot", &["s.png"]),
+        ("tap", &["Remote one"]),
+        (
+            "gesture",
+            &[r#"{"fingers":[[{"x":1,"y":1,"t_ms":0},{"x":2,"y":2,"t_ms":50}]]}"#],
+        ),
+        ("drag", &["1,1", "2,2"]),
+        ("pinch", &["out"]),
+        ("launch", &["Shop"]),
+        ("open", &["https://example.com"]),
+        ("apps", &[]),
+        ("swipe", &["up"]),
+        ("scroll", &["down", "--max", "1"]),
+        ("where", &["Remote one"]),
+        ("find", &["Remote"]),
+        ("type", &["hello"]),
+        ("set", &["Remote one=on"]),
+        ("clear", &["Remote one"]),
+        ("shell", &["echo hi"]),
+        ("save", &["saved.steps"]),
+        ("replay", &["r.steps"]),
+        ("assert", &["text", "Remote one"]),
+        ("bisect", &["r.steps", "old.apk", "new.apk"]),
+        ("dev", &["absent.apk", "--once"]),
+        ("teach", &["--stop"]),
+        ("record", &["stop"]),
+        ("demo", &[]),
+        ("env", &[]),
+        ("matrix", &["r.steps", "--theme", "dark"]),
+        ("i18n", &["r.steps", "--locales", "en-US"]),
+        ("store-shots", &["r.steps", "--sizes", "android-phone"]),
+        ("shot", &["home"]),
+        ("logs", &[]),
+        ("network", &[]),
+        ("notifications", &[]),
+        ("page", &[]),
+        ("setting", &["get", "dark"]),
+        ("files", &["list"]),
+        ("clipboard", &[]),
+        ("press", &["home"]),
+        ("back", &[]),
+        ("home", &[]),
+        ("wait", &["Remote one"]),
+        ("check", &["Remote one"]),
+        ("batch", &["snapshot"]),
+        ("expect", &[]),
+        ("release", &[]),
+        ("resume", &[]),
+        ("why", &[]),
+        ("mcp", &[]),
+        ("expose", &["com.example", "--list"]),
+    ];
+    let mut wrong = Vec::new();
+    for command in &commands {
+        let refused = REFUSED.contains(command);
+        let args: &[&str] = match runs.iter().find(|(n, _)| n == command) {
+            Some((_, a)) => a,
+            None if refused => match *command {
+                "ios" => &["setup"],
+                _ => &[],
+            },
+            None if NAMES_NO_DEVICE.contains(command) => continue,
+            None => {
+                wrong.push(format!(
+                    "{command}: not listed; say whether it reaches a host"
+                ));
+                continue;
+            }
+        };
+        let mut c = std::process::Command::new(assert_cmd::cargo::cargo_bin("phonedriver"));
+        c.current_dir(scratch.path())
+            .env("HOME", scratch.path())
+            .env("USERPROFILE", scratch.path())
+            .env("CODEX_HOME", scratch.path().join(".codex"))
+            .env("APPDATA", scratch.path().join("AppData"))
+            .env("XDG_CONFIG_HOME", scratch.path().join(".config"))
+            .env("PHONEDRIVER_HOME", f.local.home.path())
+            .env("PHONEDRIVER_SOCKET", &f.local.socket)
+            .env("PHONEDRIVER_FILES", scratch.path())
+            .env_remove("PHONEDRIVER_SESSION")
+            .env_remove("PHONEDRIVER_DEVICE")
+            .stdin(std::process::Stdio::null())
+            .args(["--device", "winbox/android:emulator-5554", command])
+            .args(args);
+        let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+            .await
+            .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let told_where = said.contains("run it on `winbox` itself");
+        if refused && (out.status.success() || !told_where) {
+            wrong.push(format!(
+                "{command}: should be refused for a host's device: {said}"
+            ));
+        }
+        if !refused && (told_where || said.contains("no device \"winbox/")) {
+            wrong.push(format!("{command}: did not reach the host: {said}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A session's standing orders go with its actions to a host's device, as they do to a local one (D557).
+#[tokio::test]
+async fn a_sessions_standing_orders_go_with_its_taps_to_a_host() {
+    let mut f = farm(
+        ("fake:local", "Local phone"),
+        &[("winbox", "android:emulator-5554", "Pixel")],
+    )
+    .await;
+    f.client
+        .call("expect", json!({"set": ["dismiss:\"No thanks\""]}))
+        .await
+        .unwrap();
+    f.client
+        .call(
+            "act",
+            json!({"device": "winbox/android:emulator-5554", "action": {"kind": "tap", "target": {"ref": "e2"}}}),
+        )
+        .await
+        .ok();
+    f.client
+        .call(
+            "snapshot",
+            json!({"device": "winbox/android:emulator-5554"}),
+        )
+        .await
+        .unwrap();
+    f.client
+        .call(
+            "act",
+            json!({"device": "winbox/android:emulator-5554", "action": {"kind": "tap", "target": {"ref": "e2"}}}),
+        )
+        .await
+        .unwrap();
+    let traced: String = under(&f.hosts[0].home.path().join("traces"))
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap_or_default())
+        .collect();
+    assert!(traced.contains("No thanks"), "{traced}");
+}
+
+/// A link that drops under a read says the host dropped; only a call that may have touched the device says it may
+/// have happened (D558).
+#[tokio::test]
+async fn a_link_that_drops_under_a_read_does_not_say_the_action_may_have_happened() {
+    for (method, params, touched) in [
+        ("snapshot", json!({}), false),
+        (
+            "act",
+            json!({"action": {"kind": "press", "key": "home"}}),
+            true,
+        ),
+    ] {
+        let mut f = farm(
+            ("fake:local", "Local phone"),
+            &[("winbox", "android:emu-1", "Pixel")],
+        )
+        .await;
+        f.hosts[0].device.stall_trees(Duration::from_secs(5));
+        let mut params = params;
+        params["device"] = json!("winbox/android:emu-1");
+        let kills = f.kills.clone();
+        let cut = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            for kill in kills.lock().unwrap().drain(..) {
+                kill.abort();
+            }
+        });
+        let said = f
+            .client
+            .call(method, params)
+            .await
+            .expect_err("the link was cut under the call")
+            .message();
+        cut.await.unwrap();
+        assert!(
+            said.contains("dropped during this call"),
+            "{method}: {said}"
+        );
+        assert_eq!(said.contains("may or may not"), touched, "{method}: {said}");
+    }
+}

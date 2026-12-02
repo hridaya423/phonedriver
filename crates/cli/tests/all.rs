@@ -35,6 +35,8 @@ mod dx;
 mod e2e;
 #[path = "e2e_ios.rs"]
 mod e2e_ios;
+#[path = "env.rs"]
+mod env;
 #[path = "expect.rs"]
 mod expect;
 #[path = "expose.rs"]

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="l10n_title">Checkout</string>
+    <string name="l10n_pay">Pay now</string>
+    <string name="l10n_save_card">Save card</string>
+    <string name="l10n_sign_out">Sign out</string>
+    <string name="l10n_brand">Acme Pay</string>
+</resources>

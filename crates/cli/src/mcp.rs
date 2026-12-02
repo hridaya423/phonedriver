@@ -1063,7 +1063,11 @@ impl Mcp {
         };
         let asked = commitment(&label, app.as_deref(), category, &details);
         let for_page = page_question(&label, app.as_deref(), category, &details);
-        let shown = Approved { label, details };
+        let shown = Approved {
+            label,
+            details,
+            app,
+        };
         let prompt = format!("Your agent wants to do this on your phone:\n{asked}\nAllow it?");
         let on_page;
         let reply = match channel {
@@ -1220,7 +1224,11 @@ impl Mcp {
             };
             let asked = commitment(&label, app.as_deref(), category, &details);
             let for_page = page_question(&label, app.as_deref(), category, &details);
-            let shown = Approved { label, details };
+            let shown = Approved {
+                label,
+                details,
+                app,
+            };
             let prompt = format!("Your agent wants to do this on your phone:\n{asked}\nAllow it?");
             let on_page;
             let reply = match &channel {
@@ -1980,7 +1988,9 @@ fn failure(f: &Failure) -> CallToolResult {
             json!({"code": e.code, "name": e.data["code_name"], "message": message, "hint": hint,
                 "screen": e.data["screen"], "data": data})
         }
-        Failure::Local(_) => json!({"name": "local", "message": message, "hint": hint}),
+        Failure::Local(_) | Failure::Report(_) => {
+            json!({"name": "local", "message": message, "hint": hint})
+        }
     };
     with_refusal(
         CallToolResult::error(vec![ContentBlock::text(text)]),
@@ -2442,6 +2452,9 @@ impl Mcp {
                 heal: false,
                 write: false,
                 people,
+                env: None,
+                no_env: false,
+                chaos: None,
             }
         };
         self.run_with_orders(a.device, verb, expect, keep).await

@@ -241,6 +241,8 @@ pub enum Call {
     Page(PageParams),
     Record(RecordParams),
     Demo(crate::wire::DemoParams),
+    Env(crate::wire::EnvParams),
+    Mark(crate::wire::MarkParams),
     Journal(JournalParams),
     Build(BuildParams),
     /// What `doctor` needs: the device answers a tree read, and a frame arrives.
@@ -401,6 +403,7 @@ pub fn spawn(
         ledger,
         settings_store: None,
         dressed_here: false,
+        env_checked: false,
         scope,
         notices,
         teaching: None,
@@ -658,6 +661,8 @@ struct Actor {
     settings_store: Option<String>,
     /// Whether this daemon dressed the screen with `demo on`; a dressing it did not make was left by an earlier one.
     dressed_here: bool,
+    /// Whether this daemon has looked for a pin that a replay of an earlier daemon left on the device.
+    env_checked: bool,
     scope: Option<Arc<AppScope>>,
     notices: Arc<super::notify::Desk>,
     teaching: Option<teach::Teaching>,
@@ -678,6 +683,7 @@ mod approval;
 mod assert;
 mod checkpoint;
 pub mod demo;
+pub mod env;
 mod look;
 mod observe;
 mod ops;
@@ -1372,6 +1378,9 @@ impl Actor {
 
     async fn dispatch(&mut self, s: &mut Session, call: Call) -> Result<Value, Error> {
         s.opened.get_or_insert_with(Instant::now);
+        if !self.env_checked && !matches!(call, Call::Env(_)) && self.device().is_ok() {
+            self.env_checked = self.env_recover().await.is_ok();
+        }
         let value = match call {
             Call::Snapshot(p) => {
                 let mut seen = self.snapshot(s, p).await?;
@@ -1542,6 +1551,25 @@ impl Actor {
             Call::Page(p) => self.page(p).await?,
             Call::Record(p) => self.record(p).await?,
             Call::Demo(p) => Box::pin(self.demo(p)).await?,
+            Call::Env(p) => Box::pin(self.env(p)).await?,
+            Call::Mark(p) => {
+                let ok = !p.name.is_empty()
+                    && p.name.len() <= 40
+                    && p.name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+                if !ok {
+                    return Err(Error::Refused {
+                        detail: format!(
+                            "`{}` is not a name for a shot: letters, digits, `-`, `_` and `.`, up to 40",
+                            p.name
+                        ),
+                    });
+                }
+                s.journal
+                    .push(journal::call("shot", json!({"name": p.name})));
+                json!({"name": p.name})
+            }
             Call::Health => self.health().await?,
             Call::Release
             | Call::Forget
@@ -2138,7 +2166,7 @@ async fn press(device: &dyn Device, key: &str) -> Result<Option<&'static str>, E
 struct Consent {
     approval: Option<Approval>,
     ask: Vec<Category>,
-    approved: Option<Approved>,
+    approved: Option<Box<Approved>>,
 }
 
 fn stale(r: Ref, s: &Session) -> Error {

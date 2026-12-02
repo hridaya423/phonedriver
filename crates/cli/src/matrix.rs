@@ -1,0 +1,521 @@
+//! `matrix` and `i18n` (decision D468 to D470): one saved run under every combination of locale, theme, font scale,
+//! time zone and clock, on one device after another or on several at once, and what each run showed.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use base64::Engine;
+use phonedriver_core::geometry::{Rect, Size};
+use phonedriver_core::l10n::{self, Clipped};
+use serde_json::{Value, json};
+
+use crate::client::{Client, Failure};
+use crate::commands::{Globals, Replay, pin_for_a_run, put_back_after_a_run};
+use phonedriver_core::render::plural;
+
+/// The settings a matrix varies, each with the values to give it.
+pub type Axes = Vec<(&'static str, Vec<String>)>;
+
+pub struct Args {
+    pub file: PathBuf,
+    pub axes: Axes,
+    pub on: Vec<String>,
+    pub text: bool,
+    pub keep: Vec<String>,
+    pub out: Option<PathBuf>,
+    pub vars: Vec<(String, String)>,
+}
+
+#[derive(Clone)]
+struct Cell {
+    id: String,
+    pairs: Vec<(String, String)>,
+    locale: Option<String>,
+}
+
+/// What the screen after each step of a run showed.
+pub struct Seen {
+    pub step: usize,
+    pub texts: Vec<String>,
+    pub clipped: Vec<Clipped>,
+}
+
+/// Reads the screen after each step of a replay, for the checks of `--text`.
+pub struct Probe {
+    pub seen: Mutex<Vec<Seen>>,
+    pub shots: Option<(PathBuf, String)>,
+}
+
+impl Probe {
+    pub async fn look(
+        &self,
+        client: &mut Client,
+        with: &(dyn Fn(Value) -> Value + Sync),
+        step: usize,
+    ) {
+        let Ok(snap) = client
+            .call(
+                "snapshot",
+                with(json!({"elements": true, "no_settle": true})),
+            )
+            .await
+        else {
+            return;
+        };
+        let mut leaves: Vec<(String, Rect)> = Vec::new();
+        let mut texts: Vec<String> = Vec::new();
+        for e in snap["elements"].as_array().into_iter().flatten() {
+            let text = e["label"]
+                .as_str()
+                .or_else(|| e["value"].as_str())
+                .map(str::trim)
+                .filter(|t| !t.is_empty());
+            let Some(text) = text else { continue };
+            if !texts.iter().any(|t| t == text) {
+                texts.push(text.to_string());
+            }
+            let b = &e["bounds"];
+            if e["children"].as_array().is_none_or(Vec::is_empty) {
+                leaves.push((
+                    text.to_string(),
+                    Rect {
+                        x: b["x"].as_f64().unwrap_or(0.0) as f32,
+                        y: b["y"].as_f64().unwrap_or(0.0) as f32,
+                        w: b["w"].as_f64().unwrap_or(0.0) as f32,
+                        h: b["h"].as_f64().unwrap_or(0.0) as f32,
+                    },
+                ));
+            }
+        }
+        let clipped = self.clipped(client, with, &leaves, step).await;
+        self.seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(Seen {
+                step,
+                texts,
+                clipped,
+            });
+    }
+
+    async fn clipped(
+        &self,
+        client: &mut Client,
+        with: &(dyn Fn(Value) -> Value + Sync),
+        leaves: &[(String, Rect)],
+        step: usize,
+    ) -> Vec<Clipped> {
+        let Ok(shot) = client
+            .call("screenshot", with(json!({"inline": true})))
+            .await
+        else {
+            return Vec::new();
+        };
+        let Some(bytes) = shot["data_b64"]
+            .as_str()
+            .and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok())
+        else {
+            return Vec::new();
+        };
+        let scale = shot["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(1.0) as f32;
+        let screen = Size {
+            w: shot["width"].as_f64().unwrap_or(0.0) as f32 / scale,
+            h: shot["height"].as_f64().unwrap_or(0.0) as f32 / scale,
+        };
+        let png = bytes.clone();
+        let Ok(Ok(boxes)) =
+            tokio::task::spawn_blocking(move || crate::ocr::recognize(&png, screen)).await
+        else {
+            return Vec::new();
+        };
+        let found = l10n::clipped(leaves, &boxes);
+        if !found.is_empty()
+            && let Some((dir, id)) = &self.shots
+        {
+            let _ = std::fs::write(dir.join(format!("{id}-step{step}.png")), bytes);
+        }
+        found
+    }
+}
+
+struct Outcome {
+    cell: Cell,
+    failed: Option<String>,
+    shot: Option<String>,
+    seen: Vec<Seen>,
+}
+
+fn product(axes: &Axes) -> Vec<Vec<(&'static str, String)>> {
+    axes.iter().fold(vec![Vec::new()], |acc, (key, values)| {
+        acc.iter()
+            .flat_map(|row| {
+                values.iter().map(move |v| {
+                    let mut row = row.clone();
+                    row.push((*key, v.clone()));
+                    row
+                })
+            })
+            .collect()
+    })
+}
+
+fn cells(axes: &Axes, base: &[(String, String)]) -> Vec<Cell> {
+    product(axes)
+        .into_iter()
+        .map(|row| {
+            let id = row
+                .iter()
+                .map(|(_, v)| v.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let mut pairs: Vec<(String, String)> = base
+                .iter()
+                .filter(|(k, _)| !row.iter().any(|(rk, _)| rk == k))
+                .cloned()
+                .collect();
+            pairs.extend(row.iter().map(|(k, v)| (k.to_string(), v.clone())));
+            Cell {
+                id,
+                locale: row
+                    .iter()
+                    .find(|(k, _)| *k == "locale")
+                    .map(|(_, v)| v.clone()),
+                pairs,
+            }
+        })
+        .collect()
+}
+
+fn slug(id: &str) -> String {
+    id.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+async fn run_cell(
+    client: &mut Client,
+    device: &Option<String>,
+    args: &Args,
+    cell: Cell,
+    out: &Path,
+) -> Outcome {
+    let with = |mut p: Value| {
+        if let Some(d) = device {
+            p["device"] = json!(d);
+        }
+        p
+    };
+    let act = |action: Value| with(json!({"action": action, "settle": true}));
+    let fail = |cell: Cell, why: String| Outcome {
+        cell,
+        failed: Some(why),
+        shot: None,
+        seen: Vec::new(),
+    };
+    if let Err(f) = pin_for_a_run(client, &with, Path::new("this cell"), &cell.pairs).await {
+        return fail(cell, f.message());
+    }
+    let mut run = match Replay::read(&args.file, 1, args.vars.clone()) {
+        Ok(run) => run,
+        Err(f) => {
+            let _ = put_back_after_a_run(client, &with).await;
+            return fail(cell, f.message());
+        }
+    };
+    run.probe = args.text.then(|| Probe {
+        seen: Mutex::new(Vec::new()),
+        shots: Some((out.to_path_buf(), slug(&cell.id))),
+    });
+    let played = run.play(client, &act, &with, true).await;
+    let mut shot = None;
+    let failed = match played {
+        Ok(_) => None,
+        Err(f) => {
+            if let Ok(r) = client
+                .call("screenshot", with(json!({"inline": true})))
+                .await
+                && let Some(bytes) = r["data_b64"]
+                    .as_str()
+                    .and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok())
+            {
+                let path = out.join(format!("{}.png", slug(&cell.id)));
+                if std::fs::write(&path, bytes).is_ok() {
+                    shot = Some(path.display().to_string());
+                }
+            }
+            Some(f.message().lines().next().unwrap_or_default().to_string())
+        }
+    };
+    let back = put_back_after_a_run(client, &with).await;
+    let failed = match (failed, back) {
+        (f, Ok(_)) => f,
+        (f, Err(why)) => Some(format!(
+            "{}{why}",
+            f.map(|f| format!("{f}; ")).unwrap_or_default()
+        )),
+    };
+    let seen = run
+        .probe
+        .map(|p| p.seen.into_inner().unwrap_or_else(|e| e.into_inner()))
+        .unwrap_or_default();
+    Outcome {
+        cell,
+        failed,
+        shot,
+        seen,
+    }
+}
+
+pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String, Failure> {
+    let steps = &args.file;
+    let base = crate::envfile::chosen(steps, None, false)
+        .map_err(Failure::Local)?
+        .map(|(_, pairs)| pairs)
+        .unwrap_or_default();
+    let all = cells(&args.axes, &base);
+    if args.axes.is_empty() || all.is_empty() {
+        return Err(Failure::Local(
+            "matrix needs at least one list of values, such as `--locale en-US,de-DE --theme light,dark`".into(),
+        ));
+    }
+    Replay::read(steps, 1, args.vars.clone())?;
+    let devices: Vec<Option<String>> = if args.on.is_empty() {
+        vec![g.device.clone()]
+    } else {
+        args.on.iter().cloned().map(Some).collect()
+    };
+    let out = args.out.clone().unwrap_or_else(|| {
+        PathBuf::from(format!(
+            "matrix-{}",
+            steps.file_stem().and_then(|s| s.to_str()).unwrap_or("run")
+        ))
+    });
+    std::fs::create_dir_all(&out)
+        .map_err(|e| Failure::Local(format!("cannot create {}: {e}", out.display())))?;
+    let args = std::sync::Arc::new(args);
+    let mut work: Vec<Vec<Cell>> = vec![Vec::new(); devices.len()];
+    for (i, cell) in all.iter().cloned().enumerate() {
+        work[i % devices.len()].push(cell);
+    }
+    let session = client.session().to_string();
+    let mut set = tokio::task::JoinSet::new();
+    for (device, mine) in devices.iter().cloned().zip(work) {
+        let (args, out, session) = (args.clone(), out.clone(), session.clone());
+        set.spawn(async move {
+            let mut client = Client::connect(session).await?;
+            let mut done = Vec::new();
+            for cell in mine {
+                done.push((
+                    device.clone(),
+                    run_cell(&mut client, &device, &args, cell, &out).await,
+                ));
+            }
+            Ok::<_, Failure>(done)
+        });
+    }
+    let mut results: Vec<(Option<String>, Outcome)> = Vec::new();
+    while let Some(joined) = set.join_next().await {
+        results.extend(joined.map_err(|e| Failure::Local(format!("a run stopped: {e}")))??);
+    }
+    results.sort_by(|a, b| a.1.cell.id.cmp(&b.1.cell.id));
+    let said = report(&args, &all, &devices, &results, g.json);
+    if results.iter().any(|(_, o)| o.failed.is_some()) {
+        return Err(Failure::Report(said));
+    }
+    Ok(said)
+}
+
+struct Finding {
+    kind: &'static str,
+    step: usize,
+    key: String,
+    what: String,
+    cells: Vec<String>,
+}
+
+fn findings(args: &Args, results: &[(Option<String>, Outcome)]) -> Vec<Finding> {
+    let mut out: Vec<Finding> = Vec::new();
+    let mut add = |kind: &'static str, step: usize, key: String, what: String, cell: &str| match out
+        .iter_mut()
+        .find(|f| f.kind == kind && f.step == step && f.key == key)
+    {
+        Some(f) => f.cells.push(cell.to_string()),
+        None => out.push(Finding {
+            kind,
+            step,
+            key,
+            what,
+            cells: vec![cell.to_string()],
+        }),
+    };
+    for (_, o) in results {
+        for s in &o.seen {
+            for c in &s.clipped {
+                add(
+                    "clipped",
+                    s.step,
+                    c.label.clone(),
+                    format!("\"{}\" shows \"{}\"", c.label, c.shows),
+                    &o.cell.id,
+                );
+            }
+        }
+    }
+    let base = args
+        .axes
+        .iter()
+        .find(|(k, _)| *k == "locale")
+        .and_then(|(_, v)| v.first().cloned());
+    if let Some(base) = base {
+        for (_, o) in results {
+            let Some(locale) = &o.cell.locale else {
+                continue;
+            };
+            if l10n::same_language(locale, &base) {
+                continue;
+            }
+            for s in &o.seen {
+                let base_texts: Vec<String> = results
+                    .iter()
+                    .filter(|(_, b)| b.cell.locale.as_deref() == Some(base.as_str()))
+                    .flat_map(|(_, b)| b.seen.iter().filter(|x| x.step == s.step))
+                    .flat_map(|x| x.texts.clone())
+                    .collect();
+                for text in l10n::untranslated(&base_texts, &s.texts, &args.keep) {
+                    add(
+                        "untranslated",
+                        s.step,
+                        text.clone(),
+                        format!("\"{text}\" is as in {base}"),
+                        &o.cell.id,
+                    );
+                }
+            }
+        }
+    }
+    out
+}
+
+fn some(cells: &[String]) -> String {
+    let mut shown: Vec<&str> = cells.iter().take(3).map(String::as_str).collect();
+    if cells.len() > 3 {
+        shown.push("...");
+    }
+    format!("{} of the runs: {}", cells.len(), shown.join("; "))
+}
+
+fn report(
+    args: &Args,
+    all: &[Cell],
+    devices: &[Option<String>],
+    results: &[(Option<String>, Outcome)],
+    json_out: bool,
+) -> String {
+    let failed: Vec<&(Option<String>, Outcome)> =
+        results.iter().filter(|(_, o)| o.failed.is_some()).collect();
+    let found = findings(args, results);
+    let shape = args
+        .axes
+        .iter()
+        .map(|(k, v)| format!("{} {k}", v.len()))
+        .collect::<Vec<_>>()
+        .join(" x ");
+    let on = if devices.len() > 1 {
+        format!(" on {}", plural(devices.len() as u64, "device"))
+    } else {
+        String::new()
+    };
+    let clipped = found.iter().filter(|f| f.kind == "clipped").count();
+    let untranslated = found.iter().filter(|f| f.kind == "untranslated").count();
+    let mut head = format!(
+        "matrix {} · {shape} = {}{on} · {} passed, {} failed",
+        args.file.display(),
+        plural(all.len() as u64, "run"),
+        all.len() - failed.len(),
+        failed.len()
+    );
+    if args.text {
+        head.push_str(&format!(
+            " · {clipped} clipped, {untranslated} untranslated"
+        ));
+    }
+    if json_out {
+        return json!({
+            "runs": all.len(),
+            "failed": failed.iter().map(|(d, o)| json!({"run": o.cell.id, "device": d, "why": o.failed, "screenshot": o.shot})).collect::<Vec<_>>(),
+            "findings": found.iter().map(|f| json!({"kind": f.kind, "step": f.step, "what": f.what, "runs": f.cells})).collect::<Vec<_>>(),
+        })
+        .to_string();
+    }
+    let mut lines = vec![head];
+    for (d, o) in &failed {
+        let dev = d.as_deref().map(|d| format!(" on {d}")).unwrap_or_default();
+        let shot = o
+            .shot
+            .as_deref()
+            .map(|s| format!(" · {s}"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "failed {}{dev}: {}{shot}",
+            o.cell.id,
+            o.failed.as_deref().unwrap_or_default()
+        ));
+    }
+    for f in &found {
+        lines.push(format!(
+            "{} at step {}: {} · {}",
+            f.kind,
+            f.step,
+            f.what,
+            some(&f.cells)
+        ));
+    }
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_runs_are_every_combination_in_the_order_the_lists_were_given() {
+        let axes: Axes = vec![
+            ("locale", vec!["en-US".into(), "de-DE".into()]),
+            ("theme", vec!["light".into(), "dark".into()]),
+            ("font", vec!["1".into(), "1.3".into()]),
+        ];
+        let all = cells(&axes, &[]);
+        assert_eq!(all.len(), 8);
+        assert_eq!(all[0].id, "en-US light 1");
+        assert_eq!(all[7].id, "de-DE dark 1.3");
+        assert_eq!(all[3].locale.as_deref(), Some("en-US"));
+    }
+
+    #[test]
+    fn a_run_keeps_the_pairs_of_the_env_file_the_lists_do_not_vary() {
+        let axes: Axes = vec![("theme", vec!["dark".into()])];
+        let base = vec![
+            ("theme".to_string(), "light".to_string()),
+            ("clock".to_string(), "24".to_string()),
+        ];
+        let all = cells(&axes, &base);
+        assert_eq!(
+            all[0].pairs,
+            [
+                ("clock".to_string(), "24".to_string()),
+                ("theme".to_string(), "dark".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_name_for_a_file_has_nothing_a_folder_would_not_take() {
+        assert_eq!(slug("de-DE dark 1.3"), "de-DE-dark-1.3");
+    }
+}
