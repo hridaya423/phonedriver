@@ -8221,3 +8221,9 @@ Checked on iOS 27.0 and found as documented: tap, type, `type --secret`, `press 
 - **D589 over a permission dialog, live**: `cmd notification post` posts at default importance and shows no heads-up. An expired Clock timer does. With it over the location dialog on `map`: a build without the dialog fallback, 2 findings (`Stop` and `Add 1 min` overlapped); this build, none, before and after. The reply's hint does not name that window over a dialog; reference.md says so. Timer dismissed, shell notification removed.
 - **Reference**: stock iOS controls' contrast findings are written down as expected.
 - ghost2 item 0 (D737) and layout follow-up (D709) merged: farm-test capslayout: win-pc 1426 cli passed, android lib 1 timing flake (still running after 3 ms vs 0) fixed in the test, then android lib 5x 187 passed, clippy clean; other suites 0 failed; mini 409/1449/333/6 passed 0 failed, clippy clean.
+
+Whole run on de357448 (this branch with v0.2.0 at cd4d9751): win-pc 2542 passed, 0 failed, 100 ignored; Mac mini 2202 passed, 0 failed, 123 ignored; packaging 20 of 20; `cargo fmt --all --check` clean; the plugin's `SKILL.md` equals the root one. Clippy first failed on both over one test of this round (`fetch_update`, deprecated in newer Rust); after 7e3b0750 clippy `-D warnings` was clean on both (win-pc default and stable) and the 19 beam tests passed on both.
+
+Not exercised: a physical iPhone or iPad (so D677, and D694 and D712 on a phone), a live Android heatmap beside a Simulator's (D667), beam between two Simulators.
+
+Seen on the machines: emulator-5562 exited during this round's cleanup (its log ends `DisplaySurfaceGlContextHelper context was preempted`; no `nvlddmkm` event in the 15 minutes) and was restarted with `pdv2 emu restart`.
