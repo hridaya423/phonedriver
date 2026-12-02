@@ -105,6 +105,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-12-02, D625 to D627 (`actor/act.rs`, the new `actor/typing.rs`, `core/device.rs`, `core/testing.rs`, `daemon/stop.rs`, `daemon/scope.rs`): on a Simulator a secret goes through a new door, `Device::set_field`, which sets the aimed field and sends no key. The property now draws sessions on a fake Simulator too (`sim` in 3 of 10), where the field setter maps the field it is given to the note or the password field; the fixed sessions run both ways and `every_kind_of_step_works_on_the_fake_phone` asserts two typed, one refused and two set there. `Call::FieldSet` holds a `TextInput`, so its `Debug` prints a count. On win-pc: `secret_property::` 4 passed, `--lib secrets` 6 passed, breaks B1 and B10 failed as they should. The sync commit is not moved.
 
+2026-12-02, D631 to D633: `why`'s reply gains `named`, the device's given name and what a report calls it, before the same mask at the end of `Daemon::why`; the other daemon change reads crash logs after an `open`. D633 turns XCTest's log off on a Simulator, outside the daemon: the live check is a search of the Simulator's log and files, not the property. `secret_property::` passed in the whole run on both machines; no break was run. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

@@ -650,7 +650,10 @@ pub struct ClipboardParams {
 pub struct AppParams {
     pub action: String,
     pub app: Option<String>,
+    /// For `install`: the app file's absolute path on the daemon's machine.
     pub path: Option<String>,
+    /// For `install`: the path as the caller wrote it, which is what a saved step keeps.
+    pub given: Option<String>,
     #[serde(default)]
     pub permissions: Vec<String>,
     pub payload: Option<String>,

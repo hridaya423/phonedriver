@@ -7315,3 +7315,70 @@ The 3:1 rule is replaced by D592.
 
 **Limits.** A recipe's taps are not read for meaning: one can open an address or press a button that buys or deletes. The reply of `pull` says to read it first.
 
+## D655. A path in a call is the caller's, resolved before it is sent (2026-12-02)
+
+**Found.** `apps install <relative path>` sent the path as written, and the daemon, which keeps the working directory of whichever command first started it, opened it there. Every other file a command names was read or written by the command line itself (`replay`, `save`, `camera show`, `location walk`, `listen -o`, `env --from` and `--save`, `why` and `bug`, `heatmap`, `compare`, `matrix`, `store-shots`, `screenshot -o`, `teach`, `ios setup --ddi`), made absolute before it was sent (`record start -o`, `bisect`, `dev`, `snapshot --source`'s folder), or names a file inside a folder that has to be absolute (`files`). `storage`, `drain`, `routes` and `perf` take no host path. `up --config` sent the path as written only to be shown by `status`.
+
+**Choice.** The command line and the MCP server send an install's `path` absolute, resolved against their own folder, and `given` with the path as written; the journal keeps `given`, so a saved run stays free of this machine's folders and a replay resolves it against the folder it runs in. `up` sends the config file's full path.
+
+**Rejected.** Sending only the absolute path: `save` would write the person's home folder into a file meant to be committed. Resolving a step's path against the steps file's folder: what replayed before did so only when the daemon happened to start there, and CI runs from the checkout's root.
+
+**Limits.** A client that speaks the daemon's protocol itself and sends a relative path is still read from the daemon's folder.
+
+## D656. An answered barrier that is late is a slow encoder, not a lost device (2026-12-02, amends D74)
+
+**Problem.** The replay action's Android job on `main` stopped with `device android:emulator-5554 disconnected` (the run on 0a1f775c: `record start` answered, and the `launch` after it failed 2.5 s later, 0.3 s of it spent in the device). Two runs of other commits lost a recording the same way and then missed a first video frame.
+
+**Found.** `caught_up` gave the agent 1.5 s to answer a `video_barrier`, and the barrier 1.5 s plus the agent's `wait_ms` to come back through the stream, and called anything later `DeviceGone`. The daemon then dropped the connection, which kills its own agent and ends a recording, and reconnected. On a fresh API 35 `swiftshader_indirect` guest, `record start` answered `disconnected` after 8.4 s; the guest's log shows the agent restarting the small stream after the error, so it was alive, and dying 0.7 s later, with no crash and no kill by the system. On a loaded API 37 emulator with the barrier's times logged, the agent answered all 78 barriers within 323 ms; 14 came back later than the old allowance (1 of 41 right after a boot, 13 of 37 later), the worst 13.1 s past `wait_ms`, and all 78 came.
+
+**Choice.** The agent keeps 1.5 s to answer: one that is gone does not. Once it has answered, the barrier is waited for 30 s longer than `wait_ms`, the margin a control request already has. The replay action keeps `adb devices -l` and the end of the adb server's log beside a run that stops on Linux.
+
+**Rejected.** Lengthening the answer's limit too: a killed agent with sockets still open (D74's reason for the barrier) is found by its silence, and no answer later than 323 ms was seen. Running the failed step again after the reconnect: the reconnect is what lost the recording, and a tap sent twice is another bug. Recording at the capped size on a software encoder: it changes what every emulator recording looks like, to avoid a verdict that was wrong.
+
+**Evidence.** Red then green: `device::barrier_tests::a_barrier_later_than_the_agent_guessed_is_waited_for_once_the_agent_has_answered`; `an_agent_that_answers_but_whose_stream_delivers_nothing_is_gone` and `an_agent_that_never_answers_is_gone_not_a_source_of_the_last_frame` still hold. Live, emulator-5558 with 6 busy loops in the guest, the testbed's two saved runs each inside a recording, old and new build in turn: the old build lost the recording 7 times and refused `record start` once in 8 runs; the new one 8 of 8 whole, no failed call.
+
+**Limits.** A video stream that stops while its agent still answers is now found after 30 s plus `wait_ms`, not 1.5 s. The CI run on 4587cfea failed differently, `adb refused host:transport:emulator-5554: device offline` while recording: adb itself had dropped the emulator, which this does not touch; its cause is not established, and nothing from the run said why, which is what the action now keeps. The workflow was not run on GitHub: nothing was pushed. The CI trace does not say which of the two waits ran out in the run on 0a1f775c.
+
+## D657. An iPad Simulator's home indicator is a bar too (2026-12-02, amends D283 and D392)
+
+**Found.** D392 refused nothing on an iPad that it should not have: its Evidence never ran one, and the claim that an iPad Simulator names no top bar was wrong, since D283 had found the iPad's status bar by hit test and `pixels` without `--region` kept and matched a baseline at once (iPad Pro 11-inch (M5), iOS 26.5, 834 x 1210). What did fail was the bottom: the home indicator, 270 x 5 points at y 1197 to 1202, is drawn for about a second after a launch and then faded. A baseline kept right after `simctl launch` and checked 4 s later failed 18 of 20, and 10 of 10 on a second run of the same build, each at `280,1192 (280x16)`.
+
+**Choice.** The bottom 20 points of a Simulator iPad whose device type says it has no Home button are one of its bars, as the bottom 34 are on such an iPhone (D277). `pixels` ends its default region there, and a change drawn wholly inside is not a tap's answer.
+
+**Rejected.** Excluding the strip in `pixels` alone: the same fading line would still count as what a tap changed, which is why the iPhone's strip is a bar. Waiting the indicator out before a baseline: it comes back with every launch.
+
+**Evidence.** Red then green: `device::tests::system_bars::an_ipad_with_no_home_button_has_its_indicator_s_strip`; `-p phonedriver-ios` 317 and 6 passed. Live, the same 20 rounds: 20 of 20 passed. Saved runs with no `--region`: a restart and the assertion 10 of 10, a restart, a tap and the assertion 10 of 10, mini load 17 to 81. Dark appearance, a changed label and another tab each exit 6; two taps in the tab bar and back matches the baseline.
+
+**Limits.** An iPad Simulator held sideways still names no bar and needs `--region`; it was not rotated here. Physical iPhones and iPads report no bars (D277) and need `--region`. Measured on one iPad model and iOS 26.5. What an app draws in the bottom 20 points of an iPad is not compared unless `--region` takes it in.
+
+## D631. A report names a device by its type or model, never by the name its owner gave it (2026-12-02, amends D292)
+
+**Why.** `why` and `bug` are made to be handed on, and a Simulator's `model` is its name: a report said `Device: pd-v3-demo, iOS 26.5`, and a person's name in it would have gone with it. The issue template asks for `phonedriver doctor`'s output, which listed Simulators by name and an iPhone by its owner's (`DeviceName`).
+
+**Choice.** A device whose `info().model` is a given name says what a report calls it (`Device::shared_model`: a Simulator, `<device type> Simulator`). The daemon keeps that with the kept calls, so a report after `release` has it too, and `why::shared` writes it as the model and replaces the name in every string. A `why` with no screen kept no longer takes an iPhone's model from its listing. `doctor` prints a Simulator's device type and an iPhone's model. `devices` still prints names: it is the list a device is picked from.
+
+**Proof.** `--test all replay::what_why_and_bug_write_holds_no_name_a_person_gave_the_device` (held and released: page, steps files, `bug --md`, README) and `doctor::tests::no_name_a_person_gave_a_device_is_printed_since_the_output_is_pasted_into_issues`, both red then green. On `pd-v3-demo`: the `bug` folder (README, steps, screenshot) and the `why` page and steps hold the Simulator's name, its UDID and the user name 0 times and say `iPhone 17 Pro Simulator`; `doctor` lists it as `iPhone 17 Pro Simulator (iOS 26.5)`.
+
+**Limits.** A name of 3 characters or fewer is replaced only where it is a whole value, and a name the app itself shows in a screenshot stays.
+
+## D632. A link that starts an app and crashes it names that app (2026-12-02)
+
+**Why.** D630 read the crash of the app that was in front. A link from the home screen or from another app that cold-starts its app and crashes it left only the home screen.
+
+**Choice.** An `open` whose front app did not crash is read for the app it started: the app the call named or the device says took the link (Android answers it), or on a Simulator, when the reply shows the home screen with no alert, the one installed app of the person's whose `Info.plist` claims the link's scheme. A crash report names it; with none, a Simulator app whose process is gone is said so, and `why` waits for the report (D393, D504).
+
+**Proof.** `--test all aimed_ios::an_address_that_starts_an_app_and_crashes_it_names_that_app` (from the home screen and from another app; running, unclaimed and twice-claimed schemes blame nothing), red then green. On `pd-v3-demo`, the testbed terminated, a link that crashes it opened from the home screen and from Settings: `crashed: dev.phonedriver.testbed` 5 of 5; a good link from both, no `crashed:`; `bug` waited for the report and marked the step.
+
+**Limits.** A scheme two installed apps claim, or a system app's, blames nothing on a Simulator. `http` links go to Safari. A crash later than the reply is not caught.
+
+## D633. XCTest's own log is off while phonedriver uses a Simulator's runner, so a secret in a field is not logged (2026-12-02)
+
+**Why.** `testmanagerd` writes the value of every field XCTest reads to the Simulator's unified log: `Checking '<the value>' for privileged AX value slot attributes`, and the element with its value. After `type --secret` into a plain field the reply's screen came from the runner (simio hands a screen with the keyboard up over to it), and so did each later read while the field held the value: 4 lines per call.
+
+**Choice.** Before the runner reads or types on a Simulator, its log subsystem `com.apple.dt.xctest` is set to `level:off` (`log config` inside the Simulator; the plist it writes is read first, so a Simulator already quiet costs no `simctl`). A mark in phonedriver's home remembers that this was ours, and the release of the device resets the subsystem; a daemon that was killed leaves that to the next one's release. Verification stays as it was.
+
+**Rejected.** Never reading the value back through the runner: it was the whole screen's read that logged it, then and at every later `snapshot`, not a read the check of a secret could skip. `set, not read back` would have lost the check and kept the leak.
+
+**Proof.** `phonedriver-ios` `xctests_log_*` (command and file), and live on `pd-v3-demo`: before, one `type --secret` into a plain field left 4 lines holding it in the Simulator's log. After, 12 runs (set and keys, plain and password fields, each followed by two `snapshot`s): 0 lines in the Simulator's log and the Mac's, the subsystem off while the daemon ran and back to its default after `daemon stop`; a run of 8 more with no log search left 0 of 19,113 files under the Simulator's data (the testbed's own folder aside) and the daemon's home holding a secret. A search of the log by the secret writes the search itself there, so the file count was taken without one.
+
+**Limits.** While it is off, XCTest's own log of anything else on that Simulator is not written either, a developer's own UI tests included. Another XCTest tool that reads the field after phonedriver released the device logs it. An iPhone's `testmanagerd` logs on the phone, where this cannot be set; not looked at, no phone was used. Setting it takes about 0.25 s, once per daemon at its first use of the runner; the reset at release is not waited for.
