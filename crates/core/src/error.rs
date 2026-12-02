@@ -687,6 +687,9 @@ pub fn needs_approval(
 /// Ends a `Refused` detail when some of the asked writes were made before the refusal; the writes follow it.
 pub const ALREADY_SET: &str = "; already set: ";
 
+/// Inside a `Refused` from a touch that was aimed at one app and would have landed on another (decision D362).
+pub const TOOK_THE_SCREEN: &str = " took the screen (";
+
 /// Starts a `Refused` from `demo off` that ran and left values not as they were (decision D315).
 pub const NOT_PUT_BACK: &str = "demo off could not put back: ";
 
@@ -780,7 +783,7 @@ impl Error {
                 format!("Pass `--device <id>` with one of: {}.", named.join(", "))
             }
             Error::DeviceGone { id } if id.to_string().starts_with("sim:") => format!(
-                "The Simulator was shut down or is restarting: `phonedriver boot {id}` starts it, then run the command again."
+                "The Simulator was shut down or is restarting: `phonedriver boot {id}` starts it, then run the command again. A call that was running when it went down may have acted: `phonedriver snapshot` shows the screen."
             ),
             Error::DeviceGone { .. } => {
                 "Reconnect the device, then run `phonedriver devices`.".into()
@@ -979,8 +982,17 @@ impl Error {
             Error::Unsupported {
                 op: Op::OpenUrl, ..
             } => "Use a link an installed app opens, such as `https:`, or `phonedriver launch` an app by name.".into(),
+            Error::Unsupported { op: Op::Page, .. } => {
+                "`phonedriver snapshot` lists a web view's text as the app draws it, and `phonedriver find` and `scroll --until` look further down it.".into()
+            }
             Error::Unsupported { op: Op::Ocr, .. } => {
                 "Use `phonedriver screenshot` to look at the screen instead.".into()
+            }
+            Error::Unsupported { op: Op::Record, .. } => {
+                "Use `phonedriver screenshot` for a still of the screen, or record on a device that can (`phonedriver devices` lists them).".into()
+            }
+            Error::Unsupported { op: Op::Demo, .. } => {
+                "Use an iOS Simulator or an Android device to dress a status bar; nothing was changed on this one.".into()
             }
             Error::Unsupported { .. } => {
                 "Run `phonedriver doctor` to see what this device supports.".into()
@@ -1018,6 +1030,9 @@ impl Error {
                 format!("Stop {holder}, then retry the command.")
             }
             Error::Transport { .. } => "Run `phonedriver doctor` to check the connection.".into(),
+            Error::Refused { detail } if detail.starts_with("an incoming call") && detail.contains(TOOK_THE_SCREEN) => "The person answers or declines the call on the phone; then run the same command again.".into(),
+            Error::Refused { detail } if detail.contains(TOOK_THE_SCREEN) => "`snapshot` shows what is in front; once the app you meant is there again, run the same command again.".into(),
+            Error::Refused { detail } if detail.starts_with("the screen turned off") || detail.starts_with("the screen locked") => "Wake the screen (a PIN lock needs the person), then run the same command again.".into(),
             Error::Refused { detail } if detail.contains(ALREADY_SET) => "Check what the message names before you run the command again: the writes it lists as already set were made, the rest were not.".into(),
             Error::Refused { detail } if detail.starts_with("the emulator console asks for a token") => "phonedriver reads the token from `.emulator_console_auth_token` in its home folder (`HOME`, or `USERPROFILE` on Windows). Copy that file from the home folder of the account that started the emulator, or run phonedriver with `HOME` set to that folder, then run the command again.".into(),
             Error::Refused { detail } if detail.starts_with(NOT_PUT_BACK) => "Run `phonedriver demo off` again: what was there before stays written down until each value is back.".into(),
@@ -1420,6 +1435,50 @@ mod tests {
     }
 
     #[test]
+    fn the_sdks_error_list_names_every_error_kind_with_its_code() {
+        let listed: Value =
+            serde_json::from_str(include_str!("../../../packaging/sdk/errors.json")).unwrap();
+        let mut listed: Vec<(i64, String)> = listed["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| Some((e["code"].as_i64()?, e["name"].as_str()?.to_string())))
+            .collect();
+        let mut served: Vec<(i64, String)> = all_errors()
+            .iter()
+            .map(|e| {
+                let (code, name) = code_of(e);
+                (i64::from(code), name.to_string())
+            })
+            .chain([
+                (-32027, "not_as_expected".to_string()),
+                (-32010, "version_mismatch".to_string()),
+                (-32039, "scope_mismatch".to_string()),
+                (-32602, "invalid_params".to_string()),
+            ])
+            .collect();
+        listed.sort();
+        served.sort();
+        served.dedup();
+        assert_eq!(
+            listed, served,
+            "packaging/sdk/errors.json and the daemon's error kinds differ; update errors.json and run node packaging/sdk/generate.mjs"
+        );
+    }
+
+    #[test]
+    fn a_recording_or_a_demo_a_phone_cannot_do_says_what_to_use_instead_of_doctor() {
+        let hint = |op| Error::Unsupported { op, reason: "x" }.hint();
+        assert!(
+            hint(Op::Record).contains("screenshot"),
+            "{}",
+            hint(Op::Record)
+        );
+        assert!(hint(Op::Demo).contains("Simulator"), "{}", hint(Op::Demo));
+        assert!(!hint(Op::Record).contains("doctor") && !hint(Op::Demo).contains("doctor"));
+    }
+
+    #[test]
     fn a_refusal_that_has_no_next_step_of_its_own_carries_no_hint() {
         let plain = Error::Refused {
             detail: "no recording is running; `record start` begins one".into(),
@@ -1488,6 +1547,17 @@ mod tests {
         assert_eq!(v["data"]["action"]["kind"], json!("approve_system_prompt"));
         assert_eq!(v["data"]["action"]["text"], json!("Use Face ID?"));
         assert!(v["message"].as_str().unwrap().contains("Use Face ID?"));
+    }
+
+    #[test]
+    fn a_page_a_device_cannot_read_whole_sends_the_reader_to_snapshot_and_not_doctor() {
+        let e = Error::Unsupported {
+            op: Op::Page,
+            reason: "this device's web pages cannot be read whole",
+        };
+        let hint = e.hint();
+        assert!(hint.contains("`phonedriver snapshot`"), "{hint}");
+        assert!(!hint.contains("doctor"), "{hint}");
     }
 
     #[test]
@@ -1567,6 +1637,7 @@ mod tests {
             "{}",
             e.hint()
         );
+        assert!(e.hint().contains("may have acted"), "{}", e.hint());
         let e = Error::DeviceGone {
             id: "android:emulator-5554".into(),
         };

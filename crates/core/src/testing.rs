@@ -115,6 +115,7 @@ pub struct FakeDevice {
     motion: Option<std::sync::Arc<crate::motion::Tracker>>,
     requests: Option<std::sync::Arc<crate::requests::Requests>>,
     watches: bool,
+    watch_restarts: bool,
     watched: Mutex<Option<AppId>>,
     shell: Mutex<ShellReply>,
     page: Mutex<Option<WebPage>>,
@@ -217,6 +218,7 @@ impl FakeDevice {
             motion: None,
             requests: None,
             watches: false,
+            watch_restarts: true,
             watched: Mutex::new(None),
             shell: Mutex::new(ShellReply::default()),
             page: Mutex::new(None),
@@ -391,6 +393,11 @@ impl FakeDevice {
     pub fn set_launch_takes(&self, reads: usize) {
         self.launch_reads
             .store(reads, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The app in front, as `foreground` reports it until a launch changes it.
+    pub fn set_foreground(&self, app: Option<AppId>) {
+        *lock(&self.foreground) = app;
     }
 
     /// The app `open_url` reports as handling a link that names no app.
@@ -723,6 +730,12 @@ impl FakeDevice {
         self.with_requests()
     }
 
+    /// A device that hears an app's requests from outside it, so an app that runs is watched without a restart.
+    pub fn with_watch_from_outside(mut self) -> FakeDevice {
+        self.watch_restarts = false;
+        self.with_watched_launches()
+    }
+
     pub fn request_log(&self) -> std::sync::Arc<crate::requests::Requests> {
         self.requests
             .clone()
@@ -1004,6 +1017,10 @@ impl Device for FakeDevice {
 
     fn watches_launches(&self) -> bool {
         self.watches
+    }
+
+    fn watch_needs_restart(&self) -> bool {
+        self.watch_restarts
     }
 
     async fn watching(&self, app: &AppId) -> Result<bool> {

@@ -1,0 +1,175 @@
+{
+ "version": 1,
+ "errors": [
+  {
+   "code": -32001,
+   "name": "no_device",
+   "doc": "No device is connected, or none was named."
+  },
+  {
+   "code": -32002,
+   "name": "ambiguous_device",
+   "doc": "More than one device is connected and none was named."
+  },
+  {
+   "code": -32003,
+   "name": "device_gone",
+   "doc": "The device went away."
+  },
+  {
+   "code": -32004,
+   "name": "device_busy",
+   "doc": "Another session holds the device."
+  },
+  {
+   "code": -32005,
+   "name": "needs_user",
+   "doc": "A person has to do something on the device."
+  },
+  {
+   "code": -32006,
+   "name": "stale_ref",
+   "doc": "A @ref names an element the screen no longer has; `screen` is what changed."
+  },
+  {
+   "code": -32007,
+   "name": "not_found",
+   "doc": "No element matches; `screen` is the screen now."
+  },
+  {
+   "code": -32008,
+   "name": "ambiguous",
+   "doc": "More than one element matches."
+  },
+  {
+   "code": -32009,
+   "name": "off_screen",
+   "doc": "The element is off the screen or behind the keyboard."
+  },
+  {
+   "code": -32010,
+   "name": "version_mismatch",
+   "doc": "The daemon and the client are different versions."
+  },
+  {
+   "code": -32011,
+   "name": "unsupported",
+   "doc": "The device or the app cannot do this."
+  },
+  {
+   "code": -32012,
+   "name": "not_settled",
+   "doc": "The screen did not settle."
+  },
+  {
+   "code": -32013,
+   "name": "timeout",
+   "doc": "What was waited for did not happen in time."
+  },
+  {
+   "code": -32014,
+   "name": "automation_conflict",
+   "doc": "Another automation holds the device."
+  },
+  {
+   "code": -32015,
+   "name": "transport",
+   "doc": "The link to the device failed."
+  },
+  {
+   "code": -32016,
+   "name": "not_reached",
+   "doc": "A scroll ended before it reached its target; `data.end` says how."
+  },
+  {
+   "code": -32017,
+   "name": "no_app",
+   "doc": "No installed app has that name; `data.similar` lists near ones."
+  },
+  {
+   "code": -32018,
+   "name": "unknown_key",
+   "doc": "`press` got a key it does not know; `data.valid` lists them."
+  },
+  {
+   "code": -32019,
+   "name": "needs_approval",
+   "doc": "The action spends money, deletes or sends, and no one approved it."
+  },
+  {
+   "code": -32020,
+   "name": "secret_field",
+   "doc": "Plain text was typed into a password or code field."
+  },
+  {
+   "code": -32021,
+   "name": "device_driven",
+   "doc": "Another phonedriver daemon owns the device's agent."
+  },
+  {
+   "code": -32022,
+   "name": "disabled",
+   "doc": "The element is disabled."
+  },
+  {
+   "code": -32023,
+   "name": "not_focused",
+   "doc": "`type` found no focused field."
+  },
+  {
+   "code": -32024,
+   "name": "point_off_screen",
+   "doc": "An x,y point is outside the screen."
+  },
+  {
+   "code": -32025,
+   "name": "refused",
+   "doc": "The device answered and did not do what was asked."
+  },
+  {
+   "code": -32026,
+   "name": "crashed",
+   "doc": "The daemon failed partway through the call."
+  },
+  {
+   "code": -32027,
+   "name": "not_as_expected",
+   "doc": "A `check` read another value than `equals`."
+  },
+  {
+   "code": -32028,
+   "name": "not_picked",
+   "doc": "A picker could not be set."
+  },
+  {
+   "code": -32029,
+   "name": "not_set",
+   "doc": "A field of a `set` read back as something else."
+  },
+  {
+   "code": -32030,
+   "name": "handed_back",
+   "doc": "A person took the device over and handed it back."
+  },
+  {
+   "code": -32031,
+   "name": "user_stopped",
+   "doc": "The person stopped the agent on this device."
+  },
+  {
+   "code": -32039,
+   "name": "scope_mismatch",
+   "doc": "The daemon was started with another app scope."
+  },
+  {
+   "code": -32602,
+   "name": "invalid_params",
+   "doc": "The arguments do not fit the tool."
+  },
+  {
+   "code": null,
+   "name": "assertion_failed",
+   "doc": "An `assert` did not hold; `data` has kind, expected, actual, waited_ms. Not built yet: waits for agent ci."
+  }
+ ]
+}

@@ -158,6 +158,9 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
         ],
     ),
     ("daemon", ALL_GLOBALS),
+    ("up", ALL_GLOBALS),
+    ("down", ALL_GLOBALS),
+    ("status", ALL_GLOBALS),
     ("doctor", ALL_GLOBALS),
     ("pair", ALL_GLOBALS),
     (
@@ -884,7 +887,23 @@ pub(crate) enum Verb {
         /// Keep a copy of every screenshot next to the trace file.
         #[arg(long, env = "PHONEDRIVER_TRACE_SCREENS", value_parser = BoolishValueParser::new())]
         trace_screens: bool,
+        /// The host's side of the farm: speak the daemon's protocol on stdin and stdout, for `ssh host phonedriver daemon --stdio`.
+        #[arg(long, conflicts_with = "detach")]
+        stdio: bool,
+        /// With `--stdio`: set NAME=VALUE for the daemon it starts (`phonedriver.toml` names them).
+        #[arg(long, requires = "stdio", value_name = "NAME=VALUE")]
+        env: Vec<String>,
     },
+    /// Connect to every host in phonedriver.toml and keep the links up, so their devices work like local ones: `--device host/android:emulator-5554`.
+    Up {
+        /// The file to read, instead of the nearest phonedriver.toml.
+        #[arg(long, value_name = "FILE")]
+        config: Option<PathBuf>,
+    },
+    /// Close the links `up` made. The daemons on the hosts keep running and end on their own when idle.
+    Down,
+    /// Show each host of the farm: up or down, its version and devices, and why it is down.
+    Status,
     /// Check adb, Android devices and their agent, Xcode, booted simulators and their runners, attached iPhones, and the daemon socket; each line says ok, warn or fail, with a fix. Emulators and Simulators that no live session holds are probed; a physical phone or tablet, or a device another session holds, is listed and left alone. With `--device`, only that device is probed.
     Doctor {
         /// Also probe physical phones and tablets, which are otherwise only listed. A device another live session holds is still left alone unless `--device` names it.
@@ -1017,6 +1036,12 @@ pub fn run(cli: Cli) -> ExitCode {
             ..
         } => stop_daemon(),
         Verb::Daemon {
+            stdio: true, env, ..
+        } => run_stdio(&env),
+        Verb::Up { config } => crate::farm::report::up(config),
+        Verb::Down => crate::farm::report::down(),
+        Verb::Status => crate::farm::report::status(),
+        Verb::Daemon {
             trace_full,
             trace_screens,
             ..
@@ -1062,7 +1087,9 @@ pub fn run(cli: Cli) -> ExitCode {
             register_only,
             skill,
         ),
-        Verb::Start { yes } => crate::start::run(&socket::home(), cli.device.as_deref(), yes),
+        Verb::Start { yes } => {
+            crate::start::run(&socket::home(), cli.device.as_deref(), yes, &cli.session)
+        }
         Verb::Skill => {
             print!("{}", crate::init::SKILL);
             ExitCode::SUCCESS
@@ -1340,11 +1367,22 @@ fn read_secret() -> Result<String, String> {
             buf
         }
     };
-    Ok(text
+    secret_of(&text)
+}
+
+fn secret_of(text: &str) -> Result<String, String> {
+    let secret = text
         .strip_suffix("\r\n")
         .or_else(|| text.strip_suffix('\n'))
-        .unwrap_or(&text)
-        .to_string())
+        .unwrap_or(text);
+    if secret.is_empty() {
+        return Err("the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is not set; nothing was typed\nexample: echo -n \"$PW\" | phonedriver type --secret --into @e3".into());
+    }
+    Ok(secret.to_string())
+}
+
+fn blank_name(file: &std::path::Path) -> bool {
+    file.to_string_lossy().trim().is_empty()
 }
 
 fn set_target(field: &str) -> Result<Value, Failure> {
@@ -1511,6 +1549,7 @@ async fn execute_verb(
                     .filter_map(|d| d["id"].as_str())
                     .collect();
                 with_default_device(device_table(&result), g.device.as_deref(), &listed)
+                    .map_err(Failure::Local)?
             };
             if hidden > 0 {
                 out.push_str(&format!(
@@ -1784,6 +1823,9 @@ async fn execute_verb(
             let r = client.call("shell", with(p)).await?;
             show_shell(&r, g.json)
         }
+        Verb::Save { file, .. } if blank_name(&file) => Err(Failure::Local(
+            "save needs a file name and this one is blank; nothing was saved".into(),
+        )),
         Verb::Save { file, people } if !people.is_empty() => {
             save_scene(client, &with, &file, &people, g).await
         }
@@ -2212,14 +2254,20 @@ async fn execute_verb(
                     format!("{} = {} (was {})", text("key"), text("set"), text("was"))
                 })
                 .collect();
-            Ok(if left.is_empty() {
-                "released".into()
+            let mut text = if left.is_empty() {
+                "released".to_string()
             } else {
                 format!(
                     "released\nsettings phonedriver changed and has not put back: {}\n`setting restore` writes them back; leave them when the change was the task",
                     left.join(", ")
                 )
-            })
+            };
+            if let Some(path) = r["recording_ended"]["path"].as_str() {
+                text.push_str(&format!(
+                    "\nthe recording ended with the release and is saved to {path}; `record stop` prints its details"
+                ));
+            }
+            Ok(text)
         }
         Verb::Resume => {
             // On Windows, asking the MCP server's stdin whether it is a terminal waits for the server's own pending read.
@@ -2259,6 +2307,9 @@ async fn execute_verb(
         #[cfg(feature = "android")]
         Verb::Pair | Verb::Untether => Ok(String::new()),
         Verb::Daemon { .. }
+        | Verb::Up { .. }
+        | Verb::Down
+        | Verb::Status
         | Verb::Dev { .. }
         | Verb::Doctor { .. }
         | Verb::Init { .. }
@@ -3015,18 +3066,24 @@ fn decode<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, Failure> {
         .map_err(|e| Failure::Local(format!("the daemon sent an unexpected reply: {e}")))
 }
 
-fn with_default_device(table: String, default: Option<&str>, listed: &[&str]) -> String {
+fn with_default_device(
+    table: String,
+    default: Option<&str>,
+    listed: &[&str],
+) -> Result<String, String> {
     let here = |id: &str| {
         listed
             .iter()
             .any(|l| *l == id || l.split_once(':').is_some_and(|(_, bare)| bare == id))
     };
     match default {
-        Some(id) if here(id) => {
-            format!("{table}\ndefault device: {id} (used when `device` is omitted)")
-        }
-        Some(id) => format!("{table}\ndefault device: {id}, which is not one of these"),
-        None => table,
+        Some(id) if here(id) => Ok(format!(
+            "{table}\ndefault device: {id} (used when `device` is omitted)"
+        )),
+        Some(id) => Err(format!(
+            "device {id} is not connected\nhint: `phonedriver devices` with no `--device` lists what is connected."
+        )),
+        None => Ok(table),
     }
 }
 
@@ -3933,6 +3990,17 @@ impl Replay {
                 why.push_str(&format!(": {shows}"));
             }
             if let Some(hint) = u["hint"].as_str() {
+                why.push_str(&format!(" ({hint})"));
+            }
+            return Err(refused(&why));
+        }
+        if r["verified"] == false
+            && r["summary"]
+                .as_str()
+                .is_some_and(|w| w.starts_with(crate::wire::NOT_CONFIRMED))
+        {
+            let mut why = r["summary"].as_str().unwrap_or_default().to_string();
+            if let Some(hint) = r["unverified"]["hint"].as_str() {
                 why.push_str(&format!(" ({hint})"));
             }
             return Err(refused(&why));
@@ -5019,8 +5087,15 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         return Ok(result.to_string());
     }
     let r: ActionResult = decode(result)?;
-    let mut head = format!("ok {}", r.summary);
+    let unconfirmed =
+        r.verified == Some(false) && r.summary.starts_with(crate::wire::NOT_CONFIRMED);
+    let mut head = if unconfirmed {
+        r.summary.clone()
+    } else {
+        format!("ok {}", r.summary)
+    };
     match (&r.verified, &r.unverified) {
+        _ if unconfirmed => {}
         (Some(true), _) => head.push_str(" · verified"),
         (Some(false), Some(u)) => head.push_str(&format!(" · NOT verified: {}", u.shows)),
         (Some(false), None) => head.push_str(" · NOT verified"),
@@ -5129,7 +5204,14 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         && (r.summary.starts_with("tapped") || r.summary.starts_with("long-pressed"))
     {
         out.push_str("\nhint: nothing changed; the tap may have missed, or changed only what the element list does not show (a web checkbox): `phonedriver screenshot` shows the picture");
-    } else if r.settled && !r.changed && net.is_empty() && r.summary != "screen settled" {
+    } else if r.settled
+        && !r.changed
+        && net.is_empty()
+        && !matches!(
+            r.summary.as_str(),
+            "screen settled" | "keyboard already hidden"
+        )
+    {
         out.push_str(
             "\nhint: nothing changed on screen: `phonedriver screenshot` shows the picture",
         );
@@ -5224,6 +5306,24 @@ fn daemon_runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .thread_stack_size(DAEMON_STACK)
         .enable_all()
         .build()
+}
+
+fn run_stdio(env: &[String]) -> ExitCode {
+    if let Err(why) = crate::farm::bridge::apply_env(env) {
+        eprintln!("error: {why}");
+        return ExitCode::from(2);
+    }
+    let Ok(rt) = daemon_runtime() else {
+        eprintln!("error: cannot start the async runtime");
+        return ExitCode::from(1);
+    };
+    match rt.block_on(crate::farm::bridge::run()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("error: {why}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn run_daemon(trace: TraceOptions) -> ExitCode {
@@ -5494,6 +5594,16 @@ mod tests {
             "{}",
             said("screen settled")
         );
+    }
+
+    #[test]
+    fn an_empty_secret_is_refused_and_a_blank_file_name_is_not_a_name() {
+        assert_eq!(secret_of("hunter2\n").as_deref(), Ok("hunter2"));
+        assert_eq!(secret_of(" a b ").as_deref(), Ok(" a b "));
+        assert!(secret_of("").unwrap_err().contains("secret is empty"));
+        assert!(secret_of("\n").is_err() && secret_of("\r\n").is_err());
+        assert!(blank_name(std::path::Path::new("")) && blank_name(std::path::Path::new("  ")));
+        assert!(!blank_name(std::path::Path::new("a b.steps")));
     }
 
     /// Issue #41: a saved contact flow ended with `wait "{{first}} {{last}}"`, which passed with the wrong number.
@@ -6074,6 +6184,14 @@ mod tests {
     }
 
     #[test]
+    fn a_keyboard_that_was_already_hidden_does_not_say_nothing_changed() {
+        let mut v = action(false, "diff", "");
+        v["summary"] = json!("keyboard already hidden");
+        let shown = show_action(&v, false).unwrap();
+        assert!(!shown.contains("hint:"), "{shown}");
+    }
+
+    #[test]
     fn a_lock_that_changed_nothing_says_the_screen_is_off_and_the_next_action_wakes_it() {
         let mut v = action(false, "diff", "");
         v["summary"] = json!("pressed lock");
@@ -6267,17 +6385,32 @@ mod tests {
         let listed = ["android:a"];
         assert!(
             with_default_device(table.clone(), Some("android:a"), &listed)
+                .unwrap()
                 .ends_with("default device: android:a (used when `device` is omitted)")
         );
         assert!(
             with_default_device(table.clone(), Some("a"), &listed)
+                .unwrap()
                 .ends_with("default device: a (used when `device` is omitted)")
         );
-        assert!(
-            with_default_device(table.clone(), Some("android:emulator-9999"), &listed)
-                .ends_with("default device: android:emulator-9999, which is not one of these")
+        assert_eq!(
+            with_default_device(table.clone(), None, &listed).unwrap(),
+            table
         );
-        assert_eq!(with_default_device(table.clone(), None, &listed), table);
+    }
+
+    #[test]
+    fn devices_asked_for_one_that_is_not_connected_says_so_and_lists_no_other() {
+        let table = "ID\nsim:S  iPhone".to_string();
+        let said = with_default_device(table, Some("ios:00008110-ABC"), &["sim:S"]).unwrap_err();
+        assert!(
+            said.starts_with("device ios:00008110-ABC is not connected\nhint: "),
+            "{said}"
+        );
+        assert!(
+            !said.contains("sim:S") && !said.contains("iPhone"),
+            "{said}"
+        );
     }
 
     #[test]

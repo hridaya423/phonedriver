@@ -1941,6 +1941,53 @@ async fn logs_take_since_and_replay_takes_screens_inside_its_folder_and_snapshot
 }
 
 #[tokio::test]
+async fn replay_fails_a_tap_that_did_not_select_its_tab() {
+    let bar = |selected: &str| {
+        let flag = |l: &str| if l == selected { "vVes" } else { "vVe" };
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+            {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+            {{"p":0,"w":1,"cls":"com.google.android.material.tabs.TabLayout$TabView","text":"Home","b":[0,700,180,760],"f":"{}","a":["tap"]}},
+            {{"p":0,"w":1,"cls":"com.google.android.material.tabs.TabLayout$TabView","text":"Search","b":[180,700,360,760],"f":"{}","a":["tap"]}}]}}"#,
+            flag("Home"),
+            flag("Search")
+        );
+        phonedriver_core::raw::RawTree::from_android_json(
+            &json,
+            phonedriver_core::geometry::Scale { density: 1.0 },
+        )
+        .unwrap()
+    };
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![bar(
+        "Home",
+    )]));
+    let rig = rig_with(fake.clone()).await;
+    let file = rig.home.path().join("tab.steps");
+    std::fs::write(
+        &file,
+        format!(
+            "{}\n",
+            json!({"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "Search"}}}, "changed": true})
+        ),
+    )
+    .unwrap();
+    let path = file.to_str().unwrap();
+    let r = rig.call("replay", json!({"file": path})).await;
+    let text = texts(&r).join("\n");
+    assert_eq!(r.is_error, Some(true), "{text}");
+    assert!(
+        text.starts_with(
+            "step 1 of 1 (tap \"Search\") failed: not confirmed: \"Search\" is not selected"
+        ),
+        "{text}"
+    );
+    fake.set_tree(bar("Home"));
+    fake.on_gesture(move |_| Some(vec![bar("Search")]));
+    let r = rig.call("replay", json!({"file": path})).await;
+    assert!(texts(&r)[0].starts_with("replayed 1 step in "), "{r:?}");
+}
+
+#[tokio::test]
 async fn replay_saves_only_a_steps_file_inside_its_folder_and_over_nothing_but_steps() {
     let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![tree(&[
         "One",
@@ -3000,5 +3047,180 @@ async fn a_secret_set_over_mcp_reaches_no_reply_no_trace_and_no_file() {
             "{} holds the secret",
             f.display()
         );
+    }
+}
+
+fn refusal(r: &CallToolResult) -> Value {
+    Value::Object(r.meta.as_ref().expect("no _meta on the result").0.clone())["phonedriver"].clone()
+}
+
+#[tokio::test]
+async fn a_refused_tool_result_carries_its_code_name_and_data_in_meta() {
+    let rig = rig(vec![tree(&["One"])]).await;
+    rig.call("snapshot", json!({})).await;
+    let missing = rig.call("tap", json!({"target": "Nothing here"})).await;
+    assert_eq!(missing.is_error, Some(true), "{missing:?}");
+    let m = refusal(&missing);
+    assert_eq!(m["code"], json!(-32007), "{m}");
+    assert_eq!(m["name"], json!("not_found"), "{m}");
+    assert!(m["hint"].as_str().is_some_and(|h| !h.is_empty()), "{m}");
+    let text = &texts(&missing)[0];
+    assert!(text.starts_with(m["message"].as_str().unwrap()), "{m}");
+    assert!(
+        text.contains(&format!("hint: {}", m["hint"].as_str().unwrap())),
+        "{m}"
+    );
+    assert!(m["screen"].is_string(), "{m}");
+    for k in ["screen", "code_name", "hint"] {
+        assert!(m["data"].get(k).is_none(), "{m}");
+    }
+
+    let unknown = rig
+        .call("tap", json!({"target": "One", "colour": "red"}))
+        .await;
+    assert_eq!(unknown.is_error, Some(true), "{unknown:?}");
+    assert_eq!(refusal(&unknown)["code"], json!(-32602));
+    assert_eq!(refusal(&unknown)["name"], json!("invalid_params"));
+
+    let ok = rig.call("snapshot", json!({})).await;
+    assert!(ok.meta.is_none(), "{ok:?}");
+}
+
+#[tokio::test]
+async fn a_failed_check_step_in_a_batch_is_not_as_expected_with_the_reading_in_meta() {
+    let rig = rig(vec![tree(&["One"])]).await;
+    rig.call("snapshot", json!({})).await;
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [{"tool": "check", "target": "One", "equals": "Two"}]}),
+        )
+        .await;
+    assert_eq!(r.is_error, Some(true), "{r:?}");
+    let m = refusal(&r);
+    assert_eq!(m["code"], json!(-32027), "{m}");
+    assert_eq!(m["name"], json!("not_as_expected"), "{m}");
+    assert_eq!(m["data"]["expected"], json!("Two"), "{m}");
+}
+
+#[tokio::test]
+async fn a_secret_that_fails_to_type_is_not_in_the_refusal_meta() {
+    let rig = rig(vec![tree(&["One"])]).await;
+    rig.call("snapshot", json!({})).await;
+    let r = rig
+        .call(
+            "type",
+            json!({"text": "hunter2-hunter2", "into": "Nothing", "secret": true}),
+        )
+        .await;
+    assert_eq!(r.is_error, Some(true), "{r:?}");
+    assert!(!serde_json::to_string(&r).unwrap().contains("hunter2"));
+}
+
+#[tokio::test]
+async fn the_sdks_verbs_are_tools_the_server_has_and_arguments_it_takes() {
+    use std::collections::BTreeSet;
+    let spec: Value =
+        serde_json::from_str(include_str!("../../../packaging/sdk/verbs.json")).unwrap();
+    let sample = |t: &str| -> Value {
+        match t {
+            "string" => json!("One"),
+            "int" => json!(1),
+            "number" => json!(0.5),
+            "bool" => json!(true),
+            "string[]" => json!(["One"]),
+            "map" => json!({"k": "v"}),
+            "fields" => json!([{"field": "One", "value": "x"}]),
+            t if t.starts_with("enum:") => json!(t[5..].split('|').next().unwrap()),
+            t => panic!("verbs.json has a type this test does not know: {t}"),
+        }
+    };
+    let rig = rig(vec![tree(&["One", "Two"])]).await;
+    rig.call("snapshot", json!({})).await;
+    let mut used: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for v in spec["verbs"].as_array().unwrap() {
+        let name = v["name"].as_str().unwrap();
+        let tool = v["tool"].as_str().unwrap();
+        let mut base = v["fixed"].as_object().cloned().unwrap_or_default();
+        for p in v["positional"].as_array().unwrap() {
+            let wire = p["wire"].as_str().or(p["name"].as_str()).unwrap();
+            base.insert(wire.into(), sample(p["type"].as_str().unwrap()));
+        }
+        let mut tries: Vec<(Option<String>, serde_json::Map<String, Value>)> =
+            vec![(None, base.clone())];
+        for o in v["options"].as_array().unwrap() {
+            let mut args = base.clone();
+            let wire = o["name"].as_str().unwrap();
+            args.insert(wire.into(), sample(o["type"].as_str().unwrap()));
+            tries.push((Some(wire.into()), args));
+        }
+        for (option, args) in tries {
+            let (called, args) = match v["step"].as_str() {
+                Some(step) => {
+                    let mut s = args.clone();
+                    s.insert("tool".into(), json!(step));
+                    ("batch", json!({"steps": [s]}))
+                }
+                None => (tool, Value::Object(args.clone())),
+            };
+            let r = rig
+                .call(Box::leak(called.to_string().into_boxed_str()), args.clone())
+                .await;
+            let said = texts(&r).join("\n");
+            for refused in [
+                "do not fit the tool",
+                "unknown field",
+                "missing field",
+                "no such tool",
+                "wrong type",
+            ] {
+                assert!(
+                    !said.contains(refused),
+                    "{name} with {option:?} is not what the server takes ({refused}): {said}"
+                );
+            }
+            let entry = used.entry(called.to_string()).or_default();
+            if v["step"].is_null() {
+                entry.extend(args.as_object().unwrap().keys().cloned());
+            } else {
+                entry.insert("steps".into());
+            }
+        }
+    }
+    let skipped = |tool: &str| -> BTreeSet<String> {
+        spec["not_in_sdk"][tool]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|a| a.as_str().unwrap().to_string())
+            .collect()
+    };
+    let unwrapped: BTreeSet<&str> = spec["unwrapped_tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_str().unwrap())
+        .collect();
+    for t in rig.client.list_all_tools().await.unwrap() {
+        let tool = t.name.to_string();
+        let Some(mine) = used.get(&tool) else {
+            assert!(
+                unwrapped.contains(tool.as_str()),
+                "the server has a tool `{tool}` that packaging/sdk/verbs.json neither wraps nor lists under unwrapped_tools"
+            );
+            continue;
+        };
+        let listed: BTreeSet<String> = t
+            .input_schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .map(|p| p.keys().cloned().collect())
+            .unwrap_or_default();
+        for arg in listed {
+            assert!(
+                mine.contains(&arg) || arg == "device" || skipped(&tool).contains(&arg),
+                "`{tool}` takes `{arg}` and packaging/sdk/verbs.json neither has it nor lists it under not_in_sdk"
+            );
+        }
     }
 }

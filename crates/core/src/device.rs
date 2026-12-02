@@ -489,6 +489,11 @@ pub trait Device: Send + Sync {
     fn watches_launches(&self) -> bool {
         false
     }
+    /// Whether an app that runs without being watched must be stopped to be watched; false where the requests are
+    /// heard from outside the app.
+    fn watch_needs_restart(&self) -> bool {
+        true
+    }
     /// Whether `app` runs now under a launch made for its requests.
     async fn watching(&self, _app: &AppId) -> Result<bool> {
         Ok(false)
