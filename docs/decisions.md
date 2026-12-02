@@ -5744,3 +5744,59 @@ So the answer is a file and line, not a component name, for every element that h
 **Evidence.** With the sim's own `log` binary and the app's predicate, 40 `RAW-SEND` rows in 20 s of two taps, and 0 with the clause. A password typed with `--secret` and sent in a path and a query: `net GET 127.0.0.1:49232/api/code/•••?code=… 401 in 9 ms` in the tap's reply, in `wait request:` and in `logs --net`; the secret is in no file of the daemon's home and not in the `why` page or its steps.
 
 **Limits.** The wire dump is in the Simulator's log for as long as that log keeps debug entries, readable by anything else that reads it; a person who starts an app with `net` accepts that for their own Simulator. The WebInspector route for a page in Safari or a `WKWebView` on a phone is not built.
+
+## D395. The SDKs speak MCP over stdio to a `phonedriver mcp` child (2026-12-02)
+
+**Found.** Plan item 56 asks for a TypeScript and a Python client so a team can write a mobile test in its own language. Three transports already exist: the daemon's socket (protocol.md section 1), the CLI with `--json`, and the MCP server.
+
+**Choice.** `connect()` starts `phonedriver mcp` and speaks MCP's JSON-RPC lines over its stdio. The child is one phonedriver session, so the lease on the device lasts as long as the child and ends when its stdio closes, even when the test process is killed. Arguments are JSON, so there is no quoting and secret text never reaches a command line. Both SDKs need only a child process and JSON. The daemon socket was rejected because a client of it must redo what the CLI and MCP server do (target parsing, the approval guard, starting the daemon, named pipes on Windows, which Python's standard library cannot open as a socket). The CLI was rejected because each call is a process, a session's lease lapses between calls, and a refusal comes back as text and an exit status with no kind.
+
+**Limits.** The server runs one call at a time, so the SDKs queue calls on one phone. A result is text (what the CLI prints) plus images; the SDKs parse only what a test needs (element lines, a `check` reading).
+
+## D396. A refused tool result carries its kind in `_meta.phonedriver` (2026-12-02)
+
+**Found.** An MCP tool refusal was a text block and `isError`: the code (`not_found`, `ambiguous`, `not_as_expected`) was lost, so a client could tell a missing element from a device that went away only by reading English.
+
+**Choice.** A failed tool result, an MCP-level argument error and the "Needs the human's approval" result also carry `_meta: {phonedriver: {code, name, message, hint, screen, data}}`, taken from the error the daemon sent: `code` and `name` as in protocol.md's table, `message` and `hint` in tool vocabulary as the text shows them, `screen` the screen at the failure when the daemon sent one, `data` the rest (`valid`, `similar`, `expected`). The text a model reads is unchanged, and so is its size, since clients do not put `_meta` in front of a model. A failure of the client side of the call (no daemon) has `name: "local"` and no code.
+
+**Evidence.** `mcp::a_refused_tool_result_carries_its_code_name_and_data_in_meta`, `a_failed_check_step_in_a_batch_is_not_as_expected_with_the_reading_in_meta`, `a_secret_that_fails_to_type_is_not_in_the_refusal_meta` and `guard::*::a_dismissed_prompt_is_no_answer_and_names_the_way_forward` failed first (no `_meta`), then passed.
+
+**Limits.** The daemon's `data` is passed as it is, so a new field of an error appears in `_meta` without a change here; every `data` field is already in the error's text or hint, which the secrets property covers.
+
+## D397. One description generates both SDKs, and a server test keeps it in step (2026-12-02)
+
+**Choice.** `packaging/sdk/verbs.json` lists each verb (the MCP tool it calls, its fixed arguments, its positional and optional arguments with types, what its reply is parsed into) and `errors.json` the error kinds. `generate.mjs` writes `sdk-ts/src/generated.ts` and `sdk-py/phonedriver/_generated.py` from them; `generate.mjs --check` fails on a stale file. `mcp::the_sdks_verbs_are_tools_the_server_has_and_arguments_it_takes` calls every verb with each argument alone through the server's rig and fails on `unknown field`, `missing field` or a type the server does not take; it also fails when the server has a tool, or a tool an argument, that the file neither wraps nor lists under `unwrapped_tools` or `not_in_sdk`. A rename in either direction is red in the Rust whole run, with no device.
+
+**Evidence.** With `restart` renamed `restart_now` in `verbs.json` the test failed with `unknown field restart_now, expected one of device, app, url, grant, restart, ...`; with the file restored it passed.
+
+**Limits.** The test sees the arguments the server takes, not what they mean: an argument whose meaning changes is a live-test failure, not this one.
+
+## D398. Results are text, with a few parsers (2026-12-02)
+
+**Choice.** Every call returns a `Reply` with `.text`, exactly what the CLI prints, and its images. `find` returns the element lines parsed into `{ref, role, label, line}`; `check` returns a `Reading {label, value, shown}` read from `"Total" = "€24.99"` or `"Order placed" is shown`; `screenshot` returns a `Screenshot` with `.png` and `.save`. Nothing else is parsed: the server has no structured result, and a parser of the screen text would be a second implementation of what `snapshot` prints.
+
+## D399. One error class per kind, with the server's own text (2026-12-02)
+
+**Choice.** `PhonedriverError` has `code`, `kind`, `reason`, `hint`, `screen` and `data`; each kind in `errors.json` is a subclass (`NotFound`, `Ambiguous`, ...). Its message is the text the server sent (reason, `hint:` line, `screen now` block), so a test runner's failure output reads as the CLI's. A result with no `_meta` that is an error, or a kind this SDK does not know, is the base class with `kind` `failed` or the name sent. `ServerError` is a binary that cannot be started, exits, or does not answer within `callTimeoutMs` (300 s). In Python `AssertionFailed` is also an `AssertionError`.
+
+## D400. Secrets stay out of the SDKs (2026-12-02)
+
+**Choice.** Secret text is only ever in the JSON argument of the call it belongs to. The SDKs keep no copy, write no log, put no request in an exception, and take a result only from the server, which masks it (D70). `ServerError` carries the child's last 4 kB of stderr, which the server writes with the same masking.
+
+**Evidence.** Each SDK's unit test types and sets a secret through a fake server that masks as the real one does, then searches every reply, exception text, `repr` and attribute for it; the live login test types a fresh random secret each run and searches the test's output and the app's log for it (0 of 10 runs each).
+
+## D401. The device lease is the session, and a fixture ends it (2026-12-02)
+
+**Choice.** `connect()` leases nothing until a call touches a device; `close()` sends `devices` with `release` and ends the child, and a child that dies ends the lease with its connection. node:test and Vitest use `before`/`after` hooks or `withPhone`; pytest gets a `phone` fixture from the package's `pytest11` entry point, one session per test.
+
+## D402. Python is synchronous (2026-12-02)
+
+**Choice.** No `asyncio` API: a second transport would have to be kept in step with the first, and a device runs one call at a time, so a test gains nothing from awaiting. An async client can be added on the same `Transport` if someone needs it.
+
+## D403. `assert` is a stub until the command lands (2026-12-02)
+
+**Choice.** `assertText`, `assertNoText`, `assertValue`, `assertScreen`, `assertPixels`, `assertAudit`, `assertNetClean` and `assertNetSeen` (Python `assert_text` and so on) exist, take the arguments of the `assert` command's design (a kind, an expected value, `timeout`), and throw `NotBuilt`, whose hint says to use `check`. They reach the server as a step in `batch` like `check`, and a failure arrives as `AssertionFailed` (an `AssertionError` in Python) with `kind`, `expected`, `actual` and `waited_ms` in `data`, once the command is in this tree.
+
+## D404. The packages are named and not published (2026-12-02)
+
+**Choice.** `phonedriver-sdk` on npm and on PyPI (import `phonedriver` in Python), version 0.1.0, AGPL-3.0-only, with the metadata a publish needs (`files`, `exports`, `engines`, `requires-python`, a pytest entry point, `py.typed`). Nothing is published, uploaded or tagged; that is the owner's word.
