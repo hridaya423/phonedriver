@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A second `beam` of Safari's link right after the first works** (D712): it answered that Safari took the tap on its address bar and did not open it. Seen and fixed on an iOS 27.0 Simulator.
 - **`open example.com` on iOS says nothing opens it** (D669): an address with no scheme answered `connection error` with a hint to run `doctor`. It now answers as a link no app handles does, with the hint to use `https:`. Seen on a Simulator.
 - **A secret in a link no longer lands in the iOS runner's log** (D694): `open` with an address that held a `--secret` answered with it masked, and XCTest wrote the whole address into `runner/<udid>.log` and the result bundle under `PHONEDRIVER_HOME`. The runner now opens links without that log. Seen on a Simulator.
 - **A command-line session no longer loses its device the moment a long call ends** (D693): its 30 s of idle counted from when the call began, so after a 35 s `wait` another session took the phone at once, and `devices` and `doctor` read it as free while the call still ran.

@@ -7906,7 +7906,7 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 
 **Rejected.** `XCUIDevice.system openURL:` and the session's `openDefaultApplicationForURL:completion:`: both log above the proxy. `simctl openurl`: it writes the address into the Simulator's unified log (`CoreSimulatorBridge`, `Opening URL (…)`), asks "Open in …?" for a custom scheme, and a phone has no such command.
 
-**Proof.** `--test all e2e_ios::a_secret_in_an_opened_address_is_never_written_down`, red (the session log held the secret) then green. Live: after both addresses were opened no file under the home held the secret, the Simulator's unified log held Safari's own `webpageURL` line alone, and `nosuchscheme://x` and `http://[bad` answered as before.
+**Proof.** `--test all e2e_ios::a_secret_in_an_opened_address_is_never_written_down`, red (the session log held the secret) then green. Live: after both addresses were opened no file under the home held the secret, the Simulator's unified log held Safari's own `webpageURL` line alone, and `nosuchscheme://x` and `http://[bad` answered as before. On an iOS 27.0 Simulator, no file under the home held either secret.
 
 **Limits.** The app that receives the address logs what it likes: Safari writes its own page address into the Simulator's unified log. Not run on a physical iPhone. The method is private XCTest, as the rest of `XCTestPrivate.h`.
 
@@ -7929,6 +7929,8 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 **Rejected.** The raw tree (it has no full address). Safari's tab database on the host (written late, so a page just opened would beam the one before). WebKit's inspector socket (a second way into the device, with no way to tell which tab is in front from its listing alone). The bar's long-press `Copy` (it replaces the person's clipboard).
 
 **Limits.** Safari shows the search words of a search results page in place of its address: refused, since they are not one. A page with no bar (a full-screen video, a start page) is refused after 4 s.
+
+**Amended 2026-12-02** (iOS 27.0 Simulator). A second `beam url` run as the first ended answered `took the tap on its address bar and did not open it in 4 s`, 3 rounds of 3, and the third worked: the tap sent within about half a second of the field closing was dropped (paused 0 s: failed; 0.3, 0.6, 1 and 1.5 s plus a read: opened). A bar that stands still a second after a tap is tapped again. `--test all beam::a_tap_on_the_bar_that_safari_drops_is_sent_again`, red then green.
 
 ## D713. Safari's field is closed after the other device took the link, and Close is sent again if the field stayed (2026-12-02)
 
@@ -7966,7 +7968,7 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 
 **Choice.** The client writes the PNG to a new owner-only folder under the phonedriver home, names that folder as the push's allowed folder, and removes it after. `files` takes `unsaved: true`, so `save` keeps no step that would push a file that is gone. `PHONEDRIVER_FILES` is not needed: the file is one phonedriver made, not one of the person's.
 
-**Refused.** A Simulator: `xcrun simctl addmedia` failed with `PHPhotosErrorDomain error 3301` on a new iOS 26.5 Simulator, before and after Photos had been opened, as it did on 2026-11-25. A physical Android device: a push there needs the person's approval, and `beam` asks for none.
+**Refused.** A Simulator: `xcrun simctl addmedia` failed with `PHPhotosErrorDomain error 3301` on a new iOS 26.5 Simulator, before and after Photos had been opened, as it did on 2026-11-25, and on an iOS 27.0 Simulator (2026-12-02). A physical Android device: a push there needs the person's approval, and `beam` asks for none.
 
 **Proven**: `/sdcard/Pictures/beam-….png`, 58,934 bytes, in the media index as 402x874, and opened in Google Photos on the emulator, which showed the Simulator's screen.
 
@@ -8002,6 +8004,6 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Observed** (iPhone 17 Pro Simulator, iOS 26.5). `open example.com` and `open "not a url"` answered `connection error: runner open_url: … (OSStatus error -50.)` with the hint to run `doctor`, before and after D694.
 
-**Choice.** That error, for an address with no `:`, is `no app on this device opens …`, with the hint to use a link such as `https:`. It is the wording an unhandled scheme already gets. A `-50` for an address with a scheme stays as it was: none was seen.
+**Choice.** That error, for an address with no `:`, is `no app on this device opens …`, with the hint to use a link such as `https:`. It is the wording an unhandled scheme already gets. The iOS 27.0 Simulator answers the same. A `-50` for an address with a scheme stays as it was: none was seen.
 
 **Proof.** `-p phonedriver-ios a_link_no_app_handles_is_refused_in_words_and_any_other_failure_is_left_alone`, red then green.
