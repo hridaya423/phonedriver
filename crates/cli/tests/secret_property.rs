@@ -1282,6 +1282,13 @@ async fn exposed_session(
     };
     let listener = phonedriver::daemon::socket::listen(&socket).await.unwrap();
     tokio::spawn(daemon.serve_on(listener));
+    let (socket, home) = if crate::guard_rig::through_the_farm_requested() {
+        let agent = tempfile::tempdir_in(dir).unwrap().keep();
+        let front = crate::guard_rig::farm_front(socket, home.join("tmp"), &agent).await;
+        (front, agent)
+    } else {
+        (socket, home)
+    };
     let folder = dir.join("project");
     std::fs::create_dir_all(folder.join("paths/com.example")).unwrap();
     let file: String = steps

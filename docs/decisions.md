@@ -5758,4 +5758,4 @@ So the answer is a file and line, not a component name, for every element that h
 
 **Evidence.** The 107 `guard::` and `guard_property::` tests and the secrets property (`secret_property::`, 256 sessions) run both directly and through the farm (`PHONEDRIVER_TEST_THROUGH_FARM=1`), all passing. Running them showed `approval_ask` was not routed, so a page never saw a question; fixed.
 
-**Limits.** The secrets property for an exposed run (`an_exposed_runs_secret…`) is not run through the farm.
+The secrets property of an exposed run (`an_exposed_runs_secret…`, 32 runs) also passes through the farm: its expose server talks to a daemon with no device, the host's daemon holds the device, and the files of both homes are searched.
