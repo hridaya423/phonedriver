@@ -150,6 +150,10 @@ jobs:
       - name: The SDKs' generated code and verbs match phonedriver mcp
         run: node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver
       - run: node --test packaging/sdk/test/check-tools.test.mjs
+      - name: The action's pull request comment
+        run: python3 -m unittest discover -s action
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
       - name: TypeScript SDK
         working-directory: packaging/sdk-ts
         run: |

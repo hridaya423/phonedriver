@@ -377,7 +377,7 @@ When something does not work:
 
 - `phonedriver doctor` checks the toolchain, devices and the socket, and says how to fix each problem.
 - `$PHONEDRIVER_HOME/daemon.log` (default `~/.phonedriver/daemon.log`) holds the daemon's own messages and startup errors; past 4 MiB it is moved to `daemon.log.1` when the next daemon starts.
-- `$PHONEDRIVER_HOME/traces/<id>.jsonl` has one line per request: method, parameters, the reply's summary, `ms` and settle time. Typed text is recorded only as a length, and so is the text of a text target. The reply's summary and an error's message are recorded as returned, so they can name elements from the screen (`tapped @e6 "Busy"`, `no element matches "Pay €49.99"`, an approval refusal's `On screen:` lines): read trace lines before you share them. Start the daemon with `PHONEDRIVER_TRACE_FULL=1` to keep observation text and text targets, and `PHONEDRIVER_TRACE_SCREENS=1` to keep screenshots. A running daemon keeps its options: `phonedriver daemon stop` first.
+- `$PHONEDRIVER_HOME/traces/<id>.jsonl` has one line per request: method, parameters, the device a device call went to, the reply's summary, `ms` and settle time. Typed text is recorded only as a length, and so is the text of a text target. The reply's summary and an error's message are recorded as returned, so they can name elements from the screen (`tapped @e6 "Busy"`, `no element matches "Pay €49.99"`, an approval refusal's `On screen:` lines): read trace lines before you share them. Start the daemon with `PHONEDRIVER_TRACE_FULL=1` to keep observation text and text targets, and `PHONEDRIVER_TRACE_SCREENS=1` to keep screenshots. A running daemon keeps its options: `phonedriver daemon stop` first.
 - iOS: `$PHONEDRIVER_HOME/runner/<udid>.log` is the runner's output, and `runner/<hash>/build.log` is its first build.
 - `phonedriver daemon stop` stops the daemon and the iOS runners it started. The next command starts a new one. A runner a killed daemon left running (`kill -9`) is ended by the next `daemon stop`, which says so.
 - Ctrl-C of a `wait` ends the wait in the daemon too, so the next call does not stand behind it. Ctrl-C of a `scroll --until` or `scroll --collect` ends it after the drag in progress (D523; it used to go on for up to 30 drags, and the next call waited 13 s behind them); a tap, `type`, `set`, `batch` or replay that has begun runs to its end. A daemon that is killed during a call that may have touched the device says so (`The call may have acted before it stopped: run phonedriver snapshot before you repeat it`); a read such as `snapshot` or `find` does not, and so does `disconnected` on a Simulator that was shut down. A call that waited 2 s or more behind another ends its summary `· waited 4.0 s for the wait before it on this device` (D354); a read such as `snapshot` or `find`, which has no summary, ends with the line `waited 10.0 s for the wait before it on this device`, and the JSON reply of every such call has `waited_ms` and `waited_for`. A call that did not queue is unchanged.
@@ -1560,7 +1560,54 @@ jobs:
           record: true
 ```
 
-Inputs: `runs` (paths or globs, one a line), `platform` (`android` or `ios`), `app`, `api-level` (default 35), `device` (a Simulator name; default the first iPhone), `record`, `vars`, `screens` (a folder with a subfolder of kept screens for each run, named as its steps file; a run with no subfolder keeps its screens in the artifact under `screens/`), `version` (default `latest`), `binary` (a phonedriver already on the runner) and `artifact` (the artifact's name). Outputs: `passed` and `failed`. Write the steps files with `phonedriver save` after a session on your own machine. A step that typed a secret names an environment variable (`PHONEDRIVER_SECRET_1`); give it to the Action step with `env:`, for example `PHONEDRIVER_SECRET_1: ${{ secrets.APP_PASSWORD }}`, and the replay types it. `vars` fills `{{name}}` in the files, one `name=value` a line; `{{run}}` needs no input.
+Inputs: `runs` (paths or globs, one a line), `platform` (`android` or `ios`), `app`, `pr-visuals` and `base-app` (below), `api-level` (default 35), `device` (a Simulator name; default the first iPhone), `record`, `vars`, `screens` (a folder with a subfolder of kept screens for each run, named as its steps file; a run with no subfolder keeps its screens in the artifact under `screens/`), `version` (default `latest`), `binary` (a phonedriver already on the runner) and `artifact` (the artifact's name). Outputs: `passed` and `failed`. Write the steps files with `phonedriver save` after a session on your own machine. A step that typed a secret names an environment variable (`PHONEDRIVER_SECRET_1`); give it to the Action step with `env:`, for example `PHONEDRIVER_SECRET_1: ${{ secrets.APP_PASSWORD }}`, and the replay types it. `vars` fills `{{name}}` in the files, one `name=value` a line; `{{run}}` needs no input.
+
+#### Before and after in the pull request: `pr-visuals`
+
+With `pr-visuals: true` the Action also runs [`diff-builds`](#what-changed-between-two-builds-diff-builds) on the pull request's two builds, each steps file, and keeps one comment on the pull request: for every step that differs, the old and the new screen side by side with the status bar painted out and the changed regions boxed, and under them the difference lines (changed text, pixels, a slower step, a new accessibility finding). The next push updates the same comment. You build both: the head as `app`, the base as `base-app`.
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+jobs:
+  visuals:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.event.pull_request.base.sha }}", path: base, persist-credentials: false }
+      - run: ./gradlew assembleDebug && (cd base && ./gradlew assembleDebug)
+      - uses: hridaya423/phonedriver@v0.2.0
+        with:
+          app: app/build/outputs/apk/debug/app-debug.apk
+          base-app: base/app/build/outputs/apk/debug/app-debug.apk
+          runs: e2e/*.steps
+          pr-visuals: true
+  visuals-cleanup:
+    if: github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: hridaya423/phonedriver@v0.2.0
+        with: { pr-visuals: true }
+```
+
+Each steps file must start with `launch <app> --restart`, as `diff-builds` asks. On iOS use `platform: ios` on a macOS runner and two Simulator `.app` folders.
+
+**Where the pictures are.** A comment cannot hold a local file, so each push makes one commit with only its pictures on the branch `phonedriver-pr-visuals/pr-<number>-<artifact>` of the same repository, moves that branch to it, and links the files by commit. Nothing is sent to any other host. Whoever can read the repository can see them, everyone on a public one, and a screenshot shows what the screen showed, a secret typed into a plain field included. `contents: write` is asked only for those branches: the step writes and deletes nothing outside `phonedriver-pr-visuals/`, but GitHub cannot narrow the permission itself to a branch name, so it covers the repository. Check the code out with `persist-credentials: false`, so that your build does not find the token in the checkout. On `pull_request: closed` the step deletes that pull request's picture branches and does nothing else (the `visuals-cleanup` job above).
+
+**Forks and other events.** The token of a pull request from a fork cannot write, so nothing is posted or pushed: the difference lines go to the job summary, the pictures to the artifact under `visuals/`, and the job passes. The same on an event that is not `pull_request`. Do not use `pull_request_target` to get a token that can write: it would run the fork's build with it. Without the two permissions the step warns and passes. A difference never fails the job, and a steps file that could not be compared is said in the comment and warned of; a missing `app` or `base-app` fails the step.
+
+**The words.** Text from the app is only ever inside a code block, so it mentions nobody, links nothing and loads no picture. A typed secret is masked as in `diff-builds`, and the step masks the value of every `PHONEDRIVER_SECRET…` in its environment again. A comment that would pass GitHub's limit is cut at a whole steps file.
+
+Run so far against the Action's own script and a stand-in for GitHub's API, with real builds on an Android emulator and an iOS Simulator; not yet on a pull request on GitHub, so how GitHub draws the linked pictures, on a private repository above all, is not yet seen. Decisions D700 to D706.
 
 ### Fingerprint and Face ID on an emulator or Simulator
 
@@ -1690,7 +1737,7 @@ step 3 tap "Load total": last drew 58 → 221 ms after the action (median of 3)
 report: diff-builds-2026-12-02-0926/report.html
 ```
 
-The steps file must start with `launch <app> --restart`. Each of `--runs` (3) rounds plays it on the old build and then the new on one Android emulator or iOS Simulator, removing the app and installing the build before every run, so its data goes too. A difference counts only when every round shows it. A run whose screenshot shows another screen than the rest of its build's is left out of the pixels, and a `note:` line names it (D661). After each step it compares what the screen says, its pixels (not the status bar, nor spots that move between two runs of one build; a faint wobble there does not hide a strong change), the audit's findings with text contrast under 3:1, and how long the step took; at the end the app's memory (20 MB and 10% more counts). It exits 1 when something differs, with the report on stdout, and 0 when nothing does; `report.html` shows the two screens of each step side by side and `report.json` holds every run's times and memory. `--out` names the folder and `--var` fills blanks as in `replay`. A physical phone or tablet is refused, as are two builds of different apps. A time needs two runs, and is reported when the new build is 100 ms and more than the runs' own scatter behind. On the iOS Simulator the time is when the screen last drew after the action, or when it settled. On an Android emulator the animations are off for the runs (and put back), and the time is how long the app's UI thread was held up before it could begin a due frame, from the device's own frame list: `step 3 tap "Load total": the UI thread was held up 11 → 144 ms (median of 3)`. A hold-up is seen only when a frame comes due during it, so where the old build never held the thread 100 ms, one run of the new build that read none is set aside. A slowdown there that holds up no frame on the UI thread (a slower server, work on another thread) is not counted; where the screen was seen to draw later all the same, a `note:` line says so (D662). The pictures show what the screens showed; the words are masked of secrets. Decisions D607 to D614, D661 and D662.
+The steps file must start with `launch <app> --restart`. Each of `--runs` (3) rounds plays it on the old build and then the new on one Android emulator or iOS Simulator, removing the app and installing the build before every run, so its data goes too. A difference counts only when every round shows it. A run whose screenshot shows another screen than the rest of its build's is left out of the pixels, and a `note:` line names it (D661). After each step it compares what the screen says, its pixels (not the status bar, nor spots that move between two runs of one build; a faint wobble there does not hide a strong change), the audit's findings with text contrast under 3:1, and how long the step took; at the end the app's memory (20 MB and 10% more counts). It exits 1 when something differs, with the report on stdout, and 0 when nothing does; `report.html` shows the two screens of each step side by side and `report.json` holds every run's times and memory. `summary.md` is the same as Markdown for a pull request, with `step-<n>.png` for each step that differs: both screens, the status bar painted out and the changed regions boxed (D700). `--out` names the folder and `--var` fills blanks as in `replay`. A physical phone or tablet is refused, as are two builds of different apps. A time needs two runs, and is reported when the new build is 100 ms and more than the runs' own scatter behind. On the iOS Simulator the time is when the screen last drew after the action, or when it settled. On an Android emulator the animations are off for the runs (and put back), and the time is how long the app's UI thread was held up before it could begin a due frame, from the device's own frame list: `step 3 tap "Load total": the UI thread was held up 11 → 144 ms (median of 3)`. A hold-up is seen only when a frame comes due during it, so where the old build never held the thread 100 ms, one run of the new build that read none is set aside. A slowdown there that holds up no frame on the UI thread (a slower server, work on another thread) is not counted; where the screen was seen to draw later all the same, a `note:` line says so (D662). The pictures show what the screens showed; the words are masked of secrets. Decisions D607 to D614, D661 and D662.
 
 ### Test personas: `replay --persona`
 
@@ -1715,7 +1762,7 @@ rage-tap "Dead" at 206,142 · 8 taps in 6 runs, none changed anything
 blue: taps that did something · orange: dead zone · red: rage-tap
 ```
 
-`heatmap` draws every tap of recorded runs on the screens it landed on. It reads the daemon's traces (`$PHONEDRIVER_HOME/traces`: name files, folders or trace ids, or nothing for all of them), which hold where each tap landed and whether anything changed after it. Start the daemon with `PHONEDRIVER_TRACE_SCREENS=1` and take a `screenshot` before the taps (or in the run) to have the screen under them; without one the spots are on a grey sheet. A cut-out (`--within`, `--unlabeled`, `--unexplained`) and a `store-shots` picture are not drawn under taps, which are measured on the whole screen in points (D666). A spot is the taps within 40 points of each other. A **dead zone** is a spot every tap of which changed nothing; a **rage-tap** is a spot with three or more taps that changed nothing within two seconds (`tap --count 3` counts three). Screens whose pictures look alike are one panel, and the four busiest are drawn side by side. It records nothing and sends nothing. Counted on an Android emulator and the iOS Simulator with the testbeds' dead buttons. A trace from before this release says whether something changed only in its reply's words. Decisions D540 and D541.
+`heatmap` draws every tap of recorded runs on the screens it landed on. It reads the daemon's traces (`$PHONEDRIVER_HOME/traces`: name files, folders or trace ids, or nothing for all of them), which hold where each tap landed and whether anything changed after it. Start the daemon with `PHONEDRIVER_TRACE_SCREENS=1` and take a `screenshot` before the taps (or in the run) to have the screen under them; without one the spots are on a grey sheet. A cut-out (`--within`, `--unlabeled`, `--unexplained`) and a `store-shots` picture are not drawn under taps, which are measured on the whole screen in points (D666). A spot is the taps within 40 points of each other. A **dead zone** is a spot every tap of which changed nothing; a **rage-tap** is a spot with three or more taps of one run on one device that changed nothing within two seconds (`tap --count 3` counts three). Each device's taps lie over its own screenshots (D667). A tap is drawn over the newest screenshot before it, so take one on each screen you tap; a tap that scrolled to find its text, and the ones after it, wait on the grey sheet for the next. The taps of a `batch` are drawn as single ones are; the drags a `tap` makes to find its text are not (D668). Screens whose pictures look alike and have one size are one panel, and the four busiest are drawn side by side. It records nothing and sends nothing. Counted on an Android emulator and the iOS Simulator with the testbeds' dead buttons. A trace from before this release says whether something changed only in its reply's words. Decisions D540 and D541.
 
 ### Shaking a run: `replay --chaos`
 

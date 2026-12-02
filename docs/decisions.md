@@ -7409,6 +7409,36 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** Not proven on a physical iPhone.
 
+## D667. A trace line names its device, and `heatmap` keeps each device's taps on its own screen (2026-12-02, amends D541)
+
+**Why.** One session can drive two devices. `heatmap` took the newest screenshot in the trace as the screen under every tap after it: on an iPhone 17 Pro and an iPhone SE Simulator driven in one session, the Pro's two taps were drawn over the SE's picture, one between `B9` and `B13` and one on the tab bar. Two screens that look alike at two sizes also became one panel, and one dead tap on each of three devices within two seconds, as a `matrix --on` run makes, read as a rage-tap.
+
+**Choice.** The daemon writes `device` on the trace line of each call it sent to a device, named in the call or not. `heatmap` keeps a screenshot per device, makes one panel only of pictures of one size, keeps taps without a picture per device, and counts a rage-tap only among one run's taps on one device. A trace from before has no `device` and is read as one device.
+
+**Proof.** `--test all trace::a_line_of_a_call_on_a_device_names_the_device_it_went_to` and three tests in `heatmap::tests`, red then green. On `pd-v3-demo` and an iPhone SE Simulator, the same session before and after: before, `3 taps on 1 screen`; after, two panels with `B5` and `B22` on the Pro and `B2` on the SE (both maps looked at).
+
+**Limits.** Two Simulators; an emulator beside a Simulator was not run (they are on different machines here). Two identical devices showing the same screen share a panel, as two runs on one device do.
+
+## D668. `heatmap` counts the taps of a `batch`, and not the drags a tap makes to find its text (2026-12-02, amends D541)
+
+**Observed** (iPhone 17 Pro Simulator, iOS 26.5). `batch "tap B1" "tap B2" "tap B3"` left three touches in the trace and `heatmap` answered `no tap in those traces`: it read only `act` lines, so every tap of a `batch`, a `then` or a saved launch's batch was missing. A `tap "Developer"` that scrolled Settings down to find its row was `2 taps`, the first a spot at the bottom edge where the drag began.
+
+**Choice.** The daemon marks each touch of a `batch` with the step that made it and whether that step changed anything; `heatmap` draws the touches of its `tap` steps that ran, each dead or not by its own step. A touch that lifted elsewhere than it went down is not drawn. A tap its call dragged the screen for landed where no earlier picture shows: it and the device's taps after it lie on the grey sheet until the next `screenshot` (on `pd-v3-demo` the "Developer" tap was drawn over the unscrolled top of Settings).
+
+**Proof.** `heatmap::tests::the_drags_a_tap_made_to_find_its_text_are_not_drawn`, `the_taps_of_a_batch_are_drawn_each_with_what_its_own_step_did`, `a_tap_that_scrolled_to_its_text_and_the_ones_after_it_lie_over_no_earlier_picture` and `--test all trace::heatmap_draws_the_taps_a_batch_made`, red then green, and on `pd-v3-demo` both cases above.
+
+**Limits.** A trace from before has no step on a batch's touches, so its batch taps stay undrawn. A tap made by a `set` step, by `type --into` or by a standing order is drawn only where it was before: as part of a `tap`. Batch taps have no label in the report, only the place. Any other change of screen after a `screenshot` (a tap that opens a page, a `scroll`) is not seen: a tap is drawn over the newest picture before it, so take one on each screen.
+
+## D690. A starting daemon asks an old runner `landed`, not only `hello`, before it puts XCTest's log back (2026-12-02, amends D634)
+
+**Why.** D634 took the old runner's answer to `hello` to say the dead daemon's work was over. Since D671 the runner answers `hello` while an input runs: on `pd-v3-demo` with `PHONEDRIVER_SIM_HID=0`, a daemon killed 3 s into a 9 s press and started again put the log back 5.7 s before the finger lifted.
+
+**Choice.** After the `hello`, the daemon sends `landed`, which the runner queues behind its inputs, and waits up to 30 s for any reply. With none, the log stays off and the mark stays.
+
+**Proof.** `phonedriver-ios` `runner::tests::a_runner_left_behind_is_done_only_once_it_answers_behind_its_inputs`, red then green. Live: the same press, the log put back after the lift.
+
+**Limits.** A read still running in the old runner is not waited for: since D671 reads run at once. It is done within about a second, which the kill and the new daemon's start take up in part. A daemon started while the old runner holds a long input answers its first call only once that input ends.
+
 ## D605. An iOS Simulator crash's signal is read from the Simulator's log in the reply (2026-12-02)
 
 **Observed.** macOS wrote a Simulator app's crash report 12 to 26 s after the crash, and none once it held its limit for the app. SpringBoard's log held `Process exited: ... domain:signal(2) code:SIGTRAP(5)` on the first query, 1.0 to 1.7 s after the signal, for SIGTRAP, SIGSEGV, SIGABRT and SIGKILL (iOS 26.5 Simulator). `simctl terminate` and a relaunch over a running app log `domain:frontboard(10) code:force-quit`, and a backgrounded app that lives logs no exit.
@@ -7616,6 +7646,57 @@ No reply should say `the tap before this was not delivered`, and `press backspac
 5. Blocks in the order before, after, before, after: 30 taps of each kind per build.
 6. After each block the new `tap` events of `device-log` are the 30 ids in the order sent. Report p50 and p95 for each build and kind. The log's times are the phone's clock: do not subtract them from the computer's.
 7. Order, on the after build: 50 `tap --no-settle` on `taps.b1` to `taps.b10`, the n-th (from 0) on B(7n mod 10 + 1): the log holds the 50 ids in order. Then 8 rounds on the `text` tab, round r: `tap` the plain field with `--no-settle`, `type "<r><r>7" --no-settle`, `press backspace --no-settle`, `swipe down` settled (a tap while the keyboard is still leaving focuses nothing, with or without the early reply). On the Simulator the log's touches alternate tap and swipe and the field ends holding `0011223344556677` (`e2e_ios::taps_keys_and_swipes_through_the_runner_land_in_order`).
+
+## D700. `diff-builds` writes the pull request's pictures and Markdown itself (2026-12-02)
+
+**Question.** A comment on a pull request needs pictures and text; a second comparison would drift from `diff-builds`.
+
+**Choice.** Every `diff-builds` run writes `summary.md` beside `report.html`, and `step-<n>.png` for each step with a difference: the old screen left, the new right, from the run the report shows (D661), the status bar painted out, the regions that differ boxed on both, shrunk by a whole factor to at most 640 pixels a side. The lines under a picture are the report's own difference and note lines, so a slower step and a new accessibility finding stand under the screens they belong to. No flag: the files cost a few hundred kilobytes in a folder the run already makes.
+
+**Limits.** A step with only a note has no picture. A step whose slowdown or text difference shows no pixel difference is still shown as a pair, with no box.
+
+## D701. The comment's pictures live on a branch of the same repository, one for each pull request (2026-12-02)
+
+**Question.** A GitHub comment cannot hold a local file. A workflow artifact is a download, not a picture in the comment, and any image host would send screens to a third party (D9).
+
+**Choice.** Each push makes one commit with no parent holding that push's pictures, moves `phonedriver-pr-visuals/pr-<number>-<artifact>` to it, and the comment links each file as `blob/<commit>/<path>?raw=true`. One branch per pull request and job, so two runs never race for one ref and old pictures do not pile up in history. It needs `contents: write`; the comment needs `pull-requests: write`. Everything goes through the repository's own REST API with `github.token`.
+
+**Limits.** The pictures are readable by whoever reads the repository. `contents: write` cannot be narrowed to a branch name. The pictures of an earlier push are no longer on any branch once the next push moved it. How GitHub draws these links has not been seen on a real pull request.
+
+## D702. One comment, found by a marker, and only a bot's (2026-12-02)
+
+**Choice.** The comment starts with `<!-- phonedriver:pr-visuals:<artifact> -->`. A push that finds a comment starting with it, written by a bot, edits that comment; otherwise it posts one. A person's comment that quotes the marker is left alone. The artifact name keys it, so an Android and an iOS job keep a comment each.
+
+**Limits.** Another bot's comment that starts with the same marker would be edited.
+
+## D703. Where nothing can be written, the lines go to the job summary and the job passes (2026-12-02)
+
+**Choice.** A pull request from a fork (its token is read-only), and an event that is no pull request, post and push nothing: the lines go to the job summary and the pictures to the artifact. A refused write (missing permissions) warns and names them. A difference never fails the step, and a steps file `diff-builds` cannot compare is said in the comment and warned of. A missing `app` or `base-app` fails the step: that is a mistake in the workflow, and silence would read as no difference.
+
+**Limits.** The comparison is not a check that can block a merge; use `diff-builds` in a step of your own for that.
+
+## D704. The app's words reach the comment only inside code blocks, and secrets are masked twice (2026-12-02)
+
+**Choice.** Screen text, step descriptions and error output are written inside a fence longer than any run of backticks in them, so an app (or a pull request that changes one) cannot mention people, link or load a picture through the comment. `diff-builds` masks them as D613; the Action's step also replaces the value of every `PHONEDRIVER_SECRET…` in its environment.
+
+**Limits.** The pictures are the screens, as in `bug` and `diff-builds`.
+
+## D705. A closed pull request's picture branches are deleted (2026-12-02)
+
+**Choice.** On `pull_request: closed` with `pr-visuals`, the Action starts no device and installs nothing: it lists the refs that start with `heads/phonedriver-pr-visuals/pr-<number>-` and deletes them. The documented workflow runs that as a job of its own with `contents: write` only. The comment then shows no pictures once GitHub drops the commits.
+
+**Limits.** A workflow that does not run on `closed` keeps the branches until someone deletes them.
+
+
+## D706. A screenshot names the Simulator's status bar from what the Simulator said of its bars (2026-12-02, amends D283)
+
+**What happened.** The first pictures of the Action on an iOS Simulator kept the clock and the battery. A screenshot's `status_bar` came from the last screen read alone, and a Simulator read without XCTest names no bar there (D283 learns it beside the read, for `system_bars`). On an iPhone 17 Pro-class Simulator (iOS 26.5) `screenshot --json` had no `status_bar` after a launch, a snapshot, an `open` and a tap, so `diff-builds` and `replay --screens` took the whole picture there.
+
+**Choice.** Where the last read named no bar, the screenshot takes the top of `system_bars`, as `assert pixels` does. It does not wait for the bar to be learned: a screenshot before any read still names none.
+
+**Limits.** An app that hides the status bar on a Simulator has whatever it draws in those rows left out too, as in `assert pixels`. A Simulator held sideways and an iPhone name none.
+
+**Evidence.** `assert::a_screenshot_names_the_status_bar_a_device_knows_beside_its_tree` failed (`left: Null, right: 96`) and passes. On the same Simulator the same probe then answered `status_bar 43` of 874 rows each time.
 
 ## D711. `beam` is a command that copies one of three things, and never swaps one for another (2026-12-02)
 
