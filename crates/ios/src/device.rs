@@ -2040,6 +2040,28 @@ impl Device for IosDevice {
         crate::simdata::restore(Path::new(dir.trim()), from).await
     }
 
+    async fn routes(&self, app: &AppId) -> Result<phonedriver_core::routes::Routes> {
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Routes,
+                reason: "routes reads an app's Info.plist on a Simulator; an iPhone's is not read yet",
+            });
+        }
+        let bundle = simctl(&["get_app_container", &self.udid, &app.0, "app"]).await?;
+        crate::simsight::routes(Path::new(bundle.trim()))
+    }
+
+    async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Storage,
+                reason: "an iPhone app's data is read only by copying it to this Mac, which storage does not do; a Simulator's is read where it is",
+            });
+        }
+        let data = simctl(&["get_app_container", &self.udid, &app.0, "data"]).await?;
+        crate::simsight::storage(Path::new(data.trim()).to_path_buf()).await
+    }
+
     async fn grant(&self, app: &AppId, permissions: &[String]) -> Result<()> {
         self.simulator_only()?;
         for name in permissions {
