@@ -8195,3 +8195,13 @@ At the last check the testbed was running again. Android logs a start from recen
 - `AndroidDevice` declared `Capabilities::all()`, so D625's `FIELD_SET` sent every secret down the Simulator's path and nothing was typed. It now names each capability.
 - Red: `cargo test -p phonedriver-android --lib android_declares` failed with `FIELD_SET` in the declared list. Green: 187 passed, 0 failed.
 - Live, API 37 emulator (win-pc): `type --secret --into password` -> `ok typed into @e9 · verified`; testbed `"field":"password","len":14`; reply, daemon home and logcat hold the secret 0 times; plain `type` into the field refused.
+
+
+## 2026-12-02 v5/layout: the Pixel home screen's search widget (D709)
+
+- **Cause**, from a dump of the widget's frames: the four overlaps were not the named buttons, which lie exactly inside the pill. They were four unnamed clickable `FrameLayout`s, 56dp tall and drawing nothing, over a 48dp tappable `ImageView`, reaching 4pt above and below it. An exemption for elements wholly inside the image, as first described, would have exempted nothing.
+- **Fix**: an element with no label that lies on a tappable image and reaches 8pt or less past it is no overlap. A named control there, and an unnamed one reaching further, still are.
+- **Red then green** (win-pc): `unnamed_touch_targets_a_little_past_a_tappable_background_image_do_not_cover_it` first listed the live lines (48x48, 208x48, 48x48, 48x48), then passed; 15 layout and contrast tests ok.
+- **Live, API 37 emulator, one sitting**: home screen, a build without the two calls: 4 findings; with them: `nothing drawn wrong found`. `drawn`: the planted overlaps `Pay now`/`Cancel order` 76x24pt and `Delivery estimate`/`Arrives Thursday` 83x14pt still found.
+- **D589 over a permission dialog, live**: `cmd notification post` posts at default importance and shows no heads-up. An expired Clock timer does. With it over the location dialog on `map`: a build without the dialog fallback, 2 findings (`Stop` and `Add 1 min` overlapped); this build, none, before and after. The reply's hint does not name that window over a dialog; reference.md says so. Timer dismissed, shell notification removed.
+- **Reference**: stock iOS controls' contrast findings are written down as expected.

@@ -241,14 +241,26 @@ fn around(r: &Rendered, mut j: usize, i: usize) -> bool {
     false
 }
 
+fn grown(r: Rect, by: f32) -> Rect {
+    Rect {
+        x: r.x - by,
+        y: r.y - by,
+        w: r.w + 2.0 * by,
+        h: r.h + 2.0 * by,
+    }
+}
+
 fn nested(a: Rect, b: Rect) -> bool {
-    let grown = |r: Rect| Rect {
-        x: r.x - NESTED_PT,
-        y: r.y - NESTED_PT,
-        w: r.w + 2.0 * NESTED_PT,
-        h: r.h + 2.0 * NESTED_PT,
-    };
-    grown(a).contains(b) || grown(b).contains(a)
+    grown(a, NESTED_PT).contains(b) || grown(b, NESTED_PT).contains(a)
+}
+
+/// The Pixel launcher's search widget lays unnamed 56dp touch targets over its 48dp pill, a tappable image they reach
+/// 4pt above and below (API 37 emulator).
+fn touch_target_on(target: &Element, t: Rect, image: &Element, i: Rect) -> bool {
+    target.label.is_none()
+        && image.role == Role::Image
+        && image.actions.intersects(Actions::TAP)
+        && grown(i, OVERLAP_PT).contains(t)
 }
 
 fn overlaps(
@@ -277,6 +289,8 @@ fn overlaps(
                 || shared.h <= OVERLAP_PT
                 || shared.area() < OVERLAP_PART * smaller
                 || nested(one, other)
+                || touch_target_on(first, one, second, other)
+                || touch_target_on(second, other, first, one)
                 || around(r, j, i)
                 || look.raw.nodes[a].window != look.raw.nodes[b].window
                 || scroller(look.raw, a, Actions::SCROLL) != scroller(look.raw, b, Actions::SCROLL)
@@ -747,6 +761,40 @@ mod tests {
             [
                 "@e1 button \"Continue to payment details\": cut off, the screen shows \"Continue to pa...\""
             ]
+        );
+    }
+
+    #[test]
+    fn unnamed_touch_targets_a_little_past_a_tappable_background_image_do_not_cover_it() {
+        let image = |label: &str, b: [i32; 4]| {
+            let [l, t, r, bottom] = b;
+            format!(
+                r#"{{"p":0,"w":1,"cls":"android.widget.ImageView","desc":"{label}","b":[{l},{t},{r},{bottom}],"f":"vVe","a":["tap"]}}"#
+            )
+        };
+        let target = |text, b| node(0, "android.widget.FrameLayout", text, b, "vVe", r#""tap""#);
+        // The Pixel launcher's search widget (API 37): a 48pt pill with 56pt touch targets laid over it.
+        let s = screen(&[
+            image("Google search", [30, 626, 382, 674]),
+            target("", [30, 622, 78, 678]),
+            target("", [78, 622, 286, 678]),
+            target("", [286, 622, 334, 678]),
+            target("", [334, 622, 382, 678]),
+            image("Banner", [30, 100, 382, 148]),
+            target("", [60, 128, 108, 184]),
+            image("Poster", [30, 240, 382, 288]),
+            target("Buy", [60, 236, 108, 292]),
+        ]);
+        let found = lines(&look(&s, None, None, None));
+        let named: Vec<&str> = ["Google search", "Banner", "Poster"]
+            .into_iter()
+            .filter(|n| found.iter().any(|line| line.contains(n)))
+            .collect();
+        assert_eq!(
+            named,
+            ["Banner", "Poster"],
+            "{found:#?}\n{}",
+            s.0.text(&Default::default()).unwrap()
         );
     }
 
