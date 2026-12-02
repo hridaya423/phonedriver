@@ -1,4 +1,4 @@
-//! What `beam` reads from the device it takes from (decisions D712, D716, D761). What holds text given with `secret` is
+//! What `beam` reads from the device it takes from (decisions D712, D716, D771). What holds text given with `secret` is
 //! never handed back: the reply says `secret` instead, so none of it can reach the other device.
 
 use phonedriver_core::raw::RawNode;

@@ -8032,13 +8032,17 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Evidence.** The pinning test failed on `Capabilities::all()` with `FIELD_SET` in the list. Live on an API 37 emulator on a Windows PC: `ok typed into @e9 · verified`, the testbed logged `"field":"password","len":14`, the reply, the files under the daemon's home and the device log held the secret 0 times, and a plain `type` into that field was refused with the password-field error.
 
-## D761. An iPhone's Safari is read as a Simulator's, through the runner (2026-12-02)
+## D771. An iPhone's Safari is read as a Simulator's, through the runner (2026-12-02)
 
 **Choice.** `beam_read url` on an `ios:` device does the taps of D712 and D713 on the runner's tree. This replaces D718's refusal of `ios:` devices. A device without `OPEN_URL`, the tier with nothing installed, is refused: its tree comes from another service and was not seen to name Safari's bar.
 
 **Evidence.** With `PHONEDRIVER_SIM_RUNNER=1`, so that a Simulator is read through XCTest as a phone is, iOS 26.5: 5 of 5 beams shown in Chrome's address bar and Safari's field closed each time; the read took 267 to 294 ms and the close 187 to 204 ms in the daemon's trace. The commands took 2.2 to 3.9 s after the first, on a host with five builds beside the emulator.
 
-## D762. A physical iPhone's clipboard goes through the pasteboard service in both tiers (2026-12-02)
+**On the test iPhone** (13 Pro Max, iOS 27.0.1, cable; emulator API 37 on a Windows PC through an SSH tunnel): Safari to Chrome, 10 of 10 shown in Chrome's address bar and Safari's field closed 10 of 10; command start to exit median 2.48 s, worst 2.61 s, best 2.28 s (guest load 1.70 at the start, 2.53 at the end; the Mac's load 7.7 to 10.3). The plan's 2 s is not met. In the daemon's trace the read took 961 ms and the close 971 ms at the median of 11, and the one open on the emulator that was read there 516 ms. Close sent at once after the read and 500 ms after it took the same (958 to 1,080 ms, and one of 2,011 ms), so on this phone the first Close lands and the time is XCTest's.
+
+**Rejected for now.** Closing while the other device opens: it would save about the open's 0.5 s and leave the median near 2 s. Replying before the field is closed: it would meet 2 s, and the reply could no longer say that the field stayed open.
+
+## D772. A physical iPhone's clipboard goes through the pasteboard service in both tiers (2026-12-02)
 
 **Observed.** The runner tier refused `clipboard` on a phone. The no-install tier has read and written it since D144, through `com.apple.coredevice.pasteboardservice`, and no `Allow Paste` prompt showed on an iPhone then. The runner is an app, and iOS asks the person before an app reads what another app copied.
 
@@ -8046,7 +8050,11 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Rejected.** `UIPasteboard` in the runner: the prompt would be the person's to answer on every read.
 
-## D763. No screenshot is put on an iPhone (2026-12-02)
+**Evidence** on the test iPhone: an emulator's clipboard beamed to it and pasted from the testbed's edit menu (the testbed logged the exact 27 characters), and text copied there from the edit menu beamed to an emulator and pasted (the emulator testbed logged the exact 27 characters). No `Allow Paste` prompt showed. After a secret was typed and copied there, the clipboard beam was refused and the emulator's clipboard kept its text.
+
+## D773. No screenshot is put on an iPhone (2026-12-02)
 
 **Choice.** `beam screenshot` to an `ios:` device is refused before anything is read. `files push` takes no iOS device, and phonedriver has no other way into an iPhone's photos or Files. A screenshot from an iPhone goes where any other does.
+
+**Evidence** on the test iPhone: 375x812, 37,670 bytes, in an emulator's `Pictures` and media index in 0.96 s; the pulled file showed the testbed's screen. The beam onto the phone was refused. After a secret was typed into the testbed there, the beam off it was refused and no picture was added.
 

@@ -1,5 +1,5 @@
 //! `phonedriver beam`: copies the address of the web page in front, the clipboard's text or a screenshot from one
-//! device to another (decisions D711 to D718, D761 to D763). It reads from one device and writes to the other through the calls
+//! device to another (decisions D711 to D718, D771 to D773). It reads from one device and writes to the other through the calls
 //! the daemon already serves.
 
 use std::path::Path;

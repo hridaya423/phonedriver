@@ -8235,3 +8235,25 @@ At the last check the testbed was running again. Android logs a start from recen
 - **Whole run** on 0271e001 (v0.2.0 c8dd4ef9 merged), win-pc, `phonedriver`, `-core`, `-android`, `-video`: 397, 1422, 186, 17, 422, 7, 30, 33 passed, 0 failed; clippy `--workspace --all-targets -D warnings` clean; `generate.mjs --check` exit 0; `cargo fmt --all --check` clean.
 - **Whole run on the tip**, 117a4f57 (v0.2.0 fbc7ad4b merged), win-pc, the same four packages: 404, 1444, 187, 17, 433, 7, 30, 33 passed, 0 failed, 100 ignored; clippy `--workspace --all-targets -D warnings` clean; `generate.mjs --check` exit 0; `cargo fmt --all --check` clean. The live resets and the dx runs above were on 0271e001; the merge in between touched `actor.rs` and `mod.rs` without conflict.
 - ci2 merged at d60c4a9a: farm-test ci2b green: win-pc 404/1444/187/17/434/7/30/33 passed 0 failed, clippy clean, SDK 4/58/59; mini 410/1467/333/6 passed 0 failed, clippy clean; packaging 20/20.
+
+## beam on the test iPhone (branch v5/beam, decisions D771 to D773)
+
+**Built.** `beam` takes an `ios:` device: its Safari is read through the runner as a Simulator's is (D771); the runner tier of a physical iPhone gained `clipboard` through the CoreDevice pasteboard service (D772, `crates/ios/src/pasteboard.rs`, `device.rs`, `Tunnel::over`); a screenshot onto an iPhone is refused (D773); an iPhone driven with nothing installed is refused for `url`. A clipboard the device withholds is a refusal now, in both tiers.
+
+**Failing first, win-pc.** `--test all beam::` 18 passed, 4 new iPhone tests failed (`beam is proven between Android emulators and iOS Simulators and not yet on an iPhone`). After: `beam:: farm::every` 24 of 24, `-p phonedriver-ios --lib pasteboard` 5 of 5.
+
+**XCTest tree first, no phone.** iOS 26.5 Simulator with `PHONEDRIVER_SIM_RUNNER=1`: 5 of 5 beams shown in Chrome, Safari's field closed each time.
+
+**Whole runs** on the tree merged with v0.2.0 dd294351: win-pc (cli, core, android, video) 2560 passed, 0 failed, 100 ignored; Mac mini (cli, ios) 2220 passed, 0 failed, 122 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean on both; `cargo fmt --all --check` clean; plugin and launcher node tests 20 of 20. After them: one help text and the decision numbers.
+
+**Live on the test iPhone** (13 Pro Max, iOS 27.0.1, cable; emulator API 37 on win-pc, adb through `ssh -L`; the binary of that merged tree, built on the Mac mini).
+
+- Safari to Chrome, `https://example.com/?iph=1`, Chrome moved to another page before each: 10 of 10 shown in Chrome's address bar (`textbox "example.com/?iph=1"`), Safari's field closed 10 of 10. Command start to exit: median 2.48 s, worst 2.61 s, best 2.28 s. **The plan's 2 s is not met.** Guest load 1.70 to 2.53, the Mac's 7.7 to 10.3.
+- `ok beamed url https://example.com/?iph=1 · ios:… (Safari) → android:emulator-…`
+- Clipboard to the phone: `ok beamed the clipboard (27 characters) · android:… → ios:…`, pasted from the edit menu, testbed log `{"ev":"text","field":"plain",…,"value":"beam android to iphone ü 4K"}`. From the phone, copied there from the edit menu: emulator testbed `PUTB: {"ev":"text","field":"plain","value":"beam iphone to android ß 7M"}`, 0.04 s. No paste prompt. The phone's clipboard held no text before and holds none now.
+- Screenshot off the phone: `ok beamed a screenshot 375x812 (37 KB) · ios:… → android:…:/sdcard/Pictures/beam-….png`, 0.96 s, in the media index, pulled and looked at. Onto the phone: refused.
+- Secret typed with `type --secret` into the testbed there: screenshot beam refused with no picture added; copied from the edit menu: clipboard beam refused, the emulator's clipboard unchanged; no file under the private home held the text.
+
+**Not run: an address beamed to the iPhone.** `open <https url>` on this phone goes to its default browser, which is not Safari, and the permission for the phone covers the testbed, Safari and Settings. It is proven against a fake device only. One such page was opened there by a plain `open` before this was known; nothing in that browser was touched. Safari was loaded with `open x-safari-https://…`, which opens Safari.
+
+**Seen on the phone.** While Safari's field is open its tree lists the start page, the owner's saved links among it: `beam` returns the field alone, and the daemon traces of this sitting were deleted. The runner's log recorded the phone being turned face down during the sitting, and the testbed came to the front then with no call of ours.
