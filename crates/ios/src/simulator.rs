@@ -505,6 +505,12 @@ pub fn container_predicate(container: &str) -> std::result::Result<String, Strin
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || " ._-".contains(c));
     let is_uuid = uuid.len() == 36 && uuid.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    if plain && container.contains("/RuntimeRoot/") {
+        return Err(format!(
+            "{} is an app of the Simulator's own system, and only an installed app's requests can be watched: launch it without `net`",
+            folder.trim_end_matches(".app")
+        ));
+    }
     if !plain || !is_uuid {
         return Err(format!(
             "the app container {container:?} is not a path this can scope the log to"
@@ -885,6 +891,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_system_apps_requests_are_refused_in_words_that_say_what_to_do() {
+        let system = "/Library/Developer/CoreSimulator/Volumes/iOS_23F73/x.simruntime/Contents/Resources/RuntimeRoot/Applications/Preferences.app";
+        let said = container_predicate(system).unwrap_err();
+        assert_eq!(
+            said,
+            "Preferences is an app of the Simulator's own system, and only an installed app's requests can be watched: launch it without `net`"
+        );
+    }
 
     const LIST: &str = r#"{"devices":{
       "com.apple.CoreSimulator.SimRuntime.iOS-26-5":[

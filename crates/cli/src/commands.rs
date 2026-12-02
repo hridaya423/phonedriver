@@ -5466,7 +5466,7 @@ pub(crate) fn show_requests(result: &Value, failed: bool) -> String {
             "no requests were seen"
         };
         return format!(
-            "{what} in this session; requests are seen from a page in Chrome or in a debug build's web view (Android)"
+            "{what} in this session; requests are seen from a page in Chrome or in a debug build's web view (Android), and from an app launched with `launch <app> --net` (iOS Simulator, an iPhone on the cable)"
         );
     }
     let mut out = Vec::new();
@@ -6261,6 +6261,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn logs_net_with_nothing_seen_says_where_requests_are_seen_from_on_every_platform() {
+        for failed in [false, true] {
+            let said = show_requests(&serde_json::json!({"requests": []}), failed);
+            assert!(said.contains("`launch <app> --net`"), "{said}");
+            assert!(said.contains("iOS Simulator"), "{said}");
+        }
+    }
 
     fn unchanged(summary: &str) -> Value {
         json!({"ok": true, "summary": summary, "settled": true, "settle_ms": 300, "changed": false,

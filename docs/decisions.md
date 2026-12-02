@@ -6175,6 +6175,16 @@ If the screen after the tap shows the control in the other state, the reply poll
 
 **Evidence.** `farm::a_link_that_drops_under_a_read_does_not_say_the_action_may_have_happened`. Live from the MacBook: ssh killed and a `snapshot` sent at once, 5 of 5 answered `host mini dropped during this call: …` with no such clause; sent 0.5 s or later after the kill, 3 of 3 were answered, the link being back.
 
+## D559. `net` on the Simulator says in words what it cannot watch and how to see requests (2026-12-02)
+
+**Found.** `launch Settings --net` (and Maps, Safari) answered `the app container "/Library/…/RuntimeRoot/Applications/Preferences.app" is not a path this can scope the log to`, and `logs --net` on a Simulator with nothing seen said requests are seen on Android only, against D420's own reference sentence.
+
+**Choice.** A system app is refused as one: `Preferences is an app of the Simulator's own system, and only an installed app's requests can be watched: launch it without \`net\``. `logs --net` with nothing seen names both ways requests are seen.
+
+**Evidence.** `simulator::tests::a_system_apps_requests_are_refused_in_words_that_say_what_to_do`, `commands::tests::logs_net_with_nothing_seen_says_where_requests_are_seen_from_on_every_platform`, red first. Live on `pd-v3-demo`, both lines as above. The rest of `launch --net` on the testbed's `net` screen held: 422, 200, a 3 s request `still running` then `200 in 3.1 s`, an https request named by its host.
+
+**Limits.** `daemon stop` can leave one idle `log stream` of an already-watched app inside the Simulator until that app next logs; seen twice, never more than one.
+
 ## D405. A host is reached through `phonedriver daemon --stdio` over ssh, with no listener and no tunnel (2026-12-02)
 
 **Found.** Driving a device on another machine meant a hand-made `ssh -N -L` of the daemon's socket (the old "Use a device on another machine" recipe): one more thing to start, to keep alive and to notice dead, and a socket path to name per machine.
