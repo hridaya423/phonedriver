@@ -178,12 +178,12 @@ fn cover(tree: &RawTree, w: &RawWindow) -> Cover {
     }
 }
 
-fn over<'a>(
-    tree: &'a RawTree,
+fn over(
+    tree: &RawTree,
     screen: Size,
     aimed: i32,
     holds: impl Fn(&RawWindow) -> bool,
-) -> Option<&'a RawWindow> {
+) -> Option<&RawWindow> {
     let aimed = tree.windows.iter().find(|w| w.id == aimed)?;
     let package = aimed.package.as_deref();
     let alerts = alert::find(tree, screen);
