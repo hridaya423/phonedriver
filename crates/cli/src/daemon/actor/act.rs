@@ -1659,7 +1659,8 @@ impl Actor {
     ) -> Result<ActionResult, Error> {
         let device = self.device()?;
         let simulator = device.info().id.starts_with("sim:") && device.frames_follow();
-        let new_screen = r.observation.kind == Kind::Full;
+        let new_screen = r.observation.kind == Kind::Full
+            || target.is_some_and(|t| the_control_changed(&r.observation.text, t));
         let unseen = simulator && r.settled && !self.drew && r.verified.is_none() && !new_screen;
         if unseen && r.changed && self.drawn_before {
             r.changed = false;
@@ -2670,6 +2671,19 @@ async fn app_window_drawn(
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// Whether a difference lists the tapped control itself as changed or gone: the app took the touch, whatever the
+/// frames drew. A tap that was dropped leaves its control as it was (D530).
+fn the_control_changed(diff: &str, tapped: Ref) -> bool {
+    diff.lines().any(|l| {
+        l.strip_prefix("~ @")
+            .or_else(|| l.strip_prefix("- @"))
+            .is_some_and(|rest| {
+                rest.strip_prefix(&tapped.to_string())
+                    .is_some_and(|after| after.is_empty() || after.starts_with(' '))
+            })
+    })
 }
 
 /// A reply whose only drawing was the press: no change.
