@@ -68,6 +68,40 @@ use crate::wire::{
     RecordParams, SettingParams, ShellParams, Step, VERSION,
 };
 
+/// The methods a device's actor runs: each is also sent to a host when the device is a host's (D536).
+pub const ACTOR_METHODS: &[&str] = &[
+    "release",
+    "snapshot",
+    "screenshot",
+    "act",
+    "wait",
+    "check",
+    "batch",
+    "find",
+    "where",
+    "apps",
+    "app",
+    "clipboard",
+    "health",
+    "shell",
+    "setting",
+    "logs",
+    "network",
+    "notifications",
+    "page",
+    "record",
+    "journal",
+    "build",
+    "files",
+    "checkpoint",
+    "teach",
+    "demo",
+    "env",
+    "mark",
+];
+
+pub use farm::routed_to_a_host;
+
 const IDLE_EXIT: Duration = Duration::from_secs(15 * 60);
 const NEEDS_USER: i32 = -32005;
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
@@ -652,10 +686,7 @@ impl Daemon {
                     .insert(session.to_string(), line.clone());
                 Ok(json!({"same": last.as_deref() == Some(line.as_str())}))
             }
-            "release" | "snapshot" | "screenshot" | "act" | "wait" | "check" | "batch" | "find"
-            | "where" | "apps" | "app" | "clipboard" | "health" | "shell" | "setting" | "logs"
-            | "network" | "notifications" | "page" | "record" | "journal" | "build" | "files"
-            | "checkpoint" | "teach" | "demo" | "env" | "mark" => {
+            m if ACTOR_METHODS.contains(&m) => {
                 let common: Common = serde_json::from_value(if params.is_null() {
                     json!({})
                 } else {
@@ -1446,11 +1477,28 @@ impl Daemon {
                                     Ok(farm::Target::Local) => {
                                         (self.call(&session, &req.method, req.params).await, false)
                                     }
-                                    Ok(farm::Target::Host { host, params }) => (
-                                        self.relay(&mut legs, &host, &req.id, &req.method, &params)
-                                            .await,
-                                        true,
-                                    ),
+                                    Ok(farm::Target::Host { host, params }) => {
+                                        let params =
+                                            if matches!(req.method.as_str(), "act" | "batch") {
+                                                self.with_orders(&session, &params)
+                                            } else {
+                                                Ok(params)
+                                            };
+                                        match params {
+                                            Ok(params) => (
+                                                self.relay(
+                                                    &mut legs,
+                                                    &host,
+                                                    &req.id,
+                                                    &req.method,
+                                                    &params,
+                                                )
+                                                .await,
+                                                true,
+                                            ),
+                                            Err(e) => (Err(e), false),
+                                        }
+                                    }
                                     Err(e) => (Err(e), false),
                                 }
                             }),

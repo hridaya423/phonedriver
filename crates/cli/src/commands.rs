@@ -1143,11 +1143,109 @@ pub enum IosCommand {
     },
 }
 
+/// Why a command cannot run on a device of a farm host, or `None` when it goes to the host with its calls or names
+/// no device. Every command is here, with no wildcard, so a new one is classed before it builds (D557).
+fn stays_here(verb: &Verb) -> Option<&'static str> {
+    match verb {
+        Verb::Doctor { .. } => Some("`doctor` checks the machine it runs on"),
+        Verb::Init { .. } | Verb::Start { .. } => Some("it sets up the machine it runs on"),
+        #[cfg(feature = "android")]
+        Verb::Pair | Verb::Untether => Some("it reaches the phone through this machine's adb"),
+        Verb::Ios { .. } => Some("`ios` prepares an iPhone through this machine's Xcode and cable"),
+        Verb::Boot { .. } | Verb::Fork { .. } => {
+            Some("virtual devices are started and copied on the machine that holds them")
+        }
+        Verb::Devices
+        | Verb::Daemon { .. }
+        | Verb::Up { .. }
+        | Verb::Down
+        | Verb::Status
+        | Verb::Compare { .. }
+        | Verb::Live { .. }
+        | Verb::Skill
+        | Verb::Version => None,
+        Verb::Checkpoint { .. }
+        | Verb::Rewind { .. }
+        | Verb::Snapshot { .. }
+        | Verb::Screenshot { .. }
+        | Verb::Tap { .. }
+        | Verb::Gesture { .. }
+        | Verb::Drag { .. }
+        | Verb::Pinch { .. }
+        | Verb::Launch { .. }
+        | Verb::Open { .. }
+        | Verb::Apps { .. }
+        | Verb::Swipe { .. }
+        | Verb::Scroll { .. }
+        | Verb::Where { .. }
+        | Verb::Find { .. }
+        | Verb::Type { .. }
+        | Verb::Set { .. }
+        | Verb::Clear { .. }
+        | Verb::Shell { .. }
+        | Verb::Save { .. }
+        | Verb::Replay { .. }
+        | Verb::Dev { .. }
+        | Verb::Teach { .. }
+        | Verb::Record { .. }
+        | Verb::Demo { .. }
+        | Verb::Env { .. }
+        | Verb::Matrix { .. }
+        | Verb::I18n { .. }
+        | Verb::StoreShots { .. }
+        | Verb::Shot { .. }
+        | Verb::Logs { .. }
+        | Verb::Network
+        | Verb::Notifications { .. }
+        | Verb::Page { .. }
+        | Verb::Setting { .. }
+        | Verb::Files { .. }
+        | Verb::Clipboard { .. }
+        | Verb::Press { .. }
+        | Verb::Back
+        | Verb::Home
+        | Verb::Wait { .. }
+        | Verb::Check { .. }
+        | Verb::Batch { .. }
+        | Verb::Expect { .. }
+        | Verb::Release
+        | Verb::Resume
+        | Verb::Why { .. }
+        | Verb::Mcp
+        | Verb::Expose { .. } => None,
+    }
+}
+
+/// `host/device` split into the two, for a name of that shape.
+fn of_a_host(device: &str) -> Option<(&str, &str)> {
+    let (host, rest) = device.split_once('/')?;
+    let named = !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    (named && !rest.is_empty()).then_some((host, rest))
+}
+
 pub fn run(cli: Cli) -> ExitCode {
     let Some(verb) = cli.command else {
         eprintln!("{}", usage());
         return ExitCode::from(2);
     };
+    let positional = match &verb {
+        Verb::Boot { name } => name.as_deref(),
+        Verb::Fork { args, .. } => args.first().map(String::as_str),
+        _ => None,
+    };
+    if let Some(why) = stays_here(&verb)
+        && let Some((host, rest)) = positional
+            .and_then(of_a_host)
+            .or_else(|| cli.device.as_deref().and_then(of_a_host))
+    {
+        eprintln!(
+            "error: {why}, so it does not reach a device of the host `{host}`: run it on `{host}` itself, with `{rest}`"
+        );
+        return ExitCode::from(2);
+    }
     match verb {
         Verb::Version => {
             println!("phonedriver {VERSION}");

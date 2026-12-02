@@ -361,7 +361,7 @@ fn lost(message: String) -> RpcError {
 }
 
 /// Calls that only read. A daemon that goes away during any other call may have sent it to the device first.
-const ONLY_READS: &[&str] = &[
+pub(crate) const ONLY_READS: &[&str] = &[
     "snapshot",
     "screenshot",
     "find",
