@@ -171,6 +171,7 @@ pub struct FakeDevice {
     shot: Mutex<Option<Image>>,
     shot_failures: Mutex<Vec<Error>>,
     gesture_failures: Mutex<Vec<Error>>,
+    launch_failures: Mutex<Vec<Error>>,
     after_shot: Mutex<Option<Vec<RawTree>>>,
     order: Mutex<Vec<&'static str>>,
     scrolls: std::sync::atomic::AtomicUsize,
@@ -310,6 +311,7 @@ impl FakeDevice {
             shot: Mutex::new(None),
             shot_failures: Mutex::new(Vec::new()),
             gesture_failures: Mutex::new(Vec::new()),
+            launch_failures: Mutex::new(Vec::new()),
             after_shot: Mutex::new(None),
             order: Mutex::new(Vec::new()),
             scrolls: Default::default(),
@@ -381,6 +383,11 @@ impl FakeDevice {
     /// The next `gesture()` and `scroll()` calls fail with these errors, in order, after the screen has changed.
     pub fn fail_gestures(&self, errors: Vec<Error>) {
         *lock(&self.gesture_failures) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `launch()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_launches(&self, errors: Vec<Error>) {
+        *lock(&self.launch_failures) = errors.into_iter().rev().collect();
     }
 
     /// The next `text()` calls fail with these errors, in order, before one succeeds.
@@ -1474,7 +1481,11 @@ impl Device for FakeDevice {
             Call::Relaunch(app.clone())
         } else {
             Call::Launch(app.clone())
-        })
+        })?;
+        match lock(&self.launch_failures).pop() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 
     fn watches_launches(&self) -> bool {

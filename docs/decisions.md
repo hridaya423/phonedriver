@@ -7309,6 +7309,12 @@ The 3:1 rule is replaced by D592.
 
 **Choice.** Elements of a window that `taken::over_front` would name (another package, above the front application window, not the keyboard, an alert or a bar) are not checked. Where the only application window is a dialog that counts as an alert (a permission request), it is the front one for this (observed with the same notification over the testbed's `map` screen). The reply's hint already says that window is there. When the shade or a dialog is itself in front, it is checked.
 
+## D709. An unnamed touch target reaching a little past a tappable image does not cover it (2026-12-02)
+
+**Observed** on the home screen of an API 37 emulator: 4 overlaps on the Pixel launcher's search widget. Its background pill is a tappable `ImageView` named `Google search`, 48pt tall. Over it lie four clickable `FrameLayout`s with no name, 56pt tall, that draw nothing and reach 4pt above and below the pill. The named `ImageButton`s lie exactly inside the pill and were never reported.
+
+**Choice.** An element with no label that lies on a tappable image and reaches at most 8pt past it is not an overlap. 8pt is the touch-area slack the overlap rule already allows (Compose). A named control reaching past the image, and an unnamed one reaching further, are still reported.
+
 ## D590. Recipes are steps files with `#` lines, built into the binary (2026-12-02)
 
 **Choice.** `recipes/*.steps` in the repository, embedded at build so an installed package and a checkout read the same ones. The `#` lines at the top give a title, `platform: android|ios|any` and `proven:`. `replay` skips `#` lines in any steps file. `recipe run` checks the device's platform before the first step and plays it as `replay` does.
@@ -7689,6 +7695,56 @@ The 3:1 rule is replaced by D592.
 
 **Limits.** With a device wedged, a command that lists devices still waits for it: 14.4 to 14.6 s for an unknown name with the emulator paused, against 2.4 to 2.6 s with it answering. The AVD name read behind "which devices are off" is not kept, so each unknown name pays it again. Only the Android listing is bounded: connecting to a wedged device and the iOS sources are unchanged. The device that held the two whole runs was not captured, so that it was a wedged emulator is inferred.
 
+## D696. A listing asks only the devices the call is about (2026-12-02, amends D101 and D695)
+
+**Found.** D695 bounded the reads but still made them of every emulator. The device list handed the source its deny entries only, so an allow list filtered after every device had been asked; `--device` did not reach `devices`; a name nothing has listed, and asked, everything to build its error; and the AVD-name read was not kept, so each unknown name paid a wedged emulator 14.5 s. On v0.2.0, `phonedriver --device X devices` hung more than ten minutes on one unresponsive emulator.
+
+**Choice.** `DeviceSource::list_asking(refused, asked)` replaces `list_except`. The device list refuses by id whatever ids alone settle (a deny entry, or an allow list that holds no possible serial and not that id), and those are asked nothing. `Asked::Named` asks only what `--device` means; resolving an id and reporting an unknown name ask nobody. `off_named` asks the running emulators their AVD name only when the name is an AVD on this computer, all at once, and keeps each answer for the connection and a silence for 30 s. A device that was asked and said nothing is listed with `not_answering` and the reason; one a serial rule hides because it did not answer is counted as such. `devices` with nothing to show because the list hides what is connected no longer asks what could be started.
+
+**Rejected.** Leaving hidden emulators out of the AVD-name read too: their AVD would be offered as off, and `boot` would start a second copy of it.
+
+**Evidence.** Red then green in `adb_source`, `device_list` and `assert`; live on a paused emulator. Both in `progress.md`.
+
+**Limits.** `boot`, `fork`, a name that is an AVD, and `devices` with nothing connected still ask every running emulator its AVD name, hidden ones included. A list that names serials has to ask each connected device its serial to know what it hides. A device that stops answering after its system was read is listed as before until something asks it. A phone connected twice is listed twice under `--device`, and counted twice among hidden ones until its serial has been read. Connecting to and acting on a wedged device are not bounded by this.
+
+## D697. A dropped adb connection is waited for, and only what is safe is run again (2026-12-02)
+
+**Found.** The replay action's Android job on main (run 46923529668) stopped on `step 3 of 4 (type "hello from CI" into "plain") failed: connection error: adb refused host:transport:emulator-5554: device offline`. Its trace: the type had landed, the next screenshot took 2.3 s, and the one after failed 0.7 s in, when the video stream had ended and the reconnect was refused. The emulator process was still alive at the end of the job. Why adb marked it offline is not known: D656's diagnostics were never written, because their guard asked `command -v adb` and adb is not on that step's PATH on GitHub's runner.
+
+**Reproduced** on a win-pc emulator: `adb -s <serial> reconnect` during a four-step replay failed it 8 of 8 times, as `disconnected`, as `device '<serial>' not found` or as `no device ... none is connected`, by the moment of the reset. The transport was absent for about 0.3 s.
+
+**Choice.** Three bounded waits of 10 s, asked every 300 ms. A connect that adb refuses as `offline` or `not found` is retried (the CI case). An Android device that calls have gone to and that is missing from the list is waited for before the call resolves, once. A call that ends in a dropped connection is sent once more, to the same id, when running it twice ends the same: `snapshot`, `screenshot`, `find`, `where`, `wait`, `check`, `assert`, and `launch` with `restart`. 10 s is far more than the 0.3 s measured, to cover a slower runner and the seconds an emulator reads `offline` after a snapshot load; it costs a command for a device that is really gone 10 s, once.
+
+**Rejected.** Retrying taps, typed text and other actions: the daemon cannot tell whether the input landed, and a second tap or a doubled text is worse than an error. Waiting on any refusal: `unauthorized` needs a person. Restarting the adb server: it cuts every other device on the machine.
+
+**Evidence.** Red then green in `daemon::dropped` and `adb_source`; live resets during replays. Both in `progress.md`.
+
+**Limits.** A drop during a tap, typed text or another action that is not repeated still fails the step, and the replay with it. A device shut down on purpose costs the next command for it, or the next unnamed command when it was the only one, 10 s once. A recording that was running ends with the connection. A step recovered this way takes its screenshot some seconds later, so `replay --screens` can report a difference for something that passes on its own, as Android's "pasted from your clipboard" bubble did in 5 live runs. The cause of the drop on GitHub's runner is still unknown; the next failure keeps what is needed to read it.
+
+## D698. A batch that ends on a step that only reads says nothing of settling (2026-12-02)
+
+**Found.** A `batch` whose last step was a `check`, an `assert` or most `wait`s headed its reply `ok 1 step · not settled after 0ms`, which every `assert_*`, `check` and `wait` call over MCP showed. Those replies carry `settled: false, settle_ms: 0` because nothing acted; a single command's reply already left the words out, the batch header did not.
+
+**Choice.** The batch header speaks of settling, of no change and of no element changed only when the last step settled or waited some time. `new screen` is still said. The reply's fields are unchanged.
+
+**Rejected.** Reporting such steps as settled: nothing settled, and `--json` callers read the field.
+
+**Evidence.** Red then green: `commands::tests::a_batch_that_ends_on_a_step_that_does_not_act_says_nothing_of_settling` and `assert::a_batch_that_only_reads_the_screen_says_nothing_of_settling` (`check Total`).
+
+**Limits.** A batch of a tap and then an assert no longer says in its header whether the tap's screen settled, as before it did not: it said `not settled after 0ms`.
+
+## D699. An SDK's start is not a call, and a start that fails ends its server (2026-12-02, amends D397)
+
+**Found.** On win-pc `npm test` in `packaging/sdk-ts` never exited and `fake-phonedriver.mjs mcp` processes stayed, one for three hours, holding a whole run. A test connects with a 200 ms call limit, which also timed `initialize`; a slow start failed `connect`, which left the child running, and in Node its pipes keep the process alive. The Python SDK did the same, where only the child was left.
+
+**Choice.** `initialize` is waited for 30 s, or the call limit when that is longer. A `connect` that fails closes its server (standard input closed, killed after 5 s) before it throws. Both SDKs.
+
+**Rejected.** A start limit as an option of its own: no one has needed a shorter one. Raising only the test's call limit: any caller with a short limit would still leak a server.
+
+**Evidence.** Red then green in both SDKs' tests; the win-pc runs are in `progress.md`.
+
+**Limits.** A `connect` against a server that never answers now takes 30 s to fail, not the call limit when that is shorter. The two processes that were found had been left by earlier runs, so that this path left them is inferred from the reproduction.
+
 ## D676. A read does not overtake a gesture on a device (2026-12-02)
 
 **Asked.** The runner answers a read while an input runs (D671), but the daemon does one call at a time on a device. Could a `snapshot` from a second client during `swipe --duration 2000` be answered before the drag ends?
@@ -7967,3 +8023,11 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Memory on that phone.** The growing tap holds 24 MB more each time. The first two taps after a fresh start moved the resident set by 3 and 0 MB and the third by 48, the same in two runs and in `/proc/<pid>/status` read beside it: the figures are the phone's, and the collector gave back as much as the first block took.
 
 **Limits.** One phone, one refresh rate. The margin is two frames on each side. The settle cut the janky animation short (760 to 1,061 ms of 1,250). A hitch of fewer than 13 frames is not named. An iPhone has no frame statistics here.
+
+## D737. Android names each capability it has (2026-12-02)
+
+**Seen** on the unreleased v0.2.0: `type --secret --into password` on an Android emulator exited 1 with `nothing was typed: on a Simulator a secret is set on its field ... and no field was found`. `AndroidDevice` declared `Capabilities::all()`, so D625's `FIELD_SET` turned on for it and the daemon took the Simulator's path, which Android has no `set_field` for. No test saw it: the fake device leaves `FIELD_SET` out unless a test asks for it.
+
+**Choice.** Android lists its capabilities one by one, and a test pins the list by name. A flag added to `Capabilities` is off on Android until someone adds it there and to the test, as both iOS device types already do.
+
+**Evidence.** The pinning test failed on `Capabilities::all()` with `FIELD_SET` in the list. Live on an API 37 emulator on a Windows PC: `ok typed into @e9 · verified`, the testbed logged `"field":"password","len":14`, the reply, the files under the daemon's home and the device log held the secret 0 times, and a plain `type` into that field was refused with the password-field error.

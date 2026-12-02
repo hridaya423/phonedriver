@@ -1316,7 +1316,7 @@ impl Actor {
             self.publish();
         }
         self.sessions.insert(session, s);
-        if let Err(Error::DeviceGone { .. }) = result {
+        if result.as_ref().is_err_and(super::dropped) {
             self.live = None;
         }
         result

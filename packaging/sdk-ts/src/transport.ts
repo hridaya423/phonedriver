@@ -26,6 +26,8 @@ interface Meta {
 }
 
 const STDERR_KEPT = 4000;
+// A start is not a call: with a 200 ms call limit a loaded Windows host failed `initialize`.
+const START_TIMEOUT_MS = 30_000;
 const NAME_THE_DEVICE = new Set(["ambiguous_device", "no_device"]);
 const DEVICE_HINT = "In the SDK, pass `device` to connect() or set PHONEDRIVER_DEVICE.";
 
@@ -67,12 +69,17 @@ export class Transport {
       windowsHide: true,
     });
     const transport = new Transport(child, options);
-    await transport.request("initialize", {
-      protocolVersion: "2025-06-18",
-      capabilities: {},
-      clientInfo: { name: "phonedriver-sdk", version: "0.1.0" },
-    });
-    transport.notify("notifications/initialized");
+    try {
+      await transport.request(
+        "initialize",
+        { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "phonedriver-sdk", version: "0.1.0" } },
+        Math.max(transport.callTimeoutMs, START_TIMEOUT_MS),
+      );
+      transport.notify("notifications/initialized");
+    } catch (e) {
+      await transport.close();
+      throw e;
+    }
     return transport;
   }
 
