@@ -438,6 +438,10 @@ impl Device for Stoppable {
     async fn record_stop(&self) -> Result<Option<Recorded>> {
         self.inner.record_stop().await
     }
+    fn crash_report_delay(&self) -> std::time::Duration {
+        self.inner.crash_report_delay()
+    }
+
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
         self.inner.logs(req).await
     }

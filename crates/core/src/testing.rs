@@ -134,7 +134,10 @@ pub struct FakeDevice {
     drain: Option<Mutex<std::collections::VecDeque<crate::drain::Reading>>>,
     routes: Option<crate::routes::Routes>,
     on_open: Mutex<Option<OpenHook>>,
+    unopenable: Mutex<Option<String>>,
     log_windows: Mutex<Vec<std::time::Duration>>,
+    late_reports: Mutex<Option<(std::time::Duration, std::time::Duration)>>,
+    opened: Mutex<Option<tokio::time::Instant>>,
     watches: bool,
     watch_restarts: bool,
     watched: Mutex<Option<AppId>>,
@@ -255,7 +258,10 @@ impl FakeDevice {
             drain: None,
             routes: None,
             on_open: Mutex::new(None),
+            unopenable: Mutex::new(None),
             log_windows: Mutex::default(),
+            late_reports: Mutex::default(),
+            opened: Mutex::default(),
             watches: false,
             watch_restarts: true,
             watched: Mutex::new(None),
@@ -873,9 +879,20 @@ impl FakeDevice {
         *lock(&self.on_open) = Some(Box::new(f));
     }
 
+    /// A crash `on_open` answers is named by the log only `after` the address was opened, and
+    /// `crash_report_delay` answers `delay`.
+    pub fn write_crash_reports_late(&self, after: std::time::Duration, delay: std::time::Duration) {
+        *lock(&self.late_reports) = Some((after, delay));
+    }
+
     /// How far back each `logs` read asked, in order.
     pub fn log_windows(&self) -> Vec<std::time::Duration> {
         lock(&self.log_windows).clone()
+    }
+
+    /// An address that holds `part` is refused, as a device that cannot parse it refuses it.
+    pub fn refuse_opening(&self, part: &str) {
+        *lock(&self.unopenable) = Some(part.to_string());
     }
 
     pub fn queue_drain(&self, reading: crate::drain::Reading) {
@@ -1163,6 +1180,15 @@ impl Device for FakeDevice {
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
         lock(&self.order).push("open");
         self.record(Call::OpenUrl(url.clone(), app.cloned()))?;
+        if lock(&self.unopenable)
+            .as_ref()
+            .is_some_and(|part| url.0.contains(part))
+        {
+            return Err(Error::Refused {
+                detail: format!("{} is not a valid URL", url.0),
+            });
+        }
+        *lock(&self.opened) = Some(tokio::time::Instant::now());
         if let Some(hook) = lock(&self.on_open).as_ref() {
             let crash = hook(&url.0);
             if let Some(app) = app
@@ -1443,8 +1469,12 @@ impl Device for FakeDevice {
         }))
     }
 
+    fn crash_report_delay(&self) -> std::time::Duration {
+        lock(&self.late_reports).map_or(std::time::Duration::ZERO, |(_, delay)| delay)
+    }
+
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
-        let Some(reply) = lock(&self.logs).clone() else {
+        let Some(mut reply) = lock(&self.logs).clone() else {
             return Err(Error::Unsupported {
                 op: Op::Logs,
                 reason: "this fake has no logs",
@@ -1452,6 +1482,11 @@ impl Device for FakeDevice {
         };
         self.record(Call::Logs(req.app.clone(), req.crashes))?;
         lock(&self.log_windows).push(req.since);
+        if let (Some((after, _)), Some(opened)) = (*lock(&self.late_reports), *lock(&self.opened))
+            && opened.elapsed() < after
+        {
+            reply.crash = None;
+        }
         Ok(reply)
     }
 

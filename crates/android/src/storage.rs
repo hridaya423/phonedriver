@@ -5,7 +5,9 @@
 use std::collections::BTreeMap;
 
 use phonedriver_core::error::Error;
-use phonedriver_core::storage::{File, SMALL_TABLE, Snapshot, Table, parse_preferences};
+use phonedriver_core::storage::{
+    File, Snapshot, own_tables, parse_preferences, parse_tables, plain_name, table_statements,
+};
 
 use crate::adb::Adb;
 use crate::appdata::way;
@@ -47,54 +49,14 @@ pub fn parse_preference_files(out: &str) -> BTreeMap<String, BTreeMap<String, St
     files
 }
 
-/// A table name that can go into a command without quoting.
-fn plain(name: &str) -> bool {
-    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
 fn database_command(db: &str, tables: &[String]) -> String {
     let mut args = vec![format!("sqlite3 -separator \"|\" {db}")];
-    for t in tables {
-        args.push(format!("\".print T {t}\""));
-        args.push(format!("\"select count(*) from {t}\""));
-        args.push(format!("\"select * from {t} limit {}\"", SMALL_TABLE + 1));
-        args.push("\".print END\"".to_string());
-    }
+    args.extend(
+        table_statements(tables)
+            .iter()
+            .map(|statement| format!("\"{statement}\"")),
+    );
     args.join(" ")
-}
-
-/// The tables of one database from the output of [`database_command`], by `<db>/<table>`.
-pub fn parse_tables(db: &str, out: &str) -> BTreeMap<String, Table> {
-    let mut tables = BTreeMap::new();
-    let mut lines = out.lines();
-    while let Some(line) = lines.next() {
-        let Some(name) = line.strip_prefix("T ") else {
-            continue;
-        };
-        let rows: u64 = lines
-            .next()
-            .and_then(|l| l.trim().parse().ok())
-            .unwrap_or(0);
-        let mut body = Vec::new();
-        for l in lines.by_ref() {
-            if l == "END" {
-                break;
-            }
-            body.push(l);
-        }
-        let small = (rows <= SMALL_TABLE).then(|| {
-            body.iter()
-                .map(|r| {
-                    (
-                        r.split('|').next().unwrap_or("").to_string(),
-                        (*r).to_string(),
-                    )
-                })
-                .collect()
-        });
-        tables.insert(format!("{db}/{name}"), Table { rows, small });
-    }
-    tables
 }
 
 pub async fn read(adb: &Adb, serial: &str, package: &str) -> Result<Snapshot> {
@@ -126,16 +88,13 @@ pub async fn read(adb: &Adb, serial: &str, package: &str) -> Result<Snapshot> {
         .stdout_text()
         .contains("sqlite3");
     for db in databases {
-        if !have_sqlite || !plain(db.trim_start_matches("databases/").trim_end_matches(".db")) {
+        if !have_sqlite || !plain_name(db.trim_start_matches("databases/").trim_end_matches(".db"))
+        {
             snapshot.unread_databases.insert(db);
             continue;
         }
         let names = run(format!("sqlite3 {db} .tables")).await?;
-        let tables: Vec<String> = names
-            .split_whitespace()
-            .filter(|t| plain(t) && *t != "android_metadata" && *t != "room_master_table")
-            .map(str::to_string)
-            .collect();
+        let tables = own_tables(&names);
         if tables.is_empty() {
             continue;
         }
@@ -174,18 +133,6 @@ mod tests {
         let p = parse_preference_files(out);
         assert_eq!(p["settings"]["dark_mode"], "true");
         assert_eq!(p["other"]["n"], "3");
-    }
-
-    #[test]
-    fn tables_come_with_their_counts_and_small_ones_with_their_rows() {
-        let out = "T orders\n2\n1|tea|1\n2|tea|2\nEND\nT big\n500\n1|x\nEND\n";
-        let t = parse_tables("databases/orders.db", out);
-        assert_eq!(t["databases/orders.db/orders"].rows, 2);
-        assert_eq!(
-            t["databases/orders.db/orders"].small.as_ref().unwrap()["2"],
-            "2|tea|2"
-        );
-        assert!(t["databases/orders.db/big"].small.is_none());
     }
 
     #[test]

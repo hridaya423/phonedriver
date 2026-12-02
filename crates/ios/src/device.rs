@@ -2159,6 +2159,28 @@ impl Device for IosDevice {
         crate::simdata::restore(Path::new(dir.trim()), from).await
     }
 
+    async fn routes(&self, app: &AppId) -> Result<phonedriver_core::routes::Routes> {
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Routes,
+                reason: "routes reads an app's Info.plist on a Simulator; an iPhone's is not read yet",
+            });
+        }
+        let bundle = simctl(&["get_app_container", &self.udid, &app.0, "app"]).await?;
+        crate::simsight::routes(Path::new(bundle.trim()))
+    }
+
+    async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Storage,
+                reason: "an iPhone app's data is read only by copying it to this Mac, which storage does not do; a Simulator's is read where it is",
+            });
+        }
+        let data = simctl(&["get_app_container", &self.udid, &app.0, "data"]).await?;
+        crate::simsight::storage(&self.udid, &app.0, Path::new(data.trim()).to_path_buf()).await
+    }
+
     async fn grant(&self, app: &AppId, permissions: &[String]) -> Result<()> {
         self.simulator_only()?;
         for name in permissions {
@@ -2198,6 +2220,14 @@ impl Device for IosDevice {
         Ok(lock_state(locked, matches!(self.host, Host::Simulator)))
     }
 
+    fn crash_report_delay(&self) -> Duration {
+        match self.host {
+            // Observed on an iOS 26.5 Simulator: its report was written 23.9 s after the crash.
+            Host::Simulator => Duration::from_secs(40),
+            _ => Duration::ZERO,
+        }
+    }
+
     /// A Simulator's apps leave their crash reports on this Mac (D356); nothing else of an app's log is read.
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
         let unreadable = || Error::Unsupported {
@@ -2212,10 +2242,12 @@ impl Device for IosDevice {
             .checked_sub(req.since)
             .unwrap_or(std::time::UNIX_EPOCH);
         let bundle = req.app.0.clone();
-        let crash =
-            tokio::task::spawn_blocking(move || crate::crash::crash_of(&dir, &bundle, since))
-                .await
-                .unwrap_or_default();
+        let udid = self.udid.clone();
+        let crash = tokio::task::spawn_blocking(move || {
+            crate::crash::crash_of(&dir, &udid, &bundle, since)
+        })
+        .await
+        .unwrap_or_default();
         Ok(LogReply {
             text: String::new(),
             crash,
