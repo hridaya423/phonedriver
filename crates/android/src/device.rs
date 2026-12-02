@@ -1047,7 +1047,9 @@ impl Device for AndroidDevice {
         Ok(LogReply { text, crash })
     }
 
-    async fn touches(&self) -> Result<tokio::sync::mpsc::UnboundedReceiver<Touch>> {
+    async fn touches(
+        &self,
+    ) -> Result<tokio::sync::mpsc::UnboundedReceiver<(tokio::time::Instant, Touch)>> {
         if self.hidden_display.is_some() {
             return Err(Error::Unsupported {
                 op: Op::Teach,
@@ -1107,7 +1109,7 @@ impl Device for AndroidDevice {
                             Some(touch) => touch,
                             None => continue,
                         };
-                        if tx.send(touch).is_err() {
+                        if tx.send((tokio::time::Instant::now(), touch)).is_err() {
                             return;
                         }
                     }

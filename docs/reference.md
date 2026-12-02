@@ -1542,6 +1542,40 @@ On Android the touches are read from the device's own touchscreen (`getevent`, a
 
 On the live page, while you have a phone taken over, `Teach` asks for a name and from then on each click, drag and key you send is a step, shown in the run as it is read. `Save <name>.steps` ends it and writes the file in the folder `phonedriver live` was started in, as the command line would. It uses the page's clicks, not the phone's touches, and was tested over the page's WebSocket against a fake device only: not on a phone, an emulator or a Simulator. Closing the page while teaching keeps nothing. Decision D231.
 
+### Watching a person drive (Ghost Mode)
+
+A person tests an app by hand and phonedriver rides along, flagging what fails without saying so:
+
+```console
+$ phonedriver ghost --out ghost.md --steps tour.steps
+watching sdk_gphone64_x86_64 · do it on the phone; `phonedriver ghost --stop` ends it
+  1 tap "Add to cart"
+  2 tap "Sync notes"
+  ! step 2 tap "Sync notes": duplicate request: POST /api/sync sent 2 times 0 ms apart, answered 200, 200
+  3 tap "Smooth total"
+  4 tap "Recalculate"
+  ! step 4 tap "Recalculate": jank: 60 of 62 frames late on the UI thread, worst 85 ms
+  5 tap "Apply coupon"
+  6 tap "Add to cart"
+ok watched 30 s · 6 touched steps · 2 findings · ghost.md
+  ! step 2 tap "Sync notes": duplicate request: POST /api/sync sent 2 times 0 ms apart, answered 200, 200
+  ! step 4 tap "Recalculate": jank: 60 of 62 frames late on the UI thread, worst 85 ms
+not watched: requests of native code: only a page in Chrome or in a debug build's web view shows them
+saved tour.steps (6 steps, lands on "Added 2")
+```
+
+It watches the same touches `teach` reads and saves them the same way (`--steps`, and `--app` to open the app first so the file replays from anywhere). Nothing is sent to the phone. It ends with Enter, Ctrl-C, `phonedriver ghost --stop` from another shell, or 10 minutes with no touch, and every one of these writes the files. While it watches, no agent can drive the phone. `--out` is the findings file (`ghost.md`), `--json` answers `{path, steps, findings}`.
+
+A finding names the step it came from, and the step's number is its line in the `--steps` file:
+
+- `duplicate request`: the same `POST`, `PUT`, `PATCH` or `DELETE` address twice within 2 s after one touch. Bodies are not seen.
+- `jank`: at least 16 frames, and 25% of the step's frames, late on the app's UI thread (D648), on an emulator only. A shorter hitch, or one long frozen frame, is not flagged, and a stall of one or two seconds can be missed: how many of its frames an emulator counts as late varies from boot to boot.
+- `crash` and `not responding`: from the crash log and the system's own dialog.
+- `error not shown`: a request answered 400 or more, or not at all, after which the screen shows no text it did not show before.
+- `dead tap`: nothing listed changed, no pixel stayed changed once the screen rested, and no request was seen. `rage tap`: three such taps within 40 pt and 2 s.
+
+Requests are seen only from a page in Chrome or in a debug build's web view, so a native app's own requests are never judged; the reply says so under `not watched`. A saved step that spends money or deletes is held on replay like any other ([The approval guard](#the-approval-guard)). On an emulator that encodes video in software, being connected makes a heavy frame run slower than it is without phonedriver (D646). The check for a dead tap compares brightness only. Once a password or code field has been on screen, findings leave out request paths and crash messages, since neither can be masked against text that was never read. Touches come from the device's touchscreen as for `teach` (`adb shell input` is not one), or from the live page's takeover while `ghost` runs. `ghost` is for Android: an iOS Simulator or iPhone gives no touches of its own and no frame times, and is refused (D653). Decisions D645 to D654.
+
 #### Replaying runs in GitHub Actions
 
 The repository is also a GitHub Action. It starts an Android emulator on a Linux runner or an iOS Simulator on a macOS runner, installs your app, replays each steps file, and fails the job at the first run that stops. Each run's reply goes in the job summary, and the reply, the screen and the app's logs of a run that stopped go in an artifact (on Linux also `adb devices -l` and the end of the adb server's log), with a video of every run when `record` is `true`:

@@ -113,6 +113,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-12-02, D658 and D659: over MCP `assert pixels` is run by the MCP server, which writes a baseline screenshot and its `.json` into its own folder with `assertion::keep`, as the command line does, and reads the `.json` back into the call. Both are outside the daemon and no covered file changed; a screenshot's pixels are listed under Not covered. `secret_property::` passed in the whole run on win-pc. No break was run. The sync commit is not moved.
 
+2026-12-02, `ghost` (D645 to D653): a teaching that also watches answers with findings, which quote request paths and crash messages, and sends each as a line. They leave through `Daemon::call` and `actor/teach.rs`'s `tell`, and the command line writes the file from the reply. A password a person types on the phone is never read, so the mask cannot find it in a path or a message; once a password or code field has been on screen, findings leave both out (D651). The property now draws `Step::Teach { ghost: true }`: the page sends that password in a path, twice and refused, and the app crashes with it in the message; `every_kind_of_step_works_on_the_fake_phone` asserts all three findings were made. On win-pc: `secret_property::` 4 passed, `--lib secrets` 6 passed; the withholding break (B17) failed the property and the every-step session (`the reply holds the secret Tt0mW4zR8nB3c`). A whole run's random draw then found the person's request still in the log for a later `logs --net` of the agent's, which prints its path: phonedriver never read that password and cannot mask it, with or without a watch. The harness now rewrites the two requests' address once the teaching has answered; that door is under `Not covered`. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```
@@ -175,6 +177,7 @@ The script writes the file back with a new modification time, which is what make
 | B14 an action's end event keeps its `lines` unmasked (`mod.rs`) | nothing: the reply the lines are made from is masked first |
 | B15 a taught step's line keeps a label that shows a secret (`actor/teach.rs`) | property, fixed sessions |
 | B16 the trace keeps a device's remark unmasked (`trace.rs`) | property, every-step session |
+| B17 a watch keeps paths and crash words after a password was on screen (`actor/ghost.rs`) | property, every-step session |
 
 Before a commit that touches the covered files, run at least one break in the area you changed and confirm it still fails. A check that cannot fail is dead.
 
@@ -201,6 +204,7 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 
 - Pixels: a screenshot, a recording, and the screenshot copies of `--trace-screens` show what the phone shows.
 - A secret under four characters after its own call; a secret the device prints back changed (escaped, wrapped, cut short); a later call that itself carries the same text without `secret`.
+- A password a person typed on the phone or the live page that the app then puts in a request path: `logs --net`, `wait request:` and an action's `net` lines show it, since phonedriver never read it.
 - The CLI and the MCP server: how they read the secret (stdin, `PHONEDRIVER_SECRET`), their own error text, the refusal of a secret on argv and in a batch on the command line, and how the MCP server passes a `type` step's `secret` in a `batch` or before a `then`. `tests/e2e.rs` and `tests/mcp.rs` have example tests for those; the daemon's side of a secret batch step is in the property.
 - The on-device agent (Java) and what Android or iOS log about a paste; the clipboard after a secret paste.
 - `clipboard`, `logs`, `setting`, `wait`, `app` and `screenshot` calls are not generated. Their replies leave through the same `Daemon::call`, so the mask applies, but no session here proves it.
