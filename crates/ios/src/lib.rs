@@ -11,6 +11,7 @@ pub mod dtx;
 pub mod heartbeat;
 pub mod lan;
 pub mod map;
+mod meters;
 pub mod offer;
 pub mod pasteboard;
 pub mod pcap;
