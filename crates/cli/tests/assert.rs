@@ -610,6 +610,38 @@ async fn the_bars_a_device_names_beside_its_tree_are_left_out_of_pixels() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_screenshot_names_the_status_bar_a_device_knows_beside_its_tree() {
+    let bar = |y, h| Rect {
+        x: 0.0,
+        y,
+        w: 360.0,
+        h,
+    };
+    let fake = FakeDevice::new(vec![without_a_bar()])
+        .with_system_bars(vec![bar(0.0, 48.0), bar(766.0, 34.0)])
+        .with_screenshot(Image {
+            width: 720,
+            height: 1600,
+            format: ImageFormat::Png,
+            bytes: png(720, 1600, |_, _| 20),
+        });
+    let home = tempfile::tempdir().unwrap();
+    let device: Arc<dyn Device> = Arc::new(fake);
+    let d = Daemon::new(
+        Arc::new(OneDevice(device)),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    d.call("s", "snapshot", json!({})).await.unwrap();
+    let shot = d
+        .call("s", "screenshot", json!({"inline": true}))
+        .await
+        .unwrap();
+    assert_eq!(shot["status_bar"], 96, "{shot}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn with_no_baseline_the_assertion_says_how_to_keep_one_and_update_returns_the_screen() {
     let r = rig(cart(), Some(picture(None)));
     let e = r
