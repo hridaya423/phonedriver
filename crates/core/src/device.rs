@@ -276,6 +276,9 @@ pub struct Profile {
     pub user: u32,
     /// Its name on the device, which marks it as phonedriver's to remove.
     pub name: String,
+    /// A managed (work) profile, made when the device's one clone profile was taken.
+    #[serde(default)]
+    pub managed: bool,
 }
 
 /// One of an app's launcher shortcuts, as its home screen icon lists them (decision D572).
