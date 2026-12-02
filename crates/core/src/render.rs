@@ -571,15 +571,8 @@ impl Rendered {
         } else if let Some(id) = self.shown_id(e) {
             let _ = write!(s, " #{}", one_line(id));
         }
-        if e.role == Role::List
-            && let Some(c) = e.collection
-        {
-            let _ = match (c.rows, c.cols) {
-                (0, _) => Ok(()),
-                (rows, 0 | 1) => write!(s, " {}", plural(rows.into(), "row")),
-                (1, cols) => write!(s, " {}", plural(cols.into(), "column")),
-                (rows, cols) => write!(s, " {rows}x{cols} cells"),
-            };
+        if let Some(size) = list_size(e) {
+            let _ = write!(s, " {size}");
         }
         if let Some(v) = second_text(e, max) {
             let _ = write!(s, " {v}");
@@ -818,6 +811,18 @@ pub fn shown_hint(e: &Element) -> Option<String> {
     (!held && label != &hint).then_some(hint)
 }
 
+/// How large a list says it is, as its line words it: `12 rows`, `3 columns`, `4x2 cells`.
+pub(crate) fn list_size(e: &Element) -> Option<String> {
+    let c = e
+        .collection
+        .filter(|c| e.role == Role::List && c.rows > 0)?;
+    Some(match (c.rows, c.cols) {
+        (rows, 0 | 1) => plural(rows.into(), "row"),
+        (1, cols) => plural(cols.into(), "column"),
+        (rows, cols) => format!("{rows}x{cols} cells"),
+    })
+}
+
 /// `1 time`, `2 times`.
 pub fn plural(n: u64, noun: &str) -> String {
     if n == 1 {
@@ -845,7 +850,7 @@ pub fn quote(s: &str) -> String {
 
 /// Names a device or an app gave itself, printed unquoted in the header: a line break or a line separator in one
 /// becomes a space, so it cannot print a line that reads as the screen's.
-fn one_line(s: &str) -> std::borrow::Cow<'_, str> {
+pub fn one_line(s: &str) -> std::borrow::Cow<'_, str> {
     let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{85}');
     if s.contains(breaks) {
         s.replace(breaks, " ").into()

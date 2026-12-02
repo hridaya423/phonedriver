@@ -6888,7 +6888,7 @@ See D477.
 
 **Evidence.** `daemon::session::tests::over_thousands_of_random_returns_every_line_a_short_reply_leaves_out_is_the_line_a_full_screen_prints` walks 200 sessions of 60 screens, applies each reply to what an agent holds and compares it with the full render, and passes with more than 1,000 `screen from` replies. Live on the iOS Simulator (iPhone 17, iOS 26.5), a loop of 28 calls over the testbed's Taps, List and Text tabs: every `screen from` reply (15) was compared with a `snapshot` taken straight after, 350 lines, 0 differed; 10 of 10 taps on refs taken only from the replies hit the control the testbed's log named. The same loop on an Android emulator (API 37, win-pc): 15 `screen from` replies, 315 lines compared, 0 differed, 10 of 10 ref taps hit.
 
-**Limits.** A list's row count and an element's position in a collection are not compared by any diff, so a short reply does not mention a change in them either.
+**Limits.** An element's position in a collection is not compared by any diff, so a short reply does not mention a change in it either (a list's row count is, since D571).
 
 ## D548. What the screen memory saves, measured (2026-12-02)
 
@@ -6907,6 +6907,44 @@ See D477.
 **Choice.** Nothing new retries inside the daemon. The plan's `under-keyboard` is already a reflex: a tap on an element under the keyboard hides it, finds the element again and replies `hid the keyboard, then tapped …`. The other two candidates fall short of the bar, so their hints stay hints. The script is the gate for any future promotion.
 
 **Limits.** The traces are mostly test and bug-hunt sessions on the farm; 64 files came from MCP clients. A person's own traces were never read. The count of error-recovery turns before and after is the same, since nothing new retries.
+
+
+## D570. `AutomationEnabled` is false while simio reads a Simulator and true while the runner does (2026-12-02)
+
+**Observed** (iPhone 17 Simulator, iOS 26.5, the testbed's List tab, a SwiftUI `List`). A tap on `Row 1` at y 175 starts the runner, which is asked whether a banner covers the point (D48, D156). The next reply listed every row again as `text` under a new ref: 9 of 23 labelled lines kept role and ref, and the reply was 517 characters where the same tap now answers in 209. Anything else that starts the runner, such as `type`, did the same. The two captured trees differ in one node: the `CollectionView` is gone and its rows hang under the application, so the roles are ours working on a tree Apple's translator changed. XCTest writes `AutomationEnabled` true in `com.apple.Accessibility` as it attaches; written false again, the list was back on the next read, with no notification posted, and stayed through the runner's banner checks and typing. With it false, XCTest's own tree of Settings' General page listed the rows twice (22 lines with a `group` of copies and `About` two times, against 13 and one).
+
+**Choice.** The value follows the reader. A runner started while simio reads has it written false after its start; when the reads go to the runner, for any reason, it is written true, and so it is when a Simulator reads through the runner from the start. The write is serialized with a starting runner. D312's second trigger, a runner already running, is gone: its reason was this missing list.
+
+**Cost.** One `simctl spawn … defaults write` took 0.22 s on the Mac mini. A session pays it once when the runner starts and once when its reads move to the runner.
+
+**Evidence.** On the testbed: 24 of 24 labelled lines kept role and ref across the tap that starts the runner (before: 9 of 23) and again after typing on another tab and coming back; a tap by `Row 2`'s first ref was logged as row 2. Settings' General page read by the runner: 13 lines, `About` once. D312's case with the runner already up: `tap "Vafofe"` (row 30 of the words list) answered `scrolled down 2 times, then tapped` 3 of 3, each logged by the testbed as row 30. Settings' root (14 of 14) and General (11 of 11) kept role and ref across a visit in the build before too: the Settings pages tried did not show the fault, only the SwiftUI list did. Unit: `device::tests::automation_is_written_in_the_simulator_s_accessibility_preferences`, `only_a_runner_beside_simio_s_reads_has_automation_turned_off`.
+
+**Rejected.** Writing it false once and leaving it (the doubled rows). Not starting the runner for the banner check: the translator's tree does not hold SpringBoard's banner (D156), and typing starts the runner anyway. Remembering a list the translator stopped giving: that would print a tree the device did not report.
+
+**Limits.** iOS 26.5 Simulator only; an iPhone or iPad is read through the runner and its preferences are not written. A runner left running by a daemon that died would leave the value as it was until the next daemon first uses the runner; not observed.
+
+
+## D571. A diff says when a list's row count changed (2026-12-02)
+
+**Observed.** A list's line prints its size (`list 12 rows`), and no diff compared it. A list that grew below the fold answered `no change`, and `screen from 3 calls ago is back, unchanged` could be said of a screen whose list had another length.
+
+**Choice.** The size the line prints is a compared field (`Field::Rows`): `~ @e1 list 12 rows → 13 rows`, or the whole line when something else about the list changed too. It counts as a difference everywhere a diff does, so a screen that is back with a longer list answers `except:` and names it.
+
+**Evidence.** `diff::tests::a_list_that_grew_or_shrank_says_how_many_rows_it_has_now` and `a_screen_that_is_back_with_a_longer_list_is_not_unchanged`.
+
+**Limits.** Only what the line prints is compared: a list the platform gives no collection information (an iOS list, whose pages are in its label and compared as such) has no size, and a size that disappears reads `→ (none)`. An element's position within a collection is still not compared.
+
+## D572. `launch --jump` starts one of an Android app's shortcuts, read from the device each time (2026-12-02)
+
+**Observed** (API 37 emulator). Shell holds `ACCESS_SHORTCUTS`, and a `LauncherApps` built over scrcpy's shell context lists any app's manifest and dynamic shortcuts and starts one. A start sent while the publishing app showed no activity opened nothing and raised no error (`Background activity launch blocked`); asking for `MODE_BACKGROUND_ACTIVITY_START_ALLOWED` did not change that. A cold Calendar was not yet visible when the wait for the app's first screen gave up on the app being left, and the start was dropped. Phone's `New contact` opens the Contacts app's editor, and the launch's wait for Phone to come back answered `Phone is not in front after 15 s … it is still starting, or it quit at start`.
+
+**Choice.** `launch <app>` on the command line ends with `jumps:` and up to five labels in a launcher's order (manifest shortcuts first, then by rank), and how many more. `launch <app> --jump "<name>"` matches a short label, else a long one, as screen text is matched. The app is opened first unless it is in front, and the start is sent once it is. When another app is in front after the start, the launch does not wait for the first app: the reply says `, and <package> is in front`; a crash or an alert is reported as for any launch. Nothing is stored, so a list cannot go stale. A name that is missing or shared, a disabled shortcut and a label the approval guard knows for paying, deleting or deleting an account are refused before anything is stopped or started. iOS refuses `--jump`: no interface lists or starts another app's shortcuts from a computer. The MCP server gets no argument: `tools/list` is at its budget, and the line is not added to its `launch` replies.
+
+**Evidence** (API 37 emulator; calls and reply characters, jump against the menu path to the same screen). Clock `New alarm` from the Timers tab: 1 call and 669 characters against 3 (`launch --restart`, `tap Alarms`, `tap "Add alarm"`) and 1,483; both end on the `Select time` dialog under the same refs. Phone `New contact`: 1 and 678 against 3 (`launch`, `tap "View contacts"`, `tap "Create contact"`) and 1,568; both end on `Create contact`. Settings `wi-fi`: 1 and 686 against 3 (`launch`, `tap "Network & internet"`, `tap "Internet"`) and 1,869; both end on `Internet`. Nothing was saved in any editor. Units: `daemon::jumps` (9 tests).
+
+**Rejected.** Parsing `dumpsys shortcut` and starting the intent with `am start`: the dump omits the extras a shortcut's intent needs. Pressing the launcher icon and reading its popup: several calls, and it depends on the launcher. Sending the start without opening the app (dropped, observed). A `jump` argument on the MCP `app` tool: characters in every turn for a call agents have not asked for.
+
+**Limits.** Emulator only; no physical phone. A shortcut does what its app wrote: on the same emulator Calendar's `New event` showed the month view (the guest has no account), and the reply listed what was there. The guard rule reads labels only, so a shortcut with an innocent name that sends or deletes is not caught. Pinned shortcuts the person added to a home screen are not listed. A jump costs a cold start and then the shortcut's own screen; no time saving is claimed (the emulator's load rose past 5 during the sitting).
 
 ## D561. A newer video connection takes its lane too (2026-12-02)
 
@@ -7025,3 +7063,48 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 **Limits.** An app that ends itself on a tap on purpose is read as a crash. No iPhone: there the process list is not asked.
 
+## D595. On a Simulator `routes` reads the app's Info.plist (2026-12-02)
+
+**Choice.** `routes <app>` on an iOS Simulator finds the app's bundle with `simctl get_app_container` and lists the schemes of `CFBundleURLTypes`, each as `scheme://*`, with the URL type's name where it has one. No entry points are listed: iOS has no exported components. Universal links are in the app's entitlements and a server file, and are not read.
+
+## D596. A link that is a scheme alone is fuzzed where the host goes (2026-12-02)
+
+**Observed.** An Info.plist declares a scheme and nothing under it, and the fuzzer put its inputs after a host, so such a link got none.
+
+**Choice.** A link with no host that answers any path is shown as `scheme://*`, and each input is sent as `scheme://<input>`. A hostless link that answers only some paths still gets no inputs.
+
+## D597. On a Simulator `storage` reads the app's data folder where it is (2026-12-02)
+
+**Choice.** The data folder `simctl get_app_container <udid> <bundle> data` names is a folder of this Mac, so nothing is copied: preferences from `Library/Preferences/*.plist`, every file with its size and time, and tables from files that begin with `SQLite format 3`. `Library/Caches`, `tmp`, `SystemData` and the container manager's own plist are left out, as Android's cache folders are. Masking is D455's.
+
+## D598. A Simulator's preferences are read through `defaults export` (2026-12-02)
+
+**Observed.** A value the app wrote with `UserDefaults` reached the plist file up to about 8 s later: reading the file missed the change in 8 of 10 rounds made one after another. `simctl spawn <udid> defaults export <data>/Library/Preferences/<domain> -` answered the current value in 6 of 6.
+
+**Choice.** Each preference domain with a file, and the domain named by the bundle id whether or not it has one yet, is read with that command, and its answer replaces what the file said.
+
+## D599. A Simulator's SQLite tables are read with the Mac's `sqlite3` (2026-12-02)
+
+**Choice.** `/usr/bin/sqlite3 -readonly` runs the same statements the Android side sends the device (D454), and one parser in `core::storage` reads both.
+
+## D600. An iPhone's `storage` and `routes` are refused with the reason (2026-12-02)
+
+**Choice.** An iPhone app's folder is reached only by copying it to this Mac, which D452 promises not to do, and its Info.plist is not read yet. Both answer `unsupported` and say which.
+
+## D601. An address the device cannot send is skipped and counted (2026-12-02)
+
+**Observed.** The iOS runner refuses an address with a bad percent escape (`url is not a valid URL`), and the fuzzer stopped at that input.
+
+**Choice.** A refusal from `open_url` is not a failure of the run: the input is counted as `unsent` and the next one is sent. Unsent inputs count toward D461's 300.
+
+## D602. A Simulator's crash is the report of that Simulator, dated by when the app crashed (2026-12-02)
+
+**Observed.** `~/Library/Logs/DiagnosticReports` holds the reports of every Simulator, and reports of the testbed from another one lay there; D356 matched the bundle id alone. macOS writes a report after the crash (23.9 s on this Mac), writes none past 25 for one app (`osanalyticshelper: Report of type '309' not saved because the limit of 25 logs has been reached`), and was seen the same day to touch an old report again, so a file's time does not date a crash.
+
+**Choice.** A report counts when its `procPath` lies under this Simulator's folder and its `captureTime` is inside the window asked for. This replaces D505's rule, the file's creation time: it also refused a report macOS wrote to again, but a report of an earlier crash written late was made inside the window all the same.
+
+## D603. The fuzzer waits for a Simulator's late report, and stops waiting after one that never comes (2026-12-02)
+
+**Choice.** `Device::crash_report_delay` is zero except on a Simulator, where it is 40 s, as D504 waits. When the app's process ended and no crash was named, the fuzzer looks again every 2 s up to that long, once for each link; nothing is sent meanwhile, so the report is the last input's. After one wait that ends with nothing the run waits no more.
+
+**Limits.** A later crash of a link already waited for may be reported unnamed. Past macOS's 25 reports no crash of that app is named until old reports are removed; the crash is still reported. `launch` still looks for 1 s (D356), so a report this late is named only by a later `why` or `bug` (D504).

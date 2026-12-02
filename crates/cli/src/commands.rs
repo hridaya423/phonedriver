@@ -459,6 +459,9 @@ pub(crate) enum Verb {
         /// Stop the app first, so it opens on its first screen instead of where it was left.
         #[arg(long)]
         restart: bool,
+        /// Start the app's launcher shortcut of this name instead, as `launch` lists them under `jumps` (Android).
+        #[arg(long, value_name = "NAME", conflicts_with = "path")]
+        jump: Option<String>,
         /// Go down this saved path of the app (`paths/<app id>/<NAME>.steps`, which `launch` lists) and answer with
         /// the screen it arrives on.
         #[arg(long, value_name = "NAME")]
@@ -1243,8 +1246,8 @@ pub(crate) enum Verb {
     /// Print the version.
     Version,
     /// List the links an app answers (each is an address `open` takes, `*` where any path fits) and the components
-    /// that answer an intent filter (Android). With `--fuzz`, send each link a fixed list of awkward inputs one at a
-    /// time and say which ones crash the app: empty, very long, unicode, percent escapes, `../`, quotes, numbers at
+    /// that answer an intent filter (Android, or the schemes of an iOS Simulator app's Info.plist). With `--fuzz`, send
+    /// each link a fixed list of awkward inputs one at a time and say which ones crash the app: empty, very long, unicode, percent escapes, `../`, quotes, numbers at
     /// their limits, and missing or repeated query keys. It takes about 1.5 s an input.
     Routes {
         /// The app, by name or id; the one in front by default.
@@ -1266,8 +1269,8 @@ pub(crate) enum Verb {
         #[arg(long)]
         idle: Option<u64>,
     },
-    /// Say what an app changed on disk: its preferences, files and SQLite tables (Android, a debuggable app or an
-    /// emulator). `--begin` keeps the app's data as it is now; without it the changes since are printed. Values that
+    /// Say what an app changed on disk: its preferences, files and SQLite tables (an Android debuggable app or
+    /// emulator, or an iOS Simulator). `--begin` keeps the app's data as it is now; without it the changes since are printed. Values that
     /// look like secrets are shown as `•••` and their length. Nothing is written to this computer.
     Storage {
         /// The app, by name or id; the one in front by default.
@@ -1930,6 +1933,7 @@ async fn execute_verb(
             restart,
             path: Some(name),
             vars,
+            jump: _,
         } => {
             let folder = g.folder.as_deref().unwrap_or(".".as_ref());
             let found = client.call("build", with(json!({"app": app}))).await?;
@@ -2238,6 +2242,16 @@ async fn execute_verb(
             {
                 shown.push('\n');
                 shown.push_str(&line);
+            }
+            if let Verb::Launch {
+                app, jump: None, ..
+            } = &verb
+                && !g.json
+                && let Ok(jumps) = client.call("jumps", with(json!({"app": app}))).await
+                && let Some(line) = jumps["line"].as_str()
+            {
+                shown.push('\n');
+                shown.push_str(line);
             }
             Ok(shown)
         }
@@ -3834,9 +3848,14 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             app,
             grant,
             restart,
+            jump,
             ..
         } => {
-            json!({"kind": "launch", "app": app, "grant": grant, "restart": restart})
+            let mut a = json!({"kind": "launch", "app": app, "grant": grant, "restart": restart});
+            if let Some(name) = jump {
+                a["jump"] = json!(name);
+            }
+            a
         }
         Verb::Open { url, app } => json!({"kind": "open", "url": url, "app": app}),
         Verb::Type {
@@ -6643,13 +6662,25 @@ fn perf_lines(result: &Value) -> Vec<String> {
 }
 
 /// `phonedriver routes`: the links and entry points, or what the fuzzer found (decisions D456, D457).
+fn counted(n: u64, thing: &str) -> String {
+    if n == 1 {
+        format!("1 {thing}")
+    } else {
+        format!("{n} {thing}s")
+    }
+}
+
 pub(crate) fn show_routes(result: &Value) -> String {
     let app = result["app"].as_str().unwrap_or_default();
     if let Some(crashes) = result["crashes"].as_array() {
         let n = crashes.len();
+        let unsent = match result["unsent"].as_u64() {
+            Some(n) if n > 0 => format!(" ({n} more this device cannot send)"),
+            _ => String::new(),
+        };
         let mut head = format!(
-            "routes {app} fuzzed {} links with {} inputs in {} s: {}",
-            result["links"],
+            "routes {app} fuzzed {} with {} inputs{unsent} in {} s: {}",
+            counted(result["links"].as_u64().unwrap_or(0), "link"),
             result["inputs"],
             result["seconds"],
             match n {
@@ -6668,9 +6699,9 @@ pub(crate) fn show_routes(result: &Value) -> String {
     let links = result["links"].as_array().cloned().unwrap_or_default();
     let entries = result["entries"].as_array().cloned().unwrap_or_default();
     let mut out = vec![format!(
-        "routes {app}: {} links, {} entry points",
-        links.len(),
-        entries.len()
+        "routes {app}: {}, {}",
+        counted(links.len() as u64, "link"),
+        counted(entries.len() as u64, "entry point")
     )];
     for l in &links {
         out.push(format!(
@@ -8143,7 +8174,7 @@ mod tests {
         }));
         assert_eq!(
             listed,
-            "routes a.b: 1 links, 1 entry points\nlink a.b://tab/*  .Main\nentry activity a.b/.Main answers android.intent.action.MAIN"
+            "routes a.b: 1 link, 1 entry point\nlink a.b://tab/*  .Main\nentry activity a.b/.Main answers android.intent.action.MAIN"
         );
         let fuzzed = show_routes(&json!({
             "app": "a.b", "links": 3, "inputs": 54, "seconds": 71, "cut": false,

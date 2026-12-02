@@ -7563,6 +7563,57 @@ Emulator notes: emulator-5558 left adb during a fuzz sitting (the saved log hold
 - No sensor was recounted live. `C:\pd-v2\sensors\target` deleted after.
 
 
+- 2026-12-02: sensors merged (a2364441, D480 to D494: camera show, location and walks, network, posture, listen). Conflicts in CHANGELOG and progress only; 11 shared code files auto-merged, so the whole suite ran on the merged tree: win-pc 358, 1290, 167, 17, 408, 7, 29, 33 passed, mini 364, 1313, 308, 6 passed, 0 failed, clippy clean on both, fmt clean, packaging 20 of 20. An older duplicate changelog entry ("A missed target is answered…") removed.
+
+## deepsight2: failing-first runs for four fixes made in the live sittings (v5/deepsight2, 2026-12-02)
+
+The fixes for these four were written with their tests and no failing run was seen. On win-pc each fixed line was reverted, its test run, and the line restored (`cargo test --locked -p phonedriver-core --lib -- <test>`):
+
+- row cells masked (`shown_row` returning the row as it is): `a_row_cell_that_looks_like_a_secret_is_masked_by_its_shape` FAILED, the line holding `eyJhbGci...|sk-live1234`; restored, 1 passed.
+- rewritten file named (the `modified` arm removed): `a_file_rewritten_at_the_same_size_is_named` FAILED, `left: []`; restored, 1 passed.
+- one line a table (the count and each row pushed as lines of their own): `the_diff_names_each_changed_entry_row_and_file_and_masks_secrets` FAILED, `"row orders.db/orders: 1 -> 2 rows", "row orders.db/orders: added 2|tea|2"`; restored, 1 passed.
+- `drain` times a lock within its window (`within` replaced by the lock as read): `a_lock_held_before_the_window_counts_only_the_window_and_one_taken_inside_is_cut_at_it` FAILED, `left: Some(19000)`, `right: Some(9000)`; restored, 1 passed.
+
+## deepsight2: routes and storage on the iOS Simulator (2026-12-02, D595 to D603)
+
+Changed: `crates/ios/src/simsight.rs` (Info.plist routes, data folder storage), `crates/ios/src/crash.rs` (this Simulator only, by `captureTime`), the fuzzer waits for a late report and skips an address the device cannot send, the testbed has a storage screen and a planted crash behind `putb://<number>`.
+
+Mac mini, iOS 26.5, a Simulator made for this and deleted after:
+
+- `routes`: `link putb://*  dev.phonedriver.testbed`. `open putb://tab/<text,list,taps,gestures,storage>` landed 5 of 5 by the testbed's log.
+- `storage`, 10 rounds of `Write pref`, `Write row`, `Write file`: 10 of 10 named exactly those three (value, row count and file name checked against the testbed's log) beside the testbed's own `putb.log`. 5 quiet rounds named nothing else.
+- Token and secret: `authToken: added •••(58)`, `note: added •••`; the app's preferences held both on disk; raw token 0 and secret 0 in the output and the daemon's home files.
+- `routes --fuzz`, 10 runs: the planted crash reported 10 of 10 as `EXC_BREAKPOINT (SIGTRAP) in SceneDelegate.open(_:)`, no other crash line, 17 inputs and 1 unsent, 50 to 52 s a run. The first run after a fresh build waited for its report and took 73 s.
+
+Found while proving it, and fixed: a Simulator's crash went unnamed (the report was written 23.9 s after the crash; with the testbed past macOS's 25 reports, `Log limit exceeded`, none was written at all, so these runs used the testbed built as `PRODUCT_NAME=DsBed`); reports of another Simulator's testbed lay in the same folder and `crash_of` matched the bundle id alone.
+
+Failing first (win-pc): the two `crash_of` tests and the two late-report fuzz tests failed before the change (`one wait of 35 s for the run, not one a crash: 95s`), 5 of 5 `crash::` and 7 of 7 `routes::` pass after; clippy `-D warnings` clean.
+
+## deepsight2: v0.2.0 (bbb78617) merged, whole runs (2026-12-02)
+
+v0.2.0 had gained D504 and D505 for the same late reports. `crash.rs` keeps the capture time and the Simulator's udid; D505's test of a re-touched report holds against it, and D504's wait in `why` is unchanged. The Simulator counts above were taken before this merge.
+
+Whole runs on `d6226a96`: win-pc 2629 passed, 0 failed, 104 ignored; Mac mini (with `phonedriver-ios`) 2672 passed, 0 failed, 144 ignored; clippy `-D warnings` clean on both; `cargo fmt --all --check` clean.
+
+Not done: `perf` and `drain` on an iPhone, and their counts on the Honor X8. Neither phone was reachable: `adb devices` on the MacBook listed nothing, and the test iPhone was paired over the local network only, where `phonedriver --device` says it is not connected.
+- 2026-12-02: deepsight2 merged (D595 to D603): `routes` (5 of 5 tabs opened, `--fuzz` named a planted crash 10 of 10) and `storage` (10 of 10 exact writes, 5 of 5 clean) on the iOS Simulator; Simulator crash reports matched by udid and dated by captureTime (D505 test still green). The merged tree equals the branch tree; its whole runs on d6226a96: win-pc 2629 passed, mini 2672 passed, 0 failed, clippy clean. NOT done: `perf` and `drain` on an iPhone and the Honor X8 counts, because neither phone was connected.
+
+## 2026-12-02: iOS list rows (D570), list row counts (D571), `launch --jump` (#20, D572), v5/tokens2
+
+- **D570 changed** (`crates/ios/src/device.rs`): `AutomationEnabled` in the Simulator's `com.apple.Accessibility` is written false after a runner starts beside simio's reads and true when the reads go to the runner. Cause: XCTest writes it true as it attaches, and the translator's tree then has no `CollectionView`.
+- **Proof, iOS Simulator** (iPhone 17, iOS 26.5, testbed List tab): build before, 9 of 23 labelled lines kept role and ref across the tap that starts the runner; build after, 24 of 24, and 24 of 24 again after typing on another tab; `Row 2` tapped by its first ref was logged by the testbed as row 2; the tap's reply 517 characters before, 209 after. Settings' root (14 of 14) and General (11 of 11) kept role and ref in both builds: Settings did not show the fault. Settings General read by the runner: 13 lines, `About` once (22 lines with the value left false, which is why it follows the reader). `tap "Vafofe"` with the runner up scrolled and tapped 3 of 3, logged as row 30. Units: 305 passed in `phonedriver-ios` on the mini at that point.
+- **D571 changed** (`core/diff.rs`, `core/render.rs`): the list size a line prints is a compared field. Red on win-pc: 2 failed (`""` against `~ @e1 list 12 rows → 13 rows`; `is back, unchanged` against `except:`); green, 30 `diff::` tests on win-pc and the mini. No live row-count line was captured on a device.
+- **D572 changed**: agent ops `shortcuts` and `start_shortcut`, `Device::shortcuts`/`start_shortcut`, daemon method `jumps`, `daemon/actor/jumps.rs`, `launch --jump`.
+- **D572 red then green** on win-pc (`--test all daemon::jumps::`): the first tests 5 of 5 failed before the code; then from the live gate 3 failed (the app not opened before the start, a `Wi\u{2011}Fi` name not matched by `wi-fi`), 1 failed (a cold app not yet in front), and 1 failed on a shortcut into another app: old code `… but Calculator is not in front after 6 s (com.android.settings is): it is still starting, or it quit at start`, new `launched Calculator at "New timer", and com.android.settings is in front`. Green 9 of 9, `daemon::a_launch` 18 passed.
+- **D572 live, Android emulator** (API 37): jump against menu path, calls and reply characters. Clock `New alarm` from the Timers tab 1 and 669 against 3 and 1,483; Phone `New contact` 1 and 678 against 3 and 1,568; Settings `wi-fi` 1 and 686 against 3 and 1,869. Each pair ends on the same screen (`Select time`, `Create contact` with the same refs, `Internet`); screenshots of the three jumps read. `launch Phone --jump "Nothing"`: `error: Phone has no shortcut "Nothing". It lists: New contact`. Editors and dialogs left with back, nothing saved. Guest load 0.29 at the start and 9.83 at the end: counts, no timings. Calendar `New event` showed the month view on a guest without an account and is not counted.
+- **D572 on iOS** (the Simulator above): `launch Settings` prints no `jumps:` line; `--jump wi-fi` answers the refusal that says only Android offers shortcuts.
+- **Whole run on win-pc** (v0.2.0 bbb78617 merged, dba51849, the five crates cleaned first): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 358, 1299, 167, 17, 410, 7, 29, 33 passed, 0 failed; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean on the default toolchain and `+stable` 1.100.1.
+- **Whole run on the Mac mini** (same tree, under `mini-build.lock`): `-p phonedriver -p phonedriver-core -p phonedriver-ios`: 364, 1322, 410, 7, 310, 6 passed, 0 failed; clippy `-D warnings` on the workspace clean.
+- `cargo fmt --all --check` clean; packaging node tests 24 of 24.
+- **verify-secrets**: break B1 applied by hand on win-pc failed the property (`step 0 (shell): the reply holds the secret`); restored, it passed, `--lib secrets` 6 passed.
+- **Left as found**: emulator-5562 on its home screen, daemon stopped, agent jar removed, lock released. Mini: my Simulator `pd-v2-tokens` deleted, my target and `.home` removed.
+
+- 2026-12-02: tokens2 merged (4cc68fad, D570 to D572): iOS list rows keep role and ref across a tap (testbed 24 of 24, was 9 of 23), a diff reports a list's row count, `launch --jump` opens an Android app shortcut in 1 call (Clock, Phone, Settings: 3 calls to 1). Whole suite on the merged tree: win-pc 358, 1302, 166, 17, 413, 7, 29, 33 passed, mini 364, 1325, 316, 6 passed, 0 failed, clippy clean on both, packaging 20 of 20.
 
 ## 2026-12-02 v5/ci: `assert` (#38), `replay --heal` (#46b), `bisect` (#53)
 

@@ -99,6 +99,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-12-02, `heatmap` (D540): `trace.rs`'s line of an `act` gains `changed`, the boolean the daemon already put in the reply; no text and no new file. `heatmap` and `replay --persona` write no secret: the first reads traces, the second refuses to fill a blank of a secret step (D537). On win-pc, tree b8cc15a6: `PROPTEST_CASES=3000 --test all secret_property::a_secret_reaches` passed (456 s), `--lib secrets` 6 passed; B1 and B13 each failed the property and the fixed sessions as they should. The sync commit is not moved.
 
+2026-12-02, #20 (D572): a new method, `jumps`, replies with one line of the labels of an app's shortcuts (device text, no caller text) through `Daemon::call`; to an MCP session it answers `line: null`. A refused `launch --jump` quotes the name the caller gave, which is not secret text. On win-pc: `secret_property::` in the whole run, and break B1 by hand failed as it should (`step 0 (shell): the reply holds the secret`). The property does not generate `jumps`. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

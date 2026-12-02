@@ -266,6 +266,23 @@ pub struct App {
     pub system: bool,
 }
 
+/// One of an app's launcher shortcuts, as its home screen icon lists them (decision D572).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shortcut {
+    pub id: String,
+    /// The short label.
+    pub name: String,
+    #[serde(default)]
+    pub long: Option<String>,
+    pub enabled: bool,
+    /// What the app says about a shortcut it disabled.
+    #[serde(default)]
+    pub message: Option<String>,
+    /// Declared in the app's manifest rather than set while it ran.
+    pub manifest: bool,
+    pub rank: i32,
+}
+
 /// What `Device::app_op` does to an installed app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppOp {
@@ -542,6 +559,17 @@ pub trait Device: Send + Sync {
     /// Brings `app` to the front. With `fresh` it opens on its first screen, whatever screens its task still holds.
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()>;
     async fn foreground(&self) -> Result<Option<AppId>>;
+    /// `app`'s launcher shortcuts, read now; `None` where the platform gives no way to list another app's.
+    async fn shortcuts(&self, _app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        Ok(None)
+    }
+    /// Starts the shortcut `id` of `app`.
+    async fn start_shortcut(&self, _app: &AppId, _id: &str) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::Launch,
+            reason: "this device gives no way to start an app's shortcuts",
+        })
+    }
     /// Whether this device hears of an app's requests only from a launch made for them (decision D420).
     fn watches_launches(&self) -> bool {
         false
@@ -617,6 +645,10 @@ pub trait Device: Send + Sync {
             op: Op::Record,
             reason: "this device has no video stream to record; Android devices and the iOS Simulator record",
         })
+    }
+    /// How long after a crash [`Device::logs`] may still not name it; zero where the log has it at once.
+    fn crash_report_delay(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
     }
     async fn logs(&self, _req: &LogRequest) -> Result<LogReply> {
         Err(Error::Unsupported {

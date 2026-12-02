@@ -332,6 +332,7 @@ impl Run {
                 restart: false,
                 path: None,
                 vars: Vec::new(),
+                jump: None,
             };
             Box::pin(execute_with(client, open, None, g)).await?;
         }
