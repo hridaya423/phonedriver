@@ -7147,7 +7147,7 @@ Under load (4 busy loops on the guest, `nproc` 4, guest load 9 to 12 at the end 
 
 ## D619. What would read or change the main user is refused on a profile lane (2026-12-02)
 
-**Choice.** `checkpoint --app` (and `rewind`), `storage`, `perf`, `drain`, `files`, `setting`, `env`, `install`, `notifications`, `page` and `snapshot --source` answer that they would read or change the main user and not this lane's profile. Each of them is a command run as the shell's user, or a dump that mixes users, and a reply about Alice's data given to Bob's lane is the contamination the profile is there to prevent. `shell` stays what it is, a command run as the main user. The crash buffer is not split by user: a crash of the same package under the other user can be reported on this lane.
+**Choice.** `checkpoint --app` (and `rewind`), `storage`, `perf`, `drain`, `files`, `setting`, `env`, `install`, `notifications`, `page`, `snapshot --source`, `launch --jump` (shortcuts are listed and started as the main user) and `listen` (it records every app's sound) answer that they would read or change the main user and not this lane's profile. Each of them is a command run as the shell's user, or a dump that mixes users, and a reply about Alice's data given to Bob's lane is the contamination the profile is there to prevent. `shell` stays what it is, a command run as the main user. The crash buffer is not split by user: a crash of the same package under the other user can be reported on this lane. `camera`, `location`, `network` and `posture` change the emulator's hardware, which no user owns: they work here as on any lane, and the main user's apps see the change too.
 
 ## D620. A device of one user is refused, and a phone needs `--on-phone` (2026-12-02)
 

@@ -795,6 +795,7 @@ impl Device for AndroidDevice {
     }
 
     async fn shortcuts(&self, app: &AppId) -> Result<Option<Vec<Shortcut>>> {
+        self.main_user_only("an app's shortcuts (`launch --jump`)")?;
         let reply = self
             .simple(Op::Launch, json!({"op": "shortcuts", "package": app.0}))
             .await?;
@@ -806,6 +807,7 @@ impl Device for AndroidDevice {
     }
 
     async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
+        self.main_user_only("an app's shortcuts (`launch --jump`)")?;
         self.simple(
             Op::Launch,
             json!({"op": "start_shortcut", "package": app.0, "shortcut": id}),
@@ -1536,6 +1538,7 @@ impl Device for AndroidDevice {
         &self,
         op: phonedriver_core::audio::Listen,
     ) -> Result<Option<phonedriver_core::audio::Heard>> {
+        self.main_user_only("`listen`")?;
         use base64::Engine;
         use phonedriver_core::audio::Listen;
         let (request, wait) = match op {
