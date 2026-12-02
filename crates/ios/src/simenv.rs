@@ -67,6 +67,31 @@ pub fn reported(key: &str, wanted: Option<&str>, read: Option<String>) -> Option
     }
 }
 
+/// Runs one of `write`'s commands. `defaults delete` of a preference that is not there exits 1 (`Domain
+/// (kCFPreferencesAnyApplication) not found`), as after a put-back that was stopped halfway; it is done, not failed,
+/// when the key cannot be read although the Simulator's global preferences can.
+pub async fn run_write<E, F: Future<Output = Result<String, E>>>(
+    command: Vec<String>,
+    mut run: impl FnMut(Vec<String>) -> F,
+) -> Result<(), E> {
+    let Err(failed) = run(command.clone()).await else {
+        return Ok(());
+    };
+    if command.get(3).is_none_or(|verb| verb != "delete") {
+        return Err(failed);
+    }
+    let mut read = command;
+    read[3] = "read".into();
+    if run(read.clone()).await.is_ok() {
+        return Err(failed);
+    }
+    read.pop();
+    match run(read).await {
+        Ok(_) => Ok(()),
+        Err(_) => Err(failed),
+    }
+}
+
 /// The `simctl` commands that write `value` of `key`; `None` takes the preference away.
 pub fn write(udid: &str, key: &str, value: Option<&str>) -> Result<Vec<Vec<String>>, String> {
     Ok(match (key, value) {
@@ -123,6 +148,29 @@ fn unsupported(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn taking_away_a_preference_that_is_already_gone_is_done_and_a_dead_simulator_is_not() {
+        let delete = write("U", "clock", None).unwrap().remove(0);
+        for (booted, there, done) in [
+            (true, false, true),
+            (true, true, false),
+            (false, false, false),
+        ] {
+            let outcome = run_write(delete.clone(), |c| async move {
+                match (c[3].as_str(), c.len()) {
+                    ("read", 6) if booted && there => Ok(String::new()),
+                    ("read", 5) if booted => Ok(String::new()),
+                    _ => Err("exit 1"),
+                }
+            })
+            .await;
+            assert_eq!(outcome.is_ok(), done, "booted {booted}, there {there}");
+        }
+        let write = write("U", "theme", Some("dark")).unwrap().remove(0);
+        let outcome = run_write(write, |_| async { Err::<String, _>("exit 1") }).await;
+        assert!(outcome.is_err());
+    }
 
     #[test]
     fn what_simctl_and_defaults_print_is_read_as_values() {
