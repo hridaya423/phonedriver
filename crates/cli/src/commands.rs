@@ -1330,7 +1330,7 @@ pub(crate) enum Verb {
         fuzz: bool,
     },
     /// Say what an app costs the battery: the wake locks it holds, its CPU time and, on a phone that is not charging,
-    /// the device's power estimate (Android). `--begin` keeps the counters now and `drain` prints the cost since; with no baseline it
+    /// the device's power estimate (Android; on iOS the CPU time only). `--begin` keeps the counters now and `drain` prints the cost since; with no baseline it
     /// sends the app home for `--idle` seconds (60 by default) and prints what it cost there.
     Drain {
         /// The app, by name or id; the one in front by default.
@@ -1353,7 +1353,8 @@ pub(crate) enum Verb {
         begin: bool,
     },
     /// Print what the actions of this session cost the app in front: frames drawn, janky frames, the worst frame and
-    /// memory, for the actions run under `--expect perf` (Android). A reply names an action only when it was notable.
+    /// memory, for the actions run under `--expect perf` (Android; on iOS the memory only). A reply names an action only
+    /// when it was notable.
     Perf,
     /// Copy from one device to another: `beam --from sim:… --to emulator-5554` opens there the page Safari or Chrome
     /// shows here; `clipboard` copies the clipboard's text, and `screenshot` saves this screen in the other Android

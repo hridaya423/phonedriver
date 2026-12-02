@@ -8257,3 +8257,19 @@ Not exercised: a physical iPhone or iPad (so D677, and D694 and D712 on a phone)
 
 Seen on the machines: emulator-5562 exited during this round's cleanup (its log ends `DisplaySurfaceGlContextHelper context was preempted`; no `nvlddmkm` event in the 15 minutes) and was restarted with `pdv2 emu restart`.
 - hunt-ios r14 merged at 28366533: farm-test hios14 green: win-pc 405/1448/187/17/434/7/30/33 passed 0 failed, clippy clean, SDK 4/58/59; mini 411/1471/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean.
+
+## deepsight3: iOS `perf` and `drain`, and D677 on the test iPhone (2026-12-02, D719 to D722)
+
+`perf` reads memory and `drain` CPU time on a Simulator, an iPhone and an iPad; frame times, wake locks and power are named as not read. Binaries built on the Mac mini; the testbed's log is the witness. New testbed screens `-tab perf` (`Grow` holds 24 MB, `Smooth`) and `-tab drain` (`Burn in background`, 4.00 s of CPU).
+
+Red first on win-pc: 3 core tests, 3 of the meters tests, 4 daemon tests (`perf`, `drain`, `ghost`) and later the message-shape test of the process monitor. Green: those, clippy `-D warnings`.
+
+Counts (`tap <ref> --expect perf --json`, `drain dev.phonedriver.testbed --idle 8 --json`):
+
+- iOS 27.0 Simulator `pd-mb-1`: smooth flagged 0 of 100, grow 20 of 20 (+24 to +25 MB; log 110 smooth with 10 unmeasured, 20 grow, held 480 MB); drain 4.06 to 4.07 s for 5 burns, 0.55 to 1.18 s for 5 rests; not running and restarted both named.
+- The test iPhone (13 Pro Max, iOS 27.0.1, USB), runner tier: smooth 0 of 30, grow 10 of 10 (+24 MB; log 40 smooth with 10 unmeasured, 10 grow, held 240 MB); drain 4.07 to 4.21 s for 5 burns, 0.09 to 0.14 s for 5 rests; restarted named. No-install tier: one grow tap +24 MB, one drain window. A tap with the order took 4.6 to 5.5 s median against 2.4 s without.
+- Found on the phone: idevice's `SysmontapClient` dropped the process list (12 samples without it), so the channel's messages are read directly; a failed instruments read said `device disconnected`, it now names the step.
+
+D677 on the phone: order, keys and backspace pass; the `--no-settle` gain does not show (628 → 650 ms p50). `input` fell 461 → 286 ms and the read before the next tap rose 176 → 300 ms. Table under D677.
+
+Not run: `ghost` and `diff-builds` on a physical iPhone; `perf` over Wi-Fi.
