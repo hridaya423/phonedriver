@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::{AppId, Capabilities, Device, TextInput};
+use phonedriver_core::device::{AppExit, AppId, Capabilities, Device, TextInput};
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
@@ -145,6 +145,91 @@ async fn on_the_home_screen_after(
     d.call("default", "snapshot", json!({})).await.unwrap();
     act(&d, json!({"action": action})).await.unwrap();
     (d, fake, home)
+}
+
+const EXIT_WORDS: &str = "exited on SIGTRAP (from the Simulator's log; macOS's report with the function is not written yet)";
+
+async fn sent_with_the_log_saying(
+    exit: AppExit,
+) -> (Value, Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+    let (d, fake, home) = setup(vec![screen("com.example", &["Send"], false)]);
+    fake.on_gesture(|_| Some(vec![screen(HOME, &["Fitness", "Watch"], false)]));
+    fake.answer_logs(report(None));
+    fake.answer_exit(exit);
+    front(&fake, "com.example").await;
+    d.call("default", "snapshot", json!({})).await.unwrap();
+    let reply = act(&d, tap("Send")).await.unwrap();
+    (reply, d, fake, home)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_crashes_a_simulator_app_says_so_in_its_own_reply_from_the_log_and_why_adds_the_function()
+ {
+    let (reply, d, fake, _home) =
+        sent_with_the_log_saying(AppExit::Crashed("SIGTRAP".into())).await;
+    assert_eq!(
+        reply["crashed"],
+        json!({"app": "com.example", "what": EXIT_WORDS}),
+        "{reply}"
+    );
+    let late = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(24)).await;
+        late.answer_logs(report(Some("EXC_BREAKPOINT (SIGTRAP) in Form.send()")));
+    });
+    let kept = d.call("person", "why", json!({})).await.unwrap();
+    let tapped = kept["calls"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        tapped["crashed"]["what"], "EXC_BREAKPOINT (SIGTRAP) in Form.send()",
+        "{kept}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_the_log_says_lives_or_was_stopped_is_neither_called_crashed_nor_waited_for() {
+    for exit in [AppExit::Alive, AppExit::Stopped] {
+        let (reply, d, _fake, _home) = sent_with_the_log_saying(exit.clone()).await;
+        assert!(reply["crashed"].is_null(), "{exit:?}: {reply}");
+        let began = tokio::time::Instant::now();
+        let kept = d.call("person", "why", json!({})).await.unwrap();
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(1),
+            "{exit:?}: {:?}",
+            began.elapsed()
+        );
+        assert!(
+            !kept.to_string().contains("\"crashed\""),
+            "{exit:?}: {kept}"
+        );
+    }
+}
+
+/// An exit that is no crash signal is left to the process list (D393): the fake lists no process for the app.
+#[tokio::test(start_paused = true)]
+async fn another_exit_the_log_shows_is_left_to_the_process_list() {
+    let (reply, _d, _fake, _home) = sent_with_the_log_saying(AppExit::Ended).await;
+    assert_eq!(
+        reply["crashed"]["what"],
+        "the app's process ended during this step; macOS had written no crash report yet",
+        "{reply}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_search_the_home_screen_took_names_the_crash_from_the_log_when_no_report_is_there() {
+    let (d, fake, _home) = setup(vec![
+        screen("com.example", &["Row 0", "Row 1"], false),
+        screen("com.example", &["Row 5", "Row 6"], false),
+        screen(HOME, &["Fitness", "Watch"], false),
+    ]);
+    fake.answer_logs(report(None));
+    fake.answer_exit(AppExit::Crashed("SIGSEGV".into()));
+    front(&fake, "com.example").await;
+    let e = act(&d, scroll_until("Never there")).await.unwrap_err();
+    assert_eq!(
+        e.message,
+        "Example crashed (exited on SIGSEGV (from the Simulator's log; macOS's report with the function is not written yet)); the home screen took the screen; nothing more was sent"
+    );
 }
 
 #[tokio::test(start_paused = true)]

@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use phonedriver_core::device::AppExit;
 use serde_json::Value;
 
 /// Where macOS keeps the crash reports of the processes it runs, a Simulator's apps among them.
@@ -40,6 +41,38 @@ pub fn crash_of(dir: &Path, udid: &str, bundle_id: &str, since: SystemTime) -> O
         }
     }
     newest.map(|(_, what)| what)
+}
+
+/// The words SpringBoard logs when an app's process ends.
+pub const EXITED: &str = "Process exited: <RBSProcessExitContext";
+
+/// The signals a crash raises.
+const CRASH_SIGNALS: [&str; 7] = [
+    "SIGTRAP", "SIGABRT", "SIGSEGV", "SIGBUS", "SIGILL", "SIGFPE", "SIGSYS",
+];
+
+/// How `bundle_id`'s process last ended in these lines of a Simulator's log, as `log show --style compact` prints
+/// SpringBoard's `Process exited` lines.
+pub fn exit_in(log: &str, bundle_id: &str) -> AppExit {
+    let ours = format!("[app<{bundle_id}>:");
+    let Some(line) = log
+        .lines()
+        .rev()
+        .find(|l| l.contains(&ours) && l.contains(EXITED))
+    else {
+        return AppExit::Alive;
+    };
+    if line.contains("code:force-quit(") || line.contains("| voluntary>") {
+        return AppExit::Stopped;
+    }
+    let signal = line
+        .split_once("domain:signal(")
+        .and_then(|(_, rest)| rest.split_once("code:"))
+        .and_then(|(_, rest)| rest.split_once('('));
+    match signal {
+        Some((name, _)) if CRASH_SIGNALS.contains(&name) => AppExit::Crashed(name.to_string()),
+        _ => AppExit::Ended,
+    }
 }
 
 fn describe(report: &str, udid: &str, bundle_id: &str) -> Option<(SystemTime, String)> {
@@ -188,5 +221,52 @@ mod tests {
             .set_modified(SystemTime::now())
             .unwrap();
         assert_eq!(crash_of(dir.path(), SIM, APP, ago(60)), None);
+    }
+
+    fn exited(bundle: &str, pid: u32, status: &str) -> String {
+        format!(
+            "2026-01-02 10:00:00.000 Df SpringBoard[100:1] [com.apple.FrontBoard:Process] [app<{bundle}>:{pid}] Process exited: <RBSProcessExitContext| specific, status:<RBSProcessExitStatus| domain:{status}>>."
+        )
+    }
+
+    #[test]
+    fn a_signal_that_a_crash_raises_is_a_crash_named_by_the_signal() {
+        for (code, name) in [
+            ("SIGTRAP(5)", "SIGTRAP"),
+            ("SIGSEGV(11)", "SIGSEGV"),
+            ("SIGABRT(6)", "SIGABRT"),
+        ] {
+            let log = exited(APP, 41, &format!("signal(2) code:{code}"));
+            assert_eq!(exit_in(&log, APP), AppExit::Crashed(name.into()), "{log}");
+        }
+    }
+
+    #[test]
+    fn a_force_quit_or_an_exit_of_its_own_is_a_stop_and_a_kill_only_ended_the_app() {
+        let forced = exited(APP, 41, "frontboard(10) code:force-quit(0xfbfbfbfb)");
+        assert_eq!(exit_in(&forced, APP), AppExit::Stopped);
+        let quit = format!(
+            "2026-01-02 10:00:00.000 Df SpringBoard[100:1] [com.apple.FrontBoard:Process] [app<{APP}>:41] Process exited: <RBSProcessExitContext| voluntary>."
+        );
+        assert_eq!(exit_in(&quit, APP), AppExit::Stopped);
+        for code in ["SIGKILL(9)", "SIGTERM(15)"] {
+            let killed = exited(APP, 41, &format!("signal(2) code:{code}"));
+            assert_eq!(exit_in(&killed, APP), AppExit::Ended);
+        }
+    }
+
+    #[test]
+    fn no_exit_line_of_the_app_is_an_app_that_lives_and_the_last_one_wins() {
+        let other = exited("dev.other", 7, "signal(2) code:SIGTRAP(5)");
+        assert_eq!(exit_in(&other, APP), AppExit::Alive);
+        assert_eq!(exit_in("", APP), AppExit::Alive);
+        let longer = exited("dev.example.app.share", 8, "signal(2) code:SIGTRAP(5)");
+        assert_eq!(exit_in(&longer, APP), AppExit::Alive);
+        let both = format!(
+            "{}\n{}",
+            exited(APP, 41, "signal(2) code:SIGTRAP(5)"),
+            exited(APP, 42, "frontboard(10) code:force-quit(0xfbfbfbfb)")
+        );
+        assert_eq!(exit_in(&both, APP), AppExit::Stopped);
     }
 }
