@@ -8386,6 +8386,8 @@ A restarted app said so on both; a baseline of an app that was not running said 
 
 **Limits.** The files are Apple's own and were read on iOS 26.5 only; another release that stores them differently lists nothing or answers that a file cannot be read. A notification the person cleared is gone from the file.
 
+**Seen on iOS 27.0** (2026-12-03). `simctl push` to an app not allowed to notify fails there (`UNErrorDomain` 2003, `Source is not authorized`). Once the app was allowed, the files read as on 26.5: `notifications` listed both pushes and `watch-phone` fired for each.
+
 ## D732. What counts as new (2026-12-02, #62)
 
 **Choice.** A notification fires when it was not up at the look before: its identity is the platform's key, its post time, its title and its text, so the same tag posted again fires again. An ongoing notification (a download, a call) is identified by its key alone and fires once however often it rewrites itself. A text or an app fires when it appears: it must be missing from two looks in a row before it can fire again, and a look the device could not answer counts for nothing. What is already there at the first look never fires, and the first line says so.
@@ -8670,3 +8672,157 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Choice.** The Android hint says it too, and names `snapshot`.
 
+## D757. The no-install tier stamps its HID reports in the device's ticks (2026-12-02, amends D144)
+
+**Question.** idevice stamps the keyboard's and the touchscreen's reports with the wall clock in nanoseconds, and the tier sent keys 25 ms apart because 10 ms dropped the character after a Shift (spike I1). What unit does the device read?
+
+**Choice.** Mach ticks of 24 MHz, counted from when the device was connected, in the 48 bits a report holds (`crates/ios/src/hid.rs`). Touch reports pass the stamp to `send_multitouch`; the keyboard's report is built here and sent to the surface that appeared when the keyboard was made, since idevice keeps that id to itself. Keys go 12 ms apart. Buttons go through Indigo, carry no stamp, and keep their 25 ms. A connection's first keyboard is given 800 ms to attach before its first report; every later one keeps D144's 300 ms.
+
+**Why.** Mach ticks are the unit the device counts in. DIYgod/pinky (Apache-2.0, `docs/notes/ios.md`, iPhone 13 mini, iOS 27): with nanoseconds every interval looked 41.7 times longer, a 12 ms key press opened the press-and-hold accent menu and swallowed the rest of the text; stamping in ticks fixed it.
+
+**Rejected.** A change to the idevice fork for a stamp on the keyboard report: a push for 20 lines that the public `send_report` already allows.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib -- hid:: the_keyboard_just_made` on the Mac mini: a second is 24,000,000 ticks, the report holds the pressed usages and the stamp where idevice puts them, and the new keyboard's surface is the one not listed before.
+
+**On the test iPhone** (13 Pro Max, iOS 27.0.1, 2026-12-02 and 03), against a build of v0.2.0 at ba77a4b0. A throwaway build that stamped in nanoseconds and sent keys 12 ms apart typed 10 of 10 texts, so the accent menu Pinky saw did not show there. Replacing a 24-character text in a third-party field with `type --mode keys`: median 3.15 s over 10, against 4.60 s, 10 of 10 verified on both. Three scrolls reached the same rows within one, and three fast swipes, run four more times on each build in turns, ended at rows 134 to 153 against 130 to 142: no difference to be told from the spread. A held touch lasted about 29 ms in the testbed's `UITouch` times on both builds, so iOS does not seem to read a touch's length from the stamp.
+
+**The first keyboard.** With the daemon stopped before each round, the first text typed came out as `HELLO World! ...` in 7 of 20 rounds on v0.2.0 (each reply said `NOT verified`) and in 4 of 18 on this branch with 300 ms: Shift stayed down until the next Shift. With a 800 ms wait 10 of 10 typed exactly and with 1500 ms 9 of 9; with the change as built, 20 of 20. With the daemon kept, the later keyboards of a connection did not latch at 300 ms, so only the first waits longer. The unit test (`the_first_keyboard_of_a_connection_is_given_longer_to_attach`) holds the two waits; the failure itself shows only on a device.
+
+**Limits.** One iPhone. Why a first keyboard is slower was not found; a daemon that connects again waits 800 ms again.
+
+## D758. A Mac decodes the iOS display stream with VideoToolbox (2026-12-02, amends D3)
+
+**Observed.** On the capture of an iPad's display stream that the tests keep (`crates/video/tests/fixtures/ipad_testbed_h264.rtp`, High profile, level 5.2), `openh264` gave pictures that differ from ffmpeg 8's from the third picture on, and the differences stayed until the capture ended: the spinning arrows on the testbed's busy screen came out broken into specks. Spike I3 had checked that `openh264` decodes the stream, not that the pictures are right. VideoToolbox gives ffmpeg's pictures on all 95, byte for byte. On the Android agent's stream (Constrained Baseline) `openh264` and VideoToolbox give the same pictures.
+
+**Choice.** On a Mac `decode_stream` decodes with `VTDecompressionSession` (`crates/video/src/vt.rs`): the parameter sets make the format description, each access unit goes in as length-prefixed NAL units and is decoded before the call returns, and the bi-planar 4:2:0 buffer is split into the three planes a `Frame` holds. A decode that fails drops the session, so the next keyframe makes a new one, and is counted and answered with a keyframe request as before. Android's stream stays on `openh264`. Linux and Windows keep `openh264` for the iOS stream too.
+
+**Rejected.** Falling back to `openh264` when VideoToolbox fails: no failure has been seen, and its pictures of this stream are wrong. Asking the device for a lower profile: the offer's fields for it are not known.
+
+**Evidence.** `cargo test --locked -p phonedriver-video` on the Mac mini: `vt::tests` compares every plane of the 95 pictures with a hash of ffmpeg's, compares VideoToolbox with `openh264` on the agent stream, and checks that a picture before its parameter sets and a broken slice are errors the next keyframe recovers from. The first run of the comparison failed on the third picture of the iOS capture with VideoToolbox's right. Decoding the capture eight times over on a MacBook (Apple Silicon, load 2 to 7), 760 pictures of 2736 by 2064: `openh264` 3.1 ms a picture at the median, 2.4 s of CPU, 126 MB at most resident; VideoToolbox 3.3 ms, 1.4 s, 36 to 39 MB. The first picture of a VideoToolbox session cost 74 ms.
+
+**Limits.** Off a Mac the pictures of the no-install tier (remote pairing, D103) are decoded by `openh264` and drift from the third picture after a keyframe wherever the screen changes: screenshots, OCR and settle there read those pictures. This was seen with the iPad's capture on a Mac; it was not run on Linux or Windows, whose `openh264` is the same code. Decoding at a load of 20 was not measured.
+
+
+## D759. The element tree the device pushes is not used (2026-12-03)
+
+**Question.** The device sends whole tree dumps over the accessibility connection by itself. DIYgod/pinky reads those instead of walking the tree. Would that make this tier's reads faster?
+
+**Choice.** No. Reads keep walking the tree.
+
+**Measured** (iPhone 13 Pro Max, iOS 27.0.1, testbed, 2026-12-03, `PHONEDRIVER_TRACE_FULL=1`). Five taps that only changed a label, each followed by 8 s of quiet and a `snapshot`: no tree dump arrived, neither before the read nor during it. Five taps that switched tabs: two dumps each (about 32 and 118 KB, or 52 and 193 KB), found waiting at the start of the next read. The walk of those screens took 0.37 to 0.75 s.
+
+**Why.** After most actions there is no dump, so the walk is still needed; and since a change without a dump leaves the last one in place, a reply built on it could name elements that are no longer there. Pinky's rule for trusting a dump (at least 1 s after input, at most 6 s old) would make a reply after an action wait longer than the walk takes.
+
+**Rejected.** A dump used only for an idle `snapshot`: none arrived in the idle case measured.
+
+**Reopen if.** A request that makes the device send a dump for the screen as it is now is found.
+
+## D760. `press landscape` and `press portrait` on the no-install tier turn the screen through `devicecontrol` (2026-12-03, amends D78)
+
+**Choice.** `com.apple.coredevice.devicecontrol` (idevice's `OrientationServiceClient`) turns the device a quarter left or right and answers how it then lies. Landscape is landscape left, as on the runner. The turns are left once, then right up to three times; for portrait the other way round, so the usual case takes one turn and every start is reached within four. A device with rotation lock on is refused, and one that lists no such service answers unsupported.
+
+**Why.** The service has no read without a turn, so a device already the asked way is turned a quarter and back. The orientation without face up and face down is the one compared, since a phone lying on a table answers those.
+
+**Rejected.** Skipping the turn when the screen already has the asked shape: an app that stays upright keeps a portrait screen while the device lies in landscape, so the screen does not tell how the device lies.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib` on the Mac mini (`the_turns_reach_portrait_and_landscape_from_every_way_the_device_can_lie`, `a_flat_device_lies_as_its_orientation_without_the_faces`): 341 passed. On the test iPhone (13 Pro Max, iOS 27.0.1, lying face down) in Calculator: one left turn from portrait answered `landscapeLeft`; the screenshot was upright at 812 by 375, and a tap by ref on `7` showed 7. `press landscape` twice and `press portrait` twice in turns ended each time in the asked shape.
+
+**Limits.** Rotation lock was off; the refusal was not run on a device, since turning the lock on is a setting of the owner's. Not run on an iPad.
+
+## D761. The runner stays the default on iOS 27 (2026-12-03, keeps D145)
+
+**Question.** Should an iOS 27 device be driven with nothing installed by default? The bar: the jobs the runner tier passes also pass with nothing installed, and where both pass, the reply of a tap, a `snapshot`, typing and `press home` are at least as fast.
+
+**Measured.** One phone (iPhone 13 Pro Max, iOS 27.0.1, cable), the build at 2af37559 and again at bcafd7d7 with v0.2.0 at c0da817f merged, `PHONEDRIVER_IOS_TIER=coredevice` against `runner`. Wall time of the command, medians.
+
+| job | nothing installed | runner |
+|---|---|---|
+| `tap @ref`, 20 buttons, each logged once by the testbed | 20/20 in each of 3 runs, 1.65, 1.41 and 1.65 s | 20/20 in each of 3 runs, 1.37, 1.48 and 1.35 s |
+| `snapshot`, testbed buttons, 20 | 36 elements, 0.73 and 0.72 s | 35 elements, 0.22, 0.27 and 0.24 s |
+| `snapshot`, Settings' first page, 10 | 11 elements, 0.37 s (twice) | 18 elements, 0.26, 0.33 and 0.28 s |
+| `press home`, 10 | 10/10, 2.76 and 2.77 s | 10/10, 2.17 and 2.14 s |
+| `type` (its default mode), non-ASCII into a field | verified, 2.2 s | verified, 2.2 s |
+| `type --mode paste` | verified, 1.6 s | verified, 2.3 s and 2.7 s |
+| `type --mode keys` of text with a lower-case letter that starts a sentence | `NOT verified`: iOS capitalised it, as it does for a hardware keyboard | verified |
+| `type --secret` | verified, the secret in no file of the home | the same |
+| alert shown and dismissed, 3 | 3/3 | 3/3 |
+| keyboard shown, `press hide-keyboard` | pass | pass |
+| `scroll down --until "Row 60"`, 3 | 3/3, 12.6 s | 3/3, 11.1 s |
+| `launch --restart`, 10 | 10/10, a new process each time, 5.5 s | replied `restarted` 10/10, the testbed logged no new process |
+| `press landscape` and `portrait` (D760) | pass | not run |
+
+**Choice.** No change to D145: the runner when it can be had, nothing installed when it cannot.
+
+**Why.** `snapshot` takes two to three times as long, `press home` 0.6 s longer, and `--mode keys` does not keep lower case at the start of a sentence. The tap's reply is slower too, though one of its three runs fell inside the runner's range. The tree of Settings also lacks the scrolling list's own element and the page title.
+
+**Rejected.** Making it the default for what it does better (no 7-day signing expiry, paste, a real restart): an agent pays for the slower read after every action.
+
+**Limits.** One phone; Wi-Fi was not run (it needs the switch `ios wifi on` sets). The runner's rows that start from a fresh app restarted it with `devicectl device process launch --terminate-existing`, because of the last row. On the runner tier `launch --restart` of a physical iPhone cannot stop the app (`app_op` is for Simulators, and the daemon ignores that error); this predates the branch and is not changed here.
+
+**Reopen if.** The walk of the tree stops costing a round trip per attribute (the 36-element screen took about 45 messages and 0.4 to 0.6 s).
+
+## D791. A saved `open` that names an app is listed with its address (2026-12-02)
+
+**Found** (round 15, iOS 26.5 Simulator). `save` listed `open putb://tab/taps?token=… --app dev.phonedriver.testbed` as `open dev.phonedriver.testbed`: the listing takes the first of `app`, `url`, `key` and `direction` a step has.
+
+**Choice.** A step with both is listed as the command that was typed, `open <url> --app <app>`.
+
+**Proof.** `commands::tests::an_open_that_names_an_app_is_described_with_its_address`, red then green.
+
+## D792. `ghost --stop` with nothing watched says so in its own words (2026-12-02)
+
+**Found** (round 15). `ghost --stop` answered `nothing is being taught on sim:…`.
+
+**Choice.** D810, merged meanwhile, answers `nothing is being watched on <device>`; its code is the one kept. `ghost::stopping_a_watch_that_never_began_names_the_watch` holds both messages.
+
+## D793. `--device` takes a Simulator's name (2026-12-02)
+
+**Found** (round 15). `devices` and the `no device` error print a Simulator's name beside its id, and `boot` and `fork` take it, but `--device pd-v3-demo` answered `no device`.
+
+**Choice.** A name that is no id, and is the name of one listed Simulator, in any case, means that Simulator. Two or more with the name are refused with their ids. Only Simulators: a Simulator's name is the person's own and listing it asks no device anything, while a phone's or emulator's model is shared by many and reading it from one the call is not about is what D696 and D747 stopped. A Simulator the device list hides is not found by its name either.
+
+**Proof.** `device_choice::a_booted_simulator_is_named_by_what_devices_calls_it` and `device_list::a_simulator_a_list_hides_is_not_reached_by_its_name`, red then green for the first.
+
+**Limits.** `doctor --device` and the commands that talk to a device without the daemon take ids as before.
+
+## D794. A look of `watch-phone` that adb drops is run once more (2026-12-02, amends D697, D736)
+
+**Found, from the code.** D697 runs a call that only reads once more when adb drops the connection under it. `sense`, the look `watch-phone` makes a few times a second for as long as it runs, came after and was not among them, so one drop ended a watch.
+
+**Choice.** `sense` is one of the reads that are run again.
+
+**Proof.** `daemon::dropped::a_look_of_a_watch_is_run_once_more`, red then green. Live (API 37 emulator, win-pc): a `text:` watch under 40 `adb -s <serial> reconnect`, one every 4 s. A build without this ended on the 26th with `device android:emulator-5558 disconnected`; this one ran through all 40 and its log held ``the connection to android:emulator-5558 dropped (…); running `sense` once more``.
+
+**Limits.** A device gone for longer than D697 waits ends the watch. So does a second drop while the screen stream is coming back: with a drop every 1.2 s both builds ended on the third with `the screen stream of android:emulator-5558 did not start: it closed before a picture came`.
+
+## D795. A Simulator read that finds no app in front yet is asked again (2026-12-03)
+
+**Found** (round 16, iPhone 17 Pro Simulators, iOS 26.5, Mac mini). A first `open` on a Simulator booted a moment before took 23.6 s with the runner already built, and 18.6 s after a second boot. In both, the read before the action got `simio: the Simulator reports no frontmost application` after simio's own 3 s, moved the whole session to XCTest, and paid a runner start of about 15 s inside that read. Asked directly, simio's next read after that error held SpringBoard, 0.4 to 1.5 s later (4 of 4 new Simulators, load average 160 to 200).
+
+**Choice.** That one answer is asked again for up to 10 s from the first read; after that the session moves to XCTest as before. A first version asked once more, and at load average 235 two answers in a row found no app.
+
+**The rest of a first beam's 38 s** (round 15) is not changed. On a new home, simio compiles (about 2 s) and the runner builds (about 9 s), once. `beam` and `open` go through the runner (D694), and XCTest takes about 15 s to start it on a Simulator still doing its first boot (load average 90 to 125); the same first `open` 120 s after the boot took 12.7 s. So a first beam gains nothing from this; a first `snapshot` or `tap` on such a Simulator does.
+
+**Proof.** `device::tests::a_first_read_that_finds_no_app_yet_is_made_again_on_simio` (macOS), red then green. Live, first `snapshot` on a new Simulator: without this, 24.2 and 27.9 s on the two where the answer came, both moved to XCTest; with it, three new Simulators stayed on simio (5.1, 11.2 and 7.1 s), the 11.2 s one after two such answers, and the next `snapshot` took 0.2 s.
+
+**Limits.** A read in flight while the Simulator shuts down asks for the same 10 s before it reports it. iOS 26.5 only.
+
+## D796. An element id that holds a UUID is not printed (2026-12-03, amends D245)
+
+**Found** (round 16, iOS 27.0 Simulator, Safari held sideways). Each tab without a label was named `#TabBarTab?isActive=false&UUID=…&isPinned=false&isDistractionControlOverlayUp=false`: about 150 characters a line, nine lines, on every snapshot of that screen.
+
+**Choice.** An id that holds a UUID (8-4-4-4-12 hexadecimal digits) names nothing on a snapshot line. The rest of the line stands, and the element is aimed at by its ref.
+
+**Proof.** `render::tests::an_identifier_that_holds_a_uuid_is_not_printed`, red then green.
+
+**Limits.** `#id` typed by hand still resolves, and a saved flow keeps an element's id as before.
+
+## D797. No runner is started on a Simulator that is shutting down (2026-12-03)
+
+**Found** (round 16, iPhone 17 Pro Simulator, iOS 26.5). One `snapshot`, then `xcrun simctl shutdown`: 5 s after it returned the Simulator was `Booted` again with phonedriver's `xcodebuild` on it, for about 20 s. The helper that follows the screen ends about 0.7 s after the state turns `Shutting Down` (measured twice), the settle poller then starts a runner, and the guard refused only `Shutdown`. A `watch-phone` whose Simulator was shut down did the same, and a second watch for notifications stayed up and listed the old ones.
+
+**Choice.** A runner start, and an error from an input, count `Shutting Down` as shut down.
+
+**Proof.** `simulator::tests::a_simulator_shutting_down_counts_as_shut_down`, red then green. Live: the same two steps left the Simulator `Shutdown` for the 40 s watched, with no `xcodebuild`; both watches ended `disconnected` with the `boot` line, and a new one was refused with `is off`.
+
+**Limits.** A shutdown that begins after the check, while `xcodebuild` is starting, is not caught.

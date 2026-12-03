@@ -276,11 +276,13 @@ The runner's own `PHONEDRIVER_PORT`, `PHONEDRIVER_BUILD` and `PHONEDRIVER_UDID` 
 
 `devices` asks each Android device for its system once per connection, and waits 5 s. One that accepts the command and answers nothing (an emulator on its way out, a wedged USB link) is listed with `not answering` in the OS column and a line under the table, `android:emulator-5562 is not answering: emulator-5562 did not answer `adb shell` within 5 s and is not asked again for 30 s` (`--json` and the MCP reply carry the same as `not_answering`). Restart that device, or leave it: calls about other devices do not wait for it.
 
+`--device` takes an id from `devices`, the part after its colon, or the name `devices` prints beside a Simulator, in any case, as `boot` and `fork` do; when two Simulators have the name, the command is refused with their ids (D793). A phone or an emulator is named by id.
+
 A command asks only the devices it is about. `devices --device X` lists every connected id and asks `X` alone; a command that names a device, or a name no device has, asks no other device anything; and a device the device list below refuses by its id is never asked. An AVD's name is asked of the running emulators only when the name you gave is an AVD on this computer, or by `boot`, and is kept for the connection.
 
 ### A connection adb drops
 
-adb sometimes drops a device and takes the connection up again: the device reads `offline`, or is not listed, for a moment. A command for a device the daemon has been using waits up to 10 s for it to come back. If the drop ended a call, one that only reads (`snapshot`, `screenshot`, `find`, `where`, `wait`, `check`, `assert`) or a `launch --restart` is then run once more, and a line says so. A tap, typed text or any other action that was in flight fails with the error, since it may already have landed. A device that stays away is waited for once; later commands fail at once. A step recovered this way takes its picture some seconds later, so `replay --screens` can report a difference for something that passes on its own, such as a bubble over the keyboard.
+adb sometimes drops a device and takes the connection up again: the device reads `offline`, or is not listed, for a moment. A command for a device the daemon has been using waits up to 10 s for it to come back. If the drop ended a call, one that only reads (`snapshot`, `screenshot`, `find`, `where`, `wait`, `check`, `assert`, and each look of `watch-phone`) or a `launch --restart` is then run once more, and a line says so. A tap, typed text or any other action that was in flight fails with the error, since it may already have landed. A device that stays away is waited for once; later commands fail at once. A step recovered this way takes its picture some seconds later, so `replay --screens` can report a difference for something that passes on its own, such as a bubble over the keyboard.
 
 ### Devices an agent must not touch
 
@@ -676,7 +678,7 @@ A notification's text is its sender's: a line whose text reads as an instruction
 | `text:Order shipped` | each time the text appears on screen, matched as `wait` matches it. |
 | `app:Chat` | each time the app (a name or an id) comes to the front. |
 
-On an iOS Simulator, with a push sent while it watched:
+On an iOS Simulator, with a push sent while it watched (on iOS 27, `simctl push` reaches only an app that is allowed to notify):
 
 ```
 $ cat hook.sh
@@ -784,7 +786,7 @@ A pixel `x,y` of a part is the point `152+x,440+y`. Text of any height (a paragr
 
 ### Controls with no label
 
-A toolbar of bare icons, a crop handle or a custom button has no text, so the snapshot says `@e14 button` and nothing more. When the app gave it an id that no other element on the screen has, the line shows that instead (`@e14 button #crop`), and `tap '#crop'` taps it (decision D245). `screenshot --unlabeled` answers what they are with one small picture instead of the whole screen:
+A toolbar of bare icons, a crop handle or a custom button has no text, so the snapshot says `@e14 button` and nothing more. When the app gave it an id that no other element on the screen has and that holds no UUID, the line shows that instead (`@e14 button #crop`), and `tap '#crop'` taps it (decisions D245, D796). `screenshot --unlabeled` answers what they are with one small picture instead of the whole screen:
 
 ```console
 $ phonedriver screenshot --unlabeled
@@ -1789,6 +1791,8 @@ device sim:E02FE8A6-5F1E-405E-A263-2E828218BE5F · iPhone 17 · iOS 26.5 · 874x
 ```
 
 An app that supports one orientation only stays as it is, and so does an iPhone's home screen. On Android both keys turn auto-rotate off (`accelerometer_rotation`), because Android ignores a set rotation while it is on; turn it on again in the quick settings or with `setting`. A lane keeps the shape it was made with. Decision D78.
+
+On an iPhone driven with nothing installed the same two keys work through the device's own service. With rotation lock on they are refused. That service cannot be asked how the device lies without turning it, so `press portrait` on a device that is already upright turns it a quarter and back, which can show for a moment. Decision D760.
 
 ### Recording the screen
 

@@ -8576,3 +8576,62 @@ Not run: any physical device.
 **Merged v0.2.0 dbf16403** (38fc9881), only the changelog and this file in conflict. Whole runs on 38fc9881: win-pc (`phonedriver`, `-core`, `-android`, `-video`) 2664 passed, 0 failed, 104 ignored; Mac mini (`phonedriver`, `-ios`) 2308 passed, 0 failed, 123 ignored; clippy `-D warnings` clean on both; `cargo fmt --all --check` clean. `secret_property::` 4 passed, `--lib secrets` 6 passed, and `breaks.py B1-replies-are-not-masked` failed three of the four as it should (win-pc).
 
 - 01:40 merge: beam (64e7a75e; #61, D711-D718, D773, D789, D801, D815-D816) into v0.2.0; tree equals the branch head, whose whole runs passed at 38fc9881 on dbf16403 (win-pc 2664, mini 2308, 0 failed).
+
+## coredevice: VideoToolbox on a Mac (D758, 2026-12-02, branch v5/coredevice)
+
+- Changed: `crates/video/src/vt.rs` decodes the iOS display stream on a Mac; `receive::Pictures` names the decoder.
+- Found: `openh264` differs from ffmpeg 8 from the third picture of the iPad capture on (High profile); VideoToolbox equals ffmpeg on all 95. Seen as pictures: the testbed's spinning arrows broken into specks.
+- Red: `cargo test --locked -p phonedriver-video --lib -- vt::` on the Mac mini with a decoder that returned nothing: 0 passed, 4 failed. With VideoToolbox, the comparison with `openh264` failed at the third picture of the iOS capture; compared with ffmpeg: `sw!=ref 1365 hw!=ref 0` (every 7th luma sample).
+- Green: `cargo test --locked -p phonedriver-video` on the mini: 34 and 34 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver-video --all-targets -- -D warnings` clean.
+- Not done: the live stream on a phone; Linux and Windows still decode this stream with `openh264`.
+
+
+## coredevice: key timing and the first keyboard (D757, 2026-12-03, branch v5/coredevice)
+
+- Changed: HID reports are stamped in 24 MHz ticks (`ios::hid`), keys go 12 ms apart, and a connection's first keyboard waits 800 ms to attach (later ones 300 ms).
+- Red, on the test iPhone (13 Pro Max, iOS 27.0.1), daemon stopped before each round, `launch dev.phonedriver.testbed --restart`, `tap Text`, `type "Hello World! Ab@1 Ok;N;" --into Plain --mode keys`: v0.2.0 (ba77a4b0) 13 of 20 replies verified, 7 `NOT verified: @e37 shows "HELLO World! ..."`; this branch at 300 ms 14 of 18.
+- Green: the same 20 rounds with the change: 20 of 20 verified, none of the testbed log's last ten values of each batch of 10 in capitals.
+- Speed: 10 replacements of 24 characters with the daemon kept: median 3.15 s (2.96 to 3.18) against 4.60 s (3.22 to 4.65), 10 of 10 verified on both.
+- Swipes: `scroll down` x3, `swipe up` x3 and `swipe up --fast` x3 in the testbed list, rows read after each: no difference beyond the spread of repeated runs.
+- `cargo test --locked -p phonedriver-ios --lib -- keyboard hid::` on the Mac mini: 22 passed.
+
+## coredevice: rotation (D760) and the pushed tree (D759), 2026-12-03
+
+- Changed: `press landscape|portrait` on the no-install tier. The pushed tree was measured and not built.
+- Evidence: ios lib 341 passed and `cargo clippy --locked -p phonedriver-ios --all-targets -- -D warnings` clean on the Mac mini; on the test iPhone, Calculator, `press landscape` twice, `press portrait` twice, `landscape`, `portrait`: each `ok`, ending 812x375 or 375x812 as asked; tap on `7` in landscape showed 7.
+
+## coredevice: the job suite on both tiers and the default (D761), 2026-12-03
+
+- Not met: the no-install tier as the default. D145 stays. The table is in D761.
+- Run: a scratch script over `phonedriver` with `--device`, `PHONEDRIVER_IOS_TIER=coredevice` then `runner`, taps and text checked against the testbed's log.
+- Also passed with nothing installed: `type --mode paste` into Settings' search (`ok typed into @e10 · verified`, results in the tree, clipboard empty afterwards; checklist 6), which failed in November.
+- Found, not fixed: on the runner tier `launch --restart` of the test iPhone replies `ok restarted` and the testbed logs no new process, only background and foreground.
+- Not run: Wi-Fi (checklist 13). usbmuxd lists the phone on USB only, and `ios wifi on` is a setting that needs a yes first.
+
+## coredevice: v0.2.0 (c0da817f) merged, whole run and the phone again, 2026-12-03
+
+- Whole run on bcafd7d7. win-pc, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios`: 413, 1477, 197, 17, 438, 7, 344, 6, 30, 33 passed, 0 failed; workspace clippy `-D warnings` clean; SDK `generate.mjs --check` exit 0, tools 4, TypeScript 58, Python 59 passed. Mac mini, `-p phonedriver -p phonedriver-ios -p phonedriver-video -p phonedriver-core`: 419, 1502, 438, 7, 353, 6, 34, 34 passed, 0 failed; clippy clean. Packaging 20/20, `cargo fmt --all --check` clean.
+- On the test iPhone with that build, nothing installed: tap by ref 20/20; `press home` 10/10; `launch --restart` 10/10; alert 3/3; keyboard; scroll to Row 60 3/3 (13.7 s); paste, auto and `--append --submit` verified; `--mode keys` capitalised `ok` after `! ` as before; secret verified, in no file of the home, not on the clipboard; first typing of 10 new daemons 10/10 exact; `press landscape` and `portrait`; the busy tab's screenshot clean.
+- Seen once, cause not found: one `tap` about 40 s into a daemon, after rotation steps, answered `device ... disconnected` as its touch was sent; the next call worked. 1 of 1101 acts in this session's traces; 0 in 18 more rounds of that sequence and variants of it. The reply and `daemon.log` do not keep the transport's own error.
+- 01:53 merge: coredevice (025fb238; #10, D757-D761: VideoToolbox decode on macOS, 24 MHz HID stamps, first-keyboard Shift latch, press landscape/portrait, runner stays default) into v0.2.0; whole runs win-pc and mini green (cli 1508/1533 passed, 0 failed), clippy, fmt, sdk.
+
+## 2026-12-03: hunt-ios round 16 (D791 to D797)
+
+**Started** on v0.2.0 at a13cf4de; dbf16403 (watchphone D785-D787, push, hunt-android round 3) merged before the whole runs. `ghost --stop`'s message had been fixed there meanwhile (D810); its code was kept.
+
+**Found and fixed.** Round 15's list: `save` listed `open <url> --app X` without the url (D791); `ghost --stop` with nothing watched said `taught` (D792, D810's code kept); `--device` refused the Simulator name `devices` prints (D793). Then: a `watch-phone` look dropped by adb ended the watch (D794). A just-booted Simulator's first read found no app in front and moved the session to XCTest for good (D795). Safari held sideways named each tab with a 150-character id (D796). A Simulator shut down while the daemon held it was booted again by phonedriver within 5 s (D797).
+
+**The 38 s first beam.** Once per home, simio compiles (about 2 s) and the runner builds (about 9 s). `open` goes through the runner (D694), and XCTest takes about 15 s to start it on a Simulator still doing its first boot; the same first `open` 120 s after boot took 12.7 s. Not changed (D795).
+
+**Red, then green.** D791 to D794 on win-pc, D796 and D797 on win-pc, D795 on the Mac mini (twice: the single retry first, then the 10 s one).
+
+**Live.** iOS 26.5 Simulators of my own on the Mac mini (created and deleted here): D791 to D793 as written. D795: three new Simulators on the final build stayed on simio (5.1, 11.2, 7.1 s); the build without it took 24.2 and 27.9 s where the answer came. D797: before, `snapshot` then `simctl shutdown` showed `Booted` with an `xcodebuild` 5 s later; after, `Shutdown` for 40 s, both watches ended `disconnected`, a new one refused `is off`. D794, API 37 emulator on win-pc: 40 `adb reconnect`s 4 s apart; a build without it ended on the 26th, this one ran through. iOS 27.0 Simulator on the MacBook: `watch-phone` for a notification, a text and an app, SIGINT with the program still running, Safari held sideways (D796), a tap there. `simctl push` is refused there for an app not allowed to notify (D731). The testbed was reinstalled there to take that permission back.
+
+**iOS end-to-end tests** (Mac mini, before the merge): 18 of 18 passed.
+
+**Whole runs** on the merged tree (024c8699). win-pc (`phonedriver`, `-core`, `-android`, `-video`, `-ios`): 3000 passed, 0 failed, 108 ignored; clippy `--workspace -D warnings` clean on the default and on stable. Mac mini (`phonedriver`, `-ios`): 2304 passed, 0 failed, 123 ignored; clippy clean. `cargo fmt --all --check` clean, the plugin's `SKILL.md` equal, packaging tests 20 of 20.
+
+**Seen, not fixed.** Drops of adb 1.2 s apart end a watch with `the screen stream did not start` (both builds). A read in flight while a Simulator shuts down waits up to 10 s before it reports it (D795). `lost_runner::a_simulator_that_is_shut_down_answers_disconnected_at_once` asserts under 1 s and took 1.6 s once on win-pc with three builds running.
+
+**Not exercised.** A physical iPhone, iPad or Android phone. D795 and D797 off iOS 26.5. A landscape app other than Safari. `ios` end-to-end tests after the merge. `watch-phone` on a farm host's device.
+- 02:14 merge: hunt-ios round 16 (10ae391e, D791-D797) into v0.2.0; whole runs win-pc and mini green (cli 1512/1537 passed, 0 failed), clippy, fmt, sdk.

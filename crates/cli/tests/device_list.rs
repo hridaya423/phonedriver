@@ -182,6 +182,14 @@ async fn an_allow_list_hides_every_device_it_does_not_name() {
 }
 
 #[tokio::test]
+async fn a_simulator_a_list_hides_is_not_reached_by_its_name() {
+    let bench = Bench::new(&[("sim:AAAA", None), ("sim:BBBB", None)]);
+    let (d, _home) = daemon(bench.clone(), Policy::new("", "sim:AAAA", None));
+    ok(&d, "snapshot", json!({"device": "Pixel"})).await;
+    assert_eq!(bench.connects(), vec!["sim:BBBB"]);
+}
+
+#[tokio::test]
 async fn a_deny_list_hides_the_device_it_names_and_the_daemon_never_connects_to_it() {
     let bench = Bench::new(&TWO);
     let (d, _home) = daemon(
