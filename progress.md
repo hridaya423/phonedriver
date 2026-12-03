@@ -8459,4 +8459,5 @@ Seen, not fixed:
 - **`perf`**: `perf 1 actions measured`; fixed, test red then green.
 - **`snapshot --layout`** (Settings, testbed taps tab): nothing flagged, nothing wrong seen. **`drain`**, **`drain --idle 5`**: answers as documented. **MCP** (rmcp 3.12): 21 tools, launch, tap, secret type, logs, batch, press; the secret in no file under the home.
 - **`ghost`** (testbed `ghost` tab, touches through the emulator console, load 1.6): jank, dead tap, duplicate request, unshown 422 and crash found; smooth, add to cart and the shown 422 not flagged; typed password in no file; paths and the crash message left out. Replay ran steps 1 to 10; step 11 needed a screen I had reached with `adb am start`, which is no touch.
+- **Gate** (e3b565f6, win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2,621 passed, 0 failed, 104 ignored; `clippy --locked --workspace --all-targets -- -D warnings` clean; `fmt --check` clean. No Linux run: nothing here depends on the host OS, and WSL was shut down at the owner's request.
 
