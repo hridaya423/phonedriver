@@ -9612,3 +9612,7 @@ The same checks on bfde6c0d (local v0.2.0 68464f5a merged), Mac mini: 586 passed
 **Item 4.** Tests added for the surviving breaks M2, M4 to M8 and for D932's pull that runs again; M1's code is deleted. The re-check's `mutate.py` was not rerun.
 
 **Seen, not changed.** With three connections of one device, which address it is named after depends on which proof finishes first (a test of mine failed on it once). The MCP hint of a transport error reads `Ask the user to ask the user to run phonedriver doctor`.
+
+**Gate, win-pc at `106768ac`.** `--test all -- roaming:: adb_source:: files:: guard:: secret_property::` 201 passed, 0 failed; `-p phonedriver-android -p phonedriver-core` 0 failed (244, 29, 466, 7); `-p phonedriver --lib` 432 passed; `PROPTEST_CASES=60 guard_property::` 17 passed; guard breaks B1 and B12 and secret breaks B1 and B10 caught; no-android clippy clean; workspace clippy failed on two one-element slices in `roaming.rs`, fixed after. No whole runs: the orchestrator runs them.
+
+**Live push**, emulator-5554: `files push` of a text and a PNG wrote both (SHA-256 of the PNG matched), a second push of the text was refused as already there, `files list` showed both, no `.phonedriver-part-` file stayed. Files removed after.
