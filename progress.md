@@ -9193,6 +9193,30 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 **Not proven.** Compose 1.12.1 live (the slot index API was read from its jar, where the gap buffer is the default; the review app was built on 1.9.4); a branch added after the last call of an inline lambda gets no line (D900's limit); a physical phone.
 - compose-fix merged (ad11a216): win-pc whole run 2800 passed, 1 failed (adb_source devices-silent 9 s bound under full-suite load, line 420); adb_source:: alone 3x15/15; clippy clean. A fresh re-check of D899-D903 is running.
 
+## 2026-12-03: Compose source, the re-check's blocker and smaller items (D904-D910), branch v5/compose-fix2 from v0.2.0 4acff86f
+
+**Wrong lines after a recomposition (D904-D906).** Stress app `dev.review.stress`, 20 screens × 12 steps, 1,698 reads with known lines. Baseline (offline, recorded on 1.9.4): 1,315 placed, 162 wrong. D904 alone: 925 placed, 0 wrong; with D905's containment: 1,262 placed, 0 wrong. Red: `a_recomposed_screen_gives_no_line_it_cannot_tell` (four recorded states) on the merged tree fails with `t108 got Edge.kt:36` and `t101 got Edge.kt:23`. D906: the core test rejects a `Text` claimed at a `Column`'s line and line 339 of a 5-line file.
+
+**Early return kept dropped.** Giving an untouched short list its leading entries (to place the review app's `Early head`) put `t1238`/`t1239` on `Fuzz.kt:713`: 8 wrong on each runtime, so the rule stays and cond0 places 21 of 22 (D904's limits).
+
+**Live gate, final binary**, emulator-5566, `fuzzrec.py` over screens 0-19, steps `++++++++--+`: Compose 1.9.4 (`stress-2025.10.01`) 1,255 of 1,698 placed, 0 wrong (one snapshot, s06-7-243, recomposed during the read and said so); Compose 1.12.1 (`stress-2026.09.00`) 1,262 of 1,698, 0 wrong. Review app: cond0 21/22, cond1 25/25, cond2 27/27, list0 36/36, list1 30/31.
+
+**Frozen reader (D908 fault, found by the gate).** The first final run hung at screen 8: `dev.review.compose`, started with `--source` earlier, was cached (`oom_score_adj` 900, `isFrozen=true`) and its reader never answered the count, which ran outside the 5 s limit. Fix: ask only readers of apps not cached, each for at most 1 s. Red: `a_reader_in_a_cached_app_is_not_asked_and_a_silent_one_is_not_waited_for` timed out at 4 s; green in 1.02 s. Live with the app still frozen: `snapshot --source` 153-157 ms. The wedged daemon was ended by `daemon stop` (pid 47768).
+
+**Every-frame recomposition (D908).** Heavy app H3: 0 of 296 placed, 0 wrong, each of 7 snapshots with the "recomposed while its screen was read" line (before: 223 placed, 72 wrong). H4 616 and H5 35 placed, 0 wrong.
+
+**Loop and field fixes (D907).** Core test: looped switches get the loop line, `IconButton` `"<what it does>"`, `TextField` a label, `BasicTextField` nothing.
+
+**Daemon after a timeout (D909).** `compose::made` on a blocking thread inside the limit; runtime dropped with `shutdown_background`; `daemon stop` waits on Windows. Test on Windows: a child that ends after 1 s seen ending at 1.05 s.
+
+**Release build (D910).** Live on `dev.review.stress.rel`: `snapshot --source` closes with `… is not a debuggable build, so it has no Compose reader and a layout view with no id is left out …`, and `launch … --source` refuses with the same reason.
+
+**Whole run**, win-pc, `cargo test --workspace --no-fail-fast -- --test-threads=4`: 3,198 passed, 0 failed, 115 ignored; `clippy --workspace --all-targets -D warnings` clean; `cargo fmt --check` clean.
+
+**Unmet.** The review app's cond0 is 21 of 22, not 22: `Early head` (see above).
+
+**Guest.** emulator-5566 left with `stress-2025.10.01` only; `dev.review.compose` and `dev.review.stress.rel` uninstalled; lock released.
+
 ## 2026-12-03: `hunt-android`, the install tests that failed on GitHub's macOS (D889)
 
 - Red on the Mac mini, unfixed tree: `adb_fake_server::an_install_the` 54 of 200 runs passed (ten at a time), with GitHub's message; `wireless::tests::a_failing_adb_ends` 168 of 200.

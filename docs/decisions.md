@@ -9687,6 +9687,72 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Seen after.** On emulator-5554, testbed 9ae1dae1: `fix …/ComposeScreen.kt:73: add Modifier.semantics { contentDescription = "Compose switch" } to the Switch's modifier` for each switch (`Compose switch 2`, `3` from their tags), and `:86 … "Compose field" … BasicTextField's modifier`. The same edits made to a copy of the testbed, built and installed: the four "no name" findings were gone and the switches read `"Compose switch"`; the size findings that a named switch then shows (52x40pt) get no fix line. The original build was put back.
 
+## D904. A Compose list that lost calls, and a group Compose may have moved, give no line (2026-12-03, amends D900)
+
+**Seen.** A re-check drove the stress app `dev.review.stress` (20 screens, each label on the line that must be reported) through 12 states a screen: 1,698 element reads, 1,315 placed, 162 wrong. Some lines were in the wrong file and past its end (`t1111` → `Wrap.kt:339`; the call is `Fuzz.kt:339`, and `Wrap.kt` has 48 lines), some were the `Column` around an `if` (`t101` → `Edge.kt:23`, really `:24`), and some were the call before (`t129` → `:66`, really `:69`). Compose 1.9.4's source records explain each one. A recomposition that empties an inline call's made-up group drops that group for good, so every later call takes its neighbour's line. A group added later goes to the top of the nearest real group's list, so it inherits the file of whatever sits there. Several groups added before any made-up group all stay first, and in order.
+
+**Choice.** A list whose calls no longer match its entries gives none of them a line. A list with a loop must close whole rounds, each place in a round must hold one widget, and the repair must not have touched it; one loop of one call is exempt, since all its calls share that line. A group's file is taken only through steps Compose cannot have moved: a made-up group's contents, or a real group's member that is neither moved, nor among the groups before its first made-up group, nor inside a group with no source information whose list lost calls. A group the repair moved is judged by the nearest groups it did not move. A real group with no source information of its own (`key`, a node's content) lists nothing: the calls under it count in the list above, where they are written. A call left without a line in the app's own code still covers its element, so an element it draws gets no line instead of the line of the call around it (`Unplaced::Unsure`).
+
+**Seen after.** The same 240 recorded states read offline: 1,262 placed, 0 wrong. Recorded again live on Compose 1.12.1 (`stress-2026.09.00`): 1,262 of 1,698 placed, 0 wrong. A test reads four recorded states (one for each kind of fault); on the merged tree it fails with `t108 got Edge.kt:36` and `t101 got Edge.kt:23`.
+
+**Limits.** 436 of the 1,698 reads get no line, among them every call after a dropped made-up group, and the calls of a function that returned early (an early `return` and a dropped group leave the same count). Giving a short list that the repair never touched its leading entries put `t1238` and `t1239` on `Fuzz.kt:713`, the inner `Column` whose lambda's group Compose dropped (8 wrong on each runtime), so the rule stays. The review app's condition screen therefore places 21 of 22 at first: `Early(n)` returns after `Text("Early head")` while `n` is 0, and that text gets no line.
+
+## D905. A moved group's file comes from where its calls are (2026-12-03, amends D904)
+
+**Seen.** D904 alone placed 925 of the 1,698 reads: every `if` that Compose moved out of a `Column`'s lambda lost its line, though its own record names its call's line and offset.
+
+**Choice.** Compose only ever moves a group up. So a group whose file is not certain is in the file of the app's own call it sits under, when that call's text (its offset and length) reaches over every call of the group, the list holding that call is whole, and the group's lines and offsets agree with every other call of that file on screen (a later line at a later offset, at least one character a line). The walk passes library groups, and it stops at the first call of the app's own code that does not hold the group. A library's file is never concluded this way, so a group it cannot place stays in the app's code and covers its element.
+
+**Seen after.** 1,262 of 1,698 placed, 0 wrong, on both runtimes (from 925).
+
+**Limits.** An `if` in the body of an inline function from another file of the app, moved out of a group Compose dropped, lands in the caller's file by offset only by chance. The check of lines against offsets narrows that chance; D906 closes it when the project folder is there.
+
+## D906. With the project folder, a Compose line must be in its file and name its call (2026-12-03, amends D866)
+
+**Seen.** The re-check suggested a cheap guard: `Wrap.kt:339` is past the file's end, and line 66 of `Edge.kt` is `Pass {`, not the `Text` the element shows.
+
+**Choice.** When `snapshot --source` or `where` runs from the project folder and a call's file is found there once, its line must exist and contain the call's name (`colorScheme` for the getter `<get-colorScheme>`). A call that fails gets no line and still covers its element.
+
+**Seen after.** A core test gives a `Text` claimed at a `Column`'s line, and a `Box` at line 339 of a five-line file, no line, and keeps `Column`, `Text` and the getter on their own lines.
+
+**Limits.** A call through an import alias (`import …Text as T`) gets no line.
+
+## D907. A Compose call in a loop gets no single name, and a text field gets a label (2026-12-03, amends D903)
+
+**Seen.** The testbed's three switches are one `Switch` call at `ComposeScreen.kt:73` inside `forEach`. D903 printed three fix lines with three names for that one line; applied, all three switches read "Compose switch". An element with no id got the name `…`.
+
+**Choice.** A call in a loop (its entry repeats in its source information, or two elements share its line) gets one line that says so and gives no literal: `the Switch runs once for each item of its loop, so one fixed name would name every one alike: add Modifier.semantics { contentDescription = ... } to its modifier, built from the item`. A text field gets a label, `label = { Text("<what to type>") }`, on `TextField` and `OutlinedTextField`, and no fix on a field without a `label` parameter. Android's guidance for `EditText` is that a content description is read in place of the typed text; this was not checked with TalkBack on a Compose field. An element with no id gets `"<what it does>"` (`"<what to type>"` for a layout field's hint).
+
+**Seen after.** A core test: the two looped switches get the loop line, an unnamed `IconButton` `"<what it does>"`, a `TextField` its label, a `BasicTextField` nothing. The testbed's recorded reply marks all three `:73` switches as repeating and the title at `:65` not.
+
+## D908. A Compose screen that recomposed while it was read gives no lines (2026-12-03, amends D866)
+
+**Seen.** On the heavy app's H3, which recomposes every frame and adds or drops a `Text` every third, about half the lines named the sibling call: the accessibility snapshot and the reader's read are moments apart, and the call drawn at a place changed between them. Reading the tree twice and comparing caught 4 of 7 snapshots; H3 changes about 15 times a second on the emulator, so two reads 30 ms apart often agree.
+
+**Choice.** The reader answers `changes` with how many times the app's running recomposers have applied changes (`Recomposer.runningRecomposers`, `RecomposerInfo.changeCount`), off the main thread. `snapshot --source` and `where` ask every reader on the device before they read the accessibility tree and again after the source read. When the counts differ, no Compose call gets a line and the closing line says `the app recomposed while its screen was read, so no Compose call is given a line`.
+
+**Seen after.** H3: 0 of 296 placed and 0 wrong across 7 snapshots, each ending with that line (before: 223 placed, 72 wrong). H4 (1,200 keyed rows reversed) and H5 in the same run: 616 and 35 placed, 0 wrong. A daemon test with counts that differ gives no line and says so, and with counts that agree gives `CheckoutScreen.kt:40`.
+
+**Limits.** An app that recomposes for an unrelated reason during the read (a clock, a timer) gets no lines for that snapshot. A change drawn without recomposing (a scroll, an animated offset) is not counted.
+
+**Then seen.** The first live gate run hung at screen 8: the review app, started with `--source` earlier and since sent to the background, was cached (`oom_score_adj` 900) and frozen (`isFrozen=true`), and its reader took the count's connection and never answered. The count ran outside the 5 s limit, so the daemon waited for good. Now only readers of apps that are not cached are asked (an unreadable score is asked), each for at most 1 s. A test with three readers (one answers, one cached, one silent) gets `101=7` in about 1 s and never asks the cached one; on the old code it waited past 4 s. Live, with the review app still frozen, `snapshot --source` of the stress app took 153 to 157 ms. The rerun then placed 1,255 of 1,698 on Compose 1.9.4 and 1,262 on 1.12.1, 0 wrong on both; the 7 fewer on 1.9.4 are one snapshot that recomposed while it was read and said so.
+
+## D909. A source read past its limit cannot keep the old daemon alive, and `daemon stop` waits for the process on Windows (2026-12-03, fixes D899)
+
+**Seen.** After a source read timed out on win-pc, `daemon stop` reported success while the old process kept a core busy for 11 to 17 s, and a call in that window started a second daemon. `compose::made` ran on the actor's thread, outside D899's limit (5,000 moved groups took 4.06 s). The runtime's drop waits for blocking work, so the daemon closed its socket and lived on, and on Windows `daemon stop` did not wait for the process at all.
+
+**Choice.** `compose::made` runs on a blocking thread inside the 5 s limit. The daemon drops its runtime without waiting for blocking work. `daemon stop` waits up to 5 s for the process on Windows as on Unix (`WaitForSingleObject`), and says so when it has not ended instead of reporting success.
+
+**Seen after.** A test on Windows waits for a child process that ends after a second and sees it end (1.05 s). 5,000 groups listed in reverse are matched in under 0.3 s in a debug build.
+
+## D910. A release build's closing line says it has no reader (2026-12-03, amends D902)
+
+**Seen.** On a release build of the stress app, `snapshot --source` closed with `Compose lines need the app started with \`phonedriver launch … --source\``, and that command then refused the app as not debuggable.
+
+**Choice.** When a Compose app's reader does not answer, `run-as` decides the line: a debuggable app keeps the line that names `launch --source`, and one that is not gets `<app> is not a debuggable build, so it has no Compose reader and a layout view with no id is left out: it may be a Compose node; a debug build (\`./gradlew installDebug\`) started with \`phonedriver launch <app> --source\` gives Compose lines`.
+
+**Seen after.** On emulator-5566, the stress app's release build (`dev.review.stress.rel`) launched without `--source`: `snapshot --source` closed with that line, and `launch dev.review.stress.rel --source` refused it with `is not a debuggable build (run-as: package not debuggable: dev.review.stress.rel)`.
+
 ## D889. The install and pairing tests that talk over loopback do not leave the clock paused (2026-12-03, amends D782 and the "left" of D887)
 
 **Observed.** GitHub's `test (macos-latest)` on main `8476381d` failed `an_install_the_connection_dropped_out_of_is_looked_up_and_found_installed` with `the device has not answered for 30 s`. On the Mac mini the three `adb_fake_server::an_install_the` tests together passed 54 of 200 runs, ten at a time. `wireless::tests::a_failing_adb_ends_the_wait_for_a_scan_with_its_own_error`, which pairs the same two things, passed 168 of 200.
