@@ -8866,3 +8866,25 @@ Whole runs on 8540f597 (v0.2.0 025cfe38 merged, which took break number B20, so 
 On `Pixel_API_28` (held slot emulator-5570, restored to `Pixel_API_37_e` after), hidden API settings unset. Testbed `targetSdk` 37: `NoSuchMethodException` (`dark greylist`). A copy of `testbeds/android` built with `targetSdk = 27` on win-pc (`gradlew.bat --no-daemon`, sources not changed in the repository): the post went through and `android` was withheld; `on_android_8_and_9_no_words_of_a_sender_make_a_record_of_another_app` seed 788 passed with it, `40 read exactly, 5 rounds withheld`. The `targetSdk` 37 testbed was installed back and car mode turned off.
 
 - 04:37 merge: watchphone (b66900ac, D883: apps targeting API 27 or lower reach the hidden opPkg call on Android 9 with no permission; D857's rule withholds it, shown live) into v0.2.0; docs only.
+
+## 2026-12-03: Compose source lines (#33, #40; D864 to D870)
+
+**Spike** (`docs/spikes/compose-source.md`, API 37 emulator): a JVMTI agent loads a reader into a debuggable app. Every call on the testbed's two Compose screens read at its own line; the main thread was held a median of 9 to 12 ms a read (35 ms at most), a read took 18 to 44 ms at the median, 303 reads all answered, the app's memory did not grow. Compose 1.9.4 keeps lines only for what it composes after the inspector flag is set, so the reader has to be in the app before its first frame: `launch --source`.
+
+**Built.** `phonedriver launch <app> --source` (CLI only) copies the agent (`android-agent/jvmti/compose.c`, four ABIs, built by `build.sh` with the NDK into the agent jar) and the jar into the app's `code_cache` with `run-as` and starts it with `am start -S --attach-agent`; the agent waits for `ClassPrepare` of `AndroidComposeView` and starts `ComposeReader`. `snapshot --source` and `where` read it over `localabstract:phonedriver_compose_<pid>`; `crates/android/src/compose.rs` gives each call its caller's location and keeps the app's own calls by package hash; `core::sight` places an element on the call whose box overlaps it most.
+
+**Tests**, red then green on win-pc: `-p phonedriver-core --lib sight::` (the overlap test failed with `lib/main.dart:118:11  ElevatedButton`, then 10 passed); `-p phonedriver-android --lib -- compose:: native::` 15 passed (the two recorded screens, 11 elements); `--test all -- sight::` 12 passed (`launch --source` was refused by the scope and stop wrappers until they forwarded it). The check that a refused `--source` stops nothing was added with its fix, not seen red.
+
+**Live** (emulator-5566, my testbed build, sha256 `378ba11a5fab3c4a` on the guest and on disk):
+- `launch dev.phonedriver.testbed --source` → `ok restarted phonedriver testbed with its Compose reader · new screen`; `/data/local/tmp` clean after.
+- 11 of 11 `where` answers right against `ComposeScreen.kt`: `Compose title` 65, `#compose_button` 66, `#compose_switch`, `_2`, `_3` 73, `#compose_field` 86, `#compose_list` 96, `Item 0` and `Item 3` 98, `Compose later` 127, `Composed 0` 128. `snapshot --source`: `source: Compose and Android layouts, 23 of 30 elements` (the six tab buttons are made in code; `Item 16`, cut at the screen's edge, gets none).
+- `launch com.google.android.apps.maps --source` → `error: com.google.android.apps.maps is not a debuggable build (run-as: package not debuggable: …)`, exit 1, Maps not started or stopped.
+- Without the reader: `source: Android layouts, 0 of 30 elements; Compose lines need the app started with \`phonedriver launch dev.phonedriver.testbed --source\`, …`.
+- Plain `snapshot`, 10 + 10 a side in turn, guest load 0.26 to 1.72: v0.2.0 baseline medians 57 and 59 ms, this branch 55 and 58 ms.
+- `snapshot --source` on the same screen, 10 each: 497 ms median without the reader, 551 ms with it (debug build).
+
+**Whole run** on e619bdf6 (v0.2.0 5bec9a0b merged), win-pc: `phonedriver`, `-core`, `-android`, `-video` 2,750 passed, 0 failed, 109 ignored; clippy `--workspace --all-targets -D warnings` clean; `cargo fmt --all --check` clean; SDK generate `--check` and tools test (4 of 4) pass. Mac mini not run: nothing iOS or macOS-only changed.
+
+**Not proven.** The arm agents (compiled, never loaded on a device); a physical phone; API 29 to 36 (refusal below 29 is from the code, no API 26 guest was started). CI's NDK path on GitHub runners was not run.
+
+**Seen, not this item.** `snapshot --source` on an Android app costs about 440 ms before any Compose read (497 ms against 58 ms plain): the Flutter log probe, the Metro probe and the APK check that every Android source read makes.

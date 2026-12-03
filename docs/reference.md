@@ -1271,15 +1271,23 @@ A view is placed at the line of its tag in the layout file, read from the compil
 $ phonedriver launch dev.phonedriver.testbed --source
 ok restarted phonedriver testbed with its Compose reader · new screen
 $ phonedriver snapshot --source
+app dev.phonedriver.testbed (phonedriver testbed)
 …
-@e5 button #compose_button "Compose button"  ← ComposeScreen.kt:66
+@e32 heading "Compose title"  ← testbeds/android/app/src/main/java/dev/phonedriver/testbed/ComposeScreen.kt:65
+@e33 button "Compose button"  ← testbeds/android/app/src/main/java/dev/phonedriver/testbed/ComposeScreen.kt:66
+@e34 switch #compose_switch off  ← testbeds/android/app/src/main/java/dev/phonedriver/testbed/ComposeScreen.kt:73
 …
-source: Compose and Android layouts, 10 of 12 elements
+@e38 list 1000 rows scrollable↓  ← testbeds/android/app/src/main/java/dev/phonedriver/testbed/ComposeScreen.kt:96
+  @e39 text "Item 0"  ← testbeds/android/app/src/main/java/dev/phonedriver/testbed/ComposeScreen.kt:98
+…
+source: Compose and Android layouts, 23 of 30 elements
 $ phonedriver where "#compose_switch_2"
-ComposeScreen.kt:73  Switch
+testbeds/android/app/src/main/java/dev/phonedriver/testbed/ComposeScreen.kt:73  Switch
 ```
 
-`--source` stops the app and starts it again: Compose keeps each call's line only for what it composes after an inspector asks, so the reader has to be in the app before its first frame, and a read never makes the app compose again (that would drop its `remember` state). The reader stays until the app's process ends; a later `launch --restart` without `--source` ends it. An element takes the call of the app's own code drawn where it is (the call whose box covers the most of the two boxes together, at least half), the innermost when calls share a box; a library's own calls (`androidx.*`, Material) are never shown. The file is named alone (`ComposeScreen.kt`), or by its path from the folder the command runs in when one file of that name is under it. A read holds the app's main thread about 9 to 35 ms and takes 18 to 44 ms on the API 37 emulator. Refused, each with the reason: an app that is not debuggable (`run-as` refuses it; phonedriver never puts its reader in one, even on an emulator that would allow it), Android 9 and older, a profile lane, and `--source` with `--jump`, `--path` or `--expect net`. It is a CLI flag only: MCP's `launch` has no `source`, and an agent that has a shell runs the command the snapshot's closing line names. An app that carries Compose and was not started this way keeps its layout lines, leaves out a layout view with no id (a Compose node with the same text would be given its line), and says how to get the rest: `source: Android layouts, … of … elements; Compose lines need the app started with \`phonedriver launch <app> --source\`, so a layout view with no id is left out: it may be a Compose node`. A view made in code (not in a layout) gets no line (D870). In MCP the same `snapshot` with `source: true`. Decisions D495 to D498, D864 to D870.
+On the API 37 emulator each of 11 elements on the testbed's two Compose screens was named at its own call's line, checked against the source; a row cut off at the screen's edge (under half of it shown) gets none. Run from another folder, the file is named alone (`ComposeScreen.kt:73`).
+
+`--source` stops the app and starts it again: Compose keeps each call's line only for what it composes after an inspector asks, so the reader has to be in the app before its first frame, and a read never makes the app compose again (that would drop its `remember` state). The reader stays until the app's process ends; a later `launch --restart` without `--source` ends it. An element takes the call of the app's own code drawn where it is (the call whose box covers the most of the two boxes together, at least half), the innermost when calls share a box; a library's own calls (`androidx.*`, Material) are never shown. The file is named alone (`ComposeScreen.kt`), or by its path from the folder the command runs in when one file of that name is under it. A read holds the app's main thread about 9 to 35 ms; on the API 37 emulator it added a median of 54 ms to `snapshot --source` (551 against 497 ms on the same screen without the reader), and a plain `snapshot` is as fast as before (55 and 58 ms against 57 and 59 ms, 20 a side). Refused, each with the reason: an app that is not debuggable (`run-as` refuses it; phonedriver never puts its reader in one, even on an emulator that would allow it), Android 9 and older, a profile lane, and `--source` with `--jump`, `--path` or `--expect net`. It is a CLI flag only: MCP's `launch` has no `source`, and an agent that has a shell runs the command the snapshot's closing line names. An app that carries Compose and was not started this way keeps its layout lines, leaves out a layout view with no id (a Compose node with the same text would be given its line), and says how to get the rest: `source: Android layouts, … of … elements; Compose lines need the app started with \`phonedriver launch <app> --source\`, so a layout view with no id is left out: it may be a Compose node`. A view made in code (not in a layout) gets no line (D870). In MCP the same `snapshot` with `source: true`. Decisions D495 to D498, D864 to D870.
 
 ### Why a tap changed nothing
 
