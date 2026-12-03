@@ -297,14 +297,27 @@ fn tool_fact(c: &Check) -> String {
     }
 }
 
-/// A label worth tapping on the screen, for the hint.
+/// A label worth tapping on the screen, for the hint: one only one element answers to (decision D967).
 fn a_label(obs: &Observation) -> Option<String> {
-    obs.elements.iter().flatten().find_map(|e| {
+    let elements = obs.elements.as_deref()?;
+    let answers = |text: &str| {
+        elements
+            .iter()
+            .filter(|e| {
+                e.label.as_deref() == Some(text)
+                    || e.hint
+                        .as_deref()
+                        .is_some_and(|h| h.split(" · ").any(|p| p == text))
+            })
+            .count()
+    };
+    elements.iter().find_map(|e| {
         e.actions
             .contains(phonedriver_core::element::Actions::TAP)
             .then(|| e.label.clone())
             .flatten()
             .filter(|l| !l.is_empty() && l.chars().count() <= 24 && !l.contains('"'))
+            .filter(|l| answers(l) == 1)
     })
 }
 

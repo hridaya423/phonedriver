@@ -276,7 +276,10 @@ async fn watch_is_not_something_an_unwatched_daemon_pays_for() {
     watcher.call("watch", json!({})).await;
     assert!(s.daemon.watched());
     drop(watcher);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    let began = std::time::Instant::now();
+    while s.daemon.watched() && began.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert!(!s.daemon.watched());
 }
 

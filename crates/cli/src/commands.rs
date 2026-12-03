@@ -1726,18 +1726,13 @@ pub fn run(cli: Cli) -> ExitCode {
         Verb::Doctor {
             all_devices,
             install_adb,
-        } => {
-            if crate::doctor::run(
-                &socket::home(),
-                cli.device.as_deref(),
-                all_devices,
-                install_adb,
-            ) {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::from(1)
-            }
-        }
+        } => crate::doctor::run(
+            &socket::home(),
+            cli.device.as_deref(),
+            all_devices,
+            install_adb,
+            cli.json,
+        ),
         verb => {
             let secret = match secret_text(&verb) {
                 Ok(s) => s,
@@ -7911,8 +7906,11 @@ fn stop_daemon() -> ExitCode {
         return ExitCode::from(1);
     };
     let mut still_there = false;
+    let runners = phonedriver_ios::runner::parents(&socket::home());
+    let mut daemon = None;
     match rt.block_on(crate::client::stop_daemon(&socket::socket_path())) {
         Ok(Some(reply)) => {
+            daemon = reply["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
             println!("stopped the daemon (pid {})", reply["pid"]);
             let (removed, left) = crate::profile::ended(&reply);
             still_there = !left.is_empty();
@@ -7926,9 +7924,11 @@ fn stop_daemon() -> ExitCode {
             return ExitCode::from(f.exit_code());
         }
     }
-    let left = phonedriver_ios::runner::end_orphans(&socket::home());
-    if left > 0 {
-        println!("ended {left} iOS runner a daemon that was killed had left running");
+    let ended = phonedriver_ios::runner::end_orphans(&socket::home());
+    match phonedriver_ios::runner::left_behind(&ended, &runners, daemon) {
+        0 => {}
+        1 => println!("ended 1 iOS runner an earlier daemon had left running"),
+        left => println!("ended {left} iOS runners an earlier daemon had left running"),
     }
     phonedriver_ios::simulator::keep_forks_in(socket::home().join("sims"));
     rt.block_on(phonedriver_ios::device::put_back_xctest_logs(

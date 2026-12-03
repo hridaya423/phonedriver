@@ -2,6 +2,7 @@
 
 pub mod axp;
 pub mod coredevice;
+mod covered;
 pub mod crash;
 pub mod ddi;
 pub mod device;

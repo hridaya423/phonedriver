@@ -131,6 +131,9 @@ static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
         NSNumber *depth = request[@"max_depth"];
         return PUSnapshot([depth isKindOfClass:NSNumber.class] ? depth.integerValue : PUDefaultMaxDepth, error);
     }
+    if ([op isEqualToString:@"shown"]) {
+        return PUShown(request[@"nodes"], error);
+    }
     if ([op isEqualToString:@"gesture"]) {
         return PUGesture(request[@"pointers"], [request[@"early"] isEqual:@YES], error) ? @{} : nil;
     }

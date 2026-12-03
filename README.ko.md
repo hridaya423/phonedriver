@@ -125,7 +125,7 @@ Allow, Allow for this session, Decline 중에서 선택합니다. 에이전트�
 
 이 검사는 영어, 스페인어, 포르투갈어, 프랑스어, 독일어, 이탈리아어, 네덜란드어, 일본어, 중국어(간체), 한국어, 힌디어로 된 버튼 라벨을 읽습니다. 아이콘만 있는 결제 버튼이나 다른 언어로 라벨이 붙은 버튼은 잡아내지 못합니다. 기본적으로는 결제와 계정 삭제에 대해 묻습니다. 더 많은 동작에 대해 묻게 하려면 `PHONEDRIVER_ASK`를 `send`(Send, Reply, Post, Share), `delete`(Delete, Remove, Clear all), `install`(Install, Uninstall) 중 원하는 값으로 설정하세요. 예: `PHONEDRIVER_ASK=send,delete`. 프롬프트에는 어떤 종류의 탭인지 표시됩니다.
 
-모델은 비밀번호 필드나 일회용 코드 필드에 일반 텍스트를 입력할 수 없습니다. `secret`을 사용하라는 오류를 받습니다. `secret`을 쓰면 텍스트가 로그와 트레이스에 남지 않습니다.
+모델은 비밀번호 필드나 일회용 코드 필드에 일반 텍스트를 입력할 수 없습니다. `secret`을 사용하라는 오류를 받습니다. `secret`을 쓰면 텍스트가 로그와 트레이스에 남지 않습니다. iOS 시뮬레이터에서 웹 페이지의 비밀번호 필드는 데몬을 `PHONEDRIVER_SIM_SECRET_KEYS=1`로 실행할 때만 secret을 받으며, 이때는 키 입력으로 넣습니다.
 
 ## 지원 기기
 

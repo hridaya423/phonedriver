@@ -3,10 +3,12 @@
 //! Simulator tier, and the daemon socket's permissions.
 
 use std::path::Path;
+use std::process::ExitCode;
 use std::time::Instant;
 
 #[cfg(feature = "android")]
 use phonedriver_android::adb::{Adb, AdbDevice, DeviceState};
+use phonedriver_core::device::lane_of;
 use serde_json::json;
 
 use crate::client::{Client, Failure};
@@ -17,6 +19,16 @@ pub enum Status {
     Ok,
     Warn,
     Fail,
+}
+
+impl Status {
+    fn word(self) -> &'static str {
+        match self {
+            Status::Ok => "ok",
+            Status::Warn => "warn",
+            Status::Fail => "fail",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,11 +72,7 @@ pub fn render(checks: &[Check]) -> String {
         .unwrap_or(0);
     let mut out = String::new();
     for c in checks {
-        let status = match c.status {
-            Status::Ok => "ok",
-            Status::Warn => "warn",
-            Status::Fail => "fail",
-        };
+        let status = c.status.word();
         out.push_str(&format!("{status:<4}  {:<width$}  {}\n", c.name, c.detail));
         if let Some(fix) = &c.fix {
             out.push_str(&format!("      fix: {fix}\n"));
@@ -223,23 +231,89 @@ fn not_probed(label: &str, id: &str, why: &str) -> Check {
 }
 
 /// Runs every check and prints them; with `only`, probes just that device, and without it, probes the emulators and
-/// Simulators that no live session holds, plus every device with `all_devices`. Fails when any check fails.
-pub fn run(home: &Path, only: Option<&str>, all_devices: bool, install_adb: bool) -> bool {
+/// Simulators that no live session holds, plus every device with `all_devices`. Fails when any check fails, and
+/// exits as every command does when `only` names no device. With `json`, prints one object and asks nothing.
+pub fn run(
+    home: &Path,
+    only: Option<&str>,
+    all_devices: bool,
+    install_adb: bool,
+    json: bool,
+) -> ExitCode {
+    if json && install_adb {
+        eprintln!("error: `doctor --install-adb` prints as it downloads; run it without --json");
+        return ExitCode::from(2);
+    }
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     else {
         eprintln!("error: cannot start the async runtime");
-        return false;
+        return ExitCode::from(1);
     };
     #[cfg(feature = "android")]
-    rt.block_on(offer_adb(home, install_adb));
-    #[cfg(not(feature = "android"))]
-    let _ = install_adb;
-    let checks = rt.block_on(checks(home, only, all_devices));
-    print!("{}", render(&checks));
-    rt.block_on(offer_boot_again(&checks));
-    !checks.iter().any(|c| c.status == Status::Fail)
+    if !json {
+        rt.block_on(offer_adb(home, install_adb));
+    }
+    let mut only = only.map(str::to_string);
+    let mut unknown = None;
+    if let Some(given) = &only {
+        match rt.block_on(named(given)) {
+            Ok(id) => only = Some(id),
+            Err(why) => unknown = Some(why),
+        }
+    }
+    let checks = rt.block_on(checks(home, only.as_deref(), all_devices));
+    let failed = checks.iter().any(|c| c.status == Status::Fail);
+    // adb's own check of an `android:` id it does not list already fails and names the ones it does.
+    if only.as_deref().is_some_and(|id| {
+        id.starts_with("android:")
+            && checks
+                .iter()
+                .any(|c| c.status == Status::Fail && (c.name.contains(id) || c.detail.contains(id)))
+    }) {
+        unknown = None;
+    }
+    if unknown.is_none() || failed {
+        match json {
+            true => println!("{}", as_json(&checks)),
+            false => print!("{}", render(&checks)),
+        }
+    }
+    if let Some(why) = unknown {
+        eprintln!("error: {}", why.message());
+        if let Some(hint) = why.hint() {
+            eprintln!("hint: {hint}");
+        }
+        return ExitCode::from(why.exit_code());
+    }
+    if !json {
+        rt.block_on(offer_boot_again(&checks));
+    }
+    ExitCode::from(u8::from(failed))
+}
+
+/// `--device` as every command reads it (decision D963): a Simulator's name in any case becomes its id, and a name
+/// nothing has is refused. When the daemon cannot say what the device list hides, the words are kept: nothing is
+/// probed then.
+async fn named(given: &str) -> Result<String, Failure> {
+    let Ok(mut client) = Client::connect("doctor".into()).await else {
+        return Ok(given.to_string());
+    };
+    if client.call("hidden", json!({})).await.is_err() {
+        return Ok(given.to_string());
+    }
+    let reply = client.call("device", json!({"device": given})).await?;
+    let id = reply["device"].as_str().unwrap_or(given);
+    Ok(lane_of(id).0.to_string())
+}
+
+fn as_json(checks: &[Check]) -> serde_json::Value {
+    let lines: Vec<_> = checks
+        .iter()
+        .map(|c| json!({"status": c.status.word(), "name": c.name, "detail": c.detail, "fix": c.fix}))
+        .collect();
+    json!({"ok": !checks.iter().any(|c| c.status == Status::Fail), "checks": lines})
 }
 
 /// Every check `doctor` prints, in its order.

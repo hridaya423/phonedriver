@@ -651,14 +651,7 @@ impl Actor {
                 Err(_) => return e,
             },
         };
-        *screen = Some(
-            match s.diff_for_reply(&now) {
-                Some(DiffOrFull::Diff(changes)) => DiffOrFull::Diff(changes).text(&now),
-                _ => now.text(&Filters::default()).unwrap_or_default(),
-            }
-            .into(),
-        );
-        s.set_last(Some(now));
+        *screen = Some(screen_against_last(s, now).into());
         if let Error::NotFound { covered, .. } = &mut e {
             *covered = self.banner().map(Box::new);
         }
@@ -925,4 +918,14 @@ pub(super) fn field_focused(tree: &RawTree) -> bool {
     tree.nodes
         .iter()
         .any(|n| n.flags.contains(NodeFlags::FOCUSED | NodeFlags::EDITABLE))
+}
+
+/// `now` as a reply carries it, against the screen the session saw last, which it becomes.
+pub(super) fn screen_against_last(s: &mut Session, now: Rendered) -> String {
+    let text = match s.diff_for_reply(&now) {
+        Some(DiffOrFull::Diff(changes)) => DiffOrFull::Diff(changes).text(&now),
+        _ => now.text(&Filters::default()).unwrap_or_default(),
+    };
+    s.set_last(Some(now));
+    text
 }
