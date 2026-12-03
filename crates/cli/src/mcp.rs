@@ -2262,7 +2262,7 @@ fn failure(f: &Failure) -> CallToolResult {
                 }
             }
             let screen = match &e.data["screen"] {
-                Value::String(s) => Value::String(success_text(s.clone())),
+                serde_json::Value::String(s) => serde_json::Value::String(success_text(s.clone())),
                 other => other.clone(),
             };
             json!({"code": e.code, "name": e.data["code_name"], "message": message, "hint": hint,
