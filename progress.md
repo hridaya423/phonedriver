@@ -8477,3 +8477,12 @@ Seen, not fixed:
 ## 2026-12-03: `ci2`, merging v0.2.0 (c0da817f)
 
 - D742's code and test were dropped: D581, already in v0.2.0, covers the same start race and more (3 s, a new connection each try, 200 restarts). `Accessibility.java` is v0.2.0's file plus D738; `agent_lifecycle_live.rs` is v0.2.0's. The observations in the D742 entry above stand; the whole run below repeats the reset loop on D581's agent.
+
+## 2026-12-03: `ci2`, the whole run after the merge
+
+- **Tree.** `ec4bec7a` (v0.2.0 `c0da817f` merged). It changes nothing under `crates/ios` against v0.2.0, so nothing was run on the mini.
+- **Whole run, win-pc.** `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2626 passed, 0 failed, 105 ignored. `cargo clippy --locked --workspace --all-targets -- -D warnings` and `generate.mjs --check` exit 0; `cargo fmt --all --check` clean. SDKs: `npm test` 59 of 59, `pytest` 60 passed, no `fake-phonedriver` left.
+- **Live, emulator-5570 (API 37, held), testbed rebuilt from this tree.** `--test all -- --ignored agent_li`: 24 of 24; `pgrep -af uiautomator` empty after. First `snapshot` after `adb reconnect`: 40 of 40 on D581's agent.
+- **Drops again.** `type --append`: 17 of 17 fields ended `preadd` (2 no drop seen, 1 typed once more, 14 already held). `type --secret`: 8 trials, 1 no reset, 3 already held, 4 `interrupted` with no text in the app's log; the secret in no reply or daemon file. `tap`: 11 trials, 5 exit 0 with 1 tap, 6 `interrupted` (app counted 1 in 5, 0 in 1).
+- **`replay --screens` again.** `text.steps` kept once, then 20 of 20 exit 0 with 4 screens matched, each leaving out `keyboard, toast` at steps 3 and 4; 3 of 20 also noted `1 region changed, no text` at step 2. `taps.steps` kept, then 5 of 5. `hello from CI` planted as `CJ` failed at step 3; both pictures looked at.
+- **GitHub (d).** 9 finished `replay action` runs from `33ffc1b4` to `aecea9fb`: no log shows an adb drop, so the offline cause is still not observed. One failed, run 46992706148 (`679dd65e`), in the iOS job's `Boot the kept Simulator` step, which sends the script's output to `boot.log` and prints it only in a later step that a failure skips.
