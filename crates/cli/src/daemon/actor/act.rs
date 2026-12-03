@@ -1049,6 +1049,7 @@ impl Actor {
                 }
                 let at = match &found {
                     Some(e) => {
+                        let at = self.beside_popup(s, e).await?.unwrap_or(at);
                         let zones = self.zones().await?;
                         let at = gesture::tap_clear(e.bounds, at, &zones)
                             .ok_or_else(|| self.under_gesture_area(e, hid))?;
@@ -2853,6 +2854,15 @@ impl Actor {
         let at = gesture::tap_clear(e.bounds, at, &zones).unwrap_or(at);
         let at = gesture::below_top_bar(e.bounds, at, &self.device()?.system_bars());
         self.aim_past(s, e, at, hid_keyboard).await
+    }
+
+    /// Where a tap named for the view that closes a popup goes (decision D953); `None` for any other element.
+    async fn beside_popup(&mut self, s: &mut Session, e: &Element) -> Result<Option<Point>, Error> {
+        if !e.dismisses_a_popup() {
+            return Ok(None);
+        }
+        let now = self.screen_for_guard(s).await?;
+        Ok(now.index_of(e.r#ref).and_then(|i| now.beside_popup(i)))
     }
 
     /// Where a tap named for `e` and aimed at `at` goes: moved off another element that lies over it, or refused when

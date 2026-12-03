@@ -1079,10 +1079,14 @@ A `tap`, `type --into` or `clear` that names an element does not press what lies
 ```
 $ phonedriver tap "Save"
 error: @e12 is under the Upgrade button
-hint: Scroll first: `phonedriver scroll down` moves the element out from under the Upgrade button.
+hint: Scroll first: `phonedriver scroll down` moves the element out from under the Upgrade button; where nothing scrolls, close it.
 ```
 
 Which of two elements is on top comes from Android's drawing order, or on an iOS Simulator from a hit test. A physical iPhone and a web page report neither: there the touch still moves off something that covers part of the target, and something that covers all of it is not told apart from something behind it. A tap at an `x,y` goes exactly there. Decision D951.
+
+### Closing an iOS sheet or popover
+
+An iOS sheet or popover is listed with a `dismiss popup` element that covers the screen, the popup included. `tap "dismiss popup"` closes it: the touch goes to the far left edge at 20% of the height, or at 80% when the popup lists something higher up. On a sheet that fills the screen, or where the popup leaves no room above or below what it lists, the reply says nothing changed; use its own close button or `press back`. On an iOS Simulator a tap outside a date picker's popover also reaches what lies under it there. Decision D953.
 
 ### When a tap finds nothing
 

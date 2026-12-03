@@ -9500,3 +9500,10 @@ Evidence, all this session:
 - After merging v0.2.0 11aa1030 (compose timing, `hunt-android` round 9): win-pc again 2910 passed, 0 failed, 111 ignored, both clippys, SDK tools 4, TypeScript 59, Python 60. The Mac mini was not run on that tree (4.7 GB free after the run before).
 
 Not done: a physical iPhone, an iPad, landscape. D952 was not run on a device. On a physical iPhone and in web pages something that covers the whole target is still tapped (a payment or delete button there is asked about). Swipes and drags that start on an element are not moved. A blank part of a dialog over its barrier is not seen.
+
+## hunt-ios round 23: popups close by name; D952 run live (D953, 2026-12-03, branch v7/hunt-ios)
+
+Done. (1) `tap "dismiss popup"` on an iOS sheet or popover goes to the far left edge, above or below what the popup lists (`core::aim::beside_popup`, D953); it aimed at the middle and the popup stayed. (2) The hint for a covered target says to close the cover where nothing scrolls. New testbed screen: iOS `-tab offers`.
+
+Evidence: red then green on win-pc, `daemon::a_tap_on_the_view_that_closes_a_popup_lands_beside_the_popup` and the hint assertion. iOS 27.0 Simulator (`pd-mb-1`): before, the half-height sheet and the date popover stayed open after `tap "dismiss popup"`; after, 2 of 2 closed each, testbed log holding only the touch. D952 on `-tab offers` with `dismiss:"Not now"`: only `Not now` logged on plain, card and clipped; hidden logged nothing and asked nothing. After an outside app switch, `type` (plain and `--secret --submit`), `type --into`, `--append`, `clear`, `press enter` and typing after the app was killed were refused; the secret was in no file under the home.
+
