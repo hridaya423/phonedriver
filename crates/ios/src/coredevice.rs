@@ -611,28 +611,12 @@ impl CoreDevice {
         })
     }
 
-    /// The connection to the pasteboard service, made now when there is none.
-    async fn dialed<'a>(
-        &self,
-        slot: &'a mut Option<Pasteboard<Socket>>,
-    ) -> Result<&'a mut Pasteboard<Socket>> {
-        if slot.is_none() {
-            let lost = |e| transport::classify(&self.info.id, &e);
-            let mut adapter = self.tunnel.adapter.clone();
-            let stream = transport::rsd_stream(&mut adapter, &self.tunnel.rsd, pasteboard::SERVICE)
-                .await
-                .map_err(lost)?;
-            *slot = Some(Pasteboard::new(stream).await.map_err(lost)?);
-        }
-        Ok(slot.as_mut().expect("made above"))
-    }
-
     /// What the pasteboard holds, to put back after a paste. The device closes a connection that sat idle
     /// (Pinky's notes), so a failed read dials once more; one that still fails, or takes too long, leaves the
     /// pasteboard to be emptied after the paste, and its connection is dropped with the answer still to come.
     async fn hold(&self, slot: &mut Option<Pasteboard<Socket>>) -> Held {
         for _ in 0..2 {
-            let Ok(pasteboard) = self.dialed(slot).await else {
+            let Ok(pasteboard) = pasteboard::dialed(slot, &self.tunnel, &self.info.id).await else {
                 break;
             };
             match tokio::time::timeout(HOLD_WITHIN, pasteboard.hold()).await {
@@ -1238,7 +1222,7 @@ impl Device for CoreDevice {
                 let held = self.hold(&mut slot).await;
                 let before = self.focused_value().await;
                 let lost = |e| transport::classify(&self.info.id, &e);
-                self.dialed(&mut slot)
+                pasteboard::dialed(&mut slot, &self.tunnel, &self.info.id)
                     .await?
                     .set_text(&text)
                     .await
@@ -1283,20 +1267,7 @@ impl Device for CoreDevice {
 
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         let mut slot = self.pasteboard.lock().await;
-        let lost = |e| transport::classify(&self.info.id, &e);
-        for last in [false, true] {
-            let pasteboard = self.dialed(&mut slot).await?;
-            let done = match &op {
-                ClipboardOp::Set(text) => pasteboard.set_text(text).await.map(|()| None),
-                ClipboardOp::Get => pasteboard.text().await,
-            };
-            match done {
-                Ok(text) => return Ok(text),
-                Err(e) if last => return Err(lost(e)),
-                Err(_) => *slot = None,
-            }
-        }
-        Ok(None)
+        pasteboard::clipboard(&mut slot, &self.tunnel, &self.info.id, &op).await
     }
 
     async fn apps(&self) -> Result<Vec<App>> {

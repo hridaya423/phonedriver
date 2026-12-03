@@ -8264,6 +8264,27 @@ Checked on iOS 27.0 and found as documented: tap, type, `type --secret`, `press 
 - **Whole run on the tip**, 117a4f57 (v0.2.0 fbc7ad4b merged), win-pc, the same four packages: 404, 1444, 187, 17, 433, 7, 30, 33 passed, 0 failed, 100 ignored; clippy `--workspace --all-targets -D warnings` clean; `generate.mjs --check` exit 0; `cargo fmt --all --check` clean. The live resets and the dx runs above were on 0271e001; the merge in between touched `actor.rs` and `mod.rs` without conflict.
 - ci2 merged at d60c4a9a: farm-test ci2b green: win-pc 404/1444/187/17/434/7/30/33 passed 0 failed, clippy clean, SDK 4/58/59; mini 410/1467/333/6 passed 0 failed, clippy clean; packaging 20/20.
 
+## beam on the test iPhone (branch v5/beam, decisions D773, D815, D816)
+
+**Built.** `beam` takes an `ios:` device: its Safari is read through the runner as a Simulator's is (D815); the runner tier of a physical iPhone gained `clipboard` through the CoreDevice pasteboard service (D816, `crates/ios/src/pasteboard.rs`, `device.rs`, `Tunnel::over`); a screenshot onto an iPhone is refused (D773); an iPhone driven with nothing installed is refused for `url`. A clipboard the device withholds is a refusal now, in both tiers.
+
+**Failing first, win-pc.** `--test all beam::` 18 passed, 4 new iPhone tests failed (`beam is proven between Android emulators and iOS Simulators and not yet on an iPhone`). After: `beam:: farm::every` 24 of 24, `-p phonedriver-ios --lib pasteboard` 5 of 5.
+
+**XCTest tree first, no phone.** iOS 26.5 Simulator with `PHONEDRIVER_SIM_RUNNER=1`: 5 of 5 beams shown in Chrome, Safari's field closed each time.
+
+**Whole runs** on the tree merged with v0.2.0 dd294351: win-pc (cli, core, android, video) 2560 passed, 0 failed, 100 ignored; Mac mini (cli, ios) 2220 passed, 0 failed, 122 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean on both; `cargo fmt --all --check` clean; plugin and launcher node tests 20 of 20. After them: one help text and the decision numbers.
+
+**Live on the test iPhone** (13 Pro Max, iOS 27.0.1, cable; emulator API 37 on win-pc, adb through `ssh -L`; the binary of that merged tree, built on the Mac mini).
+
+- Safari to Chrome, `https://example.com/?iph=1`, Chrome moved to another page before each: 10 of 10 shown in Chrome's address bar (`textbox "example.com/?iph=1"`), Safari's field closed 10 of 10. Command start to exit: median 2.48 s, worst 2.61 s, best 2.28 s. **The plan's 2 s is not met.** Guest load 1.70 to 2.53, the Mac's 7.7 to 10.3.
+- `ok beamed url https://example.com/?iph=1 · ios:… (Safari) → android:emulator-…`
+- Clipboard to the phone: `ok beamed the clipboard (27 characters) · android:… → ios:…`, pasted from the edit menu, testbed log `{"ev":"text","field":"plain",…,"value":"beam android to iphone ü 4K"}`. From the phone, copied there from the edit menu: emulator testbed `PUTB: {"ev":"text","field":"plain","value":"beam iphone to android ß 7M"}`, 0.04 s. No paste prompt. The phone's clipboard held no text before and holds none now.
+- Screenshot off the phone: `ok beamed a screenshot 375x812 (37 KB) · ios:… → android:…:/sdcard/Pictures/beam-….png`, 0.96 s, in the media index, pulled and looked at. Onto the phone: refused.
+- Secret typed with `type --secret` into the testbed there: screenshot beam refused with no picture added; copied from the edit menu: clipboard beam refused, the emulator's clipboard unchanged; no file under the private home held the text.
+
+**Not run: an address beamed to the iPhone.** `open <https url>` on this phone goes to its default browser, which is not Safari, and the permission for the phone covers the testbed, Safari and Settings. It is proven against a fake device only. One such page was opened there by a plain `open` before this was known; nothing in that browser was touched. Safari was loaded with `open x-safari-https://…`, which opens Safari.
+
+**Seen on the phone.** While Safari's field is open its tree lists the start page, the owner's saved links among it: `beam` returns the field alone, and the daemon traces of this sitting were deleted. The runner's log recorded the phone being turned face down during the sitting, and the testbed came to the front then with no call of ours.
 Whole run on de357448 (this branch with v0.2.0 at cd4d9751): win-pc 2542 passed, 0 failed, 100 ignored; Mac mini 2202 passed, 0 failed, 123 ignored; packaging 20 of 20; `cargo fmt --all --check` clean; the plugin's `SKILL.md` equals the root one. Clippy first failed on both over one test of this round (`fetch_update`, deprecated in newer Rust); after 7e3b0750 clippy `-D warnings` was clean on both (win-pc default and stable) and the 19 beam tests passed on both.
 
 Not exercised: a physical iPhone or iPad (so D677, and D694 and D712 on a phone), a live Android heatmap beside a Simulator's (D667), beam between two Simulators.
@@ -8289,6 +8310,8 @@ Not run: `ghost` and `diff-builds` on a physical iPhone; `perf` over Wi-Fi.
 
 Whole runs: win-pc 2904 passed, 0 failed, 104 ignored; Mac mini 2949 passed, 0 failed, 153 ignored. Both then failed clippy on one needless `drop` in `meters.rs`; removed, clippy `-D warnings` clean on both, the iOS crate's tests again 330 and 337, `cargo fmt --all --check` clean.
 - deepsight2 iPhone batch merged at 85e5ca26: tree equals 492e3dab; agent whole runs win-pc 2904 passed 0 failed, mini 2949 passed 0 failed; clippy clean both after a needless drop removed (iOS crate 330/337 rerun); fmt clean; privacy grep empty.
+
+**After the iPhone run: v0.2.0 90bf4c68 merged** (21a563d3), with two code conflicts: `Tunnel::over` had been made public there for `meters` (its form kept), and `phone_clipboard` stands beside `used` in `crates/ios/src/device.rs`. The first whole run failed to compile `--test all`: `v0.2.0`'s Safari fake that drops taps (D712 amended) and this branch's shared builder collided; fixed in the next commit. Then win-pc 2572 passed, 0 failed, 100 ignored; Mac mini 2233 passed, 0 failed, 123 ignored; clippy `-D warnings` clean on both; `cargo fmt --all --check` clean; node tests 20 of 20. The iPhone numbers above are from before this merge: the re-sent bar tap it brought has not run on the phone.
 
 ## 2026-12-02 v5/push: the crash push soaks, API 26, and its default (D685)
 
@@ -8516,6 +8539,43 @@ Seen, not fixed:
 - **Gate** (e3b565f6, win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2,621 passed, 0 failed, 104 ignored; `clippy --locked --workspace --all-targets -- -D warnings` clean; `fmt --check` clean. No Linux run: nothing here depends on the host OS, and WSL was shut down at the owner's request.
 
 - 01:14 merge: hunt-android round 3 (3bb352a7, D775-D781) into v0.2.0 on top of the watchphone merge; whole runs win-pc and mini green for both (cli 1498/1523 passed, 0 failed), clippy, fmt, sdk.
+
+## beam: Safari's field closes while the other device opens (branch v5/beam, D789)
+
+`beam url` now sends `beam_read close` on a second connection of its session while `open` runs, and replies after both. The plan's 2 s from the iPhone was missed (2.48 s median); the change was not run on the phone, and 1.96 s there is an estimate from D815's trace figures.
+
+Red on win-pc: `safaris_field_is_being_closed_while_the_other_device_opens_the_address` ("no Close reached Safari while the other device was opening the address"). Green: `--test all -- beam:: farm::` 46 of 46, clippy `-p phonedriver --all-targets -D warnings` clean.
+
+Mac mini, a Simulator this run created and deleted (iOS 26.5) and a shared API 37 emulator on win-pc, `beam --from sim:… --to android:…` after `open https://example.com/?<tag>=N`, old and new client in blocks of 10 taken in turn (old, new, new, old) on one daemon, each beam checked against Chrome's address bar and Safari's field:
+
+- old: 20 of 20 shown, field closed 20 of 20, median 1.39 s, worst 2.57 s.
+- new: 20 of 20 shown, field closed 20 of 20, no `hint:`, median 1.23 s, worst 1.74 s.
+- Guest load 0.8 to 2.4 across the blocks; the mini's own load 4 to 12 at the starts, with one reading of 59 at the end of the first new block and another agent's build lock held during the second pair.
+- Android to the Simulator, new client: 10 of 10 addresses read out of Safari's opened field, median 1.53 s, worst 1.73 s (guest load 1.7 to 1.3).
+
+Not run: any physical device. To a physical iPhone: opens in its default browser through the same `open` route; not run on a phone.
+
+## beam: the review's two blockers and its smaller faults (branch v5/beam, D801; D771 and D772 of this branch are now D815 and D816)
+
+1. `beam url` cut a Safari address at 512 and replied ok. Now refused (D801). 2. A secret split by that cut reached the reply and the other device: refused with it. 3. `--timeout` and `--expect-change` panicked (exit 101) on the commands that ignore them; their stand-in options now parse numbers. A timed-out address read names `clipboard` and `screenshot`, not `--timeout`. 4. One `beam` bullet in the changelog. Also: too large a clipboard (`TransactionTooLargeException`) and a push onto full storage are refusals with their reason, no longer `connection error`.
+
+Red then green on win-pc: `every_command_takes_the_global_numbers_without_a_panic` ("Could not downcast to u64"), `a_push_onto_full_storage_is_refused_with_the_reason_and_is_no_lost_connection`, `a_clipboard_too_large_for_android_is_not_a_broken_connection`, `a_page_that_does_not_answer_in_time_is_refused_naming_the_other_kinds`, `an_address_as_long_as_ios_cuts_a_field_to_is_refused_and_never_shown_or_opened`, `no_part_of_a_secret_that_the_cut_splits_leaves_the_source`; `an_address_one_unit_short_of_the_cut_is_carried_whole` passed before and after.
+
+Live, a Simulator this run created and deleted (iOS 26.5, Mac mini) and a shared API 37 emulator, the build of d60b4fa6 and then the fixed one (guest load 0.2 to 0.7):
+
+- 633 characters: before `ok beamed url …` with 512; after refused, nothing opened, field closed. 511 arrived equal; 512 and 513 refused. The same with `PHONEDRIVER_SIM_RUNNER=1`.
+- A 20-character secret starting at 500: before, its first 12 were in the reply and in the emulator's page address; after, none of it, on both tiers.
+- Safari's own `Copy` on the long address, then `beam … clipboard`: 633 characters on the emulator, equal.
+- `--timeout 1` on `beam`, `clipboard`, `devices` and `--expect-change 1`: exit 101 before, 0 after.
+- A 1.15 MB clipboard: `connection error` with a `doctor` hint before, the reason after, the emulator's clipboard unchanged. A screenshot beamed onto a `/data` filled with `fallocate` (removed at once): the same before and after; no file left in `Pictures`.
+
+Seen, not fixed, outside `beam`: `--json snapshot` of Safari's open field showed the first 12 characters of the split secret (the cut value has no `…` for the masking to see; the default `snapshot` cuts before them). With an emoji across units 511 and 512, XCTest reads of that screen answer `disconnected` until the field is closed.
+
+Not run: any physical device.
+
+**Merged v0.2.0 dbf16403** (38fc9881), only the changelog and this file in conflict. Whole runs on 38fc9881: win-pc (`phonedriver`, `-core`, `-android`, `-video`) 2664 passed, 0 failed, 104 ignored; Mac mini (`phonedriver`, `-ios`) 2308 passed, 0 failed, 123 ignored; clippy `-D warnings` clean on both; `cargo fmt --all --check` clean. `secret_property::` 4 passed, `--lib secrets` 6 passed, and `breaks.py B1-replies-are-not-masked` failed three of the four as it should (win-pc).
+
+- 01:40 merge: beam (64e7a75e; #61, D711-D718, D773, D789, D801, D815-D816) into v0.2.0; tree equals the branch head, whose whole runs passed at 38fc9881 on dbf16403 (win-pc 2664, mini 2308, 0 failed).
 
 ## 2026-12-03: hunt-ios round 16 (D791 to D797)
 
