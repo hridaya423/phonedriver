@@ -336,6 +336,23 @@ async fn a_rotation_reported_just_before_an_action_is_kept() {
     assert!(r["summary"].as_str().unwrap().contains("700,100"), "{r}");
 }
 
+/// In Maps on a Simulator `press landscape` answered with three changed lines, and nothing said the screen was now
+/// 874x402.
+#[tokio::test(start_paused = true)]
+async fn a_screen_that_turned_is_told_in_full_with_its_new_size() {
+    let (source, fake) = FakeSource::with(vec![tree(&["A", "B", "C", "D"])]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.rotate_to(phonedriver_core::geometry::Size { w: 800.0, h: 360.0 });
+    let turned = ok(&d, "default", "act", press_key("landscape")).await;
+    assert_eq!(turned["observation"]["kind"], "full", "{turned}");
+    assert_eq!(turned["changed"], true, "{turned}");
+    let text = turned["observation"]["text"].as_str().unwrap();
+    assert!(text.contains("800x360pt · landscape"), "{text}");
+    let tapped = ok(&d, "default", "act", tap_ref("e1")).await;
+    assert_eq!(tapped["observation"]["kind"], "diff", "{tapped}");
+}
+
 #[tokio::test]
 async fn an_option_the_method_does_not_have_is_refused_by_name() {
     let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
@@ -3695,7 +3712,11 @@ fn notices(
     now_ms: u64,
     notices: Vec<phonedriver_core::notice::Notice>,
 ) -> phonedriver_core::notice::Notices {
-    phonedriver_core::notice::Notices { now_ms, notices }
+    phonedriver_core::notice::Notices {
+        now_ms,
+        notices,
+        ..Default::default()
+    }
 }
 
 /// Issue #52: reading a notification took `press notifications` (2.2 s, the whole shade) and `press back`.
@@ -3744,6 +3765,35 @@ async fn notifications_are_listed_newest_first_by_app_name_and_say_how_many_more
     let (d, _home) = daemon(source);
     let e = err(&d, "default", "notifications", json!({})).await;
     assert_eq!(e.code, -32011, "{e:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_whose_words_are_withheld_is_named_and_never_waited_on_as_if_it_were_silent() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.install(&[("com.chat", "Chat"), ("com.bank", "Bank")]);
+    let mut up = notices(10_000_000, vec![notice("com.chat", "Ada", "hi", 9_999_000)]);
+    up.withheld = vec![phonedriver_core::notice::Withheld {
+        package: "com.bank".into(),
+        other: "com.evil".into(),
+    }];
+    fake.answer_notifications(vec![up]);
+    let (d, _home) = daemon(source);
+    let why = "Bank · words withheld: this Android's dump files records of com.evil under com.bank, where one app's words could pass as the other's";
+    let r = ok(&d, "default", "notifications", json!({})).await;
+    assert_eq!(r["lines"], json!(["Chat · \"Ada\" \"hi\" · now", why]));
+    let r = ok(&d, "default", "notifications", json!({"app": "chat"})).await;
+    assert_eq!(r["lines"].as_array().unwrap().len(), 1, "{r}");
+    let e = err(&d, "default", "notifications", json!({"app": "bank"})).await;
+    assert!(e.message.contains(why), "{e:?}");
+    let wait = |app: Option<&str>| json!({"condition": {"notification": {"pattern": "code", "app": app}}, "timeout_ms": 2000});
+    let e = err(&d, "default", "wait", wait(Some("bank"))).await;
+    assert!(e.message.contains(why), "{e:?}");
+    let e = err(&d, "default", "wait", wait(None)).await;
+    assert!(
+        e.message
+            .contains("the words of 1 more apps' notifications are withheld"),
+        "{e:?}"
+    );
 }
 
 /// The answer to "send me a code" is the notification that arrives after the tap, not the code from an hour ago

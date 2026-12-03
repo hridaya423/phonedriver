@@ -11,6 +11,7 @@ mod demo;
 pub mod device;
 mod devtools;
 mod drain;
+mod dumped;
 mod env;
 mod faults;
 mod flutter;

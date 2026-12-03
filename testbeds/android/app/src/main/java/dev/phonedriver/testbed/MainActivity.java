@@ -145,12 +145,34 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         headsUp
                                 ? NotificationManager.IMPORTANCE_HIGH
                                 : NotificationManager.IMPORTANCE_DEFAULT));
-        nm.notify(1, new Notification.Builder(this, channel)
+        String tag = intent.getStringExtra("notify_tag");
+        String title = intent.getStringExtra("notify_title");
+        Notification built = new Notification.Builder(this, channel)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle("phonedriver")
+                .setContentTitle(title == null ? "phonedriver" : title)
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
-                .build());
+                .build();
+        String opPackage = intent.getStringExtra("notify_as");
+        if (opPackage == null) {
+            nm.notify(tag, 1, built);
+        } else {
+            postAs(opPackage, tag, built);
+        }
+    }
+
+    // Android 8 and 9 do not check a post's `opPkg`, and no public call sets it.
+    private void postAs(String opPackage, String tag, Notification notification) {
+        try {
+            Object service = NotificationManager.class.getMethod("getService").invoke(null);
+            Class.forName("android.app.INotificationManager")
+                    .getMethod("enqueueNotificationWithTag", String.class, String.class, String.class,
+                            int.class, Notification.class, int.class)
+                    .invoke(service, getPackageName(), opPackage, tag, 1, notification,
+                            android.os.Process.myUid() / 100000);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** `?touches=1` on a deep link logs touches, with the scroll offset of the tab row, on screens other than the edges. */

@@ -18,9 +18,15 @@ import org.json.JSONObject;
 final class Posted {
     private static final int ALL_USERS = -1;
     private static final int WHOLE = 0;
+    private static final String LISTENER_TYPE = "android.service.notification.INotificationListener";
 
     // system_server holds a proxy for every binder it is handed, so there is one for the life of the agent.
     private static final Binder LISTENER = new Binder() {
+        {
+            // Android 8 throws on asking a Binder with no descriptor for an interface.
+            attachInterface(null, LISTENER_TYPE);
+        }
+
         @Override
         protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
                 throws android.os.RemoteException {
@@ -32,13 +38,13 @@ final class Posted {
         IBinder binder = (IBinder) Class.forName("android.os.ServiceManager")
                 .getMethod("getService", String.class).invoke(null, "notification");
         Object service = asInterface("android.app.INotificationManager", binder);
-        Object listener = asInterface("android.service.notification.INotificationListener", LISTENER);
+        Object listener = asInterface(LISTENER_TYPE, LISTENER);
         Class<?> api = Class.forName("android.app.INotificationManager");
         try {
             call(api, service, "registerListener", listener,
                     new ComponentName(FakeContext.PACKAGE_NAME, Posted.class.getName()), ALL_USERS);
         } catch (SecurityException e) {
-            return new JSONObject().put("refused", true);
+            return new JSONObject().put("refused", true).put("device_ms", System.currentTimeMillis());
         }
         try {
             Object slice = call(api, service, "getActiveNotificationsFromListener", listener, null, WHOLE);

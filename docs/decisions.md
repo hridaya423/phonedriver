@@ -1854,7 +1854,7 @@ The GitHub Action passes `--any-build`: it installs the build under test before 
 
 ## D117. Notifications are listed and waited for from the platform's list, not the shade (2026-11-24, #52)
 
-**Amended by D788:** Android no longer reads or parses the dump.
+**Amended by D788:** Android no longer reads or parses the dump. **By D856:** Android 8 and 9 read it again, one package at a time.
 
 **Choice.** `Device::notifications()` returns `Notices {now_ms, notices}`, newest first, each with package, title, text, post time on the device's clock, and whether it is ongoing. Android runs `date +%s; dumpsys notification --noredact` in the agent's shell and parses the `Notification List` section (`crates/android/src/notifications.rs`); a group summary with no text of its own is dropped. Every other device answers `Unsupported`. The daemon method `notifications {app?, limit?}` renders a line each. `WaitCondition::Notification {pattern, app?}` polls once a second for a notification posted since the session's last action began (at most 120 s back; since the wait began when the session has done none) whose title or text holds one of the words. Its reply's summary names the app and `rows` holds the line. CLI `notifications` and `wait notification:"text"`; MCP `snapshot` with `notifications` and `wait` with `notification`.
 
@@ -8323,6 +8323,40 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Evidence.** One iOS 26.5 Simulator, a 520-character address in Safari's open field with a 20-character `--secret` from character 500, the build without the mark and the build with it, through the translator and through XCTest. `--json snapshot` showed 12 of the 20 before, and `•••…` after, the element flagged `CUT`. In neither build did `snapshot`, `find`, `check`, the replies of `open`, `tap`, `save` and `why`, or any file under the home (the full trace, the saved steps, the `why` page) hold its first 4 characters. Through the translator, 512 characters typed stayed `verified`, `check --equals` with the 512 iOS gave of a longer value passed, and replacing a cut value with a short one was verified, in both builds.
 
+## D803. Nothing is added to, or erased key by key from, a field iOS cut (2026-12-03, amends D802)
+
+**Observed** on an iOS 26.5 Simulator: `type --secret --append` into Safari's field holding a 600-character address set the field to the 512 units that were read and the secret, lost the 81 characters after them and answered `ok`. A local server was asked for 527.
+
+**Choice.** With nothing typed, the daemon refuses, where the field's value is flagged cut: `--append`; a write of the whole field that adds to what it holds (a secret on a Simulator, `--mode set`, with or without `--append`); and, on the tier with nothing installed, a replace or clear, which there is one backspace per character read and leaves what was not read. Each refusal names what to do instead. Elsewhere a replace depends on nothing it read and goes on: a Simulator's own field is emptied in place, and the runner answers more than 32 backspaces with select-all and one delete.
+
+**Rejected.** Refusing a replace on every device that empties a field with backspaces: on the runner it empties the whole field. Sending backspaces until the value stops being cut: the count rests on reads that cannot see the end of the field, and a refusal cannot delete more than was meant. Letting `--append` type as keys: it loses nothing, but the reply could not say whether it landed.
+
+**Live** (one iOS 26.5 Simulator, the build before and after). Safari's field with a 600-character address, `type --secret --append`: before, `ok` and the server was asked for 527; after, refused and asked for all 600. A web textarea of 2,000: `--append` added 8 and read `NOT verified` before, refused after with all 2,000 kept; tap then `type --mode paste` with no target left 2,008; a replace left `new` on the translator and the XCTest tiers.
+
+**Limits.** A field of exactly 512 units is flagged too and refused the same. A Command-A that an app does not take leaves the field as it was, and the reply is then `NOT verified` unless the new text begins with those 512 units.
+
+## D859. Past 512 characters a Simulator types in one paste or not at all (2026-12-03, amends D626)
+
+**Observed** on an iOS 26.5 Simulator: typing 600 characters stopped after 528 with `did not show the 16 characters just sent`, because each run waits for the field to grow and iOS reads back 512.
+
+**Choice.** Text whose runs would have to be seen past unit 512 is refused before anything is sent. `--mode paste`, asked for by name, sends it as one request to the runner with no waiting. Whatever the device, where the field should now hold more than 512 units and the cut value is the start of it, the reply is neither verified nor not verified and says what was not checked.
+
+**Rejected.** Going on past 512 on the check of the app in front alone, as text with a line end does: it types the whole text, but the refusal is what keeps text out of an app that comes up unseen, and D626 chose that. Making every `paste` one request: `paste` is the default.
+
+**Live.** 600 characters into the address field and into the textarea: before, both forms stopped at 528 and left a partial value; after, the default is refused with the field unchanged, and `--mode paste` replies neither way while a local server received the 600 sent.
+
+**Limits.** An app that comes up during the one paste can receive part of it. No route here reads a whole value, so nothing past 512 is checked.
+
+## D860. One or two characters of a secret before an iOS cut are dropped where the screen is read (2026-12-03, amends D802)
+
+**Observed.** The mask for a cut text takes the start of a secret from 3 characters on, so that a text ending `…` does not lose its last letter to every secret. Before iOS's cut that left 1 or 2 characters, and any number of a card number the field showed in groups.
+
+**Choice.** Only a value flagged cut is known to end where iOS cut it, and the flag is gone from a finished reply, so the daemon drops that end as it reads the screen: the longest end of the value that begins a remembered secret, separators aside, unless the mask takes it as it is. No `•••` stands in its place.
+
+**Live.** A 20-character secret with its first 2 characters before the cut of a textarea: `--json snapshot` showed them before and not after, translator tier; not after on the XCTest tier. No file under the home held them after.
+
+**Limits.** A value that happens to end in a secret's first letter loses it. A secret under 4 characters is not remembered (D70). A text phonedriver itself shortens, such as a long label in a snapshot line, still masks from 3 characters only. A secret the app shows in another case is not matched.
+
 ## D719. On iOS `perf` reads the app's memory and no frame times, and its replies say which (2026-12-02)
 
 **Question.** Neither the Simulator nor an iPhone gives an app's frame times as `dumpsys gfxinfo` does. Does `perf` refuse on iOS, or answer with what is there?
@@ -8995,7 +9029,7 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Rejected.** Naming it in `snapshot`: a read is not an action, and D682 promises the next action. Appending the lines to the error's message: scripts and replay match the message.
 
-**Limits.** An action that neither starts nor ends on the crashed app does not say it. A failed replay step that `--heal` finds again drops the first failure, and a crash it held.
+**Limits.** An action that neither starts nor ends on the crashed app does not say it. A replay that turned a reply into a failure dropped the crash it held (D861).
 
 ## D836. A batch step names its crash (2026-12-03)
 
@@ -9011,6 +9045,121 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Choice.** Recorded, and crash push stays opt-in (D685). Reopen if a guest dies with push on under `-gpu swangle`, or with the drive not full.
 
+## D856. Android 8 and 9 read notifications from the service's two dumps (2026-12-03, #62, #52, amends D788)
+
+**Seen** on `Pixel_API_26` (8.0.0): `notifications` on v0.2.0 `01299c29` answered `connection error: the agent could not run notifications: java.lang.reflect.InvocationTargetException`, not D788's refusal. The agent's listener binder had no descriptor, and 8.0 throws on asking such a binder for its interface. The shell holds neither `STATUS_BAR_SERVICE` nor `ACCESS_NOTIFICATIONS` there.
+
+**Choice.** The binder has the listener's descriptor, so the refusal arrives, with the device's clock. On API 26 to 28 a refused read goes to the dumps (`crates/android/src/dumped.rs`). `dumpsys notification --proto` names the records: key, state and flags, every sender's string length-delimited. Only posted records count, and a key's second part is the package. The words, the title, the text or big text, and `mUpdateTimeMs` as the time, are read from `dumpsys notification --noredact --package <package>`, once for each package with a record, and only for keys the protobuf named.
+
+**Rejected.** As the shell on 8.0, each tried by a probe: `getActiveNotifications` and `getHistoricalNotifications` (need `ACCESS_NOTIFICATIONS`), `getAppActiveNotifications` for another package (refused for the uid), `registerListener` (needs `STATUS_BAR_SERVICE`). `cmd notification` does not exist there, so there is no `allow_listener`; 9 has it, but it wants an installed listener, which the agent is not, and changes a setting. The protobuf alone: it carries no title, text or time. The whole text dump, which D788 left because any sender's words can write any app's record into it.
+
+**Where.** Run on API 26. No API 28 emulator exists on the build machines, so 9 rests on its source: the same filter, the same header with the package first, `mUpdateTimeMs`, flags in the same protobuf field, one message for each record where 8.0 has one for all, and a toast's package checked against its caller as in 8.0.
+
+## D857. A package whose dump holds another app's record is not read (2026-12-03, #62, #52)
+
+**Seen** on API 26. The dump's `--package` filter keeps a record whose package or `opPkg` contains the name, and 8.0 checks only the package against the caller. The shell posted under its own package with our testbed's as `opPkg`, its text a copy of a testbed record under the testbed's real key: the record came first in the testbed's filtered dump.
+
+**Choice.** Every record in a dump opens with its package, which the service has checked, on a line before anything its sender wrote. So a dump is used only when every line that opens a record names the package asked for. Otherwise nothing of that package is read, and the other package is named. One dump is taken under the service's lock, so nothing can be added between a record's first line and its words. A toast, the only thing printed before the list, has its package checked too: a forged one was refused.
+
+**Rejected.** Refusing a package whose name is contained in another installed package's: it misses `opPkg`, which was the way through, and it refuses `android` on every phone (93 of 100 packages on the emulator contain the word) whether or not any of them has a notification up.
+
+**Limits.** An app's words can still write the fields of its own notifications, its other ones included, since nothing in the text dump tells where one of its values ends. An app can make another's notifications unreadable, by posting with that app's `opPkg` or, for a package whose name it contains, simply by having a notification up: `android`'s are withheld whenever an app with `android` in its name has one. A sender whose own words copy the first line of another app's record, or the end of the list, hides its own app's notifications. Posting under another's `opPkg` is within an ordinary app's reach on 9: one that targets API 27 or lower makes the call by reflection with no setting changed (D883).
+
+**Evidence.** Recorded dumps of the emulator are the unit fixtures: the forged one is withheld. A property test builds 20,000 dumps whose titles, texts and tags copy the dump's lines: no notification of another package or of an unnamed key, and exact words wherever none copies a record's first line or the list's end. Live on API 26 (`on_android_8_and_9_no_words_of_a_sender_make_a_record_of_another_app`), seeds 788, 1 and 20261203: 40 notifications read word for word in each, the 5 hostile rounds of each withheld with the system's two notifications unchanged, and the testbed posting a forged system record with `android` as `opPkg` withheld `android`, naming the testbed.
+
+## D858. A withheld app is named, never shown as silent (2026-12-03, #62, #52)
+
+**Choice.** The list of notifications carries the packages it would not read. `notifications` ends with a line for each (`android · words withheld: …`); asked for one with `--app`, it refuses with that line, and so do `wait notification:` and `watch-phone` for that app, at the start or when it happens. A `wait` for any app that times out says how many apps were withheld. Under an app scope only the scope's apps are named, and an app outside it is `an app outside the app scope`.
+
+**Rejected.** Failing the whole read when one package is mixed: one app could then take every other's notifications away. Listing the records the protobuf names with no words: a wait for words would pass over them in silence.
+
+## D843. A watch rides out a connection error for up to 10 s (2026-12-03, #62, amends D730, D736, D794)
+
+**Found** (round 16, API 37 emulator on a Windows PC). With adb drops 1.2 s apart a `text:` watch ended on the third: D697 ran the dropped look once more, the second drop came while the screen stream was coming back, and `the screen stream of android:emulator-5558 did not start: it closed before a picture came` ended the watch.
+
+**Choice.** A look that fails with a connection error is made again 400 ms later; the watch ends with that error once no look has answered for 10 s. Any other error, and a device that is gone, ends it at once as before.
+
+**Proof.** `watchphone::a_look_a_lost_connection_fails_is_made_again` and `watchphone::a_watch_ends_once_no_look_has_answered_for_ten_seconds` (`crates/cli/tests/watchphone.rs`), red then green on a Windows PC.
+
+## D844. A read stops asking for the front app of a Simulator that is shutting down (2026-12-03, amends D795, D797)
+
+**Found** (round 16). A Simulator shutting down names no front application either, so a read in flight asked for D795's 10 s before it reported anything.
+
+**Choice.** Before each of D795's re-asks the Simulator's state is read; `Shutting Down` or `Shutdown` answers the read `disconnected` with the `boot` line, and the session does not move to XCTest.
+
+**Proof.** `device::tests::a_read_stops_asking_for_the_front_app_of_a_simulator_that_is_shutting_down` (macOS), red then green. Live (iOS 26.5 Simulator, `xcrun simctl shutdown` 0.35 s before a `snapshot`, off about 3.4 s later): before, the read answered at 13.0 to 13.3 s, 4 of 4; after, at 3.5 s, 3 of 3.
+
+## D845. Half an emoji in an iOS runner reply becomes U+FFFD (2026-12-03, amends D802)
+
+**Found.** iOS cuts an accessibility value at 512 UTF-16 units, also between the two halves of an emoji. Foundation then encodes nothing (`NSJSONSerialization` returns nil, error 3852, macOS 27), the runner sent an empty frame, and every XCTest read of that screen failed as `disconnected` until the field closed.
+
+**Choice.** When a reply cannot be encoded, each lone half of a pair becomes U+FFFD, one UTF-16 unit for one, so a cut value still has 512 units and D802 still marks it as cut. A value is never shortened to 511.
+
+**Proof.** `ios-runner/tests/test_server.py` `test_a_value_cut_inside_an_emoji_arrives_as_512_units_ending_in_a_replacement`, red then green on the Mac mini. Live (iOS 26.5 Simulator): 511 letters, an emoji and two letters typed into a multiline field read back through XCTest as 512 units ending in U+FFFD. The accessibility translator's route (D156) hands over the whole value, 515 units, so it needed nothing.
+
+## D846. A runner start keeps reading the Simulator's state until the runner answers (2026-12-03, amends D797)
+
+**Found** (iOS 26.5 Simulator, Mac mini). D797 reads the state before the runner build, and a shutdown during that build passed it. 3 s into a build of about 3 s, `xcrun simctl shutdown`: `test-without-building` started while the Simulator was `Shutting Down`, booted it again once it was off, and about 19 s later the read failed with `the runner exited (exit status: 65) before answering`. 2 of 2. D797 had named only a shutdown while `xcodebuild` was starting.
+
+**Choice.** While a runner start waits for the runner to answer, the state is read once a second, and once more when `xcodebuild` ends; `Shutting Down` or `Shutdown` ends the `xcodebuild` and answers `disconnected`.
+
+**Rejected.** One more read right before `test-without-building`: in 1 round of 3 the shutdown was asked 40 ms before the spawn, the state still read `Booted`, and the Simulator was booted again.
+
+**Proof.** Live, no unit test: a start needs a real `xcodebuild`. Shutdowns 2.8, 3.0, 3.4, 4.5 and 6.0 s into a first read of a new home: each read answered `disconnected` and the Simulator stayed `Shutdown` for the 25 s watched.
+
+## D847. A screen that changed size is told in full (2026-12-03, amends D78)
+
+**Found** (iOS 26.5 Simulator, Mac mini). `press landscape` in Maps answered `ok pressed landscape` and three changed lines: nothing said the screen was now 874x402, which D78 promised. With a screen whose elements all read alike, the reply said nothing changed, and `press landscape` would add that the screen did not turn.
+
+**Choice.** A reply after an action is a full view, with its device line, whenever the screen's size differs from the one last told; no earlier screen is offered as `back` across it. Waits and the other readers of a diff are as before.
+
+**Proof.** `daemon::a_screen_that_turned_is_told_in_full_with_its_new_size`, red then green.
+
+## D848. A read that loses an element of an alert is made again (2026-12-03)
+
+**Found** (new iPhone 17 Pro Simulator, iOS 26.5, Mac mini). The first `launch Calendar` answered `connection error: runner tree: Failed to get matching snapshot: No matches found for Element at index 2` although Calendar was up with its notification prompt. The runner reads SpringBoard's alerts one element query at a time, so a prompt that changes between two fails the whole read. 1 time; 4 more first launches on the erased Simulator answered.
+
+**Choice.** That error joins the ones a read waits through while an app is not readable yet, for the same 5 s (15 s after a launch).
+
+**Proof.** `map::tests::a_read_of_an_app_that_starts_or_crashed_is_told_apart_from_a_lost_runner` with the observed text, red then green. The live race did not come back.
+
+## D849. iOS 27 Simulators: a translator read right after a boot leaves it with no front app (seen 2026-12-03, not changed)
+
+**Found** (`xcrun simctl boot` then `bootstatus`, iPhone 17 Pro, iOS 27.0, MacBook, load 3 to 13). Asked as soon as `bootstatus` returned, the accessibility translator (D156) answered `no frontmost application` then and for as long as asked: 91 s in 3 of 3 boots with one `simio`, 60 s with a new process for each ask, and at 40 and 60 s after one early ask in 2 of 2. With the first ask at 10 s or 20 s after `bootstatus` it answered, 4 of 4. Nothing tried afterwards repaired it: the accessibility notification, each of the three accessibility keys off and on, launching Settings. So a first `snapshot` there takes about 25 s (D795's 10 s, then the runner) and the session stays on XCTest, which reads normally. D795 does not help on iOS 27; D797, D844 and D846 held there.
+
+**Not changed.** Waiting before the first ask needs a measure of how old a boot is and a safe age under load; one quiet MacBook does not give it.
+
+**Reopen if** a signal that the translator is ready is found, or the age is measured under load.
+
+## D861. A replay keeps the crash of a reply it turns into a failure or sends again (2026-12-03, corrects D835)
+
+**Found.** D835's limits said that a failed step `--heal` finds again drops its crash. That was not so: `--heal` asks about the saved control before the step runs, which is a read, and the step runs once. The loss was elsewhere. A step saved as changing the screen whose successful reply changed nothing became the failure `it changed nothing this time`, and the reply's `crashed`, which the daemon counts as said, went with it. A replay that stops at crashes (`bisect`, `dev`) then took it for a failed step. A tap sent again to a Simulator that had dropped it replaced the first reply the same way.
+
+**Choice.** The failure carries that crash as `data.fault`, printed after the hint; a second reply carries it as its `crashed`, or in its line when it has one of its own. A replay that stops at crashes takes such a step for the crash.
+
+**Measured.** Three tests on the fake device, red before. Live, API 37 emulator, push on: a replay of a tap that blocks the testbed's main thread, saved as changing the screen. The build without this said only `it changed nothing this time` (2 of 2); this one also `not responding: dev.phonedriver.testbed stopped answering during this action` (2 of 2).
+
+**Limits.** A failed step of an app that hangs still reads the screen for its report, so that replay ends when the app answers again (3.84 to 3.95 s after `am_anr` on both builds). A Simulator's second send was not run on a Simulator.
+
+## D874. Android 9 reads notifications as Android 8 does (2026-12-03, #62, #52, amends D856)
+
+**Run** on `Pixel_API_28` (Android 9, google_apis x86_64, `-gpu swangle_indirect -feature -Vulkan`), the merged tree `26d8e0f4`. The shell is refused the objects there too (it holds `EXPAND_STATUS_BAR` and `SUBSTITUTE_NOTIFICATION_APP_NAME` of the notification permissions), so the dumps are read. `on_android_8_and_9_no_words_of_a_sender_make_a_record_of_another_app`, seeds 788, 1 and 20261203: 40 notifications read word for word in each, the 5 hostile rounds of each withheld, and the testbed's forged system record under `android` as `opPkg` withheld `android`, naming the testbed. From the command line: `notifications` and `--app`, a `wait notification:` that met a post made 4 s in after 4.5 s, a `watch-phone --app` that ran its program once, and the refusal of `notifications`, `wait` and `watch-phone` for a withheld `android`.
+
+**What the test needs on a new Android 9 emulator.** A notification of the system's to imitate: a booted, set-up guest had none, and car mode (`IUiModeManager.enableCarMode`, run as the shell) posts one. `settings put global hidden_api_policy_p_apps 1` and `hidden_api_policy_pre_p_apps 1`: without them the testbed's reflection to the call that sets an `opPkg` throws `NoSuchMethodException`, and the test hangs on the crashed app. On its first boot the setup wizard's own notification had `android` withheld, as D857 says it would; setup was finished and the wizard disabled on that emulator.
+
+## D875. Android 8.1 rests on its source (2026-12-03, #62, #52, amends D856)
+
+**Choice.** API 27 takes the same route and was not run: there is no `google_apis` x86_64 image for it (only `x86`), and no emulator of it on the build machines.
+
+**Why it should hold.** In AOSP `android-8.1.0_r1` the protobuf writer, its schema, the `--package` match on package or `opPkg`, the unchecked `opPkg` and the check of a toast's package are as in 8.0. The record's first line drops `channel=` and the record gains `flags=`, `mColorized=` and `mAdjustments=` lines; the reader uses none of the changed ones. 8.0 and 9, on either side of it, were both run.
+
+## D883. On Android 9 an app that targets an older SDK can post under another's `opPkg` (2026-12-03, #62, #52, amends D857 and D874)
+
+**Asked** whether D857's forged `opPkg` is an attack an ordinary app can make on 9, since D874 had opened the hidden API policy for the testbed.
+
+**Run** on `Pixel_API_28` with `hidden_api_policy_p_apps`, `hidden_api_policy_pre_p_apps` and `hidden_api_blacklist_exemptions` unset, read before and after. The testbed as built (`targetSdk` 37) asked for `INotificationManager.enqueueNotificationWithTag` by reflection: Android logged it as `dark greylist` and threw `NoSuchMethodException`. The same sources built with `targetSdk = 27`: the same log line, and the call went through. Its post with `android` as `opPkg` had `notifications` answer `android · words withheld`, naming the testbed. The whole live test then passed with that build, seed 788: 40 notifications read word for word, 5 hostile rounds withheld, the forged system record withheld.
+
+**Answer.** Yes. Any app that targets API 27 or lower, which Android 9 installs, can do it without a permission or a setting. D857's rule covers it, so nothing changes in the code. An app that targets 28 or later was refused through plain reflection; other ways round the hidden API list were not tried, and the rule does not rest on them failing.
 
 ## D864. Compose source lines come from a reader inside the app, not from a debugger (2026-12-03, amends D497)
 

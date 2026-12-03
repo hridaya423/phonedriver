@@ -26,6 +26,7 @@ use crate::agent::{Agent, AgentLog, Launched};
 use crate::console;
 use crate::control::Control;
 use crate::devtools;
+use crate::dumped;
 use crate::logs;
 use crate::map;
 use crate::network;
@@ -75,6 +76,7 @@ pub struct AndroidDevice {
     serial: String,
     info: DeviceInfo,
     hidden_display: Option<u32>,
+    api: u32,
     density: f32,
     control: Control,
     video: VideoStream,
@@ -155,6 +157,7 @@ impl AndroidDevice {
                 capabilities: CAPABILITIES,
             },
             hidden_display: hello.hidden_display,
+            api: hello.api,
             density,
             control: Control::new(id, control, density, events.clone()),
             video,
@@ -215,6 +218,34 @@ impl AndroidDevice {
             }),
             None => Ok(()),
         }
+    }
+
+    async fn dumped_notifications(&self, now_ms: u64) -> Result<Notices> {
+        let unread = || Error::Transport {
+            detail: "the notification service did not name its notifications".into(),
+        };
+        let named = self.printed(dumped::RECORDS).await?;
+        let mut read = Vec::new();
+        for (package, records) in dumped::records(&named).ok_or_else(unread)? {
+            let words = match dumped::command(&package) {
+                Some(command) => {
+                    let dump = self.printed(&command).await?;
+                    dumped::words(&String::from_utf8_lossy(&dump), &package, &records)
+                }
+                None => Err("a name that is no package's".to_string()),
+            };
+            read.push((package, words));
+        }
+        Ok(dumped::notices(now_ms, read))
+    }
+
+    async fn printed(&self, command: &str) -> Result<Vec<u8>> {
+        let out = tokio::time::timeout(DUMP_LIMIT, self.adb.shell(&self.serial, command))
+            .await
+            .map_err(|_| Error::Transport {
+                detail: format!("`{command}` did not end within {} s", DUMP_LIMIT.as_secs()),
+            })??;
+        Ok(out.stdout)
     }
 
     async fn pm(&self, cmd: &str) -> Result<String> {
@@ -1275,10 +1306,14 @@ impl Device for AndroidDevice {
             .simple(Op::Notifications, json!({"op": "active_notifications"}))
             .await?;
         if reply["refused"] == true {
-            return Err(Error::Unsupported {
-                op: Op::Notifications,
-                reason: "this Android does not let the shell read notifications as objects (Android 10 and later do), and the text of its dump can be forged by a notification's own words",
-            });
+            let now = reply["device_ms"].as_u64();
+            return match now {
+                Some(now) if self.api <= dumped::LAST_API => self.dumped_notifications(now).await,
+                _ => Err(Error::Unsupported {
+                    op: Op::Notifications,
+                    reason: "this Android does not let the shell read notifications as objects",
+                }),
+            };
         }
         notifications::read(&reply).ok_or_else(|| Error::Transport {
             detail: "the agent did not send the notifications".into(),
@@ -1875,6 +1910,8 @@ fn dumped(dump: &str, key: &str) -> Option<String> {
 
 const LOGS_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// `dumpsys connectivity` took 6 s to 10 s for a minute after a VPN app was force-stopped (API 37 emulator).
+/// How long one `dumpsys notification` is waited for.
+const DUMP_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 const NETWORK_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// An app id goes into shell commands, so it must look like a package name.

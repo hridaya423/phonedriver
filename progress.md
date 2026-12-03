@@ -8784,3 +8784,85 @@ Not run: any physical device, so no iPhone's value was measured.
 - **Final tree** a5537825 (v0.2.0 77363c6f merged), win-pc: 2714 passed, 0 failed, 107 ignored (13 binaries), clippy `--workspace --all-targets -D warnings` clean, `cargo fmt --all --check` clean, packaging tests 20 of 20, both `SKILL.md` copies the same. B20 fails the secrets property and the every-step session there. The live pass is on 12b5694c, one merge earlier (D802 changes only how an iOS value is read). The Mac mini was not run.
 - 03:31 merge: push review fixes (bef5fce5, D834-D837) into v0.2.0; whole runs win-pc and mini green (cli 1551/1576 passed, 0 failed), clippy, fmt, sdk ts 59, py 60.
 - 03:32 docs: the second D17 and D18 (Android cargo feature; undrivable device not the default) renumbered D862 and D863, so every decision number is unique; architecture.md's reference follows.
+
+## 2026-12-03: `watchphone`, notifications on Android 8 and 9 (D856 to D858)
+
+**Seen on API 26.** v0.2.0 `01299c29`: `notifications` was `connection error: … InvocationTargetException`, not the refusal. Every binder route is refused to the shell and `cmd notification` does not exist. The protobuf dump has keys and flags and no words. The text dump's `--package` filter also matches `opPkg`, which is unchecked: a forged testbed record, posted by the shell, sat in the testbed's filtered dump.
+
+**Built.** `crates/android/src/dumped.rs`: keys from `--proto`, words per package, a package with another app's record withheld and named. `Posted.java` gives its binder a descriptor. The testbed's `notify` takes `notify_title`, `notify_tag` and `notify_as` (an `opPkg`).
+
+**Evidence.** Red: the old binary's error above, and the recorded forged dump. The new property test's first run failed twice (a title holding an `android.text=` line was read as the text). Then `cargo test -p phonedriver-android --lib -- dumped notifications` passed. Live on `Pixel_API_26` (emulator-5566 slot), `--test all notifications_live --ignored`, seeds 788, 1, 20261203: `40 read exactly, 5 rounds withheld`, 2 passed each. Command line there: `notifications` listed the testbed's and the system's two with true ages; `wait notification:111222` met a post made 4 s in after 4.6 s; `watch-phone --app` ran its program once; a post with `android` as `opPkg` gave `android · words withheld` from `notifications`, `--app android` and `wait`. Android 9 not run: no API 28 AVD.
+
+**The sittings.** Two, on emulator-5570 then emulator-5566, each restored to its API 37 image. The second restore did not boot in 320 s (the emulator's log ends at `Windows Hypervisor Platform accelerator is operational`, no error); the next `emu restart` booted in 40 s. The testbed stays installed on the `Pixel_API_26` AVD.
+
+
+**Whole run, win-pc, `73266302`** (v0.2.0 `14b2790e` merged; the conflicts were two appends). `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2728 passed, 0 failed, 109 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo fmt --all --check` clean. Nothing was run on the Mac mini: the one line under `crates/ios` fills the new field.
+
+**Android 10 and later with the changed listener**, emulator-5566 (API 37, held): `--test all notifications_live --ignored`, seeds 788 and 1, passed.
+- 03:55 merge: watchphone (53eb7d57, D856-D858: Android 8-9 notifications from proto keys plus per-package words with checked record starts; the D788 listener fixed on 8.0) into v0.2.0; whole runs win-pc and mini green (cli 1552/1577 passed, 0 failed), clippy, fmt, sdk.
+
+## beam: edits of a cut field, past 512 on a Simulator, one or two characters before the cut (D803, D859, D860)
+
+`type --append` into a field iOS cut wrote the 512 units it had read plus the new text and answered `ok`. It is refused now, as is a whole-field write that adds to such a field, and a replace or clear on the tier with nothing installed. A Simulator refuses text its runs would have to read past unit 512; `--mode paste` sends it in one piece and the reply says what was not checked. Up to this change 1 or 2 characters of a secret split by the cut showed, and any number of a card number shown in groups; they are dropped as the screen is read.
+
+Red then green on win-pc. Before: 4 new `cut_values::` tests and 2 `secret_property::` tests failed (`the reply holds the secret ---C`). After: `cut_values::` 9 of 9, lib `secrets`, `verify` and wrapper tests 24 passed, clippy `-D warnings` clean. `breaks.py B21-one-or-two-characters-before-an-ios-cut-are-kept` fails the property.
+
+Live, one iOS 26.5 Simulator this run created and deleted (Mac mini), v0.2.0 77363c6f against a5a9e49c, with a local server counting what arrived. Address field of 600: `type --secret --append` and Enter, asked for 527 before, refused and 600 after. `type --into` of 600, both forms: stopped at 528 before; after, refused up front, and `--mode paste` delivered 600. Textarea of 2,000: `--append` 2,008 `NOT verified` before, refused with 2,000 kept after; tap then `type --mode paste`, 2,008; replace, `new`; a 600-character paste, 600 received. XCTest tier, after only: both replaces right (`new`, and 40 characters asked). A secret with 2 characters before the cut: shown by `--json snapshot` before, in no reply or file under the home after.
+
+Not run: any physical device. The tier with nothing installed is covered by the fake device only.
+
+Whole runs on 8540f597 (v0.2.0 025cfe38 merged, which took break number B20, so this one is B21): win-pc (`phonedriver`, `-core`, `-android`, `-video`) 2725 passed, 0 failed, 108 ignored; Mac mini (`phonedriver`, `-ios`) 2373 passed, 0 failed, 123 ignored; clippy `-D warnings` clean on both; `cargo fmt --all --check` clean; node 29 of 29. Both machines' sources matched the head file for file before the runs. The mini target and the win-pc target are removed.
+- 04:14 merge: beam last batch (84fc24c7, D803, D859-D860) into v0.2.0; whole runs: mini green (cli 1581 passed, 0 failed), win-pc green on the rerun after the fork fix (cli 1556 passed, 0 failed; first run failed to start processes, not code), clippy, fmt, sdk.
+
+## 2026-12-03: hunt-ios round 17 (D843 to D849)
+
+**Started** on v0.2.0 at d386cce5 (round 16 with coredevice), rebased onto 14b2790e (ci2, beam D802, push review fixes) before the whole runs. The watch loop had been rewritten there (D804 to D806); the retry was put into the new loop.
+
+**Fixed.**
+- **Two close adb drops ended a watch** (D843). Red then green: `--test all watchphone::` on win-pc. Live (emulator-5562, 40 `adb reconnect` 1.2 s apart, `app:Settings` watch): the old build ended on drop 18 (`the screen stream … did not start`); a first fix that waited through transport errors only ended on drop 30 (`disconnected`, the drop landing in the look run again); the build as committed lasted all 40 and then fired.
+- **A read in flight while a Simulator shut down answered 10 s late** (D844). Live before, `shutdown` 0.35 s before a `snapshot`: 13.0 to 13.3 s, 4 of 4; after, 3.5 s, 3 of 3 (iOS 26.5), and 3.5 s and 0.5 s on iOS 27.0.
+- **A shutdown during the runner build booted the Simulator again** (D846, found while timing D844): 2 of 2 on the old guard, 1 of 3 on a single re-read before the test run. After: 5 of 5 (2.8 to 6.0 s into a first read, iOS 26.5) and 2 of 2 (iOS 27.0) answered `disconnected` and stayed off.
+- **The flaky lost-runner test** now finds its runner before timing the read: on win-pc finding it took 7 to 228 ms, the read 100 to 308 µs. The bound is unchanged (under 1 s), and it asserts no second runner is asked.
+- **Half an emoji in a runner reply** (D845, beam's item): sent as U+FFFD, a cut value stays 512 units. `ios-runner/tests/test_server.py` red then green; 10 of 10 on the rebased tree. Live through XCTest: 512 units ending in U+FFFD.
+- **A turned screen did not say so** (D847, found on `press landscape` in Maps): a diff, or `no change` plus the hint that the screen had not turned. `--test all daemon::a_screen_that_turned` red then green. Live in Calendar: `press portrait` and `press landscape` answer `new screen` with the device line.
+- **A prompt changing mid-read failed `launch Calendar`** (D848): unit test red then green; the live race happened once and not in 4 more.
+
+**Checked.** Landscape, iOS 26.5, a Simulator of mine (deleted after): Maps (read, tap by ref, tap by point, screenshots 874x402 looked at) and Calendar (read, tap on an alert, swipe, screenshots looked at). Photos crashed at start on that new Simulator with and without phonedriver (SIGABRT). iOS 27.0 (`pd-mb-1`, left booted): D797, D844 and D846 held; a watch ended `disconnected` with the `boot` line. **D795 does not help on iOS 27** (D849): a translator read right after a boot leaves it with no front app; not changed.
+
+**coredevice on the Simulator path.** Its HID stamps and VideoToolbox decode are reached only through `ios::coredevice` (a physical device); `press landscape` and `press portrait` on a Simulator go through the runner as before, tried above.
+
+**Whole runs** on 0914438e (v0.2.0 14b2790e merged). win-pc (`phonedriver`, `-core`, `-android`, `-video`, `-ios`): 3073 passed, 0 failed, 112 ignored, 16 binaries; clippy `--workspace --all-targets -D warnings` clean on the default and on stable 1.100.1. Mac mini (`phonedriver`, `-ios`): 2371 passed, 0 failed, 123 ignored; clippy clean. iOS e2e on `pd-v3-demo` (iOS 26.5): 18 of 18. `cargo fmt --all --check` clean, the plugin's `SKILL.md` equal, packaging tests 20 of 20.
+
+**Not exercised.** A physical iPhone, iPad or Android phone. D843 on a Simulator (it retries transport errors only there). D844 to D848 on iOS 27 beyond the shutdown cases. Landscape on an iPad. D848's race live after the fix.
+
+**Seen, not fixed.** D849. A first `launch Calendar` in landscape with its prompt up answered `still animating after 9830ms`; Maps lists `Satellite` before `Public Transport`, which reads in another order on screen.
+- 04:15 merge: hunt-ios round 17 (740a8806, D843-D849) into v0.2.0; whole runs taken together with push D861.
+
+## 2026-12-03 v5/push: a replay keeps the crash of a step it fails or sends again (D861)
+
+- **A correction first.** My D835 report said `replay --heal` drops a crash attached to a first failure. I had not read the code: heal reads before the step runs, and nothing fails first. The orchestrator approved the scope below instead, and D835's sentence is corrected.
+- **Red then green**, win-pc, from v0.2.0 025cfe38: three tests in `tests/replay.rs` (failed for changing nothing; `bisect`; a Simulator's tap sent again) failed on the old code; `--test all -- replay:: assert:: dev::` 118 passed with the fix, clippy clean.
+- **Live**, emulator-5558, API 37, push on, base and fix in turn: a one-step replay of `tap "Export now"` on the hang tab, saved `changed: true`, with a second touch by `adb` to raise the ANR. Base, 2 of 2: `it changed nothing this time` and nothing of the hang. Fix, 2 of 2: that and `not responding: … stopped answering during this action`. Both ended 3.84 to 3.95 s after `am_anr`, when the app answered, because the failure's report reads the screen.
+- **The third round did not run:** Git Bash on win-pc began failing to fork (`File too large`, `0xC0000142`) mid-script; 28 GB RAM and 24 GB of C: were free a minute later, cause not known. One daemon of mine was left and was stopped. The guest's testbed (378ba11a5fab3c4a) was put back, my files removed, the lock released.
+
+- **Whole run** on df5ef0fb, win-pc. The first, at default test threads, failed: 1150 passed, 18 failed, and the CLI `all` binary died with `0xc0000409`; the errors read were Windows `os error 1450` (insufficient system resources) and socket error 10055. The System process then held 16.71 million handles, close to the per-process ceiling of 16,777,216, and `netsimd` 4446 TCP sockets; that either one caused the failures is inference. The second, with `--test-threads=4`: 2722 passed, 0 failed, 108 ignored (13 binaries), no 1450 or 10055, clippy `--workspace --all-targets -D warnings` clean. `cargo fmt --all --check` clean, packaging tests 20 of 20, `SKILL.md` copies the same. The machine was not rebooted: other agents' emulators were running.
+- **Left behind:** my `target`, binaries, APKs, jars and daemon homes on win-pc removed (31 GB free on C:); no process from my folder; no emulator lock held. Logs and scripts stay in `C:\pd-v2\push`.
+- 04:25 merge: push D861 (cfec5ff7) into v0.2.0 on top of hunt-ios round 17; whole runs win-pc and mini green for both (cli 1562/1587 passed, 0 failed), clippy, fmt, sdk.
+
+## 2026-12-03: `watchphone`, Android 9 run (D874, D875)
+
+**Emulator.** Image `system-images;android-28;google_apis;x86_64` installed under `D:\Android\Sdk` (license already accepted), AVD `Pixel_API_28` at `D:\avd\Pixel_API_28.avd` (2.8 GB), started on a held slot and stopped after; emulator-5570 is back on `Pixel_API_37_e`. The testbed stays installed on it, its setup wizard disabled; car mode and the hidden API settings were put back.
+
+**Live, binary of `53eb7d57`** (the tree merged as `26d8e0f4` but for one progress line). `--test all notifications_live --ignored`, seeds 788, 1, 20261203: `40 read exactly, 5 rounds withheld`, 2 passed each. Command line: listed, `--app`, `wait` met after 4.5 s, `watch-phone` ran once, a post with `android` as `opPkg` refused for `notifications`, `--app android`, `wait` and `watch-phone`.
+
+**Three starts that failed, and why.** The first run: `android` withheld by the new guest's setup wizard (as D857). After setup: no notification of the system's to imitate. Then the forged post crashed the testbed on the hidden call (`NoSuchMethodException`) and `am start -W` hung; the test passed with the policy open.
+
+**win-pc.** Before the sitting Git Bash forks and `schtasks` failed and emulator-5570 hung; the cause was pdv2's old ssh master (the orchestrator retired it). 5570 was restarted with `emu restart` and booted in 48 s.
+
+- 04:29 merge: watchphone (97e4c4d0, D874-D875: Android 9 proven on Pixel_API_28, 8.1 reasoned from source) into v0.2.0; docs and one ignored live test's message only; the Android 9 live test passed 3 seeds.
+
+## 2026-12-03: `watchphone`, can an ordinary app forge an `opPkg` on Android 9 (D883)
+
+On `Pixel_API_28` (held slot emulator-5570, restored to `Pixel_API_37_e` after), hidden API settings unset. Testbed `targetSdk` 37: `NoSuchMethodException` (`dark greylist`). A copy of `testbeds/android` built with `targetSdk = 27` on win-pc (`gradlew.bat --no-daemon`, sources not changed in the repository): the post went through and `android` was withheld; `on_android_8_and_9_no_words_of_a_sender_make_a_record_of_another_app` seed 788 passed with it, `40 read exactly, 5 rounds withheld`. The `targetSdk` 37 testbed was installed back and car mode turned off.
+
+- 04:37 merge: watchphone (b66900ac, D883: apps targeting API 27 or lower reach the hidden opPkg call on Android 9 with no permission; D857's rule withholds it, shown live) into v0.2.0; docs only.
