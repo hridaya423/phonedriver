@@ -8178,6 +8178,8 @@ Both kinds of kill appear on that PC's graphics path without the controller, and
 
 **Choice.** The client reads the address, opens it on the other device while the field is still rising, then asks `beam_read close`, which taps Close and taps it again 600 ms later while the field is still there, for 3 s. The field is also closed when the open fails or the address is refused. A reply says when it stayed open. A field that was already open when `beam` came is read and left.
 
+**Order changed by D789:** the close now runs beside the open.
+
 **Rejected.** A fixed wait before Close (0.7 s added to every beam). Judging by the button's bounds, which are final in the tree while the field still moves: built first and seen to fail.
 
 ## D714. An Android device's link is the web page in front, as `page` reads it (2026-12-02)
@@ -8254,6 +8256,58 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Choice.** Android lists its capabilities one by one, and a test pins the list by name. A flag added to `Capabilities` is off on Android until someone adds it there and to the test, as both iOS device types already do.
 
 **Evidence.** The pinning test failed on `Capabilities::all()` with `FIELD_SET` in the list. Live on an API 37 emulator on a Windows PC: `ok typed into @e9 · verified`, the testbed logged `"field":"password","len":14`, the reply, the files under the daemon's home and the device log held the secret 0 times, and a plain `type` into that field was refused with the password-field error.
+
+## D815. An iPhone's Safari is read as a Simulator's, through the runner (2026-12-02)
+
+**Choice.** `beam_read url` on an `ios:` device does the taps of D712 and D713 on the runner's tree. This replaces D718's refusal of `ios:` devices. A device without `OPEN_URL`, the tier with nothing installed, is refused: its tree comes from another service and was not seen to name Safari's bar.
+
+**Evidence.** With `PHONEDRIVER_SIM_RUNNER=1`, so that a Simulator is read through XCTest as a phone is, iOS 26.5: 5 of 5 beams shown in Chrome's address bar and Safari's field closed each time; the read took 267 to 294 ms and the close 187 to 204 ms in the daemon's trace. The commands took 2.2 to 3.9 s after the first, on a host with five builds beside the emulator.
+
+**On the test iPhone** (13 Pro Max, iOS 27.0.1, cable; emulator API 37 on a Windows PC through an SSH tunnel): Safari to Chrome, 10 of 10 shown in Chrome's address bar and Safari's field closed 10 of 10; command start to exit median 2.48 s, worst 2.61 s, best 2.28 s (guest load 1.70 at the start, 2.53 at the end; the Mac's load 7.7 to 10.3). The plan's 2 s is not met. In the daemon's trace the read took 961 ms and the close 971 ms at the median of 11, and the one open on the emulator that was read there 516 ms. Close sent at once after the read and 500 ms after it took the same (958 to 1,080 ms, and one of 2,011 ms), so on this phone the first Close lands and the time is XCTest's.
+
+**Rejected here, built as D789:** closing while the other device opens.
+
+**Rejected.** Replying before the field is closed: it would meet 2 s, and the reply could no longer say that the field stayed open.
+
+## D816. A physical iPhone's clipboard goes through the pasteboard service in both tiers (2026-12-02)
+
+**Observed.** The runner tier refused `clipboard` on a phone. The no-install tier has read and written it since D144, through `com.apple.coredevice.pasteboardservice`, and no `Allow Paste` prompt showed on an iPhone then. The runner is an app, and iOS asks the person before an app reads what another app copied.
+
+**Choice.** The runner tier opens a CoreDevice tunnel on the first `clipboard` call and uses the same client, which names its source on every write. The tunnel is kept, and dropped after a call that fails other than by refusal. Over Wi-Fi from a Mac there is none (the lockdown services close, D47), and a phone that lists no such service is refused with that. A read the device withholds (error 26006) is now a refusal that says what it may hold; it used to read as an empty clipboard.
+
+**Rejected.** `UIPasteboard` in the runner: the prompt would be the person's to answer on every read.
+
+**Evidence** on the test iPhone: an emulator's clipboard beamed to it and pasted from the testbed's edit menu (the testbed logged the exact 27 characters), and text copied there from the edit menu beamed to an emulator and pasted (the emulator testbed logged the exact 27 characters). No `Allow Paste` prompt showed. After a secret was typed and copied there, the clipboard beam was refused and the emulator's clipboard kept its text.
+
+## D773. No screenshot is put on an iPhone (2026-12-02)
+
+**Choice.** `beam screenshot` to an `ios:` device is refused before anything is read. `files push` takes no iOS device, and phonedriver has no other way into an iPhone's photos or Files. A screenshot from an iPhone goes where any other does.
+
+**Evidence** on the test iPhone: 375x812, 37,670 bytes, in an emulator's `Pictures` and media index in 0.96 s; the pulled file showed the testbed's screen. The beam onto the phone was refused. After a secret was typed into the testbed there, the beam off it was refused and no picture was added.
+
+## D789. `beam url` closes Safari's field while the other device opens the address (2026-12-02)
+
+**Observed** on the 13 Pro Max (D815): reading the address took 961 ms at the median, closing the field 971 ms and the open on an emulator 516 ms, one after another: 2.48 s a beam against the plan's 2 s.
+
+**Choice.** The client opens a second connection of the same session and sends `beam_read close` on it while `open` runs on the first. It replies after both, so a field that stayed open is still said in a `hint:` and the exit code is the open's. This replaces the order in D713. D713's second Close stays.
+
+**Measured**, Safari on an iOS 26.5 Simulator to Chrome on an API 37 emulator, 20 beams with each client, blocks of 10 taken in turn on one daemon: 1.23 s at the median (worst 1.74) against 1.39 s (worst 2.57). All 40 showed in Chrome's address bar and left Safari's field closed, with no `hint:`. In the daemon's trace the close takes 899 ms at the median when sent as the read returns and 212 ms when sent after the open: the first Close is dropped that early (D713) and the one 600 ms later lands. Read to last of open and close went from 1,352 ms to 1,194 ms. The saving on a Simulator is therefore far smaller than the open. Android to the Simulator with the new client: 10 of 10 addresses in Safari's field, 1.53 s at the median, worst 1.73; that direction has no field to close.
+
+**Not run again on the phone.** There the close took about 1 s whether sent at once or 500 ms later (D815), so the first Close lands. Read, close and the client's own time put a beam near 1.96 s. That is an estimate with no margin to speak of: the run that was made had a median of 2.48 s and missed the plan's 2 s.
+
+**Rejected.** Replying before the field is closed. Holding the first Close back on a Simulator until it would land: about 0.1 s is left to save there, for a wait that depends on the host's speed.
+
+## D801. An address iOS may have cut is not beamed (2026-12-03)
+
+**Observed** on an iOS 26.5 Simulator, read through the accessibility translator and through XCTest: Safari's focused field hands over its first 512 UTF-16 units, and nothing says that there was more. Addresses of 513, 633 and 4,000 characters arrived as 512; `beam` replied `ok` and opened the cut address. A `--secret` that began at character 500 passed the check, which looks for the whole of it, and 12 of its 20 characters reached the reply and the emulator. One case was not cut: with an emoji lying across units 511 and 512 the translator handed over the whole value (618 and 1,118 characters), and through XCTest the Simulator answered every read as `disconnected` until the field was closed.
+
+**Choice.** A field value of 512 UTF-16 units or more is not taken for an address: the daemon hands the client none of it, and the client refuses and closes the field. The secret check therefore runs on whole addresses only. A whole address that long (the emoji case) is refused with the rest.
+
+**Rejected.** `beam` tapping `Copy` in the field's edit menu: it replaces the person's clipboard, and phonedriver reads and writes text only, so a picture or anything else held there could not be put back. The field's label is `Address` and the closed bar holds the host, so neither has the rest.
+
+**Evidence**, the build before and the build after on one Simulator and one API 37 emulator: a 633-character address, `ok` with 512 of them before, refused after with the field closed and nothing opened; a 511-character one arrived equal; 512 and 513 refused; the same through XCTest. The secret case: 12 of 20 characters in the reply and in the other device's page before, none after. Copied in Safari by its own menu, then `beam … clipboard`: all 633 characters on the emulator, equal.
+
+**Limits.** No iPhone's field was measured; the same limit is applied there. A page that holds an address this long is read whole by nothing here but the clipboard.
 
 ## D719. On iOS `perf` reads the app's memory and no frame times, and its replies say which (2026-12-02)
 

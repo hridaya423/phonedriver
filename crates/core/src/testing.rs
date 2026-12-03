@@ -174,6 +174,7 @@ pub struct FakeDevice {
     shot_failures: Mutex<Vec<Error>>,
     gesture_failures: Mutex<Vec<Error>>,
     launch_failures: Mutex<Vec<Error>>,
+    page_failures: Mutex<Vec<Error>>,
     after_shot: Mutex<Option<Vec<RawTree>>>,
     order: Mutex<Vec<&'static str>>,
     scrolls: std::sync::atomic::AtomicUsize,
@@ -321,6 +322,7 @@ impl FakeDevice {
             shot_failures: Mutex::new(Vec::new()),
             gesture_failures: Mutex::new(Vec::new()),
             launch_failures: Mutex::new(Vec::new()),
+            page_failures: Mutex::new(Vec::new()),
             after_shot: Mutex::new(None),
             order: Mutex::new(Vec::new()),
             scrolls: Default::default(),
@@ -401,6 +403,11 @@ impl FakeDevice {
     /// The next `launch()` calls fail with these errors, in order, before one succeeds.
     pub fn fail_launches(&self, errors: Vec<Error>) {
         *lock(&self.launch_failures) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `page()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_pages(&self, errors: Vec<Error>) {
+        *lock(&self.page_failures) = errors.into_iter().rev().collect();
     }
 
     /// The next `text()` calls fail with these errors, in order, before one succeeds.
@@ -2042,6 +2049,9 @@ impl Device for FakeDevice {
 
     async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {
         self.record(Call::Page(app.cloned()))?;
+        if let Some(e) = lock(&self.page_failures).pop() {
+            return Err(e);
+        }
         lock(&self.page).clone().ok_or(Error::Refused {
             detail: "com.example has no web page that can be read".into(),
         })

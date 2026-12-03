@@ -198,6 +198,11 @@ impl Client {
         }
     }
 
+    /// A second connection of the same session, for a call that runs while one on this connection does.
+    pub async fn beside(&self) -> Result<Client, Failure> {
+        Self::connect(self.session.clone()).await
+    }
+
     /// Connects to a daemon that is already listening at `path`, without starting one.
     pub async fn connect_to(path: &Path, session: &str) -> Result<Client, Failure> {
         Self::connect_to_as(path, session, "bench").await
