@@ -496,6 +496,128 @@ async fn the_shade_kick_leaves_the_shade_closed_when_system_ui_stalls() {
     );
 }
 
+/// A reset of the adb connection ends the agent. One that ended between the kick's two calls left the shade over the
+/// next launch, whose app then drew nothing for 19 s (emulator, API 37, a replay with `adb reconnect` forced in it).
+#[tokio::test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE with su"]
+async fn a_shade_kick_cut_off_with_its_agent_is_closed_by_the_next_one() {
+    let (raw, mut c, _g) = start().await;
+    let (adb, serial) = (raw.adb.clone(), raw.serial.clone());
+    let sh = |cmd: &str| {
+        let (adb, serial, cmd) = (adb.clone(), serial.clone(), cmd.to_string());
+        async move { adb.shell(&serial, &cmd).await.unwrap().stdout_text() }
+    };
+    testbed::open_tab(&adb, &serial, "hollow").await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    sh("cmd statusbar collapse").await;
+    c.ok(json!({"op":"wake"})).await;
+    sh("logcat -b events -c").await;
+    let cutter = tokio::spawn(sh(
+        "su 0 sh -c 'logcat -b events -s notification_panel_revealed -m 1 > /dev/null; pkill -9 -f dev[.]phonedriver[.]agent'",
+    ));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    agent::write_frame(&mut c.stream, &json!({"id":99,"op":"tree"})).await;
+    tokio::time::timeout(Duration::from_secs(10), cutter)
+        .await
+        .expect("the hollow tab did not trigger the kick")
+        .unwrap();
+    drop((c, raw));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let left = sh("dumpsys window | grep mCurrentFocus").await;
+
+    let next = agent::launch(&adb, &serial).await;
+    let _control = next.control().await;
+    let mut after = sh("dumpsys window | grep mCurrentFocus").await;
+    for _ in 0..16 {
+        if !is_shade(&after) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        after = sh("dumpsys window | grep mCurrentFocus").await;
+    }
+    sh("cmd statusbar collapse").await;
+    assert!(
+        is_shade(&left),
+        "the cut kick left no shade to close: {left}"
+    );
+    assert!(
+        !is_shade(&after),
+        "the next agent left the shade open: {after}"
+    );
+}
+
+/// A reset of the adb connection ends the agent. One that ended with a finger down left Android holding that finger,
+/// and it refused the touches that came after as an inconsistent event (emulator, API 37).
+#[tokio::test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
+async fn a_finger_left_down_by_an_ended_agent_is_lifted_by_the_next_one() {
+    fingers_left_down_are_lifted("true").await;
+}
+
+/// An agent from before the note left none of its files behind.
+#[tokio::test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
+async fn a_finger_left_down_by_an_agent_that_kept_no_note_is_lifted_by_the_next_one() {
+    fingers_left_down_are_lifted("rm -f /data/local/tmp/phonedriver-fingers*").await;
+}
+
+/// Kills the agent with one finger down and then with two, runs `then` on the device, and expects the next agent's tap
+/// to land.
+async fn fingers_left_down_are_lifted(then: &str) {
+    let (mut raw, mut c, _g) = start().await;
+    let (adb, serial) = (raw.adb.clone(), raw.serial.clone());
+    for fingers in [1, 2] {
+        testbed::open_tab(&adb, &serial, "gestures").await;
+        find_node(&mut c, ":id/gesture_surface").await;
+        testbed::clear_log(&adb, &serial).await;
+        let (w, h) = (
+            c.hello["display"]["w"].as_i64().unwrap(),
+            c.hello["display"]["h"].as_i64().unwrap(),
+        );
+        let held: Vec<_> = (0..fingers)
+            .map(|id| {
+                let x = w / 3 * (id + 1);
+                json!({"id":id,"path":[{"x":x,"y":h/2,"t_ms":0},{"x":x,"y":h/2,"t_ms":8000}]})
+            })
+            .collect();
+        agent::write_frame(
+            &mut c.stream,
+            &json!({"id":99,"op":"gesture","pointers":held}),
+        )
+        .await;
+        testbed::wait_for_log(&adb, &serial, 5000, |l| {
+            l.iter().any(|e| {
+                e["ev"] == "touch"
+                    && e["ptrs"]
+                        .as_array()
+                        .is_some_and(|p| p.len() == fingers as usize)
+            })
+        })
+        .await;
+        adb.shell(&serial, "pkill -9 -f 'dev.phonedriver.agent.[M]ain'")
+            .await
+            .unwrap();
+        drop((c, raw));
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        adb.shell(&serial, then).await.unwrap();
+
+        raw = agent::launch(&adb, &serial).await;
+        c = raw.control().await;
+        testbed::open_tab(&adb, &serial, "taps").await;
+        let b17 = find_node(&mut c, ":id/b17").await;
+        let (x, y) = center(&b17);
+        testbed::clear_log(&adb, &serial).await;
+        tap(&mut c, x, y).await;
+        let log =
+            testbed::wait_for_log(&adb, &serial, 3000, |l| l.iter().any(|e| e["ev"] == "tap"))
+                .await;
+        assert!(
+            log.iter().any(|e| e["ev"] == "tap" && e["id"] == "b17"),
+            "after {fingers} fingers were left down: {log:?}"
+        );
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn paste_waits_for_a_field_that_takes_focus_late() {

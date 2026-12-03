@@ -1,6 +1,7 @@
 //! Did typing land? What a text field shows after `type`, `clear` or a replace, and why not when it differs.
 
 use phonedriver_core::element::{Element, ElementState, Ref, Role};
+use phonedriver_core::raw::IOS_VALUE_UNITS;
 use phonedriver_core::render::Rendered;
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +64,8 @@ pub struct FieldView {
     pub found: bool,
     pub focused: bool,
     pub value: Option<String>,
+    /// The device cut `value`, which ends with `…`.
+    pub cut: bool,
     /// The ref of another focused text field, when the target is not the focused one.
     pub focus_elsewhere: Option<Ref>,
     pub target: Option<Ref>,
@@ -105,6 +108,7 @@ impl Verify {
             found: true,
             focused,
             value: e.value.clone(),
+            cut: e.state.contains(ElementState::CUT),
             focus_elsewhere: elsewhere,
             target: Some(e.r#ref),
         }
@@ -114,12 +118,42 @@ impl Verify {
         if let Some(u) = self.came_up_instead(now) {
             return Verdict::Failed(u);
         }
-        let secure = self.secure
+        self.verdict(&self.view(now), self.secure_on(now), navigated)
+    }
+
+    fn secure_on(&self, now: &Rendered) -> bool {
+        self.secure
             || self.field.and_then(|r| now.index_of(r)).is_some_and(|i| {
                 let e = &now.elements[i];
                 e.role == Role::SecureField || e.state.contains(ElementState::PASSWORD)
-            });
-        self.verdict(&self.view(now), secure, navigated)
+            })
+    }
+
+    /// The field should hold more than the device reads back, and what it reads back is the start of that: the rest
+    /// can be neither confirmed nor refuted (decision D859).
+    pub fn past_the_cut(&self, now: &Rendered) -> bool {
+        self.unread_rest(&self.view(now), self.secure_on(now))
+    }
+
+    fn unread_rest(&self, v: &FieldView, secure: bool) -> bool {
+        let Some(value) = v
+            .value
+            .as_deref()
+            .filter(|_| v.found && v.cut && v.focus_elsewhere.is_none())
+        else {
+            return false;
+        };
+        let want = self.wants();
+        want.encode_utf16().count() > IOS_VALUE_UNITS
+            && (secure || want.starts_with(value.strip_suffix('…').unwrap_or(value)))
+    }
+
+    /// What the field should hold afterwards.
+    fn wants(&self) -> String {
+        match &self.expect {
+            Expect::Exactly(t) => t.clone(),
+            Expect::Appended { before, text } => format!("{before}{text}"),
+        }
     }
 
     /// A Simulator names the app it is leaving for a moment, so keys sent as another one came up can reach that one
@@ -139,6 +173,9 @@ impl Verify {
     /// `navigated`: the screen changed beyond the field. After Enter that means the text was sent somewhere, and
     /// Chrome's address bar then shows the completed URL instead of what was typed.
     fn verdict(&self, view: &FieldView, secure: bool, navigated: bool) -> Verdict {
+        if self.unread_rest(view, secure) {
+            return Verdict::Unknown;
+        }
         match self.judge(view, secure) {
             None => Verdict::Landed,
             Some(_) if self.submitted && (!view.found || navigated) => Verdict::Unknown,
@@ -147,10 +184,7 @@ impl Verify {
     }
 
     pub fn judge(&self, v: &FieldView, secure: bool) -> Option<Unverified> {
-        let want = match &self.expect {
-            Expect::Exactly(t) => t.clone(),
-            Expect::Appended { before, text } => format!("{before}{text}"),
-        };
+        let want = self.wants();
         let name = v
             .target
             .or(self.field)
@@ -173,13 +207,17 @@ impl Verify {
                 wrong: true,
             });
         }
-        let Some(value) = v.value.as_deref() else {
+        let Some(shown_text) = v.value.as_deref() else {
             let ok = matches!(&self.expect, Expect::Exactly(t) if t.is_empty());
             return (!ok).then(|| Unverified {
                 shows: format!("{name} shows no text"),
                 hint: "the text may not have landed (type again, or `--mode keys`), or the field does not expose its text; `phonedriver screenshot` shows what it displays".into(),
                 wrong: false,
             });
+        };
+        let value = match shown_text.strip_suffix('…') {
+            Some(read) if v.cut => read,
+            _ => shown_text,
         };
         let (got, wanted) = (value.chars().count(), want.chars().count());
         if secure {
@@ -198,7 +236,7 @@ impl Verify {
         if ok || self.phone_formatted(value) {
             return None;
         }
-        let shows = shown(&name, Some(value), false);
+        let shows = shown(&name, Some(shown_text), false);
         let typed = self.typed();
         let hint = if twice {
             "the field holds the text twice: the app took it twice".to_string()
@@ -319,6 +357,7 @@ mod tests {
             found: true,
             focused: true,
             value: value.map(str::to_string),
+            cut: false,
             focus_elsewhere: None,
             target: Some(Ref(5)),
         }
@@ -326,6 +365,24 @@ mod tests {
 
     fn exactly(t: &str) -> Verify {
         verify(Expect::Exactly(t.into()))
+    }
+
+    #[test]
+    fn a_cut_value_leaves_the_rest_unchecked_only_when_what_it_reads_is_the_start_of_the_text() {
+        let long = "ab".repeat(300);
+        let read = |value: String| FieldView {
+            cut: true,
+            ..view(Some(&format!("{value}…")))
+        };
+        let v = exactly(&long);
+        assert!(v.unread_rest(&read(long[..512].into()), false));
+        assert!(!v.unread_rest(&read("b".repeat(512)), false));
+        assert_eq!(
+            v.verdict(&read("b".repeat(512)), false, false).verified(),
+            Some(false)
+        );
+        assert!(!v.unread_rest(&view(Some(&long[..512])), false));
+        assert!(!exactly(&long[..512]).unread_rest(&read(long[..512].into()), false));
     }
 
     #[test]
@@ -477,6 +534,7 @@ mod tests {
             found: true,
             focused: true,
             value: Some(value.into()),
+            cut: false,
             focus_elsewhere: None,
             target: Some(Ref(5)),
         };
@@ -494,6 +552,7 @@ mod tests {
             found: true,
             focused: true,
             value: Some(value.into()),
+            cut: false,
             focus_elsewhere: None,
             target: Some(Ref(5)),
         };
@@ -512,6 +571,7 @@ mod tests {
             found: true,
             focused: true,
             value: Some(value.into()),
+            cut: false,
             focus_elsewhere: None,
             target: Some(Ref(5)),
         };

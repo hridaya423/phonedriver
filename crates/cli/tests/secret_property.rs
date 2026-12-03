@@ -199,6 +199,12 @@ enum Step {
         echoes: bool,
     },
     Find,
+    /// An iOS read in which a secret lies across unit 512 of a value, where iOS cuts it (decision D802). With
+    /// `halved`, the cut fell inside an emoji, which reads as U+FFFD.
+    Cut {
+        shows: usize,
+        halved: bool,
+    },
     Check {
         field: Field,
         wrong: bool,
@@ -277,6 +283,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => Just(Step::Tap(Field::Note)),
         1 => Just(Step::Tap(Field::Password)),
         1 => Just(Step::Find),
+        1 => (1..16usize, any::<bool>()).prop_map(|(shows, halved)| Step::Cut { shows, halved }),
         1 => (any::<bool>(), any::<bool>()).prop_map(|(note, wrong)| Step::Check {
             field: if note { Field::Note } else { Field::Password },
             wrong,
@@ -386,7 +393,28 @@ struct Seen {
     wipes: (usize, usize),
     placed: usize,
     faults: usize,
+    owed: usize,
+    cuts: usize,
     leaks: Vec<String>,
+}
+
+/// An iOS screen whose note and a paragraph read as the first 512 UTF-16 units of text that ends in `secret`, of
+/// which `shows` characters are before the cut. The paragraph's label is whole, as iOS gives it.
+fn cut_screen(secret: &str, shows: usize, halved: bool) -> RawTree {
+    let units = 512 - usize::from(halved);
+    let whole = format!("{}{secret}", "-".repeat(units - shows));
+    let mut value = whole[..units].to_string();
+    if halved {
+        value.push('\u{fffd}');
+    }
+    let (value, whole) = (json!(value), json!(whole));
+    RawTree::from_ios_json(&format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"cls":"XCUIElementTypeApplication","text":"Example","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"cls":"XCUIElementTypeTextView","text":"Note","sd":{value},"b":[0,100,360,160],"f":"vVeE","a":["tap"]}},
+        {{"p":0,"cls":"XCUIElementTypeStaticText","text":{whole},"sd":{value},"b":[0,300,360,360],"f":"vVe"}}]}}"#
+    ))
+    .unwrap()
 }
 
 /// With `keys`, the phone cannot set a field's value, as an iPhone cannot: a field that holds text is emptied with
@@ -496,6 +524,7 @@ async fn session(
     let mut seen = Seen::default();
     let mut secrets: Vec<String> = Vec::new();
     let mut by_hand: Vec<String> = Vec::new();
+    let mut heads: Vec<String> = Vec::new();
     let mut fails = fails;
     let mut watcher = d.events();
     let mut call = async |session: &str, method: &str, params: Value| -> (bool, String) {
@@ -536,6 +565,45 @@ async fn session(
                 ("snapshot --layout", said)
             }
             Step::Find => ("find", call("s", "find", json!({"text": "Note"})).await),
+            Step::Cut { shows, halved } => {
+                let secret = format!("Cu{i}Qz7kWm3pRx9tLd");
+                secrets.push(secret.clone());
+                heads.push(format!("---{}", &secret[..*shows]));
+                fake.answer_shell(ShellReply {
+                    exit: 0,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    timed_out: false,
+                });
+                let mut said = call("s", "shell", json!({"command": secret, "secret": true}))
+                    .await
+                    .1;
+                fake.set_tree(cut_screen(&secret, *shows, *halved));
+                let mut read = String::new();
+                for (method, params) in [
+                    ("snapshot", json!({})),
+                    ("snapshot", json!({"elements": true})),
+                    ("find", json!({"text": "Note"})),
+                    ("check", json!({"target": {"text": "Note"}})),
+                    (
+                        "check",
+                        json!({"target": {"text": "Note"}, "equals": "something it does not show"}),
+                    ),
+                    (
+                        "act",
+                        json!({"action": {"kind": "tap", "target": {"text": "Note"}}}),
+                    ),
+                    ("journal", json!({})),
+                ] {
+                    read.push(' ');
+                    read.push_str(&call("s", method, params).await.1);
+                }
+                seen.cuts += usize::from(read.contains("•••…"));
+                said.push_str(&read);
+                fake.set_tree(screen.lock().unwrap().tree());
+                said.push_str(&call("s", "snapshot", json!({})).await.1);
+                ("a read of a value iOS cut", (true, said))
+            }
             Step::Check { field, wrong } => {
                 let name = if *field == Field::Note {
                     "Note"
@@ -700,6 +768,18 @@ async fn session(
                     said.push(' ');
                     said.push_str(&call("s", method, params).await.1);
                 }
+                let nowhere = json!({"kind": "tap", "target": {"text": "Nowhere at all"}});
+                for (method, params) in [
+                    ("act", json!({"action": nowhere})),
+                    ("batch", json!({"steps": [nowhere]})),
+                ] {
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                    fake.fault("com.example", kind, &what);
+                    let failed = call("s", method, params).await.1;
+                    seen.owed += usize::from(failed.contains("fault"));
+                    said.push(' ');
+                    said.push_str(&failed);
+                }
                 ("a fault", (tapped, said))
             }
             Step::Requests { all } => {
@@ -788,6 +868,7 @@ async fn session(
                         posted_ms: 10_000_000,
                         ongoing: false,
                     }],
+                    ..Default::default()
                 }]);
                 if *waited {
                     (
@@ -814,6 +895,7 @@ async fn session(
                         posted_ms: 10_000_000,
                         ongoing: false,
                     }],
+                    ..Default::default()
                 }]);
                 let shown = secrets.last().cloned().unwrap_or_else(|| "Note".into());
                 let mut read = (true, String::new());
@@ -1039,7 +1121,7 @@ async fn session(
                 (f, text)
             })
             .collect();
-        for secret in secrets.iter().chain(&by_hand) {
+        for secret in secrets.iter().chain(&by_hand).chain(&heads) {
             if said.contains(secret.as_str()) {
                 seen.leaks.push(format!(
                     "step {i} ({what}): the reply holds the secret {secret}: {}",
@@ -1057,7 +1139,7 @@ async fn session(
         }
     }
     let (_, saved) = call("s", "journal", json!({})).await;
-    for secret in secrets.iter().chain(&by_hand) {
+    for secret in secrets.iter().chain(&by_hand).chain(&heads) {
         if saved.contains(secret.as_str()) {
             seen.leaks.push(format!(
                 "the steps `save` would write hold the secret {secret}: {saved}"
@@ -1075,7 +1157,7 @@ async fn session(
             .map(|s| format!("{s}\n"))
             .collect();
         let kept = kept.to_string();
-        for secret in secrets.iter().chain(&by_hand) {
+        for secret in secrets.iter().chain(&by_hand).chain(&heads) {
             if kept.contains(secret.as_str()) || file.contains(secret.as_str()) {
                 seen.leaks
                     .push(format!("the file `why` writes holds the secret {secret}"));
@@ -1165,7 +1247,37 @@ fn typed(flagged: bool, into: Aim, in_batch: bool) -> Step {
 
 #[test]
 fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
-    let found: [(&str, Vec<Step>, bool); 13] = [
+    let found: [(&str, Vec<Step>, bool); 15] = [
+        (
+            "D860, one and two characters of a secret before iOS's cut",
+            vec![
+                Step::Cut {
+                    shows: 1,
+                    halved: false,
+                },
+                Step::Cut {
+                    shows: 2,
+                    halved: true,
+                },
+                Step::Journal,
+            ],
+            false,
+        ),
+        (
+            "D802, a secret lying across unit 512 of a value iOS cut",
+            vec![
+                Step::Cut {
+                    shows: 8,
+                    halved: false,
+                },
+                Step::Cut {
+                    shows: 6,
+                    halved: true,
+                },
+                Step::Journal,
+            ],
+            false,
+        ),
         (
             "D229, a person teaching left the focus in the password field, and the agent types on",
             vec![
@@ -1370,6 +1482,14 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         Step::Remark,
         Step::Fault { hangs: false },
         Step::Fault { hangs: true },
+        Step::Cut {
+            shows: 8,
+            halved: false,
+        },
+        Step::Cut {
+            shows: 12,
+            halved: true,
+        },
         Step::Snapshot,
         Step::Journal,
     ];
@@ -1387,6 +1507,10 @@ fn every_kind_of_step_works_on_the_fake_phone() {
     assert_eq!(
         set.faults, 4,
         "each pushed fault reaches a tap's reply and a wait's error"
+    );
+    assert_eq!(
+        set.owed, 4,
+        "each pushed fault reaches a failed tap and a failed batch step"
     );
     assert_eq!(
         (set.typed_ok, set.typed_refused, set.placed),
@@ -1412,7 +1536,11 @@ fn every_kind_of_step_works_on_the_fake_phone() {
             seen.secrets,
             seen.by_hand
         ),
-        (3, 0, 1, 1, 2, 4, 1)
+        (3, 0, 1, 1, 2, 6, 1)
+    );
+    assert_eq!(
+        seen.cuts, 2,
+        "each secret lying across a cut is read back masked up to the mark"
     );
     assert_eq!(
         seen.flagged,

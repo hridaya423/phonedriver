@@ -247,6 +247,7 @@ async fn notifications_of_apps_outside_the_scope_are_not_listed_and_not_waited_f
             notice("com.chat", SECRET),
             notice("com.mine", "Build passed"),
         ],
+        ..Default::default()
     }]);
     let r = ok(&d, "notifications", json!({})).await;
     assert_eq!(r["lines"].as_array().unwrap().len(), 1, "{r}");

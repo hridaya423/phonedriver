@@ -107,6 +107,17 @@ impl Failure {
         }
     }
 
+    /// The app that crashed or stopped answering, in the lines a reply says it with, when this failure is the reply
+    /// that does (decision D835).
+    pub fn fault(&self) -> Option<String> {
+        let Failure::Rpc(e) = self else { return None };
+        let crashed = serde_json::from_value(e.data.get("fault")?.clone()).ok()?;
+        Some(crate::commands::fault_lines(
+            &crashed,
+            e.data["simulator"] == true,
+        ))
+    }
+
     /// The screen a failed action came back with, under the heading a failed batch uses.
     pub fn screen(&self) -> Option<String> {
         let Failure::Rpc(e) = self else { return None };
@@ -141,7 +152,7 @@ impl Failure {
         Some(serde_json::json!({"ok": false, "assertions": list}))
     }
 
-    /// `needs_user` and `user_stopped` are 3, `device_gone` and `no_device` are 4, `needs_approval` is 5, a failed
+    /// `needs_user` and `user_stopped` are 3, `device_gone`, `interrupted` and `no_device` are 4, `needs_approval` is 5, a failed
     /// `assert` is 6 (a test that failed, not a run that could not run), everything else is 1.
     pub fn exit_code(&self) -> u8 {
         match self {
@@ -149,7 +160,7 @@ impl Failure {
                 -32005 | -32031 => 3,
                 -32019 => 5,
                 -32032 => 6,
-                -32003 | -32001 | -32040 => 4,
+                -32003 | -32001 | -32033 | -32040 => 4,
                 _ => 1,
             },
             Failure::Local(_) | Failure::Report(_) => 1,

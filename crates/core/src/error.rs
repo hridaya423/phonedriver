@@ -571,6 +571,10 @@ pub enum Error {
     AutomationConflict { holder: String },
     #[error("connection error: {detail}")]
     Transport { detail: String },
+    /// The connection to the device dropped during an input that is not sent again, so it may or may not have landed;
+    /// `detail` is the whole message (decisions D740, D741).
+    #[error("{detail}")]
+    Interrupted { detail: String },
     /// The device answered and did not do what was asked; `detail` is the whole message.
     #[error("{detail}")]
     Refused { detail: String },
@@ -787,6 +791,7 @@ impl Error {
             Error::NotFocused { .. } => -32023,
             Error::PointOffScreen { .. } => -32024,
             Error::Refused { .. } => -32025,
+            Error::Interrupted { .. } => -32033,
             Error::Crashed { .. } => -32026,
             Error::NotAsExpected { .. } => -32027,
             Error::NotPicked { .. } => -32028,
@@ -1108,6 +1113,10 @@ impl Error {
             Error::Refused { detail } if detail.starts_with("no source line for") && detail.contains("this device gives no source lines") => "Nothing was changed, and asking again gives the same answer: a Flutter or React Native debug build and layout views on Android give lines of code, this device does not, and `snapshot` and `tap` work on this screen as they are.".into(),
             Error::Refused { detail } if detail.starts_with("no source line for") => "Nothing was changed: the message says what the app or the project needs, and `snapshot` and `tap` work on this screen as they are.".into(),
             Error::Refused { .. } => String::new(),
+            Error::Interrupted { .. } => {
+                "Run `phonedriver snapshot` to see what landed, and run the call again only if it did not."
+                    .into()
+            }
         }
     }
 
@@ -1404,6 +1413,9 @@ mod tests {
                 detail: "battery_saver_screen/battery_saver was not set: Preference not enabled"
                     .into(),
             },
+            Error::Interrupted {
+                detail: "the connection dropped during this tap".into(),
+            },
             Error::NotPicked {
                 detail: "no calendar with dated days is on screen".into(),
             },
@@ -1457,6 +1469,7 @@ mod tests {
             Error::NotFocused { .. } => (-32023, "not_focused"),
             Error::PointOffScreen { .. } => (-32024, "point_off_screen"),
             Error::Refused { .. } => (-32025, "refused"),
+            Error::Interrupted { .. } => (-32033, "interrupted"),
             Error::Crashed { .. } => (-32026, "crashed"),
             Error::NotAsExpected { .. } => (-32027, "not_as_expected"),
             Error::NotPicked { .. } => (-32028, "not_picked"),

@@ -98,6 +98,7 @@ type OpenHook = Box<dyn Fn(&str) -> Option<String> + Send>;
 pub struct FakeDevice {
     info: DeviceInfo,
     back_via: Option<&'static str>,
+    selects_to_erase: bool,
     bars: Vec<Rect>,
     web_page_lags: bool,
     shared_model: Option<String>,
@@ -126,6 +127,7 @@ pub struct FakeDevice {
     shortcut_opens: Mutex<Option<AppId>>,
     display: Mutex<Option<Size>>,
     zones: Mutex<Vec<Rect>>,
+    overlays: Mutex<Vec<(&'static str, Rect)>>,
     zone_reads: std::sync::atomic::AtomicUsize,
     landing: Mutex<std::time::Duration>,
     lost_inputs: Mutex<Vec<Error>>,
@@ -168,7 +170,10 @@ pub struct FakeDevice {
     on_field: Mutex<Option<FieldHook>>,
     late_next: std::sync::atomic::AtomicBool,
     late: std::sync::atomic::AtomicBool,
+    tree_failures: Mutex<Vec<Error>>,
     text_failures: Mutex<Vec<Error>>,
+    text_drops: Mutex<Vec<Error>>,
+    key_failures: Mutex<Vec<Error>>,
     on_gesture: Mutex<Option<GestureHook>>,
     on_launch: Mutex<Option<LaunchHook>>,
     hidden: Option<u32>,
@@ -232,6 +237,7 @@ impl FakeDevice {
     pub fn new(trees: Vec<RawTree>) -> FakeDevice {
         FakeDevice {
             back_via: None,
+            selects_to_erase: false,
             bars: Vec::new(),
             web_page_lags: false,
             shared_model: None,
@@ -277,6 +283,7 @@ impl FakeDevice {
             shortcut_opens: Mutex::new(None),
             display: Mutex::new(None),
             zones: Mutex::new(Vec::new()),
+            overlays: Mutex::new(Vec::new()),
             zone_reads: Default::default(),
             landing: Default::default(),
             lost_inputs: Default::default(),
@@ -319,7 +326,10 @@ impl FakeDevice {
             on_field: Mutex::new(None),
             late_next: std::sync::atomic::AtomicBool::new(false),
             late: std::sync::atomic::AtomicBool::new(false),
+            tree_failures: Mutex::new(Vec::new()),
             text_failures: Mutex::new(Vec::new()),
+            text_drops: Mutex::new(Vec::new()),
+            key_failures: Mutex::new(Vec::new()),
             on_gesture: Mutex::new(None),
             on_launch: Mutex::new(None),
             hidden: None,
@@ -385,6 +395,11 @@ impl FakeDevice {
         self
     }
 
+    /// What the system draws over the app for a moment from now on, each with its kind.
+    pub fn set_overlays(&self, overlays: Vec<(&'static str, Rect)>) {
+        *lock(&self.overlays) = overlays;
+    }
+
     /// The picture `screenshot()` returns from now on.
     pub fn set_screenshot(&self, image: Image) {
         *lock(&self.shot) = Some(image);
@@ -411,6 +426,11 @@ impl FakeDevice {
         *lock(&self.launch_failures) = errors.into_iter().rev().collect();
     }
 
+    /// The next `tree()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_trees(&self, errors: Vec<Error>) {
+        *lock(&self.tree_failures) = errors.into_iter().rev().collect();
+    }
+
     /// The next `page()` calls fail with these errors, in order, before one succeeds.
     pub fn fail_pages(&self, errors: Vec<Error>) {
         *lock(&self.page_failures) = errors.into_iter().rev().collect();
@@ -419,6 +439,16 @@ impl FakeDevice {
     /// The next `text()` calls fail with these errors, in order, before one succeeds.
     pub fn fail_text(&self, errors: Vec<Error>) {
         *lock(&self.text_failures) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `text()` calls take effect and then fail with these errors: the reply was lost, not the text.
+    pub fn drop_after_text(&self, errors: Vec<Error>) {
+        *lock(&self.text_drops) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `key()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_keys(&self, errors: Vec<Error>) {
+        *lock(&self.key_failures) = errors.into_iter().rev().collect();
     }
 
     /// `"tree"` and `"screenshot"` in the order the device was asked, to tell what a screenshot was taken after.
@@ -575,6 +605,12 @@ impl FakeDevice {
     }
 
     /// `back` answers that it went back this way, as an iPhone's `edge-swipe`.
+    /// A device that empties a field with one select-all when sent a long run of backspaces, as the iOS runner does.
+    pub fn erasing_by_selecting(mut self) -> FakeDevice {
+        self.selects_to_erase = true;
+        self
+    }
+
     pub fn with_back_via(mut self, via: &'static str) -> FakeDevice {
         self.back_via = Some(via);
         self
@@ -1147,6 +1183,9 @@ impl Device for FakeDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
     }
+    async fn overlays(&self) -> Vec<(&'static str, Rect)> {
+        lock(&self.overlays).clone()
+    }
     async fn gesture_zones(&self) -> Vec<Rect> {
         self.zone_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1215,6 +1254,9 @@ impl Device for FakeDevice {
     async fn tree(&self) -> Result<RawTree> {
         lock(&self.order).push("tree");
         lock(&self.reads_may_rest).push(self.looking.load(std::sync::atomic::Ordering::SeqCst));
+        if let Some(e) = lock(&self.tree_failures).pop() {
+            return Err(e);
+        }
         self.tree_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         for event in lock(&self.during_tree).drain(..) {
@@ -1418,6 +1460,9 @@ impl Device for FakeDevice {
     }
 
     async fn key(&self, k: Key) -> Result<()> {
+        if let Some(e) = lock(&self.key_failures).pop() {
+            return Err(e);
+        }
         self.sent_keys();
         self.record(Call::Key(k))
     }
@@ -1429,6 +1474,10 @@ impl Device for FakeDevice {
 
     fn key_maybe_twice(&self) -> bool {
         self.late.swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn long_erase_empties(&self) -> bool {
+        self.selects_to_erase
     }
 
     fn system_bars(&self) -> Vec<Rect> {
@@ -1509,7 +1558,8 @@ impl Device for FakeDevice {
             });
             tokio::time::sleep(confirmed.saturating_sub(shown)).await;
         }
-        self.record(Call::Text(t))
+        self.record(Call::Text(t))?;
+        lock(&self.text_drops).pop().map_or(Ok(()), Err)
     }
 
     async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {

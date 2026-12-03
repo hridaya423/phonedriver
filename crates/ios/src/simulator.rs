@@ -48,15 +48,31 @@ impl Simulator {
     }
 }
 
-/// Whether `udid` is a Simulator that is shut down. `xcodebuild` boots a shut-down destination for its test run, so a
-/// runner is not started on one: a Simulator a person shut down stays shut down until they boot it.
+/// Whether `udid` is a Simulator that is shut down.
 pub async fn shut_down(udid: &str) -> bool {
+    any_listing(|json| state_of(json, udid).as_deref() == Some("Shutdown")).await
+}
+
+/// Whether `udid` is a Simulator that is shut down or shutting down. `xcodebuild` boots such a destination for its
+/// test run, so a runner is not started on one: a Simulator a person shut down stays shut down until they boot it.
+pub async fn going_down(udid: &str) -> bool {
+    any_listing(|json| off_or_going_off(json, udid)).await
+}
+
+async fn any_listing(holds: impl Fn(&str) -> bool) -> bool {
     let Ok(listings) = in_every_set(&["list", "devices", "-j"]).await else {
         return false;
     };
-    listings
-        .iter()
-        .any(|json| state_of(json, udid).as_deref() == Some("Shutdown"))
+    listings.iter().any(|json| holds(json))
+}
+
+/// Observed on an iOS 26.5 Simulator: the helper that follows its screen ends about 0.7 s after the state turns
+/// `Shutting Down`, and a runner started then boots the Simulator again (decision D797).
+fn off_or_going_off(json: &str, udid: &str) -> bool {
+    matches!(
+        state_of(json, udid).as_deref(),
+        Some("Shutdown" | "Shutting Down")
+    )
 }
 
 /// The state `simctl list devices -j` gives `udid`: `Booted`, `Shutdown`, `Booting`, `Shutting Down`.
@@ -822,6 +838,18 @@ pub fn check_push_payload(payload: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_simulator_shutting_down_counts_as_shut_down() {
+        let json = r#"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-5":[
+            {"udid":"A1","state":"Booted"},{"udid":"B2","state":"Shutting Down"},
+            {"udid":"C3","state":"Shutdown"},{"udid":"D4","state":"Booting"}]}}"#;
+        let off: Vec<&str> = ["A1", "B2", "C3", "D4", "E5"]
+            .into_iter()
+            .filter(|udid| super::off_or_going_off(json, udid))
+            .collect();
+        assert_eq!(off, ["B2", "C3"]);
+    }
+
     #[test]
     fn a_simulators_state_is_read_from_the_device_list() {
         let json = r#"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-26-5":[

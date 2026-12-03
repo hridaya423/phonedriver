@@ -628,12 +628,23 @@ pub trait Device: Send + Sync {
     async fn gesture_zones(&self) -> Vec<Rect> {
         Vec::new()
     }
+    /// What the system draws over the app for a moment right now, in points, with its shadow: each Android toast
+    /// (`toast`), such as the "pasted from your clipboard" bubble, and a heads-up notification (`notification`). Empty
+    /// where the platform names none.
+    async fn overlays(&self) -> Vec<(&'static str, Rect)> {
+        Vec::new()
+    }
     async fn key(&self, k: Key) -> Result<()>;
     async fn button(&self, b: Button) -> Result<()>;
     /// Whether a key sent since the last call waited past the time an app gives the keyboard to answer it (2.5 s on
     /// Android): the app then handles the key itself and handles it again when the keyboard answers (decision D319).
     /// Reading it forgets it.
     fn key_maybe_twice(&self) -> bool {
+        false
+    }
+    /// Whether more than [`LONG_ERASE`] backspaces sent at once empty the focused field whatever it holds, because
+    /// the device selects all and deletes once.
+    fn long_erase_empties(&self) -> bool {
         false
     }
     /// Opens `url`, in `app` when given, and returns the app that handles it when the platform says which.

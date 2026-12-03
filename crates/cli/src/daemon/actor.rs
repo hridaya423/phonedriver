@@ -15,6 +15,7 @@ use phonedriver_core::device::{
 use phonedriver_core::diff::{Change, DiffOrFull, Field, diff, drop_echo, drop_set};
 use phonedriver_core::element::{Actions, Element, ElementState, Ref, Role, Source};
 use phonedriver_core::error::{Category, Direction, Error, Op, ScrollEnd, UserAction};
+use phonedriver_core::fault::Fault;
 use phonedriver_core::geometry::{Point, Rect, Size};
 use phonedriver_core::gesture;
 use phonedriver_core::network::LogWait;
@@ -53,8 +54,8 @@ use crate::wire::{
     BatchResult, BuildParams, CheckParams, ClipboardParams, Crashed, FindParams, JournalParams,
     Kind, LogsParams, NotificationsParams, Observation, OnScreen, PageParams, PinchDirection,
     RecordAction, RecordParams, ScreenshotParams, ScreenshotResult, SettingParams, ShellParams,
-    ShellResult, SnapshotParams, Step, StepFailure, StepResult, Target, TypeMode, VpnState,
-    WaitCondition, WaitParams,
+    ShellResult, SnapshotParams, Step, StepFailure, StepResult, Target, Transient, TypeMode,
+    VpnState, WaitCondition, WaitParams,
 };
 
 pub const LEASE_TTL: Duration = Duration::from_secs(600);
@@ -438,6 +439,7 @@ pub fn spawn(
         recent: None,
         during: Vec::new(),
         ready: None,
+        typing: None,
         frame_seq: None,
         seen: None,
         frames_missed: false,
@@ -480,7 +482,10 @@ pub fn spawn(
         window_heard_at: Vec::new(),
         power_heard: false,
         working_on: None,
-        faults_said: None,
+        faults_said: Vec::new(),
+        asked: Vec::new(),
+        owed: None,
+        stuck: None,
         crashes_said: Default::default(),
         apps: Arc::default(),
         reshaped: None,
@@ -661,6 +666,8 @@ struct Actor {
     /// What the step after the one in hand will touch (`ActParams::next`), and whether it was missing from the
     /// screen before this one, so that its showing up is this step's doing.
     ready: Option<(crate::wire::Next, bool)>,
+    /// What the `type` in hand has set out to send, until it ends (decision D740).
+    typing: Option<typing::Typing>,
     /// The number of the last frame this actor was told of. The frame channel keeps only the newest frame, so a
     /// jump in the numbers means frames went by unseen, and where they drew is not known.
     frame_seq: Option<u64>,
@@ -738,8 +745,14 @@ struct Actor {
     power_heard: bool,
     /// The app the action in hand is on, whose ANR ends the wait for its reply.
     working_on: Option<String>,
-    /// Up to when the pushed crashes and ANRs have been said in a reply (decision D682).
-    faults_said: Option<Instant>,
+    /// The pushed faults a reply has held (decision D835).
+    faults_said: Vec<Fault>,
+    /// The apps the last action asked about: the one in front before it, the one it launched, the one in front after.
+    asked: Vec<String>,
+    /// What the failed action just run has to say of a crash, for the reply that prints the failure.
+    owed: Option<Crashed>,
+    /// The app of this call that was declared unanswering: nothing more of its screen is read (decision D834).
+    stuck: Option<Crashed>,
     /// The crashes read from the log that a reply has named, by app and process.
     crashes_said: HashSet<(String, u32)>,
     /// The apps this connection's device listed, kept for names it holds exactly (`app_named`). The list read at
@@ -1251,6 +1264,7 @@ impl Actor {
         display: DisplayMode,
         call: Call,
     ) -> Result<Value, Error> {
+        self.stuck = None;
         if matches!(call, Call::ProfileEnd) {
             let mut reply = json!({});
             self.end_profile(&mut reply).await;
@@ -1594,8 +1608,19 @@ impl Actor {
                     .perf_begin(asks_perf(&p.expect), Some(&p.action))
                     .await?;
                 let mut done = match self.act(s, p).await {
-                    Ok(done) => done,
-                    Err(e) => return Err(self.with_screen(s, e).await),
+                    Ok(done) => {
+                        if let Some(c) = &done.crashed {
+                            self.said(c, began);
+                        }
+                        done
+                    }
+                    Err(e) => {
+                        if let Some(c) = self.owed.take() {
+                            self.said(&c, began);
+                            self.settles.push(json!({"fault": c}));
+                        }
+                        return Err(self.with_screen(s, e).await);
+                    }
                 };
                 done.observation.empty = nothing_to_act_on(s);
                 let mut reply = self.with_requests(s, to_value(done), began, all).await;
@@ -1605,7 +1630,23 @@ impl Actor {
                 self.perf_end(s, perf, reply).await
             }
             Call::Wait(p) => {
-                let mut done = self.wait(s, p).await?;
+                let began = Instant::now();
+                self.owed = None;
+                let mut done = match self.wait(s, p).await {
+                    Ok(done) => {
+                        if let Some(c) = &done.crashed {
+                            self.said(c, began);
+                        }
+                        done
+                    }
+                    Err(e) => {
+                        if let Some(c) = self.owed.take() {
+                            self.said(&c, began);
+                            self.settles.push(json!({"fault": c}));
+                        }
+                        return Err(e);
+                    }
+                };
                 done.observation.empty = nothing_to_act_on(s);
                 to_value(done)
             }
@@ -2156,9 +2197,15 @@ fn is_secure(e: &Element) -> bool {
     e.role == Role::SecureField || e.state.contains(ElementState::PASSWORD)
 }
 
+/// The device handed over only the start of its value.
+fn is_cut(e: &Element) -> bool {
+    e.state.contains(ElementState::CUT)
+}
+
 fn withhold(e: Error, secure: bool) -> Error {
     match e {
-        Error::Transport { .. } if secure => Error::Transport {
+        // adb's own refusal of a dropped transport holds no text, and the type is answered by what it says.
+        Error::Transport { .. } if secure && !super::dropped(&e) => Error::Transport {
             detail: "typing failed; the device's message is withheld because the text is secret"
                 .into(),
         },
@@ -2443,7 +2490,7 @@ fn approved_summary(summary: String, note: Option<&str>) -> String {
 fn field_shows(now: Option<&Rendered>, field: Option<Ref>, text: &str) -> bool {
     now.zip(field)
         .and_then(|(n, r)| n.index_of(r).map(|i| &n.elements[i]))
-        .is_none_or(|e| e.value.as_deref().unwrap_or_default() == text)
+        .is_none_or(|e| e.value_read().unwrap_or_default() == text)
 }
 
 /// The field offers to have its text set and is not in a web page, whose fields keep paste and keys.

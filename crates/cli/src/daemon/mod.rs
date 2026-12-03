@@ -298,9 +298,10 @@ fn repeatable(method: &str, params: &Value) -> Option<Call> {
         "wait" => Call::Wait(rpc::params(params).ok()?),
         "check" => Call::Check(rpc::params(params).ok()?),
         "assert" => Call::Assert(rpc::params(params).ok()?),
+        "sense" => Call::Sense(rpc::params(params).ok()?),
         "act" => {
             let act: ActParams = rpc::known(params).ok()?;
-            if !matches!(act.action, Action::Launch { restart: true, .. }) {
+            if !repeats_after_a_drop(&act.action) {
                 return None;
             }
             Call::Act(act)
@@ -309,9 +310,19 @@ fn repeatable(method: &str, params: &Value) -> Option<Call> {
     })
 }
 
+/// Whether the daemon runs `action` once more after a drop (see `repeatable`).
+pub(crate) fn repeats_after_a_drop(action: &Action) -> bool {
+    matches!(action, Action::Launch { restart: true, .. })
+}
+
 /// Whether `name` is this device's id (with or without its prefix) or its model in any case.
 pub fn named(name: &str, id: &str, model: &str) -> bool {
     names(id, name) || model.eq_ignore_ascii_case(name)
+}
+
+/// Whether `name` is the name `devices` prints for a Simulator, in any case. `boot` and `fork` take it too.
+pub(crate) fn called(l: &Listed, name: &str) -> bool {
+    l.id.starts_with("sim:") && l.model.eq_ignore_ascii_case(name)
 }
 
 pub(crate) fn names(id: &str, requested: &str) -> bool {
@@ -472,7 +483,7 @@ impl Daemon {
         self.secrets.with(carried.clone());
         let seen =
             watch::on_a_device(method).then(|| watch::Seen::new(self.watchers.next_action()));
-        let (mut result, phases, settles, mut seen) = SEEN
+        let (mut result, phases, mut settles, mut seen) = SEEN
             .scope(
                 std::cell::RefCell::new(seen),
                 PHASES.scope(
@@ -491,6 +502,14 @@ impl Daemon {
             .await;
         if let Ok(reply) = &mut result {
             self.tell_unread_once(session, reply);
+        }
+        if let Some(at) = settles.iter().position(|v| v.get("fault").is_some()) {
+            let mut note = settles.remove(at);
+            if let Err(e) = &mut result
+                && let Some(data) = e.data.as_object_mut()
+            {
+                data.insert("fault".into(), note["fault"].take());
+            }
         }
         let secrets = self.secrets.with(carried);
         if matches!(method, "journal" | "teach")
@@ -1017,7 +1036,7 @@ impl Daemon {
                     sent => sent?,
                 };
                 match (method, reply.get("stopped")) {
-                    ("act", Some(stop)) => Err(set_stopped(stop, &reply)),
+                    ("act", Some(stop)) => Err(set_stopped(stop, &reply, id.starts_with("sim:"))),
                     _ => Ok(reply),
                 }
             }
@@ -1247,6 +1266,24 @@ impl Daemon {
             Some(r) => match list.iter().find(|l| names(&l.id, r)) {
                 Some(l) => Ok(l.id.clone()),
                 None => {
+                    let called: Vec<&str> = list
+                        .iter()
+                        .filter(|l| called(l, r))
+                        .map(|l| l.id.as_str())
+                        .collect();
+                    match called.as_slice() {
+                        [] => {}
+                        [one] => return Ok(one.to_string()),
+                        several => {
+                            return Err(Error::Refused {
+                                detail: format!(
+                                    "{} Simulators are called \"{r}\": {}; name one by its id",
+                                    several.len(),
+                                    several.join(", ")
+                                ),
+                            });
+                        }
+                    }
                     let list = self.source.list_asking(&|_| false, Asked::Named(r)).await?;
                     Err(Error::NoDevice {
                         requested: Some(r.to_string()),
@@ -2043,7 +2080,7 @@ fn act_error(e: &serde_json::Error, params: &Value) -> RpcError {
 
 /// The reply of a `set` that stopped, as the error of the field it could not set: its code and message, and in
 /// `data` where it stopped (`set`) and the screen after it.
-fn set_stopped(stop: &Value, reply: &Value) -> RpcError {
+fn set_stopped(stop: &Value, reply: &Value, simulator: bool) -> RpcError {
     let code = stop["error"]["code"].as_i64().unwrap_or(-32603) as i32;
     let message = stop["error"]["message"].as_str().unwrap_or_default();
     let mut data = stop["error"]["data"].clone();
@@ -2054,6 +2091,12 @@ fn set_stopped(stop: &Value, reply: &Value) -> RpcError {
             .filter(|text| !text.is_empty())
         {
             data.insert("screen".into(), json!(screen));
+        }
+        if let Some(crashed) = reply.get("crashed") {
+            data.insert("fault".into(), crashed.clone());
+            if simulator {
+                data.insert("simulator".into(), json!(true));
+            }
         }
     }
     RpcError::new(code, message, data)

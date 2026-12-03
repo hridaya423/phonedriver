@@ -1207,6 +1207,7 @@ async fn notifications_are_listed_by_snapshot_and_waited_for_by_wait_and_stay_ou
             posted_ms: 9_999_500,
             ongoing: false,
         }],
+        ..Default::default()
     }]);
     let rig = rig_with(fake).await;
     let r = rig.call("snapshot", json!({"notifications": true})).await;

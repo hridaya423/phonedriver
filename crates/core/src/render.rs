@@ -600,13 +600,15 @@ impl Rendered {
 
     /// The id a line names a control by, when it has no other name (decision D245): no label and no hint, it takes a
     /// tap, a long press or text, no other element has that id, and it has no spaces, so `#` and it make one target (an
-    /// iOS identifier can be a sentence). An Android id shows without its `<package>:id/`, and only when the package is
-    /// the app in front: the framework's `android:id/…` and a widget's ids are not names.
+    /// iOS identifier can be a sentence), and holds no UUID, which an app makes anew and nothing can aim with later
+    /// (decision D796). An Android id shows without its `<package>:id/`, and only when the package is the app in front:
+    /// the framework's `android:id/…` and a widget's ids are not names.
     pub fn shown_id<'a>(&self, e: &'a Element) -> Option<&'a str> {
         let id = e.id.as_deref()?;
         if e.label.is_some()
             || e.hint.is_some()
             || id.contains(char::is_whitespace)
+            || holds_uuid(id)
             || !e
                 .actions
                 .intersects(Actions::TAP | Actions::LONG_PRESS | Actions::EDIT)
@@ -750,6 +752,16 @@ fn pressable(e: &Element) -> bool {
     e.actions.intersects(Actions::TAP | Actions::LONG_PRESS)
 }
 
+/// Whether `s` holds a UUID: 8-4-4-4-12 hexadecimal digits.
+fn holds_uuid(s: &str) -> bool {
+    s.as_bytes().windows(36).any(|w| {
+        w.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
+    })
+}
+
 /// The value as shown: masked for secure fields, omitted when the state word already says it.
 pub fn shown_value(e: &Element) -> Option<String> {
     let v = e.value.as_deref()?;
@@ -778,7 +790,10 @@ fn second_text(e: &Element, max: usize) -> Option<String> {
         let Some(label) = e.label.as_deref().map(bare) else {
             return false;
         };
-        let value = bare(value);
+        let value = match value.strip_suffix('…') {
+            Some(read) if e.state.contains(ElementState::CUT) => bare(read),
+            _ => bare(value),
+        };
         label == value
             || (!e.role.is_text_entry()
                 && value.chars().count() >= CUT_VALUE
@@ -1091,6 +1106,27 @@ mod tests {
         }
         let share = r.elements.iter().find(|e| e.r#ref.0 == 1).unwrap();
         assert!(share.has_id("icon.share") && !share.has_id("share"));
+    }
+
+    /// Safari on an iPhone held sideways names each tab by its UUID and state: about 150 characters on a line, that no
+    /// one can aim with in a later run.
+    #[test]
+    fn an_identifier_that_holds_a_uuid_is_not_printed() {
+        let tree = RawTree::from_ios_json(
+            r#"{"app":{"bundle_id":"com.apple.mobilesafari","pid":1},"nodes":[
+            {"p":-1,"cls":"XCUIElementTypeApplication","text":"Safari","b":[0,0,874,402],"f":"vVe"},
+            {"p":0,"cls":"XCUIElementTypeButton","id":"TabBarTab?isActive=false&UUID=01234567-89AB-CDEF-0123-456789ABCDEF&isPinned=false","a":["tap"],"b":[16,64,144,100],"f":"vVe"},
+            {"p":0,"cls":"XCUIElementTypeButton","id":"tab-2026-12-03","a":["tap"],"b":[150,64,300,100],"f":"vVe"}
+        ]}"#,
+        )
+        .unwrap();
+        let nodes = prune(&tree);
+        let refs = RefTable::default().assign(&tree, &nodes);
+        let text = Rendered::build(nodes, &refs, header())
+            .text(&Filters::default())
+            .unwrap();
+        assert!(!text.contains("01234567"), "{text}");
+        assert!(text.contains("@e2 button #tab-2026-12-03"), "{text}");
     }
 
     #[test]
@@ -1688,6 +1724,22 @@ mod tests {
         let first = text.lines().find(|l| l.starts_with("@e1 ")).unwrap();
         assert!(first.ends_with("chars)\""), "{text}");
         assert!(text.contains("textbox \"Search\" \"Sea\""), "{text}");
+    }
+
+    #[test]
+    fn a_value_ios_cut_at_512_units_still_repeats_the_label_it_starts() {
+        let body = "abcdefghij".repeat(60);
+        let r = RawTree::from_ios_json(&format!(
+            r#"{{"nodes":[{{"p":-1,"cls":"XCUIElementTypeStaticText","text":"{body}","sd":"{}","b":[0,100,400,140],"f":"vVe"}}]}}"#,
+            &body[..512]
+        ))
+        .unwrap();
+        let nodes = prune(&r);
+        let refs = RefTable::default().assign(&r, &nodes);
+        let text = Rendered::build(nodes, &refs, header())
+            .text(&Filters::default())
+            .unwrap();
+        assert_eq!(text.matches("\"abcdefghij").count(), 1, "{text}");
     }
 
     #[test]

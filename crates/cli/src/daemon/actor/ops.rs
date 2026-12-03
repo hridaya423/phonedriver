@@ -1276,6 +1276,11 @@ impl Actor {
             }
             shot => shot?,
         };
+        let transient = if p.transient && p.within.is_none() && !p.unlabeled && !p.unexplained {
+            self.transient(&image).await?
+        } else {
+            Vec::new()
+        };
         if p.unexplained {
             let mut explained = now.as_ref().map(Rendered::explained).unwrap_or_default();
             let bar = self
@@ -1420,10 +1425,44 @@ impl Actor {
             marks: marked,
             status_bar: status_bar.filter(|_| whole),
             system_strip,
+            transient,
             origin,
             unlabeled: strip_refs,
             unexplained: None,
         })
+    }
+
+    /// The keyboard and what the system draws over the app for a moment on the screen `image` shows, in its pixels.
+    /// The latter are asked for first: they are gone soonest.
+    async fn transient(
+        &self,
+        image: &phonedriver_core::device::Image,
+    ) -> Result<Vec<Transient>, Error> {
+        let Some(screen) = self.live.as_ref().map(|l| l.screen()) else {
+            return Ok(Vec::new());
+        };
+        let device = self.device()?;
+        let overlays = device.overlays().await;
+        let tree = device.tree().await?;
+        let keyboard = tree
+            .windows
+            .iter()
+            .filter(|w| w.kind == "input_method")
+            .map(|w| ("keyboard", w.bounds));
+        let (x, y) = (
+            image.width as f32 / screen.w,
+            image.height as f32 / screen.h,
+        );
+        Ok(keyboard
+            .chain(overlays)
+            .map(|(kind, r)| Transient {
+                kind: kind.into(),
+                x: (r.x * x).floor(),
+                y: (r.y * y).floor(),
+                w: ((r.x + r.w) * x).ceil() - (r.x * x).floor(),
+                h: ((r.y + r.h) * y).ceil() - (r.y * y).floor(),
+            })
+            .collect())
     }
 
     /// Cuts the parts with detail outside `explained` out of a screenshot and writes each to a file (decision D224).
@@ -1481,6 +1520,7 @@ impl Actor {
             marks: None,
             status_bar: None,
             system_strip: None,
+            transient: Vec::new(),
             origin: first.map(|p| p.origin),
             unlabeled: None,
             unexplained: Some(parts),
@@ -1522,6 +1562,7 @@ impl Actor {
         tree: &RawTree,
         settle: Option<SettleLine>,
     ) -> Rendered {
+        let tree = &*self.secrets.without_cut_heads(tree);
         *self.shown.lock().unwrap_or_else(|e| e.into_inner()) = Some(tree.clone());
         let (info, screen, secure_hidden, notice) = match &self.live {
             Some(l) => (
@@ -1635,6 +1676,7 @@ fn no_picture() -> ScreenshotResult {
         marks: None,
         status_bar: None,
         system_strip: None,
+        transient: Vec::new(),
         origin: None,
         unlabeled: Some(Vec::new()),
         unexplained: None,

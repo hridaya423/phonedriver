@@ -79,6 +79,8 @@ final class Ops {
             case "notifications":
                 Input.expandNotifications();
                 return r;
+            case "active_notifications":
+                return Posted.read();
             case "calendar_names":
                 return Names.of(q.isNull("package") ? null : q.getString("package"));
             case "state":
