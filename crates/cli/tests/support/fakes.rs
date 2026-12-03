@@ -69,6 +69,12 @@ impl Device for Pixels {
     fn info(&self) -> &DeviceInfo {
         &self.1
     }
+    async fn hit(
+        &self,
+        at: phonedriver_core::geometry::Point,
+    ) -> Result<Option<phonedriver_core::geometry::Rect>, Error> {
+        self.0.hit(at).await
+    }
     async fn tree(&self) -> Result<RawTree, Error> {
         self.0.tree().await
     }

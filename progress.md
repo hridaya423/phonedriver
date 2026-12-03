@@ -9484,3 +9484,84 @@ A script found the versions, numbers, flags, file names and device names in the 
 **Not done.** `snapshot --source` is 20 ms faster than with the first D908 check, not back to before it: the listing shell call and one socket round trip remain before the tree read.
 
 **2026-12-03, compose timing merged.** `bash .context/v2/farm-test.sh ctime`: win-pc 2,900 passed, 0 failed (clippy workspace and no-android clean, SDK tools 4/0, sdk-ts 59/0, sdk-py 60); mini 2,511 passed, 0 failed, clippy clean; packaging 20/0; fmt clean. The translated READMEs now give the run counts the English one gives (three per job with phonedriver, two with the others).
+
+## hunt-ios round 22: a tap by name never lands on what lies over its target (D951, D952, 2026-12-03, branch v6/hunt-ios)
+
+Done. (1) A tap, long press, double tap, `type --into` or `clear` that names an element goes to a part of it clear of other elements that take a touch, or is refused naming the cover with a scroll hint (`core::aim`, D951). Android uses its drawing order; an iOS Simulator is asked with a hit test (`hit` in the SimIO helper) where there is none. (2) A standing order taps its own button or nothing, and never asks about another button (D952, after `roaming-fix`'s D926 finding). New testbed screens: `-tab overlay` on both platforms, `--es tab webtopscrolled` on Android.
+
+Evidence, all this session:
+- Red then green: with the new step disabled the three `daemon::` cover tests and `guard::a_tap_by_name_under_a_guarded_button_that_lies_over_it_never_reaches_the_button_unasked` failed; `guard::a_standing_order_taps_its_own_button_or_nothing_and_never_asks_about_another` answered `needs_approval` for `Place order` before the fix.
+- API 37 emulator, `-tab overlay`, app log: `tap "Order 12"` logged `Order 12`, `tap "Chat"` `Chat`, `tap "Order 13"` `Order 13`, `tap "Save"` was refused `is under the Upgrade button` and logged nothing; taps at the middles of `Order 12` and `Save` logged `Chat` and `Upgrade`.
+- iOS 26.5 Simulator, the same screen and the same results, read by the Simulator's reader and again by XCTest.
+- The header refusal of D941, live at last (API 37, `webtopscrolled`, the page lists `scrollable↑↓`): `tap` and `type --into` of a field under the header were refused `is under the page's bar`, nothing logged; after the hinted `scroll up`, `type --into` was verified and the page logged the text.
+- `verify-approval-guard`: all 14 breaks of `breaks.py` caught after D951; after D952 and the merge of `314cfcf6`, B1, B11, B12 and two hand breaks (D944's and D952's steps taken out) caught.
+- False refusals looked for: every element of the recorded screens, about 30 live Android screens (system apps, settings pages, testbed tabs) and iOS 26.5 apps with live hit tests. No refusal. The moves seen were off a link inside a Wikipedia paragraph, off an event over a Calendar hour row, inside a web page's bottom bar, and off a date dialog's buttons for Flutter's full-screen `Dismiss` barrier.
+- Whole runs on 84a823ab (merged v0.2.0 ba538dce): win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2901 passed, 0 failed, 111 ignored, both clippys, SDK tools 4, TypeScript 59, Python 60; Mac mini `-p phonedriver -p phonedriver-ios` 2511 passed, 0 failed, 124 ignored, `e2e_ios` 18/18 on iOS 26.5, clippy clean.
+- After merging v0.2.0 11aa1030 (compose timing, `hunt-android` round 9): win-pc again 2910 passed, 0 failed, 111 ignored, both clippys, SDK tools 4, TypeScript 59, Python 60. The Mac mini was not run on that tree (4.7 GB free after the run before).
+
+Not done: a physical iPhone, an iPad, landscape. D952 was not run on a device. On a physical iPhone and in web pages something that covers the whole target is still tapped (a payment or delete button there is asked about). Swipes and drags that start on an element are not moved. A blank part of a dialog over its barrier is not seen.
+
+**2026-12-03, hunt-ios round 22 merged** (D951, D952). `bash .context/v2/farm-test.sh hios22`: win-pc 2,910 passed, 0 failed (both clippys clean, SDK tools 4/0, sdk-ts 59/0, sdk-py 60); mini 2,516 passed, 0 failed, clippy clean; packaging 20/0; fmt clean. CHANGELOG D944 line narrowed to what D951 leaves (a physical iPhone and web pages).
+
+## coredevice batch 8: a window the tap brought up (D950, 2026-12-03, branch v5/coredevice-8)
+
+Done. On Android the text, its check and its second send follow the field into a window the tap opened; no second send while another field reads as focused.
+
+- Red then green: three `daemon::android_` tests (see D950); all `--test all` on the Mac mini during the change: 1686 passed, 0 failed, 89 ignored.
+- verify-secrets (the `Type` arm changed): on the Mac mini `--test all secret_property::` 4 passed, `--lib secrets` 7 passed, breaks B1 and B10 failed the check as they should.
+- API 37 emulator numbers are in D950. A first version that sent as soon as the new window's field read as focused lost 1 of 40 `--mode keys` sends; the send now waits 1 s while the tapped field is still listed.
+
+## coredevice batch 8: on the test iPhone (13 Pro Max, iOS 27.0.1, cable, no-install tier)
+
+- Installed the updated testbed (built and signed on the MacBook); binaries built on the Mac mini.
+- D891 on `-tab leaving`, current v0.2.0 (`eda5285e`): 8 of 8 `type`/`clear` into the unfocused field sent nothing (the testbed's log has no typed text): 7 `focus moved to Settings; nothing more was sent` (2.0 to 5.0 s), 1 `@e2 did not take focus after the tap, so nothing was typed` (13.7 s, the testbed still in front). The focused field was typed into and cleared 2 of 2, verified, with no tap that left.
+- Retype into a focused field, one cycle only: before D891 (`20418e12`) 1.86, 3.77, 3.49, 2.88, 1.93 s (median 2.88), verified 5 of 5; D891 (`35855691`) 7.29, 4.50, 5.64, 4.51 s (median 5.08), verified 4 of 4. The fifth D891 retype was refused (`focus moved to the home screen; nothing more was sent`): the testbed went inactive and to the background, and the phone then showed "Face Not Recognised". Not touched after that.
+- Owed: the current build's retype time in an interleaved sitting, the D925 proof (branch v5/coredevice-d925, rebased to `bb9def53`), the stuck-Shift count.
+
+Whole runs on `c82aa21b` (D950 with local v0.2.0 `895a7bde` merged): win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` 3276 passed, 0 failed, 115 ignored; SDK tools 4, TypeScript 59, Python 60. Mac mini, the same without `-p phonedriver-android`: 3065 passed, 0 failed, 124 ignored. Workspace and no-android clippy `-D warnings` clean on both; `cargo fmt --all --check` clean; packaging tests 20 passed.
+
+**2026-12-03, coredevice-8 merged** (D950). Agent whole runs on the merged tree c82aa21b: win-pc 3,276 passed, 0 failed; mini 3,065 passed, 0 failed; both clippys clean; secrets property 4/4 with B1 and B10 failing as they should. iPhone (iOS 27.0.1, cable): the focus-moved refusal sent nothing 8 of 8.
+
+## 2026-12-03: Honor X8 proofs, and D924 on MagicOS (D939), branch v9/hunt-android
+
+- **Blocker found and fixed (D939).** On `e72e45c7`, `type --into` the testbed's `leave_away` on the Honor X8 typed into Settings' search and answered `verified`, 3 of 3. `keys::same_app` read `mVisible=false` as every record's task. Red then green on the Mac mini: `cargo test --locked -p phonedriver-android --lib keys::` 1 failed, then 2 passed. Fixed build on the Honor: 6 of 6 refused (paste, keys, `--submit`), Settings' search empty each time; the focused field took `--append`, a replace and a `clear` with no tap.
+- The first `--submit` send, before the fix, left the entry `zqsubmit` in the Honor's Settings search history. It was not removed: the only control seen clears the whole history.
+- **Bars (D913, D916, portrait).** Neither the status nor the three-button bar is listed, and taps on buttons half under each bar reached them by the testbed's log. 0.1.8 passed the same checks.
+- **Under the keyboard and the bar (D886, D917).** Two rounds, 14 of 14 writes landed in the named field. 0.1.8, one round: it pressed keyboard keys while replacing and clearing (stray commas), and sent one text to the top field.
+- **Another window with focus (D948).** Behind both dialogs that let touches through, 9 aimed sends and clears were refused with nothing written; the dialog's own field still typed.
+- **A window the tap opens (D950, D949).** Sheet, picker, popup, filled popup (`--append` and replace) and a second screen took their text once, verified. `open_next` typed into the next field and said so. The field that takes no focus was refused for `type` and `clear`.
+- **Limits written to `docs/reference.md`:** the false `a dialog is in front` after tapping a filled field, and Back closing a touch-through dialog under the keyboard.
+- **Guard (D944, D951).** On `webtopbar`, `tap` and `type --into` on the field under the page's Pay button asked for approval and the testbed logged nothing; on `webtopscrolled` both were refused as under the page's bar. On `overlay`, `Order 12` was tapped beside `Chat`, `Save` under `Upgrade` was refused, nothing logged. The Honor's WebView gave the page's inputs no names, so they were tapped by ref.
+- **Landscape.** The testbed gained `?turn=side`, which turns only itself, so no system setting changed (read before and after: 1, 0, 100, 7). Taps on both half-covered buttons and `type --into` and `clear` on three fields landed in the named element. The side navigation bar was listed (D916, limit).
+- **Left on the Honor X8:** the updated testbed, the Settings search history entry named above, and probably test strings in the keyboard's clipboard suggestions. Daemon stopped, agent jar and its two marker files removed, home screen in front, upright.
+- **Gates for D939** (win-pc): `cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0; the same for `-p phonedriver --no-default-features` exit 0; `cargo test --locked -p phonedriver-android --lib` 244 passed, 0 failed, 1 ignored; `cargo fmt --all --check` clean. No whole run here.
+
+## hunt-ios round 23: popups close by name; D952 run live (D953, 2026-12-03, branch v7/hunt-ios)
+
+Done. (1) `tap "dismiss popup"` on an iOS sheet or popover goes to the far left edge, above or below what the popup lists (`core::aim::beside_popup`, D953); it aimed at the middle and the popup stayed. (2) The hint for a covered target says to close the cover where nothing scrolls. New testbed screen: iOS `-tab offers`.
+
+Evidence: red then green on win-pc, `daemon::a_tap_on_the_view_that_closes_a_popup_lands_beside_the_popup` and the hint assertion. iOS 27.0 Simulator (`pd-mb-1`): before, the half-height sheet and the date popover stayed open after `tap "dismiss popup"`; after, 2 of 2 closed each, testbed log holding only the touch. D952 on `-tab offers` with `dismiss:"Not now"`: only `Not now` logged on plain, card and clipped; hidden logged nothing and asked nothing. After an outside app switch, `type` (plain and `--secret --submit`), `type --into`, `--append`, `clear`, `press enter` and typing after the app was killed were refused; the secret was in no file under the home.
+- iOS 26.5 Simulator (the build before the merge): the same four popup closes at the same two points, and `-tab offers` once per kind with the same results.
+- Whole run on 0d162597 (local v0.2.0 e72e45c7 merged), win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2914 passed, 0 failed, 111 ignored; both clippys clean; SDK tools 4, TypeScript 59, Python 60. The Mac mini whole run was not done: 3.8 GB free there, under the 4 GB floor.
+
+
+## 2026-12-03: fresh-Android findings (D976 to D989), branch v6/fresh-android-fix
+
+**Changed.** The findings of a first run of the Android build, each reproduced first: a web checkbox in a side strip (B1, D976), a still screen called missing video (W1, D978), `type --into` static text appending to the focused field (W2, D977), `launch` of an app whose top screen is another package (W3, D979), web dropdown and date field read by name (W4, D980), `off → (none)` on a web checkbox (W5, D982), `bug --last` listing every step (W6, D981), curly apostrophes and held text (D983), MCP after `daemon stop` (D984), `devices --device` for a missing device (D985), MCP `snapshot` options that were ignored (D986), `assert net clean` with no page (D987), refusals with no next step (D988), `diff-builds` on a failed `assert` (D989), `--help` exit code 6 and Compose, test options hidden. D990 is unused.
+
+**Red, then green** (win-pc). Every new test failed before its fix, except `daemon::` W5's web checkbox test in its final form: its first form passed on the old code (wrong path), and the rewrite was not run red; the finding itself was reproduced live on the old build (`off → (none)`). Before the merge with local v0.2.0: `--lib` 435 passed, `--test all` 1677 passed and one failed, the MCP tool-list budget (7,435 over 7,410), fixed by a shorter `snapshot` description.
+
+**Live** (win-pc `emulator-5566`, API 37, gesture navigation, 1080x2424, the build before the merge; a local form at `10.0.2.2:8791`).
+
+- B1: `tap "Send me news"` → `error: @e17 is under the system gesture area` / `hint: Tap its point instead: `phonedriver tap 20,441`. The strip along the side of the screen runs its whole height, so no scroll moves it out.`; `set "Send me news=on"` the same; `tap 20,441` → `~ @e17 checkbox "Send me news" off → on`, server `GET /e?news=true&k=change`; `scroll down --until "Send me news"` → the same refusal and no reload. A checkbox partly inside the strip is tapped outside it: `tap "Half in"` → `off → on`, server `half=true`.
+- W4: `set "Size=Medium"` → `✓ "Size" Medium`; `check Size --equals Medium` → `ok "Size" = "Medium"`; again → `1 already`. `set "Delivery date=2026-12-18"` → `✓`; `check "Delivery date"` → `ok "Delivery date" = "2026-12-18"`; again → `=`. One change each in the server log.
+- W2: Settings search holding `zzqqx`, new daemon, `type wifi --into zzqqx` twice → `error: @e5 text "No results for zzqqx" is not a text field, so nothing was typed; type into @e2 textbox "zzqqx" focused`, the field unchanged; `type wifi --into @e2` → `ok typed into @e2 · verified`, the field holds `wifi`.
+- W3: `press home`, `launch Settings` with its search on top → `ok launched Settings · new screen` / `app com.google.android.settings.intelligence · keyboard shown`.
+- W6: `bug -o ... --last 2` → `2 steps`; the README says `Not shown: the 11 calls on this device before step 1` and lists `1. open http://10.0.2.2:8791/` `2. tap "Full name"`.
+- W1: home, 8 s, `doctor` → `ok    video android:emulator-5566         the screen is on and still, so no new frame came within 1 s`.
+- W5: `set "Receipt=on"` (no such element) → `set stopped at field 1 of 1, "Receipt": no element matches "Receipt"`, no `off → (none)` line.
+- A6: home, `assert net clean` → refused, `no request was heard, and no web page is on the screen`; on the form → `asserted no request failed (0 seen since the last action)`.
+
+The guest was left as found: the form's Chrome history entry removed, Settings stopped, the daemon and its agent jar gone, the lock released.
+
+**Limits.** B1 does not tap for the caller (D264 keeps the strip). W2 is Android only, and web labels and text read from pixels are still tapped. `assert net clean` still passes with `0 seen` on a release build's web view. W4 is for web views. The live runs are of the build before local v0.2.0 (D950, D951) was merged into the `tap` and `type` paths.
