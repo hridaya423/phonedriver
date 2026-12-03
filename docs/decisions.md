@@ -8799,3 +8799,11 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Proof.** `--test all daemon::a_wait_the_app_crashes_out_of_names_the_crash` (red: `"Loading" is gone` with no `crashed`) and `daemon::a_wait_that_ends_in_the_app_it_began_in_reads_no_crash`. Live, emulator-5566, the testbed's Crash button pressed by `input tap` 4 s into a wait, old and new binary, crash push off and on: `wait gone:Crash` and a timing-out wait named the crash 0 of 4 times on the old binary and 4 of 4 on the new one; with Home pressed instead, neither named anything (4 of 4 new).
 
+## D829. An empty `PHONEDRIVER_SECRET` counts as not set (2026-12-03, amends D16)
+
+**Observed** (API 26 emulator, a script of mine that set the variable to nothing). `type --secret` with `PHONEDRIVER_SECRET=` and the secret on stdin refused: `the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is not set`. Stdin was never read.
+
+**Choice.** An empty variable is read past, and stdin gives the secret. The refusal says `empty or not set`.
+
+**Proof.** `--test all cli::an_empty_phonedriver_secret_leaves_stdin_to_give_the_secret`, red with that refusal and green after; `--test all -- cli:: secret` 91 passed.
+

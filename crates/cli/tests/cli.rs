@@ -985,6 +985,24 @@ async fn the_daemon_a_cli_starts_inherits_no_phonedriver_secret_variable() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_empty_phonedriver_secret_leaves_stdin_to_give_the_secret() {
+    let (home, socket) = fake_daemon(typing_trees("hunter5-test")).await;
+    cli(&home, &socket, &["snapshot"]).await;
+    let mut c = Command::cargo_bin("phonedriver").unwrap();
+    c.env("PHONEDRIVER_HOME", home.path())
+        .env("PHONEDRIVER_SOCKET", &socket)
+        .env_remove("PHONEDRIVER_SESSION")
+        .env_remove("PHONEDRIVER_DEVICE")
+        .env("PHONEDRIVER_SECRET", "")
+        .write_stdin("hunter5-test")
+        .args(["type", "--secret", "--into", "Field"]);
+    let typed = tokio::task::spawn_blocking(move || c.output().unwrap())
+        .await
+        .unwrap();
+    assert!(typed.status.success(), "{}", output(&typed));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_saved_secret_names_a_variable_and_a_replay_types_what_the_environment_holds() {
     let (home, socket) = fake_daemon(typing_trees("hunter2-test")).await;
     cli(&home, &socket, &["snapshot"]).await;

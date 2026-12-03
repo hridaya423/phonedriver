@@ -8650,3 +8650,8 @@ Not run: any physical device.
 - **Ghost, no change:** a touch from the emulator console on Crash gave `1 finding`, the crash on its step, with push on and off. A touch at the very place of the one before the watching began was `not saved` (no position from the screen), and that run then reported 0 findings although the app crashed; `adb input tap` is not seen by ghost at all.
 - **Host:** emulator-5558 and 5566 stopped and win-pc reset ssh between 03:45 and 03:58 (git-bash `fork: File too large`); 5566 then booted twice and stopped answering `adb shell` once. No NVIDIA event in the System log. Runs from that window are discarded.
 
+## 2026-12-03: `hunt-android` round 4, an empty `PHONEDRIVER_SECRET` (D829)
+
+- **Red:** `--test all cli::an_empty_phonedriver_secret` failed with `the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is not set`. **Green:** `--test all -- cli:: secret` 91 passed, 3 ignored.
+- **Live** (API 26): the secret from a pipe, from the variable, and into plain and password fields typed and verified; `snapshot` showed `•••`, `shell "echo <it>"` printed `•••`, and `why` and `bug` files held none of the three.
+

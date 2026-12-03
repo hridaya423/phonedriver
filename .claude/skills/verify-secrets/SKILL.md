@@ -250,3 +250,5 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 
 2026-12-03, `hunt-android` (D828): a screen wait can now carry `crashed`, and its timeout quotes the first line of the crash. Both come from the device's log or pushed faults and leave through `Daemon::call` as every reply and error does; no file is new. The property does not generate a wait over a crash.
 
+2026-12-03, `hunt-android` (D829): `commands.rs` `read_secret` reads past an empty `PHONEDRIVER_SECRET` to stdin; nothing new is written or replied. `--test all -- cli:: secret` passed on win-pc.
+
