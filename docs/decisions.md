@@ -9605,3 +9605,60 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Evidence.** Red then green with fake adb servers that stop answering (`crates/android/tests/adb_fake_server.rs`): with the limit not applied, `a_command_a_device_never_answers_fails_naming_it_and_the_next_one_is_answered` and `every_exchange_with_an_adb_that_goes_quiet_ends` failed `still waiting for adb after 5 s`; after, the package's tests pass (win-pc). Live on an API 37 emulator with `system_server` stopped by `kill -STOP` and continued 90 s later: `apps stop` failed after 60 s naming `am force-stop com.android.settings`; a second `apps stop`, sent 5 s in, waited 55 s behind it and answered `ok stopped Settings` once the device ran again; the next call on the same daemon passed.
 
 **Limits.** A command phonedriver gave up on may still finish on the device. One that keeps printing keeps its call. Calls that need the agent already ended on the agent's own limits on the stalled emulator (`the agent did not print `ready` within 10 s`).
+
+
+## D899. A source read cannot hold the daemon: parents stay right, walks only go back, and the matching has the same 5 s (2026-12-03, fixes D866)
+
+**Seen.** A review ran `snapshot --source` from the folder of an app whose APK carries library layouts that folder does not hold: the daemon spun one core for minutes, and a plain snapshot, a back press and `daemon stop` then timed out. `Sight::placed` dropped those layout entries with `retain` and left every later entry's `parent` pointing at the old index, so a Compose call became its own parent and `descends` never ended. The 5 s source limit covered only the device's read; `placed` and the matching ran after it, on the actor.
+
+**Choice.** `placed` keeps each entry under its nearest kept parent. A walk up the parents follows only a parent that comes before its child, as the reader and every builder write them, so it ends whatever a reply says. The innermost of equal boxes is found in one pass instead of comparing every pair. The read, `placed` and the matching share one 5 s deadline, and the matching runs on a blocking thread, so the actor answers when the time is up.
+
+**Seen after.** The core test that drops a library layout keeps Button under Column and Text under Button (before: each its own parent), and a parent written after its child no longer hangs `locate`. A fake reply that comes at 4.9 s with 30,000 calls of one box: the snapshot answered in under 5.6 s and the next snapshot at once (before: 11.9 s on the actor).
+
+## D900. The reader sends each group's slot, and a group Compose lists out of place goes back by it or gives no line (2026-12-03, amends D864)
+
+**Seen.** In the review app, after "Add one" recomposed `Cond.kt`, `Early head` was given line 64 and `Early tail` line 62, and the `if`, `when` and `key` content added by that recomposition ("Branch odd" :31, "Branch positive" :32, "When one" :36, "Keyed 1" :47) got no line; the same on Compose ui 1.9.4 and 1.12.1. The recorded reply showed why. Compose keeps a list of child groups beside each group's source information, and a group that a recomposition inserts is added before the entry that holds the group it follows (`GroupSourceInformation.addGroupAfter`), and in the list of the nearest real group rather than in an inline lambda's made-up group. So `Early`'s tail came first, and the branches sat beside the `Column` content instead of in it, under a runtime file. The slot table itself keeps the order the app made the groups in.
+
+**Choice.** The reader sends each real group's index in the slot table (`SlotTableGroup.getGroup()`, Compose's gap buffer, its default in 1.9 to 1.13). Before lines are read, a group listed before a group whose slot comes earlier is moved: into the made-up group whose slots surround it, after the entry before it. A group at the edge of a made-up group (after its last slot or before its first) may belong inside it or beside it. Then, if it is a call, it and the calls whose index depends on it get no line; if it is a branch, the file it would take must be the same both ways, or its calls get none. A runtime that keeps its groups in its link buffer (`ComposeRuntimeFlags.isLinkBufferComposerEnabled`, off by default) sends `#?`, and the read is refused: there a slot index is not the order.
+
+**Seen after.** On emulator-5554 with the review app, from an empty folder and from the app's folder, every element was placed at its own line: the cond screen 22 of 22 at the start, 25 of 25 after one "Add one" (head :62, tail :64, :31, :32, :36, :40, :47), 27 of 27 after two (`Rep 1` :40, `Let x` :45, `When many` :37). A test reads the recorded reply after one tap; with the repair off it gives `[… 33, 39 … 64, 62 …]` without 31, 32, 36 and 47. Synthetic replies cover a branch put back between two calls, one put back into an inline lambda's group, a call at the lambda's edge (no line, where the old reading gave its neighbour's), and `#?`.
+
+**Limits.** A branch added after the last call of a `Column` (or before its first) stays at the edge and gets no line.
+
+## D901. A Compose call also matches by its box without its own modifiers (2026-12-03, amends D866)
+
+**Seen.** `Text("Section 0", Modifier.padding(12.dp))`: the reader's box takes in the padding and the element's does not, so they overlapped 0.29 of their union, under the 0.5 needed, and the review app's list screen placed 17 of 36.
+
+**Choice.** The reader also sends the node's own box (its coordinates without its modifiers), and a call's overlap with an element is the better of the two boxes'. An element inside the app's own padding then matches its own call, not a larger one around it.
+
+**Seen after.** The list screen: 36 of 36 elements placed (header :25, chips :28, sections :33, merged rows :35, checkboxes :50, check labels :51), and 30 of 31 after a scroll; the one left is a checkbox the list cuts to 15 pixels at its bottom edge. With the inner box ignored, the recorded list reply gives `NotMade` for the header.
+
+## D902. `launch --source` refuses an app without Compose before it copies or restarts anything (2026-12-03, amends D865)
+
+**Seen.** On the review's `dev.review.plain` (debuggable, Views only), `launch --source` answered `restarted … with its Compose reader`, though the agent waits for `AndroidComposeView` and never starts the reader in such an app; the agent and the jar stayed in its `code_cache`.
+
+**Choice.** After the device checks (API level, `run-as`, launcher, processor), `launch --source` reads whether the APK's code carries `AndroidComposeView` (the same check `snapshot --source` makes) and, when it does not, refuses: `dev.review.plain has no Jetpack Compose in its code, so there is no Compose reader to start in it and nothing was copied or restarted; \`snapshot --source\` gives the lines its layouts declare`. Nothing is pushed, the app keeps running, and `snapshot --source` closes with `source: Android layouts, …` as for any app without a reader. The check comes after `run-as`, so a release build's APK is never pulled for it.
+
+**Seen after.** emulator-5554: the plain app running as pid 14000; `launch dev.review.plain --source` printed that refusal, exit 1, pid still 14000, `run-as dev.review.plain ls code_cache` empty, and `snapshot --source` ended `source: Android layouts, 1 of 1 elements` (`PLAIN BUTTON` ← `res/layout/main.xml:5`).
+
+## D903. An unnamed Compose control gets a semantics name at its call; a small one gets no fix (2026-12-03, amends D500)
+
+**Seen.** `snapshot --audit --source` on the testbed's compose tab named its three switches and its text field as having no name a screen reader can say, each with its line, and no `fix` line: fixes were built only for layout views.
+
+**Choice.** An unnamed element whose line comes from a Compose call gets `fix <file>:<line>: add Modifier.semantics { contentDescription = "<name>" } to the <Call>'s modifier`, the name taken from its test tag or id as for layouts. A Compose call that is too small gets none: whether a size modifier added to it takes effect depends on the modifiers already in the call (a `size` before it wins), which the line does not show.
+
+**Seen after.** On emulator-5554, testbed 9ae1dae1: `fix …/ComposeScreen.kt:73: add Modifier.semantics { contentDescription = "Compose switch" } to the Switch's modifier` for each switch (`Compose switch 2`, `3` from their tags), and `:86 … "Compose field" … BasicTextField's modifier`. The same edits made to a copy of the testbed, built and installed: the four "no name" findings were gone and the switches read `"Compose switch"`; the size findings that a named switch then shows (52x40pt) get no fix line. The original build was put back.
+
+## D889. The install and pairing tests that talk over loopback do not leave the clock paused (2026-12-03, amends D782 and the "left" of D887)
+
+**Observed.** GitHub's `test (macos-latest)` on main `8476381d` failed `an_install_the_connection_dropped_out_of_is_looked_up_and_found_installed` with `the device has not answered for 30 s`. On the Mac mini the three `adb_fake_server::an_install_the` tests together passed 54 of 200 runs, ten at a time. `wireless::tests::a_failing_adb_ends_the_wait_for_a_scan_with_its_own_error`, which pairs the same two things, passed 168 of 200.
+
+**Cause.** D855 gave every adb exchange a 60 s timer. A paused clock jumps to the next timer when the runtime is idle, and it is idle while loopback still holds a frame, so an exchange failed at once and the install saw its 30 s used up. Before D855 no timer was pending during an exchange, and the 600 runs D887 counted were on a tree without it.
+
+**Not a product fault.** On a real clock the limit is 60 real seconds of silence.
+
+**Choice.** The tests run on a real clock. The two that need 10 s and 30 s to pass have the fake adb pause the clock, advance it and resume it while the host waits for one listing (the third), by 11 s and 31 s, both under the 60 s limit, and they check that the listing was asked three times. The pairing test needs no time to pass.
+
+**Rejected.** A client with no limit for tests: a way to switch the limit off that only tests would use. Waiting the 10 s and 30 s out: 40 s on every run.
+
+**Proof.** Mac mini: each of the three install tests and the pairing test passed 200 of 200 alone and 200 of 200 ten at a time. `-p phonedriver-android` 260 passed, 0 failed, 40 ignored, and `-p phonedriver --lib wireless::` 11 passed (win-pc); workspace clippy is clean.

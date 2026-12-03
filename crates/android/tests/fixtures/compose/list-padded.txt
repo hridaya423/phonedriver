@@ -1,0 +1,3266 @@
+compose density=2.625
+V 0 0
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(c)27@1100L40:Lists.kt#f6hl9x	#20
+22	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#21
+23	119@6296L7	#22
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+23		#23
+24	*122@6392L7	#24
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+23	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#25
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+24		#26
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25		#27
+24		#28
+24	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+25	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+25		#29
+25	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+26		#30	744,249,909,356	=776,281,877,324
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(c)27@1100L40:Lists.kt#f6hl9x	#20
+22	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#21
+23	119@6296L7	#22
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+23		#23
+24	*122@6392L7	#24
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+23	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#25
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+24		#26
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25		#27
+24		#28
+24	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+25	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+25		#29
+25	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+26		#30	372,249,537,356	=404,281,505,324
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(it)56@2074L9:LazyListIntervalContent.kt#428nma	#20
+22	C26@1065L91,26@1005L151:Lists.kt#f6hl9x	#21
+23	CC(remember):Lists.kt#9igjgp
+23	C(LazyRow)N(modifier,state,contentPadding,reverseLayout,horizontalArrangement,verticalAlignment,flingBehavior,userScrollEnabled,overscrollEffect,content)340@17489L435:LazyDsl.kt#428nma	#22
+24	329@16965L23,335@17316L15,337@17414L26	#23
+25	C(rememberLazyListState)N(initialFirstVisibleItemIndex,initialFirstVisibleItemScrollOffset)78@3732L96,78@3686L142:LazyListState.kt#428nma
+26	CC(remember):LazyListState.kt#9igjgp
+26	C(rememberSaveable)N(inputs,saver,init)182@8584L65:RememberSaveable.kt#r2ddri
+27	C(rememberSaveable)N(inputs,saver,key,init)80@3807L27,90@4177L7,92@4203L293,100@4582L59,100@4571L70:RememberSaveable.kt#r2ddri
+28	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+28	CC(<get-current>):CompositionLocal.kt#9igjgp
+28	CC(remember):RememberSaveable.kt#9igjgp
+28	CC(remember):RememberSaveable.kt#9igjgp
+28	C(SideEffect)N(effect):Effects.kt#9igjgp
+25	C(flingBehavior)547@22025L33,548@22074L55:Scrollable.kt#8bwon0
+26	C(rememberSplineBasedDecay)43@1760L7,44@1779L114:SplineBasedFloatDecayAnimationSpec.android.kt#xbi5r1
+27	CC(<get-current>):CompositionLocal.kt#9igjgp
+27	CC(remember):SplineBasedFloatDecayAnimationSpec.android.kt#9igjgp
+26	CC(remember):Scrollable.kt#9igjgp
+25	C(rememberOverscrollEffect)344@15316L7,345@15350L74:Overscroll.kt#71ulvw	#24
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	CC(remember):Overscroll.kt#9igjgp
+24	C(LazyList)N(modifier,state,contentPadding,reverseLayout,isVertical,flingBehavior,userScrollEnabled,overscrollEffect,beyondBoundsItemCount,horizontalAlignment,verticalArrangement,verticalAlignment,horizontalArrangement,content)86@4193L50,88@4269L48,89@4343L24,90@4415L7,91@4484L7,94@4525L484,133@5813L302,128@5644L1176:LazyList.kt#428nma	#25
+25	74@3490L38	#26
+26	C(defaultLazyListBeyondBoundsItemCount):LazyList.android.kt#428nma
+25	C(rememberLazyListItemProviderLambda)N(state,content)42@1692L29,43@1733L748:LazyListItemProvider.kt#428nma
+26	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+27	CC(remember):SnapshotState.kt#9igjgp
+26	CC(remember):LazyListItemProvider.kt#9igjgp
+25	C(rememberLazyListSemanticState)N(state,isVertical)27@962L107:LazyListSemantics.kt#428nma
+26	CC(remember):LazyListSemantics.kt#9igjgp
+25	CC(rememberCoroutineScope)N(getContext)608@27648L68:Effects.kt#9igjgp
+26	CC(remember):Effects.kt#9igjgp
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(rememberLazyListMeasurePolicy)N(itemProviderLambda,state,contentPadding,reverseLayout,isVertical,beyondBoundsItemCount,horizontalAlignment,verticalAlignment,horizontalArrangement,verticalArrangement,coroutineScope,graphicsContext,stickyItemsPlacement)188@8087L9831:LazyList.kt#428nma
+26	CC(remember):LazyList.kt#9igjgp
+25	116@5260L166	#27
+26	C(rememberLazyListBeyondBoundsState)N(state,beyondBoundsItemCount)28@1057L110:LazyListBeyondBoundsModifier.kt#428nma
+27	CC(remember):LazyListBeyondBoundsModifier.kt#9igjgp
+25	C(lazyLayoutSemantics)N(itemProviderLambda,state,orientation,userScrollEnabled,reverseScrolling):LazyLayoutSemantics.kt#wow0x6
+25	C(LazyLayout)N(itemProvider,modifier,prefetchState,measurePolicy)112@5805L34,114@5877L1376,114@5845L1408:LazyLayout.kt#wow0x6	#28
+26	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+27	CC(remember):SnapshotState.kt#9igjgp
+26	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+27	CC(remember):ComposableLambda.kt#9igjgp
+26	C(LazySaveableStateHolderProvider)N(content)40@2007L7,41@2039L29,46@2234L91,43@2094L231,49@2399L19,49@2330L88:LazySaveableStateHolder.kt#wow0x6	#29
+27	CC(<get-current>):CompositionLocal.kt#9igjgp
+27	C(rememberSaveableStateHolder)57@2611L29,57@2555L85:SaveableStateHolder.kt#r2ddri
+28	*58@2715L7	#30
+29	CC(remember):SaveableStateHolder.kt#9igjgp
+29	C(rememberSaveable)N(inputs,saver,init)182@8584L65:RememberSaveable.kt#r2ddri
+30	C(rememberSaveable)N(inputs,saver,key,init)80@3807L27,90@4177L7,92@4203L293,100@4582L59,100@4571L70:RememberSaveable.kt#r2ddri
+31	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(remember):RememberSaveable.kt#9igjgp
+31	CC(remember):RememberSaveable.kt#9igjgp
+31	C(SideEffect)N(effect):Effects.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+27	CC(remember):LazySaveableStateHolder.kt#9igjgp
+27	C(rememberSaveable)N(inputs,saver,init)182@8584L65:RememberSaveable.kt#r2ddri
+28	C(rememberSaveable)N(inputs,saver,key,init)80@3807L27,90@4177L7,92@4203L293,100@4582L59,100@4571L70:RememberSaveable.kt#r2ddri
+29	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	CC(remember):RememberSaveable.kt#9igjgp
+29	CC(remember):RememberSaveable.kt#9igjgp
+29	C(SideEffect)N(effect):Effects.kt#9igjgp
+27	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+28	CC(remember):ComposableLambda.kt#9igjgp
+27	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#31
+28		#32
+29		#33
+30	C49@2401L15:LazySaveableStateHolder.kt#wow0x6	#34
+31	CN(saveableStateHolder)115@5935L114,118@6086L101,137@6970L266,134@6843L404:LazyLayout.kt#wow0x6	#35
+32	CC(remember):LazyLayout.kt#9igjgp
+32	CC(remember):LazyLayout.kt#9igjgp
+32	123@6419L404,123@6334L489	#36
+33	122@6287L34	#37
+34	C(rememberDefaultPrefetchScheduler):PrefetchScheduler.android.kt#wow0x6
+35	40@1441L7,41@1457L377	#38
+36	CC(<get-current>):CompositionLocal.kt#9igjgp
+36	CC(remember):PrefetchScheduler.android.kt#9igjgp
+33	CC(remember):LazyLayout.kt#9igjgp
+33	C(DisposableEffect)N(keys,effect)265@12316L48:Effects.kt#9igjgp
+34	CC(remember)N(keys,calculation):Composables.kt#9igjgp
+32	CC(remember):LazyLayout.kt#9igjgp
+32	C(SubcomposeLayout)P(2,1)126@6106L27,127@6174L28,130@6330L436:SubcomposeLayout.kt#80mrfh	#39
+33	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+33	C(rememberCompositionContext):Composables.kt#9igjgp
+34		#40
+33		#41
+33	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+34		#42	0,249,1080,356	=0,249,1080,356
+33	142@6823L34,142@6812L45	#43
+34	CC(remember):SubcomposeLayout.kt#9igjgp
+34	C(SideEffect)N(effect):Effects.kt#9igjgp
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3		#3
+4	CC(remember):Wrapper.android.kt#9igjgp
+4	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+4	CC(remember):Wrapper.android.kt#9igjgp
+4	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+4	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+5	CC(remember):ComposableLambda.kt#9igjgp
+4	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#4
+5		#5
+6		#6
+7	C139@6175L47:Wrapper.android.kt#itgzvw	#7
+8	C(ProvideAndroidCompositionLocals)P(1)104@4528L75,106@4645L37,108@4705L39,115@4981L102,118@5111L49,118@5088L72,120@5187L184,128@5400L46,129@5473L30,131@5575L7,143@6248L105,132@5620L733:AndroidCompositionLocals.android.kt#itgzvw	#8
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+10	CC(remember):Effects.kt#9igjgp
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	C(obtainImageVectorCache)P(1)181@7395L31,182@7473L88,185@7582L628,203@8250L169,203@8215L204:AndroidCompositionLocals.android.kt#itgzvw
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+11	CC(remember):Effects.kt#9igjgp
+9	C(obtainResourceIdCache)151@6474L30,152@6525L469,168@7033L169,168@6999L203:AndroidCompositionLocals.android.kt#itgzvw
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+11	CC(remember):Effects.kt#9igjgp
+9	CC(<get-current>):CompositionLocal.kt#9igjgp
+9	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+10	CC(remember):ComposableLambda.kt#9igjgp
+9	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+10		#10
+11		#11
+11		#12
+12	C144@6258L89:AndroidCompositionLocals.android.kt#itgzvw	#13
+13	C(ProvideCommonCompositionLocals)P(1,2)215@9101L1367:CompositionLocals.kt#itgzvw	#14
+14	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#15
+15		#16
+16		#17
+16		#18
+17	C249@11156L9:ComposeView.android.kt#itgzvw	#19
+18	C(Content):ComposeView.android.kt#itgzvw	#20
+19	430@18067L8	#21
+20	C20@847L26,20@830L43,21@886L790:MainActivity.kt#f6hl9x	#22
+21	CC(remember):MainActivity.kt#9igjgp
+21	C(rememberSaveable)N(inputs,init)142@6736L71:RememberSaveable.kt#r2ddri
+22	C(rememberSaveable)N(inputs,saver,key,init)80@3807L27,90@4177L7,92@4203L293,100@4582L59,100@4571L70:RememberSaveable.kt#r2ddri
+23	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+23	CC(<get-current>):CompositionLocal.kt#9igjgp
+23	CC(remember):RememberSaveable.kt#9igjgp
+23	CC(remember):RememberSaveable.kt#9igjgp
+23	C(SideEffect)N(effect):Effects.kt#9igjgp
+21	CC(Column)N(modifier,verticalArrangement,horizontalAlignment,content)87@4443L61,88@4509L134:Column.kt#2w3rfo
+22	C(columnMeasurePolicy)N(verticalArrangement,horizontalAlignment):Column.kt#2w3rfo
+23		#23
+22	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+23	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+23		#24
+24		#25
+25	C240@11404L9,241@11422L136:WindowInsetsPadding.android.kt#2w3rfo	#26
+26	C(current)550@22351L7,553@22443L125,553@22418L150:WindowInsets.android.kt#2w3rfo
+27	CC(<get-current>):CompositionLocal.kt#9igjgp
+27	CC(remember):WindowInsets.android.kt#9igjgp
+27	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+28	CC(remember):Effects.kt#9igjgp
+26	CC(remember):WindowInsetsPadding.android.kt#9igjgp
+23	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+24		#27	0,0,1080,2424	=0,142,1080,2361
+25	31@1499L12	#28
+26	C(ListScreen)23@914L653,23@879L688:Lists.kt#f6hl9x	#29
+27	CC(remember):Lists.kt#9igjgp
+27	C(LazyColumn)N(modifier,state,contentPadding,reverseLayout,verticalArrangement,horizontalAlignment,flingBehavior,userScrollEnabled,overscrollEffect,content)400@20806L434:LazyDsl.kt#428nma	#30
+28	389@20279L23,395@20633L15,397@20731L26	#31
+29	C(rememberLazyListState)N(initialFirstVisibleItemIndex,initialFirstVisibleItemScrollOffset)78@3732L96,78@3686L142:LazyListState.kt#428nma
+30	CC(remember):LazyListState.kt#9igjgp
+30	C(rememberSaveable)N(inputs,saver,init)182@8584L65:RememberSaveable.kt#r2ddri
+31	C(rememberSaveable)N(inputs,saver,key,init)80@3807L27,90@4177L7,92@4203L293,100@4582L59,100@4571L70:RememberSaveable.kt#r2ddri
+32	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32	CC(remember):RememberSaveable.kt#9igjgp
+32	CC(remember):RememberSaveable.kt#9igjgp
+32	C(SideEffect)N(effect):Effects.kt#9igjgp
+29	C(flingBehavior)547@22025L33,548@22074L55:Scrollable.kt#8bwon0
+30	C(rememberSplineBasedDecay)43@1760L7,44@1779L114:SplineBasedFloatDecayAnimationSpec.android.kt#xbi5r1
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(remember):SplineBasedFloatDecayAnimationSpec.android.kt#9igjgp
+30	CC(remember):Scrollable.kt#9igjgp
+29	C(rememberOverscrollEffect)344@15316L7,345@15350L74:Overscroll.kt#71ulvw	#32
+30	CC(<get-current>):CompositionLocal.kt#9igjgp
+30	CC(remember):Overscroll.kt#9igjgp
+28	C(LazyList)N(modifier,state,contentPadding,reverseLayout,isVertical,flingBehavior,userScrollEnabled,overscrollEffect,beyondBoundsItemCount,horizontalAlignment,verticalArrangement,verticalAlignment,horizontalArrangement,content)86@4193L50,88@4269L48,89@4343L24,90@4415L7,91@4484L7,94@4525L484,133@5813L302,128@5644L1176:LazyList.kt#428nma	#33
+29	74@3490L38	#34
+30	C(defaultLazyListBeyondBoundsItemCount):LazyList.android.kt#428nma
+29	C(rememberLazyListItemProviderLambda)N(state,content)42@1692L29,43@1733L748:LazyListItemProvider.kt#428nma
+30	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+31	CC(remember):SnapshotState.kt#9igjgp
+30	CC(remember):LazyListItemProvider.kt#9igjgp
+29	C(rememberLazyListSemanticState)N(state,isVertical)27@962L107:LazyListSemantics.kt#428nma
+30	CC(remember):LazyListSemantics.kt#9igjgp
+29	CC(rememberCoroutineScope)N(getContext)608@27648L68:Effects.kt#9igjgp
+30	CC(remember):Effects.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	C(rememberLazyListMeasurePolicy)N(itemProviderLambda,state,contentPadding,reverseLayout,isVertical,beyondBoundsItemCount,horizontalAlignment,verticalAlignment,horizontalArrangement,verticalArrangement,coroutineScope,graphicsContext,stickyItemsPlacement)188@8087L9831:LazyList.kt#428nma
+30	CC(remember):LazyList.kt#9igjgp
+29	116@5260L166	#35
+30	C(rememberLazyListBeyondBoundsState)N(state,beyondBoundsItemCount)28@1057L110:LazyListBeyondBoundsModifier.kt#428nma
+31	CC(remember):LazyListBeyondBoundsModifier.kt#9igjgp
+29	C(lazyLayoutSemantics)N(itemProviderLambda,state,orientation,userScrollEnabled,reverseScrolling):LazyLayoutSemantics.kt#wow0x6
+29	C(LazyLayout)N(itemProvider,modifier,prefetchState,measurePolicy)112@5805L34,114@5877L1376,114@5845L1408:LazyLayout.kt#wow0x6	#36
+30	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+31	CC(remember):SnapshotState.kt#9igjgp
+30	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+31	CC(remember):ComposableLambda.kt#9igjgp
+30	C(LazySaveableStateHolderProvider)N(content)40@2007L7,41@2039L29,46@2234L91,43@2094L231,49@2399L19,49@2330L88:LazySaveableStateHolder.kt#wow0x6	#37
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(rememberSaveableStateHolder)57@2611L29,57@2555L85:SaveableStateHolder.kt#r2ddri
+32	*58@2715L7	#38
+33	CC(remember):SaveableStateHolder.kt#9igjgp
+33	C(rememberSaveable)N(inputs,saver,init)182@8584L65:RememberSaveable.kt#r2ddri
+34	C(rememberSaveable)N(inputs,saver,key,init)80@3807L27,90@4177L7,92@4203L293,100@4582L59,100@4571L70:RememberSaveable.kt#r2ddri
+35	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	CC(remember):RememberSaveable.kt#9igjgp
+35	CC(remember):RememberSaveable.kt#9igjgp
+35	C(SideEffect)N(effect):Effects.kt#9igjgp
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(remember):LazySaveableStateHolder.kt#9igjgp
+31	C(rememberSaveable)N(inputs,saver,init)182@8584L65:RememberSaveable.kt#r2ddri
+32	C(rememberSaveable)N(inputs,saver,key,init)80@3807L27,90@4177L7,92@4203L293,100@4582L59,100@4571L70:RememberSaveable.kt#r2ddri
+33	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+33	CC(remember):RememberSaveable.kt#9igjgp
+33	CC(remember):RememberSaveable.kt#9igjgp
+33	C(SideEffect)N(effect):Effects.kt#9igjgp
+31	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+32	CC(remember):ComposableLambda.kt#9igjgp
+31	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#39
+32		#40
+33		#41
+34	C49@2401L15:LazySaveableStateHolder.kt#wow0x6	#42
+35	CN(saveableStateHolder)115@5935L114,118@6086L101,137@6970L266,134@6843L404:LazyLayout.kt#wow0x6	#43
+36	CC(remember):LazyLayout.kt#9igjgp
+36	CC(remember):LazyLayout.kt#9igjgp
+36	123@6419L404,123@6334L489	#44
+37	122@6287L34	#45
+38	C(rememberDefaultPrefetchScheduler):PrefetchScheduler.android.kt#wow0x6
+39	40@1441L7,41@1457L377	#46
+40	CC(<get-current>):CompositionLocal.kt#9igjgp
+40	CC(remember):PrefetchScheduler.android.kt#9igjgp
+37	CC(remember):LazyLayout.kt#9igjgp
+37	C(DisposableEffect)N(keys,effect)265@12316L48:Effects.kt#9igjgp
+38	CC(remember)N(keys,calculation):Composables.kt#9igjgp
+36	CC(remember):LazyLayout.kt#9igjgp
+36	C(SubcomposeLayout)P(2,1)126@6106L27,127@6174L28,130@6330L436:SubcomposeLayout.kt#80mrfh	#47
+37	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+37	C(rememberCompositionContext):Composables.kt#9igjgp
+38		#48
+37		#49
+37	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+38		#50	0,142,1080,2361	=0,142,1080,2361
+37	142@6823L34,142@6812L45	#51
+38	CC(remember):SubcomposeLayout.kt#9igjgp
+38	C(SideEffect)N(effect):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	34@1375L3,34@1337L151	#21
+23	CC(remember):Lists.kt#9igjgp
+23	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+24	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+25		#22
+24	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+25	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+25		#23
+25	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+26		#24	0,2132,1080,2239	=32,2164,1048,2207
+27	C101@5233L9:Row.kt#2w3rfo
+28	C35@1417L17,36@1455L15:Lists.kt#f6hl9x
+29	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#25
+30	119@6296L7	#26
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+30		#27
+31	*122@6392L7	#28
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+30	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#29
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#30
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#31
+31		#32
+31	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+32	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+32		#33
+32	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+33		#34	32,2164,202,2207	=32,2164,202,2207
+29	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#35
+30	119@6296L7	#36
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+30		#37
+31	*122@6392L7	#38
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+30	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#39
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#40
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#41
+31		#42
+31	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+32	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+32		#43
+32	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+33		#44	202,2164,300,2207	=202,2164,300,2207
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	39@1526L11	#21
+23	C(CheckRow)N(n)47@1620L34,48@1659L123:Lists.kt#f6hl9x	#22
+24	CC(remember):Lists.kt#9igjgp
+24	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+25	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+26		#23
+25	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26		#24
+26	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+27		#25	0,1307,318,1433	=0,1307,318,1433
+28	C101@5233L9:Row.kt#2w3rfo
+29	C49@1714L11,49@1673L53,50@1735L41:Lists.kt#f6hl9x
+30	CC(remember):Lists.kt#9igjgp
+30	C(Checkbox)N(checked,onCheckedChange,modifier,enabled,colors,interactionSource)98@4432L7,99@4492L493:Checkbox.kt#uh7d8r	#26
+31	95@4319L8	#27
+32	C(colors)315@14310L11:Checkbox.kt#uh7d8r
+33	C(<get-colorScheme>)121@5354L7:MaterialTheme.kt#uh7d8r
+34	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	103@4629L29	#28
+32	CC(remember):Checkbox.kt#9igjgp
+31	C(TriStateCheckbox)N(state,onClick,checkmarkStroke,outlineStroke,modifier,enabled,colors,interactionSource)289@13489L543:Checkbox.kt#uh7d8r	#29
+32	273@12959L8	#30
+32	C(CheckboxImpl)N(enabled,value,modifier,colors,checkmarkStroke,outlineStroke)402@18923L23,403@19015L14,405@19077L608,423@19752L594,439@20368L32,440@20429L21,441@20477L24,442@20531L27,443@20641L476,443@20563L554:Checkbox.kt#uh7d8r	#31
+33	C(updateTransition)N(targetState,label)88@3890L51,89@3957L22,90@4013L190,90@3984L219:Transition.kt#pdpnli
+34	CC(remember):Transition.kt#9igjgp
+34	C(animateTo)N(targetState):Transition.kt#pdpnli	#32
+35	1186@50245L187	#33
+36	CC(remember):Transition.kt#9igjgp
+36		#34
+34	CC(remember):Transition.kt#9igjgp
+34	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+35	CC(remember):Effects.kt#9igjgp
+33	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+34	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#35
+35	CN(it):Checkbox.kt#uh7d8r	#36
+35		#37
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#38
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#39
+35	CN(it):Checkbox.kt#uh7d8r	#40
+35		#41
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#42
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(checkmarkColor)N(state)614@28208L33,614@28180L62:Checkbox.kt#uh7d8r
+34	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+35	688@31089L7	#43
+36	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+37	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+34	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+35	CC(remember):SingleValueAnimation.kt#9igjgp
+35	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(SideEffect)N(effect):Effects.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	C(boxColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	644@29378L33,644@29350L62	#44
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#45
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	C(borderColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	676@30610L33,676@30582L62	#46
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#47
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(Canvas)N(modifier,onDraw)40@1873L35:Canvas.kt#71ulvw	#48
+34	C(Spacer)N(modifier)38@1430L64:Spacer.kt#2w3rfo
+35	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+36	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+36		#49
+36	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+37		#50	0,1307,126,1433	=37,1344,90,1397
+30	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#51
+31	119@6296L7	#52
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#53
+32	*122@6392L7	#54
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#55
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#56
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+33		#57
+32		#58
+32	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+33	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+33		#59
+33	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+34		#60	126,1307,318,1414	=158,1339,286,1382
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	32@1240L43	#21
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#22
+24	119@6296L7	#23
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24		#24
+25	*122@6392L7	#25
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#26
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25		#27
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26		#28
+25		#29
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26		#30
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		#31	0,356,214,463	=32,388,182,431
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	34@1375L3,34@1337L151	#21
+23	CC(remember):Lists.kt#9igjgp
+23	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+24	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+25		#22
+24	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+25	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+25		#23
+25	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+26		#24	0,1433,1080,1540	=32,1465,1048,1508
+27	C101@5233L9:Row.kt#2w3rfo
+28	C35@1417L17,36@1455L15:Lists.kt#f6hl9x
+29	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#25
+30	119@6296L7	#26
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+30		#27
+31	*122@6392L7	#28
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+30	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#29
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#30
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#31
+31		#32
+31	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+32	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+32		#33
+32	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+33		#34	32,1465,182,1508	=32,1465,182,1508
+29	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#35
+30	119@6296L7	#36
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+30		#37
+31	*122@6392L7	#38
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+30	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#39
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#40
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#41
+31		#42
+31	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+32	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+32		#43
+32	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+33		#44	182,1465,280,1508	=182,1465,280,1508
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(c)27@1100L40:Lists.kt#f6hl9x	#20
+22	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#21
+23	119@6296L7	#22
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+23		#23
+24	*122@6392L7	#24
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+23	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#25
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+24		#26
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25		#27
+24		#28
+24	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+25	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+25		#29
+25	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+26		#30	930,249,1080,356	=962,281,1063,324
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	34@1375L3,34@1337L151	#21
+23	CC(remember):Lists.kt#9igjgp
+23	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+24	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+25		#22
+24	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+25	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+25		#23
+25	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+26		#24	0,1074,1080,1181	=32,1106,1048,1149
+27	C101@5233L9:Row.kt#2w3rfo
+28	C35@1417L17,36@1455L15:Lists.kt#f6hl9x
+29	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#25
+30	119@6296L7	#26
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+30		#27
+31	*122@6392L7	#28
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+30	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#29
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#30
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#31
+31		#32
+31	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+32	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+32		#33
+32	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+33		#34	32,1106,182,1149	=32,1106,182,1149
+29	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#35
+30	119@6296L7	#36
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+30		#37
+31	*122@6392L7	#38
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+30	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#39
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#40
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#41
+31		#42
+31	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+32	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+32		#43
+32	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+33		#44	182,1106,280,1149	=182,1106,280,1149
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	34@1375L3,34@1337L151	#21
+23	CC(remember):Lists.kt#9igjgp
+23	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+24	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+25		#22
+24	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+25	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+25		#23
+25	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+26		#24	0,715,1080,822	=32,747,1048,790
+27	C101@5233L9:Row.kt#2w3rfo
+28	C35@1417L17,36@1455L15:Lists.kt#f6hl9x
+29	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#25
+30	119@6296L7	#26
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+30		#27
+31	*122@6392L7	#28
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+30	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#29
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#30
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#31
+31		#32
+31	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+32	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+32		#33
+32	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+33		#34	32,747,182,790	=32,747,182,790
+29	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#35
+30	119@6296L7	#36
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+30		#37
+31	*122@6392L7	#38
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+30	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#39
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#40
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#41
+31		#42
+31	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+32	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+32		#43
+32	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+33		#44	182,747,280,790	=182,747,280,790
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(c)27@1100L40:Lists.kt#f6hl9x	#20
+22	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#21
+23	119@6296L7	#22
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+23		#23
+24	*122@6392L7	#24
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+23	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#25
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+24		#26
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25		#27
+24		#28
+24	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+25	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+25		#29
+25	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+26		#30	0,249,165,356	=32,281,133,324
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	39@1526L11	#21
+23	C(CheckRow)N(n)47@1620L34,48@1659L123:Lists.kt#f6hl9x	#22
+24	CC(remember):Lists.kt#9igjgp
+24	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+25	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+26		#23
+25	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26		#24
+26	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+27		#25	0,948,318,1074	=0,948,318,1074
+28	C101@5233L9:Row.kt#2w3rfo
+29	C49@1714L11,49@1673L53,50@1735L41:Lists.kt#f6hl9x
+30	CC(remember):Lists.kt#9igjgp
+30	C(Checkbox)N(checked,onCheckedChange,modifier,enabled,colors,interactionSource)98@4432L7,99@4492L493:Checkbox.kt#uh7d8r	#26
+31	95@4319L8	#27
+32	C(colors)315@14310L11:Checkbox.kt#uh7d8r
+33	C(<get-colorScheme>)121@5354L7:MaterialTheme.kt#uh7d8r
+34	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	103@4629L29	#28
+32	CC(remember):Checkbox.kt#9igjgp
+31	C(TriStateCheckbox)N(state,onClick,checkmarkStroke,outlineStroke,modifier,enabled,colors,interactionSource)289@13489L543:Checkbox.kt#uh7d8r	#29
+32	273@12959L8	#30
+32	C(CheckboxImpl)N(enabled,value,modifier,colors,checkmarkStroke,outlineStroke)402@18923L23,403@19015L14,405@19077L608,423@19752L594,439@20368L32,440@20429L21,441@20477L24,442@20531L27,443@20641L476,443@20563L554:Checkbox.kt#uh7d8r	#31
+33	C(updateTransition)N(targetState,label)88@3890L51,89@3957L22,90@4013L190,90@3984L219:Transition.kt#pdpnli
+34	CC(remember):Transition.kt#9igjgp
+34	C(animateTo)N(targetState):Transition.kt#pdpnli	#32
+35	1186@50245L187	#33
+36	CC(remember):Transition.kt#9igjgp
+36		#34
+34	CC(remember):Transition.kt#9igjgp
+34	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+35	CC(remember):Effects.kt#9igjgp
+33	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+34	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#35
+35	CN(it):Checkbox.kt#uh7d8r	#36
+35		#37
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#38
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#39
+35	CN(it):Checkbox.kt#uh7d8r	#40
+35		#41
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#42
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(checkmarkColor)N(state)614@28208L33,614@28180L62:Checkbox.kt#uh7d8r
+34	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+35	688@31089L7	#43
+36	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+37	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+34	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+35	CC(remember):SingleValueAnimation.kt#9igjgp
+35	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(SideEffect)N(effect):Effects.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	C(boxColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	644@29378L33,644@29350L62	#44
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#45
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	C(borderColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	676@30610L33,676@30582L62	#46
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#47
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(Canvas)N(modifier,onDraw)40@1873L35:Canvas.kt#71ulvw	#48
+34	C(Spacer)N(modifier)38@1430L64:Spacer.kt#2w3rfo
+35	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+36	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+36		#49
+36	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+37		#50	0,948,126,1074	=37,985,90,1038
+30	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#51
+31	119@6296L7	#52
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#53
+32	*122@6392L7	#54
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#55
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#56
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+33		#57
+32		#58
+32	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+33	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+33		#59
+33	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+34		#60	126,948,318,1055	=158,980,286,1023
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	39@1526L11	#21
+23	C(CheckRow)N(n)47@1620L34,48@1659L123:Lists.kt#f6hl9x	#22
+24	CC(remember):Lists.kt#9igjgp
+24	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+25	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+26		#23
+25	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26		#24
+26	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+27		#25	0,463,318,589	=0,463,318,589
+28	C101@5233L9:Row.kt#2w3rfo
+29	C49@1714L11,49@1673L53,50@1735L41:Lists.kt#f6hl9x
+30	CC(remember):Lists.kt#9igjgp
+30	C(Checkbox)N(checked,onCheckedChange,modifier,enabled,colors,interactionSource)98@4432L7,99@4492L493:Checkbox.kt#uh7d8r	#26
+31	95@4319L8	#27
+32	C(colors)315@14310L11:Checkbox.kt#uh7d8r
+33	C(<get-colorScheme>)121@5354L7:MaterialTheme.kt#uh7d8r
+34	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	103@4629L29	#28
+32	CC(remember):Checkbox.kt#9igjgp
+31	C(TriStateCheckbox)N(state,onClick,checkmarkStroke,outlineStroke,modifier,enabled,colors,interactionSource)289@13489L543:Checkbox.kt#uh7d8r	#29
+32	273@12959L8	#30
+32	C(CheckboxImpl)N(enabled,value,modifier,colors,checkmarkStroke,outlineStroke)402@18923L23,403@19015L14,405@19077L608,423@19752L594,439@20368L32,440@20429L21,441@20477L24,442@20531L27,443@20641L476,443@20563L554:Checkbox.kt#uh7d8r	#31
+33	C(updateTransition)N(targetState,label)88@3890L51,89@3957L22,90@4013L190,90@3984L219:Transition.kt#pdpnli
+34	CC(remember):Transition.kt#9igjgp
+34	C(animateTo)N(targetState):Transition.kt#pdpnli	#32
+35	1186@50245L187	#33
+36	CC(remember):Transition.kt#9igjgp
+36		#34
+34	CC(remember):Transition.kt#9igjgp
+34	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+35	CC(remember):Effects.kt#9igjgp
+33	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+34	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#35
+35	CN(it):Checkbox.kt#uh7d8r	#36
+35		#37
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#38
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#39
+35	CN(it):Checkbox.kt#uh7d8r	#40
+35		#41
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#42
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(checkmarkColor)N(state)614@28208L33,614@28180L62:Checkbox.kt#uh7d8r
+34	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+35	688@31089L7	#43
+36	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+37	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+34	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+35	CC(remember):SingleValueAnimation.kt#9igjgp
+35	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(SideEffect)N(effect):Effects.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	C(boxColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	644@29378L33,644@29350L62	#44
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#45
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	C(borderColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	676@30610L33,676@30582L62	#46
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#47
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(Canvas)N(modifier,onDraw)40@1873L35:Canvas.kt#71ulvw	#48
+34	C(Spacer)N(modifier)38@1430L64:Spacer.kt#2w3rfo
+35	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+36	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+36		#49
+36	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+37		#50	0,463,126,589	=37,500,90,553
+30	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#51
+31	119@6296L7	#52
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#53
+32	*122@6392L7	#54
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#55
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#56
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+33		#57
+32		#58
+32	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+33	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+33		#59
+33	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+34		#60	126,463,318,570	=158,495,286,538
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	32@1240L43	#21
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#22
+24	119@6296L7	#23
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24		#24
+25	*122@6392L7	#25
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#26
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25		#27
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26		#28
+25		#29
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26		#30
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		#31	0,1540,234,1647	=32,1572,202,1615
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(c)27@1100L40:Lists.kt#f6hl9x	#20
+22	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#21
+23	119@6296L7	#22
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+23		#23
+24	*122@6392L7	#24
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+23	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#25
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+24		#26
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25		#27
+24		#28
+24	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+25	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+25		#29
+25	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+26		#30	186,249,351,356	=218,281,319,324
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	39@1526L11	#21
+23	C(CheckRow)N(n)47@1620L34,48@1659L123:Lists.kt#f6hl9x	#22
+24	CC(remember):Lists.kt#9igjgp
+24	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+25	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+26		#23
+25	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26		#24
+26	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+27		#25	0,1181,318,1307	=0,1181,318,1307
+28	C101@5233L9:Row.kt#2w3rfo
+29	C49@1714L11,49@1673L53,50@1735L41:Lists.kt#f6hl9x
+30	CC(remember):Lists.kt#9igjgp
+30	C(Checkbox)N(checked,onCheckedChange,modifier,enabled,colors,interactionSource)98@4432L7,99@4492L493:Checkbox.kt#uh7d8r	#26
+31	95@4319L8	#27
+32	C(colors)315@14310L11:Checkbox.kt#uh7d8r
+33	C(<get-colorScheme>)121@5354L7:MaterialTheme.kt#uh7d8r
+34	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	103@4629L29	#28
+32	CC(remember):Checkbox.kt#9igjgp
+31	C(TriStateCheckbox)N(state,onClick,checkmarkStroke,outlineStroke,modifier,enabled,colors,interactionSource)289@13489L543:Checkbox.kt#uh7d8r	#29
+32	273@12959L8	#30
+32	C(CheckboxImpl)N(enabled,value,modifier,colors,checkmarkStroke,outlineStroke)402@18923L23,403@19015L14,405@19077L608,423@19752L594,439@20368L32,440@20429L21,441@20477L24,442@20531L27,443@20641L476,443@20563L554:Checkbox.kt#uh7d8r	#31
+33	C(updateTransition)N(targetState,label)88@3890L51,89@3957L22,90@4013L190,90@3984L219:Transition.kt#pdpnli
+34	CC(remember):Transition.kt#9igjgp
+34	C(animateTo)N(targetState):Transition.kt#pdpnli	#32
+35	1186@50245L187	#33
+36	CC(remember):Transition.kt#9igjgp
+36		#34
+34	CC(remember):Transition.kt#9igjgp
+34	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+35	CC(remember):Effects.kt#9igjgp
+33	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+34	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#35
+35	CN(it):Checkbox.kt#uh7d8r	#36
+35		#37
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#38
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#39
+35	CN(it):Checkbox.kt#uh7d8r	#40
+35		#41
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#42
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(checkmarkColor)N(state)614@28208L33,614@28180L62:Checkbox.kt#uh7d8r
+34	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+35	688@31089L7	#43
+36	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+37	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+34	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+35	CC(remember):SingleValueAnimation.kt#9igjgp
+35	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(SideEffect)N(effect):Effects.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	C(boxColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	644@29378L33,644@29350L62	#44
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#45
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	C(borderColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	676@30610L33,676@30582L62	#46
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#47
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(Canvas)N(modifier,onDraw)40@1873L35:Canvas.kt#71ulvw	#48
+34	C(Spacer)N(modifier)38@1430L64:Spacer.kt#2w3rfo
+35	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+36	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+36		#49
+36	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+37		#50	0,1181,126,1307	=37,1218,90,1271
+30	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#51
+31	119@6296L7	#52
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#53
+32	*122@6392L7	#54
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#55
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#56
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+33		#57
+32		#58
+32	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+33	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+33		#59
+33	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+34		#60	126,1181,318,1288	=158,1213,286,1256
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	39@1526L11	#21
+23	C(CheckRow)N(n)47@1620L34,48@1659L123:Lists.kt#f6hl9x	#22
+24	CC(remember):Lists.kt#9igjgp
+24	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+25	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+26		#23
+25	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26		#24
+26	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+27		#25	0,589,318,715	=0,589,318,715
+28	C101@5233L9:Row.kt#2w3rfo
+29	C49@1714L11,49@1673L53,50@1735L41:Lists.kt#f6hl9x
+30	CC(remember):Lists.kt#9igjgp
+30	C(Checkbox)N(checked,onCheckedChange,modifier,enabled,colors,interactionSource)98@4432L7,99@4492L493:Checkbox.kt#uh7d8r	#26
+31	95@4319L8	#27
+32	C(colors)315@14310L11:Checkbox.kt#uh7d8r
+33	C(<get-colorScheme>)121@5354L7:MaterialTheme.kt#uh7d8r
+34	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	103@4629L29	#28
+32	CC(remember):Checkbox.kt#9igjgp
+31	C(TriStateCheckbox)N(state,onClick,checkmarkStroke,outlineStroke,modifier,enabled,colors,interactionSource)289@13489L543:Checkbox.kt#uh7d8r	#29
+32	273@12959L8	#30
+32	C(CheckboxImpl)N(enabled,value,modifier,colors,checkmarkStroke,outlineStroke)402@18923L23,403@19015L14,405@19077L608,423@19752L594,439@20368L32,440@20429L21,441@20477L24,442@20531L27,443@20641L476,443@20563L554:Checkbox.kt#uh7d8r	#31
+33	C(updateTransition)N(targetState,label)88@3890L51,89@3957L22,90@4013L190,90@3984L219:Transition.kt#pdpnli
+34	CC(remember):Transition.kt#9igjgp
+34	C(animateTo)N(targetState):Transition.kt#pdpnli	#32
+35	1186@50245L187	#33
+36	CC(remember):Transition.kt#9igjgp
+36		#34
+34	CC(remember):Transition.kt#9igjgp
+34	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+35	CC(remember):Effects.kt#9igjgp
+33	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+34	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#35
+35	CN(it):Checkbox.kt#uh7d8r	#36
+35		#37
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#38
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#39
+35	CN(it):Checkbox.kt#uh7d8r	#40
+35		#41
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#42
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(checkmarkColor)N(state)614@28208L33,614@28180L62:Checkbox.kt#uh7d8r
+34	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+35	688@31089L7	#43
+36	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+37	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+34	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+35	CC(remember):SingleValueAnimation.kt#9igjgp
+35	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(SideEffect)N(effect):Effects.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	C(boxColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	644@29378L33,644@29350L62	#44
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#45
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	C(borderColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	676@30610L33,676@30582L62	#46
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#47
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(Canvas)N(modifier,onDraw)40@1873L35:Canvas.kt#71ulvw	#48
+34	C(Spacer)N(modifier)38@1430L64:Spacer.kt#2w3rfo
+35	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+36	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+36		#49
+36	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+37		#50	0,589,126,715	=37,626,90,679
+30	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#51
+31	119@6296L7	#52
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#53
+32	*122@6392L7	#54
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#55
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#56
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+33		#57
+32		#58
+32	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+33	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+33		#59
+33	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+34		#60	126,589,318,696	=158,621,286,664
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	39@1526L11	#21
+23	C(CheckRow)N(n)47@1620L34,48@1659L123:Lists.kt#f6hl9x	#22
+24	CC(remember):Lists.kt#9igjgp
+24	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+25	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+26		#23
+25	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26		#24
+26	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+27		#25	0,2239,338,2361	=0,2239,338,2361
+28	C101@5233L9:Row.kt#2w3rfo
+29	C49@1714L11,49@1673L53,50@1735L41:Lists.kt#f6hl9x
+30	CC(remember):Lists.kt#9igjgp
+30	C(Checkbox)N(checked,onCheckedChange,modifier,enabled,colors,interactionSource)98@4432L7,99@4492L493:Checkbox.kt#uh7d8r	#26
+31	95@4319L8	#27
+32	C(colors)315@14310L11:Checkbox.kt#uh7d8r
+33	C(<get-colorScheme>)121@5354L7:MaterialTheme.kt#uh7d8r
+34	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	103@4629L29	#28
+32	CC(remember):Checkbox.kt#9igjgp
+31	C(TriStateCheckbox)N(state,onClick,checkmarkStroke,outlineStroke,modifier,enabled,colors,interactionSource)289@13489L543:Checkbox.kt#uh7d8r	#29
+32	273@12959L8	#30
+32	C(CheckboxImpl)N(enabled,value,modifier,colors,checkmarkStroke,outlineStroke)402@18923L23,403@19015L14,405@19077L608,423@19752L594,439@20368L32,440@20429L21,441@20477L24,442@20531L27,443@20641L476,443@20563L554:Checkbox.kt#uh7d8r	#31
+33	C(updateTransition)N(targetState,label)88@3890L51,89@3957L22,90@4013L190,90@3984L219:Transition.kt#pdpnli
+34	CC(remember):Transition.kt#9igjgp
+34	C(animateTo)N(targetState):Transition.kt#pdpnli	#32
+35	1186@50245L187	#33
+36	CC(remember):Transition.kt#9igjgp
+36		#34
+34	CC(remember):Transition.kt#9igjgp
+34	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+35	CC(remember):Effects.kt#9igjgp
+33	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+34	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#35
+35	CN(it):Checkbox.kt#uh7d8r	#36
+35		#37
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#38
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#39
+35	CN(it):Checkbox.kt#uh7d8r	#40
+35		#41
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#42
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(checkmarkColor)N(state)614@28208L33,614@28180L62:Checkbox.kt#uh7d8r
+34	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+35	688@31089L7	#43
+36	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+37	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+34	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+35	CC(remember):SingleValueAnimation.kt#9igjgp
+35	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(SideEffect)N(effect):Effects.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	C(boxColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	644@29378L33,644@29350L62	#44
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#45
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	C(borderColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	676@30610L33,676@30582L62	#46
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#47
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(Canvas)N(modifier,onDraw)40@1873L35:Canvas.kt#71ulvw	#48
+34	C(Spacer)N(modifier)38@1430L64:Spacer.kt#2w3rfo
+35	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+36	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+36		#49
+36	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+37		#50	0,2239,126,2361	=37,2276,90,2329
+30	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#51
+31	119@6296L7	#52
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#53
+32	*122@6392L7	#54
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#55
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#56
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+33		#57
+32		#58
+32	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+33	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+33		#59
+33	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+34		#60	126,2239,338,2346	=158,2271,306,2314
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	39@1526L11	#21
+23	C(CheckRow)N(n)47@1620L34,48@1659L123:Lists.kt#f6hl9x	#22
+24	CC(remember):Lists.kt#9igjgp
+24	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+25	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+26		#23
+25	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26		#24
+26	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+27		#25	0,822,318,948	=0,822,318,948
+28	C101@5233L9:Row.kt#2w3rfo
+29	C49@1714L11,49@1673L53,50@1735L41:Lists.kt#f6hl9x
+30	CC(remember):Lists.kt#9igjgp
+30	C(Checkbox)N(checked,onCheckedChange,modifier,enabled,colors,interactionSource)98@4432L7,99@4492L493:Checkbox.kt#uh7d8r	#26
+31	95@4319L8	#27
+32	C(colors)315@14310L11:Checkbox.kt#uh7d8r
+33	C(<get-colorScheme>)121@5354L7:MaterialTheme.kt#uh7d8r
+34	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	103@4629L29	#28
+32	CC(remember):Checkbox.kt#9igjgp
+31	C(TriStateCheckbox)N(state,onClick,checkmarkStroke,outlineStroke,modifier,enabled,colors,interactionSource)289@13489L543:Checkbox.kt#uh7d8r	#29
+32	273@12959L8	#30
+32	C(CheckboxImpl)N(enabled,value,modifier,colors,checkmarkStroke,outlineStroke)402@18923L23,403@19015L14,405@19077L608,423@19752L594,439@20368L32,440@20429L21,441@20477L24,442@20531L27,443@20641L476,443@20563L554:Checkbox.kt#uh7d8r	#31
+33	C(updateTransition)N(targetState,label)88@3890L51,89@3957L22,90@4013L190,90@3984L219:Transition.kt#pdpnli
+34	CC(remember):Transition.kt#9igjgp
+34	C(animateTo)N(targetState):Transition.kt#pdpnli	#32
+35	1186@50245L187	#33
+36	CC(remember):Transition.kt#9igjgp
+36		#34
+34	CC(remember):Transition.kt#9igjgp
+34	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+35	CC(remember):Effects.kt#9igjgp
+33	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+34	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#35
+35	CN(it):Checkbox.kt#uh7d8r	#36
+35		#37
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#38
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#39
+35	CN(it):Checkbox.kt#uh7d8r	#40
+35		#41
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#42
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(checkmarkColor)N(state)614@28208L33,614@28180L62:Checkbox.kt#uh7d8r
+34	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+35	688@31089L7	#43
+36	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+37	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+34	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+35	CC(remember):SingleValueAnimation.kt#9igjgp
+35	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(SideEffect)N(effect):Effects.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	C(boxColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	644@29378L33,644@29350L62	#44
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#45
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	C(borderColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	676@30610L33,676@30582L62	#46
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#47
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(Canvas)N(modifier,onDraw)40@1873L35:Canvas.kt#71ulvw	#48
+34	C(Spacer)N(modifier)38@1430L64:Spacer.kt#2w3rfo
+35	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+36	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+36		#49
+36	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+37		#50	0,822,126,948	=37,859,90,912
+30	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#51
+31	119@6296L7	#52
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#53
+32	*122@6392L7	#54
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#55
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#56
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+33		#57
+32		#58
+32	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+33	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+33		#59
+33	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+34		#60	126,822,318,929	=158,854,286,897
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(c)27@1100L40:Lists.kt#f6hl9x	#20
+22	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#21
+23	119@6296L7	#22
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+23		#23
+24	*122@6392L7	#24
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+23	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#25
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+24		#26
+24	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25		#27
+24		#28
+24	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+25	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+25		#29
+25	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+26		#30	558,249,723,356	=590,281,691,324
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	39@1526L11	#21
+23	C(CheckRow)N(n)47@1620L34,48@1659L123:Lists.kt#f6hl9x	#22
+24	CC(remember):Lists.kt#9igjgp
+24	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+25	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+26		#23
+25	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26		#24
+26	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+27		#25	0,1647,338,1773	=0,1647,338,1773
+28	C101@5233L9:Row.kt#2w3rfo
+29	C49@1714L11,49@1673L53,50@1735L41:Lists.kt#f6hl9x
+30	CC(remember):Lists.kt#9igjgp
+30	C(Checkbox)N(checked,onCheckedChange,modifier,enabled,colors,interactionSource)98@4432L7,99@4492L493:Checkbox.kt#uh7d8r	#26
+31	95@4319L8	#27
+32	C(colors)315@14310L11:Checkbox.kt#uh7d8r
+33	C(<get-colorScheme>)121@5354L7:MaterialTheme.kt#uh7d8r
+34	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	103@4629L29	#28
+32	CC(remember):Checkbox.kt#9igjgp
+31	C(TriStateCheckbox)N(state,onClick,checkmarkStroke,outlineStroke,modifier,enabled,colors,interactionSource)289@13489L543:Checkbox.kt#uh7d8r	#29
+32	273@12959L8	#30
+32	C(CheckboxImpl)N(enabled,value,modifier,colors,checkmarkStroke,outlineStroke)402@18923L23,403@19015L14,405@19077L608,423@19752L594,439@20368L32,440@20429L21,441@20477L24,442@20531L27,443@20641L476,443@20563L554:Checkbox.kt#uh7d8r	#31
+33	C(updateTransition)N(targetState,label)88@3890L51,89@3957L22,90@4013L190,90@3984L219:Transition.kt#pdpnli
+34	CC(remember):Transition.kt#9igjgp
+34	C(animateTo)N(targetState):Transition.kt#pdpnli	#32
+35	1186@50245L187	#33
+36	CC(remember):Transition.kt#9igjgp
+36		#34
+34	CC(remember):Transition.kt#9igjgp
+34	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+35	CC(remember):Effects.kt#9igjgp
+33	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+34	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#35
+35	CN(it):Checkbox.kt#uh7d8r	#36
+35		#37
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#38
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#39
+35	CN(it):Checkbox.kt#uh7d8r	#40
+35		#41
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#42
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(checkmarkColor)N(state)614@28208L33,614@28180L62:Checkbox.kt#uh7d8r
+34	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+35	688@31089L7	#43
+36	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+37	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+34	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+35	CC(remember):SingleValueAnimation.kt#9igjgp
+35	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(SideEffect)N(effect):Effects.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	C(boxColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	644@29378L33,644@29350L62	#44
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#45
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	C(borderColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	676@30610L33,676@30582L62	#46
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#47
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(Canvas)N(modifier,onDraw)40@1873L35:Canvas.kt#71ulvw	#48
+34	C(Spacer)N(modifier)38@1430L64:Spacer.kt#2w3rfo
+35	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+36	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+36		#49
+36	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+37		#50	0,1647,126,1773	=37,1684,90,1737
+30	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#51
+31	119@6296L7	#52
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#53
+32	*122@6392L7	#54
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#55
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#56
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+33		#57
+32		#58
+32	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+33	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+33		#59
+33	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+34		#60	126,1647,338,1754	=158,1679,306,1722
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	39@1526L11	#21
+23	C(CheckRow)N(n)47@1620L34,48@1659L123:Lists.kt#f6hl9x	#22
+24	CC(remember):Lists.kt#9igjgp
+24	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+25	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+26		#23
+25	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26		#24
+26	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+27		#25	0,2006,338,2132	=0,2006,338,2132
+28	C101@5233L9:Row.kt#2w3rfo
+29	C49@1714L11,49@1673L53,50@1735L41:Lists.kt#f6hl9x
+30	CC(remember):Lists.kt#9igjgp
+30	C(Checkbox)N(checked,onCheckedChange,modifier,enabled,colors,interactionSource)98@4432L7,99@4492L493:Checkbox.kt#uh7d8r	#26
+31	95@4319L8	#27
+32	C(colors)315@14310L11:Checkbox.kt#uh7d8r
+33	C(<get-colorScheme>)121@5354L7:MaterialTheme.kt#uh7d8r
+34	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	103@4629L29	#28
+32	CC(remember):Checkbox.kt#9igjgp
+31	C(TriStateCheckbox)N(state,onClick,checkmarkStroke,outlineStroke,modifier,enabled,colors,interactionSource)289@13489L543:Checkbox.kt#uh7d8r	#29
+32	273@12959L8	#30
+32	C(CheckboxImpl)N(enabled,value,modifier,colors,checkmarkStroke,outlineStroke)402@18923L23,403@19015L14,405@19077L608,423@19752L594,439@20368L32,440@20429L21,441@20477L24,442@20531L27,443@20641L476,443@20563L554:Checkbox.kt#uh7d8r	#31
+33	C(updateTransition)N(targetState,label)88@3890L51,89@3957L22,90@4013L190,90@3984L219:Transition.kt#pdpnli
+34	CC(remember):Transition.kt#9igjgp
+34	C(animateTo)N(targetState):Transition.kt#pdpnli	#32
+35	1186@50245L187	#33
+36	CC(remember):Transition.kt#9igjgp
+36		#34
+34	CC(remember):Transition.kt#9igjgp
+34	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+35	CC(remember):Effects.kt#9igjgp
+33	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+34	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#35
+35	CN(it):Checkbox.kt#uh7d8r	#36
+35		#37
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#38
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#39
+35	CN(it):Checkbox.kt#uh7d8r	#40
+35		#41
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#42
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(checkmarkColor)N(state)614@28208L33,614@28180L62:Checkbox.kt#uh7d8r
+34	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+35	688@31089L7	#43
+36	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+37	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+34	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+35	CC(remember):SingleValueAnimation.kt#9igjgp
+35	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(SideEffect)N(effect):Effects.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	C(boxColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	644@29378L33,644@29350L62	#44
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#45
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	C(borderColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	676@30610L33,676@30582L62	#46
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#47
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(Canvas)N(modifier,onDraw)40@1873L35:Canvas.kt#71ulvw	#48
+34	C(Spacer)N(modifier)38@1430L64:Spacer.kt#2w3rfo
+35	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+36	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+36		#49
+36	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+37		#50	0,2006,126,2132	=37,2043,90,2096
+30	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#51
+31	119@6296L7	#52
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#53
+32	*122@6392L7	#54
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#55
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#56
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+33		#57
+32		#58
+32	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+33	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+33		#59
+33	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+34		#60	126,2006,338,2113	=158,2038,306,2081
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(it)56@2074L9:LazyListIntervalContent.kt#428nma	#20
+22	C24@931L44:Lists.kt#f6hl9x	#21
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#22
+24	119@6296L7	#23
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24		#24
+25	*122@6392L7	#25
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#26
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25		#27
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26		#28
+25		#29
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26		#30
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		#31	0,142,242,249	=32,174,210,217
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	39@1526L11	#21
+23	C(CheckRow)N(n)47@1620L34,48@1659L123:Lists.kt#f6hl9x	#22
+24	CC(remember):Lists.kt#9igjgp
+24	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+25	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+26		#23
+25	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26		#24
+26	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+27		#25	0,1880,338,2006	=0,1880,338,2006
+28	C101@5233L9:Row.kt#2w3rfo
+29	C49@1714L11,49@1673L53,50@1735L41:Lists.kt#f6hl9x
+30	CC(remember):Lists.kt#9igjgp
+30	C(Checkbox)N(checked,onCheckedChange,modifier,enabled,colors,interactionSource)98@4432L7,99@4492L493:Checkbox.kt#uh7d8r	#26
+31	95@4319L8	#27
+32	C(colors)315@14310L11:Checkbox.kt#uh7d8r
+33	C(<get-colorScheme>)121@5354L7:MaterialTheme.kt#uh7d8r
+34	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	103@4629L29	#28
+32	CC(remember):Checkbox.kt#9igjgp
+31	C(TriStateCheckbox)N(state,onClick,checkmarkStroke,outlineStroke,modifier,enabled,colors,interactionSource)289@13489L543:Checkbox.kt#uh7d8r	#29
+32	273@12959L8	#30
+32	C(CheckboxImpl)N(enabled,value,modifier,colors,checkmarkStroke,outlineStroke)402@18923L23,403@19015L14,405@19077L608,423@19752L594,439@20368L32,440@20429L21,441@20477L24,442@20531L27,443@20641L476,443@20563L554:Checkbox.kt#uh7d8r	#31
+33	C(updateTransition)N(targetState,label)88@3890L51,89@3957L22,90@4013L190,90@3984L219:Transition.kt#pdpnli
+34	CC(remember):Transition.kt#9igjgp
+34	C(animateTo)N(targetState):Transition.kt#pdpnli	#32
+35	1186@50245L187	#33
+36	CC(remember):Transition.kt#9igjgp
+36		#34
+34	CC(remember):Transition.kt#9igjgp
+34	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+35	CC(remember):Effects.kt#9igjgp
+33	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+34	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#35
+35	CN(it):Checkbox.kt#uh7d8r	#36
+35		#37
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#38
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(animateFloat)P(2)1924@81822L78:Transition.kt#pdpnli
+34	CC(animateValue)P(3,2)1833@77788L32,1834@77843L31,1835@77899L23,1837@77935L89:Transition.kt#pdpnli
+35	CN(it):Checkbox.kt#uh7d8r	#39
+35	CN(it):Checkbox.kt#uh7d8r	#40
+35		#41
+35	C(createTransitionAnimation)N(initialValue,targetValue,animationSpec,typeConverter,label)1871@79670L978,1889@80653L91,1891@80788L108,1891@80750L146:Transition.kt#pdpnli
+36	CC(remember):Transition.kt#9igjgp
+36	C(UpdateInitialAndTargetValues)N(transitionAnimation,initialValue,targetValue,animationSpec):Transition.kt#pdpnli	#42
+36	CC(remember):Transition.kt#9igjgp
+36	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(checkmarkColor)N(state)614@28208L33,614@28180L62:Checkbox.kt#uh7d8r
+34	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+35	688@31089L7	#43
+36	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+37	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+34	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+35	CC(remember):SingleValueAnimation.kt#9igjgp
+35	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(SideEffect)N(effect):Effects.kt#9igjgp
+36	CC(remember):AnimateAsState.kt#9igjgp
+36	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+37	CC(remember):Effects.kt#9igjgp
+33	C(boxColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	644@29378L33,644@29350L62	#44
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#45
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	C(borderColor)N(enabled,state):Checkbox.kt#uh7d8r
+34	676@30610L33,676@30582L62	#46
+35	C(colorAnimationSpecForState)N(state):Checkbox.kt#uh7d8r
+36	688@31089L7	#47
+37	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+38	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(animateColorAsState)P(3:c#ui.graphics.Color!1,2)63@2906L84,64@3002L157:SingleValueAnimation.kt#xbi5r1
+36	CC(remember):SingleValueAnimation.kt#9igjgp
+36	C(animateValueAsState)N(targetValue,typeConverter,animationSpec,visibilityThreshold,label,finishedListener)391@17999L21,397@18182L44,398@18248L79,399@18348L38,401@18433L428,414@18880L42,415@18938L32,415@18927L43,416@18999L697,416@18975L721:AnimateAsState.kt#pdpnli
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+38	CC(remember):SnapshotState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(SideEffect)N(effect):Effects.kt#9igjgp
+37	CC(remember):AnimateAsState.kt#9igjgp
+37	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+38	CC(remember):Effects.kt#9igjgp
+33	CC(remember):Checkbox.kt#9igjgp
+33	C(Canvas)N(modifier,onDraw)40@1873L35:Canvas.kt#71ulvw	#48
+34	C(Spacer)N(modifier)38@1430L64:Spacer.kt#2w3rfo
+35	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+36	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+36		#49
+36	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+37		#50	0,1880,126,2006	=37,1917,90,1970
+30	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#51
+31	119@6296L7	#52
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#53
+32	*122@6392L7	#54
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#55
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#56
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+33		#57
+32		#58
+32	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+33	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+33		#59
+33	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+34		#60	126,1880,338,1987	=158,1912,306,1955
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0		#0
+1		#1
+2		#2
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6	#3
+4	94@3678L205	#4
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6	#5
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6	#6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri	#7
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9		#8
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+12		#10
+13		#11
+13		#12
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6	#13
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma	#14
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6	#15
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#16
+18		#17
+19		#18
+20	C*79@3059L27:LazyListItemProvider.kt#428nma	#19
+21	CN(n):Lists.kt#f6hl9x	#20
+22	34@1375L3,34@1337L151	#21
+23	CC(remember):Lists.kt#9igjgp
+23	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+24	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+25		#22
+24	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+25	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+25		#23
+25	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+26		#24	0,1773,1080,1880	=32,1805,1048,1848
+27	C101@5233L9:Row.kt#2w3rfo
+28	C35@1417L17,36@1455L15:Lists.kt#f6hl9x
+29	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#25
+30	119@6296L7	#26
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+30		#27
+31	*122@6392L7	#28
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+30	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#29
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#30
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#31
+31		#32
+31	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+32	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+32		#33
+32	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+33		#34	32,1805,202,1848	=32,1805,202,1848
+29	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#35
+30	119@6296L7	#36
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+30		#37
+31	*122@6392L7	#38
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+30	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#39
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31		#40
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32		#41
+31		#42
+31	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+32	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+32		#43
+32	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+33		#44	202,1805,300,1848	=202,1805,300,1848
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp

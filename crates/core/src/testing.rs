@@ -92,6 +92,8 @@ pub enum FakeSight {
     Refuse,
     /// Never answers, as a debug app stopped at a breakpoint does.
     Hang,
+    /// Answers after a while.
+    Late(crate::sight::Sight, std::time::Duration),
 }
 
 type OpenHook = Box<dyn Fn(&str) -> Option<String> + Send>;
@@ -2184,6 +2186,10 @@ impl Device for FakeDevice {
                 ),
             }),
             FakeSight::Hang => std::future::pending().await,
+            FakeSight::Late(sight, after) => {
+                tokio::time::sleep(after).await;
+                Ok(sight)
+            }
         }
     }
 

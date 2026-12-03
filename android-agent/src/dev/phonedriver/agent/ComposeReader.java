@@ -23,7 +23,8 @@ import java.util.concurrent.TimeUnit;
  * Runs inside a debuggable app that {@code phonedriver launch --source} started (decisions D864 and D865): the JVMTI
  * agent calls {@link #start} before the app's first composition, with the app's class loader. Each read posts one
  * walk of the app's Compose views to the main thread and answers with every composition group's depth, its
- * {@code sourceInformation} and, for a layout node, its box in the window. No text and no parameter value is sent.
+ * {@code sourceInformation}, its place in the slot table and, for a layout node, its box in the window with and
+ * without its modifiers. No text and no parameter value is sent.
  */
 public final class ComposeReader {
     private static final String COMPOSE_VIEW = "androidx.compose.ui.platform.AndroidComposeView";
@@ -34,6 +35,7 @@ public final class ComposeReader {
     private static Method groups, groupsOf, sourceInfo, node, placed, coordinates, modifierInfo, modifierCoordinates;
     private static Method boundsInWindow, left, top, right, bottom;
     private static Class<?> layoutInfo;
+    private static final java.util.Map<Class<?>, Method> slot = new java.util.HashMap<>();
 
     private ComposeReader() {}
 
@@ -131,14 +133,46 @@ public final class ComposeReader {
         Object n = node.invoke(g);
         out.append(depth).append('\t');
         if (info != null) out.append(info);
+        place(g, out);
         if (n != null && layoutInfo.isInstance(n) && (Boolean) placed.invoke(n)) {
-            float[] b = box(coordinates.invoke(n), null);
+            float[] inner = box(coordinates.invoke(n), null);
+            float[] b = inner;
             for (Object m : (List<?>) modifierInfo.invoke(n)) b = box(modifierCoordinates.invoke(m), b);
-            out.append('\t').append(Math.round(b[0])).append(',').append(Math.round(b[1]))
-                    .append(',').append(Math.round(b[2])).append(',').append(Math.round(b[3]));
+            out.append('\t');
+            edges(b, out);
+            out.append("\t=");
+            edges(inner, out);
         }
         out.append('\n');
         for (Object child : (Iterable<?>) groupsOf.invoke(g)) group(child, depth + 1, out);
+    }
+
+    /**
+     * A real group's index in the slot table, which is the order the app made the groups in: Compose lists a group
+     * that a recomposition inserts before the group it follows, and outside an inline lambda's group (D900). A
+     * group the source information made up has none. {@code #?} says the runtime keeps its groups another way (its
+     * link buffer), where the index is not the order.
+     */
+    private static void place(Object g, StringBuilder out) throws Exception {
+        Class<?> c = g.getClass();
+        String name = c.getName();
+        if (name.endsWith("SourceInformationSlotTableGroup")) return;
+        if (!name.equals("androidx.compose.runtime.SlotTableGroup")
+                && !name.equals("androidx.compose.runtime.composer.gapbuffer.SlotTableGroup")) {
+            out.append("\t#?");
+            return;
+        }
+        Method m = slot.get(c);
+        if (m == null) {
+            m = c.getMethod("getGroup");
+            slot.put(c, m);
+        }
+        out.append("\t#").append(m.invoke(g));
+    }
+
+    private static void edges(float[] b, StringBuilder out) {
+        out.append(Math.round(b[0])).append(',').append(Math.round(b[1]))
+                .append(',').append(Math.round(b[2])).append(',').append(Math.round(b[3]));
     }
 
     /** The node's box with its modifiers': the node's own coordinates leave out padding and touch-target sizes. */

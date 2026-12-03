@@ -19,6 +19,8 @@ struct Recorded {
     scripts: HashMap<String, VecDeque<Answer>>,
     /// How long a command works before its scripted answer.
     thinks: HashMap<String, Duration>,
+    /// For a command, which asking of it (from 1) finds tokio's clock moved on before it is answered, and by how much.
+    late: HashMap<String, (usize, Duration)>,
 }
 
 struct FakeAdb {
@@ -105,6 +107,14 @@ async fn serve(
             .strip_prefix("shell,v2,raw:")
             .and_then(|cmd| recorded.lock().unwrap().answer(cmd));
         if let Some((exit, stdout, stderr)) = scripted {
+            let late = recorded.lock().unwrap().late_by(&req);
+            if let Some(by) = late {
+                // A clock left paused runs ahead while loopback still holds a frame, as macOS's does, up to the
+                // exchange's own limit. It is paused only for the jump, while the host waits for this answer.
+                tokio::time::pause();
+                tokio::time::advance(by).await;
+                tokio::time::resume();
+            }
             s.write_all(b"OKAY").await.unwrap();
             let thinks = req
                 .strip_prefix("shell,v2,raw:")
@@ -226,6 +236,15 @@ async fn serve(
 type Answer = (Option<u8>, &'static str, &'static str);
 
 impl Recorded {
+    fn late_by(&self, request: &str) -> Option<Duration> {
+        let &(nth, by) = self.late.get(request.strip_prefix("shell,v2,raw:")?)?;
+        (self.asked(request) == nth).then_some(by)
+    }
+
+    fn asked(&self, request: &str) -> usize {
+        self.requests.iter().filter(|r| *r == request).count()
+    }
+
     /// The next answer scripted for `cmd`; the last one stays.
     fn answer(&mut self, cmd: &str) -> Option<Answer> {
         let left = self.scripts.get_mut(cmd)?;
@@ -524,19 +543,32 @@ fn listing(text: &'static str) -> Answer {
 /// A stream that ends before the exit code, as when the connection to the device drops.
 const DROPPED: Answer = (None, "", "");
 
-async fn installing(lists: &[Answer], pm: Answer) -> (FakeAdb, Result<Installed, Error>) {
+async fn installing(
+    lists: &[Answer],
+    late: Option<(usize, Duration)>,
+    pm: Answer,
+) -> (FakeAdb, Result<Installed, Error>) {
     let fake = FakeAdb::start().await;
     fake.script(LIST, lists);
+    if let Some(late) = late {
+        fake.recorded.lock().unwrap().late.insert(LIST.into(), late);
+    }
     fake.script(PM, &[pm]);
     fake.script(RM, &[listing("")]);
     let done = install(&fake.adb(), "emulator-5554", b"apk").await;
     (fake, done)
 }
 
-#[tokio::test(start_paused = true)]
+fn listings_asked(fake: &FakeAdb) -> usize {
+    let asked = format!("shell,v2,raw:{LIST}");
+    fake.recorded.lock().unwrap().asked(&asked)
+}
+
+#[tokio::test]
 async fn an_install_the_connection_dropped_out_of_is_looked_up_and_found_installed() {
     let (_fake, done) = installing(
         &[listing(OLD), DROPPED, listing(OLD), listing(NEW)],
+        None,
         DROPPED,
     )
     .await;
@@ -545,9 +577,11 @@ async fn an_install_the_connection_dropped_out_of_is_looked_up_and_found_install
     assert!(done.new.is_empty(), "it replaced one: {done:?}");
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn an_install_the_connection_dropped_out_of_that_changed_nothing_says_so() {
-    let (_fake, done) = installing(&[listing(OLD)], DROPPED).await;
+    let eleven_s_on = Some((3, Duration::from_secs(11)));
+    let (fake, done) = installing(&[listing(OLD)], eleven_s_on, DROPPED).await;
+    assert_eq!(listings_asked(&fake), 3);
     let e = done.unwrap_err();
     let said = e.to_string();
     assert!(
@@ -564,9 +598,11 @@ async fn an_install_the_connection_dropped_out_of_that_changed_nothing_says_so()
     );
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn an_install_the_device_never_came_back_from_says_it_is_not_known() {
-    let (_fake, done) = installing(&[listing(OLD), DROPPED], DROPPED).await;
+    let past_the_wait = Some((3, Duration::from_secs(31)));
+    let (fake, done) = installing(&[listing(OLD), DROPPED], past_the_wait, DROPPED).await;
+    assert_eq!(listings_asked(&fake), 3, "asked again after the first drop");
     let said = done.unwrap_err().to_string();
     assert!(
         said.ends_with("the device has not answered for 30 s: whether it installed is not known"),
@@ -586,7 +622,7 @@ async fn an_install_the_device_refuses_gives_its_reason_from_either_stream() {
         (broken, "Failed to parse APK file: x.apk"),
         (older, "Failure [INSTALL_FAILED_VERSION_DOWNGRADE]"),
     ] {
-        let (_fake, done) = installing(&[listing(OLD)], pm).await;
+        let (_fake, done) = installing(&[listing(OLD)], None, pm).await;
         let e = done.unwrap_err();
         assert_eq!(
             e.to_string(),
@@ -598,7 +634,7 @@ async fn an_install_the_device_refuses_gives_its_reason_from_either_stream() {
 
 #[tokio::test]
 async fn an_install_that_could_not_begin_says_nothing_was_installed() {
-    let (fake, done) = installing(&[DROPPED], listing("Success\n")).await;
+    let (fake, done) = installing(&[DROPPED], None, listing("Success\n")).await;
     let e = done.unwrap_err();
     assert!(
         e.to_string()
