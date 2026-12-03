@@ -392,6 +392,9 @@ impl Device for Stoppable {
     fn aim(&self, windows: Option<Vec<i32>>) {
         self.inner.aim(windows);
     }
+    fn keys_for(&self, app: Option<String>) {
+        self.inner.keys_for(app);
+    }
     async fn gesture(&self, g: Gesture) -> Result<()> {
         self.gate()?;
         self.inner.gesture(g).await

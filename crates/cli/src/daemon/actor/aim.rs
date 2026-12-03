@@ -156,7 +156,7 @@ impl Actor {
         }
         self.lap("aim", began);
         match front {
-            Some(front) if !takes_keys_of(&want, &front) => Err(self.took(Took::App, Some(&front))),
+            Some(front) if !takes_keys_of(&want, &front) => Err(self.focus_moved(&front)),
             _ => Ok(()),
         }
     }
@@ -397,6 +397,17 @@ impl Actor {
             call: cover.call,
             top: bounds.y + bounds.h / 2.0 < screen.h / 3.0,
         })
+    }
+
+    /// Whether the newest tree read has a focused field anywhere in it, on the screen or off it.
+    pub(super) fn read_a_focused_field(&self) -> bool {
+        let seen = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.as_ref()
+            .is_some_and(|seen| super::observe::field_focused(&seen.tree))
+    }
+
+    pub(super) fn focus_moved(&self, to: &str) -> Error {
+        self.refusal(format!("focus moved to {}", self.app_called(to)))
     }
 
     pub(super) fn took(&self, kind: Took, package: Option<&str>) -> Error {

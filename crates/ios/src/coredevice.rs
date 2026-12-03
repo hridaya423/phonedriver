@@ -51,8 +51,10 @@ const EVENT_BACKLOG: usize = 16;
 const DATAGRAM_QUEUE: usize = 512;
 const ORIENTATION_SERVICE: &str = "com.apple.coredevice.devicecontrol";
 const KEY_HOLD: Duration = Duration::from_millis(25);
-/// Between the keyboard's reports, which are stamped in the device's own ticks (decision D757).
-const KEY_STEP: Duration = Duration::from_millis(12);
+/// Between the keyboard's reports. At 12 ms an app that rewrites its field as it is typed into dropped characters:
+/// `abc 12` into a field that uppercases itself arrived whole 0 of 8 times, and backspaces that close left it dropping
+/// what was typed next (iPhone 13 Pro Max, iOS 27.0.1, decision D841).
+const KEY_STEP: Duration = Duration::from_millis(25);
 const HID_USAGE_PAGE_CONSUMER: u64 = 0x0C;
 /// What a read of the element tree may take before it returns what it has: DIYgod/pinky's limits, set after walks
 /// of 0.2 to 0.3 s on a cable and 1.7 to 2.3 s over Wi-Fi, where each element is a round trip.
@@ -1491,6 +1493,11 @@ mod tests {
         };
         assert!(lies(&now, &Orientation::LandscapeLeft));
         assert!(!lies(&now, &Orientation::Portrait));
+    }
+
+    #[test]
+    fn keys_stay_as_far_apart_as_a_field_that_rewrites_itself_was_measured_with() {
+        assert_eq!(KEY_STEP, Duration::from_millis(25));
     }
 
     #[test]

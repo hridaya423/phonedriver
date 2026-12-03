@@ -54,15 +54,32 @@ final class TextInput {
         clipboard().setClip(clip(text, sensitive));
     }
 
-    static void run(String mode, String text, boolean sensitive) throws Exception {
+    /** Nothing was sent: {@code app} would have got the keys instead of the app they were meant for. */
+    static final class Elsewhere extends Exception {
+        final String app;
+
+        Elsewhere(String app) {
+            this.app = app;
+        }
+    }
+
+    static void meantFor(String app, AccessibilityNodeInfo focus) throws Elsewhere {
+        String other = app == null ? null : Accessibility.keysElsewhere(app, focus);
+        if (other != null) {
+            throw new Elsewhere(other);
+        }
+    }
+
+    static void run(String mode, String text, boolean sensitive, String app) throws Exception {
         switch (mode) {
             case "paste":
-                paste(text, sensitive);
+                paste(text, sensitive, app);
                 break;
             case "set":
-                set(text, sensitive);
+                set(text, sensitive, app);
                 break;
             case "keys":
+                meantFor(app, Accessibility.focusedInput());
                 Input.keys(text);
                 break;
             default:
@@ -126,21 +143,22 @@ final class TextInput {
         return n;
     }
 
-    private static void paste(String text, boolean sensitive) throws Exception {
+    private static void paste(String text, boolean sensitive, String app) throws Exception {
         AccessibilityNodeInfo focus = awaitFocusedInput();
         AccessibilityNodeInfo field = focus == null ? null : focusedEditableIn(focus);
         String before = textOf(field != null ? field : focus);
         AccessibilityNodeInfo target = field != null ? field : focus != null && focus.isEditable() ? focus : null;
-        pasteThrough(clipboard(), text, sensitive, field, before, target);
+        pasteThrough(clipboard(), text, sensitive, field, before, target, app);
     }
 
     // The clipboard is one for the whole phone, so one paste at a time: two lanes pasting at once would paste each
     // other's text.
     private static synchronized void pasteThrough(ClipboardManager cm, String text, boolean sensitive,
-            AccessibilityNodeInfo field, String before, AccessibilityNodeInfo target) throws Exception {
+            AccessibilityNodeInfo field, String before, AccessibilityNodeInfo target, String app) throws Exception {
         ClipData saved = cm.getClip();
         cm.setClip(clip(text, sensitive));
         try {
+            meantFor(app, Accessibility.focusedInput());
             // Decision D319: the field's paste action does not pass through the keyboard, so it cannot be handled
             // twice; the paste key stays where a field offers no such action. A TextView offers it only while the
             // clipboard holds a clip (on an emulator whose clipboard was empty the first paste went as a key), so
@@ -173,8 +191,9 @@ final class TextInput {
         }
     }
 
-    private static void set(String text, boolean sensitive) throws Exception {
+    private static void set(String text, boolean sensitive, String app) throws Exception {
         AccessibilityNodeInfo n = awaitFocusedInput();
+        meantFor(app, n);
         if (n == null) {
             throw new IllegalStateException("no focused input field");
         }
@@ -185,11 +204,12 @@ final class TextInput {
         }
         // Input focus in a web page is reported on the WebView itself, which has no set_text, and Contacts' phone field
         // (prefilled "+1") refuses it, so the field is selected with Ctrl+A and then deleted or pasted over.
+        meantFor(app, Accessibility.focusedInput());
         Input.selectAll();
         if (text.isEmpty()) {
             Input.key(KeyEvent.KEYCODE_DEL, "press");
         } else {
-            paste(text, sensitive);
+            paste(text, sensitive, app);
         }
     }
 

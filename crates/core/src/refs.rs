@@ -79,6 +79,14 @@ impl RefTable {
         Ref(self.next)
     }
 
+    /// The package of the window the element `r` names was in on the last read.
+    pub fn package_of(&self, r: Ref) -> Option<&str> {
+        self.last
+            .iter()
+            .find(|s| s.r == r)
+            .and_then(|s| s.package.as_deref())
+    }
+
     /// Whether this table has handed out `r`.
     pub fn issued(&self, r: Ref) -> bool {
         r.0 <= self.next
