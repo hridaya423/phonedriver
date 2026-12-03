@@ -552,6 +552,12 @@ pub struct DeviceEntry {
     /// Why the device was asked about itself and gave nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_answering: Option<String>,
+    /// The connection the device is driven over, when that is not the one its id names (decision D819).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<String>,
+    /// The device's other connections that are listed now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

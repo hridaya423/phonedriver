@@ -8482,3 +8482,15 @@ Seen, not fixed:
 
 **Tests on the final code.** win-pc: `watchphone::`, `secret_property::`, `farm::every_command`, `app_scope::` 47 passed, lib `watchphone::` 6 passed, clippy `--workspace --all-targets -D warnings` clean. Mac mini: `watchphone::` 13 passed, lib 6 passed, clippy clean. No whole run after 58645735's.
 - 01:04 merge: watchphone (bab190c3, D785-D787: app-to-front arms under an app scope and re-arms on slow guests; Honor X8 gate met) into v0.2.0; whole runs taken together with the next merge (hunt-android r3).
+
+## 2026-12-03 roaming, batch 1: one device however it is connected (#11 item 1; branch v5/roaming from v0.2.0)
+
+**Measured first (API 37 emulator, win-pc).** `emulator-5558` and `127.0.0.1:5559` report the same `ro.serialno` (`EMULATOR37X2X13X0`, shared by every emulator of that version) and boot id. `adb disconnect` ends a plain shell child; a child started under `setsid` survives and keeps the stdin it was given.
+
+**Fault found in v0.2.0.** `one_per_phone` folded address connections by serial alone, so two different emulators reached by `adb connect` were listed as one.
+
+**Red.** `cargo test --locked -p phonedriver --test all -- roaming::` on win-pc before the change: 5 failed, 3 passed, among them `two_emulators_with_one_serial_reached_by_address_stay_two` (`left: ["android:127.0.0.1:5555"]`).
+
+**Green.** `-- roaming:: adb_source::` 23 passed; `-p phonedriver -p phonedriver-android --lib` 416 and 206 passed; clippy `--workspace --all-targets -D warnings` clean.
+
+**Live**, emulator-5566 (Pixel_API_37_d) and `adb connect 127.0.0.1:5567`: `devices` one line, `android:emulator-5566 is also connected as 127.0.0.1:5567`; `--device android:127.0.0.1:5567 snapshot` answered as `device android:emulator-5566`, and `--device emulator-5566 snapshot` continued the same session. Disconnected, released, daemon stopped, lock released.

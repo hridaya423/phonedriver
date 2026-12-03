@@ -13,6 +13,7 @@ mod drain;
 mod env;
 mod faults;
 mod flutter;
+pub mod identity;
 mod layouts;
 mod logs;
 pub mod map;

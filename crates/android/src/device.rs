@@ -73,6 +73,7 @@ const CAPABILITIES: Capabilities = Capabilities::TREE
 pub struct AndroidDevice {
     adb: Adb,
     serial: String,
+    named: String,
     info: DeviceInfo,
     hidden_display: Option<u32>,
     density: f32,
@@ -119,17 +120,29 @@ impl AndroidDevice {
         display: DisplayMode,
         lane: Option<&str>,
     ) -> Result<AndroidDevice> {
+        AndroidDevice::connect_as(adb, serial, serial, display, lane).await
+    }
+
+    /// `connect` over the connection `serial` to a device whose id names `named`, which may be another of its
+    /// connections and need not be listed (decision D818). The agent this daemon already runs for `named` is used.
+    pub async fn connect_as(
+        adb: &Adb,
+        serial: &str,
+        named: &str,
+        display: DisplayMode,
+        lane: Option<&str>,
+    ) -> Result<AndroidDevice> {
         let Agent {
             control,
             video,
             hello,
             log,
             launched,
-        } = Agent::start(adb, serial, display, lane).await?;
+        } = Agent::start_as(adb, serial, named, display, lane).await?;
         let density = hello.density;
         let id = match lane {
-            Some(lane) => format!("android:{serial}+{lane}"),
-            None => format!("android:{serial}"),
+            Some(lane) => format!("android:{named}+{lane}"),
+            None => format!("android:{named}"),
         };
         let (events, _) = broadcast::channel(EVENT_BACKLOG);
         let screen_long_pt = hello.display.w.max(hello.display.h) as f32 / density;
@@ -143,6 +156,7 @@ impl AndroidDevice {
             profile: std::sync::Mutex::new(has),
             adb: adb.clone(),
             serial: serial.to_string(),
+            named: named.to_string(),
             info: DeviceInfo {
                 id: id.clone(),
                 model: hello.model,
@@ -186,6 +200,12 @@ impl AndroidDevice {
             )
         })?;
         Ok(device)
+    }
+
+    fn emulator(&self) -> bool {
+        [&self.serial, &self.named]
+            .iter()
+            .any(|s| s.starts_with("emulator-"))
     }
 
     /// The Android user a lane's own apps run as: its profile's, or the main user's. `None` off a lane, where an app
@@ -245,7 +265,9 @@ impl AndroidDevice {
         op: Op,
         phone: &'static str,
     ) -> Result<(tokio::net::TcpStream, Option<String>)> {
-        let port = console::port(&self.serial).ok_or(Error::Unsupported { op, reason: phone })?;
+        let port = console::port(&self.serial)
+            .or_else(|| console::port(&self.named))
+            .ok_or(Error::Unsupported { op, reason: phone })?;
         let token = std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))
             .and_then(|home| {
@@ -1480,7 +1502,7 @@ impl Device for AndroidDevice {
         Ok(crate::perf::parse(
             &out.stdout_text(),
             reset,
-            self.serial.starts_with("emulator-"),
+            self.emulator(),
         ))
     }
 
@@ -1499,7 +1521,7 @@ impl Device for AndroidDevice {
         Ok(crate::drain::parse(
             &out.stdout_text(),
             uid,
-            self.serial.starts_with("emulator-"),
+            self.emulator(),
         ))
     }
 

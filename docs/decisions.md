@@ -8545,3 +8545,23 @@ The testbed logged the 20 taps of each block in the order sent.
 **Emulators, on the D786 code.** An API 37 emulator on a Windows PC: `cmd notification post` to the program 20 of 20, median 0.65 s, worst 0.85 s; a text 10 of 10; the testbed to the front 10 of 10 without a scope and 10 of 10 with one (that guest's load passed 5 during those two blocks, so their times are not quoted). An iOS 26.5 Simulator: `simctl push` 10 of 10, median 0.36 s, worst 0.48 s; a text 10 of 10; the testbed to the front 10 of 10 (the Mac's load rose from 14 to 90 during that block).
 
 **Not counted.** One socket block on an emulator fired 25 times for 28 posts: the shell held 50 notifications, Android's cap, and refused the rest. Cleared, 31 posts fired 31 times.
+
+## D817. Two adb connections are one device only when a shell started over one is seen over the other (2026-12-03, #11)
+
+**Seen** on an API 37 emulator on a Windows PC: reached as `emulator-5558` and, after `adb connect 127.0.0.1:5559`, a second time, both report `ro.serialno=EMULATOR37X2X13X0` and the same `/proc/sys/kernel/random/boot_id`. Every API 37 emulator of that version reports that serial. D30's folding matched addresses by serial alone, so two different emulators reached by address were listed as one, and a command with no `--device` drove whichever came first: reproduced against a scripted adb server (`roaming::two_emulators_with_one_serial_reached_by_address_stay_two`, listed `["android:127.0.0.1:5555"]` for two devices).
+
+**Choice.** Two connections are one device when three things hold: they report the same serial (`ro.serialno`, else `ro.boot.serialno`), the same kernel boot id, and a shell started over one, holding a random mark in its command line, is found by `pgrep` over the other. The third is needed because two emulators restored from one saved state repeat the first two. Nothing is written on the device, and the shell ends with the question. Connections that fail or cannot answer stay separate entries. A device that restarted has another boot id and is not the one it was.
+
+**Cost.** Nothing is asked where no connection is over the network (an address or an mDNS name): a cable and an emulator's own name never share a device. Otherwise one shell per connection once, and two per pair once, each for at most 5 s (D695). A connection the device list hides by id is asked nothing and joins nothing.
+
+**Rejected.** Matching serial and boot id alone (the saved-state copies). A marker file (it writes on a phone, and a copy made after the write repeats it).
+
+**Limits.** A connection that appears after the other is already gone is a new device: with both never listed together there is nothing to show they are one. The proof was run on emulators and a scripted adb server; on a phone it is not proven.
+
+## D818. A device with several connections is listed once, under one id, and any of its names means it (2026-12-03, #11, amends D30)
+
+**Choice.** The daemon keeps one entry, one actor and one lease for a device. Its id is `android:<connection>` of the first connection the daemon opened it on, else of the preferred one (the cable or the emulator's own name, then an address, then mDNS), and it stays that id when that connection goes, as long as another proven one is listed. `--device` and `PHONEDRIVER_DEVICE` take any of its connections' names. `devices` adds `android:emulator-5558 is also connected as 127.0.0.1:5567`, or `... is driven over ...` when the connection in use is not the one in the id (`--json`: `also`, `over`). `doctor` and `untether` fold connections by the same proof.
+
+**Why the id does not become the hardware serial.** Every id in use, in scripts, saved runs and the device list, is a connection's name; and a serial is not unique (D817).
+
+**Limits.** The device list names connections: an allow list that holds only one of a device's names hides the others, which then do not join it. Name each, or the phone's hardware serial.

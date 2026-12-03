@@ -200,7 +200,7 @@ impl Drop for Launched {
     }
 }
 
-fn random_hex(bytes: usize) -> Result<String> {
+pub(crate) fn random_hex(bytes: usize) -> Result<String> {
     let mut b = vec![0u8; bytes];
     getrandom::fill(&mut b)
         .map_err(|e| transport(format!("no randomness for the agent token: {e}")))?;
@@ -557,6 +557,17 @@ impl Agent {
     pub async fn start(
         adb: &Adb,
         serial: &str,
+        display: DisplayMode,
+        lane: Option<&str>,
+    ) -> Result<Agent> {
+        Agent::start_as(adb, serial, serial, display, lane).await
+    }
+
+    /// `start` over the connection `serial` to the device named `named`, which may be another of its connections.
+    pub async fn start_as(
+        adb: &Adb,
+        serial: &str,
+        _named: &str,
         display: DisplayMode,
         lane: Option<&str>,
     ) -> Result<Agent> {

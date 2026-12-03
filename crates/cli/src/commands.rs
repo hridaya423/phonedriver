@@ -4821,6 +4821,15 @@ fn device_table(result: &Value) -> String {
     let mut rows = vec![head.into_iter().map(String::from).collect::<Vec<_>>()];
     let mut silent = Vec::new();
     for d in devices {
+        if let Some(way) = &d.over {
+            silent.push(format!("{} is driven over {way}", d.id));
+        } else if !d.also.is_empty() {
+            silent.push(format!(
+                "{} is also connected as {}",
+                d.id,
+                d.also.join(", ")
+            ));
+        }
         if let Some(why) = &d.not_answering {
             silent.push(format!("{} is not answering: {why}", d.id));
         }

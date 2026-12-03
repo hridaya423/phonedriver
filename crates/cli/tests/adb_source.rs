@@ -195,7 +195,7 @@ async fn a_failed_serial_read_while_listing_is_asked_again_on_the_next_list() {
             .lock()
             .unwrap()
             .iter()
-            .filter(|r| *r == "shell,v2,raw:getprop ro.serialno")
+            .filter(|r| r.contains("getprop ro.serialno"))
             .count()
     };
     source.list().await.unwrap();

@@ -34,6 +34,8 @@ pub mod socket;
 pub mod sources;
 pub mod stop;
 pub mod trace;
+#[cfg(feature = "android")]
+mod transports;
 pub mod verify;
 pub mod video;
 pub mod watch;
@@ -247,6 +249,36 @@ pub trait DeviceSource: Send + Sync {
     /// team). With several devices and none named, only devices without a blocker are candidates for the default.
     fn blocker(&self, _id: &str) -> Option<&'static str> {
         None
+    }
+
+    /// The id of the device that `requested` names by another of its connections: a phone over a cable and over
+    /// Wi-Fi is one device under one id (decision D818). `None` when `requested` is that id or names no such device.
+    fn same_as(&self, requested: &str) -> Option<String> {
+        let _ = requested;
+        None
+    }
+
+    /// `list_for` without the devices `refused` says yes to, which are asked nothing.
+    async fn list_for_asking(
+        &self,
+        requested: Option<&str>,
+        refused: &(dyn for<'x> Fn(&'x str) -> bool + Sync),
+    ) -> Result<Vec<Listed>, Error> {
+        let mut list = self.list_for(requested).await?;
+        list.retain(|l| !refused(&l.id));
+        Ok(list)
+    }
+
+    /// The connection the device `id` was last opened on, for a device that has been seen with several.
+    fn over(&self, id: &str) -> Option<String> {
+        let _ = id;
+        None
+    }
+
+    /// The connections the device `id` is listed with besides the one its id names.
+    fn also(&self, id: &str) -> Vec<String> {
+        let _ = id;
+        Vec::new()
     }
 
     /// The phone's own serial number (Android's `ro.serialno`), the same over USB and Wi-Fi, which the device list
@@ -1201,6 +1233,8 @@ impl Daemon {
         let mut told = false;
         loop {
             let list = self.source.list_for(requested).await?;
+            let requested = requested.map(|r| self.source.same_as(r).unwrap_or(r.to_string()));
+            let requested = requested.as_deref();
             let away: Vec<String> = {
                 let used = self.in_use.lock().unwrap_or_else(|e| e.into_inner());
                 match requested {
@@ -1243,7 +1277,8 @@ impl Daemon {
                 })
                 .collect::<Vec<_>>()
         };
-        match requested {
+        let other = requested.and_then(|r| self.source.same_as(r));
+        match other.as_deref().or(requested) {
             Some(r) => match list.iter().find(|l| names(&l.id, r)) {
                 Some(l) => Ok(l.id.clone()),
                 None => {
@@ -1524,6 +1559,8 @@ impl Daemon {
                     continue;
                 }
                 out.push(DeviceEntry {
+                    over: self.source.over(&id).filter(|w| !names(&l.id, w)),
+                    also: self.source.also(&id),
                     id,
                     model: l.model.clone(),
                     os: l.os.clone().unwrap_or_default(),
