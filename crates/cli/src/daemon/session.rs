@@ -439,6 +439,16 @@ impl Session {
         }
     }
 
+    /// The element a ref or text target names on the screen last shown.
+    pub fn seen_as(&self, target: &Target) -> Option<Element> {
+        match target {
+            Target::Ref { .. } | Target::Text { .. } => {
+                self.resolve(target, self.last.as_ref()?).ok()?.element
+            }
+            Target::Point { .. } | Target::Id { .. } => None,
+        }
+    }
+
     /// The element `r` of the screen last shown, as a target that names it resolves on that screen.
     pub fn resolved_ref(&self, r: phonedriver_core::element::Ref) -> Option<Resolved> {
         let now = self.last.as_ref()?;
