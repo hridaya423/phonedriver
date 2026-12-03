@@ -7737,6 +7737,52 @@ async fn a_crash_one_reply_has_named_is_not_said_again_by_the_next_action() {
     }
 }
 
+/// A phone on `com.example` that is on the home screen from its third read on, with a crash in its log.
+async fn crashes_under_a_wait(then: RawTree) -> (Arc<Daemon>, tempfile::TempDir) {
+    let app = || tree_of("com.example", &["Loading"]);
+    let (source, fake) = FakeSource::with(vec![app(), app(), then]);
+    let (d, home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.answer_logs(phonedriver_core::device::LogReply {
+        text: String::new(),
+        crash: Some("java.lang.IllegalStateException: planted".into()),
+        pid: Some(41),
+    });
+    (d, home)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_the_app_crashes_out_of_names_the_crash() {
+    let launcher = || tree_of("com.launcher", &["Gmail"]);
+    for condition in [
+        json!({"gone": {"text": "Loading"}}),
+        json!({"appears": {"text": "Gmail"}}),
+    ] {
+        let (d, _home) = crashes_under_a_wait(launcher()).await;
+        let p = json!({"condition": condition, "timeout_ms": 2000});
+        let r = ok(&d, "default", "wait", p).await;
+        assert_eq!(r["crashed"]["app"], "com.example", "{r}");
+    }
+    let (d, _home) = crashes_under_a_wait(launcher()).await;
+    let p = json!({"condition": {"appears": {"text": "Done"}}, "timeout_ms": 2000});
+    let e = err(&d, "default", "wait", p).await;
+    assert!(
+        e.message.contains(
+            "com.example crashed during this wait: java.lang.IllegalStateException: planted"
+        ),
+        "{}",
+        e.message
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_that_ends_in_the_app_it_began_in_reads_no_crash() {
+    let (d, _home) = crashes_under_a_wait(tree_of("com.example", &["Done"])).await;
+    let p = json!({"condition": {"appears": {"text": "Done"}}, "timeout_ms": 2000});
+    let r = ok(&d, "default", "wait", p).await;
+    assert!(r["crashed"].is_null(), "{r}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn press_hide_keyboard_with_no_keyboard_sends_nothing_because_back_would_leave_the_screen() {
     let (source, fake) = FakeSource::with(vec![ime_tree(false)]);

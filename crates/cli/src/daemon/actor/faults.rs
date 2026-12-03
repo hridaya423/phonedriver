@@ -55,6 +55,30 @@ impl Actor {
         }
     }
 
+    /// The crash of `app`, the app the session was on, in a wait that began at `began`: what the device pushed of
+    /// it, else, when the screen has `left` it, what its log holds (decision D828).
+    pub(super) async fn crashed_in_wait(
+        &mut self,
+        app: &str,
+        left: bool,
+        began: Instant,
+    ) -> Option<Crashed> {
+        if let Some(pushed) = self.unsaid_fault(Some(app), began) {
+            return Some(pushed);
+        }
+        if !left || self.told(began, false) {
+            return None;
+        }
+        let asked = LogRequest {
+            app: AppId(app.to_string()),
+            since: began.elapsed() + CRASH_MARGIN,
+            crashes: true,
+        };
+        let read = self.live.as_ref()?.device.clone().logs(&asked).await.ok()?;
+        self.unsaid_crash(app, read)
+            .map(|what| Crashed::stopped(app.to_string(), what))
+    }
+
     /// Resolves with what Android was waiting for once the device says `app` stopped answering, from now on. Never
     /// resolves for no app, or on a device that pushes nothing.
     pub(super) fn until_unanswering(

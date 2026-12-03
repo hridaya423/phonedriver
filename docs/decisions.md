@@ -8789,3 +8789,13 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Proof.** `-p phonedriver-core --lib taken::tests::a_second_displays_taskbar_gives_no_elements`. Live, emulator-5558, old and new binary in turn at guest load 3.7 to 6.4: right after a lane launch the old one listed the taskbar's elements in 8 of 8, the new one in 0 of 8. The saved tap held `"changed":true` 2 of 3 times with the old binary and one of those flows failed `replay`; the new one saved `false` 3 of 3 and replayed 3 of 3. A tap at 205,895 under the bar was refused by both.
 
+## D828. A wait names a crash that took its app away (2026-12-03, amends D58)
+
+**Observed** (API 37 emulator, `am crash` 4 s into a wait on the testbed). `wait gone:Crash` answered `ok "Crash" is gone after 2 tree reads` and showed the home screen, with no `crashed:`, with crash push on and off, 2 of 2 each. `wait "never shown"` timed out saying `another app took the screen (the home screen)`. D58 reads the log after an action; a wait read nothing.
+
+**Choice.** A screen wait (`settled`, a text or ref to appear or to go) that ends outside the app the session was on reads that app's log, or takes what the device pushed of it (D682), and says the crash: in the reply's `crashed`, or after the condition of the timeout. A wait that ends in the same app reads nothing.
+
+**Limits.** A crash after which the same app is in front again is not read. A wait for a log line, a notification, a request, the VPN or a person reads no crash log.
+
+**Proof.** `--test all daemon::a_wait_the_app_crashes_out_of_names_the_crash` (red: `"Loading" is gone` with no `crashed`) and `daemon::a_wait_that_ends_in_the_app_it_began_in_reads_no_crash`. Live, emulator-5566, the testbed's Crash button pressed by `input tap` 4 s into a wait, old and new binary, crash push off and on: `wait gone:Crash` and a timing-out wait named the crash 0 of 4 times on the old binary and 4 of 4 on the new one; with Home pressed instead, neither named anything (4 of 4 new).
+

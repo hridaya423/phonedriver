@@ -8642,3 +8642,11 @@ Not run: any physical device.
 - **Red/green:** with the call disabled in the first design the element test failed `["Row", "Back", "Home", "Recents"]`; `-p phonedriver-core --lib taken::` 15 passed with the final one.
 - **Live** (emulator-5558, testbed as tb-new, old `m3` and new `m4` in turn): taskbar elements after a launch 8/8 old, 0/8 new, load 3.7 to 6.4. One-lane flow: old saved `changed:true` 2 of 3 and failed one replay; new saved `false` 3 of 3, replayed 3 of 3, load 4.2 to 8.6. emulator-5554 never drew the taskbar's elements (0 of 6 launches, 6 more with a profile), so its runs prove nothing and are not counted.
 
+## 2026-12-03: `hunt-android` round 4, a wait said nothing about a crash (D828); ghost with crash push on
+
+- **Found** with crash push on and off: `am crash` and the testbed's Crash button 4 s into `wait gone:Crash` answered `ok "Crash" is gone`, and a longer wait timed out saying only that the home screen had taken over.
+- **Red:** `--test all daemon::a_wait_` 5 passed, 1 failed (`crashed` null). **Green:** `--test all -- daemon:: faults:: human::` 391 passed.
+- **Live** (emulator-5566, old `m4` and new `m5`, push 0 and 1, load 1.7 to 3.9): old 0 of 4 waits named the crash, new 4 of 4; Home pressed instead of a crash named nothing.
+- **Ghost, no change:** a touch from the emulator console on Crash gave `1 finding`, the crash on its step, with push on and off. A touch at the very place of the one before the watching began was `not saved` (no position from the screen), and that run then reported 0 findings although the app crashed; `adb input tap` is not seen by ghost at all.
+- **Host:** emulator-5558 and 5566 stopped and win-pc reset ssh between 03:45 and 03:58 (git-bash `fork: File too large`); 5566 then booted twice and stopped answering `adb shell` once. No NVIDIA event in the System log. Runs from that window are discarded.
+

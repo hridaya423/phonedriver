@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A `wait` the app crashes out of says so** (D828): `wait gone:"Loading"` answered `ok "Loading" is gone` when the app had crashed and the home screen was left, and a wait that timed out said only that another app had taken the screen. Both now name the crash.
 - **A saved flow on a lane no longer fails on the taskbar** (Android 17, D827): the taskbar the system draws on a second display for a few seconds after a launch was part of the screen, so its going was saved as the change a tap made, and `replay` then failed with `it changed nothing this time`. Its elements are now left out, as the phone's own bars are.
 - **A lane no longer reports the home screen over the app after a launch** (Android 17, D784): the taskbar the system draws on a second display for a few seconds was named as another app over the screen.
 - **A tap that crashes the app says so, and the next action does not** (Android, D783): when the crash left the phone on a screen the agent had seen, the reply said only that the screen was back, and the following action, which worked, was told it crashed.
