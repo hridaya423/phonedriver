@@ -9440,3 +9440,16 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Limits.** Android only: an iOS caret is not named. A field that gives no places for its characters is not painted; web page and Flutter fields were not tried, nor a right-to-left field. A difference narrower than the strip and lying wholly under it is hidden. In an empty field any single upright mark up to 8 pixels wide counts as the caret. A screen kept by an earlier version records no caret and is painted at the replay's.
 
+## D879. A touch near the top asks simio whether a banner covers it, not XCTest (2026-12-03, amends D357 and D877)
+
+**Found** (iOS 27.0 Simulator, iPhone 17 Pro). A touch in the top 200 points was given to the XCTest runner to look for a notification banner, which HID would land on. The first such touch of a session started the runner: the tap's reply took a median 6.25 s (5.92 to 7.33, 10 fresh sessions) and said `still animating after ~6 s`.
+
+**Choice.** simio asks the accessibility translator what is at that point (`banner`): the banner is SpringBoard's `NotificationShortLookView`, and the hit test finds it over whatever app is in front, in 2 to 15 ms (43 ms for the first after a launch). While it covers the point the host looks again every 100 ms for up to 8 s, waits 0.5 s once it is gone, and then touches over HID. The runner is asked only when simio cannot say. A banner that stays 8 s is an error and nothing is touched. The runner's own `banner` op is gone; D877's wait stays for gestures the runner makes.
+
+**Measured.** The same tap, 10 fresh sessions each: median 0.63 s (0.62 to 0.70) and no runner; the second tap 0.64 s against 0.59 s. On a screen where the tap raises the keyboard the first reply still starts the runner, to read the keyboard's screen (7.42 s against 6.44 s, without `still animating`), so nothing is gained there.
+
+**Rejected.** Starting the runner ahead of time: every Simulator session would pay for it, also the ones that never touch the top. Narrowing the 200 point band: a banner is up to 80 points tall and starts below the island, and the hit test costs milliseconds.
+
+**Proof.** `device::tests::banner` (four tests against a stand-in simio, red then green). Live, a tap at a point under a banner pushed 1, 4, 6.8, 7.2, 7.4, 7.6, 7.7, 7.8 and 7.9 s before reached the app and did not open the banner.
+
+**Limits.** A touch whose first look falls just after the hit test has lost a leaving banner (about 7.75 s after it appeared) can still be swallowed: the touch pushed 7.5 s after was, and one of two reruns. iOS takes touches there for under 0.3 s more. The check that used XCTest lost the banner earlier still (D877). Measured on iOS 27.0 only.

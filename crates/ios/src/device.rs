@@ -1004,13 +1004,13 @@ impl IosDevice {
         self.landed().await.map_err(before_this)
     }
 
-    /// One finger on an upright screen goes through simio, unless a banner covers where it starts; the rest goes to
+    /// One finger on an upright screen goes through simio, once no banner covers where it starts; the rest goes to
     /// the runner, whose held points already go back and forth (`map::for_xctest`).
     async fn play(&self, g: Gesture, rest: bool) -> Result<()> {
         if let (Some(simio), [path]) = (&self.simio, g.fingers.as_slice())
             && self.reads.hid
             && map::hid_reaches(path, self.screen())
-            && !self.banner_covers(path).await
+            && clear_for_hid(simio, path).await?
         {
             let _busy = Busy::new(&self.activity);
             self.landed_to_act().await?;
@@ -1021,21 +1021,6 @@ impl IosDevice {
         }
         self.input(Op::Gesture, map::gesture_request(&g)).await?;
         Ok(())
-    }
-
-    /// Whether a notification banner covers where the path starts, or the runner could not say. The runner waits for
-    /// one to leave before its own gestures; a touch through the HID port would land on it.
-    async fn banner_covers(&self, path: &[phonedriver_core::device::TimedPoint]) -> bool {
-        let Some(p) = path.first().filter(|p| p.at.y <= map::BANNER_ZONE) else {
-            return false;
-        };
-        let reply = self
-            .request(
-                Op::Gesture,
-                json!({"op": "banner", "x": p.at.x, "y": p.at.y}),
-            )
-            .await;
-        !matches!(reply, Ok(r) if r["covered"] == false)
     }
 
     /// The tree of the app in front as the runner's snapshot wire. While simio serves reads (decision D156) it is
@@ -1289,6 +1274,53 @@ impl Drop for IosDevice {
 }
 
 /// The error of a tap answered at its lift, as the next input reports it.
+/// A banner the hit test no longer finds still takes touches for a moment: on an iOS 27.0 Simulator a touch made as
+/// soon as the test lost it was swallowed 3 of 3 times, and one made 0.3 s later reached the app.
+const BANNER_LEAVING: Duration = Duration::from_millis(500);
+const BANNER_WAIT: Duration = Duration::from_secs(8);
+const BANNER_LOOK: Duration = Duration::from_millis(100);
+
+/// Waits while `covered` finds a banner where a touch starts. `false` when it cannot say, so the runner has to.
+async fn clear_of_banner<F: std::future::Future<Output = Result<bool>>>(
+    mut covered: impl FnMut() -> F,
+) -> Result<bool> {
+    let began = Instant::now();
+    let mut waited = false;
+    loop {
+        match covered().await {
+            Err(_) => return Ok(false),
+            Ok(false) => break,
+            Ok(true) if began.elapsed() >= BANNER_WAIT => {
+                return Err(Error::Transport {
+                    detail: "a notification banner covers this point and did not leave in 8 s; nothing was touched"
+                        .into(),
+                });
+            }
+            Ok(true) => {
+                waited = true;
+                tokio::time::sleep(BANNER_LOOK).await;
+            }
+        }
+    }
+    if waited {
+        tokio::time::sleep(BANNER_LEAVING).await;
+    }
+    Ok(true)
+}
+
+/// Whether a path may go through the HID port: at once when it starts below the banners or under none, and once a
+/// banner over its start has left.
+async fn clear_for_hid(
+    simio: &tokio::sync::Mutex<SimIo>,
+    path: &[phonedriver_core::device::TimedPoint],
+) -> Result<bool> {
+    let Some(p) = path.first().filter(|p| p.at.y <= map::BANNER_ZONE) else {
+        return Ok(true);
+    };
+    let at = p.at;
+    clear_of_banner(|| async move { simio.lock().await.banner(at).await }).await
+}
+
 fn before_this(e: Error) -> Error {
     match e {
         Error::Transport { detail } => Error::Transport {
@@ -3682,11 +3714,152 @@ done
         ));
     }
 
+    /// The Simulator's HID touches near the top of the screen, where a notification banner may lie (D879).
+    #[cfg(target_os = "macos")]
+    mod banner {
+        use super::lost_runner::lazy;
+        use super::*;
+        use crate::runner::fake;
+
+        /// A Simulator whose helper answers its banner looks with `looks`, a shell `case` arm that reads `$asked`, and
+        /// writes down every op it gets.
+        async fn simulator(
+            udid: &str,
+            looks: &str,
+        ) -> (
+            IosDevice,
+            tokio::sync::mpsc::UnboundedReceiver<Value>,
+            tempfile::TempDir,
+        ) {
+            let (runner, token, home) = lazy(udid).await;
+            let received = fake::runner(&token, udid, "answers", None).await;
+            crate::simio::stand_in(
+                home.path(),
+                &r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+asked=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  op=$(printf '%s' "$line" | sed -E 's/.*"op":"([a-z_]+)".*/\1/')
+  echo "$op" >> "$(dirname "$0")/ops"
+  if [ "$op" = banner ]; then
+    asked=$((asked+1))
+    LOOKS
+  else
+    echo "{\"id\":$id,\"ok\":true}"
+  fi
+done
+"#
+                .replace("LOOKS", looks),
+            );
+            let device = IosDevice::assemble(Parts {
+                host: Host::Simulator,
+                id: format!("sim:{udid}"),
+                udid: udid.into(),
+                model: "iPhone".into(),
+                os: "iOS 27.0".into(),
+                screen: Size { w: 402.0, h: 874.0 },
+                density: 3.0,
+                locked: false,
+                runner,
+                simio: Some(SimIo::start(home.path(), udid).await.unwrap()),
+                frames: None,
+                simio_reads: true,
+                ready_wait: AX_TURNED_ON_WAIT,
+                accessibility: None,
+                home_indicator: None,
+            })
+            .unwrap();
+            (device, received, home)
+        }
+
+        fn helper_ops(home: &Path) -> Vec<String> {
+            let dir = std::fs::read_dir(home.join("simio"))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            std::fs::read_to_string(dir.path().join("ops"))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_string)
+                .collect()
+        }
+
+        fn runner_ops(received: &mut tokio::sync::mpsc::UnboundedReceiver<Value>) -> Vec<String> {
+            std::iter::from_fn(|| received.try_recv().ok())
+                .filter_map(|r| r["op"].as_str().map(str::to_string))
+                .filter(|op| op != "screenshot" && op != "key")
+                .collect()
+        }
+
+        fn tap_near_the_top() -> Gesture {
+            phonedriver_core::gesture::tap(
+                phonedriver_core::geometry::Point { x: 200.0, y: 120.0 },
+                1,
+                None,
+            )
+        }
+
+        const SAYS: &str = r#"echo "{\"id\":$id,\"ok\":true,\"covered\":$covered}""#;
+
+        #[tokio::test]
+        async fn a_touch_near_the_top_under_no_banner_asks_the_runner_nothing() {
+            let looks = format!("covered=false; {SAYS}");
+            let (device, mut received, home) = simulator("U-CLEAR", &looks).await;
+            device.gesture(tap_near_the_top()).await.unwrap();
+            assert_eq!(runner_ops(&mut received), Vec::<String>::new());
+            assert_eq!(helper_ops(home.path()), ["banner", "touch"]);
+        }
+
+        #[tokio::test]
+        async fn a_touch_under_a_banner_is_made_once_the_banner_has_been_gone_a_moment() {
+            let looks =
+                format!("if [ $asked -le 3 ]; then covered=true; else covered=false; fi; {SAYS}");
+            let (device, mut received, home) = simulator("U-COVERED", &looks).await;
+            let began = std::time::Instant::now();
+            device.gesture(tap_near_the_top()).await.unwrap();
+            assert!(
+                began.elapsed() >= Duration::from_millis(700),
+                "{:?}",
+                began.elapsed()
+            );
+            assert_eq!(
+                helper_ops(home.path()),
+                ["banner", "banner", "banner", "banner", "touch"]
+            );
+            assert_eq!(runner_ops(&mut received), Vec::<String>::new());
+        }
+
+        #[tokio::test]
+        async fn a_touch_goes_through_the_runner_when_the_helper_cannot_say_what_is_there() {
+            let looks = r#"echo "{\"id\":$id,\"ok\":false,\"error\":\"the Simulator reports no frontmost application\"}""#;
+            let (device, mut received, home) = simulator("U-UNSURE", looks).await;
+            device.gesture(tap_near_the_top()).await.unwrap();
+            assert_eq!(
+                runner_ops(&mut received).first().map(String::as_str),
+                Some("gesture")
+            );
+            assert_eq!(helper_ops(home.path()), ["banner"]);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_banner_that_stays_is_an_error_and_not_a_wait_without_end() {
+            let began = Instant::now();
+            let stays = clear_of_banner(|| async { Ok(true) }).await;
+            assert!(
+                matches!(&stays, Err(Error::Transport { detail }) if detail.contains("nothing was touched")),
+                "{stays:?}"
+            );
+            assert_eq!(began.elapsed(), Duration::from_secs(8));
+        }
+    }
+
     mod lost_runner {
         use super::*;
         use crate::runner::{Token, fake};
 
-        async fn lazy(udid: &str) -> (Lazy, Token, tempfile::TempDir) {
+        pub(super) async fn lazy(udid: &str) -> (Lazy, Token, tempfile::TempDir) {
             let home = tempfile::tempdir().unwrap();
             let token = Token::generate().unwrap();
             token.keep(home.path(), udid).unwrap();

@@ -370,8 +370,8 @@ fn for_xctest(path: &[TimedPoint]) -> Vec<Value> {
 }
 
 /// The runner waits for a notification banner to leave before a gesture that starts this near the top
-/// (`PUBannerZone` in Gesture.m); a touch through the Simulator's HID port there first asks the runner whether one
-/// covers its point.
+/// (`PUBannerZone` in Gesture.m); a touch through the Simulator's HID port there first asks simio's hit test whether
+/// one covers its point.
 pub const BANNER_ZONE: f32 = 200.0;
 
 /// Whether a finger's path can go through the Simulator's HID port (decision D93): its points are the display's

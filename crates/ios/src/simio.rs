@@ -9,6 +9,7 @@ use std::process::Stdio;
 use phonedriver_core::device::TimedPoint;
 use phonedriver_core::element::{Element, ElementState};
 use phonedriver_core::error::{Error, Op};
+use phonedriver_core::geometry::Point;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
@@ -317,6 +318,16 @@ impl SimIo {
         Ok(r["took"] == true)
     }
 
+    /// Whether a notification banner covers the point, as the accessibility translator's hit test says.
+    pub async fn banner(&mut self, at: Point) -> Result<bool> {
+        let r = self
+            .ask(json!({"op": "banner", "x": at.x, "y": at.y}))
+            .await?;
+        r["covered"]
+            .as_bool()
+            .ok_or_else(|| failed("simio: banner gave no answer".into()))
+    }
+
     /// Where SpringBoard's status bar ends, in points from the top of the screen held upright, when the accessibility
     /// translator found any of its elements.
     pub async fn status_bar(&mut self) -> Result<Option<f32>> {
@@ -414,7 +425,6 @@ pub(crate) fn stand_in(home: &Path, script: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phonedriver_core::geometry::Point;
 
     #[cfg(target_os = "macos")]
     #[tokio::test]

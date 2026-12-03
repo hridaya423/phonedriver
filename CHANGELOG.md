@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **The first touch near the top of an iOS Simulator screen no longer waits for XCTest** (D879): to look for a notification banner it started the runner, and the tap answered after about 6 s with `still animating`. The Simulator helper looks instead, and the same tap answers in 0.63 s (median of 10).
 - **A taller tile no longer lists after its right-hand neighbour** (D878): in Maps' Map Modes `Public Transport`, with a label of two lines, listed after `Satellite`.
 - **A touch under a leaving iOS banner is no longer lost** (D877): the runner touched as soon as the banner was gone from the tree, while iOS 27 still took the touch, so a `type --into` a field under it typed nothing.
 - **Text no longer goes into the wrong field** (D851, D852): `type --into` a field half under an iPhone Simulator's status bar replaced the text of the field that had focus and answered `verified`, and `type --into` a field under the keyboard pressed a key into it. A tap now lands below the status bar, a field under the keyboard is uncovered first, and a web field that does not take focus is refused with nothing typed.
