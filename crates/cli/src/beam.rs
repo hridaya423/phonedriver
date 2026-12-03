@@ -1,5 +1,5 @@
 //! `phonedriver beam`: copies the address of the web page in front, the clipboard's text or a screenshot from one
-//! device to another (decisions D711 to D718, D771 to D773, D789). It reads from one device and writes to the other through the calls
+//! device to another (decisions D711 to D718, D773, D789, D801, D815, D816). It reads from one device and writes to the other through the calls
 //! the daemon already serves.
 
 use std::path::Path;
@@ -127,6 +127,11 @@ async fn carry(
     found: &Value,
 ) -> Result<(Value, String), Failure> {
     let Ends { from, to, share } = *ends;
+    if found["cut"] == true {
+        return refused(format!(
+            "the address in Safari on {from} is 512 characters or more, and iOS hands over only the first 512 of a field's text: `beam` cannot read it whole or check it for text given with --secret, so it carries none of it. To carry it whole, copy it in Safari first (hold the address bar, `Copy`): `beam` also takes `clipboard` or `screenshot`"
+        ));
+    }
     if found["secret"] == true {
         return refused(format!(
             "the address on {from} holds text given with --secret, so `beam` does not carry it"

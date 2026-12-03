@@ -247,6 +247,7 @@ fn ignored_here(id: &'static str) -> clap::Arg {
         "json" | "no_settle" | "share" | "net" => arg.action(clap::ArgAction::SetTrue),
         "display" => arg.num_args(1).value_parser(["main", "hidden"]),
         "expect" => arg.num_args(1).action(clap::ArgAction::Append),
+        "timeout" | "expect_change" => arg.num_args(1).value_parser(clap::value_parser!(u64)),
         _ => arg.num_args(1),
     }
 }
@@ -8064,6 +8065,36 @@ mod tests {
             Cli::try_parse_from(["phonedriver", "screenshot", "a.png", "-o", "b.png"]).is_err(),
             "two files for one picture"
         );
+    }
+
+    #[test]
+    fn every_command_takes_the_global_numbers_without_a_panic() {
+        use clap::FromArgMatches;
+        fn paths(cmd: &clap::Command, at: &[String], all: &mut Vec<Vec<String>>) {
+            for sub in cmd.get_subcommands() {
+                let path = [at, &[sub.get_name().to_string()]].concat();
+                paths(sub, &path, all);
+                all.push(path);
+            }
+        }
+        // A command's required arguments are not given: clap still hands over the options it did read.
+        fn lenient(cmd: clap::Command) -> clap::Command {
+            cmd.ignore_errors(true).mut_subcommands(lenient)
+        }
+        let mut all = Vec::new();
+        paths(&command(), &[], &mut all);
+        assert!(all.len() > 60, "{}", all.len());
+        for path in all {
+            for flag in ["--timeout", "--expect-change"] {
+                let mut args = vec!["phonedriver".to_string()];
+                args.extend(path.clone());
+                args.extend([flag.to_string(), "1".to_string()]);
+                let matches = lenient(command())
+                    .try_get_matches_from(&args)
+                    .unwrap_or_else(|e| panic!("{args:?}: {e}"));
+                let _ = Cli::from_arg_matches(&matches);
+            }
+        }
     }
 
     #[test]

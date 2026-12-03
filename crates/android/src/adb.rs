@@ -386,10 +386,15 @@ impl Adb {
             let n = u32::from_le_bytes(reply[4..8].try_into().unwrap_or([0; 4])) as usize;
             let mut msg = vec![0u8; n.min(4096)];
             let _ = s.read_exact(&mut msg).await;
-            return Err(transport(format!(
-                "push to {path} failed: {}",
-                String::from_utf8_lossy(&msg)
-            )));
+            let said = String::from_utf8_lossy(&msg);
+            if said.contains("No space left on device") {
+                return Err(Error::Refused {
+                    detail: format!(
+                        "the device's storage is full, so {path} was not written ({said}): free some space on it and run the command again"
+                    ),
+                });
+            }
+            return Err(transport(format!("push to {path} failed: {said}")));
         }
         let _ = s.write_all(b"QUIT\0\0\0\0").await;
         Ok(())

@@ -406,6 +406,93 @@ async fn an_android_app_with_no_web_page_or_a_page_that_is_no_web_address_is_ref
     }
 }
 
+const START: &str = "https://example.com/?x=";
+
+/// An address of `units` UTF-16 units, which is what iOS counts a field's value in.
+fn address(units: usize, end: &str) -> &'static str {
+    let pad = units - START.len() - end.encode_utf16().count();
+    Box::leak(format!("{START}{}{end}", "a".repeat(pad)).into_boxed_str())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_as_long_as_ios_cuts_a_field_to_is_refused_and_never_shown_or_opened() {
+    // Seen on the iOS 26.5 Simulator: a longer address arrives as its first 512 UTF-16 units.
+    for field in [
+        address(512, ""),
+        address(512, &"😀".repeat(200)),
+        address(600, ""),
+    ] {
+        for from in [safari_device(Bar::Shown, field), safari_iphone(field)] {
+            let id = if from.info().id == SIM { SIM } else { IPHONE };
+            let to = android();
+            let r = rig(vec![(id, from.clone()), (ANDROID, to.clone())]).await;
+            let (code, out, err) = r.beam(id, ANDROID, &[]).await;
+            assert_eq!(code, Some(1), "{out}{err}");
+            assert!(
+                err.contains("512") && err.contains("`clipboard` or `screenshot`"),
+                "{err}"
+            );
+            assert!(!format!("{out}{err}").contains(START), "{out}{err}");
+            assert_eq!(opened(&to), Vec::<String>::new());
+            assert_eq!(taps(&from), 3, "the field is closed again");
+            assert!(!err.contains("still open"), "{err}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_one_unit_short_of_the_cut_is_carried_whole() {
+    let field = address(511, "&token=END");
+    let (from, to) = (safari_device(Bar::Shown, field), android());
+    let r = rig(vec![(SIM, from.clone()), (ANDROID, to.clone())]).await;
+    let (code, out, err) = r.beam(SIM, ANDROID, &[]).await;
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_eq!(opened(&to), [field]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_from_android_is_carried_at_any_length() {
+    let long = address(4000, "&token=END");
+    let (from, to) = (chrome_on(long), safari_iphone(""));
+    let r = rig(vec![(ANDROID, from.clone()), (IPHONE, to.clone())]).await;
+    let (code, out, err) = r.beam(ANDROID, IPHONE, &[]).await;
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_eq!(opened(&to), [long]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_part_of_a_secret_that_the_cut_splits_leaves_the_source() {
+    let secret = "Zq9vTk2mWx7pLr4sNd8y";
+    let field = address(512, &format!("&k={}", &secret[..12]));
+    let (from, to) = (safari_device(Bar::Shown, field), android());
+    let r = rig(vec![(SIM, from.clone()), (ANDROID, to.clone())]).await;
+    type_secret(&r, ANDROID, secret).await;
+    for kind in [&[][..], &["--json"][..]] {
+        let (code, out, err) = r.beam(SIM, ANDROID, kind).await;
+        assert_eq!(code, Some(1), "{out}{err}");
+        assert!(!format!("{out}{err}").contains(&secret[..4]), "{out}{err}");
+    }
+    assert_eq!(opened(&to), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_does_not_answer_in_time_is_refused_naming_the_other_kinds() {
+    let (source, target) = (chrome_on("https://example.com/"), safari_iphone(""));
+    source.fail_pages(vec![Error::Timeout {
+        waited_ms: 5000,
+        condition: "the page's debugging socket to answer".into(),
+    }]);
+    let r = rig(vec![(ANDROID, source.clone()), (IPHONE, target.clone())]).await;
+    let (code, out, err) = r.beam(ANDROID, IPHONE, &[]).await;
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(
+        err.contains("5000 ms") && err.contains("`clipboard` or `screenshot`"),
+        "{err}"
+    );
+    assert!(!err.contains("--timeout"), "{err}");
+    assert!(opened(&target).is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_clipboard_is_set_on_the_other_device_and_its_text_is_never_printed() {
     let (from, to) = (android(), safari_device(Bar::Shown, LONG));

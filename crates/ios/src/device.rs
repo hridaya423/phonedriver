@@ -395,7 +395,7 @@ pub struct IosDevice {
     watch: Mutex<Option<Watch>>,
     /// When the last `launch` began: reads in the 15 s after it wait longer for the app.
     launched: Mutex<Option<Instant>>,
-    /// A physical iPhone's tunnel and its pasteboard connection, opened for the first `clipboard` (decision D772).
+    /// A physical iPhone's tunnel and its pasteboard connection, opened for the first `clipboard` (decision D816).
     pasteboard: tokio::sync::Mutex<Option<Linked>>,
 }
 
@@ -872,7 +872,7 @@ impl IosDevice {
     }
 
     /// A physical iPhone's clipboard goes through the pasteboard service of a CoreDevice tunnel, the route the
-    /// no-install tier takes (decisions D144, D772): the runner is an app, and iOS would ask the person before it
+    /// no-install tier takes (decisions D144, D816): the runner is an app, and iOS would ask the person before it
     /// read the clipboard.
     async fn phone_clipboard(&self, op: &ClipboardOp) -> Result<Option<String>> {
         let mut slot = self.pasteboard.lock().await;
