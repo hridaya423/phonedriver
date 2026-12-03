@@ -93,6 +93,7 @@ struct Said {
     device: Option<String>,
     within: bool,
     unlabeled: bool,
+    unexplained: bool,
 }
 
 impl Said {
@@ -103,6 +104,10 @@ impl Said {
             Some(&mut self.within)
         } else if hint.ends_with(" with no label: `screenshot` with `unlabeled` shows them") {
             Some(&mut self.unlabeled)
+        } else if hint.starts_with("`screenshot` with `unexplained`")
+            && hint.ends_with(" that element")
+        {
+            Some(&mut self.unexplained)
         } else {
             None
         }
@@ -2256,8 +2261,12 @@ fn failure(f: &Failure) -> CallToolResult {
                     o.remove(k);
                 }
             }
+            let screen = match &e.data["screen"] {
+                Value::String(s) => Value::String(success_text(s.clone())),
+                other => other.clone(),
+            };
             json!({"code": e.code, "name": e.data["code_name"], "message": message, "hint": hint,
-                "screen": e.data["screen"], "data": data})
+                "screen": screen, "data": data})
         }
         Failure::Local(_) | Failure::Report(_) => {
             json!({"name": "local", "message": message, "hint": hint})
@@ -2309,6 +2318,8 @@ const MESSAGE_WORDS: &[(&str, &str)] = &[
         "`type --into` without `--append`",
         "`type` with `into` and no `append`",
     ),
+    ("`--mode set`", "`type` with `mode: \"set\"`"),
+    ("`type --mode paste`", "`type` with `mode: \"paste\"`"),
 ];
 
 fn message_for_mcp(message: &str) -> String {
