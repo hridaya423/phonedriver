@@ -4,6 +4,11 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A taller tile no longer lists after its right-hand neighbour** (D878): in Maps' Map Modes `Public Transport`, with a label of two lines, listed after `Satellite`.
+- **A touch under a leaving iOS banner is no longer lost** (D877): the runner touched as soon as the banner was gone from the tree, while iOS 27 still took the touch, so a `type --into` a field under it typed nothing.
+- **Text no longer goes into the wrong field** (D851, D852): `type --into` a field half under an iPhone Simulator's status bar replaced the text of the field that had focus and answered `verified`, and `type --into` a field under the keyboard pressed a key into it. A tap now lands below the status bar, a field under the keyboard is uncovered first, and a web field that does not take focus is refused with nothing typed.
+- **`press hide-keyboard` closes Safari's keyboard on iOS 27** (D876).
+- **An iOS 27 Simulator read right after it boots stays on the fast reads** (D850): asked too early, its accessibility translator named no app in front until the next boot, and every session read through XCTest, about 25 s before the first reply. phonedriver now restarts the Simulator process that answers it (`CoreSimulatorBridge`) and reads again.
 - **A blinking text cursor no longer fails `replay --screens`** (D854, Android): the focused field's cursor is painted over in the picture that drew it, and the step's line says `caret`.
 - **`location` and `network offline` say they need a newer Android** (API 26, D832): they answered `connection error` with a hint to run `doctor`, one saying the phone may refuse mock locations, and `location` left the shell allowed to mock them.
 - **`demo on` is refused on Android 8, where it could not be checked or undone** (API 26, D831): it dressed the bar, failed with `connection error: demo: the device said`, and left a record that `demo off` could never clear.

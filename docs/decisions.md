@@ -9211,13 +9211,77 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Proof.** `map::tests::a_read_of_an_app_that_starts_or_crashed_is_told_apart_from_a_lost_runner` with the observed text, red then green. The live race did not come back.
 
-## D849. iOS 27 Simulators: a translator read right after a boot leaves it with no front app (seen 2026-12-03, not changed)
+## D849. iOS 27 Simulators: a translator read right after a boot leaves it with no front app (seen 2026-12-03, fixed by D850)
 
 **Found** (`xcrun simctl boot` then `bootstatus`, iPhone 17 Pro, iOS 27.0, MacBook, load 3 to 13). Asked as soon as `bootstatus` returned, the accessibility translator (D156) answered `no frontmost application` then and for as long as asked: 91 s in 3 of 3 boots with one `simio`, 60 s with a new process for each ask, and at 40 and 60 s after one early ask in 2 of 2. With the first ask at 10 s or 20 s after `bootstatus` it answered, 4 of 4. Nothing tried afterwards repaired it: the accessibility notification, each of the three accessibility keys off and on, launching Settings. So a first `snapshot` there takes about 25 s (D795's 10 s, then the runner) and the session stays on XCTest, which reads normally. D795 does not help on iOS 27; D797, D844 and D846 held there.
 
-**Not changed.** Waiting before the first ask needs a measure of how old a boot is and a safe age under load; one quiet MacBook does not give it.
+**Not changed** then; D850 repairs it.
 
-**Reopen if** a signal that the translator is ready is found, or the age is measured under load.
+## D850. A Simulator translator that names no app in front is restarted (2026-12-03, fixes D849, amends D795)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, MacBook). The translator's questions are answered inside the Simulator by `CoreSimulatorBridge`. Asked before SpringBoard's accessibility server is up, it makes its system element with pid 0 (its log: `_resetSystemWideElement: successfully created systemApp with pid: 0`) and keeps it: every later question, from any process, finds no app in front until the bridge restarts. `simctl spawn <udid> launchctl stop com.apple.CoreSimulator.bridge` restarts it, and the next question is answered in under 1 s. `bootstatus` returns about 2 s after `boot`; at load average 10 to 13 a restarted bridge answered only from about 12 to 15 s after that, 6 boots of 6.
+
+**Choice.** When the translator names no app in front on a Simulator that is not going down, the bridge is restarted and the read asks again, for up to 25 s in all (was 10, D795). A Simulator whose `bootstatus` does not answer within 3 s has not finished booting and is left alone: a restart during a boot left `bootstatus` at `Waiting on System App` for 5 minutes, until a reboot.
+
+**Rejected.** Waiting before the first question: nothing read from outside says when SpringBoard's accessibility server is up, a fixed wait would slow every first read and miss under load, and another tool can have asked early already. The repairs D849 tried: none worked.
+
+**What a restart leaves.** The app in front, SpringBoard's process, the pasteboard and a simulated location stay. Status bar overrides stay on screen and `status_bar clear` removes them; `status_bar list` no longer shows the ones made before.
+
+**Proof.** `device::tests::a_translator_that_names_no_front_app_is_restarted_before_it_is_asked_again` and `a_translator_ready_only_after_three_slow_restarts_is_still_read`, red then green on the Mac mini. Live, `snapshot` as soon as `bootstatus` returned: before, 2 of 2 boots answered through XCTest in 25 to 30 s and the translator stayed without an app; after, 6 of 6 answered from the translator, five in 9.3 to 10.2 s with one restart and one in 20.2 s with three. A Simulator another process had broken 30 s earlier was read in 5.1 s.
+
+**Limits.** A translator not ready within 25 s still hands the session to XCTest; the next session restarts it again. Not seen on iOS 26.5, where the translator recovered by itself (D795); the restart command works there too.
+
+## D851. A tap below the status bar, and no text when a web field did not take focus (2026-12-03, amends D264)
+
+**Found** (iOS 27.0 Simulator, Safari, a page scrolled so that a text area lay half under the status bar, its middle at y 42). `tap` on it answered `ok` and nothing changed: the status bar took the touch. `type --into` it with another field focused tapped the same way, then replaced that other field's text and answered `ok … verified`: a web field's check (the follow after a tap, built for pages that swap fields) took whatever field had focus.
+
+**Choice.** A tap, a `type --into` and a `clear` on an element whose point lies in a system bar along the top go to the middle of the part below the bar; an element wholly inside the bar, such as a back link there, keeps its point. In a web view, a tap that leaves focus on the field that had it, while the field asked for stays unfocused for the wait native fields get, refuses with nothing typed, in the same words.
+
+**Rejected.** Listing the iOS status bar as a gesture area (D264): that refuses an element wholly inside it. Tapping a web field a second time, as a native Android field is: no tap was seen to be lost that way.
+
+**Limits.** The bar is the one a Simulator held upright reports (D283); a physical iPhone, a Simulator held sideways and Android report none here. A point given as `x,y` is not moved.
+
+**Proof.** `daemon::a_tap_on_a_field_half_under_the_status_bar_goes_below_the_bar` and `text_is_not_typed_when_a_web_page_kept_focus_on_another_field`, red then green. Live (iOS 27.0 Simulator): before, the text replaced the other field's, `ok … verified`; after, it landed in the field asked for. A text area whose page cancels the focus on a tap: refused, nothing typed.
+
+## D852. `type --into` a field under the keyboard hides the keyboard first (2026-12-03)
+
+**Found** (iOS 27.0 Simulator, Safari). `type --into` a field the keyboard covered tapped its middle, on a key: a `P` went into the field that had focus. A `tap` on such an element already hid the keyboard first; `type` did not.
+
+**Choice.** `type --into` a covered field does what `tap` does: hides the keyboard, reads the field again, and goes on, saying `hid the keyboard, then typed`; a field still covered, or `--no-settle`, answers `off_screen` with nothing tapped.
+
+**Proof.** `daemon::text_for_a_field_under_the_keyboard_goes_in_once_the_keyboard_is_hidden` and `text_for_a_field_still_under_the_keyboard_is_not_typed_and_nothing_is_tapped`, red then green. Live (iOS 27.0 Simulator): after, `ok hid the keyboard, then typed into @e11 · verified`.
+
+## D876. Safari's Done is found on iOS 27's taller bar (2026-12-03)
+
+**Found** (iOS 27.0 Simulator, Safari, read through XCTest). `press hide-keyboard` failed with `this screen kept the keyboard`: the bar's Done ends 59 pt above the keys there, past the 48 pt a Done on the keyboard's bar may end, so the keyboard was dragged instead, which Safari keeps.
+
+**Choice.** A Done button that ends up to 64 pt above the keys counts (was 48).
+
+**Proof.** `map::tests::hiding_the_keyboard_taps_done_on_the_taller_bar_of_ios_27` with the observed bounds, red then green; live, `press hide-keyboard` closed it.
+
+## D877. The runner waits a moment after a banner leaves the tree (2026-12-03, amends D357)
+
+**Found** (iOS 27.0 Simulator, the testbed, a pushed banner over a text field at y 123). The runner waits for a banner over a touch to leave, and takes it as gone when its element is. The touch it then made was neither delivered to the app nor did it open the banner: `type --into` the field answered `NOT verified: shows no text` in 4 of 5 tries. Raw touches opened the banner up to 7.1 s after it appeared and reached the app from 7.7 s, with the banner seen blurred and leaving there.
+
+**Choice.** After a banner it waited for is gone from the tree, the runner waits 0.8 s more before it touches.
+
+**Rejected.** Reading the pixels under the banner until they hold still: the app under it may move. Tapping again when the field did not take focus: a tap that opened the banner would be made twice.
+
+**Cost.** 0.8 s on a touch that waited for a banner, nothing otherwise.
+
+**Proof.** Live, with the runner before and after: `type --into` pushed 1, 3 and 5 s after the banner: before, 2 of 3 lost the touch; after, 5 of 5 (1, 3, 5, 6 and 7 s) put the text in the field.
+
+**Limits.** Not measured on a physical iPhone or iOS 26.5. A check made while the banner is already leaving the tree finds no banner and does not wait.
+
+## D878. A taller tile whose top lines up stays in its row (2026-12-03)
+
+**Found** (iOS 26.5 Simulator, Maps held sideways, Map Modes). `Public Transport`, whose label takes two lines, is 107 pt tall beside tiles of 88 pt, so its center lay 9 pt below the row's first: it listed after `Satellite`, which stands to its right.
+
+**Choice.** A sibling joins the row also when its top is within 8 pt of the first item's top and neither is 1.5 times as tall as the other.
+
+**Rejected.** Rows by overlapping heights: a tall panel beside a column of small items would pull them into one row. A wider band: rows of a dense list are not much more than 8 pt apart.
+
+**Proof.** `prune::tests::a_tile_made_taller_by_a_second_line_still_reads_in_its_row` with the observed bounds, red then green; every `phonedriver-core` test passes unchanged otherwise.
 
 ## D861. A replay keeps the crash of a reply it turns into a failure or sends again (2026-12-03, corrects D835)
 

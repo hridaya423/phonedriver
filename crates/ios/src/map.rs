@@ -503,8 +503,8 @@ impl HidePlan {
 
 /// Reads the runner's snapshot, keys included, and plans how to hide the keyboard; `None` when none is shown.
 /// How far above the keyboard's top a Done button may end and still be on the keyboard's own bar, in points. Safari's
-/// bar ends 32 pt above the keys on an iPhone 17 (iOS 26.5).
-const DONE_BAR_GAP: f32 = 48.0;
+/// bar ends 32 pt above the keys on an iPhone 17 (iOS 26.5) and 59 pt above them on an iOS 27.0 Simulator (D876).
+const DONE_BAR_GAP: f32 = 64.0;
 
 pub fn hide_keyboard_plan(reply: &Value, screen: Size) -> Option<HidePlan> {
     let nodes = reply["nodes"].as_array()?;
@@ -1356,6 +1356,21 @@ mod tests {
         assert_eq!(
             hide_keyboard_plan(&bar, SCREEN),
             Some(HidePlan::Done(Point { x: 361.0, y: 532.0 }))
+        );
+    }
+
+    /// Safari on an iOS 27.0 Simulator, read through XCTest: the bar ends 59 pt above the keys, the drag leaves the
+    /// keyboard up and `press hide-keyboard` failed (decision D876).
+    #[test]
+    fn hiding_the_keyboard_taps_done_on_the_taller_bar_of_ios_27() {
+        let mut reply = keyboard_reply();
+        reply["nodes"][5]["b"] = json!([0, 590, 402, 816]);
+        reply["nodes"].as_array_mut().unwrap().push(json!({
+            "p": 0, "cls": "XCUIElementTypeButton", "text": "Done", "a": ["tap"],
+            "b": [341, 493, 381, 531], "f": "vVe"}));
+        assert_eq!(
+            hide_keyboard_plan(&reply, SCREEN),
+            Some(HidePlan::Done(Point { x: 361.0, y: 512.0 }))
         );
     }
 

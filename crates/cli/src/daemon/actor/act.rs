@@ -20,6 +20,14 @@ const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 /// log had no touch, the reply said `no change after 1255 ms`), and 0 of 12 with 300 ms or more between them.
 const MODAL_PRESENTS: Duration = Duration::from_millis(400);
 
+fn focus_not_taken(field: Ref, kept: Ref) -> Error {
+    Error::Refused {
+        detail: format!(
+            "@{field} did not take focus after the tap: focus is still on @{kept}, so nothing was typed; tap @{field} again, then type"
+        ),
+    }
+}
+
 /// ` as Android user N` on a lane that has a profile, so the reply says which account's app it was.
 fn as_the_profile(device: &dyn Device) -> String {
     device
@@ -95,6 +103,41 @@ impl Actor {
         };
         self.aimed_on = Some(now);
         resolved
+    }
+
+    /// The element `e`, which the keyboard covers, as it reads once the keyboard is hidden; an error when it is still
+    /// behind it. A touch there presses a key, which types into the field that has focus (decision D852).
+    async fn out_from_under_keyboard(
+        &mut self,
+        s: &mut Session,
+        cfg: Config,
+        settle: bool,
+        e: &Element,
+    ) -> Result<Resolved, Error> {
+        let behind = Error::OffScreen {
+            r#ref: e.r#ref,
+            scroll_hint: Direction::Down,
+            behind_keyboard: true,
+            covered_by: None,
+        };
+        if !settle {
+            return Err(behind);
+        }
+        // Agents answered "under the keyboard" with a hide-keyboard call and the same tap, two calls for one intent
+        // (iOS Contacts, run i2c). The tap does both and finds the element again, since the form moves when the
+        // keyboard goes.
+        let started = self.begin_action();
+        self.device()?.hide_keyboard().await?;
+        self.settle_probing(cfg, started, false, None).await;
+        let now = self.fresh(s).await?;
+        let r = s.resolve(&Target::Ref { r#ref: e.r#ref }, &now)?;
+        if r.under_keyboard
+            || now.header.keyboard.is_some()
+                && r.at.y >= now.header.keyboard.map_or(f32::MAX, |k| k.y)
+        {
+            return Err(behind);
+        }
+        Ok(r)
     }
 
     /// Wakes a dark screen, swipes a swipe-only lock screen away, and refuses a PIN lock (architecture 6.3).
@@ -731,30 +774,7 @@ impl Actor {
                 let mut hid = false;
                 let (at, element, found, covered, beside_bar) = match (under_keyboard, &found) {
                     (true, Some(e)) => {
-                        let behind = Error::OffScreen {
-                            r#ref: e.r#ref,
-                            scroll_hint: Direction::Down,
-                            behind_keyboard: true,
-                            covered_by: None,
-                        };
-                        if !p.settle {
-                            return Err(behind);
-                        }
-                        // Agents answered "under the keyboard" with a hide-keyboard call and the same tap, two calls
-                        // for one intent (iOS Contacts, run i2c). The tap does both and finds the element again,
-                        // since the form moves when the keyboard goes.
-                        let wanted = e.r#ref;
-                        let started = self.begin_action();
-                        device.hide_keyboard().await?;
-                        self.settle_probing(cfg, started, false, None).await;
-                        let now = self.fresh(s).await?;
-                        let r = s.resolve(&Target::Ref { r#ref: wanted }, &now)?;
-                        if r.under_keyboard
-                            || now.header.keyboard.is_some()
-                                && r.at.y >= now.header.keyboard.map_or(f32::MAX, |k| k.y)
-                        {
-                            return Err(behind);
-                        }
+                        let r = self.out_from_under_keyboard(s, cfg, p.settle, e).await?;
                         hid = true;
                         (r.at, r.line, r.element, r.covered, r.beside_bar)
                     }
@@ -771,8 +791,9 @@ impl Actor {
                 let at = match &found {
                     Some(e) => {
                         let zones = self.zones().await?;
-                        gesture::tap_clear(e.bounds, at, &zones)
-                            .ok_or_else(|| self.under_gesture_area(e))?
+                        let at = gesture::tap_clear(e.bounds, at, &zones)
+                            .ok_or_else(|| self.under_gesture_area(e))?;
+                        gesture::below_top_bar(e.bounds, at, &device.system_bars())
                     }
                     None => at,
                 };
@@ -1477,12 +1498,15 @@ impl Actor {
                     "this device cannot set field values",
                 )?;
                 let r = self.resolve_target(s, &target).await?;
+                let at = r.element.as_ref().map_or(r.at, |e| {
+                    gesture::below_top_bar(e.bounds, r.at, &device.system_bars())
+                });
                 let secure = r.element.as_ref().is_some_and(is_secure);
                 let approved = self
-                    .guard_tap(s, &consent, &target, r.element.as_ref(), r.at)
+                    .guard_tap(s, &consent, &target, r.element.as_ref(), at)
                     .await?;
                 let started = self.begin_action();
-                device.gesture(gesture::tap(r.at, 1, None)).await?;
+                device.gesture(gesture::tap(at, 1, None)).await?;
                 device
                     .text(TextInput::SetValue(String::new()))
                     .await
@@ -1559,12 +1583,25 @@ impl Actor {
                                     .as_ref()
                                     .and_then(|now| text_entry_within(now, e.r#ref))
                             });
-                        match inner {
-                            Some(f) => {
-                                let at = f.bounds.center();
-                                (Some(f), Some(at))
+                        let r = match inner {
+                            Some(f) => Resolved {
+                                at: f.bounds.center(),
+                                under_keyboard: s
+                                    .last
+                                    .as_ref()
+                                    .is_some_and(|now| now.under_keyboard(&f)),
+                                element: Some(f),
+                                ..r
+                            },
+                            None => r,
+                        };
+                        match &r.element {
+                            Some(e) if r.under_keyboard => {
+                                let r = self.out_from_under_keyboard(s, cfg, p.settle, e).await?;
+                                brought = format!("hid the keyboard, then {brought}");
+                                (r.element, Some(r.at))
                             }
-                            None => (r.element, Some(r.at)),
+                            _ => (r.element, Some(r.at)),
                         }
                     }
                     None => {
@@ -1599,6 +1636,11 @@ impl Actor {
                         }
                     }
                 };
+                let tap_at = tap_at.map(|at| {
+                    field.as_ref().map_or(at, |f| {
+                        gesture::below_top_bar(f.bounds, at, &device.system_bars())
+                    })
+                });
                 // A paste in hidden mode still raises the system's clipboard toast on the phone's own screen ("Settings
                 // is accessing the clipboard", HONOR X8, Android 13), so a native field there is set instead. A web
                 // field keeps paste: set on a WebView falls back to select-all and paste over what it holds.
@@ -1762,7 +1804,22 @@ impl Actor {
                     let in_page = field
                         .as_ref()
                         .is_some_and(|f| s.last.as_ref().is_some_and(|l| l.in_web_view(f.r#ref)));
-                    if in_page && let Some(f) = self.follow_focus(s, field.as_ref()).await? {
+                    let mut followed = match in_page {
+                        true => self.follow_focus(s, field.as_ref()).await?,
+                        false => None,
+                    };
+                    // A tap the page did not get leaves focus where it was (decision D851).
+                    if let Some(target) = field.as_ref().map(|t| t.r#ref)
+                        && followed
+                            .as_ref()
+                            .is_some_and(|f| f.r#ref != target && had_focus == Some(f.r#ref))
+                    {
+                        if let Some(kept) = self.await_focus(s, target, had_focus).await? {
+                            return Err(focus_not_taken(target, kept));
+                        }
+                        followed = self.follow_focus(s, field.as_ref()).await?;
+                    }
+                    if let Some(f) = followed {
                         // Chrome on Android zooms too, but reports where elements are and zooms back in on the
                         // field while the keyboard is up, so a pinch there cost about half a second and did not hold.
                         let android = device.info().id.starts_with("android:");
@@ -1788,12 +1845,7 @@ impl Actor {
                             kept = self.await_focus(s, f.r#ref, had_focus).await?;
                         }
                         if let Some(kept) = kept {
-                            return Err(Error::Refused {
-                                detail: format!(
-                                    "@{} did not take focus after the tap: focus is still on @{kept}, so nothing was typed; tap @{} again, then type",
-                                    f.r#ref, f.r#ref
-                                ),
-                            });
+                            return Err(focus_not_taken(f.r#ref, kept));
                         }
                     }
                     self.lap("focus", focus);
