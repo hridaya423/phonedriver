@@ -9985,3 +9985,27 @@ In the ordinary field `Exact`, replacing 24 characters was exact 8 of 8 on both;
 
 **Limits.** Only what lies on a bar's middle line is looked for: an element the walk leaves out elsewhere under a bar is not found. With nothing under the toolbar, XCTest also lists an empty `Toolbar` group that simio does not.
 
+## D941. A block at the head of a web page is a bar for the search, and covers taps once the page says it has scrolled (2026-12-03, extends D896)
+
+**Found** (API 37 emulator, a new testbed page with a fixed header over a fixed foot). A missed `tap` left the page at its end and said `and back`: the header's buttons stayed put and were counted as rows. A `tap` on a field slid under the header pressed the header.
+
+**Choice.** A block as wide as the web view, at most half its height and flush with its top is a page bar, as one flush with its bottom is: it takes a ref and prints no line, and the search does not count what it holds. It refuses a tap under it only where the web view says it can scroll up, and never for an element inside such a block of its own.
+
+**Rejected.** Covering at the top of a page too: a hero with the site's links drawn over it has the same shape, and each of the two would refuse the other's links.
+
+**Proof.** Red then green: `render::tests::a_pages_fixed_header_covers_what_a_scrolled_page_slid_under_it`, `daemon::a_look_does_not_take_a_pages_fixed_header_for_rows_that_stayed_put`.
+
+**Limits.** The testbed's Android WebView went on saying it could only scroll down after it had scrolled, so no tap is refused under a header there; the recorded Chrome captures of scrolled pages say `scroll_up`, but the refusal was not seen live in Chrome. In the Wikipedia capture the head block takes `@e7`, and every ref after it is one higher.
+
+## D944. The guard also asks about a payment or delete button that lies where a named tap goes (2026-12-03, amends D27)
+
+**Found** (API 37 emulator). `tap "Under top field"` on a field under a page's header pressed the header's `Pay $5.00`: the guard looked at the element the tap was named for, and the finger landed on another. The same holds for any button floating over a list.
+
+**Choice.** For a tap, `type --into`, `clear` or `set` that names an element, the guard also takes any enabled payment, delete or asked-for button that holds the point to be touched and is not one of the element's ancestors, unless a dialog is in front. Which of the two is drawn on top cannot be told from the read, so the human is asked.
+
+**Rejected.** Taking the drawing order for it: Chrome lists none.
+
+**Proof.** Red then green: `guard::a_tap_by_name_under_a_guarded_button_that_lies_over_it_is_held`. Live on the same page, the build before and this one: before, `ok tapped`, and the page logged a tap on `Pay`; after, the approval question and nothing logged, at the top of the page and after a swipe.
+
+**Limits.** A guarded button drawn behind the element is asked about too. A button that is not guarded and lies over the element is still tapped; at the top of a page, or in a view that does not say it scrolled, nothing else stops it. A tap given as `x,y` is judged by the element under the point, as before.
+
