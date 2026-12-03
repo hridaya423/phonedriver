@@ -8373,3 +8373,13 @@ Seen, not fixed:
 
 **Not proven.** A physical Android phone, a physical iPhone, a farm host's device. Packets were not captured.
 - 23:30 merge: watch-phone (#62, D729-D736) into v0.2.0; whole runs win-pc and mini green (cli 1463/1488 passed, 0 failed), clippy, fmt, sdk.
+
+## 2026-12-03: `watchphone` on the Honor X8, and two app-to-front faults (D785 to D787)
+
+**Fault 1, found on the Honor.** With `PHONEDRIVER_APP_SCOPE` set to the testbed, `--on app:` fired 0 of 10: the scope withholds the launcher's window, so the look counted as unread (D785). Red: the scoped test failed with `no run of the program`. Green after.
+
+**Fault 2, found on an emulator.** On the D785 code the emulator gate fired the app 1 of 10 (3 of 10 under a scope) on one guest, after 10 of 10 on two others. A log of every look showed the first read of the home screen taking 1.5 to 1.9 s, so a 2 s absence held one look (D786). Red: the unit test on one look a second later failed. Green after. On the same guest: 10 of 10 and 10 of 10.
+
+**Live, on the final code.** Honor X8, testbed only: notification 10/10 (median 0.826 s, worst 1.045), app to front 10/10 (0.574, 0.782), text 5/5 (0.367, 0.533), metacharacters intact, daemon to `127.0.0.1:5037` only, no other app's notification text or package in any file of the daemon's home or the run, permission revoked and the phone back on its launcher. API 37 emulator: notification 20/20 (0.650, 0.850), text 10/10, app 10/10, app under a scope 10/10, metacharacters intact. iOS 26.5 Simulator: notification 10/10 (0.363, 0.479), text 10/10, app 10/10. The emulator gate also ran whole on the merged tip 58645735 before D785: 20/20, 10/10, 10/10, sockets to `127.0.0.1:5037` only, and a watch with no scope left no notification text in the daemon's home.
+
+**Tests on the final code.** win-pc: `watchphone::`, `secret_property::`, `farm::every_command`, `app_scope::` 47 passed, lib `watchphone::` 6 passed, clippy `--workspace --all-targets -D warnings` clean. Mac mini: `watchphone::` 13 passed, lib 6 passed, clippy clean. No whole run after 58645735's.

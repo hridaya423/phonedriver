@@ -8286,3 +8286,17 @@ A restarted app said so on both; a baseline of an app that was not running said 
 **Why the difference.** A look at the app in front that is not unread names something else there. A text that is not found may only be a window caught while it opens and lists nothing.
 
 **Evidence.** The unit test of this rule failed before it and passes. Live results are under D787.
+
+## D787. `watch-phone` runs on a physical Android phone: proven on an Honor X8 (2026-12-03, #62, amends D736)
+
+**Choice.** A physical Android phone is not refused. It is claimed as proven on one: an Honor X8 (Android 13). Other makes and releases have not been tried.
+
+**Evidence.** The phone on USB to a Mac, the binary at the D786 commit's code, every watch with `PHONEDRIVER_APP_SCOPE` set to the testbed and notification watches with `--app` set to it too. The testbed posted its own notifications. Timed from the `am start` to the program's first line: a notification 10 of 10, median 0.83 s, worst 1.05 s; the testbed brought to the front from the launcher 10 of 10, median 0.57 s, worst 0.78 s; a text on a testbed tab 5 of 5, median 0.37 s, worst 0.53 s, with 5 tab selections in the testbed's log. A notification of three lines with `$(…)`, backticks, quotes, `;`, `&`, `>`, `%PATH%` and lines ending in `)` ran the program once and arrived equal, and `dumpsys notification` of that release parsed. `lsof -i` over the watch and the daemon, 147 samples with 8 firings: the daemon's connection to the adb server on `127.0.0.1:5037` only.
+
+**Other apps' notifications.** The phone held its owner's. After the runs, every title and text and every package of another app that had one up, and every package the owner had installed, was searched for in the daemon's home and the run's own files: 0 found, and the same search found the testbed's text. No trace line was a `sense` call. Without a scope the daemon reads the whole list to filter it; on an API 37 emulator, a watch with no `--app` and no scope left the text of neither another app's notification already up nor one that fired in any of 13 files under the daemon's home.
+
+**The testbed's notification permission** was granted with `pm grant` for the run and revoked after it.
+
+**Emulators, on the D786 code.** An API 37 emulator on a Windows PC: `cmd notification post` to the program 20 of 20, median 0.65 s, worst 0.85 s; a text 10 of 10; the testbed to the front 10 of 10 without a scope and 10 of 10 with one (that guest's load passed 5 during those two blocks, so their times are not quoted). An iOS 26.5 Simulator: `simctl push` 10 of 10, median 0.36 s, worst 0.48 s; a text 10 of 10; the testbed to the front 10 of 10 (the Mac's load rose from 14 to 90 during that block).
+
+**Not counted.** One socket block on an emulator fired 25 times for 28 posts: the shell held 50 notifications, Android's cap, and refused the rest. Cleared, 31 posts fired 31 times.
