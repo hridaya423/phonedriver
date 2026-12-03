@@ -519,6 +519,40 @@ async fn a_compose_call_drawn_where_an_element_is_gives_its_line_and_the_closing
     assert_eq!(w["line"], "CheckoutScreen.kt:40  Button", "{w}");
 }
 
+#[tokio::test]
+async fn a_source_read_slow_to_match_ends_within_the_limit_and_the_device_answers_after() {
+    let (d, fake, _home) = setup("com.example.shop", None);
+    let mut s = sight();
+    s.framework = "Compose and Android layouts".into();
+    let pay = phonedriver_core::geometry::Rect {
+        x: 0.0,
+        y: 417.0,
+        w: 360.0,
+        h: 54.0,
+    };
+    s.made.extend((0..30_000).map(|i| Made {
+        widget: "Button".into(),
+        file: "CheckoutScreen.kt".into(),
+        line: 40 + i,
+        bounds: Some(pay),
+        boxed: true,
+        ..Made::default()
+    }));
+    fake.show_sight(FakeSight::Late(s, Duration::from_millis(4_900)));
+    let started = std::time::Instant::now();
+    let r = ok(&d, "snapshot", json!({"source": true})).await;
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(5_600), "{took:?}");
+    assert!(r["text"].as_str().unwrap().contains("\nsource: "), "{r}");
+    fake.show_sight(FakeSight::Refuse);
+    let started = std::time::Instant::now();
+    ok(&d, "snapshot", json!({})).await;
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "the device answers again at once"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn launch_with_source_starts_the_app_again_with_its_reader_and_refuses_a_shortcut() {
     let (d, fake, _home) = setup("com.example.shop", None);

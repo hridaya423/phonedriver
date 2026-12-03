@@ -182,6 +182,11 @@ pub fn made(views: &[LayoutView]) -> Vec<Made> {
         .collect()
 }
 
+/// Whether the app's code carries Jetpack Compose (`AndroidComposeView`).
+pub(crate) async fn has_compose(adb: &Adb, serial: &str, app: &str) -> Result<bool> {
+    Ok(apk(adb, serial, app).await?.compose)
+}
+
 pub async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
     package_name(app)?;
     let parsed = apk(adb, serial, &app.0).await?;

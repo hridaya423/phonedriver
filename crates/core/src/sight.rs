@@ -69,6 +69,9 @@ pub struct Made {
     pub attrs: Vec<(String, String)>,
     /// This entry is a Compose call, found by where it is drawn: `bounds` is its box (decision D866).
     pub boxed: bool,
+    /// A Compose call's box without its own modifiers, when that differs: an element drawn inside the app's own
+    /// padding matches this one (decision D901).
+    pub inner: Option<Rect>,
 }
 
 /// Where one element was made.
@@ -97,8 +100,10 @@ impl Sight {
         (top + 1..self.made.len()).take_while(move |&i| self.descends(i, top))
     }
 
+    /// Whether `i` is under `top`. A parent comes before its child, so the walk only goes back and always ends,
+    /// whatever a reader sent.
     fn descends(&self, mut i: usize, top: usize) -> bool {
-        while let Some(p) = self.made[i].parent {
+        while let Some(p) = self.made[i].parent.filter(|&p| p < i) {
             if p == top {
                 return true;
             }
@@ -198,7 +203,12 @@ impl Sight {
     fn locate_boxed(&self, e: &Element) -> Option<Result<usize, Unplaced>> {
         let scored: Vec<(usize, f32)> = (0..self.made.len())
             .filter(|&i| self.made[i].boxed)
-            .filter_map(|i| Some((i, overlap(self.made[i].bounds.as_ref()?, &e.bounds))))
+            .filter_map(|i| {
+                let m = &self.made[i];
+                let outer = overlap(m.bounds.as_ref()?, &e.bounds);
+                let inner = m.inner.as_ref().map_or(0.0, |b| overlap(b, &e.bounds));
+                Some((i, outer.max(inner)))
+            })
             .filter(|&(_, o)| o >= MIN_OVERLAP)
             .collect();
         let best = scored.iter().map(|&(_, o)| o).reduce(f32::max)?;
@@ -207,11 +217,20 @@ impl Sight {
             .filter(|&&(_, o)| best - o < SAME_OVERLAP)
             .map(|&(i, _)| i)
             .collect();
-        let inner: Vec<usize> = top
-            .iter()
-            .copied()
-            .filter(|&i| !top.iter().any(|&j| j != i && self.descends(j, i)))
-            .collect();
+        let mut over = vec![false; self.made.len()];
+        let mut seen = vec![false; self.made.len()];
+        for &j in &top {
+            let mut i = j;
+            while let Some(p) = self.made[i].parent.filter(|&p| p < i) {
+                over[p] = true;
+                if seen[p] {
+                    break;
+                }
+                seen[p] = true;
+                i = p;
+            }
+        }
+        let inner: Vec<usize> = top.iter().copied().filter(|&i| !over[i]).collect();
         Some(match self.places(&inner) {
             1 => Ok(inner[0]),
             n => Err(Unplaced::Places(n)),
@@ -281,8 +300,12 @@ impl Sight {
         if found.values().all(Vec::is_empty) {
             return self;
         }
-        self.made
-            .retain(|m| !m.exact || found.get(&m.file).is_some_and(|f| !f.is_empty()));
+        let kept: Vec<bool> = self
+            .made
+            .iter()
+            .map(|m| !m.exact || found.get(&m.file).is_some_and(|f| !f.is_empty()))
+            .collect();
+        self.keep(&kept);
         for m in &mut self.made {
             if let Some([one]) = found.get(&m.file).map(Vec::as_slice) {
                 m.file = one.clone();
@@ -294,6 +317,34 @@ impl Sight {
             }
         }
         self
+    }
+
+    /// Keeps the entries `kept` marks, each under its nearest kept parent.
+    fn keep(&mut self, kept: &[bool]) {
+        let mut at = vec![None; self.made.len()];
+        let mut n = 0;
+        for (i, &k) in kept.iter().enumerate() {
+            if k {
+                at[i] = Some(n);
+                n += 1;
+            }
+        }
+        let up: Vec<Option<usize>> = self.made.iter().map(|m| m.parent).collect();
+        for (i, m) in self.made.iter_mut().enumerate() {
+            let mut p = up[i].filter(|&p| p < i);
+            m.parent = loop {
+                match p {
+                    Some(q) if at[q].is_some() => break at[q],
+                    Some(q) => p = up[q].filter(|&r| r < q),
+                    None => break None,
+                }
+            };
+        }
+        let mut i = 0;
+        self.made.retain(|_| {
+            i += 1;
+            kept[i - 1]
+        });
     }
 
     /// `file` relative to `folder` when it is under it and there, else relative to the package root.
@@ -657,6 +708,75 @@ mod tests {
             Err(Unplaced::Places(2)),
             "two calls side by side with the element's box are two places"
         );
+    }
+
+    #[test]
+    fn a_library_layout_left_out_for_the_folder_keeps_each_compose_call_under_its_own_parent() {
+        let dir = std::env::temp_dir().join(format!("pd-sight-parents-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("app/src/main/res/layout")).unwrap();
+        std::fs::write(dir.join("app/src/main/res/layout/own.xml"), "").unwrap();
+        std::fs::write(dir.join("app/src/main/Cond.kt"), "").unwrap();
+        let r = screen();
+        let elevated = element(&r, Some("Elevated"), None).clone();
+        let view = |file: &str, id: &str| Made {
+            file: file.into(),
+            identifier: Some(id.into()),
+            exact: true,
+            ..made("TextView", 3, None)
+        };
+        let call = |widget: &str, line, parent, bounds| Made {
+            file: "Cond.kt".into(),
+            bounds: Some(bounds),
+            boxed: true,
+            ..made(widget, line, parent)
+        };
+        let whole = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 2000.0,
+            h: 4000.0,
+        };
+        let s = Sight {
+            framework: "Compose and Android layouts".into(),
+            root: String::new(),
+            made: vec![
+                view("res/layout/abc_screen_simple.xml", "action_bar_root"),
+                view("res/layout/own.xml", "own"),
+                call("Column", 28, None, whole),
+                call("Button", 29, Some(2), elevated.bounds),
+                call("Text", 29, Some(3), elevated.bounds),
+            ],
+            note: None,
+        }
+        .placed(Some(&dir));
+        let parents: Vec<(&str, Option<&str>)> = s
+            .made
+            .iter()
+            .map(|m| {
+                (
+                    m.widget.as_str(),
+                    m.parent.map(|p| s.made[p].widget.as_str()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            parents,
+            [
+                ("TextView", None),
+                ("Column", None),
+                ("Button", Some("Column")),
+                ("Text", Some("Button"))
+            ]
+        );
+        let mut looped = s.clone();
+        looped.made[1].parent = Some(3);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(looped.locate(&elevated).map(|(i, _)| i)).unwrap());
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok(),
+            "a parent that comes after its child ends the walk up"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
