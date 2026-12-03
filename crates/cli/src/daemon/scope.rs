@@ -391,6 +391,11 @@ impl Device for ScopedDevice {
         self.inner.launch_watched(app).await
     }
 
+    async fn launch_sourced(&self, app: &AppId) -> Result<()> {
+        self.in_scope(app, "`launch`")?;
+        self.inner.launch_sourced(app).await
+    }
+
     async fn foreground(&self) -> Result<Option<AppId>> {
         self.inner.foreground().await
     }

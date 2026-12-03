@@ -1245,7 +1245,7 @@ Other apps answer in one line, and `where` exits non-zero with it, adding the id
 
 - **Flutter profile and release builds** have no widget inspector: `… as in a profile or release build. A debug build gives them (\`flutter run --debug\`)`. A profile build was seen on the emulator; a release build was not run.
 - **React Native bundled and release builds**, or a dev build with no Metro: `… it is a React Native app, and no Metro answers on this machine at port 8081. A dev build gets its script from Metro (\`npx react-native start\`, then \`adb reverse tcp:8081 tcp:8081\`)`, or `… Metro at port 8081 lists no debugger target for it, as for a bundled or release build`.
-- **An Android app with no layout view to find and no Flutter service**, a Compose-only app among them: `… it is not a Flutter debug build (its log names no Dart VM service) and its package has no layout file with a view to find, and Compose lines are not read`; `where` adds `; search the project for its id \`compose_switch\``.
+- **An Android app with no layout view to find and no Flutter service**, a Compose-only app not started with `launch --source` among them: `… it is not a Flutter debug build (its log names no Dart VM service) and its package has no layout file with a view to find; Compose lines need the app started with \`phonedriver launch <app> --source\` …`; `where` adds `; search the project for its id \`compose_switch\``.
 - **iOS** gives no lines yet.
 
 **Android views.** An app's own Android views give lines too, without a Flutter or React Native build:
@@ -1265,7 +1265,29 @@ testbeds/android/app/src/main/res/layout/sight_views.xml:99  ImageButton
 
 A view is placed at the line of its tag in the layout file, read from the compiled XML inside the app's APK (every element keeps its source line there), by its `android:id` or, when the element or the view has no id, by its text. The APK is read over adb once and kept until it changes; nothing runs on the device and nothing needs a debug build. An id that two layouts declare is told apart by the element's text, else `where` says `made in 2 places`; layouts the support libraries name (`abc_`, `design_`, `m3_`, `mtrl_`, `material_`, `notification_` and others) are left out. A view the code makes with `new Button(context)` has no layout line and gets none. Run the command in your project's folder to get paths from there and the line where each tag begins; a layout found nowhere under it is a library's and is left out. Elsewhere the path is the one inside the APK and the line is the tag's last.
 
-**Compose** nodes get no line. In an app whose code carries Compose, a layout view with no id is left out too, since a Compose node with the same text would be given its line, and the closing line says so: `source: Android layouts, … of … elements; Compose lines are not read, so a layout view with no id is left out: it may be a Compose node`. In MCP the same `snapshot` with `source: true`. Decisions D495 to D498.
+**Compose.** A debuggable app built with Jetpack Compose gives the file and line of each composable call too, once it is started with phonedriver's reader in it (Android 10 or later):
+
+```
+$ phonedriver launch dev.phonedriver.testbed --source
+ok restarted phonedriver testbed with its Compose reader · new screen
+$ phonedriver snapshot --source
+app dev.phonedriver.testbed (phonedriver testbed)
+…
+@e32 heading "Compose title"  ← testbeds/android/app/src/main/java/dev/phonedriver/testbed/ComposeScreen.kt:65
+@e33 button "Compose button"  ← testbeds/android/app/src/main/java/dev/phonedriver/testbed/ComposeScreen.kt:66
+@e34 switch #compose_switch off  ← testbeds/android/app/src/main/java/dev/phonedriver/testbed/ComposeScreen.kt:73
+…
+@e38 list 1000 rows scrollable↓  ← testbeds/android/app/src/main/java/dev/phonedriver/testbed/ComposeScreen.kt:96
+  @e39 text "Item 0"  ← testbeds/android/app/src/main/java/dev/phonedriver/testbed/ComposeScreen.kt:98
+…
+source: Compose and Android layouts, 23 of 30 elements
+$ phonedriver where "#compose_switch_2"
+testbeds/android/app/src/main/java/dev/phonedriver/testbed/ComposeScreen.kt:73  Switch
+```
+
+On the API 37 emulator each of 11 elements on the testbed's two Compose screens was named at its own call's line, checked against the source; a row cut off at the screen's edge (under half of it shown) gets none. Run from another folder, the file is named alone (`ComposeScreen.kt:73`).
+
+`--source` stops the app and starts it again: Compose keeps each call's line only for what it composes after an inspector asks, so the reader has to be in the app before its first frame, and a read never makes the app compose again (that would drop its `remember` state). The reader stays until the app's process ends; a later `launch --restart` without `--source` ends it. An element takes the call of the app's own code drawn where it is (the call whose box covers the most of the two boxes together, at least half), the innermost when calls share a box; a library's own calls (`androidx.*`, Material) are never shown. The file is named alone (`ComposeScreen.kt`), or by its path from the folder the command runs in when one file of that name is under it. A read holds the app's main thread about 9 to 35 ms; on the API 37 emulator it added a median of 54 ms to `snapshot --source` (551 against 497 ms on the same screen without the reader), and a plain `snapshot` is as fast as before (55 and 58 ms against 57 and 59 ms, 20 a side). After the first read of an app process that is neither Flutter nor React Native, later reads of that process skip the Metro probe: 238 and 264 ms against 543 and 688 ms (D873). Refused, each with the reason: a phonedriver built without the Android NDK (`this build of phonedriver has no Compose reader (built without the Android NDK)`, D871), an app that is not debuggable (`run-as` refuses it; phonedriver never puts its reader in one, even on an emulator that would allow it), Android 9 and older, a profile lane, and `--source` with `--jump`, `--path` or `--expect net`. It is a CLI flag only: MCP's `launch` has no `source`, and an agent that has a shell runs the command the snapshot's closing line names. An app that carries Compose and was not started this way keeps its layout lines, leaves out a layout view with no id (a Compose node with the same text would be given its line), and says how to get the rest: `source: Android layouts, … of … elements; Compose lines need the app started with \`phonedriver launch <app> --source\`, so a layout view with no id is left out: it may be a Compose node`. A view made in code (not in a layout) gets no line (D870). In MCP the same `snapshot` with `source: true`. Decisions D495 to D498, D864 to D873.
 
 ### Why a tap changed nothing
 

@@ -41,7 +41,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: android-agent/build/phonedriver-agent.jar
-          key: agent-jar-${{ runner.os }}-${{ hashFiles('android-agent/src/**', 'android-agent/aidl/**', 'android-agent/build.sh') }}
+          key: agent-jar-${{ runner.os }}-${{ hashFiles('android-agent/src/**', 'android-agent/aidl/**', 'android-agent/jvmti/**', 'android-agent/build.sh') }}
       - name: Build the Android agent
         run: "[ -f android-agent/build/phonedriver-agent.jar ] || bash android-agent/build.sh"
       - name: Build phonedriver

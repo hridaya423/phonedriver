@@ -17,7 +17,7 @@ use crate::adb::{Adb, Result, ShellPacket, ShellStream};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const JAR: &[u8] = include_bytes!(env!("PHONEDRIVER_AGENT_JAR"));
+pub(crate) const JAR: &[u8] = include_bytes!(env!("PHONEDRIVER_AGENT_JAR"));
 const JAR_MISSING: i32 = 99;
 const SIGTERM: i32 = 143;
 const OWNED: i32 = 98;
