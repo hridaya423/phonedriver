@@ -8976,3 +8976,32 @@ On `Pixel_API_28` (held slot emulator-5570, restored to `Pixel_API_37_e` after),
 
 **Not proven.** A GitHub runner building the jar (nothing pushed); the arm agents on a device; API 29 to 36.
 - 05:55 merge: compose-source (e00c42d7, D864-D873: Compose file:line through a JVMTI agent and ComposeReader after launch --source; NDK optional; API 26-28 refused; snapshot --source skips the Metro probe for a known native app) into v0.2.0; whole runs win-pc and mini green (cli 1575/1600 passed, 0 failed), clippy, fmt, sdk.
+
+
+## 2026-12-03: `ci2`, the SDK start bound asked for again (D699)
+
+- The fix was already in v0.2.0 (D699: `initialize` waits 30 s or the call limit if longer). The D699 test now starts the fake 1 s late with a 0.3 s call limit and expects only the hung call to time out.
+- **Red against the transport before D699**, win-pc: both SDKs failed it with `initialize got no answer`, and that old `npm test` was still running when `timeout` ended it at 60 s. Green against the current one.
+- **Twenty times each beside a build.** win-pc, four clean builds of the four packages running back to back in another slot: `pytest` 20 of 20 (60 passed each, 11 to 21 s), `npm test` 20 of 20 (59 of 59, 9 to 14 s); no fake server left.
+
+## 2026-12-03, ci2: D854, a blinking text cursor and `replay --screens`
+
+**Reproduced** (old binary, `emulator-5554`, host loaded with clean builds and SDK suite loops): 3 of 6 replays of `testbeds/android/runs/text.steps --screens` failed with `step 3 of 4 (type "hello from CI" into "plain") failed: its screen is not the one in …\03.png` and `~ "hello from Cll" → "hello from Cl" at 55,124`. Looked at the pair: the kept picture has the caret drawn, the replay's has not, and text recognition reads the bar as `l`.
+
+**Changed.** A new Android agent op `caret` gives the place of the character beside the focused field's caret, or the bounds of a focused field with nothing in it. `screenshot` with `transient` names it (`caret`, `empty field`). `replay --screens` paints each picture over at its own caret, row by row with the pixel beside the strip, before the pixels are compared and the text is read; in an empty field, one upright mark at most 8 px wide that differs is the caret.
+
+**Red.** `cargo test -p phonedriver --test all replay_with_screens` on win-pc: `replay_with_screens_does_not_fail_on_the_blink_of_a_text_caret … FAILED` (the step line named no caret). Green after: 3 of 3.
+
+**Live, API 37 emulator, new binary.** 30 of 30 replays of `text.steps --screens` under the same kind of load (four clean builds on the host, four busy loops on the guest, guest load 8.6 to 18.3), each with `caret` on steps 3 and 4 and no changed region noted. An earlier block with the same binary had 16 of 16 pass and then four calls that never ran (below). A tap into the empty `plain` field, kept and replayed: 10 of 10 and 16 of 16; 7 of the first 10 and 0 of the 16 noted regions with no text. Planted: `hello from CIl`, `hello from CJ` and `hello from C` against the kept `hello from CI` failed 9 of 9; the one letter `i` typed into the field kept empty failed. Looked at the kept pictures: the strip (columns 105 to 108) is the caret, clear of the `I`; the `CIl` picture shows the added letter. `agent_live::the_caret_of_the_focused_field_is_placed_where_its_text_ends` 16 of 16 once it tapped until the field had focus (before that, 1 of 14 failed with no focused node).
+
+**Not done.** An iOS caret is not named. Web page, Flutter and right-to-left fields were not tried.
+
+**Seen on the way, not changed.**
+- After r16 of the first block, three `replay` calls and then a fourth each ran 200 s and printed nothing. The daemon's trace ends at their `hello` and `device`: the first `launch` with restart never finished, the testbed was not restarted, and the agent's thread dump showed every lane idle. `Adb::shell` has no time limit, and a plain `adb shell "cmd statusbar collapse; am force-stop …"` of the test script had hung on the same emulator for over 10 minutes earlier, so a stuck `am force-stop` is the likely cause; not proved. It did not come back in 30 replays with prints around every adb call.
+- At 03:54 win-pc refused to start the test binary with `Insufficient system resources exist to complete the requested service. (os error 1450)`; `emulator-5554` then stopped answering `adb shell`. Restarted with `pdv2 emu restart` while holding it (booted in 48 s).
+- On the same emulator the notification shade stayed open after an agent start that followed `install -r` on a stalled System UI, with no `phonedriver-shade-kick` mark left; the likely cause is `kick()` collapsing before the shade was seen open.
+
+**D854, whole run on win-pc** (`v0.2.0` `defe1fcd` merged, `88a76f3f`). `cargo test --locked --no-fail-fast` of the four packages: 2747 passed, 20 failed, 110 ignored; each of the 20 failures was `os error 1450` (`Insufficient system resources`), and the same 20 run again passed 20 of 20. Clippy `-D warnings`, `cargo fmt --all --check` and `generate.mjs --check` clean; TypeScript SDK 59 of 59, Python 60. On `emulator-5554`: `agent_live` 27 of 27, and 8 of 8 replays of `text.steps --screens` with the merged binary.
+
+**win-pc.** At the time of the failures the `System` process held 16.7 million handles (nonpaged pool 2.6 GB, paged 4.0 GB, up since 2026-11-22): the likely source of the 1450s, and nothing a build or an agent can free. `emulator-5554` was found not running at 05:46 win-pc time (cause not looked for) and was restarted with `pdv2 emu restart` while held.
+- 06:05 merge: ci2 (d73ebbf6, D854: a text caret is painted over at its own place in both pictures, so its blink never fails replay --screens) into v0.2.0; whole runs win-pc and mini green (cli 1576/1601 passed, 0 failed), clippy, fmt, sdk.

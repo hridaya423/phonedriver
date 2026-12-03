@@ -756,13 +756,17 @@ impl Device for AndroidDevice {
     }
 
     async fn overlays(&self) -> Vec<(&'static str, Rect)> {
-        if self.hidden_display.is_some() {
-            return Vec::new();
+        let mut found = match &self.hidden_display {
+            Some(_) => Vec::new(),
+            None => match self.adb.shell(&self.serial, "dumpsys window windows").await {
+                Ok(out) => crate::overlays::parse(&out.stdout_text(), self.density),
+                Err(_) => Vec::new(),
+            },
+        };
+        if let Ok(reply) = self.simple(Op::Foreground, json!({"op": "caret"})).await {
+            found.extend(crate::overlays::caret(&reply, self.density));
         }
-        match self.adb.shell(&self.serial, "dumpsys window windows").await {
-            Ok(out) => crate::overlays::parse(&out.stdout_text(), self.density),
-            Err(_) => Vec::new(),
-        }
+        found
     }
 
     fn aim(&self, windows: Option<Vec<i32>>) {

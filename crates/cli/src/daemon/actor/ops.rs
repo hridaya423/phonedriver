@@ -1432,8 +1432,8 @@ impl Actor {
         })
     }
 
-    /// The keyboard and what the system draws over the app for a moment on the screen `image` shows, in its pixels.
-    /// The latter are asked for first: they are gone soonest.
+    /// The keyboard, the caret and what the system draws over the app for a moment on the screen `image` shows, in its
+    /// pixels. The device's overlays are asked for first: they are gone soonest.
     async fn transient(
         &self,
         image: &phonedriver_core::device::Image,

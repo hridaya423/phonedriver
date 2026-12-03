@@ -3,9 +3,12 @@ package dev.phonedriver.agent;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.UiAutomation;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.Parcelable;
 import android.os.SystemClock;
 import android.view.Display;
 import android.view.FrameStats;
@@ -235,6 +238,50 @@ final class Accessibility {
             }
         }
         return null;
+    }
+
+    /**
+     * Where the focused field draws its caret: {@code {x, top, bottom}} in pixels from the place of the character
+     * beside it, or {@code {empty: bounds}} for a field with no character to ask about. Nothing for a selection, and
+     * nothing for a field that gives no character places.
+     */
+    static JSONObject caret() throws Exception {
+        JSONObject out = new JSONObject();
+        AccessibilityNodeInfo n = focusedInput();
+        if (n == null || !n.isEditable()) {
+            return out;
+        }
+        CharSequence text = n.getText();
+        if (n.isShowingHintText() || text == null || text.length() == 0) {
+            Rect b = new Rect();
+            n.getBoundsInScreen(b);
+            return out.put("empty", rect(b));
+        }
+        int at = n.getTextSelectionEnd();
+        if (at < 0 || at > text.length() || n.getTextSelectionStart() != at) {
+            return out;
+        }
+        // After a line break the caret leads the next line, so the character it stands before places it.
+        boolean before = at == 0 || text.charAt(at - 1) == '\n';
+        int beside = before ? at : at - 1;
+        if (beside >= text.length()) {
+            return out;
+        }
+        Bundle which = new Bundle();
+        which.putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_START_INDEX, beside);
+        which.putInt(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_LENGTH, 1);
+        RectF place = null;
+        // On API 37 a request for a field just typed into came back true with no places once; the next one had them.
+        for (int i = 0; place == null && i < 3 && n.refreshWithExtraData(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, which); i++) {
+            Parcelable[] places = n.getExtras().getParcelableArray(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY);
+            place = places != null && places.length > 0 && places[0] instanceof RectF ? (RectF) places[0] : null;
+        }
+        if (place == null) {
+            return out;
+        }
+        byte way = Character.getDirectionality(text.charAt(beside));
+        boolean leftward = way == Character.DIRECTIONALITY_RIGHT_TO_LEFT || way == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC;
+        return out.put("x", before != leftward ? place.left : place.right).put("top", place.top).put("bottom", place.bottom);
     }
 
     // Task 3.1: for 50 to 300 ms after a navigation (Back from a second activity, API 37) getWindows() lists only the
@@ -538,7 +585,7 @@ final class Accessibility {
             f.append('v');
         }
         if (n.isVisibleToUser()) f.append('V');
-        android.os.Bundle extras = n.getExtras();
+        Bundle extras = n.getExtras();
         CharSequence roleDescription = extras == null ? null : extras.getCharSequence("AccessibilityNodeInfo.roleDescription");
         if (roleDescription != null && roleDescription.length() > 0) {
             Json.put(o, "rd", roleDescription.toString());

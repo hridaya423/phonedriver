@@ -9366,3 +9366,13 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Seen.** Same screen and app process on emulator-5566 (testbed with its reader, compose tab), the old and new builds in turn, 10 reads each after one that fills the cache, guest load 0.32 to 1.79: `snapshot --source` medians 688 and 543 ms before, 264 and 238 ms after, the same `23 of 30 elements` each time; plain `snapshot` 52 to 60 ms in both. The 280 to 420 ms saved is the Metro probe's 300 ms connection wait on win-pc, where nothing listens on 8081.
 
+## D854. A text caret is painted over where it is, so its blink does not stop `replay --screens` (2026-12-03, amends D89 and D739)
+
+**Choice.** A `screenshot` with `transient` on Android also names the focused field's caret. The agent's `caret` op asks the field for the place of the character beside the caret (`EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY`) and the host names a strip 3 pt wide there, `caret`. A field with nothing in it has no character to ask about, so its bounds are named, `empty field`. Before two pictures are compared, each is painted over at its own caret, row by row with the pixel beside the strip, and a picture that noted none is painted at the other's. In an empty field, what differs inside it is taken for the caret when it is one upright mark at most 8 pixels wide. The step's line says `caret`.
+
+**Why.** On a loaded API 37 emulator three of six replays of `text.steps` stopped with `~ "hello from Cll" → "hello from Cl"`: the kept screen had the caret drawn, the replay's had not, and text recognition read the bar as a letter. The repeated looks of D744 did not come upon the matching half of the blink.
+
+**Rejected.** Leaving both carets out of both pictures, as the keyboard and toasts are: a narrow letter typed where the kept screen's caret stood lies under that strip and would pass. Looking longer until one look matches: it depends on how fast the looks come, and they come slowest where the failure was seen.
+
+**Limits.** Android only: an iOS caret is not named. A field that gives no places for its characters is not painted; web page and Flutter fields were not tried, nor a right-to-left field. A difference narrower than the strip and lying wholly under it is hidden. In an empty field any single upright mark up to 8 pixels wide counts as the caret. A screen kept by an earlier version records no caret and is painted at the replay's.
+
