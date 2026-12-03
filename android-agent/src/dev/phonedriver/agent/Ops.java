@@ -32,8 +32,13 @@ final class Ops {
             case "resume":
                 Stop.resume();
                 return r;
-            case "tree":
-                return Lane.here().tree.read(Lane.here(), q);
+            case "tree": {
+                JSONObject tree = Lane.here().tree.read(Lane.here(), q);
+                if (Lane.here().hidden == null && !tree.optBoolean("same")) {
+                    tree.put("nav", DeviceState.navigation());
+                }
+                return tree;
+            }
             case "gesture":
                 if (q.has("aim") && Accessibility.windowOutside(q.getJSONArray("aim"))) {
                     return r.put("aim_changed", true);

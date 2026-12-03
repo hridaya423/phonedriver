@@ -18,14 +18,14 @@ use crate::daemon::sources::Sources;
 use crate::daemon::trace::TraceOptions;
 use crate::daemon::{Config, Daemon, socket};
 use phonedriver_core::device::DisplayMode;
-use phonedriver_core::error::{Category, span};
+use phonedriver_core::error::{Category, STOPPED_ANSWERING, span};
 use phonedriver_core::render::plural;
 use phonedriver_core::scope::AppScope;
 
 use crate::paths;
 use crate::variables;
 use crate::wire::{
-    ActionResult, Approval, BatchResult, DeviceEntry, FieldResult, Kind, Observation,
+    ActionResult, Approval, BatchResult, Crashed, DeviceEntry, FieldResult, Kind, Observation,
     ScreenshotResult, ShellResult, VERSION,
 };
 
@@ -960,6 +960,10 @@ pub(crate) enum Verb {
         /// With `--net`, only the requests that failed.
         #[arg(long, requires = "net")]
         failed: bool,
+        /// With `--net`, show paths even after a password or code field was on screen: what a person typed there may be
+        /// in them, and it cannot be masked.
+        #[arg(long, requires = "net")]
+        paths: bool,
     },
     /// Put a picture in front of an Android emulator's camera (an emulator `phonedriver boot` started): `camera show
     /// qr:phonedriver://login/ab12` a QR code, `camera show shot.png` a PNG, `camera show --from <device>` what
@@ -2511,7 +2515,9 @@ async fn execute_verb(
             Ok(stopped_words(r["steps"].as_u64().unwrap_or(0)))
         }
         Verb::Ghost { stop: true, .. } => {
-            let r = client.call("teach", with(json!({"stop": true}))).await?;
+            let r = client
+                .call("teach", with(json!({"stop": true, "ghost": true})))
+                .await?;
             if g.json {
                 return Ok(r.to_string());
             }
@@ -2820,12 +2826,13 @@ async fn execute_verb(
             since,
             net,
             failed,
+            paths,
         } => {
             let r = client
                 .call(
                     "logs",
                     with(
-                        json!({"app": app, "grep": grep, "head": head, "since_s": since, "net": net, "failed": failed}),
+                        json!({"app": app, "grep": grep, "head": head, "since_s": since, "net": net, "failed": failed, "paths": paths}),
                     ),
                 )
                 .await?;
@@ -3748,21 +3755,28 @@ async fn ghost(
     app: Option<String>,
     json_out: bool,
 ) -> Result<String, Failure> {
+    writable(out)?;
+    if let Some(file) = &save {
+        writable(file)?;
+    }
     let mut steps = Vec::new();
     if let Some(app) = &app {
+        client
+            .call("teach", with(json!({"check": true, "ghost": true})))
+            .await?;
         steps = launched(client, with, app).await?;
     }
     let ask = json!({"ghost": true, "from": steps.len()});
-    let mut r = watched(client, with, ask, "ghost").await?;
+    let mut r = watched(client, with, ask, "ghost", json_out).await?;
     let touched = r["steps"].as_array().cloned().unwrap_or_default();
     let save_to = save.as_ref().filter(|_| !touched.is_empty());
     let steps_path = save_to.map(|file| file.display().to_string());
     let text = crate::ghost::report(&r, steps_path.as_deref());
-    let unwritten = |e| Failure::Local(format!("cannot write {}: {e}", out.display()));
-    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).map_err(unwritten)?;
-    }
-    stage(out, text.as_bytes()).map_err(unwritten)?;
+    let written = out
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| stage(out, text.as_bytes()));
     let saved = match &save {
         Some(file) if !touched.is_empty() => {
             steps.extend(touched);
@@ -3774,6 +3788,13 @@ async fn ghost(
         )),
         None => None,
     };
+    if let Err(e) = written {
+        return Err(Failure::Local(format!(
+            "cannot write {}: {e}\n{}",
+            out.display(),
+            ghost_words(&r, "not written", saved.as_deref())
+        )));
+    }
     if json_out {
         let found = r["findings"].take();
         return Ok(json!({"path": out, "steps": steps_path, "findings": found}).to_string());
@@ -3783,6 +3804,20 @@ async fn ghost(
         &out.display().to_string(),
         saved.as_deref(),
     ))
+}
+
+/// Refuses a file that cannot be written before anything is watched, so that a session is not lost at its end.
+fn writable(file: &std::path::Path) -> Result<(), Failure> {
+    let dir = file
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let tried = if file.is_dir() {
+        Err(std::io::Error::other("it is a folder"))
+    } else {
+        std::fs::create_dir_all(dir).and_then(|()| tempfile::tempfile_in(dir).map(drop))
+    };
+    tried.map_err(|e| Failure::Local(format!("cannot write {}: {e}", file.display())))
 }
 
 /// Saves a watch's steps as `teach` does. A watch is long and the landmark needs the device once more, so when that
@@ -3862,11 +3897,13 @@ async fn teach(
     app: Option<String>,
     json_out: bool,
 ) -> Result<String, Failure> {
+    writable(&file)?;
     let mut steps = Vec::new();
     if let Some(app) = &app {
+        client.call("teach", with(json!({"check": true}))).await?;
         steps = launched(client, with, app).await?;
     }
-    let r = watched(client, with, json!({}), "teach").await?;
+    let r = watched(client, with, json!({}), "teach", json_out).await?;
     steps.extend(r["steps"].as_array().cloned().unwrap_or_default());
     save_taught(client, with, &file, steps, &r, json_out).await
 }
@@ -3895,6 +3932,7 @@ async fn watched(
     with: &(dyn Fn(Value) -> Value + Sync),
     ask: Value,
     verb: &str,
+    json_out: bool,
 ) -> Result<Value, Failure> {
     use std::io::{IsTerminal, Write};
     let mut watcher = Client::connect_as(client.session().to_string(), "teach").await?;
@@ -3914,7 +3952,11 @@ async fn watched(
         format!("do it on the phone; `phonedriver {verb} --stop` ends it")
     };
     let print = |line: &str| {
-        let mut out = std::io::stdout().lock();
+        let mut out: Box<dyn Write> = if json_out {
+            Box::new(std::io::stderr().lock())
+        } else {
+            Box::new(std::io::stdout().lock())
+        };
         let _ = if line.starts_with("watching ") {
             writeln!(out, "{line} · {ends}")
         } else {
@@ -3931,11 +3973,11 @@ async fn watched(
             r = &mut call => return r,
             Some(()) = enter.recv(), if !stopping => {
                 stopping = true;
-                client.call("teach", with(json!({"stop": true}))).await?;
+                client.call("teach", with(json!({"stop": true, "ghost": !discards}))).await?;
             }
             Ok(()) = tokio::signal::ctrl_c(), if !stopping => {
                 stopping = true;
-                client.call("teach", with(json!({"stop": true, "discard": discards}))).await?;
+                client.call("teach", with(json!({"stop": true, "discard": discards, "ghost": !discards}))).await?;
             }
         }
     }
@@ -5464,10 +5506,38 @@ pub(crate) struct Replay {
 
 /// ` · crashed: <what>` for a replayed step after which the app stopped, so a replay of a bug report shows the bug.
 fn crash_note(reply: &Value) -> String {
+    let kind = match reply["crashed"]["not_responding"] == true {
+        true => "not responding",
+        false => "crashed",
+    };
     reply["crashed"]["what"]
         .as_str()
-        .map(|what| format!(" · crashed: {what}"))
+        .map(|what| format!(" · {kind}: {what}"))
         .unwrap_or_default()
+}
+
+/// The lines a reply ends with for an app that crashed or that Android declared unanswering. A Simulator's logs cannot
+/// be read, so its crash points at `why` while macOS has written no report, and else at nothing.
+fn fault_lines(c: &Crashed, simulator: bool) -> String {
+    let when = match c.earlier {
+        true => "before this action, and no reply has said so",
+        false => "during this action",
+    };
+    let Crashed { app, what, .. } = c;
+    if c.not_responding {
+        return format!(
+            "not responding: {app} stopped answering {when}: {what}\nhint: `snapshot` shows what is in front now; if Android put its \"isn't responding\" dialog up, its buttons close the app or wait for it"
+        );
+    }
+    let hint = if !simulator {
+        format!("\nhint: `phonedriver logs {app}` prints its last log lines")
+    } else if what.starts_with("exited on ") || what.ends_with("no crash report yet") {
+        "\nhint: `phonedriver why --text` names the function once macOS has written the report"
+            .into()
+    } else {
+        String::new()
+    };
+    format!("crashed: {app} stopped {when}: {what}{hint}")
 }
 
 /// The screen after a replayed step against the screenshot kept for it.
@@ -6100,17 +6170,20 @@ impl Replay {
                 && let Ok(r) = &outcome
                 && let Some(what) = r["crashed"]["what"].as_str()
             {
-                let why = refused(&format!(
-                    "{} crashed: {what}",
-                    r["crashed"]["app"].as_str().unwrap_or_default()
-                ));
+                let hung = r["crashed"]["not_responding"] == true;
+                let app = r["crashed"]["app"].as_str().unwrap_or_default();
+                let why = refused(&match hung {
+                    true => format!("{app} {STOPPED_ANSWERING}: {what}"),
+                    false => format!("{app} crashed: {what}"),
+                });
                 let mut failure = self
                     .stopped(client, with, i + 1, &done, why, None, &typed)
                     .await;
                 if let Failure::Rpc(e) = &mut failure
                     && let Some(data) = e.data.as_object_mut()
                 {
-                    data.insert("crashed".into(), json!(what));
+                    let key = if hung { "not_responding" } else { "crashed" };
+                    data.insert(key.into(), json!(what));
                 }
                 return Err(failure);
             }
@@ -6844,6 +6917,9 @@ pub(crate) fn show_requests(result: &Value, failed: bool) -> String {
         out.push(format!("… {n} earlier requests (set head to 0 for all)"));
     }
     out.extend(lines.iter().map(|l| l.to_string()));
+    if result["paths_left_out"] == true {
+        out.push(crate::ghost::PATHS_NOTE.to_string());
+    }
     out.join("\n")
 }
 
@@ -7303,7 +7379,8 @@ pub(crate) fn show_perf(result: &Value) -> String {
         );
     }
     let mut head = format!(
-        "perf {measured} actions measured, {} notable",
+        "perf {} measured, {} notable",
+        plural(measured, "action"),
         notable.len()
     );
     if unread > 0 {
@@ -7428,21 +7505,10 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         out.push_str(&r.observation.text);
     }
     if let Some(crash) = &r.crashed {
-        out.push_str(&format!(
-            "\ncrashed: {} stopped during this action: {}",
-            crash.app, crash.what
-        ));
+        out.push('\n');
         let device = r.observation.header.device.as_ref();
-        if !device.is_some_and(|d| d.id.starts_with("sim:")) {
-            out.push_str(&format!(
-                "\nhint: `phonedriver logs {}` prints its last log lines",
-                crash.app
-            ));
-        } else if crash.what.starts_with("exited on ")
-            || crash.what.ends_with("no crash report yet")
-        {
-            out.push_str("\nhint: `phonedriver why --text` names the function once macOS has written the report");
-        }
+        let simulator = device.is_some_and(|d| d.id.starts_with("sim:"));
+        out.push_str(&fault_lines(crash, simulator));
     }
     if r.observation.empty {
         if let Some(u) = &r.unverified {
@@ -8664,6 +8730,28 @@ mod tests {
     }
 
     #[test]
+    fn an_app_android_declared_unanswering_is_told_apart_from_a_crash() {
+        let mut v = action(false, "diff", "");
+        v["crashed"] = json!({"app": "com.example", "what": "Input dispatching timed out", "not_responding": true});
+        let shown = show_action(&v, false).unwrap();
+        assert!(
+            shown.contains("\nnot responding: com.example stopped answering during this action: Input dispatching timed out\nhint: `snapshot` shows what is in front now; if Android put its \"isn't responding\" dialog up, its buttons close the app or wait for it"),
+            "{shown}"
+        );
+        assert!(!shown.contains("crashed"), "{shown}");
+        v["crashed"]["earlier"] = json!(true);
+        let shown = show_action(&v, false).unwrap();
+        assert!(
+            shown.contains("stopped answering before this action, and no reply has said so: "),
+            "{shown}"
+        );
+        assert_eq!(
+            crash_note(&v),
+            " · not responding: Input dispatching timed out"
+        );
+    }
+
+    #[test]
     fn an_action_that_crashed_the_app_prints_the_crash_and_how_to_read_the_log() {
         let mut v = action(true, "full", "@e1 button \"Apps\"");
         v["crashed"] = json!({"app": "com.example", "what": "java.lang.IllegalStateException: boom at com.example.Main.onClick(Main.kt:12)"});
@@ -8739,6 +8827,8 @@ mod tests {
             sum,
             "perf 14 actions measured, 1 notable\n  step 7 tapped \"Jank\": 29 frames, 26 slow ui\nmemory 108 to 131 MB over the session, worst frame 150 ms (step 7)"
         );
+        let one = show_perf(&json!({"measured": 1, "unmeasured": 0, "notable": []}));
+        assert_eq!(one, "perf 1 action measured, 0 notable");
     }
 
     #[test]

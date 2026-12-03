@@ -126,6 +126,87 @@ fn a_line_says_when_a_call_reached_another_screen() {
     })
 }
 
+fn under_a_window_with_no_package() -> RawTree {
+    RawTree::from_android_json(
+        r#"{"windows":[{"id":1,"type":"application","package":"com.example","layer":1,"bounds":[0,0,360,800]},
+        {"id":2,"type":"application","layer":2,"bounds":[0,0,360,80],"title":"Splash Screen com.example"}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"One","b":[0,100,360,160],"f":"vVe","a":["tap"]}]}"#,
+        phonedriver_core::geometry::Scale { density: 1.0 },
+    )
+    .unwrap()
+}
+
+/// A claim that something lies over the app is kept with the window list it was made on, so that a window nothing
+/// names can be named afterwards (D777).
+#[test]
+fn a_claim_that_a_window_is_over_the_screen_is_traced_with_the_window_list() {
+    run(async {
+        let home = tempfile::tempdir().unwrap();
+        let d = daemon(
+            vec![under_a_window_with_no_package()],
+            TraceOptions::default(),
+            home.path(),
+        );
+        d.call("s", "snapshot", json!({})).await.unwrap();
+        let tap = json!({"action": {"kind": "tap", "target": {"text": "One"}}});
+        let r = d.call("s", "act", tap).await.unwrap();
+        let summary = r["summary"].as_str().unwrap();
+        assert!(
+            summary.ends_with("· another app (unknown) is over the screen"),
+            "{r}"
+        );
+        for line in lines(home.path()) {
+            assert_eq!(
+                line["claims"][0]["claim"], "another app (unknown)",
+                "{line}"
+            );
+            assert_eq!(
+                line["claims"][0]["windows"][1],
+                r#"- application layer 2 [0,0,360,80] 0 nodes "Splash Screen com.example""#,
+                "{line}"
+            );
+        }
+    })
+}
+
+/// So is a claim that a secure window hid its pixels, with the video frame the claim read (D779).
+#[test]
+fn a_claim_of_hidden_secure_content_is_traced_with_the_windows_and_the_frame() {
+    run(async {
+        let home = tempfile::tempdir().unwrap();
+        let fake = Arc::new(FakeDevice::new(vec![tree(&["One"])]));
+        fake.set_secure_hidden(true);
+        let d = Daemon::with_trace(
+            Arc::new(OneDevice(fake)),
+            Config {
+                home: home.path().to_path_buf(),
+            },
+            TraceOptions::default(),
+        );
+        let r = d.call("s", "snapshot", json!({})).await.unwrap();
+        assert!(
+            r["text"]
+                .as_str()
+                .unwrap()
+                .contains("secure content hidden"),
+            "{r}"
+        );
+        let l = lines(home.path());
+        let claims = l[0]["claims"].as_array().expect("claims");
+        assert_eq!(claims.len(), 1, "{l:?}");
+        assert_eq!(claims[0]["claim"], "secure content hidden", "{l:?}");
+        assert!(
+            claims[0]["windows"][0]
+                .as_str()
+                .unwrap()
+                .contains("application"),
+            "{l:?}"
+        );
+        assert!(claims[0]["frame"]["seq"].is_u64(), "{l:?}");
+    })
+}
+
 #[test]
 fn each_request_is_one_line_with_method_params_the_reply_summary_and_ms() {
     run(async {

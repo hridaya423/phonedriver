@@ -29,7 +29,7 @@ const HIDDEN: &[(&str, &[&str])] = &[
     ("batch", &["timeout_ms", "autonomous", "keep"]),
     ("set", &["timeout_ms", "autonomous"]),
     ("setting", &["force", "value"]),
-    ("logs", &["head", "since", "net", "failed"]),
+    ("logs", &["head", "since", "net", "failed", "paths"]),
     (
         "replay",
         &["screens", "from", "any_build", "expect", "keep", "as"],

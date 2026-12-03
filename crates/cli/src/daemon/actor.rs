@@ -47,6 +47,7 @@ use super::session::{Resolved, Session};
 use super::shell;
 use super::verify::{Expect, Verdict, Verify};
 use super::{collect, guard, secret_field};
+use crate::ghost::{HIDDEN, PATH_LEFT_OUT, PATHS_NOTE};
 use crate::wire::{
     ActParams, Action, ActionResult, Animating, AppParams, Approval, Approved, BatchParams,
     BatchResult, BuildParams, CheckParams, ClipboardParams, Crashed, FindParams, JournalParams,
@@ -70,6 +71,7 @@ const SETTING_LINES: usize = 12;
 const AUDIT_LINES: usize = 20;
 const LOGS_SINCE_S: u64 = 60;
 const VPN_POLL: Duration = Duration::from_secs(1);
+const CRASH_WATCH_WAIT: Duration = Duration::from_secs(5);
 const NOTICE_POLL: Duration = Duration::from_secs(1);
 const NOTICES_LISTED: u32 = 20;
 /// How far before a wait began a notification may have been posted and still be the answer to the session's last
@@ -102,6 +104,10 @@ const PAGE_CHARS: usize = 8000;
 /// A page puts a label and its value on separate lines: Wikipedia's "Born" is followed by the birth name, then the date.
 const GREP_LINES_AFTER: usize = 2;
 const KEYGUARD_WAIT: Duration = Duration::from_millis(1000);
+/// System UI was back in 2 s on a quiet emulator; one restarted for an ANR under load took longer.
+const ASSUMED_LOCK_WAIT: Duration = Duration::from_secs(20);
+const ASSUMED_LOCK: &str =
+    "System UI restarted, and Android reports a lock screen until it is back";
 const WAIT_DEBOUNCE: Duration = Duration::from_millis(100);
 /// Typed text is already in the field when the call returns (the paste waits for it), so unlike after a tap there is
 /// no effect still to come: the first-change wait and the quiet period after it are short.
@@ -296,6 +302,30 @@ impl Call {
         matches!(self, Call::Wait(_))
     }
 
+    /// Nothing of the call reaches the app: what a session may still ask of a device a ghost watches. A call to
+    /// `teach` goes on to say itself why it is refused.
+    fn only_reads(&self) -> bool {
+        self.only_looks()
+            || matches!(
+                self,
+                Call::Check(_)
+                    | Call::Heal(_)
+                    | Call::Apps
+                    | Call::Logs(_)
+                    | Call::Journal(_)
+                    | Call::Jumps(_)
+                    | Call::Build(_)
+                    | Call::Routes(_)
+                    | Call::Memory(_)
+                    | Call::Storage(_)
+                    | Call::Perf
+                    | Call::Health
+                    | Call::Mark(_)
+                    | Call::Teach(_)
+            )
+            || matches!(self, Call::Network(p) if p.profile.is_none() && !p.clear)
+    }
+
     /// Nothing is done to the device, so a tree read may rest on an earlier walk (decision D640).
     fn only_looks(&self) -> bool {
         matches!(
@@ -439,6 +469,8 @@ pub fn spawn(
         phases: Vec::new(),
         settles: Vec::new(),
         shown: Mutex::new(None),
+        secret_seen: Mutex::new(None),
+        claims: Mutex::new(Vec::new()),
         guard_view: None,
         front_seen: Mutex::new(None),
         aimed: None,
@@ -447,6 +479,8 @@ pub fn spawn(
         windows_heard: 0,
         window_heard_at: Vec::new(),
         power_heard: false,
+        working_on: None,
+        faults_said: None,
         apps: Arc::default(),
         reshaped: None,
         leaving: None,
@@ -701,6 +735,10 @@ struct Actor {
     window_heard_at: Vec<u64>,
     /// The screen's power or lock state changed since the call in hand began.
     power_heard: bool,
+    /// The app the action in hand is on, whose ANR ends the wait for its reply.
+    working_on: Option<String>,
+    /// Up to when the pushed crashes and ANRs have been said in a reply (decision D682).
+    faults_said: Option<Instant>,
     /// The apps this connection's device listed, kept for names it holds exactly (`app_named`). The list read at
     /// connect for the header's app names fills it.
     apps: Arc<std::sync::Mutex<Option<Vec<App>>>>,
@@ -714,6 +752,10 @@ struct Actor {
     settles: Settles,
     /// The tree the agent was last shown, to tell whether an action changed anything before a frame says so.
     shown: Mutex<Option<RawTree>>,
+    /// When a password, code or card-code field was last on a screen that was read.
+    secret_seen: Mutex<Option<Instant>>,
+    /// Claims made while a screen was rendered, for the call's trace line (decision D779).
+    claims: Mutex<Vec<Value>>,
     names: Arc<Mutex<HashMap<String, String>>>,
     recording: Option<Taping>,
     ended_by_release: Option<Value>,
@@ -749,6 +791,7 @@ mod beam;
 mod checkpoint;
 pub mod demo;
 pub mod env;
+mod faults;
 mod ghost;
 mod jumps;
 mod layout;
@@ -872,6 +915,8 @@ impl Actor {
                         other => other,
                     };
                     let phases = std::mem::take(&mut self.phases);
+                    let claims = std::mem::take(&mut *self.claims.lock().unwrap_or_else(|e| e.into_inner()));
+                    self.settles.extend(claims);
                     if let Ok(device) = self.device() {
                         let remarks = device.take_remarks();
                         self.settles.extend(remarks.into_iter().map(|r| json!({"remark": r})));
@@ -1234,7 +1279,7 @@ impl Actor {
         if let Call::Teach(p) = &call
             && p.stop
         {
-            return self.teach_end(p.discard, None).await;
+            return self.teach_stop(p).await;
         }
         if matches!(call, Call::Resume) {
             if let Some(device) = self.live.as_ref().map(|l| l.device.clone()) {
@@ -1316,6 +1361,16 @@ impl Actor {
                 return sent;
             }
             _ => {}
+        }
+        if let Some(watching) = self.teaching.as_ref().filter(|t| t.ghost.is_some())
+            && !call.only_reads()
+        {
+            return Err(Error::Refused {
+                detail: format!(
+                    "a ghost is watching this device (session {}), so nothing but reading is done to it: `phonedriver ghost --stop` ends the watching",
+                    watching.session
+                ),
+            });
         }
         self.acquire(&session, terminal, share)?;
         self.busy = true;
@@ -1484,16 +1539,31 @@ impl Actor {
 
     /// `reply` with a `net` line for each request since `began` that explains the outcome, or for each one with
     /// `all` (decision D214).
-    async fn with_requests(&self, mut reply: Value, began: Instant, all: bool) -> Value {
+    async fn with_requests(
+        &self,
+        s: &Session,
+        mut reply: Value,
+        began: Instant,
+        all: bool,
+    ) -> Value {
         let Some(log) = self.device().ok().and_then(|d| d.requests()) else {
             return reply;
         };
         log.settled(began).await;
-        let lines = requests::lines(&log.since(began), all, Instant::now());
+        let instead = self.paths_hidden(s).then_some(PATH_LEFT_OUT);
+        let mut lines = requests::lines(&log.since(began), all, instead, Instant::now());
         if !lines.is_empty() {
+            lines.extend(instead.map(|_| PATHS_NOTE.to_string()));
             reply["net"] = json!(lines);
         }
         reply
+    }
+
+    /// Whether a password, code or card-code field was on screen in this session: what a person types there is never
+    /// read, so it cannot be masked in a request's path (decisions D651, D775).
+    fn paths_hidden(&self, s: &Session) -> bool {
+        let seen = *self.secret_seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.is_some_and(|at| s.opened.is_none_or(|opened| at >= opened))
     }
 
     async fn dispatch(&mut self, s: &mut Session, call: Call) -> Result<Value, Error> {
@@ -1525,7 +1595,7 @@ impl Actor {
                     Err(e) => return Err(self.with_screen(s, e).await),
                 };
                 done.observation.empty = nothing_to_act_on(s);
-                let mut reply = self.with_requests(to_value(done), began, all).await;
+                let mut reply = self.with_requests(s, to_value(done), began, all).await;
                 if let Some(ms) = self.drawn_ms.filter(|_| asks_drawn) {
                     reply["drawn_ms"] = json!(ms);
                 }
@@ -1580,7 +1650,7 @@ impl Actor {
                 let perf = self.perf_begin(asks_perf(&p.expect), None).await?;
                 let mut done = self.batch(s, p).await?;
                 done.observation.empty = nothing_to_act_on(s);
-                let reply = self.with_requests(to_value(done), began, all).await;
+                let reply = self.with_requests(s, to_value(done), began, all).await;
                 self.perf_end(s, perf, reply).await
             }
             Call::Find(p) => {

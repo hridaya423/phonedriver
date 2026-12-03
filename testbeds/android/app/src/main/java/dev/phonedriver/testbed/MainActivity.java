@@ -244,6 +244,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "faint": screen = Drawn.faint(this); break;
             case "shop": screen = Buggy.shop(this); break;
             case "feedback": screen = Buggy.feedback(this); break;
+            case "hang": screen = Buggy.hang(this); break;
             case "relay": screen = Buggy.relay(this, true); break;
             case "relaylog": screen = Buggy.relay(this, false); break;
             case "drain": screen = Buggy.drain(this); break;
