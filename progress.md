@@ -9039,3 +9039,8 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 **Proof**, on the Mac mini with the Linux reader compiled in by a scratch edit of the `cfg` lines, Tesseract 5.5.5 installed for the run. Red: the new grayscale test and the two replay tests failed, `text not compared: ocr is not supported on this device: Tesseract could not read this screenshot`; later, the new no-Tesseract test failed on the missing hint. Green on that path: the 8 `ocr::` and `cli::replay_with_screens` tests picked pass with Tesseract on the `PATH` and again without it, the 5 loop tests in `commands.rs` pass, clippy `-D warnings` is clean (allowing the lint on the scratch `cfg(all())`). On the unedited tree: macOS 11 `ocr::`, replay-screens tests and 16 lib tests pass, Windows the same counts, clippy clean on both.
 
 **Not run.** No real Linux host: WSL on win-pc is stopped and nothing was pushed.
+
+## 2026-12-03: `hunt-android`, the macOS CI failure in the startup app-list test (D887)
+
+- **Reproduced** (Mac mini, v0.2.0 `a2d82d55`): `device::app_list_tests::a_phone_still_starting_is_given_time_to_list_its_apps`, 197 of 200 alone and 183 of 200 ten at a time, the failures `DeviceGone` as on CI.
+- **Fixed, a test fault.** 200 of 200 alone, 200 of 200 ten at a time; with `APPS_RUNS_FOR` zero all 400 fail; `cargo test --locked -p phonedriver-android` 238 + 27 passed, 40 ignored; `clippy --locked -p phonedriver-android --all-targets -- -D warnings` clean.
