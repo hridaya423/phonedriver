@@ -168,10 +168,13 @@ impl Actor {
             app: guard::app_name(now),
             details,
         };
+        let approval = c
+            .approval
+            .filter(|a| !(self.once_spent && *a == Approval::Once));
         if let Some(shown) = c
             .approved
             .as_ref()
-            .filter(|_| matches!(c.approval, Some(Approval::Once | Approval::Session)))
+            .filter(|_| matches!(approval, Some(Approval::Once | Approval::Session)))
         {
             let now = self.fresh(s).await?;
             let details = guard::context(&now, &button);
@@ -179,8 +182,12 @@ impl Actor {
                 return Err(ask(&now, details));
             }
         }
-        match guard::stance(s, c.approval, category) {
-            guard::Stance::Run(note) => Ok(note),
+        match guard::stance(s, approval, category) {
+            guard::Stance::Run(note) => {
+                self.once_spent |= approval == Some(Approval::Once);
+                self.guarded_out = true;
+                Ok(note)
+            }
             guard::Stance::Ask => {
                 let now = self.fresh(s).await?;
                 let details = guard::context(&now, &button);

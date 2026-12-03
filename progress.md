@@ -9159,3 +9159,12 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 - **Whole run** on `50082162` (v0.2.0 `a2d82d55` merged): win-pc, the four packages with `--test-threads=4`: 2790 passed, 0 failed, 110 ignored; `clippy --locked --workspace --all-targets -D warnings` exit 0; `cargo fmt --all --check` clean.
 - **After merging v0.2.0 `7e678052`** (D855, D887; conflicts in the changelog and docs alone), `f70a0125`: clippy of the workspace exit 0, fmt clean, `-p phonedriver-android` 260 passed, 0 failed, 40 ignored, `--test all daemon:: ghost:: faults::` 442 passed, 0 failed. The whole run was not repeated on this tree.
 - **Linux** not run: nothing changed here depends on the host.
+
+## 2026-12-03: `roaming` (#11), one allow reaches the device once (D825), and secrets on a move (D826)
+
+- **Merged** v0.2.0 `0f6b1345` into `v5/roaming` as `1a3380b5`, both sides kept in the changelog, this file and `verify-approval-guard`.
+- **The hole was real.** Red on win-pc: `--test all guard_property::an_allow_reaches` failed 26 of 36 cases (up to 5 taps under one `once`: a rerun `launch --restart`, one run again over the other connection, and an order tapping a button that came back), and the replay of an exposed run tapped `Place order` twice under one `Allow` when a Simulator seemed to drop it.
+- **Green** after the fix, win-pc: `--test all -- --test-threads=4 guard:: guard_property:: replay:: roaming:: expect:: daemon:: secret` 665 passed, 0 failed, 3 ignored; `PROPTEST_CASES=60 --test all guard_property::` 17 passed (1401 s).
+- **Breaks** (`verify-approval-guard/breaks.py`, win-pc): B11 and B12 each failed the new case (16 passed, 1 failed); B1 failed 3 of 17.
+- **Not proven** on a device: no guarded button was tapped on an emulator, and the Simulator resend is proven on the fake.
+- **D826** is a design decision. Nothing was built on iOS.

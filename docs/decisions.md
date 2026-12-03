@@ -8720,6 +8720,37 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Why.** The most it could save is a connect: over 34 snapshots that had to connect on API 37 emulators on 2026-12-03 the connect took a median 3.4 s (0.5 to 6.6 s), once a session. Starting the agent unasked takes the device: it writes the owner line another daemon respects (D34), replaces an older agent, and runs a process and an encoder on a phone no one has asked about, against D696. Following a held device to its other connection (D819) is where a second connect was paid in the middle of work, and that is done.
 
+## D825. One allow reaches the device at most once (2026-12-03, #11, amends D31, D150, D531, D697 and D821)
+
+**Found.** A `launch --restart` is one of the calls run again after a lost connection (D697, and over another connection, D821), and it can carry the person's `Allow` for a tap one of its standing orders makes (D150). The rerun sent the same approval and the order tapped again. Within one call a button that came back after its tap was tapped again under the same `once`, up to the order's three. A replay of an exposed run sent an allowed tap a second time when a Simulator seemed to drop it (D531). Red on the fake: 26 of 36 cases of `guard_property::an_allow_reaches_the_device_once_whatever_is_lost_moved_or_back_on_screen`, up to 5 taps under one `once`; the replay case sent 2.
+
+**Choice.**
+
+- A `once` lets one held input of a call through. The next one in the same call (the button back on screen for an order, a second held tap of a `set`) is asked about.
+- A call in which the guard let a held input through, or a standing order tapped under `autonomous`, is not run again after a dropped or moved connection. It fails `interrupted` and says the input may or may not have landed. When nothing at all was sent since the call began, nothing was let through to the device, and it runs again as before.
+- A dropped `type` keeps D740: the Enter still owed is asked about on the screen that came back and sent under the same `once`; a retype whose focus tap was the held one asks again. A touch the device refused because a window appeared (D517) never landed and uses no allow.
+- A replay does not send again a Simulator tap whose reply says the person approved it, for once or for the session. The step fails and says so.
+
+**Why.** The person was asked about one tap. Whether the first one landed cannot be known once the connection is gone, and a tap that drew nothing may still have paid or deleted.
+
+**Rejected.** Running the launch again without the approval: its order would find the button, the guard would ask, and the person would read a question about a tap that may already have happened. Counting taps at the device: the daemon cannot read what landed.
+
+**Limits.** `autonomous` is not one allow: within a call an order may still tap a button that comes back, and a replayed Simulator tap under `autonomous` or `PHONEDRIVER_GUARD=off` that seems dropped is still sent again, since the replay is not told that it was one the guard would hold. `Allow for this session` covers later calls of its kind, as before. Proven on the fake device: no guarded button was tapped on a real one.
+
+**Proof.** `--test all guard_property::an_allow_reaches` (36 cases) and `guard::{legacy,mrtr}::an_allowed_tap_a_simulator_seems_to_drop_is_not_sent_again`, red then green. Breaks B11 and B12 of `verify-approval-guard`.
+
+## D826. A move never carries a secret onto an unencrypted transport (2026-12-03, #11, design only, iOS; extends D106)
+
+**Context.** Moving a held iPhone between the cable and Wi-Fi is not built. When it is, the two ends differ: on a Mac the runner's traffic over Wi-Fi is plain TCP, screens and typed text included (D106). On the cable it goes through usbmuxd, and off a Mac through the Wi-Fi pairing's encrypted tunnel.
+
+**Choice.** Each transport says whether it is encrypted. A call that carries `--secret` text, and would be served by moving from an encrypted transport to an unencrypted one, is refused instead of moved: nothing of it is sent over the new transport, and the reply says the phone moved to Wi-Fi, that this traffic is unencrypted on a Mac, and to plug the cable back or, to send it over Wi-Fi anyway, to make the call again. This covers a call in flight when the cable goes, a call that finds the cable gone and would open Wi-Fi, a rerun (D821, D825) and a batch or replay step. The refusal is the reply that names the move (D822). A later call is an ordinary call on Wi-Fi, under D106 as it stands.
+
+**Why.** The person who typed a password with the cable in chose that path. A move they did not ask for must not change who can read it.
+
+**Rejected.** Moving and warning in the reply: the secret has already crossed the network. Refusing every secret over Wi-Fi on a Mac: that is a change to D106, which a person who works without the cable has not asked for.
+
+**Limits.** Nothing is built on iOS. It needs `Call` to say it holds a secret before the first byte is sent, and the property in `verify-secrets` extended to a fake with two transports of different kinds.
+
 ## D775. A request's path is left out once a password or code field was on screen (2026-12-02)
 
 **Observed.** `logs --net` printed a path that held a password a person had typed on the phone. phonedriver never reads such text (the field shows dots), so D70's mask cannot know it. D651 closed this for `ghost` only.

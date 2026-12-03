@@ -529,12 +529,16 @@ impl Actor {
         self.warm = (!standing.orders.is_empty()).then_some(false);
         let typed = matches!(p.action, Action::Type { .. }).then(|| p.clone());
         self.typing = None;
+        let inputs = self.inputs.load(Ordering::SeqCst);
         let mut acted = self.act_now(s, p).await;
         if let Some(again) = typed
             && let Err(lost) = &acted
             && self.can_come_back(lost)
         {
             let lost = lost.clone();
+            if self.inputs.load(Ordering::SeqCst) == inputs {
+                (self.once_spent, self.guarded_out) = (false, false);
+            }
             acted = self.after_a_drop(s, again, lost).await;
         }
         self.typing = None;
@@ -670,9 +674,11 @@ impl Actor {
         p: ActParams,
     ) -> Result<ActionResult, Error> {
         let again = p.clone();
+        let allowed = (self.once_spent, self.guarded_out);
         let aim_changed = |e: &Error| matches!(e, Error::Refused { detail } if detail == phonedriver_core::device::AIM_CHANGED);
         match self.act_once(s, p).await {
             Err(e) if aim_changed(&e) && self.aimed_sent == 1 => {
+                (self.once_spent, self.guarded_out) = allowed;
                 match self.act_once(s, again).await {
                     Err(e) if aim_changed(&e) => {
                         self.aimed_sent = self.aimed_sent.saturating_sub(1);
@@ -1817,6 +1823,7 @@ impl Actor {
                     }
                     _ => None,
                 };
+                let spent_before_enter = self.once_spent;
                 let sent = if submit {
                     self.guard_submit(s, &consent, field.as_ref()).await?
                 } else {
@@ -1841,6 +1848,7 @@ impl Actor {
                         submitted: submit,
                         app: None,
                     },
+                    spent_before_enter,
                 ));
                 let started = self.begin_action();
                 let mut field = field;

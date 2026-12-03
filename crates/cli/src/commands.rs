@@ -6143,6 +6143,15 @@ impl Replay {
                                         r["changed"] = json!(true);
                                         Ok(r)
                                     }
+                                    Ok(Touch::Dropped)
+                                        if r["summary"].as_str().is_some_and(|s| {
+                                            s.contains("approved by the human")
+                                        }) =>
+                                    {
+                                        Err(refused(
+                                            "the tap the person allowed drew nothing; it is not sent again, because it may have done what it was allowed to do: `snapshot` to see, and replay from this step with a new approval if it did not",
+                                        ))
+                                    }
                                     Ok(Touch::Dropped) => Replay::act(
                                         client,
                                         act,

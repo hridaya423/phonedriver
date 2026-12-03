@@ -498,6 +498,8 @@ pub fn spawn(
         asked: Vec::new(),
         owed: None,
         stuck: None,
+        once_spent: false,
+        guarded_out: false,
         crashes_said: Default::default(),
         apps: Arc::default(),
         reshaped: None,
@@ -771,6 +773,10 @@ struct Actor {
     owed: Option<Crashed>,
     /// The app of this call that was declared unanswering: nothing more of its screen is read (decision D834).
     stuck: Option<Crashed>,
+    /// The call's `once` has let a held input through, and covers no other (decision D825).
+    once_spent: bool,
+    /// The guard or an order under `autonomous` let a held input of this call through: the call is not run again.
+    guarded_out: bool,
     /// The crashes read from the log that a reply has named, by app and process.
     crashes_said: HashSet<(String, u32)>,
     /// The apps this connection's device listed, kept for names it holds exactly (`app_named`). The list read at
@@ -1376,7 +1382,10 @@ impl Actor {
         if !interrupted {
             self.live = None;
         }
-        if unsent || again.same_twice() {
+        if unsent || (again.same_twice() && !self.guarded_out) {
+            if unsent {
+                (self.once_spent, self.guarded_out) = (false, false);
+            }
             self.reopen(display).await?;
             return self.watched(s, again).await;
         }
@@ -1407,6 +1416,7 @@ impl Actor {
         call: Call,
     ) -> Result<Value, Error> {
         self.stuck = None;
+        (self.once_spent, self.guarded_out) = (false, false);
         if matches!(call, Call::ProfileEnd) {
             let mut reply = json!({});
             self.end_profile(&mut reply).await;
@@ -1590,7 +1600,15 @@ impl Actor {
             self.live = None;
             self.follow().await;
         }
-        result
+        match result {
+            Err(e) if self.guarded_out && super::dropped(&e) => Err(Error::Interrupted {
+                detail: format!(
+                    "the connection to {} dropped after the guard let an input of this call through ({e}): it may or may not have landed, and nothing of the call is run again; `snapshot` to see",
+                    self.id
+                ),
+            }),
+            other => other,
+        }
     }
 
     /// Whether the device tells when its screen or lock changes (Android's agent does), so a screen once found

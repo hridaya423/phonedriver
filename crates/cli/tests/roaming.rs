@@ -393,12 +393,12 @@ struct Ways {
 }
 
 /// A device with two connections, each a fake of its own so that what went over which can be told.
-struct TwoWays {
+pub(crate) struct TwoWays {
     ways: Mutex<Ways>,
-    fakes: [Arc<FakeDevice>; 2],
+    pub(crate) fakes: [Arc<FakeDevice>; 2],
 }
 
-fn button(text: &str) -> RawTree {
+pub(crate) fn button(text: &str) -> RawTree {
     RawTree::from_android_json(
         &r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
         {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
@@ -424,7 +424,7 @@ fn type_hello() -> Value {
     json!({"action": {"kind": "type", "text": "hello", "into": {"text": "Field"}}})
 }
 
-fn dropped() -> Error {
+pub(crate) fn dropped() -> Error {
     Error::DeviceGone { id: PHONE.into() }
 }
 
@@ -433,7 +433,7 @@ impl TwoWays {
         TwoWays::showing([button("One"), button("One")])
     }
 
-    fn showing(trees: [RawTree; 2]) -> Arc<TwoWays> {
+    pub(crate) fn showing(trees: [RawTree; 2]) -> Arc<TwoWays> {
         Arc::new(TwoWays {
             ways: Mutex::new(Ways {
                 up: [true, true],
@@ -443,7 +443,7 @@ impl TwoWays {
         })
     }
 
-    fn lose(&self, way: usize) {
+    pub(crate) fn lose(&self, way: usize) {
         self.ways.lock().unwrap().up[way] = false;
     }
 
@@ -451,7 +451,7 @@ impl TwoWays {
         self.ways.lock().unwrap().opened.clone()
     }
 
-    fn touches(&self, way: usize) -> usize {
+    pub(crate) fn touches(&self, way: usize) -> usize {
         self.fakes[way]
             .calls()
             .iter()
@@ -515,7 +515,7 @@ impl DeviceSource for TwoWays {
     }
 }
 
-fn daemon(source: Arc<TwoWays>) -> (Arc<Daemon>, tempfile::TempDir) {
+pub(crate) fn daemon(source: Arc<TwoWays>) -> (Arc<Daemon>, tempfile::TempDir) {
     let home = tempfile::tempdir().unwrap();
     let config = Config {
         home: home.path().to_path_buf(),
