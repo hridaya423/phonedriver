@@ -177,26 +177,33 @@ final class Screens {
     }
 
     /** A focused field with a dialog over it: `behind_ask` raises a dialog with a button alone, `behind_name` one
-     * whose own field takes focus, so two fields read as focused. Each field logs its text, and the dialogs log
-     * {"ev":"behind_dialog"} as they show and close. */
+     * whose own field takes focus. `beside_ask` and `beside_name` raise the same two at the foot of the screen,
+     * without taking the touches outside them, so the field behind stays in the accessibility tree. Each field logs
+     * its text, and the dialogs log {"ev":"behind_dialog"} as they show and close. */
     static View behind(Activity a) {
         LinearLayout root = column(a);
         EditText field = editor(a, "behind_field", android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         root.addView(field);
-        for (String name : new String[] {"behind_ask", "behind_name"}) {
+        for (String name : new String[] {"behind_ask", "behind_name", "beside_ask", "beside_name"}) {
             android.widget.Button open = new android.widget.Button(a);
             open.setText(name);
             open.setAllCaps(false);
             open.setOnClickListener(v -> {
                 android.app.AlertDialog.Builder asked = new android.app.AlertDialog.Builder(a)
                         .setMessage(name).setPositiveButton("OK", null);
-                EditText own = name.equals("behind_name")
+                EditText own = name.endsWith("_name")
                         ? editor(a, "dialog_field", android.view.inputmethod.EditorInfo.IME_ACTION_DONE)
                         : null;
                 if (own != null) {
                     asked.setView(own);
                 }
                 android.app.AlertDialog dialog = asked.create();
+                if (name.startsWith("beside")) {
+                    android.view.Window window = dialog.getWindow();
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                    window.setGravity(android.view.Gravity.BOTTOM);
+                }
                 dialog.setOnDismissListener(d -> Events.emit(Events.put(Events.event("behind_dialog"), "shown", false)));
                 dialog.show();
                 Events.emit(Events.put(Events.event("behind_dialog"), "shown", true));
