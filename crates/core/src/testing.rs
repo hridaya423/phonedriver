@@ -133,6 +133,8 @@ pub struct FakeDevice {
     overlays: Mutex<Vec<(&'static str, Rect)>>,
     zone_reads: std::sync::atomic::AtomicUsize,
     landing: Mutex<std::time::Duration>,
+    holds: Mutex<std::time::Duration>,
+    held_until: Mutex<Option<tokio::time::Instant>>,
     lost_inputs: Mutex<Vec<Error>>,
     landings: std::sync::atomic::AtomicUsize,
     events: broadcast::Sender<DeviceEvent>,
@@ -294,6 +296,8 @@ impl FakeDevice {
             overlays: Mutex::new(Vec::new()),
             zone_reads: Default::default(),
             landing: Default::default(),
+            holds: Default::default(),
+            held_until: Default::default(),
             lost_inputs: Default::default(),
             landings: Default::default(),
             events: broadcast::channel(64).0,
@@ -672,6 +676,11 @@ impl FakeDevice {
     /// The next `landed()` calls fail with these errors, in order: inputs answered before the device lost them.
     pub fn lose_inputs(&self, errors: Vec<Error>) {
         *lock(&self.lost_inputs) = errors.into_iter().rev().collect();
+    }
+
+    /// Each gesture from now on is held back this long before it is made, as a touch under a notification banner is.
+    pub fn hold_gestures(&self, wait: std::time::Duration) {
+        *lock(&self.holds) = wait;
     }
 
     /// How many times `landed()` was asked.
@@ -1474,6 +1483,10 @@ impl Device for FakeDevice {
         lock(&self.lost_inputs).pop().map_or(Ok(()), Err)
     }
 
+    fn gesture_held_until(&self) -> Option<tokio::time::Instant> {
+        *lock(&self.held_until)
+    }
+
     fn frames_follow(&self) -> bool {
         self.follows || self.info.capabilities.contains(Capabilities::FRAMES)
     }
@@ -1489,6 +1502,11 @@ impl Device for FakeDevice {
 
     async fn gesture(&self, g: Gesture) -> Result<()> {
         self.aimed_refusal()?;
+        let held = *lock(&self.holds);
+        if !held.is_zero() {
+            tokio::time::sleep(held).await;
+            *lock(&self.held_until) = Some(tokio::time::Instant::now());
+        }
         {
             let mut screen = lock(&self.screen);
             if screen.locked && !screen.secure {

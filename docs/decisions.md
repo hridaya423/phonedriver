@@ -9746,6 +9746,64 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Limits.** Not run on a physical iPhone or iPad. Another call that XCTest makes wait for an idle app was not looked for.
 
+## D882. A touch near the top of an iOS Simulator looks twice for a banner, and the settle starts at the touch (2026-12-03, amends D879)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, MacBook; a banner pushed to the testbed, its place read from the Simulator's frames and from hit tests). A banner stays about 7.55 s. Its exit starts with the hit test: the translator stops finding it at once, 23 to 56 ms before the first frame that shows it moving, and the card is gone about 0.2 s later. iOS swallows a touch under the card for up to 0.11 s after the hit test lost it (at y 61 and 65; 0.1 s at y 100, 0.05 s at y 120): the app gets nothing and the banner does not open. So D879's one look, made in that time, touched into it, and `tap` answered `ok` with the banner's own pixels as the change. Coming, the banner is found about 0.14 s after it starts to move.
+
+**Choice.** A first look that finds nothing is made again 150 ms later (`BANNER_AGAIN`), and the touch follows the second. A banner found by either is waited out as before.
+
+**The settle.** The reply waited for the app from before the gesture, so a held touch had spent that time before it was made: after a wait for a banner the trace read `settle 0.1 ms`, the banner's own frames counting as the change, and the tree was read right after the touch. A device says when it made a gesture it held back (`Device::gesture_held_until`, passed through both wrappers), and `Actor::settle_probing` starts there and drops what the stream showed before.
+
+**Rejected.** Reading the banner's motion from the frames instead of waiting: the frames start after the hit test has lost the banner, so a wait of 60 to 80 ms would still be needed, and any animation near the top would hold touches. A longer single wait after a look: a coming banner would be touched, and so opened.
+
+**Proof.** `device::tests::banner` (the second look, red then green) and `daemon::a_tap_the_device_held_back_is_settled_from_when_it_was_made`, red with `+ @e7 button "Sliding"`. Live, `tap 201,100` at timed ages of a banner: before, 5 of 6 taps made 7.52 to 7.60 s after the push reached nobody; after, 6 of 6 at the same ages, 6 more at 7.35 to 7.70 s, and 20 of 20 from 6.00 to 8.85 s in steps of 0.15 s reached the app and none opened the banner.
+
+**Cost.** A tap near the top lands 0.21 s after the call instead of 0.05 s. A tap that changes nothing answers about 0.17 s later; one that changes the screen answers on the change, as before.
+
+**Limits.** Measured on iOS 27.0 only. A banner that starts to move between the two looks and reaches the point before the touch, some tens of milliseconds, is still touched. A swipe or drag near the top pays the same 150 ms.
+
+## D893. The Simulator's translator gets 3 s from when accessibility is on (2026-12-03, amends D318)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, MacBook). With the two accessibility preferences false, as after every XCTest session, an app that is launched answers nothing until they are true and `com.apple.accessibility.cache.ax` is posted; the writes took 0.95 s and the app's tree had a frame 2.68 to 2.71 s after they began, 4 of 4. The read allowed 1.5 s from its own start (D318, measured on iOS 26.5), so a fresh session's first `snapshot` went to XCTest, took 8.49 to 8.70 s (4 of 4) and the session stayed there.
+
+**Choice.** `AX_TURNED_ON_WAIT` is 3 s and is counted from when the writes and the notice are done.
+
+**Proof.** `device::tests::an_app_slow_to_answer_once_accessibility_is_on_is_still_read_by_simio`, red then green. Live, the same setup: 6 of 6 first snapshots from the translator, 2.34 to 2.61 s, median 2.45 s.
+
+**Limits.** A screen whose app never gets a frame now hands over 1.5 s or more later than before, once in a session. Not measured on iOS 26.5, where the app answered about a second after the notice (D318).
+
+## D894. The keyboard's word suggestions are left to simio's reads (2026-12-03, amends D322)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, MacBook, the testbed's Text tab). A tap that raised the keyboard handed the session to XCTest by D322's rule, since the suggestions end on the keyboard's top edge, and the runner started inside the tap: 7.65 s median (7.42 to 7.81, 10 fresh sessions). The translator gives each suggestion trait bit `0x20000000` (`0x220000001` on iOS 27.0, `0x220000000` on iOS 26.5, D322's dumps), which no other of 336 elements in earlier dumps had; AutoFill's `Passwords` there has the traits of an app's button.
+
+**Choice.** `simtree::translate` takes a bar on the keyboard's top edge for suggestions when every node ending there has that bit, no identifier and no child. It leaves them out, as the runner does, and adds the `inputView` that `map` reads, from their top down, so a touch under them counts as under the keyboard (D886). Anything else on the edge hands over as before. A button with `UIAccessibilityTraitKeyboardKey` that reaches below the keys is the keyboard's: on iOS 27.0 Emoji and Dictate began 5 points higher over the last keys than the rule allowed and were listed as the app's.
+
+**Rejected.** Starting the runner ahead of a tap on a text field: a Simulator session that never reads such a screen would pay for it, and the AutoFill bar is the only common case left. Telling AutoFill's bar apart by its label: it is localized, and an app's button can carry it.
+
+**Proof.** `simtree::tests::the_keyboards_word_suggestions_are_left_out_and_the_keyboard_reaches_over_them`, `a_button_with_the_keyboard_key_trait_under_the_keys_is_the_keyboards` and `axp_parity::the_testbeds_text_tab_with_the_keyboards_suggestions_renders_the_same_lines_through_either_tree` (the recorded iOS 26.5 pair: same lines, windows and keyboard top), red then green. Live, iOS 27.0, `tap` that raises the keyboard, 10 fresh sessions each in turn: 7.65 s before, 1.35 s after (1.32 to 1.41), no hand-over; the next `snapshot` 0.06 s. The default route's snapshot and tap reply were the runner's, line for line, on the Text tab's plain field and on the testbed's composer, where `tap Send` after `type` reached the app with its text 3 of 3.
+
+**Limits.** The Text tab's multiline and password fields show AutoFill's bar and still start the runner in the tap, as does a bar above an app's `inputAccessoryView` (an older rule). The trait bit is not in Apple's public headers; an app element that carried it and ended on the keyboard's top edge would be left out. Not seen on an iPad, in landscape or with another keyboard.
+
+## D895. A rect contains what ends on its edge, whatever turning pixels into points rounds off (2026-12-03)
+
+**Found** (Android 17 emulator, 2.625 pixels to the point, the testbed's new `webbars` page, keyboard up). The right button of the page's fixed bar, which ends on the screen's right edge, was not in the snapshot: `find Search` answered `no match on this screen`, and the keyboard's diff said it was gone. The platform calls a view under the keyboard invisible, and prune keeps one the keyboard's window contains. The window's right edge is 1080 px, 411.42856 pt; the button's, as its `x` 204.95238 plus its width 206.47620, is 411.42859.
+
+**Choice.** `Rect::contains` allows 0.01 pt on each side.
+
+**Proof.** `render::tests::a_control_under_the_keyboard_at_the_screens_right_edge_is_listed` on the captured tree, red then green.
+
+## D896. A bar that stays put is no row of the list under it (2026-12-03, amends D140)
+
+**Found** (Android 17 emulator, the testbed's `webbars` page: fields with a hint and no label over a fixed bar of two buttons). `tap` on a text that was not there dragged the page to its end and answered `Scrolled down to the end and right 2 times and back without finding it`, with the page still at its end and its fields gone from the snapshot (screenshot checked). The way back is measured from rows with a label, and the only ones on both screens were the bar's buttons, which had not moved, so there seemed to be nothing to drag back.
+
+**Choice.** The rows a look measures by leave out what a bar holds, `Rendered::is_bar`: a "Toolbar", or a web view's fixed bottom bar, the same bars a tap is refused under (D886). With no other row the look cannot measure the way back and says `The screen is where that left it`. The same rows tell a drag that skipped past its list (D309), which the bar's buttons also hid.
+
+**Rejected.** Dragging back by the length of the drags forward: D140 gave that up because it leaves a list short from its middle and pulls on at its top. Taking a field's hint as its row's name: on this page the last drag shared no field with the screen before it either.
+
+**Proof.** `--test all daemon::a_look_does_not_take_a_pages_fixed_bar_for_rows_that_stayed_put`, red (`Scrolled down to the end and back`) then green.
+
+**Limits.** A page's fixed top bar is not told apart from its rows. Rows with names of their own are measured as before, and the page goes back.
+
 ## D913. A launcher's three-button navigation bar is left out of the phone's own display (2026-12-03, amends D784 and D827)
 
 **Observed** (API 37 emulator, three-button navigation). Android 17 draws the navigation bar in the launcher's window, which the agent does not know as a system bar. Every snapshot of every app began `@e1 image "Back"`, `@e2 image "Home"`, `@e3 image "Recents"`; `wait "Home"` and `wait "Back"` answered `ok "Home" appeared` on an app with neither, so an app's own Home tab or Back button could not be named without the bar's; and every missed target said `a the home screen window covers part of the screen, so the element may be under it: wait or dismiss it`.

@@ -214,9 +214,10 @@ where
 /// The translator answers with the application alone, no frame and no children, while `AccessibilityEnabled` is 0
 /// in the Simulator, as it is on one booted a minute before and again after an XCTest session ends. phonedriver
 /// writes both preferences when it connects: an app started after that answers at once (36 nodes, 0 s to 3 s after
-/// the write, 2026-11-28), one that was running answers about a second later, and one that started while they were
-/// 0 does not answer until it is started again (`docs/spikes/ios.md` P4) or told with `AX_CHANGED` (decision D318).
-const AX_TURNED_ON_WAIT: Duration = Duration::from_millis(1500);
+/// the write, 2026-11-28), and one that was running, or started while they were 0, answers once it takes up
+/// `AX_CHANGED` (decision D318): about a second later on iOS 26.5, 1.75 s on iOS 27.0. This is how long it gets
+/// once the writes and the notice are done, which take about 0.95 s (decision D893).
+const AX_TURNED_ON_WAIT: Duration = Duration::from_secs(3);
 /// Characters per second for paste mode. A synthesized Cmd+V does not paste text another app put on the
 /// pasteboard (observed on the iOS 26.5 Simulator), so paste types through the runner's text input at a speed
 /// that still entered 102 mixed characters exactly in 267 ms; keys mode types at the runner's default 60. Not through
@@ -403,6 +404,7 @@ pub struct IosDevice {
     watch: Mutex<Option<Watch>>,
     /// When the last `launch` began: reads in the 15 s after it wait longer for the app.
     launched: Mutex<Option<Instant>>,
+    held: Mutex<Option<Instant>>,
     /// A physical iPhone's tunnel and its pasteboard connection, opened for the first `clipboard` (decision D816).
     pasteboard: tokio::sync::Mutex<Option<Linked>>,
 }
@@ -835,6 +837,7 @@ impl IosDevice {
             net: Arc::new(phonedriver_core::requests::Requests::default()),
             watch: Mutex::new(None),
             launched: Mutex::new(None),
+            held: Mutex::new(None),
             pasteboard: Default::default(),
             known: Arc::new(Mutex::new(Known {
                 status_bar: None,
@@ -1010,10 +1013,14 @@ impl IosDevice {
         if let (Some(simio), [path]) = (&self.simio, g.fingers.as_slice())
             && self.reads.hid
             && map::hid_reaches(path, self.screen())
+            && let asked = Instant::now()
             && clear_for_hid(simio, path).await?
         {
             let _busy = Busy::new(&self.activity);
             self.landed_to_act().await?;
+            if asked.elapsed() >= BANNER_AGAIN {
+                *self.held.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+            }
             return match simio.lock().await.touch(path, rest).await {
                 Err(e) => Err(self.gone_if_shut_down(e).await),
                 ok => ok,
@@ -1122,7 +1129,7 @@ impl IosDevice {
             return Ok(None);
         };
         let began = Instant::now();
-        let deadline = began + self.reads.ready_wait;
+        let mut deadline = began + self.reads.ready_wait;
         let mut turned_on = false;
         loop {
             let asked = simio.lock().await.tree().await;
@@ -1168,6 +1175,7 @@ impl IosDevice {
                                     .await
                             }
                         }
+                        deadline = Instant::now() + self.reads.ready_wait;
                     }
                     continue;
                 }
@@ -1284,6 +1292,10 @@ const BANNER_SHADOW: f32 = 8.0;
 /// A banner the hit test no longer finds still takes touches for a moment: on an iOS 27.0 Simulator a touch made as
 /// soon as the test lost it was swallowed 3 of 3 times, and one made 0.3 s later reached the app.
 const BANNER_LEAVING: Duration = Duration::from_millis(500);
+/// The hit test loses a leaving banner as its exit starts, while iOS swallows touches under its card for up to 0.11 s
+/// more, and finds a coming one up to 0.14 s after it starts to move (iOS 27.0 Simulator). So a first look that finds
+/// nothing does not show that nothing is there.
+const BANNER_AGAIN: Duration = Duration::from_millis(150);
 const BANNER_WAIT: Duration = Duration::from_secs(8);
 const BANNER_LOOK: Duration = Duration::from_millis(100);
 
@@ -1292,11 +1304,19 @@ async fn clear_of_banner<F: std::future::Future<Output = Result<bool>>>(
     mut covered: impl FnMut() -> F,
 ) -> Result<bool> {
     let began = Instant::now();
-    let mut waited = false;
+    let (mut found, mut again) = (false, false);
     loop {
         match covered().await {
             Err(_) => return Ok(false),
-            Ok(false) => break,
+            Ok(false) if found => {
+                tokio::time::sleep(BANNER_LEAVING).await;
+                return Ok(true);
+            }
+            Ok(false) if again => return Ok(true),
+            Ok(false) => {
+                again = true;
+                tokio::time::sleep(BANNER_AGAIN).await;
+            }
             Ok(true) if began.elapsed() >= BANNER_WAIT => {
                 return Err(Error::Transport {
                     detail: "a notification banner covers this point and did not leave in 8 s; nothing was touched"
@@ -1304,15 +1324,11 @@ async fn clear_of_banner<F: std::future::Future<Output = Result<bool>>>(
                 });
             }
             Ok(true) => {
-                waited = true;
+                found = true;
                 tokio::time::sleep(BANNER_LOOK).await;
             }
         }
     }
-    if waited {
-        tokio::time::sleep(BANNER_LEAVING).await;
-    }
-    Ok(true)
 }
 
 /// Whether a path may go through the HID port: at once when it starts below the banners or under none, and once a
@@ -1604,6 +1620,10 @@ impl Device for IosDevice {
     }
 
     /// What a Simulator said of its status bar and home indicator (decisions D277, D283); a phone reports none.
+    fn gesture_held_until(&self) -> Option<Instant> {
+        *self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn system_bars(&self) -> Vec<phonedriver_core::geometry::Rect> {
         if !matches!(self.host, Host::Simulator) {
             return Vec::new();
@@ -3276,6 +3296,62 @@ done
         assert_eq!(read["nodes"][1]["text"], "Settings");
     }
 
+    /// On an iOS 27.0 Simulator an app that was running while accessibility was off answered 2.7 s after it was
+    /// turned on, the writes taking the first 0.95 s (decision D893).
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn an_app_slow_to_answer_once_accessibility_is_on_is_still_read_by_simio() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  if [ -e "$0.on" ]; then
+    echo "{\"id\":$id,\"ok\":true,\"app\":{\"bundle_id\":\"com.apple.springboard\",\"pid\":1},\"nodes\":[{\"p\":-1,\"t\":1,\"l\":\" \",\"b\":[0,0,402,874],\"e\":1},{\"p\":0,\"t\":9,\"l\":\"Settings\",\"b\":[171,407,60,60],\"e\":1}]}"
+  else
+    echo "{\"id\":$id,\"ok\":true,\"app\":{\"bundle_id\":\"com.apple.springboard\",\"pid\":1},\"nodes\":[{\"p\":-1,\"t\":1,\"b\":[0,0,0,0],\"e\":1}]}"
+  fi
+done
+"#,
+        );
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-LATE".into(),
+            udid: "U-LATE".into(),
+            model: "iPhone".into(),
+            os: "iOS 27.0".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-LATE", home.path()),
+            simio: Some(SimIo::start(home.path(), "U-LATE").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        let simio = std::fs::read_dir(home.path().join("simio"))
+            .unwrap()
+            .map(|dir| dir.unwrap().path().join("simio"))
+            .next()
+            .unwrap();
+        let on = PathBuf::from(format!("{}.on", simio.display()));
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(2700)).await;
+            std::fs::write(on, "").unwrap();
+        });
+        let read = device
+            .simio_snapshot(|| async { false }, || async {})
+            .await
+            .unwrap()
+            .expect("read by simio, not handed to XCTest");
+        assert_eq!(read["nodes"][1]["text"], "Settings");
+    }
+
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_translator_that_names_no_front_app_is_restarted_before_it_is_asked_again() {
@@ -3852,9 +3928,18 @@ done
         async fn a_touch_near_the_top_under_no_banner_asks_the_runner_nothing() {
             let looks = format!("covered=false; {SAYS}");
             let (device, mut received, home) = simulator("U-CLEAR", &looks).await;
+            let asked = tokio::time::Instant::now();
             device.gesture(tap_near_the_top()).await.unwrap();
             assert_eq!(runner_ops(&mut received), Vec::<String>::new());
-            assert_eq!(helper_ops(home.path()), ["banner", "touch"]);
+            assert_eq!(helper_ops(home.path()), ["banner", "banner", "touch"]);
+            let held = device.gesture_held_until().expect("the look held it back");
+            assert!(held >= asked + BANNER_AGAIN);
+            let lower = phonedriver_core::geometry::Point { x: 200.0, y: 500.0 };
+            device
+                .gesture(phonedriver_core::gesture::tap(lower, 1, None))
+                .await
+                .unwrap();
+            assert_eq!(device.gesture_held_until(), Some(held));
         }
 
         #[tokio::test]
@@ -3931,6 +4016,33 @@ done
             assert_eq!(device.overlays().await, []);
             assert_eq!(device.overlays().await, []);
             assert_eq!(helper_ops(home.path()), ["banner", "banner"]);
+        }
+
+        /// The hit test loses a leaving banner while iOS still takes its touches, and finds a coming one after it has
+        /// started to move (decision D882).
+        #[tokio::test(start_paused = true)]
+        async fn a_touch_that_finds_no_banner_looks_once_more_before_it_is_made() {
+            let looks = std::cell::Cell::new(0);
+            let clear = |says: &'static [bool]| {
+                looks.set(0);
+                let looks = &looks;
+                clear_of_banner(move || {
+                    let at = looks.replace(looks.get() + 1);
+                    async move { Ok(says.get(at).copied().unwrap_or(false)) }
+                })
+            };
+            let began = Instant::now();
+            assert!(clear(&[]).await.unwrap());
+            assert_eq!(
+                (began.elapsed(), looks.get()),
+                (Duration::from_millis(150), 2)
+            );
+            let began = Instant::now();
+            assert!(clear(&[false, true, true]).await.unwrap());
+            assert_eq!(
+                (began.elapsed(), looks.get()),
+                (Duration::from_millis(850), 4)
+            );
         }
 
         #[tokio::test(start_paused = true)]

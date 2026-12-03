@@ -793,6 +793,16 @@ final class Screens {
         return web(a, true);
     }
 
+    /** A page that scrolls under a fixed bar, with a field in the open, under the keyboard and under the bar. */
+    @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
+    static View webBars(Activity a) {
+        WebView w = new WebView(a);
+        w.getSettings().setJavaScriptEnabled(true);
+        w.addJavascriptInterface(new WebBridge(), "Testbed");
+        w.loadUrl("file:///android_asset/bars.html");
+        return w;
+    }
+
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
     static View web(Activity a, boolean accessible) {
         WebView w = accessible
