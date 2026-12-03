@@ -9089,3 +9089,9 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 
 **D855, whole run on win-pc** (`v0.2.0` `a2d82d55` merged, `9e62041e`). `cargo test --locked --no-fail-fast` of the four packages: 2791 passed, 0 failed, 110 ignored; clippy `-D warnings`, `cargo fmt --all --check` and `generate.mjs --check` clean; TypeScript SDK 59 of 59, Python 60 passed; the testbed APK built. Live on `emulator-5558`: `apps install` of the testbed, `checkpoint --app` (275 KB, 0.8 s) and `rewind` (3.4 s) passed; the ignored tests of `adb_live`, `agent_live`, `agent_lifecycle_live`, `device_live` and `testbed_live`, with `PHONEDRIVER_TESTBED_APK` set (Windows cannot start `gradlew`): 36 passed, 2 failed (`device_live::text_clipboard_keys_buttons_apps_and_events`, `…the_testbed_on_the_hidden_display_gets_the_taps_and_is_a_task_of_that_display`), and both passed when run again alone.
 - Then `v0.2.0` `d6b2af57` (D887, a test change in `device.rs`) merged: `cargo test -p phonedriver-android` on win-pc 233 and 27 passed, 40 ignored; workspace clippy `-D warnings` clean.
+
+## 2026-12-03: `hunt-android` round 5, gates
+
+- **Whole run** on `50082162` (v0.2.0 `a2d82d55` merged): win-pc, the four packages with `--test-threads=4`: 2790 passed, 0 failed, 110 ignored; `clippy --locked --workspace --all-targets -D warnings` exit 0; `cargo fmt --all --check` clean.
+- **After merging v0.2.0 `7e678052`** (D855, D887; conflicts in the changelog and docs alone), `f70a0125`: clippy of the workspace exit 0, fmt clean, `-p phonedriver-android` 260 passed, 0 failed, 40 ignored, `--test all daemon:: ghost:: faults::` 442 passed, 0 failed. The whole run was not repeated on this tree.
+- **Linux** not run: nothing changed here depends on the host.
