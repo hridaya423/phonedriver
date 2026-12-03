@@ -520,7 +520,7 @@ impl Actor {
         }
         let mut laid = None;
         if p.layout {
-            let (said, found) = Box::pin(self.laid_out(s, &tree, &rendered)).await?;
+            let (said, found) = Box::pin(self.laid_out(s, &tree, &rendered, p.layout_all)).await?;
             text.1.push_str(&said);
             laid = Some(found);
         }

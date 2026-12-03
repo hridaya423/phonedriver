@@ -415,7 +415,7 @@ impl CoreDevice {
     }
 
     async fn open(device: &Attached, model: &str) -> Result<CoreDevice> {
-        rax::log_exchanges(std::env::var("PHONEDRIVER_TRACE_FULL").is_ok_and(|v| v == "1"));
+        rax::log_exchanges_if_asked();
         let id = format!("ios:{}", device.udid);
         let lost = |e: idevice::IdeviceError| transport::classify(&id, &e);
         let mut tunnel = Tunnel::open(device).await.map_err(lost)?;

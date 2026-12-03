@@ -147,6 +147,7 @@ pub struct FakeDevice {
     drain: Option<Mutex<std::collections::VecDeque<crate::drain::Reading>>>,
     routes: Option<crate::routes::Routes>,
     profiles: bool,
+    work_profile: bool,
     profile: Mutex<Option<crate::device::Profile>>,
     profile_takes: Mutex<std::time::Duration>,
     on_open: Mutex<Option<OpenHook>>,
@@ -291,6 +292,7 @@ impl FakeDevice {
             drain: None,
             routes: None,
             profiles: false,
+            work_profile: false,
             profile: Mutex::new(None),
             profile_takes: Mutex::default(),
             on_open: Mutex::new(None),
@@ -491,6 +493,12 @@ impl FakeDevice {
     pub fn with_profiles(mut self) -> FakeDevice {
         self.profiles = true;
         self
+    }
+
+    /// The profile it makes is a managed one, as a device gives a second lane.
+    pub fn with_work_profiles(mut self) -> FakeDevice {
+        self.work_profile = true;
+        self.with_profiles()
     }
 
     /// How long making a profile takes, as on an emulator that is busy.
@@ -1107,6 +1115,7 @@ impl Device for FakeDevice {
             .get_or_insert_with(|| crate::device::Profile {
                 user: 10,
                 name: "phonedriver-fake".into(),
+                managed: self.work_profile,
             })
             .clone();
         Ok((profile, made))

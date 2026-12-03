@@ -276,6 +276,9 @@ pub struct Profile {
     pub user: u32,
     /// Its name on the device, which marks it as phonedriver's to remove.
     pub name: String,
+    /// A managed (work) profile, made when the device's one clone profile was taken.
+    #[serde(default)]
+    pub managed: bool,
 }
 
 /// One of an app's launcher shortcuts, as its home screen icon lists them (decision D572).
@@ -796,7 +799,7 @@ pub trait Device: Send + Sync {
     async fn notifications(&self) -> Result<Notices> {
         Err(Error::Unsupported {
             op: Op::Notifications,
-            reason: "this device's notifications cannot be listed; an Android device's can",
+            reason: "this device's notifications cannot be listed; an Android device's and an iOS Simulator's can",
         })
     }
     /// The web page `app` shows (the app in front when `None`), read from the browser and not from the screen.

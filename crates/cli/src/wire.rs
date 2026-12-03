@@ -404,6 +404,10 @@ pub struct LayoutLine {
     pub line: String,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub fix: Option<String>,
+    /// The ratio of a contrast finding on a stock iOS control (D746). The reply's text counts these in one line
+    /// unless the request asked for `layout_all`.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub stock_ratio: Option<f32>,
 }
 
 /// What a tap's summary starts with when the control it aimed at did not take the state the tap should have given it.
@@ -635,6 +639,9 @@ pub struct SnapshotParams {
     /// What is drawn wrong on the screen, from its pixels too (decision D585).
     #[serde(default)]
     pub layout: bool,
+    /// With `layout`: list the contrast findings on stock iOS controls too (D746).
+    #[serde(default)]
+    pub layout_all: bool,
     /// Each element's file and line in the app's code, from a debug build (decision D332).
     #[serde(default)]
     pub source: bool,

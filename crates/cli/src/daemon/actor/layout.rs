@@ -18,6 +18,7 @@ fn unchecked(why: String) -> LayoutLine {
         kind: LAYOUT_UNCHECKED.into(),
         line: why,
         fix: None,
+        stock_ratio: None,
     }
 }
 
@@ -42,6 +43,7 @@ impl Actor {
         s: &mut Session,
         tree: &RawTree,
         rendered: &Rendered,
+        all: bool,
     ) -> Result<(String, Vec<LayoutLine>), Error> {
         let screen = rendered.header.device.as_ref().map(|d| d.screen);
         let (pixels, boxes): Seen = match (screen, self.device()?.screenshot_pixels().await) {
@@ -77,22 +79,7 @@ impl Actor {
                 vec![unchecked(LAYOUT_WINDOW_CHANGED.into())],
             ));
         }
-        let mut said = if found.is_empty() {
-            "\nlayout: nothing drawn wrong found".to_string()
-        } else {
-            format!("\nlayout: {}", plural(found.len() as u64, "finding"))
-        };
-        for f in found.iter().take(LINES) {
-            said.push('\n');
-            said.push_str(&f.line);
-            if let Some(fix) = &f.fix {
-                said.push_str("\n  ");
-                said.push_str(fix);
-            }
-        }
-        if found.len() > LINES {
-            said.push_str(&format!("\nand {} more", found.len() - LINES));
-        }
+        let mut said = layout::report(&found, all, LINES);
         let unread = boxes.as_ref().err().or(pixels.as_ref().err()).cloned();
         if let Some(why) = &unread {
             said.push_str(&format!(
@@ -109,6 +96,7 @@ impl Actor {
                 kind: f.kind.word().into(),
                 line: f.line,
                 fix: f.fix,
+                stock_ratio: f.stock_ratio,
             })
             .chain(
                 unread

@@ -364,9 +364,14 @@ pub(crate) enum Verb {
         #[arg(long)]
         audit: bool,
         /// Add what is drawn wrong: texts and controls that cover each other, text cut short or off the screen's side,
-        /// text under WCAG AA's 3:1 contrast, and a screen that did not redraw since this session's last `--layout`.
+        /// text under WCAG AA's contrast (4.5:1, or 3:1 for large text), and a screen that did not redraw since this
+        /// session's last `--layout`.
         #[arg(long)]
         layout: bool,
+        /// With `--layout`: list the contrast findings on stock iOS buttons and bars, which are otherwise counted in
+        /// one line.
+        #[arg(long, requires = "layout")]
+        all: bool,
         /// After each element, the file and line of the app's code that made it: a Flutter or React Native debug build, or an Android app's layout views.
         #[arg(long)]
         source: bool,
@@ -850,6 +855,9 @@ pub(crate) enum Verb {
         /// Check each screen for what is drawn wrong, as `snapshot --layout` does.
         #[arg(long)]
         layout: bool,
+        /// With `--layout`: list the contrast findings on stock iOS buttons and bars too.
+        #[arg(long, requires = "layout")]
+        all: bool,
         /// Where failure screenshots go.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
@@ -1010,7 +1018,7 @@ pub(crate) enum Verb {
         profile: Option<String>,
     },
     /// List the notifications the device is showing, newest first: app, title, text and age, without opening the
-    /// shade (Android).
+    /// shade (Android and the iOS Simulator).
     Notifications {
         /// Only this app's: a name or an id.
         #[arg(long)]
@@ -1138,7 +1146,7 @@ pub(crate) enum Verb {
         #[arg(long)]
         clear: bool,
     },
-    /// Give a lane of an Android device a user of its own, so one app runs under two accounts at once. `release`
+    /// Give a lane of an Android device a user of its own, so one app runs under another account beside the main one. `release`
     /// removes it.
     Profile {
         #[command(subcommand)]
@@ -1374,6 +1382,27 @@ pub(crate) enum Verb {
         #[arg(value_enum, default_value_t = crate::beam::Kind::Url, hide_default_value = true)]
         kind: crate::beam::Kind,
     },
+    /// Watch one device and run a program of yours each time a condition comes true, so a spare phone on the desk is
+    /// a trigger that stays on this computer: `watch-phone --on notification:code --run ./hook.sh` (Android
+    /// emulators and the iOS Simulator). The program is started directly, with no shell, and reads what fired from
+    /// the variables PHONEDRIVER_WATCH_KIND, _APP, _APP_NAME, _TITLE, _TEXT and _TIME_MS; PHONEDRIVER_DEVICE names
+    /// the device. It fires once for each new notification, and once each time a text or an app comes; what is there
+    /// at the start does not fire. Nothing is touched on the device. Ctrl-C ends it.
+    WatchPhone {
+        /// `notification`, `notification:<text>` (A|B for either), `text:<words>` to come on screen, or `app:<name
+        /// or id>` to come to the front.
+        #[arg(long, value_name = "CONDITION")]
+        on: String,
+        /// With `--on notification`, only this app's: its name or id.
+        #[arg(long)]
+        app: Option<String>,
+        /// The program to run on each firing, one run at a time. Its arguments go after `--`.
+        #[arg(long, value_name = "PROGRAM")]
+        run: String,
+        /// Arguments for the program.
+        #[arg(last = true, value_name = "ARG")]
+        args: Vec<String>,
+    },
 }
 
 #[derive(Subcommand, Clone)]
@@ -1458,6 +1487,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Version => None,
         Verb::DiffBuilds { .. } => Some("`diff-builds` installs builds from this machine's files"),
         Verb::Beam { .. } => Some("`beam` takes no farm host's device"),
+        Verb::WatchPhone { .. } => Some("`watch-phone` takes no farm host's device"),
         Verb::Checkpoint { .. }
         | Verb::Rewind { .. }
         | Verb::Snapshot { .. }
@@ -2222,12 +2252,13 @@ async fn execute_verb(
             pixels,
             audit,
             layout,
+            all,
             source,
             save_fixture,
             fixture_dir,
         } => {
             let mut p = json!({
-                "diff": diff, "interactive": interactive, "max_lines": max_lines, "pixels": pixels, "audit": audit, "layout": layout,
+                "diff": diff, "interactive": interactive, "max_lines": max_lines, "pixels": pixels, "audit": audit, "layout": layout, "layout_all": all,
                 "no_settle": g.no_settle, "elements": g.json, "capture": save_fixture.is_some(),
             });
             if source {
@@ -2558,6 +2589,7 @@ async fn execute_verb(
                         vars,
                         personas: persona,
                         layout: false,
+                        all: false,
                     },
                 )
                 .await;
@@ -2683,6 +2715,7 @@ async fn execute_verb(
             text,
             keep,
             layout,
+            all,
             out,
             vars,
         } => {
@@ -2699,6 +2732,7 @@ async fn execute_verb(
             .collect();
             let mut args = matrix_args(file, axes, on, text, keep, out, vars)?;
             args.layout = layout;
+            args.all = all;
             crate::matrix::run(client, g, args).await
         }
         Verb::DiffBuilds {
@@ -2820,6 +2854,11 @@ async fn execute_verb(
                 Some(_) => Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default())),
                 None => Ok(show_network(&r)),
             }
+        }
+        Verb::WatchPhone { on, app, run, args } => {
+            let asked = crate::watchphone::Args { on, app, run, args };
+            let hidden = g.display == DisplayMode::Hidden;
+            crate::watchphone::run(client, with(json!({})), asked, hidden, g.json).await
         }
         Verb::Beam { from, to, kind } => {
             let ends = crate::beam::Ends {
@@ -3691,6 +3730,7 @@ fn matrix_args(
         vars,
         personas: Vec::new(),
         layout: false,
+        all: false,
     })
 }
 

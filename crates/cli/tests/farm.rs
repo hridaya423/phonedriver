@@ -840,6 +840,7 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         "ios",
         "diff-builds",
         "beam",
+        "watch-phone",
     ];
     const NAMES_NO_DEVICE: &[&str] = &[
         "devices", "daemon", "up", "down", "status", "compare", "heatmap", "live", "skill",
@@ -928,6 +929,7 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         ("storage", &["com.example"]),
         ("drain", &["com.example", "--begin"]),
         ("routes", &["com.example"]),
+        ("watch-phone", &["--on", "notification", "--run", "hook"]),
     ];
     let mut wrong = Vec::new();
     for command in &commands {

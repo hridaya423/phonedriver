@@ -189,6 +189,9 @@ enum Step {
     Notifications {
         waited: bool,
     },
+    /// `watch-phone` looks for a notification that repeats every earlier secret, and for a text on screen by the
+    /// words of the last one (decision D730).
+    Sense,
     Files,
     /// A person is asked to do something, in words that may repeat what the agent was told (decision D165).
     Handoff {
@@ -278,6 +281,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => Just(Step::Page),
         1 => Just(Step::Beam),
         1 => any::<bool>().prop_map(|waited| Step::Notifications { waited }),
+        1 => Just(Step::Sense),
         1 => any::<bool>().prop_map(|restore| Step::Setting { restore }),
         1 => Just(Step::Files),
         1 => any::<bool>().prop_map(|echoes| Step::Handoff { echoes }),
@@ -746,6 +750,30 @@ async fn session(
                 } else {
                     ("notifications", call("s", "notifications", json!({})).await)
                 }
+            }
+            Step::Sense => {
+                fake.answer_notifications(vec![phonedriver_core::notice::Notices {
+                    now_ms: 10_000_000,
+                    notices: vec![phonedriver_core::notice::Notice {
+                        key: "0|com.example|1|echo|1".into(),
+                        package: "com.example".into(),
+                        title: Some("You entered".into()),
+                        text: Some(secrets.join(" ")),
+                        posted_ms: 10_000_000,
+                        ongoing: false,
+                    }],
+                }]);
+                let shown = secrets.last().cloned().unwrap_or_else(|| "Note".into());
+                let mut read = (true, String::new());
+                for look in [
+                    json!({"notification": {"pattern": "entered"}}),
+                    json!({"text": {"text": shown}}),
+                    json!("done"),
+                ] {
+                    let (ok, said) = call("s", "sense", json!({"look": look})).await;
+                    read = (read.0 && ok, format!("{}\n{said}", read.1));
+                }
+                ("sense", read)
             }
             Step::Shell { flagged, echoes } => {
                 let command = format!("login --token Sh{i}xK9pQ2vL7");
@@ -1270,6 +1298,7 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         Step::Beam,
         Step::Notifications { waited: false },
         Step::Notifications { waited: true },
+        Step::Sense,
         Step::Landmark,
         Step::Setting { restore: false },
         Step::Setting { restore: true },
