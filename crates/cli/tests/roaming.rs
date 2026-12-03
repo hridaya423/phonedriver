@@ -1074,6 +1074,38 @@ async fn batch_cut_in_its_second_step(other: bool) -> String {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_cut_batch_does_not_repeat_a_secret_its_steps_typed() {
+    const SECRET: &str = "Zq9mW4zR8nB3c";
+    let source = TwoWays::showing([field(SECRET), field(SECRET)]);
+    let (d, _home) = daemon(source.clone());
+    ok(&d, "snapshot", json!({})).await;
+    source.lose(1);
+    let batch = json!({"steps": [
+        {"kind": "type", "text": SECRET, "secret": true, "into": {"text": "Field"}},
+        {"kind": "wait", "condition": {"appears": {"text": "Never"}}, "timeout_ms": 30000},
+    ]});
+    let running = {
+        let d = d.clone();
+        tokio::spawn(async move { d.call("s", "batch", batch).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+    source.lose(0);
+    source.fakes[0].fail_trees(vec![dropped(); 8]);
+    source.fakes[0].emit(DeviceEvent::Gone);
+    let cut = running.await.unwrap().unwrap_err();
+    let said = format!(
+        "{} {}",
+        cut.message,
+        serde_json::to_string(&cut.data).unwrap()
+    );
+    assert!(
+        said.contains("step 2 (wait)") && said.contains("ran: 1."),
+        "{said}"
+    );
+    assert!(!said.contains(SECRET), "{said}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_batch_whose_connection_goes_says_which_steps_ran() {
     for other in [true, false] {
         let said = batch_cut_in_its_second_step(other).await;
