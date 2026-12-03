@@ -252,9 +252,17 @@ impl Actor {
         let target = field.map(|f| f.r#ref);
         let had_it = had_focus.is_some() && had_focus == target;
         let started = Instant::now();
+        if had_it {
+            tokio::time::sleep(LEFT_SHOWS).await;
+        }
         loop {
             let waited = started.elapsed();
-            let now = self.fresh(s).await?;
+            // Plain tree reads: `fresh` waits for a software keyboard, which an iPhone with the daemon's own
+            // keyboard attached does not show, and those waits made this one 4 s on an iPhone 13 Pro Max.
+            let heard = self.windows_heard;
+            let tree = self.device()?.tree().await?;
+            let now = self.build(s, &tree, None);
+            self.see(&tree, heard);
             if let Some(front) = now.header.app.as_ref().map(|a| a.id.clone())
                 && !takes_keys_of(&want, &front)
             {
@@ -274,7 +282,7 @@ impl Actor {
             let took = on_target
                 || focused.is_some_and(|r| Some(r) != had_focus)
                 || (pushed_off && waited >= LEFT_SHOWS);
-            if took && (!had_it || waited >= LEFT_SHOWS) {
+            if took {
                 return Ok(());
             }
             if waited >= LEFT_SHOWS + FOCUS_WAIT {

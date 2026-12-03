@@ -1544,30 +1544,29 @@ async fn text_is_not_sent_once_the_tap_for_it_left_the_app_or_did_not_give_the_f
         (
             "the app left",
             ours(),
-            vec![another_apps_tree()],
+            another_apps_tree(),
+            None,
             "focus moved to",
         ),
         (
             "the app left as it still named ours with the field focused",
             held(),
-            {
-                let mut trees = vec![held(); 4];
-                trees.push(another_apps_tree());
-                trees
-            },
+            held(),
+            Some(another_apps_tree()),
             "focus moved to",
         ),
         (
             "the field never took focus",
             ours(),
-            vec![ours()],
+            ours(),
+            None,
             "did not take focus",
         ),
     ];
     let typed = json!({"action": {"kind": "type", "text": "stray", "mode": "keys",
         "into": {"text": "Email"}}});
     let cleared = json!({"action": {"kind": "clear", "target": {"text": "Email"}}});
-    for ((case, before, after, said), (params, nothing)) in cases.iter().flat_map(|c| {
+    for ((case, before, after, later, said), (params, nothing)) in cases.iter().flat_map(|c| {
         [
             (c.clone(), (typed.clone(), "nothing was typed")),
             (c.clone(), (cleared.clone(), "nothing was cleared")),
@@ -1577,7 +1576,19 @@ async fn text_is_not_sent_once_the_tap_for_it_left_the_app_or_did_not_give_the_f
             FakeSource::of(FakeDevice::new(vec![before]).with_id("ios:00000000-FAKE"));
         let (d, _home) = daemon(source);
         ok(&d, "default", "snapshot", json!({})).await;
-        fake.on_gesture(move |_| Some(after.clone()));
+        let weak = Arc::downgrade(&fake);
+        fake.on_gesture(move |_| {
+            if let Some(then) = later.clone() {
+                let weak = weak.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(800)).await;
+                    if let Some(fake) = weak.upgrade() {
+                        fake.set_tree(then);
+                    }
+                });
+            }
+            Some(vec![after.clone()])
+        });
         let e = err(&d, "default", "act", params.clone()).await;
         assert!(e.message.contains(said), "{case}: {e:?}");
         let nothing = [nothing, "nothing more was sent"];
@@ -1607,6 +1618,48 @@ async fn text_for_an_iphone_field_is_sent_once_the_tap_gave_it_focus() {
         "into": {"text": "Email"}}});
     let r = ok(&d, "default", "act", params).await;
     assert_eq!(r["verified"], true, "{r}");
+}
+
+/// An iPhone with the daemon's own keyboard attached shows no software keyboard. A field that had focus waits the
+/// second an app its tap opened takes to show, with no wait for a keyboard on top: on the phone the keyboard waits
+/// made it 4 s (decision D891).
+#[tokio::test(start_paused = true)]
+async fn text_for_an_iphone_field_that_had_focus_goes_about_a_second_after_its_tap() {
+    let email = |ime: &str, value: &str| {
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}{ime}],"nodes":[
+            {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+            {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{value}","desc":"Email","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}}]}}"#
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    let ime =
+        r#",{"id":2,"type":"input_method","package":"com.google.ime","bounds":[0,500,360,800]}"#;
+    let (source, fake) =
+        FakeSource::of(FakeDevice::new(vec![email(ime, "")]).with_id("ios:00000000-FAKE"));
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let tapped = Arc::new(Mutex::new(None));
+    let waited = Arc::new(Mutex::new(None));
+    let at = tapped.clone();
+    let after = email("", "");
+    fake.on_gesture(move |_| {
+        *at.lock().unwrap() = Some(tokio::time::Instant::now());
+        Some(vec![after.clone()])
+    });
+    let (from, to, typed) = (tapped.clone(), waited.clone(), email("", "mine"));
+    fake.on_text(move |_| {
+        *to.lock().unwrap() = from.lock().unwrap().map(|t| t.elapsed());
+        Some(vec![typed.clone()])
+    });
+    let params = json!({"action": {"kind": "type", "text": "mine", "mode": "keys",
+        "into": {"text": "Email"}}});
+    ok(&d, "default", "act", params).await;
+    let waited = waited.lock().unwrap().expect("tapped, then typed");
+    assert!(
+        waited >= Duration::from_secs(1) && waited < Duration::from_millis(1300),
+        "{waited:?}"
+    );
 }
 
 /// A keyboard can push the field it was raised for off the screen, where only the device's own tree still has it.
