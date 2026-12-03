@@ -8837,3 +8837,14 @@ Whole runs on 8540f597 (v0.2.0 025cfe38 merged, which took break number B20, so 
 
 **Seen, not fixed.** D849. A first `launch Calendar` in landscape with its prompt up answered `still animating after 9830ms`; Maps lists `Satellite` before `Public Transport`, which reads in another order on screen.
 - 04:15 merge: hunt-ios round 17 (740a8806, D843-D849) into v0.2.0; whole runs taken together with push D861.
+
+## 2026-12-03 v5/push: a replay keeps the crash of a step it fails or sends again (D861)
+
+- **A correction first.** My D835 report said `replay --heal` drops a crash attached to a first failure. I had not read the code: heal reads before the step runs, and nothing fails first. The orchestrator approved the scope below instead, and D835's sentence is corrected.
+- **Red then green**, win-pc, from v0.2.0 025cfe38: three tests in `tests/replay.rs` (failed for changing nothing; `bisect`; a Simulator's tap sent again) failed on the old code; `--test all -- replay:: assert:: dev::` 118 passed with the fix, clippy clean.
+- **Live**, emulator-5558, API 37, push on, base and fix in turn: a one-step replay of `tap "Export now"` on the hang tab, saved `changed: true`, with a second touch by `adb` to raise the ANR. Base, 2 of 2: `it changed nothing this time` and nothing of the hang. Fix, 2 of 2: that and `not responding: … stopped answering during this action`. Both ended 3.84 to 3.95 s after `am_anr`, when the app answered, because the failure's report reads the screen.
+- **The third round did not run:** Git Bash on win-pc began failing to fork (`File too large`, `0xC0000142`) mid-script; 28 GB RAM and 24 GB of C: were free a minute later, cause not known. One daemon of mine was left and was stopped. The guest's testbed (378ba11a5fab3c4a) was put back, my files removed, the lock released.
+
+- **Whole run** on df5ef0fb, win-pc. The first, at default test threads, failed: 1150 passed, 18 failed, and the CLI `all` binary died with `0xc0000409`; the errors read were Windows `os error 1450` (insufficient system resources) and socket error 10055. The System process then held 16.71 million handles, close to the per-process ceiling of 16,777,216, and `netsimd` 4446 TCP sockets; that either one caused the failures is inference. The second, with `--test-threads=4`: 2722 passed, 0 failed, 108 ignored (13 binaries), no 1450 or 10055, clippy `--workspace --all-targets -D warnings` clean. `cargo fmt --all --check` clean, packaging tests 20 of 20, `SKILL.md` copies the same. The machine was not rebooted: other agents' emulators were running.
+- **Left behind:** my `target`, binaries, APKs, jars and daemon homes on win-pc removed (31 GB free on C:); no process from my folder; no emulator lock held. Logs and scripts stay in `C:\pd-v2\push`.
+- 04:25 merge: push D861 (cfec5ff7) into v0.2.0 on top of hunt-ios round 17; whole runs win-pc and mini green for both (cli 1562/1587 passed, 0 failed), clippy, fmt, sdk.

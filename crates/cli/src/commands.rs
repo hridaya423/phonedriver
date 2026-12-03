@@ -5543,6 +5543,44 @@ pub(crate) struct Replay {
     pub folder: Option<PathBuf>,
 }
 
+/// A replayed step's outcome after its reply was turned into a failure or its touch sent again, still saying the
+/// crash that reply held: the daemon counts it as said and no later reply names it (decision D861).
+fn keeping_crash(
+    outcome: Result<Value, Failure>,
+    crashed: Option<Value>,
+    simulator: bool,
+) -> Result<Value, Failure> {
+    let Some(crashed) = crashed else {
+        return outcome;
+    };
+    let note = crash_note(&json!({ "crashed": crashed }));
+    match outcome {
+        Ok(mut r) => {
+            if r["crashed"].is_null() {
+                r["crashed"] = crashed;
+            } else if r["crashed"] != crashed {
+                let said = r["summary"].as_str().unwrap_or_default();
+                r["summary"] = json!(format!("{said}{note}"));
+            }
+            Ok(r)
+        }
+        Err(Failure::Rpc(mut e)) => {
+            match e.data.as_object_mut() {
+                Some(data) if !data.contains_key("fault") => {
+                    data.insert("fault".into(), crashed);
+                    if simulator {
+                        data.insert("simulator".into(), json!(true));
+                    }
+                }
+                _ => e.message.push_str(&note),
+            }
+            Err(Failure::Rpc(e))
+        }
+        Err(Failure::Local(m)) => Err(Failure::Local(format!("{m}{note}"))),
+        Err(report) => Err(report),
+    }
+}
+
 /// ` · crashed: <what>` for a replayed step after which the app stopped, so a replay of a bug report shows the bug.
 fn crash_note(reply: &Value) -> String {
     let kind = match reply["crashed"]["not_responding"] == true {
@@ -6076,7 +6114,8 @@ impl Replay {
                                     "step {} of {total}, checking the first touch",
                                     i + 1
                                 ));
-                                match simulator_answers(client, with).await {
+                                let crashed = r.get("crashed").cloned();
+                                let second = match simulator_answers(client, with).await {
                                     Err(why) => Err(why),
                                     Ok(Touch::Landed) => {
                                         let said = r["summary"].as_str().unwrap_or_default();
@@ -6103,7 +6142,8 @@ impl Replay {
                                         ));
                                         r
                                     }),
-                                }
+                                };
+                                keeping_crash(second, crashed, true)
                             }
                             (first, _) => first,
                         }
@@ -6192,6 +6232,10 @@ impl Replay {
                 }
                 _ => Err(refused("this is not a step this version can run")),
             };
+            let crashed = outcome
+                .as_ref()
+                .ok()
+                .and_then(|r| r.get("crashed").cloned());
             let outcome = outcome.and_then(|r| match unexpected_exit(step, &r) {
                 Some(why) => Err(refused(&why)),
                 None => Ok(r),
@@ -6201,7 +6245,8 @@ impl Replay {
                     if step["changed"] == true
                         && r["changed"] == false
                         && step["params"]["action"]["kind"] != "set"
-                        && step["params"]["action"]["until"].is_null() =>
+                        && step["params"]["action"]["until"].is_null()
+                        && !(self.stop_at_crash && r["crashed"].is_object()) =>
                 {
                     Err(refused(
                         "it changed nothing this time; when it was saved it changed the screen",
@@ -6209,6 +6254,10 @@ impl Replay {
                 }
                 other => other,
             };
+            let simulator = on(step, json!({}))["device"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("sim:"));
+            let outcome = keeping_crash(outcome, crashed, simulator);
             if self.stop_at_crash
                 && let Ok(r) = &outcome
                 && let Some(what) = r["crashed"]["what"].as_str()
