@@ -23,18 +23,30 @@ fn front(rendered: &Rendered) -> Option<AppId> {
 }
 
 impl Actor {
-    async fn sight_of(&self, rendered: &Rendered) -> Result<sight::Sight, String> {
+    /// The app's source read and what `work` makes of it, within `SIGHT_LIMIT` in all. `work` runs off the actor's
+    /// thread, so a reply that is slow to match cannot hold the daemon (decision D899).
+    async fn sight_then<T: Send + 'static>(
+        &self,
+        rendered: &Rendered,
+        work: impl FnOnce(sight::Sight) -> T + Send + 'static,
+    ) -> Result<T, String> {
         let app = front(rendered).ok_or("no app is in front")?;
         let device = self.device().map_err(|e| why(&e))?;
-        match tokio::time::timeout(SIGHT_LIMIT, device.sight(&app)).await {
-            Ok(Ok(sight)) => Ok(sight),
-            Ok(Err(e)) => Err(why(&e)),
-            Err(_) => Err(format!(
-                "{} did not give its source lines within {} s",
-                app.0,
-                SIGHT_LIMIT.as_secs()
-            )),
-        }
+        let job = async {
+            let sight = device.sight(&app).await.map_err(|e| why(&e))?;
+            tokio::task::spawn_blocking(move || work(sight))
+                .await
+                .map_err(|e| e.to_string())
+        };
+        tokio::time::timeout(SIGHT_LIMIT, job)
+            .await
+            .unwrap_or_else(|_| {
+                Err(format!(
+                    "{} did not give its source lines within {} s",
+                    app.0,
+                    SIGHT_LIMIT.as_secs()
+                ))
+            })
     }
 
     /// A snapshot's text with each placed element's location and one closing line, or with one line saying why
@@ -45,14 +57,17 @@ impl Actor {
         text: String,
         folder: Option<&Path>,
     ) -> (String, Option<sight::Sight>) {
-        match self.sight_of(rendered).await {
-            Ok(sight) => {
-                let sight = sight.placed(folder);
-                (
-                    sight::annotate(&text, rendered, &sight, folder),
-                    Some(sight),
-                )
-            }
+        let (shown, on, from) = (
+            text.clone(),
+            rendered.clone(),
+            folder.map(Path::to_path_buf),
+        );
+        let work = move |sight: sight::Sight| {
+            let sight = sight.placed(from.as_deref());
+            (sight::annotate(&shown, &on, &sight, from.as_deref()), sight)
+        };
+        match self.sight_then(rendered, work).await {
+            Ok((text, sight)) => (text, Some(sight)),
             Err(why) => (format!("{text}\nsource: none: {why}"), None),
         }
     }
@@ -72,7 +87,12 @@ impl Actor {
         let no = |why: String| Error::Refused {
             detail: format!("no source line for {line}: {why}"),
         };
-        let sight = self.sight_of(&now).await.map_err(|why| {
+        let (target, from) = (e.clone(), p.folder.clone());
+        let work = move |sight: sight::Sight| {
+            let sight = sight.placed(from.as_deref());
+            (sight.spot(&target, from.as_deref()), sight.note)
+        };
+        let (spot, note) = self.sight_then(&now, work).await.map_err(|why| {
             let id =
                 e.id.as_deref()
                     .map(|i| i.split_once(":id/").map_or(i, |(_, n)| n));
@@ -81,10 +101,9 @@ impl Actor {
                 None => no(why),
             }
         })?;
-        let sight = sight.placed(p.folder.as_deref());
-        match sight.spot(&e, p.folder.as_deref()) {
+        match spot {
             Ok(spot) => Ok(json!({"line": spot.line(), "element": line})),
-            Err(Unplaced::NotMade) => Err(no(match &sight.note {
+            Err(Unplaced::NotMade) => Err(no(match &note {
                 Some(note) => {
                     format!("no widget of the app's own code has its id or its text; {note}")
                 }

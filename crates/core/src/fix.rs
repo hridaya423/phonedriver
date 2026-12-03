@@ -1,8 +1,9 @@
 //! Accessibility fixes in the code's own words (decision D500): for a finding of `snapshot --audit` on an element
 //! whose source line is known, the one change that makes the finding go away. It is printed and never applied, and
-//! only when the change is certain: a layout attribute the layout does not have, or a size the layout writes as a
-//! number or as `wrap_content`. Anything else, and every element a Flutter or React Native build placed, leaves the
-//! finding as it is.
+//! only when the change is certain: a layout attribute the layout does not have, a size the layout writes as a
+//! number or as `wrap_content`, or a semantics name for a Compose call with no name (decision D903). Anything else,
+//! a Compose call's size among them (its other modifiers decide what a size modifier does), and every element a
+//! Flutter or React Native build placed, leaves the finding as it is.
 
 use std::path::Path;
 
@@ -14,10 +15,13 @@ use crate::sight::{Made, Sight};
 pub fn fix(sight: &Sight, finding: &Finding, e: &Element, folder: Option<&Path>) -> Option<String> {
     let (i, _) = sight.locate(e).ok()?;
     let m = &sight.made[i];
-    if !m.exact {
-        return None;
-    }
     let change = match finding {
+        Finding::Unnamed(..) if m.boxed => format!(
+            "add Modifier.semantics {{ contentDescription = \"{}\" }} to the {}'s modifier",
+            suggestion(e, m),
+            m.widget
+        ),
+        _ if !m.exact => return None,
         Finding::Unnamed(..) => layout_unnamed(m, e)?,
         Finding::SmallTarget(..) => layout_size(m, e)?,
     };
@@ -272,6 +276,51 @@ mod tests {
         assert_eq!(
             fix(&s, f, &r.elements[f.element()], None).unwrap(),
             "fix res/layout/s.xml:20: add android:hint=\"Note\" and add android:minHeight=\"48dp\" to the <EditText>"
+        );
+    }
+
+    #[test]
+    fn an_unnamed_compose_control_gets_a_semantics_name_at_its_call_and_a_small_one_no_fix() {
+        let r = screen(
+            r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,400,800],"f":"vVe"},
+            {"p":0,"w":1,"cls":"android.view.View","id":"compose_switch","b":[20,100,80,148],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.view.View","text":"Go","b":[20,300,44,324],"f":"vVe","a":["tap"]}"#,
+        );
+        let call = |widget: &str, line, b: [f32; 4]| Made {
+            widget: widget.into(),
+            file: "ComposeScreen.kt".into(),
+            line,
+            bounds: Some(crate::geometry::Rect {
+                x: b[0],
+                y: b[1],
+                w: b[2] - b[0],
+                h: b[3] - b[1],
+            }),
+            boxed: true,
+            ..Made::default()
+        };
+        let s = Sight {
+            framework: "Compose".into(),
+            root: String::new(),
+            made: vec![
+                call("Switch", 73, [20., 100., 80., 148.]),
+                call("Button", 80, [20., 300., 44., 324.]),
+            ],
+            note: None,
+        };
+        let got: Vec<Option<String>> = crate::audit::audit(&r)
+            .iter()
+            .map(|f| fix(&s, f, &r.elements[f.element()], None))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                Some(
+                    "fix ComposeScreen.kt:73: add Modifier.semantics { contentDescription = \"Compose switch\" } to the Switch's modifier"
+                        .into()
+                ),
+                None
+            ]
         );
     }
 

@@ -188,10 +188,188 @@ impl Info {
     }
 }
 
+/// Where a group is in the slot table.
+#[derive(Clone, Copy, PartialEq)]
+enum Slot {
+    /// A group the source information made up for an inline call or lambda: it holds no slot of its own.
+    Marker,
+    At(u32),
+    /// A slot table whose indexes are not its order (Compose's link buffer).
+    Unknown,
+}
+
 struct Group {
     info: Option<Info>,
-    own_box: Option<[f32; 4]>,
-    parent: Option<usize>,
+    outer: Option<[f32; 4]>,
+    inner: Option<[f32; 4]>,
+    slot: Slot,
+    kids: Vec<usize>,
+    /// Its line cannot be told: Compose listed it out of place and its slot leaves two places open.
+    unsure: bool,
+    /// The file it would take from the groups above it cannot be told, for the same reason.
+    fileless: bool,
+}
+
+type Edges = [f32; 4];
+
+fn edges(b: &str, dx: f32, dy: f32) -> Option<Edges> {
+    let v: Vec<f32> = b.split(',').filter_map(|x| x.parse().ok()).collect();
+    (v.len() == 4).then(|| [v[0] + dx, v[1] + dy, v[2] + dx, v[3] + dy])
+}
+
+fn union(a: Option<Edges>, b: Edges) -> Edges {
+    match a {
+        Some(u) => [
+            u[0].min(b[0]),
+            u[1].min(b[1]),
+            u[2].max(b[2]),
+            u[3].max(b[3]),
+        ],
+        None => b,
+    }
+}
+
+/// The first and last slot under each group, itself included.
+fn spans(groups: &[Group]) -> Vec<Option<(u32, u32)>> {
+    let mut span: Vec<Option<(u32, u32)>> = groups
+        .iter()
+        .map(|g| match g.slot {
+            Slot::At(n) => Some((n, n)),
+            _ => None,
+        })
+        .collect();
+    for i in (0..groups.len()).rev() {
+        for &k in &groups[i].kids {
+            if let Some((a, b)) = span[k] {
+                span[i] = Some(span[i].map_or((a, b), |(x, y)| (x.min(a), y.max(b))));
+            }
+        }
+    }
+    span
+}
+
+/// Puts back the groups Compose lists out of place after a recomposition. Compose adds a group a recomposition
+/// inserts before the entry that holds the group it follows, and in the list of the nearest real group, outside an
+/// inline lambda's made-up group (decision D900): `Early head` came after the `Early tail` drawn below it, and an `if`
+/// branch in a `Column` landed beside the `Column` content. Each such group goes back by its slot: into the made-up
+/// group whose slots surround it, after the entry before it. One at the edge of a made-up group may belong inside or
+/// beside it; then its line, the lines that depend on its place, and the file it would take are not given.
+fn repair(groups: &mut [Group]) {
+    let span = spans(groups);
+    let start = |i: usize| span[i].map(|s| s.0);
+    for owner in (0..groups.len()).rev() {
+        let kids = &groups[owner].kids;
+        let mut later_min = u32::MAX;
+        let mut out = vec![false; kids.len()];
+        for (k, &kid) in kids.iter().enumerate().rev() {
+            if let Some(s) = start(kid) {
+                out[k] = later_min < s;
+                later_min = later_min.min(s);
+            }
+        }
+        if !out.contains(&true) {
+            continue;
+        }
+        let moved: Vec<usize> = kids
+            .iter()
+            .zip(&out)
+            .filter(|p| *p.1)
+            .map(|p| *p.0)
+            .collect();
+        let kept: Vec<usize> = kids
+            .iter()
+            .zip(&out)
+            .filter(|p| !*p.1)
+            .map(|p| *p.0)
+            .collect();
+        groups[owner].kids = kept;
+        for x in moved {
+            put(groups, &span, owner, x);
+        }
+    }
+}
+
+fn put(groups: &mut [Group], span: &[Option<(u32, u32)>], mut owner: usize, x: usize) {
+    let Some((s, _)) = span[x] else {
+        return;
+    };
+    let (kids, pred, next) = loop {
+        let kids = groups[owner].kids.clone();
+        let pred = kids.iter().rposition(|&k| span[k].is_some_and(|p| p.0 < s));
+        let next = kids.iter().position(|&k| span[k].is_some_and(|p| p.0 > s));
+        match pred.map(|i| kids[i]) {
+            Some(p) if groups[p].slot == Slot::Marker && span[p].is_some_and(|sp| sp.1 > s) => {
+                owner = p;
+            }
+            _ => break (kids, pred, next),
+        }
+    };
+    let at = pred.map_or(0, |i| i + 1);
+    groups[owner].kids.insert(at, x);
+    let is_marker: Vec<bool> = kids
+        .iter()
+        .map(|&k| groups[k].slot == Slot::Marker)
+        .collect();
+    let marker = |i: Option<usize>| i.is_some_and(|i| is_marker[i]);
+    let calls_between = kids[at..next.unwrap_or(kids.len())]
+        .iter()
+        .any(|&k| span[k].is_none() && call(&groups[k]));
+    if !(marker(pred) || marker(next) || calls_between) {
+        return;
+    }
+    if call(&groups[x]) {
+        for &k in &groups[owner].kids.clone()[at..] {
+            groups[k].unsure = true;
+        }
+        if let Some(n) = next.filter(|_| marker(next)).map(|i| kids[i]) {
+            for k in groups[n].kids.clone() {
+                groups[k].unsure = true;
+            }
+        }
+        return;
+    }
+    let up = parents(groups);
+    let mut chains = vec![file_of(groups, &up, owner)];
+    let mut end = pred.map(|i| kids[i]);
+    while let Some(m) = end.filter(|&m| groups[m].slot == Slot::Marker) {
+        chains.push(file_of(groups, &up, m));
+        end = groups[m].kids.last().copied();
+    }
+    if let Some(n) = next.filter(|_| marker(next)) {
+        chains.push(file_of(groups, &up, kids[n]));
+    }
+    if chains.iter().any(|c| *c != chains[0]) {
+        groups[x].fileless = true;
+    }
+}
+
+fn call(g: &Group) -> bool {
+    g.info.as_ref().is_some_and(|f| f.call)
+}
+
+/// The file and package hash a group's calls are in: its own, or the nearest group's above it that names one.
+fn file_of(groups: &[Group], parents: &[Option<usize>], at: usize) -> Option<(String, String)> {
+    let mut place = Some(at);
+    while let Some(i) = place {
+        if groups[i].fileless {
+            return None;
+        }
+        if let Some(f) = groups[i].info.as_ref().filter(|f| f.file.is_some()) {
+            return Some((f.file.clone()?, f.hash.clone().unwrap_or_default()));
+        }
+        place = parents[i];
+    }
+    None
+}
+
+fn parents(groups: &[Group]) -> Vec<Option<usize>> {
+    let mut up = vec![None; groups.len()];
+    for (i, g) in groups.iter().enumerate() {
+        for &k in &g.kids {
+            up[k] = Some(i);
+        }
+    }
+    up
 }
 
 /// The calls of the app's own code on screen, parents before children, from a reader's reply, with their boxes in
@@ -209,6 +387,7 @@ pub(crate) fn made(reply: &str, own: &HashSet<String>) -> std::result::Result<Ve
         .filter(|d| *d > 0.0)
         .ok_or_else(|| format!("the reply did not start with its density: {head:.60}"))?;
     let mut groups: Vec<Group> = Vec::new();
+    let mut roots: Vec<usize> = Vec::new();
     let mut stack: Vec<usize> = Vec::new();
     let (mut dx, mut dy) = (0.0, 0.0);
     for line in lines {
@@ -222,91 +401,115 @@ pub(crate) fn made(reply: &str, own: &HashSet<String>) -> std::result::Result<Ve
             continue;
         };
         let info = fields.next().filter(|s| !s.is_empty()).and_then(info);
-        let own_box = fields.next().and_then(|b| {
-            let v: Vec<f32> = b.split(',').filter_map(|x| x.parse().ok()).collect();
-            (v.len() == 4).then(|| [v[0] + dx, v[1] + dy, v[2] + dx, v[3] + dy])
-        });
+        let (mut slot, mut outer, mut inner) = (Slot::Marker, None, None);
+        for f in fields {
+            if let Some(n) = f.strip_prefix('#') {
+                slot = n.parse().map_or(Slot::Unknown, Slot::At);
+            } else if let Some(b) = f.strip_prefix('=') {
+                inner = edges(b, dx, dy);
+            } else {
+                outer = edges(f, dx, dy);
+            }
+        }
+        if slot == Slot::Unknown {
+            return Err("its Compose runtime keeps its groups in its link buffer, where their order cannot be read, so no line is given".into());
+        }
         stack.truncate(depth);
+        let i = groups.len();
+        match stack.last() {
+            Some(&p) => groups[p].kids.push(i),
+            None => roots.push(i),
+        }
         groups.push(Group {
             info,
-            own_box,
-            parent: stack.last().copied(),
+            outer,
+            inner,
+            slot,
+            kids: Vec::new(),
+            unsure: false,
+            fileless: false,
         });
-        stack.push(groups.len() - 1);
+        stack.push(i);
+    }
+    repair(&mut groups);
+    let parent = parents(&groups);
+    let mut order = Vec::with_capacity(groups.len());
+    let mut todo: Vec<usize> = roots.into_iter().rev().collect();
+    while let Some(i) = todo.pop() {
+        order.push(i);
+        todo.extend(groups[i].kids.iter().rev());
     }
     let n = groups.len();
-    let mut boxes: Vec<Option<[f32; 4]>> = vec![None; n];
-    let mut under: Vec<Option<[f32; 4]>> = vec![None; n];
-    for i in (0..n).rev() {
-        boxes[i] = groups[i].own_box.or(under[i]);
-        if let (Some(b), Some(p)) = (boxes[i], groups[i].parent) {
-            under[p] = Some(match under[p] {
-                Some(u) => [
-                    u[0].min(b[0]),
-                    u[1].min(b[1]),
-                    u[2].max(b[2]),
-                    u[3].max(b[3]),
-                ],
-                None => b,
-            });
+    let (mut outer, mut inner): (Vec<Option<Edges>>, Vec<Option<Edges>>) =
+        (vec![None; n], vec![None; n]);
+    for &i in order.iter().rev() {
+        for &k in &groups[i].kids {
+            if let Some(b) = groups[k].outer.or(outer[k]) {
+                outer[i] = Some(union(outer[i], b));
+            }
+            if let Some(b) = groups[k].inner.or(inner[k]) {
+                inner[i] = Some(union(inner[i], b));
+            }
         }
     }
-    let mut calls_seen = vec![0usize; n];
+    let boxed = |i: usize| (groups[i].outer.or(outer[i]), groups[i].inner.or(inner[i]));
+    let mut index = vec![None; n];
+    for g in &groups {
+        let mut seen = 0;
+        for &k in &g.kids {
+            if call(&groups[k]) {
+                index[k] = Some(seen);
+                seen += 1;
+            }
+        }
+    }
+    let rect = |b: Edges| Rect {
+        x: b[0] / density,
+        y: b[1] / density,
+        w: (b[2] - b[0]) / density,
+        h: (b[3] - b[1]) / density,
+    };
     let mut made: Vec<Made> = Vec::new();
     let mut made_at: Vec<Option<usize>> = vec![None; n];
-    for i in 0..n {
-        let Some(p) = groups[i].parent else {
+    for &i in &order {
+        let (Some(p), Some(at)) = (parent[i], index[i]) else {
             continue;
         };
-        if !groups[i].info.as_ref().is_some_and(|f| f.call) {
+        if groups[i].unsure {
             continue;
         }
-        let index = calls_seen[p];
-        calls_seen[p] += 1;
         let Some(caller) = &groups[p].info else {
             continue;
         };
-        let mut place = Some(p);
-        let (file, hash) = loop {
-            let Some(at) = place else {
-                break (None, None);
-            };
-            if let Some(f) = groups[at].info.as_ref().filter(|f| f.file.is_some()) {
-                break (f.file.as_deref(), f.hash.as_deref());
-            }
-            place = groups[at].parent;
-        };
-        let (Some(line), Some(file), Some(name), Some(b)) = (
-            caller.line_of(index),
-            file,
+        let (Some(line), Some((file, hash)), Some(name), (Some(b), small)) = (
+            caller.line_of(at),
+            file_of(&groups, &parent, p),
             groups[i].info.as_ref().and_then(|f| f.name.as_deref()),
-            boxes[i],
+            boxed(i),
         ) else {
             continue;
         };
-        if !hash.is_some_and(|h| own.contains(h)) || b[2] <= b[0] || b[3] <= b[1] {
+        if !own.contains(&hash) || b[2] <= b[0] || b[3] <= b[1] {
             continue;
         }
-        let mut up = groups[i].parent;
-        let parent = loop {
+        let mut up = parent[i];
+        let above = loop {
             match up {
                 Some(a) if made_at[a].is_some() => break made_at[a],
-                Some(a) => up = groups[a].parent,
+                Some(a) => up = parent[a],
                 None => break None,
             }
         };
         made_at[i] = Some(made.len());
         made.push(Made {
             widget: name.to_string(),
-            file: file.to_string(),
+            file,
             line,
-            parent,
-            bounds: Some(Rect {
-                x: b[0] / density,
-                y: b[1] / density,
-                w: (b[2] - b[0]) / density,
-                h: (b[3] - b[1]) / density,
-            }),
+            parent: above,
+            bounds: Some(rect(b)),
+            inner: small
+                .filter(|s| s[2] > s[0] && s[3] > s[1] && *s != b)
+                .map(rect),
             boxed: true,
             ..Made::default()
         });
@@ -357,6 +560,17 @@ fn has_reader(jar: &[u8]) -> bool {
         zip.file_names()
             .any(|n| n.is_ok_and(|n| n.starts_with("jvmti/")))
     })
+}
+
+/// The reader starts when the app first prepares `AndroidComposeView`, so an app without Compose would be started
+/// with a reader that never runs (decision D902).
+fn composed(name: &str, compose: bool) -> Result<()> {
+    if compose {
+        return Ok(());
+    }
+    Err(refused(format!(
+        "{name} has no Jetpack Compose in its code, so there is no Compose reader to start in it and nothing was copied or restarted; `snapshot --source` gives the lines its layouts declare"
+    )))
 }
 
 /// The agent for the device and the launcher activity to start, from the jar and what the device said to one shell
@@ -420,6 +634,7 @@ pub(crate) async fn launch(adb: &Adb, serial: &str, app: &AppId) -> Result<()> {
         .await?
         .stdout_text();
     let (agent, component) = checked(crate::agent::JAR, name, &probe)?;
+    composed(name, crate::native::has_compose(adb, serial, name).await?)?;
     adb.push(serial, &agent, &format!("{TMP}/{AGENT}"), 0o644)
         .await?;
     adb.push(serial, crate::agent::JAR, &format!("{TMP}/{READER}"), 0o644)
@@ -579,6 +794,128 @@ mod tests {
         );
     }
 
+    fn review() -> HashSet<String> {
+        own(&[
+            "dev.review.compose".to_string(),
+            "dev.review.compose.widgets".to_string(),
+        ]
+        .into())
+    }
+
+    /// Recorded on the API 37 emulator from the review app's `Cond.kt` after one tap of "Add one": the `if`, `when`,
+    /// `repeat` and `key` content and `Early`'s tail were inserted by that recomposition (decision D900).
+    #[test]
+    fn a_recomposed_screen_keeps_each_call_at_its_own_line() {
+        let calls = made(
+            include_str!("../tests/fixtures/compose/cond-recomposed.txt"),
+            &review(),
+        )
+        .unwrap();
+        let mut texts: Vec<(f32, u32)> = calls
+            .iter()
+            .filter(|m| m.file == "Cond.kt" && m.widget == "Text")
+            .map(|m| (m.bounds.unwrap().y, m.line))
+            .collect();
+        texts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let lines: Vec<u32> = texts.iter().map(|t| t.1).collect();
+        assert_eq!(
+            lines,
+            [
+                29, 30, 31, 32, 33, 36, 39, 40, 41, 42, 42, 43, 46, 47, 48, 50, 53, 62, 64, 55, 56
+            ]
+        );
+    }
+
+    #[test]
+    fn a_group_listed_out_of_place_goes_back_by_its_slot_or_gives_no_line() {
+        let reply = |body: &str| format!("compose density=1\nV 0 0\n{body}");
+        let lines = |r: &str| -> Vec<(String, u32)> {
+            made(r, &review())
+                .unwrap()
+                .iter()
+                .map(|m| (m.widget.clone(), m.line))
+                .collect()
+        };
+        let inside = reply(
+            "0\tC(Screen)9@1L5:S.kt#f6hl9x\t#0\n\
+             1\tC9@2L5,11@4L5:S.kt#f6hl9x\n\
+             2\t30@3L5\t#3\n\
+             3\tC(Text)\t#4\t0,20,10,30\n\
+             2\tC(Text)\t#1\t0,0,10,10\n\
+             2\tC(Text)\t#5\t0,40,10,50\n",
+        );
+        assert_eq!(
+            lines(&inside),
+            [
+                ("Text".into(), 10),
+                ("Text".into(), 31),
+                ("Text".into(), 12)
+            ],
+            "the branch between two calls is put back between them"
+        );
+        let hoisted = reply(
+            "0\tC(Screen)9@1L5:S.kt#f6hl9x\t#0\n\
+             1\t\t#1\n\
+             2\t30@3L5\t#4\n\
+             3\tC(Text)\t#5\t0,20,10,30\n\
+             2\tC9@2L5,11@4L5:S.kt#f6hl9x\n\
+             3\tC(Text)\t#2\t0,0,10,10\n\
+             3\tC(Text)\t#6\t0,40,10,50\n",
+        );
+        assert_eq!(
+            lines(&hoisted),
+            [
+                ("Text".into(), 10),
+                ("Text".into(), 31),
+                ("Text".into(), 12)
+            ],
+            "a branch Compose put beside an inline lambda's group goes back into it"
+        );
+        let edge = reply(
+            "0\tC(Screen)9@1L5:S.kt#f6hl9x\t#0\n\
+             1\tC(Box)7@0L1,8@0L1:S.kt#f6hl9x\t#1\n\
+             2\tC(Text)\t#6\t0,40,10,50\n\
+             2\tC9@2L5,11@4L5:S.kt#f6hl9x\n\
+             3\tC(Text)\t#2\t0,0,10,10\n",
+        );
+        assert_eq!(
+            lines(&edge),
+            [("Box".into(), 10), ("Text".into(), 10)],
+            "a call after an inline lambda's last one may be inside it or beside it, so it gets no line"
+        );
+        assert!(
+            made(&reply("0\tC(Screen):S.kt#f6hl9x\t#?\n"), &review())
+                .unwrap_err()
+                .contains("link buffer")
+        );
+    }
+
+    #[test]
+    fn text_inside_the_app_s_own_padding_is_placed_by_the_box_without_it() {
+        let s = Sight {
+            framework: "Compose".into(),
+            root: String::new(),
+            made: made(
+                include_str!("../tests/fixtures/compose/list-padded.txt"),
+                &review(),
+            )
+            .unwrap(),
+            note: None,
+        };
+        let header = s
+            .made
+            .iter()
+            .find(|m| m.file == "Lists.kt" && m.line == 25)
+            .unwrap();
+        let (outer, inner) = (header.bounds.unwrap(), header.inner.unwrap());
+        assert!(
+            inner.w < outer.w && inner.h < outer.h,
+            "{outer:?} {inner:?}"
+        );
+        let px = [inner.x, inner.y, inner.x + inner.w, inner.y + inner.h].map(|v| v * 2.625);
+        assert_eq!(at(&s, px), "Lists.kt:25  Text");
+    }
+
     #[test]
     fn a_library_call_is_never_the_app_s_and_a_reader_error_is_said() {
         let calls = made(
@@ -677,6 +1014,16 @@ mod tests {
             e.contains("dev.x is not a debuggable build (run-as: package not debuggable: dev.x)"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn an_app_without_compose_is_refused_with_its_reason() {
+        let e = composed("dev.review.plain", false).unwrap_err().to_string();
+        assert!(
+            e.starts_with("dev.review.plain has no Jetpack Compose in its code, so there is no Compose reader to start in it"),
+            "{e}"
+        );
+        assert!(composed("dev.review.compose", true).is_ok());
     }
 
     #[test]
