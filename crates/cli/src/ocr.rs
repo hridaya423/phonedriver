@@ -205,7 +205,11 @@ pub fn recognize(png: &[u8], screen: Size) -> Result<Vec<TextBox>, Error> {
         op: Op::Ocr,
         reason: "Tesseract could not read this screenshot",
     };
-    let (gray, w, h) = gray(png).ok_or(UNREADABLE)?;
+    let crate::compare::Picture {
+        luma: gray,
+        width: w,
+        height: h,
+    } = crate::compare::decode(png).map_err(|_| UNREADABLE)?;
     let enlarge = engine_scale((w as u32, h as u32), screen) as usize;
     let (page, w, h) = (enlarged(&gray, w, h, enlarge), w * enlarge, h * enlarge);
     let per_point = w as f32 / screen.w;
@@ -233,27 +237,6 @@ pub fn recognize(png: &[u8], screen: Size) -> Result<Vec<TextBox>, Error> {
         &String::from_utf8_lossy(&out.stdout),
         per_point,
     ))
-}
-
-/// The brightness of each pixel of an 8-bit RGB or RGBA PNG, with its width and height.
-#[cfg(not(any(target_os = "macos", windows)))]
-fn gray(png: &[u8]) -> Option<(Vec<u8>, usize, usize)> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(png))
-        .read_info()
-        .ok()?;
-    let mut buf = vec![0; reader.output_buffer_size()?];
-    let info = reader.next_frame(&mut buf).ok()?;
-    let channels = match (info.color_type, info.bit_depth) {
-        (png::ColorType::Rgb, png::BitDepth::Eight) => 3,
-        (png::ColorType::Rgba, png::BitDepth::Eight) => 4,
-        _ => return None,
-    };
-    let (w, h) = (info.width as usize, info.height as usize);
-    let gray = buf[..w * h * channels]
-        .chunks_exact(channels)
-        .map(|p| ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as u8)
-        .collect();
-    Some((gray, w, h))
 }
 
 /// `gray` enlarged `by` times each way, each new pixel a blend of the four it lies between.

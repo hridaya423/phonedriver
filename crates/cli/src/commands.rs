@@ -6848,6 +6848,10 @@ async fn screen(
         }
     };
     let without = named(&recorded, &now.transient);
+    let blind = match report.unread {
+        Some(_) => "Where text cannot be read, any change of pixels stops the replay. ",
+        None => "",
+    };
     let hint = match std::fs::write(
         &shown,
         crate::compare::with_transient(&now.png, &now.transient),
@@ -6869,7 +6873,7 @@ async fn screen(
             compared_without(&without),
             crate::compare::render(&report)
         )),
-        Some(hint),
+        Some(format!("{blind}{hint}")),
     ))
 }
 
@@ -8140,7 +8144,8 @@ mod tests {
     }
 
     /// The tab button just tapped, as an API 37 emulator drew it: shaded for about a second after the tap, then not.
-    async fn shaded_for(ms: u64) -> super::Looked<Vec<u8>> {
+    /// `unread` is why a host with no OCR did not compare the text.
+    async fn shaded_for(ms: u64, unread: Option<&str>) -> super::Looked<Vec<u8>> {
         let button = phonedriver_core::geometry::Rect {
             x: 88.0,
             y: 56.0,
@@ -8154,6 +8159,7 @@ mod tests {
                 crate::compare::Report {
                     regions: vec![button],
                     share: 0.009,
+                    unread: unread.map(String::from),
                     ..Default::default()
                 }
             })
@@ -8174,13 +8180,29 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_press_shading_that_clears_leaves_no_region_note() {
-        assert!(matches!(shaded_for(1200).await, super::Looked::Same(_)));
+        assert!(matches!(
+            shaded_for(1200, None).await,
+            super::Looked::Same(_)
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn where_text_cannot_be_read_a_shading_that_clears_matches_and_one_that_stays_stops() {
+        let why = Some("no engine");
+        assert!(matches!(
+            shaded_for(1200, why).await,
+            super::Looked::Same(_)
+        ));
+        assert!(matches!(
+            shaded_for(60_000, why).await,
+            super::Looked::Different(..)
+        ));
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_region_with_no_text_that_stays_changed_is_noted_once_it_has_been_still() {
         let began = tokio::time::Instant::now();
-        let super::Looked::Silent(now, regions) = shaded_for(60_000).await else {
+        let super::Looked::Silent(now, regions) = shaded_for(60_000, None).await else {
             panic!("a region that stayed changed was not noted");
         };
         assert_eq!((now, regions), (b"halfway".to_vec(), 1));
