@@ -243,6 +243,9 @@ struct LogsArgs {
     net: Option<bool>,
     #[serde(default, deserialize_with = "flag")]
     failed: Option<bool>,
+    /// With `net`, show paths hidden after a password field; they may hold it.
+    #[serde(default, deserialize_with = "flag")]
+    paths: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -2126,6 +2129,10 @@ fn failure(f: &Failure) -> CallToolResult {
         Some(h) => format!("{message}\nhint: {h}"),
         None => message.clone(),
     };
+    if let Some(fault) = f.fault() {
+        text.push('\n');
+        text.push_str(&success_text(fault));
+    }
     if let Some(screen) = f.screen() {
         text.push('\n');
         text.push_str(&screen);
@@ -2591,6 +2598,7 @@ impl Mcp {
             since: a.since,
             net: a.net.unwrap_or(false),
             failed: a.failed.unwrap_or(false),
+            paths: a.paths.unwrap_or(false),
         };
         self.run(a.device, verb, None).await
     }

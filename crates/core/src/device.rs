@@ -409,6 +409,9 @@ pub struct ScreenState {
     pub locked: bool,
     /// The keyguard needs a PIN, pattern or password, not just a swipe.
     pub secure: bool,
+    /// `locked` is the system's guess: it reports a lock screen on a device with none set, as Android does while
+    /// System UI restarts (decision D778).
+    pub assumed: bool,
     /// A window has input focus; input sent before that is rejected right after a wake or an unlock.
     pub focused: bool,
 }
@@ -615,12 +618,23 @@ pub trait Device: Send + Sync {
     async fn gesture_zones(&self) -> Vec<Rect> {
         Vec::new()
     }
+    /// What the system draws over the app for a moment right now, in points, with its shadow: each Android toast
+    /// (`toast`), such as the "pasted from your clipboard" bubble, and a heads-up notification (`notification`). Empty
+    /// where the platform names none.
+    async fn overlays(&self) -> Vec<(&'static str, Rect)> {
+        Vec::new()
+    }
     async fn key(&self, k: Key) -> Result<()>;
     async fn button(&self, b: Button) -> Result<()>;
     /// Whether a key sent since the last call waited past the time an app gives the keyboard to answer it (2.5 s on
     /// Android): the app then handles the key itself and handles it again when the keyboard answers (decision D319).
     /// Reading it forgets it.
     fn key_maybe_twice(&self) -> bool {
+        false
+    }
+    /// Whether more than [`LONG_ERASE`] backspaces sent at once empty the focused field whatever it holds, because
+    /// the device selects all and deletes once.
+    fn long_erase_empties(&self) -> bool {
         false
     }
     /// Opens `url`, in `app` when given, and returns the app that handles it when the platform says which.
@@ -845,6 +859,11 @@ pub trait Device: Send + Sync {
     async fn installed_at(&self, _app: &AppId) -> Result<Option<String>> {
         Ok(None)
     }
+    /// A token that changes when the app's package is replaced, which stops the app. `None` where the device has no
+    /// such token.
+    async fn updated_at(&self, _app: &AppId) -> Result<Option<String>> {
+        Ok(None)
+    }
     /// The installed app's version as its store shows it, with its build number: `4.37.1 (437001)`. `None` where
     /// the device cannot tell.
     async fn app_build(&self, _app: &AppId) -> Result<Option<String>> {
@@ -926,6 +945,7 @@ pub trait Device: Send + Sync {
             locked: false,
             secure: false,
             focused: true,
+            assumed: false,
         })
     }
     async fn wake(&self) -> Result<()> {

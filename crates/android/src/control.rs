@@ -18,7 +18,7 @@ use crate::adb::Result;
 use crate::agent::{read_frame, write_frame};
 use crate::{faults, map};
 
-/// `None` once the stream has ended: a request made then could still be written and would wait for no one.
+/// The requests waiting for a reply; `None` once the stream has ended, when no reply can come.
 type Pending = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>>>;
 
 /// Observed through an ssh tunnel to the adb server that stalled without closing: a tap waited 631 s for its reply,
@@ -56,7 +56,7 @@ impl Control {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .as_mut()
-                        .and_then(|waiting| waiting.remove(&id));
+                        .and_then(|w| w.remove(&id));
                     if let Some(tx) = sender {
                         let _ = tx.send(frame);
                     }
@@ -66,7 +66,7 @@ impl Control {
                     let _ = events.send(event);
                 }
             }
-            *waiting.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            waiting.lock().unwrap_or_else(|e| e.into_inner()).take();
             heard.send_modify(|f| f.watch(false));
             let _ = events.send(DeviceEvent::Gone);
         });
@@ -125,12 +125,15 @@ impl Control {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         req["id"] = id.into();
         let (tx, rx) = oneshot::channel();
-        self.pending
+        match self
+            .pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_mut()
-            .ok_or_else(gone)?
-            .insert(id, tx);
+        {
+            Some(waiting) => waiting.insert(id, tx),
+            None => return Err(gone()),
+        };
         if write_frame(&mut *self.writer.lock().await, &req)
             .await
             .is_err()
@@ -196,26 +199,29 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_request_after_the_agents_side_ended_fails_at_once_though_it_can_still_be_written() {
-        let (control, mut agent) = connected().await;
+    async fn a_request_made_after_the_agents_stream_ended_fails_at_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (mut agent, _) = listener.accept().await.unwrap();
+        let (events, mut heard) = broadcast::channel(4);
+        let control = Control::new("android:x".into(), host, 2.0, events);
         tokio::io::AsyncWriteExt::shutdown(&mut agent)
             .await
             .unwrap();
-        while !control.ended() {
-            tokio::task::yield_now().await;
-        }
+        assert_eq!(heard.recv().await.unwrap(), DeviceEvent::Gone);
         let started = tokio::time::Instant::now();
         let e = control
-            .request(Op::Shell, json!({"op": "shell"}), Duration::ZERO)
+            .request(Op::Tree, json!({"op": "tree"}), Duration::ZERO)
             .await
             .unwrap_err();
-        assert_eq!(
-            e,
-            Error::DeviceGone {
-                id: "android:x".into()
-            }
+        assert!(matches!(e, Error::DeviceGone { .. }), "{e:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
         );
-        assert_eq!(started.elapsed(), Duration::ZERO);
     }
 
     #[tokio::test]

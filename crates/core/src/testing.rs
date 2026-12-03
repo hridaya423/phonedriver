@@ -98,6 +98,7 @@ type OpenHook = Box<dyn Fn(&str) -> Option<String> + Send>;
 pub struct FakeDevice {
     info: DeviceInfo,
     back_via: Option<&'static str>,
+    selects_to_erase: bool,
     bars: Vec<Rect>,
     web_page_lags: bool,
     shared_model: Option<String>,
@@ -124,6 +125,7 @@ pub struct FakeDevice {
     shortcut_opens: Mutex<Option<AppId>>,
     display: Mutex<Option<Size>>,
     zones: Mutex<Vec<Rect>>,
+    overlays: Mutex<Vec<(&'static str, Rect)>>,
     zone_reads: std::sync::atomic::AtomicUsize,
     landing: Mutex<std::time::Duration>,
     lost_inputs: Mutex<Vec<Error>>,
@@ -166,15 +168,19 @@ pub struct FakeDevice {
     on_field: Mutex<Option<FieldHook>>,
     late_next: std::sync::atomic::AtomicBool,
     late: std::sync::atomic::AtomicBool,
+    tree_failures: Mutex<Vec<Error>>,
     text_failures: Mutex<Vec<Error>>,
+    text_drops: Mutex<Vec<Error>>,
+    key_failures: Mutex<Vec<Error>>,
     on_gesture: Mutex<Option<GestureHook>>,
     on_launch: Mutex<Option<LaunchHook>>,
     hidden: Option<u32>,
     shot: Mutex<Option<Image>>,
     shot_failures: Mutex<Vec<Error>>,
     gesture_failures: Mutex<Vec<Error>>,
-    tree_failures: Mutex<Vec<Error>>,
     launch_failures: Mutex<Vec<Error>>,
+    page_failures: Mutex<Vec<Error>>,
+    app_op_failures: Mutex<Vec<Error>>,
     after_shot: Mutex<Option<Vec<RawTree>>>,
     order: Mutex<Vec<&'static str>>,
     scrolls: std::sync::atomic::AtomicUsize,
@@ -191,6 +197,7 @@ pub struct FakeDevice {
     stall: Mutex<Duration>,
     severed: watch::Sender<bool>,
     notice: Option<&'static str>,
+    secure_hidden: std::sync::atomic::AtomicBool,
     networks: Mutex<Vec<NetworkView>>,
     notices: Mutex<Vec<Notices>>,
     names: Mutex<Option<crate::calendar::CalendarNames>>,
@@ -203,6 +210,8 @@ pub struct FakeDevice {
     follows: bool,
     installs: Mutex<Vec<AppId>>,
     installed_at: Mutex<Option<String>>,
+    replaces_front: Mutex<Option<Option<usize>>>,
+    updates: Mutex<u32>,
     app_build: Mutex<Option<String>>,
     builds_asked: Mutex<Vec<AppId>>,
     hardware_serial: Mutex<Option<String>>,
@@ -227,6 +236,7 @@ impl FakeDevice {
     pub fn new(trees: Vec<RawTree>) -> FakeDevice {
         FakeDevice {
             back_via: None,
+            selects_to_erase: false,
             bars: Vec::new(),
             web_page_lags: false,
             shared_model: None,
@@ -263,12 +273,14 @@ impl FakeDevice {
                 locked: false,
                 secure: false,
                 focused: true,
+                assumed: false,
             }),
             apps: Mutex::new(Vec::new()),
             shortcuts: Mutex::new(None),
             shortcut_opens: Mutex::new(None),
             display: Mutex::new(None),
             zones: Mutex::new(Vec::new()),
+            overlays: Mutex::new(Vec::new()),
             zone_reads: Default::default(),
             landing: Default::default(),
             lost_inputs: Default::default(),
@@ -311,15 +323,19 @@ impl FakeDevice {
             on_field: Mutex::new(None),
             late_next: std::sync::atomic::AtomicBool::new(false),
             late: std::sync::atomic::AtomicBool::new(false),
+            tree_failures: Mutex::new(Vec::new()),
             text_failures: Mutex::new(Vec::new()),
+            text_drops: Mutex::new(Vec::new()),
+            key_failures: Mutex::new(Vec::new()),
             on_gesture: Mutex::new(None),
             on_launch: Mutex::new(None),
             hidden: None,
             shot: Mutex::new(None),
             shot_failures: Mutex::new(Vec::new()),
             gesture_failures: Mutex::new(Vec::new()),
-            tree_failures: Mutex::new(Vec::new()),
             launch_failures: Mutex::new(Vec::new()),
+            page_failures: Mutex::new(Vec::new()),
+            app_op_failures: Mutex::new(Vec::new()),
             after_shot: Mutex::new(None),
             order: Mutex::new(Vec::new()),
             scrolls: Default::default(),
@@ -336,6 +352,7 @@ impl FakeDevice {
             stall: Mutex::new(Duration::ZERO),
             severed: watch::Sender::new(false),
             notice: None,
+            secure_hidden: Default::default(),
             networks: Mutex::new(Vec::new()),
             notices: Mutex::new(Vec::new()),
             names: Mutex::new(Some(english_names())),
@@ -348,6 +365,8 @@ impl FakeDevice {
             follows: false,
             installs: Mutex::new(vec![AppId("com.example.installed".into())]),
             installed_at: Mutex::new(None),
+            replaces_front: Mutex::new(None),
+            updates: Mutex::new(0),
             app_build: Mutex::new(None),
             builds_asked: Mutex::new(Vec::new()),
             hardware_serial: Mutex::new(None),
@@ -374,6 +393,11 @@ impl FakeDevice {
         self
     }
 
+    /// What the system draws over the app for a moment from now on, each with its kind.
+    pub fn set_overlays(&self, overlays: Vec<(&'static str, Rect)>) {
+        *lock(&self.overlays) = overlays;
+    }
+
     /// The picture `screenshot()` returns from now on.
     pub fn set_screenshot(&self, image: Image) {
         *lock(&self.shot) = Some(image);
@@ -395,9 +419,9 @@ impl FakeDevice {
         *lock(&self.gesture_failures) = errors.into_iter().rev().collect();
     }
 
-    /// The next `tree()` calls fail with these errors, in order, before one succeeds.
-    pub fn fail_trees(&self, errors: Vec<Error>) {
-        *lock(&self.tree_failures) = errors.into_iter().rev().collect();
+    /// The next `app_op()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_app_ops(&self, errors: Vec<Error>) {
+        *lock(&self.app_op_failures) = errors.into_iter().rev().collect();
     }
 
     /// The next `launch()` calls fail with these errors, in order, before one succeeds.
@@ -405,9 +429,29 @@ impl FakeDevice {
         *lock(&self.launch_failures) = errors.into_iter().rev().collect();
     }
 
+    /// The next `tree()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_trees(&self, errors: Vec<Error>) {
+        *lock(&self.tree_failures) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `page()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_pages(&self, errors: Vec<Error>) {
+        *lock(&self.page_failures) = errors.into_iter().rev().collect();
+    }
+
     /// The next `text()` calls fail with these errors, in order, before one succeeds.
     pub fn fail_text(&self, errors: Vec<Error>) {
         *lock(&self.text_failures) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `text()` calls take effect and then fail with these errors: the reply was lost, not the text.
+    pub fn drop_after_text(&self, errors: Vec<Error>) {
+        *lock(&self.text_drops) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `key()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_keys(&self, errors: Vec<Error>) {
+        *lock(&self.key_failures) = errors.into_iter().rev().collect();
     }
 
     /// `"tree"` and `"screenshot"` in the order the device was asked, to tell what a screenshot was taken after.
@@ -564,6 +608,12 @@ impl FakeDevice {
     }
 
     /// `back` answers that it went back this way, as an iPhone's `edge-swipe`.
+    /// A device that empties a field with one select-all when sent a long run of backspaces, as the iOS runner does.
+    pub fn erasing_by_selecting(mut self) -> FakeDevice {
+        self.selects_to_erase = true;
+        self
+    }
+
     pub fn with_back_via(mut self, via: &'static str) -> FakeDevice {
         self.back_via = Some(via);
         self
@@ -637,6 +687,12 @@ impl FakeDevice {
     /// What `installed_at` answers for every app from now on.
     pub fn set_installed_at(&self, stamp: &str) {
         *lock(&self.installed_at) = Some(stamp.into());
+    }
+
+    /// Each install from now on replaces the app in front: it comes back only at the `returns`th `foreground()` call
+    /// after the install, with `com.android.systemui` in front until then, or with `None` the home app takes its place.
+    pub fn set_replaces_front(&self, returns: Option<usize>) {
+        *lock(&self.replaces_front) = Some(returns);
     }
 
     /// The apps whose build was asked for, in order.
@@ -814,6 +870,12 @@ impl FakeDevice {
     /// Every tree read from now on takes this long, as on a device that has stopped answering promptly.
     pub fn stall_trees(&self, takes: Duration) {
         *lock(&self.stall) = takes;
+    }
+
+    /// Whether `secure_content_hidden` answers yes from now on.
+    pub fn set_secure_hidden(&self, hidden: bool) {
+        self.secure_hidden
+            .store(hidden, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn with_notice(mut self, notice: &'static str) -> FakeDevice {
@@ -1111,6 +1173,9 @@ impl Device for FakeDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
     }
+    async fn overlays(&self) -> Vec<(&'static str, Rect)> {
+        lock(&self.overlays).clone()
+    }
     async fn gesture_zones(&self) -> Vec<Rect> {
         self.zone_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1163,6 +1228,10 @@ impl Device for FakeDevice {
         self.notice
     }
 
+    fn secure_content_hidden(&self, _tree: &RawTree) -> bool {
+        self.secure_hidden.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn call_begins(&self, only_looks: bool) {
         self.looking
             .store(only_looks, std::sync::atomic::Ordering::SeqCst);
@@ -1179,13 +1248,13 @@ impl Device for FakeDevice {
     async fn tree(&self) -> Result<RawTree> {
         lock(&self.order).push("tree");
         lock(&self.reads_may_rest).push(self.looking.load(std::sync::atomic::Ordering::SeqCst));
+        if let Some(e) = lock(&self.tree_failures).pop() {
+            return Err(e);
+        }
         self.tree_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         for event in lock(&self.during_tree).drain(..) {
             let _ = self.events.send(event);
-        }
-        if let Some(e) = lock(&self.tree_failures).pop() {
-            return Err(e);
         }
 
         let read = {
@@ -1391,6 +1460,9 @@ impl Device for FakeDevice {
     }
 
     async fn key(&self, k: Key) -> Result<()> {
+        if let Some(e) = lock(&self.key_failures).pop() {
+            return Err(e);
+        }
         self.sent_keys();
         self.record(Call::Key(k))
     }
@@ -1402,6 +1474,10 @@ impl Device for FakeDevice {
 
     fn key_maybe_twice(&self) -> bool {
         self.late.swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn long_erase_empties(&self) -> bool {
+        self.selects_to_erase
     }
 
     fn system_bars(&self) -> Vec<Rect> {
@@ -1481,7 +1557,8 @@ impl Device for FakeDevice {
             });
             tokio::time::sleep(confirmed.saturating_sub(shown)).await;
         }
-        self.record(Call::Text(t))
+        self.record(Call::Text(t))?;
+        lock(&self.text_drops).pop().map_or(Ok(()), Err)
     }
 
     async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
@@ -1949,8 +2026,23 @@ impl Device for FakeDevice {
         Ok(lock(&self.home).clone())
     }
 
+    async fn updated_at(&self, _app: &AppId) -> Result<Option<String>> {
+        Ok(Some(lock(&self.updates).to_string()))
+    }
+
     async fn install(&self, path: &std::path::Path) -> Result<Vec<AppId>> {
         self.record(Call::Install(path.to_path_buf()))?;
+        let front = lock(&self.foreground).clone();
+        if let (Some(returns), Some(app)) = (*lock(&self.replaces_front), front) {
+            *lock(&self.updates) += 1;
+            match returns {
+                Some(reads) => {
+                    *lock(&self.foreground) = Some(AppId("com.android.systemui".into()));
+                    *lock(&self.slow_launch) = Some((reads, app));
+                }
+                None => *lock(&self.foreground) = lock(&self.home).clone(),
+            }
+        }
         Ok(lock(&self.installs).clone())
     }
 
@@ -1968,6 +2060,9 @@ impl Device for FakeDevice {
     }
 
     async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
+        if let Some(e) = lock(&self.app_op_failures).pop() {
+            return Err(e);
+        }
         self.record(Call::AppOp(op, app.clone()))
     }
 
@@ -2026,6 +2121,9 @@ impl Device for FakeDevice {
 
     async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {
         self.record(Call::Page(app.cloned()))?;
+        if let Some(e) = lock(&self.page_failures).pop() {
+            return Err(e);
+        }
         lock(&self.page).clone().ok_or(Error::Refused {
             detail: "com.example has no web page that can be read".into(),
         })

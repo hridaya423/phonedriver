@@ -26,6 +26,7 @@ use crate::agent::{Agent, AgentLog, Farewell, Launched};
 use crate::console;
 use crate::control::Control;
 use crate::devtools;
+use crate::dumped;
 use crate::logs;
 use crate::map;
 use crate::network;
@@ -76,6 +77,7 @@ pub struct AndroidDevice {
     named: String,
     info: DeviceInfo,
     hidden_display: Option<u32>,
+    api: u32,
     density: f32,
     // Before `control`: dropping a split write half shuts the socket's sending side, and the goodbye goes first.
     farewell: Farewell,
@@ -182,6 +184,7 @@ impl AndroidDevice {
                 capabilities: CAPABILITIES,
             },
             hidden_display: hello.hidden_display,
+            api: hello.api,
             density,
             control: Control::new(id, control, density, events.clone()),
             video,
@@ -249,6 +252,34 @@ impl AndroidDevice {
             }),
             None => Ok(()),
         }
+    }
+
+    async fn dumped_notifications(&self, now_ms: u64) -> Result<Notices> {
+        let unread = || Error::Transport {
+            detail: "the notification service did not name its notifications".into(),
+        };
+        let named = self.printed(dumped::RECORDS).await?;
+        let mut read = Vec::new();
+        for (package, records) in dumped::records(&named).ok_or_else(unread)? {
+            let words = match dumped::command(&package) {
+                Some(command) => {
+                    let dump = self.printed(&command).await?;
+                    dumped::words(&String::from_utf8_lossy(&dump), &package, &records)
+                }
+                None => Err("a name that is no package's".to_string()),
+            };
+            read.push((package, words));
+        }
+        Ok(dumped::notices(now_ms, read))
+    }
+
+    async fn printed(&self, command: &str) -> Result<Vec<u8>> {
+        let out = tokio::time::timeout(DUMP_LIMIT, self.adb.shell(&self.serial, command))
+            .await
+            .map_err(|_| Error::Transport {
+                detail: format!("`{command}` did not end within {} s", DUMP_LIMIT.as_secs()),
+            })??;
+        Ok(out.stdout)
     }
 
     async fn pm(&self, cmd: &str) -> Result<String> {
@@ -763,6 +794,16 @@ impl Device for AndroidDevice {
             Some(out.stdout_text())
         };
         self.zones.get(key, read, self.density).await
+    }
+
+    async fn overlays(&self) -> Vec<(&'static str, Rect)> {
+        if self.hidden_display.is_some() {
+            return Vec::new();
+        }
+        match self.adb.shell(&self.serial, "dumpsys window windows").await {
+            Ok(out) => crate::overlays::parse(&out.stdout_text(), self.density),
+            Err(_) => Vec::new(),
+        }
     }
 
     fn aim(&self, windows: Option<Vec<i32>>) {
@@ -1295,20 +1336,22 @@ impl Device for AndroidDevice {
 
     async fn notifications(&self) -> Result<Notices> {
         self.main_user_only("`notifications`")?;
-        let request = ShellRequest {
-            command: notifications::COMMAND.to_string(),
-            timeout: NOTIFICATIONS_LIMIT,
-        };
-        let reply = self.shell(&request).await?;
-        if reply.timed_out || !reply.stdout.contains("Notification List:") {
-            return Err(Error::Transport {
-                detail: format!(
-                    "the device did not print its notifications within {} s",
-                    NOTIFICATIONS_LIMIT.as_secs()
-                ),
-            });
+        let reply = self
+            .simple(Op::Notifications, json!({"op": "active_notifications"}))
+            .await?;
+        if reply["refused"] == true {
+            let now = reply["device_ms"].as_u64();
+            return match now {
+                Some(now) if self.api <= dumped::LAST_API => self.dumped_notifications(now).await,
+                _ => Err(Error::Unsupported {
+                    op: Op::Notifications,
+                    reason: "this Android does not let the shell read notifications as objects",
+                }),
+            };
         }
-        Ok(notifications::parse(&reply.stdout))
+        notifications::read(&reply).ok_or_else(|| Error::Transport {
+            detail: "the agent did not send the notifications".into(),
+        })
     }
 
     async fn network(&self) -> Result<NetworkView> {
@@ -1455,6 +1498,7 @@ impl Device for AndroidDevice {
             on: reply["screen_on"].as_bool().unwrap_or(true),
             locked: reply["locked"].as_bool().unwrap_or(false),
             secure: reply["secure_keyguard"].as_bool().unwrap_or(false),
+            assumed: reply["lock_assumed"].as_bool().unwrap_or(false),
             focused: reply["focused"].as_bool().unwrap_or(true),
         })
     }
@@ -1492,6 +1536,18 @@ impl Device for AndroidDevice {
             .ok_or_else(|| Error::Transport {
                 detail: format!("`dumpsys package {}` shows no firstInstallTime", app.0),
             })
+    }
+
+    async fn updated_at(&self, app: &AppId) -> Result<Option<String>> {
+        package_name(app)?;
+        let out = self
+            .adb
+            .shell(
+                &self.serial,
+                &format!("dumpsys package {} | grep lastUpdateTime", app.0),
+            )
+            .await?;
+        Ok(dumped(&out.stdout_text(), "lastUpdateTime="))
     }
 
     async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
@@ -1877,15 +1933,19 @@ fn version(dump: &str) -> Option<String> {
 }
 
 fn first_install_time(dump: &str) -> Option<String> {
+    dumped(dump, "firstInstallTime=")
+}
+
+fn dumped(dump: &str, key: &str) -> Option<String> {
     dump.lines()
-        .find_map(|l| l.trim().strip_prefix("firstInstallTime="))
+        .find_map(|l| l.trim().strip_prefix(key))
         .map(|t| t.trim().to_string())
 }
 
-const NOTIFICATIONS_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
-
 const LOGS_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// `dumpsys connectivity` took 6 s to 10 s for a minute after a VPN app was force-stopped (API 37 emulator).
+/// How long one `dumpsys notification` is waited for.
+const DUMP_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 const NETWORK_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// An app id goes into shell commands, so it must look like a package name.

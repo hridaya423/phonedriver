@@ -409,6 +409,21 @@ fn button(text: &str) -> RawTree {
     .unwrap()
 }
 
+fn field(value: &str) -> RawTree {
+    RawTree::from_android_json(
+        &r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.EditText","text":"VALUE","desc":"Field","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}]}"#
+            .replace("VALUE", value),
+        Scale { density: 1.0 },
+    )
+    .unwrap()
+}
+
+fn type_hello() -> Value {
+    json!({"action": {"kind": "type", "text": "hello", "into": {"text": "Field"}}})
+}
+
 fn dropped() -> Error {
     Error::DeviceGone { id: PHONE.into() }
 }
@@ -556,6 +571,7 @@ async fn a_tap_that_was_sent_is_not_sent_again_and_the_error_says_where_the_devi
     source.lose(0);
     source.fakes[0].fail_gestures(vec![dropped()]);
     let e = d.call("s", "act", tap_one()).await.unwrap_err();
+    assert_eq!(e.data["code_name"], "interrupted", "{e:?}");
     assert!(
         e.message.contains(MOVED) && e.message.contains("may or may not have landed"),
         "{}",
@@ -579,6 +595,42 @@ async fn a_tap_whose_connection_blinked_says_it_may_have_landed() {
         e.message
     );
     assert_eq!((source.touches(0), source.touches(1)), (1, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_type_whose_text_landed_before_the_connection_went_is_read_back_over_the_other() {
+    let source = TwoWays::showing([field(""), field("hello")]);
+    let (d, _home) = daemon(source.clone());
+    ok(&d, "snapshot", json!({})).await;
+    source.lose(0);
+    source.fakes[0].drop_after_text(vec![dropped()]);
+    let r = ok(&d, "act", type_hello()).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("the field already held the text") && summary.ends_with(MOVED),
+        "{r}"
+    );
+    assert!(
+        !source.fakes[1]
+            .calls()
+            .iter()
+            .any(|c| matches!(c, Call::Text(_))),
+        "{:?}",
+        source.fakes[1].calls()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_type_that_cannot_be_told_after_a_move_keeps_the_connection_it_read_the_field_over() {
+    let source = TwoWays::showing([field(""), field("something else")]);
+    let (d, _home) = daemon(source.clone());
+    ok(&d, "snapshot", json!({})).await;
+    source.lose(0);
+    source.fakes[0].drop_after_text(vec![dropped()]);
+    let e = d.call("s", "act", type_hello()).await.unwrap_err();
+    assert_eq!(e.data["code_name"], "interrupted", "{e:?}");
+    assert!(e.message.contains(MOVED), "{}", e.message);
+    assert_eq!(source.opened(), [0, 1]);
 }
 
 #[tokio::test(start_paused = true)]

@@ -26,7 +26,7 @@ use crate::paths;
 use crate::variables;
 use crate::wire::{
     ActionResult, Approval, BatchResult, Crashed, DeviceEntry, FieldResult, Kind, Observation,
-    ScreenshotResult, ShellResult, VERSION,
+    ScreenshotResult, ShellResult, Transient, VERSION,
 };
 
 fn usage() -> String {
@@ -78,7 +78,7 @@ Example:
     next_help_heading = "Global options"
 )]
 pub struct Cli {
-    /// The device to use: an id from `phonedriver devices` such as `android:emulator-5554` or `sim:<udid>`, or just the part after the colon. With one device connected it is the default.
+    /// The device to use: an id from `phonedriver devices` such as `android:emulator-5554` or `sim:<udid>`, or just the part after the colon; a booted Simulator's name works too. With one device connected it is the default.
     #[arg(long, global = true, env = "PHONEDRIVER_DEVICE")]
     device: Option<String>,
     /// A name for this agent's refs, diff baselines and device lease. Give each agent that shares a daemon its own.
@@ -247,6 +247,7 @@ fn ignored_here(id: &'static str) -> clap::Arg {
         "json" | "no_settle" | "share" | "net" => arg.action(clap::ArgAction::SetTrue),
         "display" => arg.num_args(1).value_parser(["main", "hidden"]),
         "expect" => arg.num_args(1).action(clap::ArgAction::Append),
+        "timeout" | "expect_change" => arg.num_args(1).value_parser(clap::value_parser!(u64)),
         _ => arg.num_args(1),
     }
 }
@@ -959,6 +960,10 @@ pub(crate) enum Verb {
         /// With `--net`, only the requests that failed.
         #[arg(long, requires = "net")]
         failed: bool,
+        /// With `--net`, show paths even after a password or code field was on screen: what a person typed there may be
+        /// in them, and it cannot be masked.
+        #[arg(long, requires = "net")]
+        paths: bool,
     },
     /// Put a picture in front of an Android emulator's camera (an emulator `phonedriver boot` started): `camera show
     /// qr:phonedriver://login/ab12` a QR code, `camera show shot.png` a PNG, `camera show --from <device>` what
@@ -1365,8 +1370,9 @@ pub(crate) enum Verb {
     /// when it was notable.
     Perf,
     /// Copy from one device to another: `beam --from sim:… --to emulator-5554` opens there the page Safari or Chrome
-    /// shows here; `clipboard` copies the clipboard's text, and `screenshot` saves this screen in the other Android
-    /// device's pictures. Android emulators and phones and iOS Simulators; not yet an iPhone or iPad.
+    /// shows here; `clipboard` copies the clipboard's text, and `screenshot` saves this screen in an Android emulator's
+    /// pictures. Android, iOS Simulators and iPhones; no screenshot goes onto an Android phone, a Simulator or an
+    /// iPhone.
     Beam {
         /// The device to copy from, by id or name.
         #[arg(long)]
@@ -1800,6 +1806,9 @@ pub fn run(cli: Cli) -> ExitCode {
                     if let Some(h) = f.hint() {
                         eprintln!("hint: {h}");
                     }
+                    if let Some(fault) = f.fault() {
+                        eprintln!("{fault}");
+                    }
                     if let Some(screen) = f.screen() {
                         eprintln!("{screen}");
                     }
@@ -2019,6 +2028,9 @@ async fn execute(
     session: &str,
     g: &Globals,
 ) -> Result<String, Failure> {
+    if let Verb::WatchPhone { on, app, run, args } = verb {
+        return watch_phone(session, g, crate::watchphone::Args { on, app, run, args }).await;
+    }
     let mut client = Client::connect(session.to_string()).await?;
     let out = execute_with(&mut client, verb, secret, g).await?;
     if g.json {
@@ -2041,6 +2053,27 @@ async fn without_repeated_device_line(client: &mut Client, out: String) -> Strin
     out
 }
 
+/// `params` with the device, the sharing and the display the command line asked for.
+fn on_device(g: &Globals, mut params: Value) -> Value {
+    if let Some(d) = &g.device {
+        params["device"] = json!(d);
+    }
+    if g.share {
+        params["share"] = json!(true);
+    }
+    put_display(&mut params, g.display);
+    params
+}
+
+async fn watch_phone(
+    session: &str,
+    g: &Globals,
+    asked: crate::watchphone::Args,
+) -> Result<String, Failure> {
+    let hidden = g.display == DisplayMode::Hidden;
+    crate::watchphone::run(session, on_device(g, json!({})), asked, hidden, g.json).await
+}
+
 pub(crate) async fn execute_with(
     client: &mut Client,
     verb: Verb,
@@ -2061,16 +2094,7 @@ async fn execute_verb(
     secret: Option<String>,
     g: &Globals,
 ) -> Result<String, Failure> {
-    let with = |mut params: Value| {
-        if let Some(d) = &g.device {
-            params["device"] = json!(d);
-        }
-        if g.share {
-            params["share"] = json!(true);
-        }
-        put_display(&mut params, g.display);
-        params
-    };
+    let with = |params: Value| on_device(g, params);
     let approval = guard_override(&verb, g.approval, guard_env().as_deref());
     let act = |action: Value| {
         let mut p = json!({"action": action, "settle": !g.no_settle});
@@ -2820,12 +2844,13 @@ async fn execute_verb(
             since,
             net,
             failed,
+            paths,
         } => {
             let r = client
                 .call(
                     "logs",
                     with(
-                        json!({"app": app, "grep": grep, "head": head, "since_s": since, "net": net, "failed": failed}),
+                        json!({"app": app, "grep": grep, "head": head, "since_s": since, "net": net, "failed": failed, "paths": paths}),
                     ),
                 )
                 .await?;
@@ -2853,9 +2878,12 @@ async fn execute_verb(
             }
         }
         Verb::WatchPhone { on, app, run, args } => {
-            let asked = crate::watchphone::Args { on, app, run, args };
-            let hidden = g.display == DisplayMode::Hidden;
-            crate::watchphone::run(client, with(json!({})), asked, hidden, g.json).await
+            watch_phone(
+                client.session(),
+                g,
+                crate::watchphone::Args { on, app, run, args },
+            )
+            .await
         }
         Verb::Beam { from, to, kind } => {
             let ends = crate::beam::Ends {
@@ -4549,9 +4577,22 @@ fn show_batch(
     lines.extend(perf_lines(result));
     let said_before = lines.len();
     lines.extend(earlier.lines.iter().cloned());
+    let simulator = r
+        .observation
+        .header
+        .device
+        .as_ref()
+        .is_some_and(|d| d.id.starts_with("sim:"));
     for (i, s) in r.steps.iter().enumerate() {
+        // A step's own "not responding" ends its summary, so only an earlier one needs lines of its own.
+        let fault = s
+            .crashed
+            .as_ref()
+            .filter(|c| !c.not_responding || c.earlier)
+            .map(|c| fault_lines(c, simulator));
         if alone && !s.fields.is_empty() {
             lines.extend(s.fields.iter().map(FieldResult::line));
+            lines.extend(fault.iter().flat_map(|f| f.lines().map(str::to_string)));
             continue;
         }
         let verified = match (&s.verified, &s.unverified) {
@@ -4570,6 +4611,11 @@ fn show_batch(
         if let Some(u) = &s.unverified {
             lines.push(format!("   hint: {}", u.hint));
         }
+        lines.extend(
+            fault
+                .iter()
+                .flat_map(|f| f.lines().map(|l| format!("   {l}"))),
+        );
     }
     if let Some(f) = &r.failed {
         let code = f.error["code"].as_i64().unwrap_or(-32603) as i32;
@@ -5506,6 +5552,44 @@ pub(crate) struct Replay {
     pub folder: Option<PathBuf>,
 }
 
+/// A replayed step's outcome after its reply was turned into a failure or its touch sent again, still saying the
+/// crash that reply held: the daemon counts it as said and no later reply names it (decision D861).
+fn keeping_crash(
+    outcome: Result<Value, Failure>,
+    crashed: Option<Value>,
+    simulator: bool,
+) -> Result<Value, Failure> {
+    let Some(crashed) = crashed else {
+        return outcome;
+    };
+    let note = crash_note(&json!({ "crashed": crashed }));
+    match outcome {
+        Ok(mut r) => {
+            if r["crashed"].is_null() {
+                r["crashed"] = crashed;
+            } else if r["crashed"] != crashed {
+                let said = r["summary"].as_str().unwrap_or_default();
+                r["summary"] = json!(format!("{said}{note}"));
+            }
+            Ok(r)
+        }
+        Err(Failure::Rpc(mut e)) => {
+            match e.data.as_object_mut() {
+                Some(data) if !data.contains_key("fault") => {
+                    data.insert("fault".into(), crashed);
+                    if simulator {
+                        data.insert("simulator".into(), json!(true));
+                    }
+                }
+                _ => e.message.push_str(&note),
+            }
+            Err(Failure::Rpc(e))
+        }
+        Err(Failure::Local(m)) => Err(Failure::Local(format!("{m}{note}"))),
+        Err(report) => Err(report),
+    }
+}
+
 /// ` · crashed: <what>` for a replayed step after which the app stopped, so a replay of a bug report shows the bug.
 fn crash_note(reply: &Value) -> String {
     let kind = match reply["crashed"]["not_responding"] == true {
@@ -5520,7 +5604,7 @@ fn crash_note(reply: &Value) -> String {
 
 /// The lines a reply ends with for an app that crashed or that Android declared unanswering. A Simulator's logs cannot
 /// be read, so its crash points at `why` while macOS has written no report, and else at nothing.
-fn fault_lines(c: &Crashed, simulator: bool) -> String {
+pub(crate) fn fault_lines(c: &Crashed, simulator: bool) -> String {
     let when = match c.earlier {
         true => "before this action, and no reply has said so",
         false => "during this action",
@@ -5545,9 +5629,10 @@ fn fault_lines(c: &Crashed, simulator: bool) -> String {
 /// The screen after a replayed step against the screenshot kept for it.
 enum Screen {
     Kept,
-    Same,
+    /// With what was left out of the comparison.
+    Same(Vec<String>),
     /// Pixels changed in this many regions and no text did.
-    Silent(usize),
+    Silent(usize, Vec<String>),
 }
 
 impl Replay {
@@ -5679,11 +5764,14 @@ impl Replay {
             }
             "act" => {
                 let kind = action["kind"].as_str().unwrap_or("act");
-                let what = ["app", "url", "key", "direction"]
-                    .iter()
-                    .find_map(|f| action[*f].as_str())
-                    .map(|v| format!(" {v}"))
-                    .unwrap_or_default();
+                let what = match (action["url"].as_str(), action["app"].as_str()) {
+                    (Some(url), Some(app)) => format!(" {url} --app {app}"),
+                    _ => ["app", "url", "key", "direction"]
+                        .iter()
+                        .find_map(|f| action[*f].as_str())
+                        .map(|v| format!(" {v}"))
+                        .unwrap_or_default(),
+                };
                 let typed = match (action["secret_env"].as_str(), action["text"].as_str()) {
                     (Some(name), _) => format!(" secret ${name}"),
                     (None, Some(t)) => format!(" \"{t}\""),
@@ -6035,7 +6123,8 @@ impl Replay {
                                     "step {} of {total}, checking the first touch",
                                     i + 1
                                 ));
-                                match simulator_answers(client, with).await {
+                                let crashed = r.get("crashed").cloned();
+                                let second = match simulator_answers(client, with).await {
                                     Err(why) => Err(why),
                                     Ok(Touch::Landed) => {
                                         let said = r["summary"].as_str().unwrap_or_default();
@@ -6062,7 +6151,8 @@ impl Replay {
                                         ));
                                         r
                                     }),
-                                }
+                                };
+                                keeping_crash(second, crashed, true)
                             }
                             (first, _) => first,
                         }
@@ -6151,6 +6241,10 @@ impl Replay {
                 }
                 _ => Err(refused("this is not a step this version can run")),
             };
+            let crashed = outcome
+                .as_ref()
+                .ok()
+                .and_then(|r| r.get("crashed").cloned());
             let outcome = outcome.and_then(|r| match unexpected_exit(step, &r) {
                 Some(why) => Err(refused(&why)),
                 None => Ok(r),
@@ -6160,7 +6254,8 @@ impl Replay {
                     if step["changed"] == true
                         && r["changed"] == false
                         && step["params"]["action"]["kind"] != "set"
-                        && step["params"]["action"]["until"].is_null() =>
+                        && step["params"]["action"]["until"].is_null()
+                        && !(self.stop_at_crash && r["crashed"].is_object()) =>
                 {
                     Err(refused(
                         "it changed nothing this time; when it was saved it changed the screen",
@@ -6168,6 +6263,10 @@ impl Replay {
                 }
                 other => other,
             };
+            let simulator = on(step, json!({}))["device"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("sim:"));
+            let outcome = keeping_crash(outcome, crashed, simulator);
             if self.stop_at_crash
                 && let Ok(r) = &outcome
                 && let Some(what) = r["crashed"]["what"].as_str()
@@ -6265,13 +6364,17 @@ impl Replay {
             if let Some(dir) = &self.screens {
                 match screen(client, with, dir, i + 1).await {
                     Ok(Screen::Kept) => kept += 1,
-                    Ok(Screen::Same) => same += 1,
-                    Ok(Screen::Silent(n)) => {
+                    Ok(Screen::Same(without)) => {
+                        same += 1;
+                        line.push_str(&compared_without(&without));
+                    }
+                    Ok(Screen::Silent(n, without)) => {
                         same += 1;
                         line.push_str(&format!(
                             " · screen: {} changed, no text",
                             plural(n as u64, "region")
                         ));
+                        line.push_str(&compared_without(&without));
                     }
                     Err((failure, hint)) => {
                         return Err(self
@@ -6524,10 +6627,32 @@ impl Replay {
             text.push_str("\nscreen now:\n");
             text.push_str(&screen);
         }
-        let own = error.data["hint"]
-            .as_str()
-            .filter(|_| about_the_device(error.code))
-            .map(str::to_string);
+        let own = if error.code == INTERRUPTED {
+            let from = |n| {
+                format!(
+                    "`phonedriver replay {}{} --from {n}`",
+                    self.file,
+                    crate::scene::flags(&self.people)
+                )
+            };
+            Some(if n < total {
+                format!(
+                    "Look at the screen above. If step {n} did not land, run {}; if it did, {}.",
+                    from(n),
+                    from(n + 1)
+                )
+            } else {
+                format!(
+                    "Look at the screen above. If step {n} did not land, run {}; it is the last step.",
+                    from(n)
+                )
+            })
+        } else {
+            error.data["hint"]
+                .as_str()
+                .filter(|_| about_the_device(error.code))
+                .map(str::to_string)
+        };
         let hint = hint.or(own).unwrap_or_else(|| {
             if let Some((who, d)) = &device {
                 let rest = if n < total {
@@ -6634,7 +6759,10 @@ fn is_assertion(step: &Value) -> bool {
 /// Observed on the API 37 emulator, about one replay in seven: a step's screenshot caught a switch's thumb halfway
 /// across (read as "q•") or the app's window still black after a restart, and the same screen matched a moment later.
 /// So a screen that differs is looked at again, every `LOOK_AGAIN`, until it has stayed the same for `STILL_FOR` or
-/// `LOOK_FOR` has passed, and one about to be kept must first look the same twice.
+/// `LOOK_FOR` has passed, and one about to be kept must first stay the same for `KEEP_STILL`.
+///
+/// Observed on the API 37 emulator: a tapped button stays shaded for about 1 s, past the end of the tap's settle, and
+/// two looks 250 ms apart can both show it.
 ///
 /// Observed on GitHub's Linux runner (2026-11-24, run 45499616335): with `STILL_FOR` at 1.5 s a step failed on the
 /// 0.2% of the screen that is the switch it had tapped, the tree said the switch was on, and the picture taken
@@ -6644,9 +6772,12 @@ fn is_assertion(step: &Value) -> bool {
 const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(250);
 const STILL_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 const LOOK_FOR: std::time::Duration = std::time::Duration::from_secs(5);
+const KEEP_STILL: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// Compares the screen after step `n` with the screenshot `dir` keeps for it, or keeps it there when there is none.
-/// A failure comes with the hint for it.
+/// The keyboard, the toasts and a heads-up notification either of the two shows are left out of both (decisions D739
+/// and D745). A failure comes with the
+/// hint for it.
 async fn screen(
     client: &mut Client,
     with: &(dyn Fn(Value) -> Value + Sync),
@@ -6655,53 +6786,68 @@ async fn screen(
 ) -> Result<Screen, (Failure, Option<String>)> {
     let path = dir.join(format!("{n:02}.png"));
     let local = |m: String| (refused(&m), None);
-    let (mut now, bar, end) = shoot(client, with).await?;
-    let still = |a: &[u8], b: &[u8]| {
-        crate::compare::still_above(a, b, bar, end)
-            .map_err(|e| local(format!("its screen cannot be compared with itself: {e}")))
-    };
     let kept = match std::fs::read(&path) {
-        Ok(kept) => kept,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let started = std::time::Instant::now();
-            loop {
-                tokio::time::sleep(LOOK_AGAIN).await;
-                let (next, ..) = shoot(client, with).await?;
-                let settled = still(&now, &next)?;
-                now = next;
-                if settled || started.elapsed() >= LOOK_FOR {
-                    break;
-                }
-            }
-            std::fs::create_dir_all(dir)
-                .and_then(|()| std::fs::write(&path, &now))
-                .map_err(|e| local(format!("cannot keep {}: {e}", path.display())))?;
-            return Ok(Screen::Kept);
-        }
+        Ok(kept) => Some(kept),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(local(format!("cannot read {}: {e}", path.display()))),
     };
-    let compare = |now: &[u8]| {
-        crate::compare::compare_above(&kept, now, bar, end).map_err(|e| {
+    let recorded = kept
+        .as_deref()
+        .map(crate::compare::transient_of)
+        .unwrap_or_default();
+    let mut first = shoot(client, with, kept.is_none() || !recorded.is_empty()).await?;
+    let (bar, strip) = (first.bar, first.strip);
+    let still = |a: &Shot, b: &Shot| {
+        let skip = left_out(&a.transient, &b.transient, strip);
+        crate::compare::still_without(&a.png, &b.png, bar, &skip)
+            .map_err(|e| local(format!("its screen cannot be compared with itself: {e}")))
+    };
+    let Some(kept) = kept else {
+        let (before, first) = at_rest(first, &mut Phone { client, with }, still).await?;
+        // A toast on both of two equal pictures was up when the first one's areas were asked for.
+        let areas = both(&before.transient, &first.transient);
+        std::fs::create_dir_all(dir)
+            .and_then(|()| {
+                std::fs::write(&path, crate::compare::with_transient(&first.png, &areas))
+            })
+            .map_err(|e| local(format!("cannot keep {}: {e}", path.display())))?;
+        return Ok(Screen::Kept);
+    };
+    let compare = |now: &Shot| {
+        let skip = left_out(&recorded, &now.transient, strip);
+        crate::compare::compare_without(&kept, &now.png, bar, &skip).map_err(|e| {
             local(format!(
                 "its screen cannot be compared with {}: {e}",
                 path.display()
             ))
         })
     };
+    // Asking what is passing costs a tree read and a `dumpsys`, so a screen that matches without it is not asked.
+    if !first.asked {
+        let skip = left_out(&recorded, &[], strip);
+        let same = crate::compare::still_without(&kept, &first.png, bar, &skip).unwrap_or(false);
+        if !same {
+            first = shoot(client, with, true).await?;
+        }
+    }
     let shown = path.with_extension("now.png");
-    let looked = look(now, &mut Phone { client, with }, compare, still).await?;
+    let looked = look(first, &mut Phone { client, with }, compare, still).await?;
     let (report, now) = match looked {
         Looked::Different(report, now) => (report, now),
-        Looked::Same => {
+        Looked::Same(now) => {
             let _ = std::fs::remove_file(&shown);
-            return Ok(Screen::Same);
+            return Ok(Screen::Same(named(&recorded, &now.transient)));
         }
-        Looked::Silent(regions) => {
+        Looked::Silent(now, regions) => {
             let _ = std::fs::remove_file(&shown);
-            return Ok(Screen::Silent(regions));
+            return Ok(Screen::Silent(regions, named(&recorded, &now.transient)));
         }
     };
-    let hint = match std::fs::write(&shown, &now) {
+    let without = named(&recorded, &now.transient);
+    let hint = match std::fs::write(
+        &shown,
+        crate::compare::with_transient(&now.png, &now.transient),
+    ) {
         Ok(()) => format!(
             "The screen it showed is in {}. If that one is right, put it in place of {}.",
             shown.display(),
@@ -6714,25 +6860,72 @@ async fn screen(
     };
     Err((
         refused(&format!(
-            "its screen is not the one in {}\n{}",
+            "its screen is not the one in {}{}\n{}",
             path.display(),
+            compared_without(&without),
             crate::compare::render(&report)
         )),
         Some(hint),
     ))
 }
 
+/// The areas of both pictures, and the strip the system draws along the bottom of the one on the phone.
+fn left_out(
+    a: &[Transient],
+    b: &[Transient],
+    strip: Option<usize>,
+) -> Vec<phonedriver_core::geometry::Rect> {
+    let rect = |x, y, w, h| phonedriver_core::geometry::Rect { x, y, w, h };
+    a.iter()
+        .chain(b)
+        .map(|t| rect(t.x, t.y, t.w, t.h))
+        .chain(strip.map(|end| rect(0.0, end as f32, f32::MAX, f32::MAX)))
+        .collect()
+}
+
+fn both(a: &[Transient], b: &[Transient]) -> Vec<Transient> {
+    let mut out = a.to_vec();
+    out.extend(b.iter().filter(|t| !a.contains(t)).cloned());
+    out
+}
+
+/// What was left out of a comparison, by kind. A keyboard only one of the two screens had is said, because what it
+/// covers on that one was compared with nothing.
+fn named(kept: &[Transient], now: &[Transient]) -> Vec<String> {
+    let has = |areas: &[Transient], kind: &str| areas.iter().any(|t| t.kind == kind);
+    let mut out = Vec::new();
+    match (has(kept, "keyboard"), has(now, "keyboard")) {
+        (true, true) => out.push("keyboard".to_string()),
+        (true, false) => out.push("keyboard (only on the kept screen)".to_string()),
+        (false, true) => out.push("keyboard (only on this screen)".to_string()),
+        (false, false) => {}
+    }
+    for kind in ["toast", "notification"] {
+        if has(kept, kind) || has(now, kind) {
+            out.push(kind.to_string());
+        }
+    }
+    out
+}
+
+fn compared_without(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        names => format!(" · screen compared without: {}", names.join(", ")),
+    }
+}
+
 /// What a screen came to after it was looked at until it matched the kept one or stayed different.
-enum Looked {
-    Same,
-    Silent(usize),
-    Different(crate::compare::Report, Vec<u8>),
+enum Looked<S> {
+    Same(S),
+    Silent(S, usize),
+    Different(crate::compare::Report, S),
 }
 
 /// Where the next picture of the screen comes from: the phone, or a test's list.
 #[async_trait::async_trait]
-trait Shots<E> {
-    async fn next(&mut self) -> Result<Vec<u8>, E>;
+trait Shots<S, E> {
+    async fn next(&mut self) -> Result<S, E>;
 }
 
 struct Phone<'a> {
@@ -6741,32 +6934,55 @@ struct Phone<'a> {
 }
 
 #[async_trait::async_trait]
-impl Shots<(Failure, Option<String>)> for Phone<'_> {
-    async fn next(&mut self) -> Result<Vec<u8>, (Failure, Option<String>)> {
-        shoot(self.client, self.with).await.map(|(png, ..)| png)
+impl Shots<Shot, (Failure, Option<String>)> for Phone<'_> {
+    async fn next(&mut self) -> Result<Shot, (Failure, Option<String>)> {
+        shoot(self.client, self.with, true).await
+    }
+}
+
+/// Looks every `LOOK_AGAIN` until a screen about to be kept has stayed the same for `KEEP_STILL`, or `LOOK_FOR` has
+/// passed, and gives the first look of that run and the last one.
+async fn at_rest<S: Send, E>(
+    first: S,
+    shots: &mut (dyn Shots<S, E> + Send),
+    still: impl Fn(&S, &S) -> Result<bool, E>,
+) -> Result<(S, S), E> {
+    let started = tokio::time::Instant::now();
+    let (mut anchor, mut since) = (first, started);
+    loop {
+        tokio::time::sleep(LOOK_AGAIN).await;
+        let next = shots.next().await?;
+        let same = still(&anchor, &next)?;
+        if (same && since.elapsed() >= KEEP_STILL) || started.elapsed() >= LOOK_FOR {
+            return Ok((anchor, next));
+        }
+        if !same {
+            (anchor, since) = (next, tokio::time::Instant::now());
+        }
     }
 }
 
 /// Looks at the screen again, every `LOOK_AGAIN`, while it differs from the kept one and is still changing.
-async fn look<E>(
-    mut now: Vec<u8>,
-    shots: &mut (dyn Shots<E> + Send),
-    compare: impl Fn(&[u8]) -> Result<crate::compare::Report, E>,
-    still: impl Fn(&[u8], &[u8]) -> Result<bool, E>,
-) -> Result<Looked, E> {
+async fn look<S: Send, E>(
+    mut now: S,
+    shots: &mut (dyn Shots<S, E> + Send),
+    compare: impl Fn(&S) -> Result<crate::compare::Report, E>,
+    still: impl Fn(&S, &S) -> Result<bool, E>,
+) -> Result<Looked<S>, E> {
     let started = tokio::time::Instant::now();
     loop {
         let report = compare(&now)?;
         if report.regions.is_empty() {
-            return Ok(Looked::Same);
+            return Ok(Looked::Same(now));
         }
-        if report.text.is_empty() && report.unread.is_none() {
-            return Ok(Looked::Silent(report.regions.len()));
-        }
+        let silent = report.text.is_empty() && report.unread.is_none();
         let still_since = tokio::time::Instant::now();
         loop {
             if still_since.elapsed() >= STILL_FOR || started.elapsed() >= LOOK_FOR {
-                return Ok(Looked::Different(report, now));
+                return Ok(match silent {
+                    true => Looked::Silent(now, report.regions.len()),
+                    false => Looked::Different(report, now),
+                });
             }
             tokio::time::sleep(LOOK_AGAIN).await;
             let next = shots.next().await?;
@@ -6778,14 +6994,27 @@ async fn look<E>(
     }
 }
 
-/// A screenshot's PNG, the rows its status bar covers, and the row at which a strip the system draws along the bottom
-/// begins.
+struct Shot {
+    png: Vec<u8>,
+    /// The rows the status bar covers.
+    bar: f32,
+    /// The row at which a strip the system draws along the bottom begins.
+    strip: Option<usize>,
+    /// Whether the keyboard and toasts were asked for.
+    asked: bool,
+    transient: Vec<Transient>,
+}
+
 async fn shoot(
     client: &mut Client,
     with: &(dyn Fn(Value) -> Value + Sync),
-) -> Result<(Vec<u8>, f32, usize), (Failure, Option<String>)> {
+    transient: bool,
+) -> Result<Shot, (Failure, Option<String>)> {
     let result = client
-        .call("screenshot", with(json!({"marks": false, "inline": true})))
+        .call(
+            "screenshot",
+            with(json!({"marks": false, "inline": true, "transient": transient})),
+        )
         .await
         .map_err(|f| (f, None))?;
     let shot: ScreenshotResult = decode(&result).map_err(|f| (f, None))?;
@@ -6797,8 +7026,13 @@ async fn shoot(
                 None,
             )
         })?;
-    let end = shot.system_strip.map_or(usize::MAX, |end| end as usize);
-    Ok((png, shot.status_bar.unwrap_or(0) as f32, end))
+    Ok(Shot {
+        png,
+        bar: shot.status_bar.unwrap_or(0) as f32,
+        strip: shot.system_strip.map(|end| end as usize),
+        asked: transient,
+        transient: shot.transient,
+    })
 }
 
 fn unexpected_exit(step: &Value, reply: &Value) -> Option<String> {
@@ -6821,6 +7055,9 @@ fn unexpected_exit(step: &Value, reply: &Value) -> Option<String> {
     let exit = reply["exit"].as_i64()?;
     (exit != expected).then(|| format!("it exited {exit}; the step expects {expected}"))
 }
+
+/// `Error::Interrupted`: the step may or may not have landed.
+const INTERRUPTED: i32 = -32033;
 
 /// A refusal about the device rather than the step (another session holds it, another daemon drives it, it is gone,
 /// or the daemon failed partway): doing the step by hand would meet the same refusal, so its own hint stands.
@@ -6919,6 +7156,9 @@ pub(crate) fn show_requests(result: &Value, failed: bool) -> String {
         out.push(format!("… {n} earlier requests (set head to 0 for all)"));
     }
     out.extend(lines.iter().map(|l| l.to_string()));
+    if result["paths_left_out"] == true {
+        out.push(crate::ghost::PATHS_NOTE.to_string());
+    }
     out.join("\n")
 }
 
@@ -7378,7 +7618,8 @@ pub(crate) fn show_perf(result: &Value) -> String {
         );
     }
     let mut head = format!(
-        "perf {measured} actions measured, {} notable",
+        "perf {} measured, {} notable",
+        plural(measured, "action"),
         notable.len()
     );
     if unread > 0 {
@@ -7820,7 +8061,7 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl super::Shots<()> for Frozen {
+    impl super::Shots<Vec<u8>, ()> for Frozen {
         async fn next(&mut self) -> Result<Vec<u8>, ()> {
             Ok(
                 if self.began.elapsed() < std::time::Duration::from_millis(self.for_ms) {
@@ -7832,14 +8073,14 @@ mod tests {
         }
     }
 
-    async fn looked_at(frozen_ms: u64) -> super::Looked {
+    async fn looked_at(frozen_ms: u64) -> super::Looked<Vec<u8>> {
         let thumb = phonedriver_core::geometry::Rect {
             x: 386.0,
             y: 97.0,
             w: 27.0,
             h: 27.0,
         };
-        let compare = |now: &[u8]| -> Result<crate::compare::Report, ()> {
+        let compare = |now: &Vec<u8>| -> Result<crate::compare::Report, ()> {
             Ok(if now == b"kept" {
                 crate::compare::Report::default()
             } else {
@@ -7858,15 +8099,20 @@ mod tests {
             began: tokio::time::Instant::now(),
             for_ms: frozen_ms,
         };
-        super::look(b"halfway".to_vec(), &mut shots, compare, |a, b| Ok(a == b))
-            .await
-            .unwrap()
+        super::look(
+            b"halfway".to_vec(),
+            &mut shots,
+            compare,
+            |a: &Vec<u8>, b: &Vec<u8>| Ok(a == b),
+        )
+        .await
+        .unwrap()
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_screen_whose_app_drew_nothing_for_two_and_a_half_seconds_still_matches_when_it_does()
     {
-        assert!(matches!(looked_at(2584).await, super::Looked::Same));
+        assert!(matches!(looked_at(2584).await, super::Looked::Same(_)));
     }
 
     #[tokio::test(start_paused = true)]
@@ -7878,6 +8124,71 @@ mod tests {
         assert_eq!(now, b"halfway");
         assert_eq!(report.regions.len(), 1);
         assert!(began.elapsed() <= super::LOOK_FOR, "{:?}", began.elapsed());
+    }
+
+    /// The tab button just tapped, as an API 37 emulator drew it: shaded for about a second after the tap, then not.
+    async fn shaded_for(ms: u64) -> super::Looked<Vec<u8>> {
+        let button = phonedriver_core::geometry::Rect {
+            x: 88.0,
+            y: 56.0,
+            w: 88.0,
+            h: 40.0,
+        };
+        let compare = |now: &Vec<u8>| -> Result<crate::compare::Report, ()> {
+            Ok(if now == b"kept" {
+                crate::compare::Report::default()
+            } else {
+                crate::compare::Report {
+                    regions: vec![button],
+                    share: 0.009,
+                    ..Default::default()
+                }
+            })
+        };
+        let mut shots = Frozen {
+            began: tokio::time::Instant::now(),
+            for_ms: ms,
+        };
+        super::look(
+            b"halfway".to_vec(),
+            &mut shots,
+            compare,
+            |a: &Vec<u8>, b: &Vec<u8>| Ok(a == b),
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_press_shading_that_clears_leaves_no_region_note() {
+        assert!(matches!(shaded_for(1200).await, super::Looked::Same(_)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_region_with_no_text_that_stays_changed_is_noted_once_it_has_been_still() {
+        let began = tokio::time::Instant::now();
+        let super::Looked::Silent(now, regions) = shaded_for(60_000).await else {
+            panic!("a region that stayed changed was not noted");
+        };
+        assert_eq!((now, regions), (b"halfway".to_vec(), 1));
+        assert!(began.elapsed() >= super::STILL_FOR, "{:?}", began.elapsed());
+        assert!(began.elapsed() <= super::LOOK_FOR, "{:?}", began.elapsed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_screen_is_not_kept_while_a_press_shading_is_on_it() {
+        let mut shots = Frozen {
+            began: tokio::time::Instant::now(),
+            for_ms: 1200,
+        };
+        let (_, kept) = super::at_rest(
+            b"halfway".to_vec(),
+            &mut shots,
+            |a: &Vec<u8>, b: &Vec<u8>| Ok(a == b),
+        )
+        .await
+        .unwrap();
+        assert_eq!(kept, b"kept");
     }
 
     #[test]
@@ -8017,6 +8328,19 @@ mod tests {
     }
 
     #[test]
+    fn an_open_that_names_an_app_is_described_with_its_address() {
+        let open = |app: Value| {
+            Replay::describe(&json!({"method": "act",
+                "params": {"action": {"kind": "open", "url": "putb://tab/list", "app": app}}}))
+        };
+        assert_eq!(
+            open(json!("dev.example")),
+            "open putb://tab/list --app dev.example"
+        );
+        assert_eq!(open(Value::Null), "open putb://tab/list");
+    }
+
+    #[test]
     fn a_wait_step_is_described_as_the_command_that_waits() {
         let wait =
             |c: Value| Replay::describe(&json!({"method": "wait", "params": {"condition": c}}));
@@ -8089,6 +8413,7 @@ mod tests {
             marks: None,
             status_bar: None,
             system_strip: None,
+            transient: Vec::new(),
             origin: None,
             unlabeled: None,
             unexplained: None,
@@ -8129,6 +8454,36 @@ mod tests {
             Cli::try_parse_from(["phonedriver", "screenshot", "a.png", "-o", "b.png"]).is_err(),
             "two files for one picture"
         );
+    }
+
+    #[test]
+    fn every_command_takes_the_global_numbers_without_a_panic() {
+        use clap::FromArgMatches;
+        fn paths(cmd: &clap::Command, at: &[String], all: &mut Vec<Vec<String>>) {
+            for sub in cmd.get_subcommands() {
+                let path = [at, &[sub.get_name().to_string()]].concat();
+                paths(sub, &path, all);
+                all.push(path);
+            }
+        }
+        // A command's required arguments are not given: clap still hands over the options it did read.
+        fn lenient(cmd: clap::Command) -> clap::Command {
+            cmd.ignore_errors(true).mut_subcommands(lenient)
+        }
+        let mut all = Vec::new();
+        paths(&command(), &[], &mut all);
+        assert!(all.len() > 60, "{}", all.len());
+        for path in all {
+            for flag in ["--timeout", "--expect-change"] {
+                let mut args = vec!["phonedriver".to_string()];
+                args.extend(path.clone());
+                args.extend([flag.to_string(), "1".to_string()]);
+                let matches = lenient(command())
+                    .try_get_matches_from(&args)
+                    .unwrap_or_else(|e| panic!("{args:?}: {e}"));
+                let _ = Cli::from_arg_matches(&matches);
+            }
+        }
     }
 
     #[test]
@@ -8795,6 +9150,8 @@ mod tests {
             sum,
             "perf 14 actions measured, 1 notable\n  step 7 tapped \"Jank\": 29 frames, 26 slow ui\nmemory 108 to 131 MB over the session, worst frame 150 ms (step 7)"
         );
+        let one = show_perf(&json!({"measured": 1, "unmeasured": 0, "notable": []}));
+        assert_eq!(one, "perf 1 action measured, 0 notable");
     }
 
     #[test]
@@ -9115,5 +9472,30 @@ mod tests {
             "set stopped at field 2 of 4, \"Date\": no element matches \"Date\"\n✓ \"Name\" Ada\nnot tried: \"Volume\", \"Plan\""
         );
         assert_eq!(e.data["step"], 1);
+    }
+
+    #[test]
+    fn a_batch_prints_each_steps_crash_under_it_and_does_not_repeat_a_steps_not_responding() {
+        let done = json!({"ok": true, "settled": true, "settle_ms": 300, "changed": true,
+            "observation": {"header": {}, "text": "", "kind": "full", "changed": true,
+                "settled": true, "settle_ms": 300, "loading": false},
+            "steps": [
+                {"summary": "tapped @e1 \"Send\"", "crashed": {"app": "com.example", "what": "boom"}},
+                {"summary": "tapped @e2 \"Go\" · not responding: waited", "crashed":
+                    {"app": "com.example", "what": "waited", "not_responding": true}},
+                {"summary": "pressed back"}]});
+        assert_eq!(
+            show_batch(&done, false, 3, &Earlier::default()).unwrap(),
+            "ok 3 steps · new screen\n1. tapped @e1 \"Send\"\n   crashed: com.example stopped during this action: boom\n   hint: `phonedriver logs com.example` prints its last log lines\n2. tapped @e2 \"Go\" · not responding: waited\n3. pressed back"
+        );
+        let failed = Failure::Rpc(crate::daemon::rpc::RpcError::new(
+            -32007,
+            "no element matches \"Send\"",
+            json!({"fault": {"app": "com.example", "what": "boom", "earlier": true}}),
+        ));
+        assert_eq!(
+            failed.fault().unwrap(),
+            "crashed: com.example stopped before this action, and no reply has said so: boom\nhint: `phonedriver logs com.example` prints its last log lines"
+        );
     }
 }

@@ -380,6 +380,7 @@ impl Actor {
             });
         };
         let since = s.acted_at.map_or(self.base, |at| self.base + at);
+        let instead = self.paths_hidden(s).then_some(HIDDEN);
         let seen = log.since(since);
         let now = Instant::now();
         let shown: Vec<&requests::Request> = seen
@@ -394,7 +395,7 @@ impl Actor {
                 let bad: Vec<String> = shown
                     .iter()
                     .filter(|r| r.failed())
-                    .filter_map(|r| r.line(now))
+                    .filter_map(|r| r.line_as(instead, now))
                     .collect();
                 if bad.is_empty() {
                     Held::Yes(format!(
@@ -428,7 +429,7 @@ impl Actor {
                     .filter(|r| {
                         requests::shown(&r.url, &r.page).is_some_and(|p| p.contains(text.as_str()))
                     })
-                    .find_map(|r| r.line(now));
+                    .find_map(|r| r.line_as(instead, now));
                 match hit {
                     Some(line) => Held::Yes(format!("asserted a request was seen: {line}")),
                     None => no(

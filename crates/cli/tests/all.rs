@@ -21,6 +21,8 @@ mod checkpoint;
 mod cli;
 #[path = "coverage.rs"]
 mod coverage;
+#[path = "cut_values.rs"]
+mod cut_values;
 #[path = "daemon.rs"]
 mod daemon;
 #[path = "deadtaps.rs"]

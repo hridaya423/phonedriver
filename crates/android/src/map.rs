@@ -178,6 +178,14 @@ pub fn reply_error(op: Op, error: &str) -> Error {
             ),
         };
     }
+    if error.contains("TransactionTooLargeException") {
+        return Error::Refused {
+            detail: format!(
+                "{} is too large for Android: one call between its processes carries about 1 MB (TransactionTooLargeException)",
+                op.name()
+            ),
+        };
+    }
     if error.contains("IllegalArgumentException: no app handles") {
         return Error::Unsupported {
             op,
@@ -238,6 +246,21 @@ mod tests {
             open_refused(Error::DeviceGone { id: "x".into() }),
             Error::DeviceGone { .. }
         ));
+    }
+
+    #[test]
+    fn a_clipboard_too_large_for_android_is_not_a_broken_connection() {
+        let e = reply_error(
+            Op::Clipboard,
+            "java.lang.RuntimeException: android.os.TransactionTooLargeException: data parcel size 2306708 bytes",
+        );
+        assert!(matches!(e, Error::Refused { .. }), "{e:?}");
+        let said = e.to_string();
+        assert!(
+            said.contains("too large") && said.contains("TransactionTooLargeException"),
+            "{said}"
+        );
+        assert!(!e.hint().contains("doctor"), "{}", e.hint());
     }
 
     #[test]

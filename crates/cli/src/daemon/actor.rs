@@ -16,6 +16,7 @@ use phonedriver_core::device::{
 use phonedriver_core::diff::{Change, DiffOrFull, Field, diff, drop_echo, drop_set};
 use phonedriver_core::element::{Actions, Element, ElementState, Ref, Role, Source};
 use phonedriver_core::error::{Category, Direction, Error, Op, ScrollEnd, UserAction};
+use phonedriver_core::fault::Fault;
 use phonedriver_core::geometry::{Point, Rect, Size};
 use phonedriver_core::gesture;
 use phonedriver_core::network::LogWait;
@@ -48,13 +49,14 @@ use super::session::{Resolved, Session};
 use super::shell;
 use super::verify::{Expect, Verdict, Verify};
 use super::{collect, guard, secret_field};
+use crate::ghost::{HIDDEN, PATH_LEFT_OUT, PATHS_NOTE};
 use crate::wire::{
     ActParams, Action, ActionResult, Animating, AppParams, Approval, Approved, BatchParams,
     BatchResult, BuildParams, CheckParams, ClipboardParams, Crashed, FindParams, JournalParams,
     Kind, LogsParams, NotificationsParams, Observation, OnScreen, PageParams, PinchDirection,
     RecordAction, RecordParams, ScreenshotParams, ScreenshotResult, SettingParams, ShellParams,
-    ShellResult, SnapshotParams, Step, StepFailure, StepResult, Target, TypeMode, VpnState,
-    WaitCondition, WaitParams,
+    ShellResult, SnapshotParams, Step, StepFailure, StepResult, Target, Transient, TypeMode,
+    VpnState, WaitCondition, WaitParams,
 };
 
 pub const LEASE_TTL: Duration = Duration::from_secs(600);
@@ -104,6 +106,10 @@ const PAGE_CHARS: usize = 8000;
 /// A page puts a label and its value on separate lines: Wikipedia's "Born" is followed by the birth name, then the date.
 const GREP_LINES_AFTER: usize = 2;
 const KEYGUARD_WAIT: Duration = Duration::from_millis(1000);
+/// System UI was back in 2 s on a quiet emulator; one restarted for an ANR under load took longer.
+const ASSUMED_LOCK_WAIT: Duration = Duration::from_secs(20);
+const ASSUMED_LOCK: &str =
+    "System UI restarted, and Android reports a lock screen until it is back";
 const WAIT_DEBOUNCE: Duration = Duration::from_millis(100);
 /// Typed text is already in the field when the call returns (the paste waits for it), so unlike after a tap there is
 /// no effect still to come: the first-change wait and the quiet period after it are short.
@@ -445,6 +451,7 @@ pub fn spawn(
         recent: None,
         during: Vec::new(),
         ready: None,
+        typing: None,
         frame_seq: None,
         seen: None,
         frames_missed: false,
@@ -476,6 +483,8 @@ pub fn spawn(
         phases: Vec::new(),
         settles: Vec::new(),
         shown: Mutex::new(None),
+        secret_seen: Mutex::new(None),
+        claims: Mutex::new(Vec::new()),
         guard_view: None,
         front_seen: Mutex::new(None),
         aimed: None,
@@ -485,7 +494,10 @@ pub fn spawn(
         window_heard_at: Vec::new(),
         power_heard: false,
         working_on: None,
-        faults_said: None,
+        faults_said: Vec::new(),
+        asked: Vec::new(),
+        owed: None,
+        stuck: None,
         apps: Arc::default(),
         reshaped: None,
         leaving: None,
@@ -671,6 +683,8 @@ struct Actor {
     /// What the step after the one in hand will touch (`ActParams::next`), and whether it was missing from the
     /// screen before this one, so that its showing up is this step's doing.
     ready: Option<(crate::wire::Next, bool)>,
+    /// What the `type` in hand has set out to send, until it ends (decision D740).
+    typing: Option<typing::Typing>,
     /// The number of the last frame this actor was told of. The frame channel keeps only the newest frame, so a
     /// jump in the numbers means frames went by unseen, and where they drew is not known.
     frame_seq: Option<u64>,
@@ -748,8 +762,14 @@ struct Actor {
     power_heard: bool,
     /// The app the action in hand is on, whose ANR ends the wait for its reply.
     working_on: Option<String>,
-    /// Up to when the pushed crashes and ANRs have been said in a reply (decision D682).
-    faults_said: Option<Instant>,
+    /// The pushed faults a reply has held (decision D835).
+    faults_said: Vec<Fault>,
+    /// The apps the last action asked about: the one in front before it, the one it launched, the one in front after.
+    asked: Vec<String>,
+    /// What the failed action just run has to say of a crash, for the reply that prints the failure.
+    owed: Option<Crashed>,
+    /// The app of this call that was declared unanswering: nothing more of its screen is read (decision D834).
+    stuck: Option<Crashed>,
     /// The apps this connection's device listed, kept for names it holds exactly (`app_named`). The list read at
     /// connect for the header's app names fills it.
     apps: Arc<std::sync::Mutex<Option<Vec<App>>>>,
@@ -763,6 +783,10 @@ struct Actor {
     settles: Settles,
     /// The tree the agent was last shown, to tell whether an action changed anything before a frame says so.
     shown: Mutex<Option<RawTree>>,
+    /// When a password, code or card-code field was last on a screen that was read.
+    secret_seen: Mutex<Option<Instant>>,
+    /// Claims made while a screen was rendered, for the call's trace line (decision D779).
+    claims: Mutex<Vec<Value>>,
     names: Arc<Mutex<HashMap<String, String>>>,
     recording: Option<Taping>,
     ended_by_release: Option<Value>,
@@ -922,6 +946,8 @@ impl Actor {
                         other => other,
                     };
                     let phases = std::mem::take(&mut self.phases);
+                    let claims = std::mem::take(&mut *self.claims.lock().unwrap_or_else(|e| e.into_inner()));
+                    self.settles.extend(claims);
                     if let Ok(device) = self.device() {
                         let remarks = device.take_remarks();
                         self.settles.extend(remarks.into_iter().map(|r| json!({"remark": r})));
@@ -1306,7 +1332,7 @@ impl Actor {
 
     /// `dispatch`, giving up the connection if it stops answering while the call waits on it (decision D823).
     async fn watched(&mut self, s: &mut Session, call: Call) -> Result<Value, Error> {
-        let held = self.live.as_ref().map(|l| l.device.clone());
+        let held = self.live.as_ref().map(|l| Arc::downgrade(&l.device));
         let source = self.source.clone();
         let id = self.id.clone();
         let mut running = std::pin::pin!(self.dispatch(s, call));
@@ -1316,7 +1342,9 @@ impl Actor {
         tokio::select! {
             result = &mut running => result,
             () = source.stalled(&id) => {
-                device.sever();
+                if let Some(device) = device.upgrade() {
+                    device.sever();
+                }
                 running.await
             }
         }
@@ -1336,11 +1364,15 @@ impl Actor {
         let (Err(e), Some(again)) = (&result, spare) else {
             return result;
         };
-        if !self.lost_its_connection(e).await {
+        // An `interrupted` call left no connection, or one opened since the drop, which dropping would end.
+        let interrupted = matches!(e, Error::Interrupted { .. });
+        if !interrupted && !self.lost_its_connection(e).await {
             return result;
         }
         let unsent = self.inputs.load(Ordering::SeqCst) == sent;
-        self.live = None;
+        if !interrupted {
+            self.live = None;
+        }
         if unsent || again.same_twice() {
             self.reopen(display).await?;
             return self.watched(s, again).await;
@@ -1353,10 +1385,13 @@ impl Actor {
             .moved
             .take()
             .unwrap_or_else(|| "the connection was lost and opened again".into());
-        Err(Error::Transport {
-            detail: format!(
-                "{since} while this call was being carried out ({e}). What it sent may or may not have landed: `snapshot` before repeating it"
-            ),
+        Err(Error::Interrupted {
+            detail: match e {
+                Error::Interrupted { detail } => format!("{detail}; {since}"),
+                _ => format!(
+                    "{since} while this call was being carried out ({e}). What it sent may or may not have landed: `snapshot` before repeating it"
+                ),
+            },
         })
     }
 
@@ -1368,6 +1403,7 @@ impl Actor {
         display: DisplayMode,
         call: Call,
     ) -> Result<Value, Error> {
+        self.stuck = None;
         if matches!(call, Call::ProfileEnd) {
             let mut reply = json!({});
             self.end_profile(&mut reply).await;
@@ -1669,16 +1705,31 @@ impl Actor {
 
     /// `reply` with a `net` line for each request since `began` that explains the outcome, or for each one with
     /// `all` (decision D214).
-    async fn with_requests(&self, mut reply: Value, began: Instant, all: bool) -> Value {
+    async fn with_requests(
+        &self,
+        s: &Session,
+        mut reply: Value,
+        began: Instant,
+        all: bool,
+    ) -> Value {
         let Some(log) = self.device().ok().and_then(|d| d.requests()) else {
             return reply;
         };
         log.settled(began).await;
-        let lines = requests::lines(&log.since(began), all, Instant::now());
+        let instead = self.paths_hidden(s).then_some(PATH_LEFT_OUT);
+        let mut lines = requests::lines(&log.since(began), all, instead, Instant::now());
         if !lines.is_empty() {
+            lines.extend(instead.map(|_| PATHS_NOTE.to_string()));
             reply["net"] = json!(lines);
         }
         reply
+    }
+
+    /// Whether a password, code or card-code field was on screen in this session: what a person types there is never
+    /// read, so it cannot be masked in a request's path (decisions D651, D775).
+    fn paths_hidden(&self, s: &Session) -> bool {
+        let seen = *self.secret_seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.is_some_and(|at| s.opened.is_none_or(|opened| at >= opened))
     }
 
     async fn dispatch(&mut self, s: &mut Session, call: Call) -> Result<Value, Error> {
@@ -1706,11 +1757,22 @@ impl Actor {
                     .perf_begin(asks_perf(&p.expect), Some(&p.action))
                     .await?;
                 let mut done = match self.act(s, p).await {
-                    Ok(done) => done,
-                    Err(e) => return Err(self.with_screen(s, e).await),
+                    Ok(done) => {
+                        if let Some(c) = &done.crashed {
+                            self.said(c, began);
+                        }
+                        done
+                    }
+                    Err(e) => {
+                        if let Some(c) = self.owed.take() {
+                            self.said(&c, began);
+                            self.settles.push(json!({"fault": c}));
+                        }
+                        return Err(self.with_screen(s, e).await);
+                    }
                 };
                 done.observation.empty = nothing_to_act_on(s);
-                let mut reply = self.with_requests(to_value(done), began, all).await;
+                let mut reply = self.with_requests(s, to_value(done), began, all).await;
                 if let Some(ms) = self.drawn_ms.filter(|_| asks_drawn) {
                     reply["drawn_ms"] = json!(ms);
                 }
@@ -1765,7 +1827,7 @@ impl Actor {
                 let perf = self.perf_begin(asks_perf(&p.expect), None).await?;
                 let mut done = self.batch(s, p).await?;
                 done.observation.empty = nothing_to_act_on(s);
-                let reply = self.with_requests(to_value(done), began, all).await;
+                let reply = self.with_requests(s, to_value(done), began, all).await;
                 self.perf_end(s, perf, reply).await
             }
             Call::Find(p) => {
@@ -2268,9 +2330,15 @@ fn is_secure(e: &Element) -> bool {
     e.role == Role::SecureField || e.state.contains(ElementState::PASSWORD)
 }
 
+/// The device handed over only the start of its value.
+fn is_cut(e: &Element) -> bool {
+    e.state.contains(ElementState::CUT)
+}
+
 fn withhold(e: Error, secure: bool) -> Error {
     match e {
-        Error::Transport { .. } if secure => Error::Transport {
+        // adb's own refusal of a dropped transport holds no text, and the type is answered by what it says.
+        Error::Transport { .. } if secure && !super::dropped(&e) => Error::Transport {
             detail: "typing failed; the device's message is withheld because the text is secret"
                 .into(),
         },
@@ -2555,7 +2623,7 @@ fn approved_summary(summary: String, note: Option<&str>) -> String {
 fn field_shows(now: Option<&Rendered>, field: Option<Ref>, text: &str) -> bool {
     now.zip(field)
         .and_then(|(n, r)| n.index_of(r).map(|i| &n.elements[i]))
-        .is_none_or(|e| e.value.as_deref().unwrap_or_default() == text)
+        .is_none_or(|e| e.value_read().unwrap_or_default() == text)
 }
 
 /// The field offers to have its text set and is not in a web page, whose fields keep paste and keys.

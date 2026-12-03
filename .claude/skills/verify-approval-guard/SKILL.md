@@ -61,6 +61,10 @@ git diff --stat 4fc2204 -- crates/cli/src/daemon/guard.rs crates/cli/src/daemon/
 
 Empty output means the check still describes the code. Otherwise read the diff for anything that changes: which taps are held, what an answer covers, what a batch retry does, the wire shape of an answer, or which tools take part (a new tool that taps must be added to the oracle and to `item()`). Run the check below. When it passes and you have confirmed the model and the generators still describe the code at the new commit, move the sync commit above to the new hash. Do not move it just because the test passes: a new guarded path the generators never reach passes too.
 
+2026-12-03, `ci2` (D740, D741): the action path gained two things. A `type` the connection dropped under may run `act_now` once more with the same call, which asks the guard again before it sends anything, and may send an Enter the call had not sent yet, which first passes `guard_submit` on a fresh read of the device that came back (the first version did not; `--test all an_enter_still_owed_is_asked_about_on_the_screen_that_came_back` failed on it). Any other dropped action is never sent again. `--test all property::` 20 passed, 1 ignored on win-pc, `guard_property::` among them. The property does not drop a connection.
+
+2026-12-03, D834 to D836 (`actor/wait.rs`, `actor/act.rs`, `actor/set.rs`, `actor.rs`): the batch loop records which apps each step asked about, puts a pushed fault into a step's result or its failure, and after its closing read names one heard late; a call whose app was declared unanswering refuses any further input. A step the guard holds uses no fault up. Nothing changes what is held or what an answer covers. On win-pc, tree 12b5694c (v0.2.0 01299c29 merged): `PROPTEST_CASES=60 --test all guard_property::` 16 passed (615 s). The property pushes no fault. No break was run. The sync commit is not moved.
+
 ## Run
 
 ```

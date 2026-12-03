@@ -9,9 +9,18 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import com.genymobile.scrcpy.wrappers.InputManager;
 import com.genymobile.scrcpy.wrappers.ServiceManager;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -130,9 +139,99 @@ final class Input {
         return ps;
     }
 
+    // An agent can end with fingers down: a reset of the adb connection ends it, and Android keeps them down and refuses
+    // the touches that follow as an inconsistent stream (API 37). The mark tells the next agent which to cancel.
+    private static final File FINGERS_MARK = new File("/data/local/tmp/phonedriver-fingers");
+
+    private static void markFingers(Pointer[] ps) {
+        // A hidden display goes with its agent, and its fingers with it.
+        if (Hidden.active()) {
+            return;
+        }
+        Pointer[] inOrder = ps.clone();
+        Arrays.sort(inOrder, (a, b) -> Integer.compare(a.t[0], b.t[0]));
+        StringBuilder ids = new StringBuilder();
+        for (Pointer p : inOrder) {
+            ids.append(p.id).append(' ');
+        }
+        try {
+            Files.write(FINGERS_MARK.toPath(), ids.toString().getBytes(StandardCharsets.US_ASCII));
+        } catch (IOException e) {
+            System.err.println("fingers mark: " + e);
+        }
+    }
+
+    // An agent from before the mark left none, so the first agent that has run on a device asks Android, once, which
+    // fingers injection still holds. `dumpsys input` takes 33 to 44 ms (API 37).
+    private static final File FINGERS_ASKED = new File("/data/local/tmp/phonedriver-fingers-asked");
+    private static final Pattern HELD = Pattern.compile("DeviceId\\(-1\\):\\[touchingPointers=\\[(.*?)\\]");
+    private static final Pattern HELD_ID = Pattern.compile("Pointer\\(id=(\\d+)");
+
+    static void liftFingersLeftByAnEndedAgent() {
+        try {
+            if (FINGERS_MARK.exists()) {
+                String ids = new String(Files.readAllBytes(FINGERS_MARK.toPath()), StandardCharsets.US_ASCII);
+                List<Integer> marked = new ArrayList<>();
+                for (String id : ids.trim().split(" ")) {
+                    marked.add(Integer.parseInt(id));
+                }
+                lift(marked);
+                FINGERS_MARK.delete();
+            } else if (!FINGERS_ASKED.exists()) {
+                lift(heldByInjection());
+            }
+            FINGERS_ASKED.createNewFile();
+        } catch (IOException | NumberFormatException e) {
+            System.err.println("fingers left down: " + e);
+        }
+    }
+
+    private static void lift(List<Integer> ids) {
+        List<Pointer> left = new ArrayList<>();
+        for (int id : ids) {
+            Pointer p = new Pointer();
+            p.id = id;
+            left.add(p);
+        }
+        // A cancel has to name exactly the fingers that are down, and a later one may not have landed yet.
+        while (!left.isEmpty() && !cancel(left, SystemClock.uptimeMillis())) {
+            left.remove(left.size() - 1);
+        }
+    }
+
+    /** The pointers injected touches hold on the main display now, from the first touch state `dumpsys input` prints. */
+    private static List<Integer> heldByInjection() throws IOException {
+        Process dumpsys = new ProcessBuilder("dumpsys", "input").redirectErrorStream(true).start();
+        TreeSet<Integer> ids = new TreeSet<>();
+        try (BufferedReader out = new BufferedReader(
+                new InputStreamReader(dumpsys.getInputStream(), StandardCharsets.UTF_8))) {
+            boolean states = false;
+            boolean main = false;
+            for (String line = out.readLine(); line != null; line = out.readLine()) {
+                if (line.contains("TouchStatesByDisplay:")) {
+                    states = true;
+                } else if (states && line.contains("CursorStatesByDisplay")) {
+                    break;
+                } else if (states && line.contains("LogicalDisplayId ")) {
+                    main = line.trim().equals("LogicalDisplayId 0:");
+                } else if (states && main) {
+                    for (Matcher held = HELD.matcher(line); held.find();) {
+                        for (Matcher id = HELD_ID.matcher(held.group(1)); id.find();) {
+                            ids.add(Integer.parseInt(id.group(1)));
+                        }
+                    }
+                }
+            }
+        } finally {
+            dumpsys.destroy();
+        }
+        return new ArrayList<>(ids);
+    }
+
     static void gesture(JSONArray pointers) throws JSONException {
         TreeSet<Integer> times = new TreeSet<>();
         Pointer[] ps = parse(pointers, times);
+        markFingers(ps);
         List<Pointer> active = new ArrayList<>();
         long start = SystemClock.uptimeMillis();
         long downTime = 0;
@@ -193,6 +292,7 @@ final class Input {
                 active.remove(p);
             }
         }
+        FINGERS_MARK.delete();
     }
 
     /** Takes every finger still down off the glass, past the stop: it ends what was already there. */
@@ -200,14 +300,19 @@ final class Input {
         if (active.isEmpty()) {
             return;
         }
-        MotionEvent ev = motion(MotionEvent.ACTION_CANCEL, active, downTime, SystemClock.uptimeMillis());
+        cancel(active, downTime);
+        active.clear();
+        FINGERS_MARK.delete();
+    }
+
+    private static boolean cancel(List<Pointer> fingers, long downTime) {
+        MotionEvent ev = motion(MotionEvent.ACTION_CANCEL, fingers, downTime, SystemClock.uptimeMillis());
         try {
             aim(ev);
-            ServiceManager.getInputManager().injectInputEvent(ev, FINISH);
+            return ServiceManager.getInputManager().injectInputEvent(ev, FINISH);
         } finally {
             ev.recycle();
         }
-        active.clear();
     }
 
     private static void send(int action, List<Pointer> active, long downTime, long at, boolean finish) {

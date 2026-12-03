@@ -81,7 +81,7 @@ pub async fn read_packet<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<WirePack
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("H.264 decode failed: {0}")]
-pub struct DecodeError(String);
+pub struct DecodeError(pub(crate) String);
 
 pub struct Decoder(openh264::decoder::Decoder);
 
@@ -113,10 +113,35 @@ impl Decoder {
     }
 }
 
+/// openh264 as it is given the iOS display stream.
+pub struct DisplayStream(Decoder);
+
+impl DisplayStream {
+    pub fn new() -> Result<DisplayStream, DecodeError> {
+        Decoder::new().map(DisplayStream)
+    }
+
+    /// [`Decoder::decode`], for the pictures of that stream.
+    pub fn decode(&mut self, annex_b: &[u8]) -> Result<Option<Frame>, DecodeError> {
+        self.0.decode(&crate::sps::as_baseline(annex_b))
+    }
+}
+
 fn tight(plane: &[u8], stride: usize, w: usize, h: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(w * h);
     for row in 0..h {
         out.extend_from_slice(&plane[row * stride..row * stride + w]);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn openh264_gives_the_pictures_ffmpeg_gives_on_a_capture_of_the_ios_stream() {
+        let mut decoder = DisplayStream::new().unwrap();
+        crate::ipad::gives_ffmpegs_pictures(|unit| decoder.decode(unit).unwrap());
+    }
 }

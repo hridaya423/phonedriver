@@ -37,6 +37,8 @@ pub struct RawWindow {
     pub package: Option<String>,
     pub layer: i32,
     pub bounds: Rect,
+    /// The window's title, which the Android agent sends only for a window with no package.
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -83,6 +85,8 @@ bitflags! {
         const EXPANDED = 1 << 11;
         const COLLAPSED = 1 << 12;
         const SHOWING_HINT = 1 << 13;
+        /// The value was cut by the device and ends with `…`. No wire letter names it.
+        const CUT_VALUE = 1 << 14;
     }
 }
 
@@ -180,6 +184,7 @@ struct WireWindow {
     #[serde(default)]
     layer: i32,
     bounds: [f32; 4],
+    title: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -323,6 +328,29 @@ impl RawTree {
         Self::from_wire(wire, scale, Platform::Android)
     }
 
+    /// A line per window, for the trace: package, kind, layer, bounds, how many nodes were read in it, and its title
+    /// where the device sent one.
+    pub fn window_list(&self) -> Vec<String> {
+        self.windows
+            .iter()
+            .map(|w| {
+                let nodes = self.nodes.iter().filter(|n| n.window == w.id).count();
+                let title = w.title.as_ref().map(|t| format!(" {t:?}"));
+                format!(
+                    "{} {} layer {} [{:.0},{:.0},{:.0},{:.0}] {nodes} nodes{}",
+                    w.package.as_deref().unwrap_or("-"),
+                    w.kind,
+                    w.layer,
+                    w.bounds.x,
+                    w.bounds.y,
+                    w.bounds.x + w.bounds.w,
+                    w.bounds.y + w.bounds.h,
+                    title.unwrap_or_default()
+                )
+            })
+            .collect()
+    }
+
     /// Parses a runner `snapshot` reply. Bounds are already points.
     pub fn from_ios_json(json: &str) -> Result<RawTree, ParseError> {
         let wire: WireTree = serde_json::from_str(json)?;
@@ -337,6 +365,7 @@ impl RawTree {
                 id: w.id,
                 kind: w.kind,
                 package: w.package,
+                title: w.title,
                 layer: w.layer,
                 bounds: ltrb(w.bounds, scale),
             })
@@ -519,6 +548,14 @@ fn node(
         }
         Platform::Ios => (text.or(desc), state.or(range_text)),
     };
+    let (value, cut) = match value {
+        Some(v) if platform == Platform::Ios && v.encode_utf16().count() == IOS_VALUE_UNITS => {
+            let kept = v.strip_suffix(char::REPLACEMENT_CHARACTER).unwrap_or(&v);
+            (Some(format!("{kept}…")), true)
+        }
+        value => (value, false),
+    };
+    flags.set(NodeFlags::CUT_VALUE, cut);
     // Flutter's Slider says its value only in its description (`30%`, Flutter 3.50 on API 37).
     let (label, value) = match (label, value) {
         (Some(l), None) if role == Role::Slider && amount(&l) => (None, Some(l)),
@@ -547,6 +584,12 @@ fn node(
     })
 }
 
+/// The UTF-16 units iOS gives of an element's value. Seen on the iOS 26.5 Simulator, through the accessibility
+/// translator and through XCTest: a longer value arrives cut there with nothing to say so, while a label arrives
+/// whole (decision D802). A value of exactly this length is taken for cut: without the mark, the part of a secret
+/// before the cut passes every mask.
+pub const IOS_VALUE_UNITS: usize = 512;
+
 fn amount(text: &str) -> bool {
     let t = text.trim();
     t.strip_suffix('%')
@@ -559,7 +602,7 @@ fn amount(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::element::{Actions, Role};
+    use crate::element::{Actions, ElementState, Role};
     use crate::geometry::{Rect, Scale};
 
     const FIXTURE: &str = include_str!("../tests/fixtures/android/handmade_settings.json");
@@ -587,6 +630,45 @@ mod tests {
         let page = r#",{"p":1,"cls":"XCUIElementTypeTextField","text":"Name","b":[16,120,386,160],"f":"vVe"}"#;
         assert!(!tree(page).web_view_unreadable());
         assert!(tree("").web_view_unreadable());
+    }
+
+    #[test]
+    fn an_ios_value_of_512_utf16_units_is_marked_as_cut() {
+        let read = |value: &str| {
+            let tree = RawTree::from_ios_json(&format!(
+                r#"{{"nodes":[{{"p":-1,"cls":"XCUIElementTypeTextField","text":"Note","sd":{},"b":[0,0,100,40],"f":"vVeE"}}]}}"#,
+                serde_json::json!(value)
+            ))
+            .unwrap();
+            let node = tree.nodes[0].clone();
+            let element = crate::prune::prune(&tree)[0].state;
+            assert_eq!(
+                node.flags.contains(NodeFlags::CUT_VALUE),
+                element.contains(ElementState::CUT)
+            );
+            (
+                node.value.unwrap(),
+                node.flags.contains(NodeFlags::CUT_VALUE),
+            )
+        };
+        let a = |n: usize| "a".repeat(n);
+        assert_eq!(read(&a(511)), (a(511), false));
+        assert_eq!(read(&a(512)), (format!("{}…", a(512)), true));
+        let pair = format!("{}\u{1f600}", a(510));
+        assert_eq!(read(&pair), (format!("{pair}…"), true));
+        let halved = format!("{}\u{fffd}", a(511));
+        assert_eq!(read(&halved), (format!("{}…", a(511)), true));
+        // Seen on the iOS 26.5 Simulator through the translator: an emoji lying across units 511 and 512 came whole.
+        assert_eq!(read(&a(618)), (a(618), false));
+        let android = RawTree::from_android_json(
+            &format!(
+                r#"{{"windows":[],"nodes":[{{"p":-1,"w":1,"cls":"android.widget.EditText","text":"{}","b":[0,0,100,40],"f":"vVeE"}}]}}"#,
+                a(512)
+            ),
+            Scale { density: 1.0 },
+        )
+        .unwrap();
+        assert_eq!(android.nodes[0].value, Some(a(512)));
     }
 
     #[test]
@@ -859,7 +941,7 @@ mod tests {
     fn decodes_every_flag_letter() {
         let json = r#"{"windows":[],"nodes":[{"p":-1,"w":1,"cls":"android.widget.EditText","b":[0,0,10,10],"f":"vVcCeEFsPSHXxh"}]}"#;
         let t = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
-        assert_eq!(t.nodes[0].flags, NodeFlags::all());
+        assert_eq!(t.nodes[0].flags, NodeFlags::all() - NodeFlags::CUT_VALUE);
         assert_eq!(t.nodes[0].role, Role::SecureField);
     }
 

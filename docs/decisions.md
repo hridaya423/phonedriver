@@ -212,7 +212,7 @@ Each decision records the choice, the alternatives it beat, and the evidence tha
 
 **Amended 2026-11-19 (#15, item 12).** Replies are traced as returned: a summary (`tapped @e6 "Busy"`) or an error (`no element matches "Pay €49.99"`) can name text from the screen without `--trace-full`. Only request params and observation text follow the flag. The docs said otherwise and now say this. Reopen if traces must be safe to share without reading them first; the shape would be to record an error's `code_name` instead of its message and drop quoted labels from summaries.
 
-## D17. Android support is a cargo feature of the CLI, on by default
+## D862. Android support is a cargo feature of the CLI, on by default (2026-11-06; numbered D17 until 2026-12-03, a duplicate of the batching D17)
 
 **Choice.** `phonedriver` has a feature `android` (default) that pulls in `phonedriver-android`, whose build script packs the on-device agent jar. `cargo build --release -p phonedriver --no-default-features` builds an iOS-only binary that needs no Android SDK, `d8` or JDK; it has no adb source and `phonedriver doctor` skips the Android checks. The default build is unchanged and still packs the jar. `android-agent/build.sh` checks its tools first and, in one message, names each one that is missing, what it found, and the four ways out (install, `ANDROID_HOME`/`ANDROID_BUILD_TOOLS`, `PHONEDRIVER_AGENT_JAR`, `--no-default-features`).
 
@@ -222,7 +222,7 @@ Each decision records the choice, the alternatives it beat, and the evidence tha
 
 **Reopen if.** Releases attach `phonedriver-agent.jar`, which would let a source build skip the SDK without losing Android.
 
-## D18. A device that cannot be driven yet is not the default; a missing signing team is a user action
+## D863. A device that cannot be driven yet is not the default; a missing signing team is a user action (2026-11-06; numbered D18 until 2026-12-03, a duplicate of the CLI-verbs D18)
 
 **Choice.** With several devices connected and none named, the daemon picks the one device that has no blocker. Only the physical iOS source reports a blocker: a Runner-tier iPhone or iPad while no signing team is found (`PHONEDRIVER_TEAM` unset and, since D49, no single team among this Mac's certificates). So a paired iPhone with no team no longer makes a booted Simulator "ambiguous", and a Simulator is chosen over it. With one device connected it is still the default, because the error that follows (`NeedsUser(SetSigningTeam)`, exit 3) is the useful answer. With two ready devices, or none ready, the answer stays `AmbiguousDevice`.
 
@@ -1853,6 +1853,8 @@ The GitHub Action passes `--any-build`: it installs the build under test before 
 **Amended 2026-12-02: tests that write an agent config cannot reach the owner's.** A test of `init` once wrote the owner's real VS Code `mcp.json` on win-pc because `APPDATA` was unset. Every such test now runs inside `tests/support/scratch.rs::env` (HOME, USERPROFILE, APPDATA, LOCALAPPDATA, CODEX_HOME and XDG_CONFIG_HOME in one scratch folder, which it names in `PHONEDRIVER_SCRATCH_ROOT`), and `init`'s writers (`in_file`, the Claude and Codex config, the skill) refuse a path outside that root when the variable is set; the test `init_refuses_a_config_outside_the_scratch_root_and_writes_nothing` has the red and the green.
 
 ## D117. Notifications are listed and waited for from the platform's list, not the shade (2026-11-24, #52)
+
+**Amended by D788:** Android no longer reads or parses the dump. **By D856:** Android 8 and 9 read it again, one package at a time.
 
 **Choice.** `Device::notifications()` returns `Notices {now_ms, notices}`, newest first, each with package, title, text, post time on the device's clock, and whether it is ongoing. Android runs `date +%s; dumpsys notification --noredact` in the agent's shell and parses the `Notification List` section (`crates/android/src/notifications.rs`); a group summary with no text of its own is dropped. Every other device answers `Unsupported`. The daemon method `notifications {app?, limit?}` renders a line each. `WaitCondition::Notification {pattern, app?}` polls once a second for a notification posted since the session's last action began (at most 120 s back; since the wait began when the session has done none) whose title or text holds one of the words. Its reply's summary names the app and `rows` holds the line. CLI `notifications` and `wait notification:"text"`; MCP `snapshot` with `notifications` and `wait` with `notification`.
 
@@ -8178,6 +8180,8 @@ Both kinds of kill appear on that PC's graphics path without the controller, and
 
 **Choice.** The client reads the address, opens it on the other device while the field is still rising, then asks `beam_read close`, which taps Close and taps it again 600 ms later while the field is still there, for 3 s. The field is also closed when the open fails or the address is refused. A reply says when it stayed open. A field that was already open when `beam` came is read and left.
 
+**Order changed by D789:** the close now runs beside the open.
+
 **Rejected.** A fixed wait before Close (0.7 s added to every beam). Judging by the button's bounds, which are final in the tree while the field still moves: built first and seen to fail.
 
 ## D714. An Android device's link is the web page in front, as `page` reads it (2026-12-02)
@@ -8255,6 +8259,104 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Evidence.** The pinning test failed on `Capabilities::all()` with `FIELD_SET` in the list. Live on an API 37 emulator on a Windows PC: `ok typed into @e9 · verified`, the testbed logged `"field":"password","len":14`, the reply, the files under the daemon's home and the device log held the secret 0 times, and a plain `type` into that field was refused with the password-field error.
 
+## D815. An iPhone's Safari is read as a Simulator's, through the runner (2026-12-02)
+
+**Choice.** `beam_read url` on an `ios:` device does the taps of D712 and D713 on the runner's tree. This replaces D718's refusal of `ios:` devices. A device without `OPEN_URL`, the tier with nothing installed, is refused: its tree comes from another service and was not seen to name Safari's bar.
+
+**Evidence.** With `PHONEDRIVER_SIM_RUNNER=1`, so that a Simulator is read through XCTest as a phone is, iOS 26.5: 5 of 5 beams shown in Chrome's address bar and Safari's field closed each time; the read took 267 to 294 ms and the close 187 to 204 ms in the daemon's trace. The commands took 2.2 to 3.9 s after the first, on a host with five builds beside the emulator.
+
+**On the test iPhone** (13 Pro Max, iOS 27.0.1, cable; emulator API 37 on a Windows PC through an SSH tunnel): Safari to Chrome, 10 of 10 shown in Chrome's address bar and Safari's field closed 10 of 10; command start to exit median 2.48 s, worst 2.61 s, best 2.28 s (guest load 1.70 at the start, 2.53 at the end; the Mac's load 7.7 to 10.3). The plan's 2 s is not met. In the daemon's trace the read took 961 ms and the close 971 ms at the median of 11, and the one open on the emulator that was read there 516 ms. Close sent at once after the read and 500 ms after it took the same (958 to 1,080 ms, and one of 2,011 ms), so on this phone the first Close lands and the time is XCTest's.
+
+**Rejected here, built as D789:** closing while the other device opens.
+
+**Rejected.** Replying before the field is closed: it would meet 2 s, and the reply could no longer say that the field stayed open.
+
+## D816. A physical iPhone's clipboard goes through the pasteboard service in both tiers (2026-12-02)
+
+**Observed.** The runner tier refused `clipboard` on a phone. The no-install tier has read and written it since D144, through `com.apple.coredevice.pasteboardservice`, and no `Allow Paste` prompt showed on an iPhone then. The runner is an app, and iOS asks the person before an app reads what another app copied.
+
+**Choice.** The runner tier opens a CoreDevice tunnel on the first `clipboard` call and uses the same client, which names its source on every write. The tunnel is kept, and dropped after a call that fails other than by refusal. Over Wi-Fi from a Mac there is none (the lockdown services close, D47), and a phone that lists no such service is refused with that. A read the device withholds (error 26006) is now a refusal that says what it may hold; it used to read as an empty clipboard.
+
+**Rejected.** `UIPasteboard` in the runner: the prompt would be the person's to answer on every read.
+
+**Evidence** on the test iPhone: an emulator's clipboard beamed to it and pasted from the testbed's edit menu (the testbed logged the exact 27 characters), and text copied there from the edit menu beamed to an emulator and pasted (the emulator testbed logged the exact 27 characters). No `Allow Paste` prompt showed. After a secret was typed and copied there, the clipboard beam was refused and the emulator's clipboard kept its text.
+
+## D773. No screenshot is put on an iPhone (2026-12-02)
+
+**Choice.** `beam screenshot` to an `ios:` device is refused before anything is read. `files push` takes no iOS device, and phonedriver has no other way into an iPhone's photos or Files. A screenshot from an iPhone goes where any other does.
+
+**Evidence** on the test iPhone: 375x812, 37,670 bytes, in an emulator's `Pictures` and media index in 0.96 s; the pulled file showed the testbed's screen. The beam onto the phone was refused. After a secret was typed into the testbed there, the beam off it was refused and no picture was added.
+
+## D789. `beam url` closes Safari's field while the other device opens the address (2026-12-02)
+
+**Observed** on the 13 Pro Max (D815): reading the address took 961 ms at the median, closing the field 971 ms and the open on an emulator 516 ms, one after another: 2.48 s a beam against the plan's 2 s.
+
+**Choice.** The client opens a second connection of the same session and sends `beam_read close` on it while `open` runs on the first. It replies after both, so a field that stayed open is still said in a `hint:` and the exit code is the open's. This replaces the order in D713. D713's second Close stays.
+
+**Measured**, Safari on an iOS 26.5 Simulator to Chrome on an API 37 emulator, 20 beams with each client, blocks of 10 taken in turn on one daemon: 1.23 s at the median (worst 1.74) against 1.39 s (worst 2.57). All 40 showed in Chrome's address bar and left Safari's field closed, with no `hint:`. In the daemon's trace the close takes 899 ms at the median when sent as the read returns and 212 ms when sent after the open: the first Close is dropped that early (D713) and the one 600 ms later lands. Read to last of open and close went from 1,352 ms to 1,194 ms. The saving on a Simulator is therefore far smaller than the open. Android to the Simulator with the new client: 10 of 10 addresses in Safari's field, 1.53 s at the median, worst 1.73; that direction has no field to close.
+
+**Not run again on the phone.** There the close took about 1 s whether sent at once or 500 ms later (D815), so the first Close lands. Read, close and the client's own time put a beam near 1.96 s. That is an estimate with no margin to speak of: the run that was made had a median of 2.48 s and missed the plan's 2 s.
+
+**Rejected.** Replying before the field is closed. Holding the first Close back on a Simulator until it would land: about 0.1 s is left to save there, for a wait that depends on the host's speed.
+
+## D801. An address iOS may have cut is not beamed (2026-12-03)
+
+**Observed** on an iOS 26.5 Simulator, read through the accessibility translator and through XCTest: Safari's focused field hands over its first 512 UTF-16 units, and nothing says that there was more. Addresses of 513, 633 and 4,000 characters arrived as 512; `beam` replied `ok` and opened the cut address. A `--secret` that began at character 500 passed the check, which looks for the whole of it, and 12 of its 20 characters reached the reply and the emulator. One case was not cut: with an emoji lying across units 511 and 512 the translator handed over the whole value (618 and 1,118 characters), and through XCTest the Simulator answered every read as `disconnected` until the field was closed.
+
+**Choice.** A field value of 512 UTF-16 units or more is not taken for an address: the daemon hands the client none of it, and the client refuses and closes the field. The secret check therefore runs on whole addresses only. A whole address that long (the emoji case) is refused with the rest.
+
+**Rejected.** `beam` tapping `Copy` in the field's edit menu: it replaces the person's clipboard, and phonedriver reads and writes text only, so a picture or anything else held there could not be put back. The field's label is `Address` and the closed bar holds the host, so neither has the rest.
+
+**Evidence**, the build before and the build after on one Simulator and one API 37 emulator: a 633-character address, `ok` with 512 of them before, refused after with the field closed and nothing opened; a 511-character one arrived equal; 512 and 513 refused; the same through XCTest. The secret case: 12 of 20 characters in the reply and in the other device's page before, none after. Copied in Safari by its own menu, then `beam … clipboard`: all 633 characters on the emulator, equal.
+
+**Limits.** No iPhone's field was measured; the same limit is applied there. A page that holds an address this long is read whole by nothing here but the clipboard.
+
+## D802. An iOS value of 512 UTF-16 units is marked as cut (2026-12-03)
+
+**Observed** on an iOS 26.5 Simulator, through the accessibility translator and through XCTest: an element's value longer than 512 UTF-16 units arrives as its first 512, and nothing says that there was more; a label arrives whole. The secret mask looks for the whole of a `--secret`, and for its head only before the `…` of a text that was cut, so a secret lying across unit 512 passed it: `--json snapshot` showed 12 of 20 characters.
+
+**Choice.** Where an iOS tree is read, which the Simulator, the runner, the tier with nothing installed and the alerts all share, a value of exactly 512 units ends with `…`, and the element is flagged as cut. A trailing U+FFFD, the half of a pair the cut split, is dropped first. The mask then does what it does for any cut text, in every reply, trace and saved step. What compares a value or types it back takes it without the mark: the check after `type`, `check` and `assert value`, `set`'s test of what a field already holds, the erase before a replace, the text a `--mode set --append` is added to, and the rule that does not print a long value beside the label it starts. `teach` and `ghost` save a cut value a person typed as a blank with no example, since what they typed is not known whole.
+
+**Rejected.** Marking in the runner: the translator's reads do not pass through it. Marking every value of 512 units or more: a longer value is a whole one, and the whole-secret mask covers it. A mark that no user text could end with: the flag already says which `…` is phonedriver's.
+
+**Limits.** One or two characters of a split secret still show, as before any `…`. A value that is exactly 512 units long reads with the `…`. Setting a cut field in place keeps only the 512 units iOS gave before the new text: on a Simulator `type --secret --append` into Safari's field lost the 81 characters past them and answered `ok`, as the build without the mark did. Typing past about 512 characters into a field there is refused after 528, in both builds. An emoji lying across units 511 and 512 reads whole through the translator, so it is neither cut nor marked; through the runner that read failed, and the runner's side of it must hand over 512 units, U+FFFD in place of the half, for the mark to apply. No physical iPhone's value was measured; the same rule is applied there. Android's values are not cut and are not marked.
+
+**Evidence.** One iOS 26.5 Simulator, a 520-character address in Safari's open field with a 20-character `--secret` from character 500, the build without the mark and the build with it, through the translator and through XCTest. `--json snapshot` showed 12 of the 20 before, and `•••…` after, the element flagged `CUT`. In neither build did `snapshot`, `find`, `check`, the replies of `open`, `tap`, `save` and `why`, or any file under the home (the full trace, the saved steps, the `why` page) hold its first 4 characters. Through the translator, 512 characters typed stayed `verified`, `check --equals` with the 512 iOS gave of a longer value passed, and replacing a cut value with a short one was verified, in both builds.
+
+## D803. Nothing is added to, or erased key by key from, a field iOS cut (2026-12-03, amends D802)
+
+**Observed** on an iOS 26.5 Simulator: `type --secret --append` into Safari's field holding a 600-character address set the field to the 512 units that were read and the secret, lost the 81 characters after them and answered `ok`. A local server was asked for 527.
+
+**Choice.** With nothing typed, the daemon refuses, where the field's value is flagged cut: `--append`; a write of the whole field that adds to what it holds (a secret on a Simulator, `--mode set`, with or without `--append`); and, on the tier with nothing installed, a replace or clear, which there is one backspace per character read and leaves what was not read. Each refusal names what to do instead. Elsewhere a replace depends on nothing it read and goes on: a Simulator's own field is emptied in place, and the runner answers more than 32 backspaces with select-all and one delete.
+
+**Rejected.** Refusing a replace on every device that empties a field with backspaces: on the runner it empties the whole field. Sending backspaces until the value stops being cut: the count rests on reads that cannot see the end of the field, and a refusal cannot delete more than was meant. Letting `--append` type as keys: it loses nothing, but the reply could not say whether it landed.
+
+**Live** (one iOS 26.5 Simulator, the build before and after). Safari's field with a 600-character address, `type --secret --append`: before, `ok` and the server was asked for 527; after, refused and asked for all 600. A web textarea of 2,000: `--append` added 8 and read `NOT verified` before, refused after with all 2,000 kept; tap then `type --mode paste` with no target left 2,008; a replace left `new` on the translator and the XCTest tiers.
+
+**Limits.** A field of exactly 512 units is flagged too and refused the same. A Command-A that an app does not take leaves the field as it was, and the reply is then `NOT verified` unless the new text begins with those 512 units.
+
+## D859. Past 512 characters a Simulator types in one paste or not at all (2026-12-03, amends D626)
+
+**Observed** on an iOS 26.5 Simulator: typing 600 characters stopped after 528 with `did not show the 16 characters just sent`, because each run waits for the field to grow and iOS reads back 512.
+
+**Choice.** Text whose runs would have to be seen past unit 512 is refused before anything is sent. `--mode paste`, asked for by name, sends it as one request to the runner with no waiting. Whatever the device, where the field should now hold more than 512 units and the cut value is the start of it, the reply is neither verified nor not verified and says what was not checked.
+
+**Rejected.** Going on past 512 on the check of the app in front alone, as text with a line end does: it types the whole text, but the refusal is what keeps text out of an app that comes up unseen, and D626 chose that. Making every `paste` one request: `paste` is the default.
+
+**Live.** 600 characters into the address field and into the textarea: before, both forms stopped at 528 and left a partial value; after, the default is refused with the field unchanged, and `--mode paste` replies neither way while a local server received the 600 sent.
+
+**Limits.** An app that comes up during the one paste can receive part of it. No route here reads a whole value, so nothing past 512 is checked.
+
+## D860. One or two characters of a secret before an iOS cut are dropped where the screen is read (2026-12-03, amends D802)
+
+**Observed.** The mask for a cut text takes the start of a secret from 3 characters on, so that a text ending `…` does not lose its last letter to every secret. Before iOS's cut that left 1 or 2 characters, and any number of a card number the field showed in groups.
+
+**Choice.** Only a value flagged cut is known to end where iOS cut it, and the flag is gone from a finished reply, so the daemon drops that end as it reads the screen: the longest end of the value that begins a remembered secret, separators aside, unless the mask takes it as it is. No `•••` stands in its place.
+
+**Live.** A 20-character secret with its first 2 characters before the cut of a textarea: `--json snapshot` showed them before and not after, translator tier; not after on the XCTest tier. No file under the home held them after.
+
+**Limits.** A value that happens to end in a secret's first letter loses it. A secret under 4 characters is not remembered (D70). A text phonedriver itself shortens, such as a long label in a snapshot line, still masks from 3 characters only. A secret the app shows in another case is not matched.
+
 ## D719. On iOS `perf` reads the app's memory and no frame times, and its replies say which (2026-12-02)
 
 **Question.** Neither the Simulator nor an iPhone gives an app's frame times as `dumpsys gfxinfo` does. Does `perf` refuse on iOS, or answer with what is there?
@@ -8322,6 +8424,10 @@ A restarted app said so on both; a baseline of an app that was not running said 
 
 **Limits.** The files are Apple's own and were read on iOS 26.5 only; another release that stores them differently lists nothing or answers that a file cannot be read. A notification the person cleared is gone from the file.
 
+**Seen on iOS 27.0** (2026-12-03). `simctl push` to an app not allowed to notify fails there (`UNErrorDomain` 2003, `Source is not authorized`). Once the app was allowed, the files read as on 26.5: `notifications` listed both pushes and `watch-phone` fired for each.
+
+**Added 2026-12-03.** On an iOS 27.0 Simulator `simctl push` refuses an app that has no notification permission (`Source is not authorized`), as a review of this work measured. What is said above of an app that never asked holds on iOS 26.5 only.
+
 ## D732. What counts as new (2026-12-02, #62)
 
 **Choice.** A notification fires when it was not up at the look before: its identity is the platform's key, its post time, its title and its text, so the same tag posted again fires again. An ongoing notification (a download, a call) is identified by its key alone and fires once however often it rewrites itself. A text or an app fires when it appears: it must be missing from two looks in a row before it can fire again, and a look the device could not answer counts for nothing. What is already there at the first look never fires, and the first line says so.
@@ -8345,6 +8451,8 @@ A restarted app said so on both; a baseline of an app that was not running said 
 **Why.** Measured on an API 37 emulator, asking both every 150 ms: the agent's answer for the app in front was none for about 1.3 s after a launch and for most of a 2 s stay on the home screen. With that answer the first live run fired 1 time in 10.
 
 ## D735. A notification's text ends only where the dump's next field begins (2026-12-02, #62, amends D117)
+
+**Replaced by D788:** the rule rested on the dump's indentation, which a notification's sender can write.
 
 **Choice.** A line after the first of an `android.title`, `android.text` or `android.bigText` is part of it until a line at the dump's own indentation starts the next `android.` key, or its closing brace.
 
@@ -8580,9 +8688,9 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Limits.** An agent whose daemon was killed lives 10 s longer than before. `setsid` and the survival were seen on API 37 emulators; on API 26, on a vendor's Android and over a physical cable they are not proven.
 
-## D821. A call cut by a lost connection is run again only when that cannot do anything twice (2026-12-03, #11, extends D697)
+## D821. A call cut by a lost connection is run again only when that cannot do anything twice (2026-12-03, #11, extends D697, amends D741)
 
-**Choice.** Each request that reaches the device's input counts. A call whose connection was lost is run again, once, over a connection that answers, when the count has not moved since it began, or when running it twice ends the same (a call that only looks, `check`, `launch` with `restart`). Any other call fails and says so: `moved from X to Y while this call was being carried out (...). What it sent may or may not have landed: `snapshot` before repeating it`, or, when the same connection came back, `the connection was lost and opened again while this call was being carried out`. Two losses that took 30 s to be told are told at once: a request made after the control stream ended fails without being written, and a `wait` whose connection goes reads the tree then and not at its time limit.
+**Choice.** Each request that reaches the device's input counts. A call whose connection was lost is run again, once, over a connection that answers, when the count has not moved since it began, or when running it twice ends the same (a call that only looks, `check`, `launch` with `restart`). Any other call fails `interrupted` and says where the device went: an action keeps D741's message, followed by `; moved from X to Y`, or `; the connection was lost and opened again` when the same connection came back; any other call says `moved from X to Y while this call was being carried out (...). What it sent may or may not have landed: `snapshot` before repeating it`. A `type` is answered by its field first (D740), read over whichever connection answers. A call that ends `interrupted` keeps the connection it ended with: letting go of one opened since the loss would say goodbye and end a lane's hidden screen (D820). Two losses that took 30 s to be told are told at once: a request made after the control stream ended fails without being written, and a `wait` whose connection goes reads the tree then and not at its time limit.
 
 **Measured** on 2026-12-03 before the last two: a tap's settle ran 30.4 s after the connection it used was gone, and a `wait` with a 30 s limit took 60.4 s to move.
 
@@ -8607,3 +8715,549 @@ The testbed logged the 20 taps of each block in the order sent.
 **Choice.** Nothing is started on a device because it appeared, whether or not phonedriver drove it before.
 
 **Why.** The most it could save is a connect: over 34 snapshots that had to connect on API 37 emulators on 2026-12-03 the connect took a median 3.4 s (0.5 to 6.6 s), once a session. Starting the agent unasked takes the device: it writes the owner line another daemon respects (D34), replaces an older agent, and runs a process and an encoder on a phone no one has asked about, against D696. Following a held device to its other connection (D819) is where a second connect was paid in the middle of work, and that is done.
+
+## D775. A request's path is left out once a password or code field was on screen (2026-12-02)
+
+**Observed.** `logs --net` printed a path that held a password a person had typed on the phone. phonedriver never reads such text (the field shows dots), so D70's mask cannot know it. D651 closed this for `ghost` only.
+
+**Choice.** From the first screen of a session with a password, code or card-code field on it, empty or not, every reply line that would show a request's path shows `(path left out)` instead of host, path and query: `logs --net`, an action's `net` lines, `wait request:`, and `assert net clean` / `net seen`. The method, status and time stay, and matching still reads the whole path. `logs --net --paths` (MCP `paths`, hidden like `net`) prints them. A list that left paths out ends with a line that says so. The orchestrator asked for `logs --net`; the other three print the same line from the same log, so leaving them would have kept the leak.
+
+**Limits.** As D651: a field seen before the session opened, or only while no screen was read (a person typing during a takeover), does not count.
+
+**Proof.** `--test all requests::once_a_password_field_was_on_screen_request_paths_are_left_out_unless_asked`, red then green.
+
+## D776. An install over the app in front answers once the app is back (2026-12-02)
+
+**Observed** (API 37 emulator). `apps install` over the app in front answered `ok installed` after about 1 s while Android 17 had `com.android.wm.shell.packageupdate.PackageUpdateActivity` ("Updating...") on the screen; it started the app again about 1 s later, without the extras it was launched with, and the window of the update screen lay over it until about 2.5 s after `pm install` returned. The next `tap` failed in 2 of 3 runs.
+
+**Choice.** The daemon notes the app in front (never the home app) and its `updated_at` token (`lastUpdateTime` on Android; other devices have none). When the install changed that token, it waits until the app is in front with its window on top and the screen has settled, and the reply says Android stopped and started it, without the extras or link it was opened with. With another app or the home screen in front for 4 s the reply says the app closed; after 20 s it says it was not back. The session's last screen is dropped.
+
+**Limits.** The closed and not-back replies are proven on the fake only: the shared emulators are API 37, which starts the app again. An install over an app that is not in front is unchanged.
+
+**Proof.** `--test all daemon::an_install_over_the_app_in_front`, three tests, red then green. Live, API 37: the tap right after `apps install` reached the testbed (its event log) in 3 of 3 runs, 1 of 3 before.
+
+## D777. A claim that something is over the screen is traced with the window list (2026-12-02)
+
+**Observed** (API 37 emulator, guest load 5 to 12). After `Clear all notifications`, `press home` and `launch --restart`, replies said `another app (unknown) is over the screen`. "unknown" is a window with no package: its accessibility root was null. Nothing kept said which window it was, and it did not come back in 23 tries with a probe at low load.
+
+**Choice.** Each such claim (an act's reply, a snapshot's hint, a touch given up on) writes the window list it was made on to the trace under `claims`, in every trace, masked as remarks are: package, kind, layer, bounds, node count, and, for a window with no package, the title the Android agent now sends. The claim itself is unchanged until a trace names the window.
+
+**Proof.** `--test all trace::a_claim_that_a_window_is_over_the_screen_is_traced_with_the_window_list`, red then green.
+
+## D778. A lock screen Android only assumes is waited out (2026-12-02)
+
+**Observed** (API 37 emulator, lock disabled). After a System UI ANR restart, calls failed with `The device is locked`. `am crash com.android.systemui` reproduced it 9 of 9: while the new System UI has not answered, WindowManager reports the keyguard shown and secure (`dumpsys window policy` shows `showing=true` for about 2 s).
+
+**Choice.** When Android reports a secure keyguard, the agent asks the trust service (`ITrustManager.isDeviceSecure`, which reads the lock settings) whether a PIN, pattern or password is set. With none, the reply says `lock_assumed` and the host waits up to 20 s for it to go, swipes nothing, and only then fails, saying Android reports a lock screen though none is set. A touch refused mid call says System UI restarted. An agent that cannot ask answers as before.
+
+**Limits.** A SIM PIN with no screen lock reads the same way: it now waits 20 s and the error names it. A device with a PIN still reports locked while System UI restarts.
+
+**Proof.** `--test all daemon::an_assumed_lock`, two tests, red then green. Live, API 37: `am crash` then three `press home`, 12 of 12 ok; a swipe lock is still swiped away and a PIN lock still reports locked.
+
+## D779. A claim of hidden secure content is traced too (2026-12-03)
+
+**Observed** (API 37 emulator, guest load 6.5 to 12). One reply in 30 said `secure content hidden` on a screen with no secure window (also seen on the launcher and the testbed's text tab); the next read said no. The claim comes from the newest video frame being black under a window that has text, with nothing tying that frame to the tree read.
+
+**Choice.** A call that makes the claim writes it to the trace under `claims` once, with the window list and the video frame's number and how long ago the device had shown it. The claim is unchanged until a trace shows which frame it read.
+
+**Proof.** `--test all trace::a_claim_of_hidden_secure_content`, red then green. Not reproduced in the 30 load loops of D777.
+
+## D780. A request made after the agent's stream ended fails at once (2026-12-03)
+
+**Observed** (API 37 emulator). `adb -s <serial> reconnect` 0.2 to 0.5 s into `press home`: the key landed, and the call failed after 30.3 to 30.7 s, 3 of 5. The agent's control stream had ended and reported the device gone; the settle's next tree read then joined the waiting list, its write into the half-closed socket succeeded, and it waited out the 30 s reply margin (`PROBE Tree 30006 answered=false`).
+
+**Choice.** The waiting list closes when the reader ends, so a later request fails with `DeviceGone` without writing.
+
+**Proof.** `-p phonedriver-android --lib control::tests::a_request_made_after_the_agents_stream_ended`, red then green. Live: see D781.
+
+## D781. A dropped Android device says the call may have acted (2026-12-03)
+
+**Observed.** The same drop during `tap b3`: the testbed logged the tap, and the reply was `device ... disconnected`, hint `Reconnect the device`. An agent that runs it again taps twice. The Simulator's hint already says a call that was running may have acted.
+
+**Choice.** The Android hint says it too, and names `snapshot`.
+
+## D757. The no-install tier stamps its HID reports in the device's ticks (2026-12-02, amends D144)
+
+**Question.** idevice stamps the keyboard's and the touchscreen's reports with the wall clock in nanoseconds, and the tier sent keys 25 ms apart because 10 ms dropped the character after a Shift (spike I1). What unit does the device read?
+
+**Choice.** (The 800 ms wait is removed by D838.) Mach ticks of 24 MHz, counted from when the device was connected, in the 48 bits a report holds (`crates/ios/src/hid.rs`). Touch reports pass the stamp to `send_multitouch`; the keyboard's report is built here and sent to the surface that appeared when the keyboard was made, since idevice keeps that id to itself. Keys go 12 ms apart. Buttons go through Indigo, carry no stamp, and keep their 25 ms. A connection's first keyboard is given 800 ms to attach before its first report; every later one keeps D144's 300 ms.
+
+**Why.** Mach ticks are the unit the device counts in. DIYgod/pinky (Apache-2.0, `docs/notes/ios.md`, iPhone 13 mini, iOS 27): with nanoseconds every interval looked 41.7 times longer, a 12 ms key press opened the press-and-hold accent menu and swallowed the rest of the text; stamping in ticks fixed it.
+
+**Rejected.** A change to the idevice fork for a stamp on the keyboard report: a push for 20 lines that the public `send_report` already allows.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib -- hid:: the_keyboard_just_made` on the Mac mini: a second is 24,000,000 ticks, the report holds the pressed usages and the stamp where idevice puts them, and the new keyboard's surface is the one not listed before.
+
+**On the test iPhone** (13 Pro Max, iOS 27.0.1, 2026-12-02 and 03), against a build of v0.2.0 at ba77a4b0. A throwaway build that stamped in nanoseconds and sent keys 12 ms apart typed 10 of 10 texts, so the accent menu Pinky saw did not show there. Replacing a 24-character text in a third-party field with `type --mode keys`: median 3.15 s over 10, against 4.60 s, 10 of 10 verified on both. Three scrolls reached the same rows within one, and three fast swipes, run four more times on each build in turns, ended at rows 134 to 153 against 130 to 142: no difference to be told from the spread. A held touch lasted about 29 ms in the testbed's `UITouch` times on both builds, so iOS does not seem to read a touch's length from the stamp.
+
+**The first keyboard.** With the daemon stopped before each round, the first text typed came out as `HELLO World! ...` in 7 of 20 rounds on v0.2.0 (each reply said `NOT verified`) and in 4 of 18 on this branch with 300 ms: Shift stayed down until the next Shift. With a 800 ms wait 10 of 10 typed exactly and with 1500 ms 9 of 9; with the change as built, 20 of 20. With the daemon kept, the later keyboards of a connection did not latch at 300 ms, so only the first waits longer. The unit test (`the_first_keyboard_of_a_connection_is_given_longer_to_attach`) holds the two waits; the failure itself shows only on a device.
+
+**Limits.** One iPhone. Why a first keyboard is slower was not found; a daemon that connects again waits 800 ms again.
+
+## D758. A Mac decodes the iOS display stream with VideoToolbox (2026-12-02, amends D3)
+
+**Observed.** On the capture of an iPad's display stream that the tests keep (`crates/video/tests/fixtures/ipad_testbed_h264.rtp`, High profile, level 5.2), `openh264` gave pictures that differ from ffmpeg 8's from the third picture on, and the differences stayed until the capture ended: the spinning arrows on the testbed's busy screen came out broken into specks. Spike I3 had checked that `openh264` decodes the stream, not that the pictures are right. VideoToolbox gives ffmpeg's pictures on all 95, byte for byte. On the Android agent's stream (Constrained Baseline) `openh264` and VideoToolbox give the same pictures.
+
+**Choice.** On a Mac `decode_stream` decodes with `VTDecompressionSession` (`crates/video/src/vt.rs`): the parameter sets make the format description, each access unit goes in as length-prefixed NAL units and is decoded before the call returns, and the bi-planar 4:2:0 buffer is split into the three planes a `Frame` holds. A decode that fails drops the session, so the next keyframe makes a new one, and is counted and answered with a keyframe request as before. Android's stream stays on `openh264`. Linux and Windows keep `openh264` for the iOS stream too.
+
+**Rejected.** Falling back to `openh264` when VideoToolbox fails: no failure has been seen, and its pictures of this stream are wrong. Asking the device for a lower profile: the offer's fields for it are not known.
+
+**Evidence.** `cargo test --locked -p phonedriver-video` on the Mac mini: `vt::tests` compares every plane of the 95 pictures with a hash of ffmpeg's, compares VideoToolbox with `openh264` on the agent stream, and checks that a picture before its parameter sets and a broken slice are errors the next keyframe recovers from. The first run of the comparison failed on the third picture of the iOS capture with VideoToolbox's right. Decoding the capture eight times over on a MacBook (Apple Silicon, load 2 to 7), 760 pictures of 2736 by 2064: `openh264` 3.1 ms a picture at the median, 2.4 s of CPU, 126 MB at most resident; VideoToolbox 3.3 ms, 1.4 s, 36 to 39 MB. The first picture of a VideoToolbox session cost 74 ms.
+
+**Limits.** (Fixed by D840.) Off a Mac the pictures of the no-install tier (remote pairing, D103) are decoded by `openh264` and drift from the third picture after a keyframe wherever the screen changes: screenshots, OCR and settle there read those pictures. This was seen with the iPad's capture on a Mac; it was not run on Linux or Windows, whose `openh264` is the same code. Decoding at a load of 20 was not measured.
+
+
+## D759. The element tree the device pushes is not used (2026-12-03)
+
+**Question.** The device sends whole tree dumps over the accessibility connection by itself. DIYgod/pinky reads those instead of walking the tree. Would that make this tier's reads faster?
+
+**Choice.** No. Reads keep walking the tree.
+
+**Measured** (iPhone 13 Pro Max, iOS 27.0.1, testbed, 2026-12-03, `PHONEDRIVER_TRACE_FULL=1`). Five taps that only changed a label, each followed by 8 s of quiet and a `snapshot`: no tree dump arrived, neither before the read nor during it. Five taps that switched tabs: two dumps each (about 32 and 118 KB, or 52 and 193 KB), found waiting at the start of the next read. The walk of those screens took 0.37 to 0.75 s.
+
+**Why.** After most actions there is no dump, so the walk is still needed; and since a change without a dump leaves the last one in place, a reply built on it could name elements that are no longer there. Pinky's rule for trusting a dump (at least 1 s after input, at most 6 s old) would make a reply after an action wait longer than the walk takes.
+
+**Rejected.** A dump used only for an idle `snapshot`: none arrived in the idle case measured.
+
+**Reopen if.** A request that makes the device send a dump for the screen as it is now is found.
+
+## D760. `press landscape` and `press portrait` on the no-install tier turn the screen through `devicecontrol` (2026-12-03, amends D78)
+
+**Choice.** `com.apple.coredevice.devicecontrol` (idevice's `OrientationServiceClient`) turns the device a quarter left or right and answers how it then lies. Landscape is landscape left, as on the runner. The turns are left once, then right up to three times; for portrait the other way round, so the usual case takes one turn and every start is reached within four. A device with rotation lock on is refused, and one that lists no such service answers unsupported.
+
+**Why.** The service has no read without a turn, so a device already the asked way is turned a quarter and back. The orientation without face up and face down is the one compared, since a phone lying on a table answers those.
+
+**Rejected.** Skipping the turn when the screen already has the asked shape: an app that stays upright keeps a portrait screen while the device lies in landscape, so the screen does not tell how the device lies.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib` on the Mac mini (`the_turns_reach_portrait_and_landscape_from_every_way_the_device_can_lie`, `a_flat_device_lies_as_its_orientation_without_the_faces`): 341 passed. On the test iPhone (13 Pro Max, iOS 27.0.1, lying face down) in Calculator: one left turn from portrait answered `landscapeLeft`; the screenshot was upright at 812 by 375, and a tap by ref on `7` showed 7. `press landscape` twice and `press portrait` twice in turns ended each time in the asked shape.
+
+**Limits.** Rotation lock was off; the refusal was not run on a device, since turning the lock on is a setting of the owner's. Not run on an iPad.
+
+## D761. The runner stays the default on iOS 27 (2026-12-03, keeps D145)
+
+**Question.** Should an iOS 27 device be driven with nothing installed by default? The bar: the jobs the runner tier passes also pass with nothing installed, and where both pass, the reply of a tap, a `snapshot`, typing and `press home` are at least as fast.
+
+**Measured.** One phone (iPhone 13 Pro Max, iOS 27.0.1, cable), the build at 2af37559 and again at bcafd7d7 with v0.2.0 at c0da817f merged, `PHONEDRIVER_IOS_TIER=coredevice` against `runner`. Wall time of the command, medians.
+
+| job | nothing installed | runner |
+|---|---|---|
+| `tap @ref`, 20 buttons, each logged once by the testbed | 20/20 in each of 3 runs, 1.65, 1.41 and 1.65 s | 20/20 in each of 3 runs, 1.37, 1.48 and 1.35 s |
+| `snapshot`, testbed buttons, 20 | 36 elements, 0.73 and 0.72 s | 35 elements, 0.22, 0.27 and 0.24 s |
+| `snapshot`, Settings' first page, 10 | 11 elements, 0.37 s (twice) | 18 elements, 0.26, 0.33 and 0.28 s |
+| `press home`, 10 | 10/10, 2.76 and 2.77 s | 10/10, 2.17 and 2.14 s |
+| `type` (its default mode), non-ASCII into a field | verified, 2.2 s | verified, 2.2 s |
+| `type --mode paste` | verified, 1.6 s | verified, 2.3 s and 2.7 s |
+| `type --mode keys` of text with a lower-case letter that starts a sentence | `NOT verified`: iOS capitalised it, as it does for a hardware keyboard | verified |
+| `type --secret` | verified, the secret in no file of the home | the same |
+| alert shown and dismissed, 3 | 3/3 | 3/3 |
+| keyboard shown, `press hide-keyboard` | pass | pass |
+| `scroll down --until "Row 60"`, 3 | 3/3, 12.6 s | 3/3, 11.1 s |
+| `launch --restart`, 10 | 10/10, a new process each time, 5.5 s | replied `restarted` 10/10, the testbed logged no new process |
+| `press landscape` and `portrait` (D760) | pass | not run |
+
+**Choice.** No change to D145: the runner when it can be had, nothing installed when it cannot.
+
+**Why.** `snapshot` takes two to three times as long, `press home` 0.6 s longer, and `--mode keys` does not keep lower case at the start of a sentence. The tap's reply is slower too, though one of its three runs fell inside the runner's range. The tree of Settings also lacks the scrolling list's own element and the page title.
+
+**Rejected.** Making it the default for what it does better (no 7-day signing expiry, paste, a real restart): an agent pays for the slower read after every action.
+
+**Limits.** One phone; Wi-Fi was not run (it needs the switch `ios wifi on` sets). The runner's rows that start from a fresh app restarted it with `devicectl device process launch --terminate-existing`, because of the last row. On the runner tier `launch --restart` of a physical iPhone cannot stop the app (`app_op` is for Simulators, and the daemon ignores that error); this predates the branch and is not changed here.
+
+**Reopen if.** The walk of the tree stops costing a round trip per attribute (the 36-element screen took about 45 messages and 0.4 to 0.6 s).
+
+## D791. A saved `open` that names an app is listed with its address (2026-12-02)
+
+**Found** (round 15, iOS 26.5 Simulator). `save` listed `open putb://tab/taps?token=… --app dev.phonedriver.testbed` as `open dev.phonedriver.testbed`: the listing takes the first of `app`, `url`, `key` and `direction` a step has.
+
+**Choice.** A step with both is listed as the command that was typed, `open <url> --app <app>`.
+
+**Proof.** `commands::tests::an_open_that_names_an_app_is_described_with_its_address`, red then green.
+
+## D792. `ghost --stop` with nothing watched says so in its own words (2026-12-02)
+
+**Found** (round 15). `ghost --stop` answered `nothing is being taught on sim:…`.
+
+**Choice.** D810, merged meanwhile, answers `nothing is being watched on <device>`; its code is the one kept. `ghost::stopping_a_watch_that_never_began_names_the_watch` holds both messages.
+
+## D793. `--device` takes a Simulator's name (2026-12-02)
+
+**Found** (round 15). `devices` and the `no device` error print a Simulator's name beside its id, and `boot` and `fork` take it, but `--device pd-v3-demo` answered `no device`.
+
+**Choice.** A name that is no id, and is the name of one listed Simulator, in any case, means that Simulator. Two or more with the name are refused with their ids. Only Simulators: a Simulator's name is the person's own and listing it asks no device anything, while a phone's or emulator's model is shared by many and reading it from one the call is not about is what D696 and D747 stopped. A Simulator the device list hides is not found by its name either.
+
+**Proof.** `device_choice::a_booted_simulator_is_named_by_what_devices_calls_it` and `device_list::a_simulator_a_list_hides_is_not_reached_by_its_name`, red then green for the first.
+
+**Limits.** `doctor --device` and the commands that talk to a device without the daemon take ids as before.
+
+## D794. A look of `watch-phone` that adb drops is run once more (2026-12-02, amends D697, D736)
+
+**Found, from the code.** D697 runs a call that only reads once more when adb drops the connection under it. `sense`, the look `watch-phone` makes a few times a second for as long as it runs, came after and was not among them, so one drop ended a watch.
+
+**Choice.** `sense` is one of the reads that are run again.
+
+**Proof.** `daemon::dropped::a_look_of_a_watch_is_run_once_more`, red then green. Live (API 37 emulator, win-pc): a `text:` watch under 40 `adb -s <serial> reconnect`, one every 4 s. A build without this ended on the 26th with `device android:emulator-5558 disconnected`; this one ran through all 40 and its log held ``the connection to android:emulator-5558 dropped (…); running `sense` once more``.
+
+**Limits.** A device gone for longer than D697 waits ends the watch. So does a second drop while the screen stream is coming back: with a drop every 1.2 s both builds ended on the third with `the screen stream of android:emulator-5558 did not start: it closed before a picture came`.
+
+## D795. A Simulator read that finds no app in front yet is asked again (2026-12-03)
+
+**Found** (round 16, iPhone 17 Pro Simulators, iOS 26.5, Mac mini). A first `open` on a Simulator booted a moment before took 23.6 s with the runner already built, and 18.6 s after a second boot. In both, the read before the action got `simio: the Simulator reports no frontmost application` after simio's own 3 s, moved the whole session to XCTest, and paid a runner start of about 15 s inside that read. Asked directly, simio's next read after that error held SpringBoard, 0.4 to 1.5 s later (4 of 4 new Simulators, load average 160 to 200).
+
+**Choice.** That one answer is asked again for up to 10 s from the first read; after that the session moves to XCTest as before. A first version asked once more, and at load average 235 two answers in a row found no app.
+
+**The rest of a first beam's 38 s** (round 15) is not changed. On a new home, simio compiles (about 2 s) and the runner builds (about 9 s), once. `beam` and `open` go through the runner (D694), and XCTest takes about 15 s to start it on a Simulator still doing its first boot (load average 90 to 125); the same first `open` 120 s after the boot took 12.7 s. So a first beam gains nothing from this; a first `snapshot` or `tap` on such a Simulator does.
+
+**Proof.** `device::tests::a_first_read_that_finds_no_app_yet_is_made_again_on_simio` (macOS), red then green. Live, first `snapshot` on a new Simulator: without this, 24.2 and 27.9 s on the two where the answer came, both moved to XCTest; with it, three new Simulators stayed on simio (5.1, 11.2 and 7.1 s), the 11.2 s one after two such answers, and the next `snapshot` took 0.2 s.
+
+**Limits.** A read in flight while the Simulator shuts down asks for the same 10 s before it reports it. iOS 26.5 only.
+
+## D796. An element id that holds a UUID is not printed (2026-12-03, amends D245)
+
+**Found** (round 16, iOS 27.0 Simulator, Safari held sideways). Each tab without a label was named `#TabBarTab?isActive=false&UUID=…&isPinned=false&isDistractionControlOverlayUp=false`: about 150 characters a line, nine lines, on every snapshot of that screen.
+
+**Choice.** An id that holds a UUID (8-4-4-4-12 hexadecimal digits) names nothing on a snapshot line. The rest of the line stands, and the element is aimed at by its ref.
+
+**Proof.** `render::tests::an_identifier_that_holds_a_uuid_is_not_printed`, red then green.
+
+**Limits.** `#id` typed by hand still resolves, and a saved flow keeps an element's id as before.
+
+## D797. No runner is started on a Simulator that is shutting down (2026-12-03)
+
+**Found** (round 16, iPhone 17 Pro Simulator, iOS 26.5). One `snapshot`, then `xcrun simctl shutdown`: 5 s after it returned the Simulator was `Booted` again with phonedriver's `xcodebuild` on it, for about 20 s. The helper that follows the screen ends about 0.7 s after the state turns `Shutting Down` (measured twice), the settle poller then starts a runner, and the guard refused only `Shutdown`. A `watch-phone` whose Simulator was shut down did the same, and a second watch for notifications stayed up and listed the old ones.
+
+**Choice.** A runner start, and an error from an input, count `Shutting Down` as shut down.
+
+**Proof.** `simulator::tests::a_simulator_shutting_down_counts_as_shut_down`, red then green. Live: the same two steps left the Simulator `Shutdown` for the 40 s watched, with no `xcodebuild`; both watches ended `disconnected` with the `boot` line, and a new one was refused with `is off`.
+
+**Limits.** A shutdown that begins after the check, while `xcodebuild` is starting, is not caught.
+
+## D812. A touch on nothing is told at the next read (2026-12-03, amends D229)
+
+**Seen** on API 37 emulators: keys tapped a few seconds after a field took focus were listed `where the screen showed nothing; not saved`, while the text they typed was saved as a `type` step.
+
+**Cause.** The keyboard takes keys before the element list has its window. Traced in one failing run with a debug build: the key landed 4.23 s after the focus tap, the screen held then had been read at 2.58 s with no keyboard, and the next read, at 4.98 s, had it. Of 13 runs the others agreed with the app's own log: where a line said nothing was typed, the app got nothing.
+
+**Choice.** A touch that nothing on the screen received is held until the next read, which a change brings, or else comes after 2 s, and the stop reads once more. Where that read has the keyboard under the touch, the line is `? a touch at x,y before the keyboard could be read: check the typed text for this key`, and it is not counted among the unsaved touches. Otherwise the line is as before. While a password or code field is on either screen neither line gives the point, since where a key is says what it types.
+
+**Rejected.** Counting the characters the field gained to say which held touch typed: shift, symbol pages and autocorrect break the count. Reading the screen again at the next touch: that read can be as early as the one it replaces, and would call a key that typed a touch on nothing.
+
+**Limits.** A held touch that typed nothing, followed by a read with the keyboard, is told as one to check. A read that lands while the keyboard is on the glass and still not in the list says "nothing" as before. A held line can follow the line of a step made before the read.
+
+**Proof.** `--test all teach::` tests, red then green.
+
+## D813. A step that opens or closes the keyboard is not judged for jank (2026-12-03, amends D646)
+
+**Seen** on API 37 emulators: `jank` on the tap that put the keyboard up, `20 of 29 frames late on the UI thread, worst 129 ms`.
+
+**Measured** with no phonedriver running, the testbed's own frame counts around a tap that opened the keyboard, cold and warm: 8 to 17 of 21 to 28 frames late on the UI thread, worst 150 ms; 1 of 23 readings met the stall rule by itself. Whether the ghost's reads during the animation add to it was not measured.
+
+**Choice.** A window keeps no frame counts when the keyboard was up on one of the screens before and after it and not on the other, or when its step tapped a text field with no keyboard up (the list can lag the keyboard by seconds, D812). The summary says `jank on step N: the keyboard opened or closed in it` under `not watched`.
+
+**Rejected.** Keeping the finding and adding that the keyboard opened: it still names the app for what the keyboard does. A higher bar for such windows: they hold different numbers of frames from run to run, and no count was measured that keeps a real stall apart from the animation.
+
+**Limits.** A stall of the app's own on such a step, the one that focuses a field or sends a form and drops the keyboard, goes unflagged, and the summary says which step. A text field tapped where no keyboard comes (a hardware keyboard) is left unjudged too.
+
+**Proof.** `--test all ghost::` tests, red then green.
+
+## D738. A shade kick that was cut off is finished by the next agent (2026-12-02)
+
+A replay during the D697 resets showed the notification shade open at step 1. The kick (task 3.1) opens the shade and closes it, and an agent that ends between the two leaves it open; `docs/bench/history/m2.md` had noted the same from a run killed mid-kick. On an API 37 emulator, killing the agent when the system logs `notification_panel_revealed` left the shade open 3 of 3, and the next launch drew nothing under it for 19 s.
+
+The kick writes a mark in `/data/local/tmp` before it opens the shade and deletes it when the shade has closed. An agent that starts and finds the mark waits for the shade, closes it, and deletes the mark. A shade a person opened is not closed: there is no mark.
+
+## D739. `replay --screens` leaves out the keyboard and toasts (2026-12-02)
+
+Replays with nothing wrong failed on what the system draws over a screen for a moment: after a `type`, Android's "pasted from your clipboard" bubble was on the kept screen and gone from the next, and a keyboard lit another key or appeared after the screen was kept.
+
+Both are left out of the comparison as the status bar is, from what the device names, not from guessed pixels. The keyboard is the `input_method` window of the tree. A toast is in no accessibility window list, so it is read from `dumpsys window windows`: a visible window of type `TOAST` on display 0, its frame widened by its surface insets, which is where its shadow is drawn. The two screens' areas are joined, and a kept screen carries its own areas inside the PNG, so a `NN.now.png` put in a kept screen's place brings them with it; a file beside the picture would have been left behind.
+
+What this stops catching: a change under a keyboard, a keyboard that one run shows and another does not (said on the step's line), and a toast whose words changed or that never came. `wait` and `assert` still check a toast. Heads-up notifications are not left out: they are drawn in the notification shade's window, and no failure of theirs has been seen.
+
+The areas are asked for only when they can matter, since each asking costs a tree read and a `dumpsys`.
+
+## D740. A `type` the connection dropped under is answered by its field (2026-12-02)
+
+D697 left a drop during a `type` to fail, because the text may have landed. The field can be read once the device is back, and that settles most cases: when it shows the wanted text the call goes on (and sends the Enter of a `submit` that had not been sent), when it shows what it showed before anything was sent the whole `type` runs once more, and when it shows anything else the call ends. A drop while Enter was on its way ends the call too: a field a submit emptied and a field nothing reached look the same. An Enter still owed passes the approval guard again, on the screen that came back, since the one it was let through on is from before the drop; if the guard holds it, the call ends saying the text landed and Enter was not sent. It does not answer `needs_approval`, whose retry of the whole call would type the text a second time.
+
+A password reads as dots, so equal counts say nothing about which characters they are, and a field that held something before has dots of its own. A password or `--secret` text is therefore never typed again. It counts as landed only when the field was empty before and now shows exactly one dot for each character.
+
+## D741. Any other action the connection dropped under fails `interrupted` (2026-12-02)
+
+A tap cannot be read back, so it is never repeated. It used to fail as `device_gone`, whose hint was to reconnect, which says nothing about the tap. It now fails `interrupted` (-32033, exit code 4): the message says the action may or may not have landed, and the hint says to look first. A replay, whose own hint would be to do the step by hand and could tap twice, says instead which `--from` runs the step again and which skips it. A `launch --restart` is still repeated (D697).
+
+## D742. Withdrawn: D581 holds this ground (2026-12-03)
+
+`ci2` saw the first call after a forced `adb reconnect` fail on the accessibility bridge (2 of 5 taps, 1 of 30 snapshots) and gave the agent a 2 s wait. D581 had landed in v0.2.0 first for the same cause, seen between two starts: it registers again for 3 s, over a new connection each time, and was measured over 200 restarts. D742's code and test were dropped at the merge.
+
+## D743. A finger an ended agent left down is lifted by the next one (2026-12-03)
+
+**Observed** (API 37 emulator). In a sweep of `adb reconnect` forced into `type`, one reset 220 ms in left the retype and the six calls after it failing with D584's `Android did not take the whole gesture`. `dumpsys input` showed windows still holding pointer 0 of the injected device, and Android refused an `adb shell input tap` as `Inconsistent event`.
+
+**Cause.** The reset ended the agent between the finger's DOWN and UP. Android does not lift it when the injecting process dies, and every later DOWN is then an inconsistent stream.
+
+**Choice.** Before a gesture on the main display the agent writes its pointer ids, in the order they land, to `/data/local/tmp/phonedriver-fingers`, and deletes the file once they are up. An agent that finds the file at start injects `ACTION_CANCEL` for those ids, dropping the last one until Android takes it, since a later finger may not have landed. A hidden display goes with its agent, so nothing is written for it. An unconditional cancel at every start was not chosen: it cannot know how many fingers to name, and Android logs each refused one.
+
+**Proof.** `--test all agent_live::a_finger_left_down_by_an_ended_agent_is_lifted_by_the_next_one` (one finger, then two; the agent killed mid-hold), red then green 3 of 3.
+
+**Limits.** API 37 only. Fingers left by an agent from an earlier version leave no file (see D853). A key held down by an ended agent was not examined.
+
+## D744. `replay --screens` waits out a tapped button's shading (2026-12-03, amends D89 and D510)
+
+**Observed** (API 37 emulator, `testbeds/android/runs/text.steps`, kept once). 13 of 14 replays noted `1 region changed, no text` at step 2. The pair differs only in the `Text` button just tapped: unshaded on the kept screen, shaded on the replay's. A `tap --no-settle` showed the shading in screenshots up to 0.9 s after the reply and gone from 1.0 s; a settled tap can answer before it is gone. A difference with no text returned at once, without a second look, and a screen was kept after two equal looks 250 ms apart, which the shading can also give.
+
+**Choice.** A difference with no text is looked at again as a difference in text is (D89's 3 s still or 5 s in all) and noted only if it stays. A screen is kept once it has stayed as the first look of the run for 1.5 s, or after 5 s. Nothing is masked.
+
+**Rejected.** A longer settle after every tap: it would slow every command for the sake of a picture. Masking the tapped element: a real change to it would go unseen.
+
+**Cost.** Keeping a screen takes about 1.25 s longer per step. A step whose pixels differ for good takes up to 5 s longer; one that matches costs nothing more.
+
+**Proof.** `--lib` `a_press_shading_that_clears_leaves_no_region_note`, `a_region_with_no_text_that_stays_changed_is_noted_once_it_has_been_still`, `a_screen_is_not_kept_while_a_press_shading_is_on_it`, red then green; live counts in `progress.md`.
+
+## D745. `replay --screens` leaves out a heads-up notification (2026-12-03, amends D739)
+
+**Observed** (API 37 emulator, the testbed posting a notification of high importance). The banner has no window of its own and no accessibility window names it. Android draws it inside the shade's window (`ty=NOTIFICATION_SHADE`, full screen), which is visible then and takes touches in `SkRegion((42,0,1038,363))`, the top down to the card's bottom. With no banner the same window is hidden, with a region that is the status bar's whole width; an open shade takes touches everywhere. The card's shadow was seen to 406 px, 43 px below the region, and to both edges.
+
+**Choice.** A visible shade window whose touch region has a rect from the top, narrower than the screen and ending in its upper half, is a heads-up notification. The band of the screen's width from the top to that rect's bottom plus 18 pt is left out, as a toast is, under the kind `notification`.
+
+**Limits.** API 37, portrait, one banner without a picture. A banner taller than half the screen, or a skin that draws banners in a window of its own, is not seen. Everything in the band goes uncompared while it is down. A replay step aimed under a banner still touches the banner.
+
+**Proof.** `-p phonedriver-android --lib overlays` (the shade's window as the emulator printed it, and six screens that are no banner), `--test all replay_with_screens_leaves_out`, red then green; live in `progress.md`.
+
+## D853. The first agent on a device asks Android for fingers nobody noted (2026-12-03, amends D743)
+
+**Question.** An agent from before D743 leaves no note, so a finger it left down stays until the device restarts.
+
+**Choice.** An agent that finds neither the note nor `/data/local/tmp/phonedriver-fingers-asked` runs `dumpsys input`, takes the pointers `DeviceId(-1)`, the device of injected touches, holds on display 0 in the first touch state it prints (a later one belongs to the last ANR), cancels them as it cancels noted ones, and writes the second file. So the dump, 33 to 44 ms (API 37), is read once per device and not at every start.
+
+**Limits.** Only the format API 37 prints was seen; where it prints another, nothing is found and nothing is cancelled. A device that went back to an older version after a newer one is not asked again. Another injector holding a finger at that one moment would have it cancelled.
+
+**Proof.** `--test all agent_live::a_finger_left_down_by_an_agent_that_kept_no_note_is_lifted_by_the_next_one` (the files removed after the kill), red then green 3 of 3, one finger and two.
+
+## D788. Android's notifications are read as the notification service's objects (2026-12-03, #62, #52, amends D117, replaces D735)
+
+**Choice.** The agent registers a listener with the notification service for the length of one read (`INotificationManager.registerListener`, then `getActiveNotificationsFromListener`, then `unregisterListener`) and sends each `StatusBarNotification` as an object: its key, its package, the title, text and big text from its extras, `when` (the time it was posted when `when` is 0), and whether it is ongoing or a group's summary (`android-agent/src/dev/phonedriver/agent/Posted.java`, `crates/android/src/notifications.rs`). No dump is read. A shell that is refused the registration is answered `unsupported`, with nothing to fall back to.
+
+**Why.** A review posted a notification from `com.android.shell` whose later lines copied the dump's: `watch-phone --app` for our testbed fired with a title `Bank` and a code the testbed never sent, and `notifications` listed the entry under an app scope too. `dumpsys notification` prints a notification's words, tag and channel with no marking, so no line of it is beyond a sender, and the parser trusted indentation. `notifications` and `wait notification:` read that dump in 0.1.8.
+
+**Rejected.** A stricter parser of the same text. `cmd notification get` for each key `cmd notification list` prints: the keys carry the sender's tag, and one record's words can still write its other fields. `getActiveNotifications`, which needs `ACCESS_NOTIFICATIONS` (D117). Granting a listener, which changes a setting of the phone.
+
+**Where.** The registration needs `STATUS_BAR_SERVICE`. AOSP's `Shell` manifest asks for it from Android 10 and not in 8.0, 8.1 or 9, so those now answer `unsupported`; this was read in the source and not run on such a device. It was run on API 37 emulators, where the shell also holds `RECEIVE_SENSITIVE_NOTIFICATIONS` and a text with a one-time code arrived whole, and on an Honor X8 (Android 13).
+
+**Evidence.** A live test (`crates/android/tests/notifications_live.rs`) posts 12 notifications at once, 5 rounds a seed, whose titles, texts and some tags copy the dump's lines at indents of 0 to 24. On the old read, seeds 788, 1 and 20261203 each failed in the first round with 4, 4 and 2 records where 12 were posted, and records of `com.example.bank` among them. On the new one all three passed: every record the one posted, title and text equal, no other. The review's notification on an emulator: `watch-phone --app` for the testbed 0 runs, with an app scope and without, and the testbed's own notification then 1 run. On the Honor the testbed posted the copied lines: 1 run, title and text equal, one line listed. A probe that read five times took 0 to 3 ms a read on both.
+
+## D804. The program a watch runs has its own process group (2026-12-03, #62, amends D736)
+
+**Seen** by a review: Ctrl-C at a terminal ended the program a firing had started, because a terminal signals every process of the foreground group. D736 says a program still running is left to end by itself.
+
+**Choice.** The program starts in a process group of its own (`CREATE_NEW_PROCESS_GROUP` on Windows, which also turns Ctrl-C off for it). Stopping the watch stops only the watch. A program that fails in the second the watch gives it is now said, since the failure is its own.
+
+**Evidence.** A test types `^C` into a pseudo terminal on the Mac: before, the last line was `ok stopped watching after 0 s · 1 firing` and the program was gone; after, it says the program is still running and the program reaches its end. On Windows the test sends Ctrl-Break to the watch's group, with the same red and green. Typed at a pseudo terminal over the Honor: stopped in 1.06 s and the program ended by itself.
+
+**Limits.** To stop the program too, end it. On Unix a program that reads from the terminal itself would be stopped by the system. A Ctrl-Break typed on a Windows keyboard was not tried.
+
+## D805. A watch hears a stop at any point (2026-12-03, #62, amends D736)
+
+**Seen** by a review: while the first look waited behind another client's 40 s `wait`, SIGINT twice and SIGTERM were ignored for 37 s on macOS, and on Windows a second Ctrl-Break killed the watch with no output. The signals were taken over before the first look and listened to only after it.
+
+**Choice.** `watch-phone` listens before it reaches the daemon, until the process ends, and a stop ends whatever it is waiting for. The goodbye that drops the device's connection is given 1 s; the daemon runs it after whatever is queued either way.
+
+**Evidence.** Red: on the Mac the test's watch was still running after 5 s; on Windows it exited with `-1073741510`. Green on both. Live, with another session's `wait` holding the phone: an emulator 1.01 and 1.02 s, the Honor 1.00 to 1.01 s, exit 0, with `ok stopped watching after 3 s · 0 firings` or the `stopped` object.
+
+## D806. A watch that ends on an error says what never ran (2026-12-03, #62, amends D736)
+
+**Seen** by a review: three firings printed, the program ran once, the watch exited 4 with the device's error alone, and `--json` printed no `stopped`.
+
+**Choice.** An error ends a watch as a stop does: the running program is given its second, the connection is dropped, and the last line of standard output says `stopped watching after N s on an error`, how many firings there were, and how many the program never ran for. The error and its exit code follow as before. With `--json` the last line of standard output is always `stopped`, with `error` when there was one, also when the watch never began.
+
+**Evidence.** Two tests on the fake device, red before (no such line; the last object was `fired`) and green after, on Windows and the Mac. Not broken on purpose on a live device.
+
+## D834. Nothing more of an unanswering app's screen is read for the rest of the call (2026-12-03, amends D682)
+
+**Found.** D682 ended the `act` that heard the ANR, but a `batch` that stopped there then read the screen to build its reply, and that read returns only when the app answers: 4.81 s after `am_anr` and 0.40 s after the app's own hang ended, on an API 37 emulator, where the plain tap replied in 0.03 s.
+
+**Choice.** The actor holds the app that was declared unanswering until the call ends. A batch or a `set` replies from the screens it already holds, a field after the hung one is not tried, and any further input or confirming read of that call is refused with the hang's own words. A `wait` that fails on a hang inside a batch ends the batch the same way.
+
+**Rejected.** A timeout on the closing read: Android's declaration has already said that the read will not return.
+
+**Measured.** API 37 emulator on a Windows host, push on: 5 batches and 3 `set`s on a button that blocks the main thread for 10 s replied 0.09 to 0.16 s after `am_anr`, 4.3 s before the app answered again.
+
+**Limits.** A hang declared while a call is still looking for its target, before it has sent anything, does not end that call: nothing is raced there, since dropping a half-sent input is worse than waiting. The call replies when the app answers or the read gives up.
+
+## D835. A pushed fault is said only by a reply that prints it (2026-12-03, amends D682)
+
+**Found.** Any action marked every pushed fault as said, whatever app it was of, before looking at which app was asked about; a launch asked about none; and a call that failed printed none. After `am crash`, the next `launch` named it in no reply (nor did a later `press home`), a tap that failed because the app was gone did not, and a crash of Settings in the background was used up by a tap on another app.
+
+**Choice.** The daemon keeps the faults a reply has held. An action asks about the app in front before it, the app it launches and the app in front after it, and takes the newest crash, else hang, that no reply has said, within 60 s. A failed action carries it as `data.fault` in its error, printed after the hint on the command line and in the MCP error text; a stopped `set` and a failed batch step do too. A call whose error is not printed as it is (a dropped connection that may be tried again, a tap held for approval) says nothing and uses nothing up. A `wait` that fails on a hang marks only that hang.
+
+**Rejected.** Naming it in `snapshot`: a read is not an action, and D682 promises the next action. Appending the lines to the error's message: scripts and replay match the message.
+
+**Limits.** An action that neither starts nor ends on the crashed app does not say it. A replay that turned a reply into a failure dropped the crash it held (D861).
+
+## D836. A batch step names its crash (2026-12-03)
+
+**Found.** A step's result had no `crashed`, so a crash during a batch was named by no reply, in text or `--json`, with push on or off. This is older than crash push.
+
+**Choice.** `steps[i].crashed` holds it, printed under the step. A push heard after its step had replied goes under the last step that had begun by then and asked about that app. A push of a crash that the step's log read already named is not said again.
+
+**Measured.** `batch 'tap "Send"' 'press back'` on the testbed's feedback form, API 37 emulator: the base build named the planted crash nowhere with push off; this build names it under step 1, in text and `--json`, with push on and off, and the `press home` after it does not repeat it.
+
+## D837. Two emulators died while crash push was on; neither death is explained (2026-12-03)
+
+**Seen.** A review's hang trials lost `emulator-5570` once, with no Windows event. This work lost `emulator-5562` once, during `am crash` trials: its log ends with host GL errors and `Failed to restore previous context: 1229`, and the PC's system drive was then full (1.6 GB free; the restart refused for lack of space). Both guests ran `-gpu host`. After space was freed, the full reproduction, 8 hang trials and 2 crash batches on the same emulator ended with it up and no watchdog.
+
+**Choice.** Recorded, and crash push stays opt-in (D685). Reopen if a guest dies with push on under `-gpu swangle`, or with the drive not full.
+
+## D856. Android 8 and 9 read notifications from the service's two dumps (2026-12-03, #62, #52, amends D788)
+
+**Seen** on `Pixel_API_26` (8.0.0): `notifications` on v0.2.0 `01299c29` answered `connection error: the agent could not run notifications: java.lang.reflect.InvocationTargetException`, not D788's refusal. The agent's listener binder had no descriptor, and 8.0 throws on asking such a binder for its interface. The shell holds neither `STATUS_BAR_SERVICE` nor `ACCESS_NOTIFICATIONS` there.
+
+**Choice.** The binder has the listener's descriptor, so the refusal arrives, with the device's clock. On API 26 to 28 a refused read goes to the dumps (`crates/android/src/dumped.rs`). `dumpsys notification --proto` names the records: key, state and flags, every sender's string length-delimited. Only posted records count, and a key's second part is the package. The words, the title, the text or big text, and `mUpdateTimeMs` as the time, are read from `dumpsys notification --noredact --package <package>`, once for each package with a record, and only for keys the protobuf named.
+
+**Rejected.** As the shell on 8.0, each tried by a probe: `getActiveNotifications` and `getHistoricalNotifications` (need `ACCESS_NOTIFICATIONS`), `getAppActiveNotifications` for another package (refused for the uid), `registerListener` (needs `STATUS_BAR_SERVICE`). `cmd notification` does not exist there, so there is no `allow_listener`; 9 has it, but it wants an installed listener, which the agent is not, and changes a setting. The protobuf alone: it carries no title, text or time. The whole text dump, which D788 left because any sender's words can write any app's record into it.
+
+**Where.** Run on API 26. No API 28 emulator exists on the build machines, so 9 rests on its source: the same filter, the same header with the package first, `mUpdateTimeMs`, flags in the same protobuf field, one message for each record where 8.0 has one for all, and a toast's package checked against its caller as in 8.0.
+
+## D857. A package whose dump holds another app's record is not read (2026-12-03, #62, #52)
+
+**Seen** on API 26. The dump's `--package` filter keeps a record whose package or `opPkg` contains the name, and 8.0 checks only the package against the caller. The shell posted under its own package with our testbed's as `opPkg`, its text a copy of a testbed record under the testbed's real key: the record came first in the testbed's filtered dump.
+
+**Choice.** Every record in a dump opens with its package, which the service has checked, on a line before anything its sender wrote. So a dump is used only when every line that opens a record names the package asked for. Otherwise nothing of that package is read, and the other package is named. One dump is taken under the service's lock, so nothing can be added between a record's first line and its words. A toast, the only thing printed before the list, has its package checked too: a forged one was refused.
+
+**Rejected.** Refusing a package whose name is contained in another installed package's: it misses `opPkg`, which was the way through, and it refuses `android` on every phone (93 of 100 packages on the emulator contain the word) whether or not any of them has a notification up.
+
+**Limits.** An app's words can still write the fields of its own notifications, its other ones included, since nothing in the text dump tells where one of its values ends. An app can make another's notifications unreadable, by posting with that app's `opPkg` or, for a package whose name it contains, simply by having a notification up: `android`'s are withheld whenever an app with `android` in its name has one. A sender whose own words copy the first line of another app's record, or the end of the list, hides its own app's notifications. Posting under another's `opPkg` is within an ordinary app's reach on 9: one that targets API 27 or lower makes the call by reflection with no setting changed (D883).
+
+**Evidence.** Recorded dumps of the emulator are the unit fixtures: the forged one is withheld. A property test builds 20,000 dumps whose titles, texts and tags copy the dump's lines: no notification of another package or of an unnamed key, and exact words wherever none copies a record's first line or the list's end. Live on API 26 (`on_android_8_and_9_no_words_of_a_sender_make_a_record_of_another_app`), seeds 788, 1 and 20261203: 40 notifications read word for word in each, the 5 hostile rounds of each withheld with the system's two notifications unchanged, and the testbed posting a forged system record with `android` as `opPkg` withheld `android`, naming the testbed.
+
+## D858. A withheld app is named, never shown as silent (2026-12-03, #62, #52)
+
+**Choice.** The list of notifications carries the packages it would not read. `notifications` ends with a line for each (`android · words withheld: …`); asked for one with `--app`, it refuses with that line, and so do `wait notification:` and `watch-phone` for that app, at the start or when it happens. A `wait` for any app that times out says how many apps were withheld. Under an app scope only the scope's apps are named, and an app outside it is `an app outside the app scope`.
+
+**Rejected.** Failing the whole read when one package is mixed: one app could then take every other's notifications away. Listing the records the protobuf names with no words: a wait for words would pass over them in silence.
+
+## D843. A watch rides out a connection error for up to 10 s (2026-12-03, #62, amends D730, D736, D794)
+
+**Found** (round 16, API 37 emulator on a Windows PC). With adb drops 1.2 s apart a `text:` watch ended on the third: D697 ran the dropped look once more, the second drop came while the screen stream was coming back, and `the screen stream of android:emulator-5558 did not start: it closed before a picture came` ended the watch.
+
+**Choice.** A look that fails with a connection error is made again 400 ms later; the watch ends with that error once no look has answered for 10 s. Any other error, and a device that is gone, ends it at once as before.
+
+**Proof.** `watchphone::a_look_a_lost_connection_fails_is_made_again` and `watchphone::a_watch_ends_once_no_look_has_answered_for_ten_seconds` (`crates/cli/tests/watchphone.rs`), red then green on a Windows PC.
+
+## D844. A read stops asking for the front app of a Simulator that is shutting down (2026-12-03, amends D795, D797)
+
+**Found** (round 16). A Simulator shutting down names no front application either, so a read in flight asked for D795's 10 s before it reported anything.
+
+**Choice.** Before each of D795's re-asks the Simulator's state is read; `Shutting Down` or `Shutdown` answers the read `disconnected` with the `boot` line, and the session does not move to XCTest.
+
+**Proof.** `device::tests::a_read_stops_asking_for_the_front_app_of_a_simulator_that_is_shutting_down` (macOS), red then green. Live (iOS 26.5 Simulator, `xcrun simctl shutdown` 0.35 s before a `snapshot`, off about 3.4 s later): before, the read answered at 13.0 to 13.3 s, 4 of 4; after, at 3.5 s, 3 of 3.
+
+## D845. Half an emoji in an iOS runner reply becomes U+FFFD (2026-12-03, amends D802)
+
+**Found.** iOS cuts an accessibility value at 512 UTF-16 units, also between the two halves of an emoji. Foundation then encodes nothing (`NSJSONSerialization` returns nil, error 3852, macOS 27), the runner sent an empty frame, and every XCTest read of that screen failed as `disconnected` until the field closed.
+
+**Choice.** When a reply cannot be encoded, each lone half of a pair becomes U+FFFD, one UTF-16 unit for one, so a cut value still has 512 units and D802 still marks it as cut. A value is never shortened to 511.
+
+**Proof.** `ios-runner/tests/test_server.py` `test_a_value_cut_inside_an_emoji_arrives_as_512_units_ending_in_a_replacement`, red then green on the Mac mini. Live (iOS 26.5 Simulator): 511 letters, an emoji and two letters typed into a multiline field read back through XCTest as 512 units ending in U+FFFD. The accessibility translator's route (D156) hands over the whole value, 515 units, so it needed nothing.
+
+## D846. A runner start keeps reading the Simulator's state until the runner answers (2026-12-03, amends D797)
+
+**Found** (iOS 26.5 Simulator, Mac mini). D797 reads the state before the runner build, and a shutdown during that build passed it. 3 s into a build of about 3 s, `xcrun simctl shutdown`: `test-without-building` started while the Simulator was `Shutting Down`, booted it again once it was off, and about 19 s later the read failed with `the runner exited (exit status: 65) before answering`. 2 of 2. D797 had named only a shutdown while `xcodebuild` was starting.
+
+**Choice.** While a runner start waits for the runner to answer, the state is read once a second, and once more when `xcodebuild` ends; `Shutting Down` or `Shutdown` ends the `xcodebuild` and answers `disconnected`.
+
+**Rejected.** One more read right before `test-without-building`: in 1 round of 3 the shutdown was asked 40 ms before the spawn, the state still read `Booted`, and the Simulator was booted again.
+
+**Proof.** Live, no unit test: a start needs a real `xcodebuild`. Shutdowns 2.8, 3.0, 3.4, 4.5 and 6.0 s into a first read of a new home: each read answered `disconnected` and the Simulator stayed `Shutdown` for the 25 s watched.
+
+## D847. A screen that changed size is told in full (2026-12-03, amends D78)
+
+**Found** (iOS 26.5 Simulator, Mac mini). `press landscape` in Maps answered `ok pressed landscape` and three changed lines: nothing said the screen was now 874x402, which D78 promised. With a screen whose elements all read alike, the reply said nothing changed, and `press landscape` would add that the screen did not turn.
+
+**Choice.** A reply after an action is a full view, with its device line, whenever the screen's size differs from the one last told; no earlier screen is offered as `back` across it. Waits and the other readers of a diff are as before.
+
+**Proof.** `daemon::a_screen_that_turned_is_told_in_full_with_its_new_size`, red then green.
+
+## D848. A read that loses an element of an alert is made again (2026-12-03)
+
+**Found** (new iPhone 17 Pro Simulator, iOS 26.5, Mac mini). The first `launch Calendar` answered `connection error: runner tree: Failed to get matching snapshot: No matches found for Element at index 2` although Calendar was up with its notification prompt. The runner reads SpringBoard's alerts one element query at a time, so a prompt that changes between two fails the whole read. 1 time; 4 more first launches on the erased Simulator answered.
+
+**Choice.** That error joins the ones a read waits through while an app is not readable yet, for the same 5 s (15 s after a launch).
+
+**Proof.** `map::tests::a_read_of_an_app_that_starts_or_crashed_is_told_apart_from_a_lost_runner` with the observed text, red then green. The live race did not come back.
+
+## D849. iOS 27 Simulators: a translator read right after a boot leaves it with no front app (seen 2026-12-03, not changed)
+
+**Found** (`xcrun simctl boot` then `bootstatus`, iPhone 17 Pro, iOS 27.0, MacBook, load 3 to 13). Asked as soon as `bootstatus` returned, the accessibility translator (D156) answered `no frontmost application` then and for as long as asked: 91 s in 3 of 3 boots with one `simio`, 60 s with a new process for each ask, and at 40 and 60 s after one early ask in 2 of 2. With the first ask at 10 s or 20 s after `bootstatus` it answered, 4 of 4. Nothing tried afterwards repaired it: the accessibility notification, each of the three accessibility keys off and on, launching Settings. So a first `snapshot` there takes about 25 s (D795's 10 s, then the runner) and the session stays on XCTest, which reads normally. D795 does not help on iOS 27; D797, D844 and D846 held there.
+
+**Not changed.** Waiting before the first ask needs a measure of how old a boot is and a safe age under load; one quiet MacBook does not give it.
+
+**Reopen if** a signal that the translator is ready is found, or the age is measured under load.
+
+## D861. A replay keeps the crash of a reply it turns into a failure or sends again (2026-12-03, corrects D835)
+
+**Found.** D835's limits said that a failed step `--heal` finds again drops its crash. That was not so: `--heal` asks about the saved control before the step runs, which is a read, and the step runs once. The loss was elsewhere. A step saved as changing the screen whose successful reply changed nothing became the failure `it changed nothing this time`, and the reply's `crashed`, which the daemon counts as said, went with it. A replay that stops at crashes (`bisect`, `dev`) then took it for a failed step. A tap sent again to a Simulator that had dropped it replaced the first reply the same way.
+
+**Choice.** The failure carries that crash as `data.fault`, printed after the hint; a second reply carries it as its `crashed`, or in its line when it has one of its own. A replay that stops at crashes takes such a step for the crash.
+
+**Measured.** Three tests on the fake device, red before. Live, API 37 emulator, push on: a replay of a tap that blocks the testbed's main thread, saved as changing the screen. The build without this said only `it changed nothing this time` (2 of 2); this one also `not responding: dev.phonedriver.testbed stopped answering during this action` (2 of 2).
+
+**Limits.** A failed step of an app that hangs still reads the screen for its report, so that replay ends when the app answers again (3.84 to 3.95 s after `am_anr` on both builds). A Simulator's second send was not run on a Simulator.
+
+## D874. Android 9 reads notifications as Android 8 does (2026-12-03, #62, #52, amends D856)
+
+**Run** on `Pixel_API_28` (Android 9, google_apis x86_64, `-gpu swangle_indirect -feature -Vulkan`), the merged tree `26d8e0f4`. The shell is refused the objects there too (it holds `EXPAND_STATUS_BAR` and `SUBSTITUTE_NOTIFICATION_APP_NAME` of the notification permissions), so the dumps are read. `on_android_8_and_9_no_words_of_a_sender_make_a_record_of_another_app`, seeds 788, 1 and 20261203: 40 notifications read word for word in each, the 5 hostile rounds of each withheld, and the testbed's forged system record under `android` as `opPkg` withheld `android`, naming the testbed. From the command line: `notifications` and `--app`, a `wait notification:` that met a post made 4 s in after 4.5 s, a `watch-phone --app` that ran its program once, and the refusal of `notifications`, `wait` and `watch-phone` for a withheld `android`.
+
+**What the test needs on a new Android 9 emulator.** A notification of the system's to imitate: a booted, set-up guest had none, and car mode (`IUiModeManager.enableCarMode`, run as the shell) posts one. `settings put global hidden_api_policy_p_apps 1` and `hidden_api_policy_pre_p_apps 1`: without them the testbed's reflection to the call that sets an `opPkg` throws `NoSuchMethodException`, and the test hangs on the crashed app. On its first boot the setup wizard's own notification had `android` withheld, as D857 says it would; setup was finished and the wizard disabled on that emulator.
+
+## D875. Android 8.1 rests on its source (2026-12-03, #62, #52, amends D856)
+
+**Choice.** API 27 takes the same route and was not run: there is no `google_apis` x86_64 image for it (only `x86`), and no emulator of it on the build machines.
+
+**Why it should hold.** In AOSP `android-8.1.0_r1` the protobuf writer, its schema, the `--package` match on package or `opPkg`, the unchecked `opPkg` and the check of a toast's package are as in 8.0. The record's first line drops `channel=` and the record gains `flags=`, `mColorized=` and `mAdjustments=` lines; the reader uses none of the changed ones. 8.0 and 9, on either side of it, were both run.
+
+## D883. On Android 9 an app that targets an older SDK can post under another's `opPkg` (2026-12-03, #62, #52, amends D857 and D874)
+
+**Asked** whether D857's forged `opPkg` is an attack an ordinary app can make on 9, since D874 had opened the hidden API policy for the testbed.
+
+**Run** on `Pixel_API_28` with `hidden_api_policy_p_apps`, `hidden_api_policy_pre_p_apps` and `hidden_api_blacklist_exemptions` unset, read before and after. The testbed as built (`targetSdk` 37) asked for `INotificationManager.enqueueNotificationWithTag` by reflection: Android logged it as `dark greylist` and threw `NoSuchMethodException`. The same sources built with `targetSdk = 27`: the same log line, and the call went through. Its post with `android` as `opPkg` had `notifications` answer `android · words withheld`, naming the testbed. The whole live test then passed with that build, seed 788: 40 notifications read word for word, 5 hostile rounds withheld, the forged system record withheld.
+
+**Answer.** Yes. Any app that targets API 27 or lower, which Android 9 installs, can do it without a permission or a setting. D857's rule covers it, so nothing changes in the code. An app that targets 28 or later was refused through plain reflection; other ways round the hidden API list were not tried, and the rule does not rest on them failing.
+
+## D840. Off a Mac, `openh264` is told the iOS stream is profile 66, and then decodes it right (2026-12-03, amends D758)
+
+**Found.** The stream is High profile with CABAC, and every picture marks itself a long-term reference; two thirds reorder the reference list by long-term number. For a non-66 profile with CABAC, `openh264` 2.6 (`InitRefPicList`) reorders with `WelsReorderRefList2`, which looks a long-term picture up by `uiLongTermPicNum`. A picture that marks itself long-term (memory management operation 6) never has that number set, so the search fails or finds another picture. The third picture of the capture is the first that reorders, and the first that differs. `openh264-sys2` 0.9.10, the newest, carries the same upstream commit.
+
+**Choice.** The decoder of the display stream (`h264::DisplayStream`) rewrites each High profile sequence parameter set to profile 66 before `openh264` reads it, dropping the four fields only the higher profile has (`crates/video/src/sps.rs`). Profile 66 takes `openh264`'s other reorder path, which matches long-term pictures by `LongTermFrameIdx`, as the standard has it for frames. A set that uses anything profile 66 cannot say (another chroma format or bit depth, a scaling matrix) is left alone. The slices, the picture parameter set with its 8x8 transform, and CABAC are untouched, and `openh264` reads them whatever the profile says. Only the display stream goes through it: Android's stream is Baseline already, and a Mac decodes with VideoToolbox.
+
+**Rejected.** A patched copy of `openh264`'s source in the repository (6.4 MB) or a fork of the sys crate, for a one-line fix a parameter set reaches. Rewriting every slice header to use short-term references: much more of the stream rewritten. Refusing the stream off a Mac: it decodes correctly now.
+
+**Evidence.** `cargo test --locked -p phonedriver-video --lib -- pictures_ffmpeg` before the change: `openh264` gave 95 pictures whose hash was not ffmpeg's (the Mac mini). After it, on win-pc and the Mac mini, `h264::tests::openh264_gives_the_pictures_ffmpeg_gives_on_a_capture_of_the_ios_stream` passes: all three planes of all 95 pictures of the iPad capture. A 9.2 MB capture of the test iPhone's stream (13 Pro Max, iOS 27.0.1, not committed, since it holds that phone's screen), decoded on the Mac mini: of 5,260 pictures the rewritten stream differs from VideoToolbox in none, and plain `openh264` in 5,258, from the third picture on.
+
+**Limits.** Proven on one iPad capture and one iPhone capture. Not run on Linux; its `openh264` is the same source.
+
+## D838. `--mode keys` on the no-install tier types the case that was asked for (2026-12-03, amends D757)
+
+**Found** on the test iPhone (13 Pro Max, iOS 27.0.1). `type "Keys 42! ok@host" --mode keys` left `Ok@host`, and `first line` into an empty field left `First line`: iOS capitalizes for the virtual keyboard as for a hardware one. And a Shift could stay down: `HELLO World` for `Hello World` in 7 of 20 new daemons on v0.2.0 before D757, 4 of 18 at D757's 300 ms for later keyboards, and now and then on a later keyboard of one daemon, once for a whole line (`HELLO WORLD! AB@! OK:(:`).
+
+**Choice.** Three parts, none of which reads or changes a keyboard setting.
+- A Shift pressed and released on its own goes before each lower-case letter that does not follow a letter. With it the letter stays lower case at the start of a field and after `. `, `! ` and `? `; where nothing was to be capitalized it changes nothing; a capital typed after it stays a capital.
+- The first Shift a new keyboard hears is followed by one of its own (`touch::keystrokes`), which lets it go. D757's longer wait of 800 ms for a connection's first keyboard is removed: every keyboard waits 300 ms.
+- A keys text, not secret and not submitted, that the field on an iPhone shows with some characters as a held Shift types them is erased with as many backspaces and typed once more, and the reply says `(a Shift stayed down: typed again)`. A difference a Shift cannot make is reported, not typed again.
+
+**Rejected.** Typing a spare letter first and deleting it with the arrow keys: it worked, and sends five keys where one Shift does, into fields that may act on each. Caps Lock around the letter: it did not stop the capital. A longer wait alone: it covers only the first keyboard, and costs every new daemon half a second.
+
+**Evidence.** Red then green: `cargo test --locked -p phonedriver-ios --lib` (`a_lower_case_letter_that_starts_a_word_is_led_by_a_shift_of_its_own`, `the_first_shift_of_a_new_keyboard_is_followed_by_one_of_its_own`) and `daemon::keys_an_iphone_shows_shifted_are_erased_and_typed_once_more` with `daemon::keys_shown_wrong_in_another_way_are_not_typed_again`. On the test iPhone, read from the testbed's log: with the daemon stopped before each round, 58 first texts that reached the field were exact (20 starting `Hello`, 18 starting `hello world. ok@x;`, 20 `hello N`); two more rounds failed before typing with `no element matches "Plain"`, which 20 rounds run to catch it did not repeat. 15 of 15 first pastes were exact at 300 ms. Before the retype, a later keyboard latched in 4 of 60 texts on one daemon. With it, 80 of 80 on one daemon were verified with no retype needed, and in the case list one append latched, was typed again and read back `Done. ok`. A secret typed as keys read back verified at its length, with no occurrence in phonedriver's home.
+
+**Limits.** A secret typed as keys cannot be checked for case, since a password field reads as dots, so a Shift stuck in one is not seen. Why a later keyboard latches was not found. A field that capitalizes every character shows what a held Shift would, so its text is typed twice and reported `NOT verified`; letters inside a word get no Shift of their own there. iOS still turns `'` into `’`, and a SwiftUI multi-line field takes nothing after the first Return; the runner tier on the same phone does both, and each reply says `NOT verified`. `--submit` is not retyped, since Enter has already gone. One iPhone.
+
+## D839. On a physical iPhone the runner ends an app, and a restart that cannot end it fails (2026-12-03)
+
+**Found.** On the runner tier `launch --restart` of the test iPhone answered `ok restarted` 10 times of 10 while the testbed logged no new process, only background and foreground. `Device::app_op` was for Simulators only, and the daemon dropped its error.
+
+**Choice.** The runner has a `terminate` op (`XCUIApplication terminate`, then the app's state is checked), and `app_op(Stop)` on a physical iPhone sends it, so `apps stop` works there too. The daemon fails a restart whose stop failed, saying the app was not restarted; only a device that says it cannot stop apps at all is launched anyway, since the no-install tier ends the app as it launches it. `simctl terminate` of an app that is not running (exit 3) counts as ended.
+
+**Rejected.** Ending it from the host over CoreDevice's app service: the runner tier also drives older iPhones and phones off a cable, and the runner is already on the phone.
+
+**Evidence.** Red then green: `device::tests::lost_runner::stopping_an_app_on_a_phone_asks_the_runner_to_end_it` failed with `Unsupported`, and `daemon::a_restart_whose_stop_fails_does_not_say_the_app_was_restarted` got `restarted Calculator` (win-pc). On the test iPhone (13 Pro Max, iOS 27.0.1), runner tier: 10 of 10 `launch --restart` added a `launch` line to the testbed's log (10 new lines). `apps stop` twice, the second with the app already gone, answered `ok stopped Testbed` both times, and the next `launch` logged a new process.
+
+**Limits.** `apps clear`, `uninstall` and `install` stay unimplemented on a physical iPhone.

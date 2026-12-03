@@ -4,8 +4,13 @@ pub mod frame_store;
 pub mod h264;
 pub mod heat;
 pub mod image;
+#[cfg(test)]
+mod ipad;
 pub mod marks;
 pub mod receive;
 pub mod record;
 pub mod rtp;
+mod sps;
 pub mod stream;
+#[cfg(target_os = "macos")]
+pub mod vt;

@@ -850,6 +850,14 @@ export class AssertFailed extends PhonedriverError {
   }
 }
 
+/** The connection to the device dropped during an input, which may or may not have landed and is not sent again. */
+export class Interrupted extends PhonedriverError {
+  constructor(init: ErrorInit) {
+    super(init);
+    this.name = "Interrupted";
+  }
+}
+
 export const ERROR_CLASSES: Readonly<Record<string, new (init: ErrorInit) => PhonedriverError>> = {
   "no_device": NoDevice,
   "ambiguous_device": AmbiguousDevice,
@@ -885,6 +893,7 @@ export const ERROR_CLASSES: Readonly<Record<string, new (init: ErrorInit) => Pho
   "scope_mismatch": ScopeMismatch,
   "invalid_params": InvalidParams,
   "assert_failed": AssertFailed,
+  "interrupted": Interrupted,
 };
 
 export const ERROR_CODES: Readonly<Record<number, string>> = {
@@ -921,5 +930,6 @@ export const ERROR_CODES: Readonly<Record<number, string>> = {
   "-32031": "user_stopped",
   "-32039": "scope_mismatch",
   "-32602": "invalid_params",
-  "-32032": "assert_failed"
+  "-32032": "assert_failed",
+  "-32033": "interrupted"
 };

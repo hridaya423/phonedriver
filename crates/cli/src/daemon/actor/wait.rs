@@ -10,6 +10,10 @@ use phonedriver_core::taken::{self, Took};
 const HANDOFF_QUIET: Duration = Duration::from_secs(3);
 
 impl Actor {
+    fn on_a_simulator(&self) -> bool {
+        self.device().is_ok_and(|d| d.info().id.starts_with("sim:"))
+    }
+
     /// Runs the steps in order, each settled before the next, and stops at the first error. The observation is the
     /// diff from what the agent last saw, so a batch costs one reply however many steps it has.
     pub(super) async fn batch(
@@ -34,9 +38,14 @@ impl Actor {
         let mut set_refs = Vec::new();
         let mut cold = false;
         let mut left = false;
+        let began = Instant::now();
+        let mut asked: Vec<(Vec<String>, Instant)> = Vec::new();
         for (i, raw) in p.steps.iter().enumerate() {
             let step = Step::parse(raw).map_err(|_| unreachable_state())?;
             let said = self.settles.len();
+            let step_began = Instant::now();
+            self.asked.clear();
+            self.owed = None;
             let result = match (self.stops.check(&self.id), step) {
                 (Err(stopped), _) => Err(stopped),
                 (Ok(()), Step::Act(action)) => {
@@ -114,11 +123,16 @@ impl Actor {
                     .await
                 }
             };
+            asked.push((std::mem::take(&mut self.asked), step_began));
             match result {
                 Ok(mut r) if r.stopped.is_some() => {
                     typed_into.extend(r.typed_into);
                     set_refs.extend(r.set_refs);
                     failed = r.stopped.take().map(|f| StepFailure { step: i + 1, ..f });
+                    if let (Some(c), Some(f)) = (&r.crashed, &mut failed) {
+                        faults::into_error(&mut f.error, c, self.on_a_simulator());
+                        self.said(c, step_began);
+                    }
                     last = None;
                     break;
                 }
@@ -149,7 +163,11 @@ impl Actor {
                         fields: r.fields.clone(),
                         verified: r.verified,
                         unverified: r.unverified.clone(),
+                        crashed: r.crashed.clone(),
                     });
+                    if let Some(c) = &r.crashed {
+                        self.said(c, step_began);
+                    }
                     typed_into.extend(r.typed_into);
                     set_refs.extend(r.set_refs.iter().copied());
                     last = Some(r);
@@ -189,9 +207,14 @@ impl Actor {
                 Err(e @ Error::DeviceGone { .. }) => return Err(e),
                 Err(e) => {
                     unseen_ref = matches!(e, Error::StaleRef { unseen: true, .. });
+                    let mut error = e.to_rpc();
+                    if let Some(c) = self.owed.take() {
+                        faults::into_error(&mut error, &c, self.on_a_simulator());
+                        self.said(&c, step_began);
+                    }
                     failed = Some(StepFailure {
                         step: i + 1,
-                        error: e.to_rpc(),
+                        error,
                         set: None,
                     });
                     break;
@@ -208,6 +231,21 @@ impl Actor {
                 unseen_ref,
             )
             .await?;
+        let simulator = self.on_a_simulator();
+        for (i, late) in self.heard_late(&asked, began) {
+            let named = match done.get_mut(i) {
+                Some(step) => Some(step.crashed.get_or_insert_with(|| late.clone()).clone()),
+                None => failed.as_mut().and_then(|f| {
+                    if f.error["data"]["fault"].is_null() {
+                        faults::into_error(&mut f.error, &late, simulator);
+                    }
+                    serde_json::from_value::<Crashed>(f.error["data"]["fault"].clone()).ok()
+                }),
+            };
+            if named.is_some_and(|n| n.app == late.app && n.not_responding == late.not_responding) {
+                self.said(&late, asked[i].1);
+            }
+        }
         Ok(BatchResult {
             ok: failed.is_none(),
             steps: done,
@@ -234,6 +272,12 @@ impl Actor {
     ) -> Result<ActionResult, Error> {
         let mut result = match last {
             Some(r) => r,
+            None if self.stuck.is_some() => {
+                s.unsure = true;
+                let mut unread = delivered(s, String::new(), None);
+                unread.crashed.clone_from(&self.stuck);
+                unread
+            }
             None => {
                 let tree = self.device()?.tree().await?;
                 let rendered = self.build(s, &tree, None);
@@ -425,7 +469,14 @@ impl Actor {
             Ok(result) => result?,
             Err((app, what)) => {
                 s.unsure = true;
-                self.unsaid_fault(Some(&app), Instant::now());
+                let heard = Crashed {
+                    app: app.clone(),
+                    what: what.clone(),
+                    not_responding: true,
+                    earlier: false,
+                };
+                self.said(&heard, Instant::now());
+                self.stuck = Some(heard);
                 return Err(Error::Refused {
                     detail: format!("{app} {STOPPED_ANSWERING} while this waited: {what}"),
                 });
@@ -531,6 +582,7 @@ impl Actor {
             });
         };
         let since = s.acted_at.map_or_else(Instant::now, |at| self.base + at);
+        let instead = self.paths_hidden(s).then_some(HIDDEN);
         let timeout = timeout_ms.map_or(Config::action().timeout, Duration::from_millis);
         let started = Instant::now();
         let mut changes = log.watch();
@@ -542,7 +594,7 @@ impl Actor {
                 .iter()
                 .filter(|r| r.finished())
                 .filter(|r| requests::shown(&r.url, &r.page).is_some_and(|p| p.contains(text)))
-                .find_map(|r| r.line(now))
+                .find_map(|r| r.line_as(instead, now))
             {
                 return self.waited(s, line).await;
             }
@@ -553,7 +605,7 @@ impl Actor {
                 let running = seen
                     .iter()
                     .filter(|r| requests::shown(&r.url, &r.page).is_some_and(|p| p.contains(text)))
-                    .find_map(|r| r.line(now));
+                    .find_map(|r| r.line_as(instead, now));
                 let seen = match (running, seen.len()) {
                     (Some(line), _) => line,
                     (None, 0) if self.device()?.watches_launches() => "no request was seen since the last action: on an iOS Simulator and on an iPhone connected by the cable, requests are seen from an app launched with `net` (`launch <app> --net`); an iPhone does not show HTTP/3 (QUIC)".to_string(),
@@ -656,16 +708,28 @@ impl Actor {
             None => None,
         };
         let names = self.app_names(&*device).await;
+        let name = |package: &String| names.get(package).unwrap_or(package).clone();
+        if let Some(w) = package.as_deref().and_then(|p| seen.withholds(p)) {
+            return Err(Error::Refused {
+                detail: w.why(&name(&w.package)),
+            });
+        }
         let limit = p.limit.unwrap_or(NOTICES_LISTED) as usize;
         let of: Vec<_> = seen
             .notices
             .iter()
             .filter(|n| package.as_ref().is_none_or(|p| &n.package == p))
             .collect();
+        let withheld = seen
+            .withheld
+            .iter()
+            .filter(|_| package.is_none())
+            .map(|w| w.why(&name(&w.package)));
         let lines: Vec<String> = of
             .iter()
             .take(limit)
-            .map(|n| n.line(names.get(&n.package).unwrap_or(&n.package), seen.now_ms))
+            .map(|n| n.line(&name(&n.package), seen.now_ms))
+            .chain(withheld)
             .collect();
         Ok(json!({"lines": lines, "more": of.len().saturating_sub(limit)}))
     }
@@ -704,6 +768,12 @@ impl Actor {
         let mut from = None;
         loop {
             let seen = device.notifications().await?;
+            if let Some(w) = package.as_deref().and_then(|p| seen.withholds(p)) {
+                let names = self.app_names(&*device).await;
+                return Err(Error::Refused {
+                    detail: w.why(names.get(&w.package).unwrap_or(&w.package)),
+                });
+            }
             let from = *from.get_or_insert(seen.now_ms.saturating_sub(back.as_millis() as u64));
             let found = seen.notices.iter().find(|n| {
                 n.posted_ms >= from
@@ -725,7 +795,7 @@ impl Actor {
                 return Err(Error::Timeout {
                     waited_ms: started.elapsed().as_millis() as u32,
                     condition: format!(
-                        "a new notification{}{}; {} up, none new that matched",
+                        "a new notification{}{}; {} up, none new that matched{}",
                         if words.is_empty() {
                             String::new()
                         } else {
@@ -735,6 +805,12 @@ impl Actor {
                         match seen.notices.len() {
                             1 => "1 is".to_string(),
                             n => format!("{n} are"),
+                        },
+                        match seen.withheld.len() {
+                            0 => String::new(),
+                            n => format!(
+                                "; the words of {n} more apps' notifications are withheld, which `notifications` names"
+                            ),
                         }
                     ),
                 });

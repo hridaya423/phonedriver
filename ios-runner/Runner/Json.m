@@ -22,9 +22,45 @@ NSString *PUErrorCodeName(NSError *error)
     return @"failed";
 }
 
+// A lone half of a surrogate pair becomes U+FFFD, one UTF-16 unit for one, so a value iOS cut stays its length.
+static NSString *PUPaired(NSString *s)
+{
+    NSMutableString *paired = nil;
+    for (NSUInteger i = 0; i < s.length; i++) {
+        unichar c = [s characterAtIndex:i];
+        if (CFStringIsSurrogateHighCharacter(c) && i + 1 < s.length
+            && CFStringIsSurrogateLowCharacter([s characterAtIndex:i + 1])) {
+            i++;
+        } else if (CFStringIsSurrogateHighCharacter(c) || CFStringIsSurrogateLowCharacter(c)) {
+            if (!paired) paired = [s mutableCopy];
+            [paired replaceCharactersInRange:NSMakeRange(i, 1) withString:@"\uFFFD"];
+        }
+    }
+    return paired ?: s;
+}
+
+static id PUPairedIn(id value)
+{
+    if ([value isKindOfClass:NSString.class]) return PUPaired(value);
+    if ([value isKindOfClass:NSArray.class]) {
+        NSMutableArray *items = [NSMutableArray array];
+        for (id item in value) [items addObject:PUPairedIn(item)];
+        return items;
+    }
+    if ([value isKindOfClass:NSDictionary.class]) {
+        NSMutableDictionary *fields = [NSMutableDictionary dictionary];
+        for (id key in value) fields[key] = PUPairedIn(value[key]);
+        return fields;
+    }
+    return value;
+}
+
 NSData *PUFrame(NSDictionary *message)
 {
     NSData *json = [NSJSONSerialization dataWithJSONObject:message options:0 error:nil];
+    // iOS cuts an accessibility value at 512 UTF-16 units, also between the halves of an emoji. NSJSONSerialization
+    // then writes nothing at all (Foundation error 3852, macOS 27), and the host read an empty frame.
+    if (!json) json = [NSJSONSerialization dataWithJSONObject:PUPairedIn(message) options:0 error:nil];
     uint32_t length = CFSwapInt32HostToBig((uint32_t)json.length);
     NSMutableData *frame = [NSMutableData dataWithBytes:&length length:sizeof length];
     [frame appendData:json];

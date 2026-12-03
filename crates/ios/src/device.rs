@@ -25,11 +25,13 @@ use tokio::sync::{Notify, broadcast, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use idevice::ReadWrite;
 use idevice::provider::IdeviceProvider;
 use idevice::services::installation_proxy::InstallationProxyClient;
 
 use crate::map;
 use crate::meters::{self, Used};
+use crate::pasteboard::{self, Pasteboard};
 use crate::runner::Runner;
 use crate::simio::{Frames, Seen, SimIo};
 use crate::simtree;
@@ -77,6 +79,7 @@ fn lock_state(locked: bool, simulator: bool) -> ScreenState {
         locked,
         secure: locked && !simulator,
         focused: true,
+        assumed: false,
     }
 }
 
@@ -98,6 +101,11 @@ fn nudge_is_due(
 }
 const ACTIVE_CHANGE_PT2: f32 = 128.0;
 const EVENT_BACKLOG: usize = 16;
+/// How `simio` ends its answer when the accessibility translator names no application in front.
+const NO_FRONT_APP: &str = "the Simulator reports no frontmost application";
+/// How long a read asks again for the application in front. Each of those answers takes `simio` 3 s.
+const FRONT_APP_WAIT: Duration = Duration::from_secs(10);
+
 /// While an app starts, the runner's snapshot fails with `kAXErrorServerNotFound` until the app's accessibility
 /// server answers, or still reports the app that was in front: for about 1.3 s after `simctl launch` returns for
 /// Settings (iOS 26.5 Simulator, every launch).
@@ -393,6 +401,13 @@ pub struct IosDevice {
     watch: Mutex<Option<Watch>>,
     /// When the last `launch` began: reads in the 15 s after it wait longer for the app.
     launched: Mutex<Option<Instant>>,
+    /// A physical iPhone's tunnel and its pasteboard connection, opened for the first `clipboard` (decision D816).
+    pasteboard: tokio::sync::Mutex<Option<Linked>>,
+}
+
+struct Linked {
+    tunnel: Tunnel,
+    pasteboard: Option<Pasteboard<Box<dyn ReadWrite>>>,
 }
 
 /// The app whose requests are read: on a Simulator its process and the stream of its log, on an iPhone the capture
@@ -818,6 +833,7 @@ impl IosDevice {
             net: Arc::new(phonedriver_core::requests::Requests::default()),
             watch: Mutex::new(None),
             launched: Mutex::new(None),
+            pasteboard: Default::default(),
             known: Arc::new(Mutex::new(Known {
                 status_bar: None,
                 home_indicator,
@@ -863,6 +879,44 @@ impl IosDevice {
         })
     }
 
+    /// A physical iPhone's clipboard goes through the pasteboard service of a CoreDevice tunnel, the route the
+    /// no-install tier takes (decisions D144, D816): the runner is an app, and iOS would ask the person before it
+    /// read the clipboard.
+    async fn phone_clipboard(&self, op: &ClipboardOp) -> Result<Option<String>> {
+        let mut slot = self.pasteboard.lock().await;
+        if slot.is_none() {
+            let tunnel = match &self.host {
+                Host::Cable(provider) => Tunnel::over(provider.as_ref())
+                    .await
+                    .map_err(|e| crate::transport::classify(&self.info.id, &e))?,
+                Host::Tunnel(tunnel) => tunnel.clone(),
+                Host::Network | Host::Simulator => {
+                    return Err(Error::Unsupported {
+                        op: Op::Clipboard,
+                        reason: "over Wi-Fi from a Mac only the iPhone's runner is reached, which has no clipboard access: plug the cable in",
+                    });
+                }
+            };
+            if !tunnel.services().iter().any(|s| s == pasteboard::SERVICE) {
+                return Err(Error::Unsupported {
+                    op: Op::Clipboard,
+                    reason: "this iPhone lists no pasteboard service: iOS 27 lists it while the developer disk image is mounted",
+                });
+            }
+            *slot = Some(Linked {
+                tunnel,
+                pasteboard: None,
+            });
+        }
+        let linked = slot.as_mut().expect("made above");
+        let done =
+            pasteboard::clipboard(&mut linked.pasteboard, &linked.tunnel, &self.info.id, op).await;
+        if matches!(done, Err(ref e) if !matches!(e, Error::Refused { .. })) {
+            *slot = None;
+        }
+        done
+    }
+
     /// What the app's processes hold and have used (decisions D719 to D722): out of this Mac's process list for a
     /// Simulator, out of the instruments service of an iPhone or iPad otherwise.
     async fn used(&self, op: Op, app: &AppId) -> Result<Option<Used>> {
@@ -890,7 +944,7 @@ impl IosDevice {
             Host::Simulator => Ok(()),
             Host::Cable(_) | Host::Network | Host::Tunnel(_) => Err(Error::Unsupported {
                 op: Op::App,
-                reason: "installing, stopping or removing apps on a physical iPhone is not implemented",
+                reason: "installing or removing apps and clearing their data on a physical iPhone is not implemented",
             }),
         }
     }
@@ -990,9 +1044,13 @@ impl IosDevice {
         self.await_tap().await;
         if self.reads.simio.load(Ordering::Relaxed) {
             keep_automation(&self.udid, false).await;
-            match self.simio_snapshot().await {
+            match self
+                .simio_snapshot(|| crate::simulator::going_down(&self.udid))
+                .await
+            {
                 Ok(Some(wire)) => return Ok(wire),
                 Ok(None) => {}
+                Err(e @ Error::DeviceGone { .. }) => return Err(e),
                 Err(e) => self.hand_over(&format!("simio's read failed: {e}")),
             }
         }
@@ -1054,7 +1112,7 @@ impl IosDevice {
     async fn gone_if_shut_down(&self, e: Error) -> Error {
         let shut = matches!(e, Error::Transport { .. })
             && matches!(self.host, Host::Simulator)
-            && crate::simulator::shut_down(&self.udid).await;
+            && crate::simulator::going_down(&self.udid).await;
         gone_when_not_ready(e, shut, &self.udid)
     }
 
@@ -1065,14 +1123,35 @@ impl IosDevice {
     }
 
     /// `None` when this screen is for the runner to read.
-    async fn simio_snapshot(&self) -> Result<Option<Value>> {
+    async fn simio_snapshot<F: Future<Output = bool>>(
+        &self,
+        going_down: impl Fn() -> F,
+    ) -> Result<Option<Value>> {
         let Some(simio) = &self.simio else {
             return Ok(None);
         };
-        let deadline = Instant::now() + self.reads.ready_wait;
+        let began = Instant::now();
+        let deadline = began + self.reads.ready_wait;
         let mut turned_on = false;
         loop {
-            let read = simio.lock().await.tree().await?;
+            let asked = simio.lock().await.tree().await;
+            let read = match asked {
+                // A Simulator just booted for the first time names no application in front for a while: 4 of 4 new
+                // iPhone 17 Pro Simulators (iOS 26.5, 2026-12-03) answered so once and held SpringBoard at the next
+                // read, and one at load average 235 answered so twice (decision D795). One shutting down names none
+                // either (decision D844).
+                Err(Error::Transport { detail })
+                    if detail.ends_with(NO_FRONT_APP) && began.elapsed() < FRONT_APP_WAIT =>
+                {
+                    if going_down().await {
+                        let said = Error::Transport { detail };
+                        return Err(gone_when_not_ready(said, true, &self.udid));
+                    }
+                    tokio::time::sleep(APP_START_RETRY).await;
+                    continue;
+                }
+                asked => asked?,
+            };
             return match simtree::translate(&read) {
                 // 13 fresh sessions in 30 handed over on their first read (2026-11-30): the runner of the session
                 // before had set the preferences false at its stop, and an app running since then stays without
@@ -1376,6 +1455,10 @@ async fn installed_apps(services: &mut Services, id: &str) -> Result<Vec<App>> {
 impl Device for IosDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
+    }
+
+    fn long_erase_empties(&self) -> bool {
+        true
     }
 
     fn shared_model(&self) -> Option<String> {
@@ -1966,10 +2049,7 @@ impl Device for IosDevice {
 
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         if !matches!(self.host, Host::Simulator) {
-            return Err(Error::Unsupported {
-                op: Op::Clipboard,
-                reason: "the runner tier has no clipboard access on a physical device",
-            });
+            return self.phone_clipboard(&op).await;
         }
         match op {
             ClipboardOp::Get => Ok(Some(simctl(&["pbpaste", &self.udid]).await?)),
@@ -2267,11 +2347,20 @@ impl Device for IosDevice {
     }
 
     async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
+        if matches!(op, AppOp::Stop) && !matches!(self.host, Host::Simulator) {
+            let _busy = Busy::new(&self.activity);
+            self.request(Op::App, json!({"op": "terminate", "bundle_id": app.0}))
+                .await?;
+            return Ok(());
+        }
         self.simulator_only()?;
         match op {
-            AppOp::Stop => {
-                simctl(&["terminate", &self.udid, &app.0]).await?;
-            }
+            AppOp::Stop => match simctl(&["terminate", &self.udid, &app.0]).await {
+                Err(Error::Transport { detail }) if nothing_to_end(&detail) => {}
+                ended => {
+                    ended?;
+                }
+            },
             AppOp::ClearData => {
                 let _ = simctl(&["terminate", &self.udid, &app.0]).await;
                 let dir = simctl(&["get_app_container", &self.udid, &app.0, "data"]).await?;
@@ -2485,6 +2574,7 @@ impl Device for IosDevice {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64),
             notices: crate::simnotify::read(data).map_err(|detail| Error::Transport { detail })?,
+            ..Notices::default()
         })
     }
 
@@ -2889,6 +2979,11 @@ fn names_a_mac_file(url: &str) -> bool {
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
 }
 
+/// `simctl terminate` exits 3, "found nothing to terminate", for an app that is not running.
+fn nothing_to_end(simctl_error: &str) -> bool {
+    simctl_error.starts_with("simctl terminate exited with exit status: 3:")
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -3045,6 +3140,97 @@ mod tests {
         assert!(began.elapsed() < Duration::from_millis(1300));
         let never = AtomicBool::new(false);
         assert!(!until_locked(&never, LOCK_SETTLE).await);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_first_read_that_finds_no_app_yet_is_made_again_on_simio() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+reads=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  case "$line" in *'"op":"tree"'*) reads=$((reads+1));; esac
+  if [ "$reads" -le 2 ]; then
+    echo "{\"id\":$id,\"ok\":false,\"error\":\"the Simulator reports no frontmost application\"}"
+  else
+    echo "{\"id\":$id,\"ok\":true,\"app\":{\"bundle_id\":\"com.apple.springboard\",\"pid\":1},\"nodes\":[{\"p\":-1,\"t\":1,\"l\":\" \",\"b\":[0,0,402,874],\"e\":1},{\"p\":0,\"t\":9,\"l\":\"Settings\",\"b\":[171,407,60,60],\"e\":1}]}"
+  fi
+done
+"#,
+        );
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-NEW".into(),
+            udid: "U-NEW".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-NEW", home.path()),
+            simio: Some(SimIo::start(home.path(), "U-NEW").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        let read = device
+            .simio_snapshot(|| async { false })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(read["nodes"][1]["text"], "Settings");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_read_stops_asking_for_the_front_app_of_a_simulator_that_is_shutting_down() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  echo "{\"id\":$id,\"ok\":false,\"error\":\"the Simulator reports no frontmost application\"}"
+done
+"#,
+        );
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-OFF".into(),
+            udid: "U-OFF".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-OFF", home.path()),
+            simio: Some(SimIo::start(home.path(), "U-OFF").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        let began = Instant::now();
+        let read = device.simio_snapshot(|| async { true }).await;
+        assert!(
+            matches!(&read, Err(Error::DeviceGone { id }) if id == "sim:U-OFF"),
+            "{read:?}"
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            began.elapsed()
+        );
     }
 
     #[cfg(target_os = "macos")]
@@ -3361,6 +3547,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_app_that_was_not_running_counts_as_ended_and_other_failures_do_not() {
+        let said = |code| {
+            format!("simctl terminate exited with exit status: {code}: An error was encountered")
+        };
+        assert!(nothing_to_end(&said(3)));
+        assert!(!nothing_to_end(&said(4)));
+        assert!(!nothing_to_end(
+            "cannot run xcrun simctl (is Xcode installed?): no"
+        ));
+    }
+
     mod lost_runner {
         use super::*;
         use crate::runner::{Token, fake};
@@ -3458,6 +3656,17 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn stopping_an_app_on_a_phone_asks_the_runner_to_end_it() {
+            use phonedriver_core::device::{AppOp, Device};
+            let (phone, mut received, _home) = phone("STOP", "answers").await;
+            phone
+                .app_op(AppOp::Stop, &AppId("com.example".into()))
+                .await
+                .unwrap();
+            assert_eq!(asked(&mut received), ["terminate"]);
+        }
+
+        #[tokio::test]
         async fn a_runner_given_at_the_start_is_replaced_for_the_same_device_and_home() {
             let (_, token, home) = lazy("LOST-GIVEN").await;
             let _first = fake::runner(&token, "LOST-GIVEN", "first", Some(1)).await;
@@ -3541,6 +3750,9 @@ mod tests {
             let (lazy, token, _home) = lazy("LOST-SHUT").await;
             let _first = fake::runner(&token, "LOST-SHUT", "first", Some(0)).await;
             let mut second = fake::runner(&token, "LOST-SHUT", "second", None).await;
+            // A daemon holds its runner by the time the Simulator goes. Finding it tries the runner ports in turn,
+            // up to 228 ms on an idle Windows machine and past this bound on a loaded one.
+            lazy.get().await.unwrap();
             let t = Instant::now();
             let r = lazy
                 .read(Op::Tree, json!({"op": "snapshot"}), || async { false })

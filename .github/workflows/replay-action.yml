@@ -123,7 +123,8 @@ jobs:
           CARGO_PROFILE_DEV_OPT_LEVEL: 0
       - name: Boot the kept Simulator
         if: steps.simulator.outputs.cache-hit == 'true'
-        run: bash .github/scripts/boot-simulator.sh > "$RUNNER_TEMP/boot.log" 2>&1
+        run: |
+          bash .github/scripts/boot-simulator.sh > "$RUNNER_TEMP/boot.log" 2>&1 || { cat "$RUNNER_TEMP/boot.log"; exit 1; }
       - name: Wait for the Simulator to finish booting
         id: booted
         run: |
