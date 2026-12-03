@@ -36,7 +36,7 @@ use crate::hid;
 use crate::meters::{self, Used};
 use crate::pasteboard::{self, Held, Pasteboard};
 use crate::rax;
-use crate::touch::{self, MOD_GUI, USAGE_V};
+use crate::touch::{self, MOD_FIRST, MOD_GUI, USAGE_BACKSPACE, USAGE_V};
 use crate::transport::Link;
 use crate::transport::{self, Attached, Tunnel};
 use crate::{map, offer};
@@ -51,8 +51,20 @@ const EVENT_BACKLOG: usize = 16;
 const DATAGRAM_QUEUE: usize = 512;
 const ORIENTATION_SERVICE: &str = "com.apple.coredevice.devicecontrol";
 const KEY_HOLD: Duration = Duration::from_millis(25);
-/// Between the keyboard's reports, which are stamped in the device's own ticks (decision D757).
+/// Between the keyboard's reports, which are stamped in the device's own ticks (decision D757), for a backspace or a
+/// modifier pressed on its own.
 const KEY_STEP: Duration = Duration::from_millis(12);
+/// Between the reports of a chord that puts a character. At 12 ms an app that rewrites its field as it is typed into
+/// dropped characters: `abc 12` into a field that uppercases itself arrived whole 0 of 6 times, and 6 of 6 at 25 ms
+/// (iPhone 13 Pro Max, iOS 27.0.1, decision D841).
+const TYPED_STEP: Duration = Duration::from_millis(25);
+
+fn key_step(usages: &[u16]) -> Duration {
+    let puts = usages
+        .iter()
+        .any(|&u| u < MOD_FIRST && u != USAGE_BACKSPACE);
+    if puts { TYPED_STEP } else { KEY_STEP }
+}
 const HID_USAGE_PAGE_CONSUMER: u64 = 0x0C;
 /// What a read of the element tree may take before it returns what it has: DIYgod/pinky's limits, set after walks
 /// of 0.2 to 0.3 s on a cable and 1.7 to 2.3 s over Wi-Fi, where each element is a round trip.
@@ -979,7 +991,7 @@ impl CoreDevice {
             hid.send_report(surface, hid::keyboard_report(&usages[..held], self.stamp()))
                 .await
                 .map_err(|e| self.lost(e))?;
-            tokio::time::sleep(KEY_STEP).await;
+            tokio::time::sleep(key_step(usages)).await;
         }
         Ok(())
     }
@@ -1491,6 +1503,22 @@ mod tests {
         };
         assert!(lies(&now, &Orientation::LandscapeLeft));
         assert!(!lies(&now, &Orientation::Portrait));
+    }
+
+    #[test]
+    fn a_chord_that_puts_a_character_gets_longer_than_a_backspace_or_a_shift() {
+        let ms = |chord: &[u16]| key_step(chord).as_millis();
+        let (shift, command) = (touch::MOD_SHIFT, 0xE3);
+        assert_eq!(
+            [
+                ms(&[0x04]),
+                ms(&[shift, 0x04]),
+                ms(&[0x2C]),
+                ms(&[command, 0x19])
+            ],
+            [25; 4]
+        );
+        assert_eq!([ms(&[0x2A]), ms(&[shift])], [12; 2]);
     }
 
     #[test]

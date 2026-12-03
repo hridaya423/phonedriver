@@ -3,8 +3,8 @@
 use super::aim::{exit_of, only_the_signal};
 use super::look::Skip;
 use super::typing::{
-    Enter, NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, SHIFT_STUCK, Typing, no_adding, no_erasing,
-    no_field_for_secret, not_set, one_run, runs_outgrow, shows_shifted, too_long_for_runs,
+    Enter, NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, Typing, no_adding, no_erasing,
+    no_field_for_secret, not_set, one_run, runs_outgrow, too_long_for_runs,
 };
 use super::*;
 use crate::daemon::repeats_after_a_drop;
@@ -2109,14 +2109,6 @@ impl Actor {
                     (again && mode == TypeMode::Paste && can_set && (replace || !secure))
                         .then_some((input, TypeMode::Set))
                 };
-                // iOS can leave a Shift of a new hardware keyboard down past its release: "HELLO WORLD! AB@!" for
-                // "Hello World! Ab@1" in 4 of 60 typings of one daemon (iPhone 13 Pro Max, iOS 27.0.1, D838).
-                let unshift = (!submit
-                    && !text.is_empty()
-                    && !secure
-                    && mode == TypeMode::Keys
-                    && device.info().id.starts_with("ios:"))
-                .then(|| "\u{8}".repeat(text.chars().count()) + &text);
                 let cfg = if submit || p.expect_change_ms.is_some() {
                     cfg
                 } else {
@@ -2146,24 +2138,11 @@ impl Actor {
                 {
                     first.summary.push_str(KEYBOARD_STAYED);
                 }
-                let failed = first.verified == Some(false);
-                let unshift = unshift
-                    .filter(|_| failed && shows_shifted(s.last.as_ref(), field_ref, &left, &text));
-                let summary = match &unshift {
-                    Some(_) => format!("{summary}{SHIFT_STUCK}"),
-                    None => summary,
-                };
-                let Some((input, mode)) = unshift
-                    .map(|keys| (TextInput::Keystrokes(keys), TypeMode::Keys))
-                    .or_else(|| {
-                        retry.filter(|(_, mode)| {
-                            failed
-                                && field_shows(s.last.as_ref(), field_ref, &left)
-                                && (*mode == TypeMode::Keys
-                                    || takes_text(s.last.as_ref(), field_ref))
-                        })
-                    })
-                else {
+                let Some((input, mode)) = retry.filter(|(_, mode)| {
+                    first.verified == Some(false)
+                        && field_shows(s.last.as_ref(), field_ref, &left)
+                        && (*mode == TypeMode::Keys || takes_text(s.last.as_ref(), field_ref))
+                }) else {
                     return Ok(first);
                 };
                 let started = self.begin_action();

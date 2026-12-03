@@ -4,7 +4,6 @@
 
 use phonedriver_core::raw::IOS_VALUE_UNITS;
 use phonedriver_core::taken;
-use phonedriver_ios::touch::char_usage;
 
 use super::*;
 use crate::daemon::verify::takes_keys_of;
@@ -73,29 +72,6 @@ const FIELD_STILL: Duration = Duration::from_secs(2);
 
 pub(super) const SECRET_AS_KEYS: &str =
     " (as keys: an app that came to the front meanwhile could have received some of the secret)";
-
-pub(super) const SHIFT_STUCK: &str = " (a Shift stayed down: typed again)";
-
-/// The field shows `left` and then `text` with some of it as a held Shift types it on a US keyboard.
-pub(super) fn shows_shifted(
-    now: Option<&Rendered>,
-    field: Option<Ref>,
-    left: &str,
-    text: &str,
-) -> bool {
-    let held = |asked: char, shown: char| {
-        asked == shown
-            || matches!((char_usage(asked), char_usage(shown)), (Some((a, false)), Some((b, true))) if a == b)
-    };
-    now.zip(field)
-        .and_then(|(n, r)| n.index_of(r).map(|i| &n.elements[i]))
-        .and_then(|e| e.value.as_deref()?.strip_prefix(left))
-        .is_some_and(|got| {
-            got != text
-                && got.chars().count() == text.chars().count()
-                && text.chars().zip(got.chars()).all(|(a, s)| held(a, s))
-        })
-}
 
 pub(super) fn no_field_for_secret() -> Error {
     Error::Refused {

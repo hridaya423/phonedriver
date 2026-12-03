@@ -90,6 +90,9 @@ pub fn schedule(g: &Gesture, display: &Display) -> Vec<Step> {
     steps
 }
 
+/// The first of the modifier usages, which run from Left Control to Right Command.
+pub const MOD_FIRST: u16 = 0xE0;
+pub const USAGE_BACKSPACE: u16 = 0x2A;
 pub const MOD_SHIFT: u16 = 0xE1;
 pub const MOD_GUI: u16 = 0xE3;
 pub const USAGE_V: u16 = 0x19;
@@ -127,7 +130,7 @@ pub fn char_usage(c: char) -> Option<(u16, bool)> {
         ')' => (0x27, true),
         '\n' => (0x28, false),
         '\t' => (0x2B, false),
-        '\u{8}' => (0x2A, false),
+        '\u{8}' => (USAGE_BACKSPACE, false),
         ' ' => (0x2C, false),
         '-' => (0x2D, false),
         '_' => (0x2D, true),
