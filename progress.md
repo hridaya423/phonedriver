@@ -8581,3 +8581,8 @@ Seen, not fixed:
 - **Found.** A sweep of 12 more early resets on emulator-5566: one 220 ms in left that `type` and the 6 after it failing `Android did not take the whole gesture`. `dumpsys input` still showed pointer 0 down.
 - **Red, then green.** `a_finger_left_down_by_an_ended_agent_is_lifted_by_the_next_one`: old agent, `the system rejected an input event`, and 4 windows left holding the finger; new agent, 3 of 3 and 0 windows.
 - **Live, emulator-5566 (API 37, held), new agent.** `agent_li` 25 of 25. A sweep of 28 appends reset 170 to 280 ms in: 28 fields ended `preadd` (17 typed once more, 11 no drop seen), no error, no window holding a finger after. The D740 drop run again: append 17 of 17 once (8 typed once more, 7 already held, 2 no drop); secret 8 trials, 1 no reset, 3 already held, 4 `interrupted`, in no reply or daemon file; tap 11 trials, 6 exit 0 and 5 `interrupted`, the app counted 1 tap in each, never 2.
+
+## 2026-12-03: `ci2`, a kept Simulator that does not boot says why
+
+- The `Boot the kept Simulator` step sent the script to `boot.log`, which only the next step prints, and a failed step skips that one (run 46992706148 failed there and kept no reason). The step now prints the log before it fails.
+- **Red, then green.** The step's `run` text, taken from the workflow and run under `bash -e` with a stub script that prints a line and exits 1: before, exit 1 and nothing printed; after, exit 1 and the line printed. A stub that exits 0 prints nothing either way. Not run on GitHub: nothing is pushed from here.
