@@ -478,6 +478,22 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     files
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_a_watch_that_never_began_names_the_watch() {
+    let fake = Arc::new(device(tree(&["Help"])));
+    let (home, socket) = served_from(Arc::new(OneDevice(fake))).await;
+    let (ok, said) = run(&home, &socket, &["ghost", "--stop"]).await;
+    assert!(
+        !ok && said.contains("nothing is being watched on fake:1"),
+        "{said}"
+    );
+    let (ok, said) = run(&home, &socket, &["teach", "--stop"]).await;
+    assert!(
+        !ok && said.contains("nothing is being taught on fake:1"),
+        "{said}"
+    );
+}
+
 /// A sign-up form with the keyboard up, its action key named `key` as Gboard names it on the API 37 emulator.
 fn typing(value: &str, key: &str) -> RawTree {
     let json = format!(

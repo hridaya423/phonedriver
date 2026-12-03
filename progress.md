@@ -8614,3 +8614,24 @@ Not run: any physical device.
 - On the test iPhone with that build, nothing installed: tap by ref 20/20; `press home` 10/10; `launch --restart` 10/10; alert 3/3; keyboard; scroll to Row 60 3/3 (13.7 s); paste, auto and `--append --submit` verified; `--mode keys` capitalised `ok` after `! ` as before; secret verified, in no file of the home, not on the clipboard; first typing of 10 new daemons 10/10 exact; `press landscape` and `portrait`; the busy tab's screenshot clean.
 - Seen once, cause not found: one `tap` about 40 s into a daemon, after rotation steps, answered `device ... disconnected` as its touch was sent; the next call worked. 1 of 1101 acts in this session's traces; 0 in 18 more rounds of that sequence and variants of it. The reply and `daemon.log` do not keep the transport's own error.
 - 01:53 merge: coredevice (025fb238; #10, D757-D761: VideoToolbox decode on macOS, 24 MHz HID stamps, first-keyboard Shift latch, press landscape/portrait, runner stays default) into v0.2.0; whole runs win-pc and mini green (cli 1508/1533 passed, 0 failed), clippy, fmt, sdk.
+
+## 2026-12-03: hunt-ios round 16 (D791 to D797)
+
+**Started** on v0.2.0 at a13cf4de; dbf16403 (watchphone D785-D787, push, hunt-android round 3) merged before the whole runs. `ghost --stop`'s message had been fixed there meanwhile (D810); its code was kept.
+
+**Found and fixed.** Round 15's list: `save` listed `open <url> --app X` without the url (D791); `ghost --stop` with nothing watched said `taught` (D792, D810's code kept); `--device` refused the Simulator name `devices` prints (D793). Then: a `watch-phone` look dropped by adb ended the watch (D794). A just-booted Simulator's first read found no app in front and moved the session to XCTest for good (D795). Safari held sideways named each tab with a 150-character id (D796). A Simulator shut down while the daemon held it was booted again by phonedriver within 5 s (D797).
+
+**The 38 s first beam.** Once per home, simio compiles (about 2 s) and the runner builds (about 9 s). `open` goes through the runner (D694), and XCTest takes about 15 s to start it on a Simulator still doing its first boot; the same first `open` 120 s after boot took 12.7 s. Not changed (D795).
+
+**Red, then green.** D791 to D794 on win-pc, D796 and D797 on win-pc, D795 on the Mac mini (twice: the single retry first, then the 10 s one).
+
+**Live.** iOS 26.5 Simulators of my own on the Mac mini (created and deleted here): D791 to D793 as written. D795: three new Simulators on the final build stayed on simio (5.1, 11.2, 7.1 s); the build without it took 24.2 and 27.9 s where the answer came. D797: before, `snapshot` then `simctl shutdown` showed `Booted` with an `xcodebuild` 5 s later; after, `Shutdown` for 40 s, both watches ended `disconnected`, a new one refused `is off`. D794, API 37 emulator on win-pc: 40 `adb reconnect`s 4 s apart; a build without it ended on the 26th, this one ran through. iOS 27.0 Simulator on the MacBook: `watch-phone` for a notification, a text and an app, SIGINT with the program still running, Safari held sideways (D796), a tap there. `simctl push` is refused there for an app not allowed to notify (D731). The testbed was reinstalled there to take that permission back.
+
+**iOS end-to-end tests** (Mac mini, before the merge): 18 of 18 passed.
+
+**Whole runs** on the merged tree (024c8699). win-pc (`phonedriver`, `-core`, `-android`, `-video`, `-ios`): 3000 passed, 0 failed, 108 ignored; clippy `--workspace -D warnings` clean on the default and on stable. Mac mini (`phonedriver`, `-ios`): 2304 passed, 0 failed, 123 ignored; clippy clean. `cargo fmt --all --check` clean, the plugin's `SKILL.md` equal, packaging tests 20 of 20.
+
+**Seen, not fixed.** Drops of adb 1.2 s apart end a watch with `the screen stream did not start` (both builds). A read in flight while a Simulator shuts down waits up to 10 s before it reports it (D795). `lost_runner::a_simulator_that_is_shut_down_answers_disconnected_at_once` asserts under 1 s and took 1.6 s once on win-pc with three builds running.
+
+**Not exercised.** A physical iPhone, iPad or Android phone. D795 and D797 off iOS 26.5. A landscape app other than Safari. `ios` end-to-end tests after the merge. `watch-phone` on a farm host's device.
+- 02:14 merge: hunt-ios round 16 (10ae391e, D791-D797) into v0.2.0; whole runs win-pc and mini green (cli 1512/1537 passed, 0 failed), clippy, fmt, sdk.
