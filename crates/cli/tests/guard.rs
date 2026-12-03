@@ -108,35 +108,112 @@ async fn a_guarded_button_that_a_tap_scrolled_to_is_held_before_it_is_tapped() {
 }
 
 /// A button that floats over a list: a tap by name on the row under it went to the middle of the row, on the button,
-/// and nothing was asked.
+/// and nothing was asked. The tap now goes beside the button, and is held only where the button leaves no room.
 #[tokio::test]
-async fn a_tap_by_name_under_a_guarded_button_that_lies_over_it_is_held() {
+async fn a_tap_by_name_under_a_guarded_button_that_lies_over_it_never_reaches_the_button_unasked() {
     let row = |name: &str, top: i32| {
         format!(
             r#"{{"p":1,"w":1,"cls":"android.widget.Button","text":"{name}","b":[0,{top},360,{}],"f":"vVe","a":["tap"]}}"#,
             top + 100
         )
     };
-    let json = format!(
-        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example.shop","bounds":[0,0,360,800]}}],"nodes":[
-        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
-        {{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,800],"f":"vVeS","a":["scroll_down"]}},
-        {},{},
-        {{"p":0,"w":1,"cls":"android.widget.Button","text":"{PLACE_ORDER}","b":[40,520,320,580],"f":"vVe","a":["tap"]}}]}}"#,
-        row("Pad thai", 100),
-        row("Green curry", 500),
-    );
-    let tree = phonedriver_core::raw::RawTree::from_android_json(
-        &json,
-        phonedriver_core::geometry::Scale { density: 1.0 },
-    )
-    .unwrap();
-    let rig = rig_showing(tree).await;
+    let over = |b: &str| {
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example.shop","bounds":[0,0,360,800]}}],"nodes":[
+            {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+            {{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,800],"f":"vVeS","a":["scroll_down"]}},
+            {},{},
+            {{"p":0,"w":1,"cls":"android.widget.Button","text":"{PLACE_ORDER}","b":{b},"f":"vVe","a":["tap"]}}]}}"#,
+            row("Pad thai", 100),
+            row("Green curry", 500),
+        );
+        phonedriver_core::raw::RawTree::from_android_json(
+            &json,
+            phonedriver_core::geometry::Scale { density: 1.0 },
+        )
+        .unwrap()
+    };
+    let rig = rig_showing(over("[0,490,360,610]")).await;
     let data = refused(rig.act(tap("Green curry"), None).await);
     assert_eq!(data["label"], PLACE_ORDER);
     assert_eq!(rig.gestures(), 0);
     rig.act(tap("Pad thai"), None).await.unwrap();
     assert_eq!(rig.gestures(), 1);
+
+    let rig = rig_showing(over("[40,520,320,580]")).await;
+    rig.act(tap("Green curry"), None).await.unwrap();
+    let at = rig
+        .fake
+        .calls()
+        .iter()
+        .find_map(|c| match c {
+            Call::Gesture(g) => Some(g.fingers[0][0].at),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        !((40.0..=320.0).contains(&at.x) && (520.0..=580.0).contains(&at.y)),
+        "{at:?} is on the order button"
+    );
+}
+
+/// A `launch` order whose button lay under `Place order` asked about `Place order`, and Allow tapped it: the order
+/// named neither.
+#[tokio::test]
+async fn a_standing_order_taps_its_own_button_or_nothing_and_never_asks_about_another() {
+    let cart = |got_it: &str, got_z: u32, pay_z: u32| {
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+            {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+            {{"p":0,"w":1,"z":{got_z},"cls":"android.widget.Button","text":"Got it","b":{got_it},"f":"vVe","a":["tap"]}},
+            {{"p":0,"w":1,"z":{pay_z},"cls":"android.widget.Button","text":"{PLACE_ORDER}","b":[0,500,360,600],"f":"vVe","a":["tap"]}}]}}"#
+        );
+        phonedriver_core::raw::RawTree::from_android_json(
+            &json,
+            phonedriver_core::geometry::Scale { density: 1.0 },
+        )
+        .unwrap()
+    };
+    let under = "[40,520,320,580]";
+    // What is drawn on top: unknown, the order button's cover, the order button, and unknown with a hit test that
+    // answers with the order button.
+    for (case, tree, hit, taps) in [
+        ("unknown", cart(under, 0, 0), None, 0),
+        ("covered", cart(under, 1, 2), None, 0),
+        ("on top", cart(under, 2, 1), None, 1),
+        (
+            "hit says on top",
+            cart(under, 0, 0),
+            Some([40.0, 520.0, 280.0, 60.0]),
+            1,
+        ),
+    ] {
+        for approval in [Value::Null, json!("autonomous")] {
+            let rig = rig_showing(tree.clone()).await;
+            rig.fake.install(&[("com.example", "Example")]);
+            rig.fake.on_gesture(|_| Some(vec![composer()]));
+            if let Some([x, y, w, h]) = hit {
+                rig.fake
+                    .set_hit(phonedriver_core::geometry::Rect { x, y, w, h });
+            }
+            let mut c = Client::connect_to(&rig.socket, "guard-test").await.unwrap();
+            let mut p = json!({"action": {"kind": "launch", "app": "com.example"}, "expect": ["dismiss:\"Got it\""]});
+            if !approval.is_null() {
+                p["approval"] = approval.clone();
+            }
+            let r = c
+                .call("act", p)
+                .await
+                .unwrap_or_else(|e| panic!("{case} {approval}: {e:?}"));
+            assert_eq!(rig.gestures(), taps, "{case} {approval}: {r}");
+            let summary = r["summary"].as_str().unwrap();
+            assert_eq!(
+                summary.contains("the order to tap \"Got it\" failed"),
+                taps == 0,
+                "{case} {approval}: {summary}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

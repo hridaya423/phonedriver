@@ -2,7 +2,7 @@
 
 <h3 align="center">AI 에이전트에게 스마트폰을 줍니다.</h3>
 
-<p align="center"><b>같은 작업에서 mobile-mcp는 토큰을 6.9배 더 사용했습니다.</b></p>
+<p align="center"><b>같은 작업에서 mobile-mcp는 토큰을 6.9배 더 사용했습니다(0.1.0에서 측정).</b></p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-6b675e?style=flat-square&labelColor=161512"></a>
@@ -18,7 +18,7 @@
 
 > 이 문서는 기계 번역입니다. 내용은 [영문 README](README.md)를 기준으로 합니다. 번역 오류를 발견하면 issue나 PR로 알려 주세요.
 
-phonedriver를 사용하면 Claude Code, Codex, Cursor 등 모든 MCP 클라이언트가 Android 스마트폰이나 iPhone을 사용할 수 있습니다. 화면을 텍스트로 읽고, Pay를 탭하기 전에 사용자에게 먼저 묻습니다. 6.9배는 [스마트폰 작업 9개](#더-적은-토큰)의 토큰 합계 비교입니다.
+phonedriver를 사용하면 Claude Code, Codex, Cursor 등 모든 MCP 클라이언트가 Android 스마트폰이나 iPhone을 사용할 수 있습니다. 화면을 텍스트로 읽고, Pay를 탭하기 전에 사용자에게 먼저 묻습니다. 6.9배는 [스마트폰 작업 9개](#더-적은-토큰)의 토큰 합계 비교이며, 2026년 11월 10일에 phonedriver 0.1.0 빌드로 측정했습니다.
 
 <p align="center">
   <img alt="영상은 phonedriver가 Buy with GPay 탭을 보류하고 사용자에게 묻는 장면에서 시작하고, 이어서 처음부터 실행 과정을 보여 줍니다. Claude Code가 phonedriver를 통해 Android 스마트폰을 조작하며 실제 dominos.co.uk 웹사이트에서 주문합니다. Leicester Square에서 가장 가까운 Domino's에서 라지 사이즈 페퍼로니 피자를 주문하라는 요청을 받고, 매장을 찾아 장바구니와 비회원 결제 정보를 입력한 뒤 Buy with GPay를 탭합니다. phonedriver는 그 탭을 보류하고 Claude Code에서 사용자에게 묻습니다. 사용자는 거절하고, 아무것도 주문되지 않습니다." src=".github/assets/demo.gif" width="100%">
@@ -74,7 +74,7 @@ Android 에뮬레이터를 실행하거나, USB 디버깅을 켠 Android 스마�
 
 ## 더 적은 토큰
 
-토큰은 에이전트의 사용량 한도를 소모하는 단위입니다. Claude Sonnet 5.5와 MCP 서버 3개로, 스마트폰으로만 할 수 있는 작업 9개를 각각 두 번씩 실행했습니다. 작업에는 Chrome의 검색 엔진 설정, 사진 자르기, Messages 스레드 고정과 보관, 스마트폰이 꺼지지 않게 만드는 앱 찾기, 심어 둔 버그를 찾는 가입 흐름 테스트가 포함되었습니다. 실행 후에는 모델의 보고가 아니라 스크립트가 스마트폰 자체의 데이터를 확인했습니다.
+토큰은 에이전트의 사용량 한도를 소모하는 단위입니다. Claude Sonnet 5.5와 MCP 서버 3개로, 스마트폰으로만 할 수 있는 작업 9개를 phonedriver로는 세 번씩, 다른 두 서버로는 두 번씩 실행했습니다. 작업에는 Chrome의 검색 엔진 설정, 사진 자르기, Messages 스레드 고정과 보관, 스마트폰이 꺼지지 않게 만드는 앱 찾기, 심어 둔 버그를 찾는 가입 흐름 테스트가 포함되었습니다. 실행 후에는 모델의 보고가 아니라 스크립트가 스마트폰 자체의 데이터를 확인했습니다.
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/jobs-dark.svg"><img alt="2026년 11월 10일, Android 에뮬레이터 한 대에서 Claude Sonnet 5.5로 실제 스마트폰 작업 9개를 실행한 결과입니다. phonedriver는 27회 중 27회 통과했고 토큰은 658K, 소요 시간은 5.1분이었습니다. mobile-mcp는 18회 중 17회 통과했고 토큰은 4.6M, 소요 시간은 8.7분이었습니다. phone-harness는 18회 중 14회 통과했고 토큰은 1.1M, 소요 시간은 22.7분이었습니다." src=".github/assets/jobs-light.svg" width="100%"></picture></p>
 
@@ -113,7 +113,7 @@ ok tapped @e24 "Dark theme"
   <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg"><img alt="Android 에뮬레이터에서 phonedriver와 adb를 비교한 결과이며, 50회 실행의 중앙값입니다. 화면 읽기: 13 ms 대 2,164 ms, 170배 빠름. 스크린샷: 9 ms 대 291 ms, 32배 빠름. 문자 100개 입력: 158 ms 대 3,638 ms, 23배 빠름. 탭하고 바뀐 내용 확인: 514 ms 대 2,477 ms, 4.8배 빠름." src=".github/assets/hero-light.svg" width="100%"></picture>
 </p>
 
-2026년 11월 11일에 Android 17 에뮬레이터에서 phonedriver 0.1.1로, 50회 실행의 중앙값을 `adb shell uiautomator dump`, `screencap`, `input`과 비교해 측정했습니다. 차이는 phonedriver가 스마트폰에서 실행하는 작은 헬퍼 프로세스에서 생깁니다. 헬퍼는 접근성 연결을 계속 열어 둡니다. adb는 매번 새 프로세스를 시작하고 XML을 씁니다. HONOR X8(Android 13)에서는 화면 읽기가 78.5 ms 대 2,507 ms, 스크린샷이 16 ms 대 1,006 ms였습니다. [방법과 원본 데이터.](docs/bench/speed.md)
+2026년 11월 11일에 Android 17 에뮬레이터에서 phonedriver 0.1.1로(0.2.0에서는 다시 측정하지 않았습니다), 50회 실행의 중앙값을 `adb shell uiautomator dump`, `screencap`, `input`과 비교해 측정했습니다. 차이는 phonedriver가 스마트폰에서 실행하는 작은 헬퍼 프로세스에서 생깁니다. 헬퍼는 접근성 연결을 계속 열어 둡니다. adb는 매번 새 프로세스를 시작하고 XML을 씁니다. HONOR X8(Android 13)에서는 화면 읽기가 78.5 ms 대 2,507 ms, 스크린샷이 16 ms 대 1,006 ms였습니다. [방법과 원본 데이터.](docs/bench/speed.md)
 
 ## 결제 전에 확인하기
 
@@ -148,8 +148,8 @@ MCP 서버에는 도구가 14개 있습니다. `devices`, `apps`, `snapshot`, `s
 
 ## 제한 사항
 
-Android 에뮬레이터(API 26과 37), HONOR X8(Android 13), iOS 시뮬레이터, iPhone 13 Pro Max, iPhone 14 Plus, iPad Pro에서 테스트했습니다. 다른 Android 스마트폰도 같은 경로를 사용합니다. 그런 기기에서의 버그 리포트를 환영합니다.
-탭 하나만 놓고 보면 Android 에뮬레이터에서는 29~39 ms, 실제 iPhone에서는 450~530 ms가 걸립니다. 속도 차트의 514 ms는 탭, 화면 변화가 멈출 때까지의 대기, 바뀐 내용의 목록을 합친 값입니다.
+0.2.0은 Android 에뮬레이터(API 26과 37), HONOR X8(Android 13), iOS 시뮬레이터, iPhone 13 Pro Max에서 실행했습니다. 이전 버전은 iPhone 14 Plus와 iPad Pro에서도 실행했습니다. 다른 Android 스마트폰도 같은 경로를 사용합니다. 그런 기기에서의 버그 리포트를 환영합니다.
+0.1.0 측정에서 탭 하나만 놓고 보면 Android 에뮬레이터에서는 29~39 ms, 실제 iPhone에서는 450~530 ms가 걸렸습니다. 0.2.0에서는 다시 측정하지 않았습니다. 속도 차트의 514 ms는 탭, 화면 변화가 멈출 때까지의 대기, 바뀐 내용의 목록을 합친 값입니다.
 모델은 사용자가 손가락으로 할 수 있는 모든 일을 스마트폰에서 할 수 있습니다. 사람이 지켜보지 않는 실행에는 에뮬레이터나 여분의 스마트폰을 사용하세요.
 phonedriver는 패스코드를 입력하지 않으며 Face ID나 지문 확인을 통과할 수 없습니다. 잠긴 스마트폰에서는 명령이 멈추고 기기가 잠겨 있다고 알려 줍니다. 0.1.4부터는 에이전트가 사용하는 동안 phonedriver가 iPhone이 잠들지 않게 합니다. 일부 은행 앱처럼 스크린샷을 막는 화면은 스크린샷에서 검게 나오지만, 텍스트는 여전히 읽을 수 있습니다.
 
@@ -177,7 +177,7 @@ code --add-mcp '{"name":"phonedriver","command":"npx","args":["-y","phonedriver"
 
 Android에서 phonedriver는 adb로 스마트폰에서 작은 Java 헬퍼를 시작합니다. 헬퍼는 UiAutomation으로 접근성 트리를 읽고 화면을 H.264 영상으로 스트리밍하며, phonedriver는 이를 통해 화면 변화가 멈춘 것을 알 수 있습니다. iOS에서는 XCTest 러너가 같은 역할을 합니다. 컴퓨터의 데몬이 연결을 계속 열어 두고 어떤 `@e` 번호가 어떤 요소인지 기억하므로, 목록이 움직인 뒤에도 탭이 정확한 위치에 닿습니다. MCP 서버와 CLI는 그 데몬의 얇은 클라이언트입니다.
 
-phonedriver는 텔레메트리를 전송하지 않습니다. GitHub에서 처음 내려받은 뒤에는 사용자의 기기에만 연결하며, 다른 모든 연결을 차단하는 샌드박스에서 도구 전체를 실행하는 테스트가 있습니다. 설계 노트: [architecture](docs/architecture.md), [protocol](docs/protocol.md), [decisions](docs/decisions.md).
+phonedriver는 텔레메트리를 전송하지 않습니다. GitHub에서 처음 내려받은 뒤에는 다음에만 연결합니다: 사용자의 기기, 실제 iPhone을 위한 Apple(Xcode가 러너에 서명하고, 개발자 디스크 이미지를 마운트할 때는 Apple이 그 이미지에 서명합니다), `ios setup --download-ddi`로 요청할 때 그 이미지를 받기 위한 GitHub(한 번), adb가 설치되어 있지 않고 사용자가 동의할 때 adb를 받기 위한 Google(한 번), `phonedriver.toml`에 적은 팜 호스트(`ssh`), `recipe pull`에 준 주소(`git`). 사용자가 실행하라고 준 명령(`bisect`나 `dev` 빌드, `watch-phone` 프로그램)은 자체적으로 연결합니다. macOS 테스트 하나는 `devices`, `snapshot`, `apps`, `doctor`, `version`과 MCP 서버의 `devices` 호출을 대역 adb 서버를 상대로, 원격 연결을 차단하는 샌드박스에서 실행합니다. 설계 노트: [architecture](docs/architecture.md), [protocol](docs/protocol.md), [decisions](docs/decisions.md).
 
 ## 자주 묻는 질문
 

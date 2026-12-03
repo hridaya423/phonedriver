@@ -2,7 +2,7 @@
 
 <h3 align="center">Give your AI agent a phone.</h3>
 
-<p align="center"><b>6.9x fewer tokens than mobile-mcp.</b></p>
+<p align="center"><b>6.9x fewer tokens than mobile-mcp (measured on 0.1.0).</b></p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-6b675e?style=flat-square&labelColor=161512"></a>
@@ -18,7 +18,7 @@
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></p>
 
-phonedriver gives an AI agent the controls of a phone, an Android phone or an iPhone, real or virtual. It reads the screen, taps a button, and reports what changed, and it asks you before it taps Pay. Use it through MCP with Claude Code, Codex or Cursor, or from the command line. The 6.9x is the token total on [nine phone jobs](#fewer-tokens).
+phonedriver gives an AI agent the controls of a phone, an Android phone or an iPhone, real or virtual. It reads the screen, taps a button, and reports what changed, and it asks you before it taps Pay. Use it through MCP with Claude Code, Codex or Cursor, or from the command line. The 6.9x is the token total on [nine phone jobs](#fewer-tokens), measured on 10 November 2026 with a phonedriver 0.1.0 build.
 
 Ask it to test your signup form. Change a setting buried three screens deep. Find the step where your app stops working.
 
@@ -52,11 +52,11 @@ phonedriver 0.2.0
         phonedriver live
 ```
 
-One command ends on a phone that answers, or on the one thing you must do. It finds what is connected, starts a Simulator on a Mac when nothing is, and starts an Android emulator you name with `--device`. It checks adb and Xcode, adds phonedriver to the agents it finds on your machine (Claude Code, Codex, Cursor, VS Code and Gemini CLI), and reads the screen once. An agent that already has phonedriver is left alone. Anything that downloads, pairs or changes a setting is asked first, and the answer defaults to no. Run again with everything set up, it says so in three lines.
+One command ends on a phone that answers, or on the one thing you must do. It finds what is connected, starts a Simulator on a Mac when nothing is, and starts an Android emulator you name with `--device` from its saved state. It checks adb and Xcode, adds phonedriver to the agents it finds on your machine (Claude Code, Codex, Cursor, VS Code and Gemini CLI), and reads the screen once. An agent that already has phonedriver is left alone. Anything that downloads, pairs or changes a setting is asked first, and the answer defaults to no. Run again with everything set up, it says so in three lines.
 
 <p><img alt="Claude Code" src="https://img.shields.io/badge/Claude%20Code-161512?style=flat-square&logo=claude&logoColor=white"> <img alt="Codex" src="https://img.shields.io/badge/Codex-161512?style=flat-square"> <img alt="Cursor" src="https://img.shields.io/badge/Cursor-161512?style=flat-square&logo=cursor&logoColor=white"> <img alt="VS Code" src="https://img.shields.io/badge/VS%20Code-161512?style=flat-square"> <img alt="GitHub Copilot" src="https://img.shields.io/badge/GitHub%20Copilot-161512?style=flat-square&logo=githubcopilot&logoColor=white"> <img alt="Gemini CLI" src="https://img.shields.io/badge/Gemini%20CLI-161512?style=flat-square&logo=googlegemini&logoColor=white"> <img alt="Windsurf" src="https://img.shields.io/badge/Windsurf-161512?style=flat-square&logo=windsurf&logoColor=white"> <img alt="Zed" src="https://img.shields.io/badge/Zed-161512?style=flat-square&logo=zedindustries&logoColor=white"> <img alt="Cline" src="https://img.shields.io/badge/Cline-161512?style=flat-square&logo=cline&logoColor=white"> <img alt="opencode" src="https://img.shields.io/badge/opencode-161512?style=flat-square&logo=opencode&logoColor=white"></p>
 
-To use a phone instead, plug in an Android phone with USB debugging on, or an iPhone with Developer Mode on, before `start`; `start` offers to keep it on Wi-Fi. `--device <name>` starts or picks one device, and the device `start` last drove is the default when several are connected. Then give your agent a job that only a phone can do:
+To use a phone instead, plug in an Android phone with USB debugging on, or an iPhone with Developer Mode on, before `start`; `start` offers to keep it on Wi-Fi (not yet run on a phone). `--device <name>` starts or picks one device, and the device `start` last drove is the default when several are connected. Then give your agent a job that only a phone can do:
 
 > Open my app and test signup. Try invalid inputs. Report each bug with steps to reproduce it.
 
@@ -174,9 +174,9 @@ This is my own test set. All three tools ran on the same Android emulator on 10 
   <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg"><img alt="phonedriver against adb on an Android emulator, median of 50 runs. Reading the screen: 13 ms against 2,164 ms, 170 times faster. Screenshot: 9 ms against 291 ms, 32 times faster. Typing 100 characters: 158 ms against 3,638 ms, 23 times faster. Tapping and seeing what changed: 514 ms against 2,477 ms, 4.8 times faster." src=".github/assets/hero-light.svg" width="100%"></picture>
 </p>
 
-Measured on 11 November 2026 with phonedriver 0.1.1 on an Android 17 emulator, median of 50 runs, against `adb shell uiautomator dump`, `screencap` and `input`. The difference comes from the helper process: it keeps the accessibility connection open, where adb starts a new process and writes XML each time. On a HONOR X8 phone (Android 13), reading the screen took 78.5 ms against 2,507 ms, and a screenshot took 16 ms against 1,006 ms. [Method and raw data.](docs/bench/speed.md) [phonedriver vs adb.](https://phonedriver.dev/compare/adb/)
+Measured on 11 November 2026 with phonedriver 0.1.1 on an Android 17 emulator (not re-measured for 0.2.0), median of 50 runs, against `adb shell uiautomator dump`, `screencap` and `input`. The difference comes from the helper process: it keeps the accessibility connection open, where adb starts a new process and writes XML each time. On a HONOR X8 phone (Android 13), reading the screen took 78.5 ms against 2,507 ms, and a screenshot took 16 ms against 1,006 ms. [Method and raw data.](docs/bench/speed.md) [phonedriver vs adb.](https://phonedriver.dev/compare/adb/)
 
-On simulator-use's own iOS Simulator benchmark, phonedriver read the screen, tapped and signed in step by step faster than simulator-use, agent-device and Argent. simulator-use types faster because its keys hide the on-screen keyboard; phonedriver keeps the keyboard up and types the way it does on an iPhone. [The numbers.](https://phonedriver.dev/benchmarks/#simulator)
+On simulator-use's own iOS Simulator benchmark, run on 17 November 2026 with phonedriver 0.1.5, phonedriver read the screen, tapped and signed in step by step faster than simulator-use, agent-device and Argent. simulator-use types faster because its keys hide the on-screen keyboard; phonedriver keeps the keyboard up and types the way it does on an iPhone. [The numbers.](https://phonedriver.dev/benchmarks/#simulator)
 
 <p align="center">It’s called <b>simulator</b>-use. This is <b>phone</b>driver.</p>
 
@@ -261,7 +261,7 @@ The model can't type plain text into a password field or a one-time code field. 
 | iPhone or iPad | a Mac with Xcode and an Apple Development certificate ([setup](docs/reference.md#iphone-or-ipad)) |
 | iPhone or iPad from Windows | Apple Devices, Sideloadly and a free Apple ID ([below](#iphone-from-windows)) |
 
-On Android there is no app to install. phonedriver pushes its helper over adb when it connects. On iOS it builds a small XCTest runner on your Mac. For a real iPhone, plug it in and run `phonedriver ios setup`. It reads the signing team from your certificate, checks the phone, and builds, installs and starts the runner, so there is no team ID to look up. A free Apple ID works; its signature lasts 7 days, and the next command after that signs the runner again by itself.
+On Android there is no app to install. phonedriver pushes its helper over adb when it connects. On iOS it builds a small XCTest runner on your Mac. For a real iPhone, plug it in and run `phonedriver ios setup`. It reads the signing team from your certificate, checks the phone, and builds, installs and starts the runner, so there is no team ID to look up. A free Apple ID is meant to work (not run here, see [#69](https://github.com/hridaya423/phonedriver/issues/69)); its signature lasts 7 days, and the next command after that signs the runner again by itself.
 
 The cable can come off after setup. For an iPhone, run `phonedriver ios wifi on` and unplug it; it stays in `phonedriver devices` while it shares a Wi-Fi network with the Mac. For an Android phone, `phonedriver pair` or `phonedriver untether` does the same ([Android over Wi-Fi](docs/reference.md#android-over-wi-fi)). When the phone is far away, on a tunnel or a mobile network, phonedriver sends a smaller screen stream and compressed screen trees. On a link shaped to 3G, the median tap on an emulator took 1.4 s, down from 2.8 s.
 
@@ -286,8 +286,8 @@ Wi-Fi from Windows uses a small addition to idevice, the library phonedriver tal
 
 ## Limits
 
-- Tested on Android emulators (API 26 and 37), a HONOR X8 (Android 13), the iOS Simulator, an iPhone 13 Pro Max, an iPhone 14 Plus and an iPad Pro. Other Android phones use the same path. Bug reports from them are welcome.
-- A tap alone takes 29 to 39 ms on an Android emulator and 450 to 530 ms on a real iPhone. The 514 ms in the Speed chart is a tap, the wait until the screen stops changing, and the list of what changed.
+- 0.2.0 was run on Android emulators (API 26 and 37), a HONOR X8 (Android 13), the iOS Simulator and an iPhone 13 Pro Max; earlier versions also on an iPhone 14 Plus and an iPad Pro. Other Android phones use the same path. Bug reports from them are welcome.
+- In 0.1.0 measurements, a tap alone took 29 to 39 ms on an Android emulator and 450 to 530 ms on a real iPhone; 0.2.0 has not re-measured that. The 514 ms in the Speed chart is a tap, the wait until the screen stops changing, and the list of what changed.
 - The model can do anything on the phone you could do with your finger. For unattended runs, use an emulator or a spare phone. On a real test phone, `PHONEDRIVER_APP_SCOPE=com.example.app` keeps the agent's reads and taps to your app and refuses `shell`; it is not a sandbox, and [the docs](docs/reference.md#app-scope) list what it does not cover. On a shared adb server, `PHONEDRIVER_DENY_DEVICES` or a `~/.phonedriver/devices` file keeps phones that must never be driven out of reach: they are not listed, not probed by `doctor`, and never get the agent ([reference](docs/reference.md#devices-an-agent-must-not-touch)).
 - phonedriver never enters a passcode, and on a real phone it can't pass Face ID or a fingerprint check. On a locked phone a command stops and says the device is locked. phonedriver keeps a phone awake while an agent is using it. Screens that block screenshots, as some banking apps do, come out black in a screenshot, though their text can still be read.
 
@@ -309,7 +309,7 @@ More answers are in [the FAQ](https://phonedriver.dev/faq/).
 
 ## Source and license
 
-phonedriver sends no telemetry. After the first download from GitHub, it connects only to your device (and, off a Mac, to Apple and once to GitHub for the iPhone developer disk image when you ask with `ios setup --download-ddi`, and once to Google for adb when none is installed and you say yes), and a test runs the whole tool in a sandbox that blocks every other connection. Design notes: [architecture](docs/architecture.md), [protocol](docs/protocol.md), [decisions](docs/decisions.md).
+phonedriver sends no telemetry. After the first download from GitHub, it connects only to your device; to Apple for a real iPhone (Xcode signs the runner, and Apple signs its developer disk image when that is mounted); once to GitHub for that image when you ask with `ios setup --download-ddi`; once to Google for adb when none is installed and you say yes; over `ssh` to farm hosts you list in `phonedriver.toml`; and through `git` to an address you give `recipe pull`. A command you give it to run (a `bisect` or `dev` build, a `watch-phone` program) makes its own connections. A macOS test runs `devices`, `snapshot`, `apps`, `doctor`, `version` and the MCP server's `devices` call against a stand-in adb server, in a sandbox that blocks remote connections. Design notes: [architecture](docs/architecture.md), [protocol](docs/protocol.md), [decisions](docs/decisions.md).
 
 AGPL-3.0-only. See [LICENSE](LICENSE). The Android helper includes files from scrcpy under Apache-2.0; see [NOTICE](NOTICE).
 

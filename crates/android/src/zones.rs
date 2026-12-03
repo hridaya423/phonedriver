@@ -82,6 +82,20 @@ fn gestural(key: &str) -> bool {
     key.contains(r#""navigation_mode":"2""#)
 }
 
+/// The area of a hidden display's own status bar, which reaches `status_bar` points down a screen `width` wide. That
+/// bar takes a touch, and `dumpsys` areas are read for the phone's own screen only (decision D920).
+pub fn hidden(status_bar: Option<f32>, width: f32) -> Vec<Rect> {
+    status_bar
+        .map(|h| Rect {
+            x: 0.0,
+            y: 0.0,
+            w: width,
+            h,
+        })
+        .into_iter()
+        .collect()
+}
+
 /// The `systemGestures` and `mandatorySystemGestures` frames of display 0 in `dumpsys window displays`, in points.
 /// Android lists each twice (the source and its control); empty frames are left out.
 pub fn parse(dumpsys: &str, density: f32) -> Vec<Rect> {
@@ -216,6 +230,20 @@ mod tests {
             4,
             "gesture navigation with no Back area is not kept"
         );
+    }
+
+    #[test]
+    fn a_hidden_displays_own_status_bar_is_an_area_a_touch_keeps_out_of() {
+        assert_eq!(
+            hidden(Some(52.0), 411.0),
+            [Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 411.0,
+                h: 52.0
+            }]
+        );
+        assert!(hidden(None, 411.0).is_empty());
     }
 
     #[test]

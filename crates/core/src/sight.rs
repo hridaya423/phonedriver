@@ -33,6 +33,9 @@ pub struct Sight {
     pub made: Vec<Made>,
     /// Something the read could not do that a person should know, ended on the closing line.
     pub note: Option<String>,
+    /// What the app's Compose reader counted as it read the screen, `pid=changes:layout`, to compare with the count
+    /// before the screen was read (decision D908).
+    pub drawn: Option<String>,
 }
 
 /// The build machine's folders hold a person's user name, so they stay out of every debug print and trace.
@@ -604,6 +607,7 @@ mod tests {
         Sight {
             framework: "Flutter debug build".into(),
             note: None,
+            drawn: None,
             root: "/home/someone-made-up/src/shop".into(),
             made: m,
         }
@@ -775,6 +779,7 @@ mod tests {
                 call("Text", 29, Some(3), elevated.bounds),
             ],
             note: None,
+            drawn: None,
         }
         .placed(Some(&dir));
         let parents: Vec<(&str, Option<&str>)> = s
@@ -889,6 +894,7 @@ mod tests {
                 call("Button.kt"),
             ],
             note: None,
+            drawn: None,
         }
         .placed(Some(&dir));
         assert_eq!(s.made[0].line, 3);
@@ -929,6 +935,7 @@ mod tests {
                 call("Box", 339),
             ],
             note: None,
+            drawn: None,
         }
         .placed(Some(&dir));
         let unsure: Vec<bool> = s.made.iter().map(|m| m.unsure).collect();
@@ -976,6 +983,7 @@ mod tests {
         Sight {
             framework: "Android layouts".into(),
             note: None,
+            drawn: None,
             root: String::new(),
             made,
         }

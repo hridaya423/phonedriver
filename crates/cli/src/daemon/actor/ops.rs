@@ -1091,7 +1091,11 @@ impl Actor {
                     .collect()
             }
         };
-        Ok(json!({"files": shown, "more": all - shown.len(), "now": listing.now}))
+        let mut reply = json!({"files": shown, "more": all - shown.len(), "now": listing.now});
+        if listing.unnamed > 0 {
+            reply["unnamed"] = listing.unnamed.into();
+        }
+        Ok(reply)
     }
 
     /// On a person's phone every transfer waits for their word, and their word is for the transfer they were
@@ -1632,7 +1636,9 @@ impl Actor {
         if header.secure_hidden {
             self.claim_hidden(tree);
         }
-        let built = Rendered::build(nodes, &refs, header);
+        let drawn = nodes.iter().map(|n| tree.drawn(n.raw)).collect();
+        let mut built = Rendered::build(nodes, &refs, header);
+        built.drawn = drawn;
         if built
             .elements
             .iter()

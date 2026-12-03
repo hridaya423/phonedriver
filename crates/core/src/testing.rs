@@ -14,7 +14,7 @@ use crate::device::{
 use crate::element::Element;
 use crate::error::{Error, Op};
 use crate::files::Shelf;
-use crate::geometry::{Rect, Size};
+use crate::geometry::{Point, Rect, Size};
 use crate::network::{LogWait, LogWaited, NetworkView};
 use crate::notice::Notices;
 use crate::raw::RawTree;
@@ -133,6 +133,7 @@ pub struct FakeDevice {
     display: Mutex<Option<Size>>,
     zones: Mutex<Vec<Rect>>,
     overlays: Mutex<Vec<(&'static str, Rect)>>,
+    hit: Mutex<Option<Rect>>,
     zone_reads: std::sync::atomic::AtomicUsize,
     landing: Mutex<std::time::Duration>,
     holds: Mutex<std::time::Duration>,
@@ -305,6 +306,7 @@ impl FakeDevice {
             display: Mutex::new(None),
             zones: Mutex::new(Vec::new()),
             overlays: Mutex::new(Vec::new()),
+            hit: Mutex::new(None),
             zone_reads: Default::default(),
             landing: Default::default(),
             holds: Default::default(),
@@ -431,6 +433,11 @@ impl FakeDevice {
     }
 
     /// What the system draws over the app for a moment from now on, each with its kind.
+    /// What a hit test answers from now on.
+    pub fn set_hit(&self, frame: Rect) {
+        *lock(&self.hit) = Some(frame);
+    }
+
     pub fn set_overlays(&self, overlays: Vec<(&'static str, Rect)>) {
         *lock(&self.overlays) = overlays;
     }
@@ -1310,6 +1317,9 @@ impl Device for FakeDevice {
     async fn overlays(&self) -> Vec<(&'static str, Rect)> {
         lock(&self.overlays).clone()
     }
+    async fn hit(&self, _at: Point) -> Result<Option<Rect>> {
+        Ok(*lock(&self.hit))
+    }
     async fn gesture_zones(&self) -> Vec<Rect> {
         self.zone_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -2101,6 +2111,7 @@ impl Device for FakeDevice {
     async fn file_list(&self, folder: Option<&str>) -> Result<crate::files::Listing> {
         lock(&self.calls).push(Call::FileList(folder.map(str::to_string)));
         let times = lock(&self.file_times);
+        let mut unnamed = 0;
         let files = lock(&self.files)
             .iter()
             .filter_map(|(path, bytes)| {
@@ -2114,6 +2125,10 @@ impl Device for FakeDevice {
                             .is_some_and(|rest| rest.starts_with('/'))
                     }),
                 };
+                if inside && crate::files::shared(path).is_err() {
+                    unnamed += 1;
+                    return None;
+                }
                 inside.then(|| crate::files::Entry {
                     path: path.to_string(),
                     bytes: bytes.len() as u64,
@@ -2127,6 +2142,7 @@ impl Device for FakeDevice {
         Ok(crate::files::Listing {
             now: Self::FILES_NOW,
             files,
+            unnamed,
         })
     }
 
@@ -2399,7 +2415,7 @@ mod tests {
         Button, Capabilities, ClipboardOp, Device, DeviceEvent, FrameRef, Gesture, TextInput,
         TimedPoint,
     };
-    use crate::geometry::{Point, Scale};
+    use crate::geometry::Scale;
     use crate::raw::RawTree;
 
     fn tree(label: &str) -> RawTree {

@@ -274,6 +274,15 @@ fn spans(groups: &[Group]) -> Vec<Option<(u32, u32)>> {
 /// judged by the nearest groups that stayed, since the ones moved before it may sit at the same edge.
 fn repair(groups: &mut [Group]) {
     let span = spans(groups);
+    let mut at = Placed {
+        up: parents(groups),
+        anchor: vec![None; groups.len()],
+        next_kept: vec![None; groups.len()],
+        first_kept: vec![None; groups.len()],
+    };
+    for (i, g) in groups.iter().enumerate() {
+        at.kept(i, &g.kids);
+    }
     let start = |i: usize| span[i].map(|s| s.0);
     for owner in (0..groups.len()).rev() {
         let kids = &groups[owner].kids;
@@ -300,65 +309,118 @@ fn repair(groups: &mut [Group]) {
             .filter(|p| !*p.1)
             .map(|p| *p.0)
             .collect();
+        at.kept(owner, &kept);
         groups[owner].kids = kept;
         groups[owner].touched = true;
         for x in moved {
-            put(groups, &span, owner, x);
+            put(groups, &span, &mut at, owner, x);
         }
     }
 }
 
-fn put(groups: &mut [Group], span: &[Option<(u32, u32)>], mut owner: usize, x: usize) {
+/// What the repair keeps while it moves groups: each group's parent, the group that stayed in place right before each
+/// moved one's run (`None` at the front), and the order of the groups that stayed in each list. Moved groups always
+/// sit in a run right after a group that stayed, so the nearest groups that stayed around one are known without a
+/// walk.
+struct Placed {
+    up: Vec<Option<usize>>,
+    anchor: Vec<Option<usize>>,
+    next_kept: Vec<Option<usize>>,
+    first_kept: Vec<Option<usize>>,
+}
+
+impl Placed {
+    fn kept(&mut self, owner: usize, kept: &[usize]) {
+        self.first_kept[owner] = kept.first().copied();
+        for w in kept.windows(2) {
+            self.next_kept[w[0]] = Some(w[1]);
+        }
+        if let Some(&last) = kept.last() {
+            self.next_kept[last] = None;
+        }
+    }
+}
+
+/// Where a group whose calls start at slot `s` goes in `kids`: after the last group that starts before it. A list's
+/// groups that have slots are in slot order once repaired, and a group with none follows the one before it, so the
+/// place is found by halving.
+fn place_in(kids: &[usize], span: &[Option<(u32, u32)>], s: u32) -> usize {
+    let key = |i: usize| kids[..=i].iter().rev().find_map(|&k| span[k].map(|p| p.0));
+    let (mut below, mut above) = (0, kids.len());
+    while below < above {
+        let mid = (below + above) / 2;
+        if key(mid).is_none_or(|k| k < s) {
+            below = mid + 1;
+        } else {
+            above = mid;
+        }
+    }
+    (0..below)
+        .rev()
+        .find(|&i| span[kids[i]].is_some())
+        .map_or(0, |i| i + 1)
+}
+
+fn put(
+    groups: &mut [Group],
+    span: &[Option<(u32, u32)>],
+    placed: &mut Placed,
+    mut owner: usize,
+    x: usize,
+) {
     let Some((s, _)) = span[x] else {
         return;
     };
-    let (kids, pred) = loop {
-        let kids = groups[owner].kids.clone();
-        let pred = kids.iter().rposition(|&k| span[k].is_some_and(|p| p.0 < s));
-        match pred.map(|i| kids[i]) {
+    let at = loop {
+        let kids = &groups[owner].kids;
+        let at = place_in(kids, span, s);
+        match at.checked_sub(1).map(|i| kids[i]) {
             Some(p) if groups[p].slot == Slot::Marker && span[p].is_some_and(|sp| sp.1 > s) => {
                 owner = p;
             }
-            _ => break (kids, pred),
+            _ => break at,
         }
     };
-    let at = pred.map_or(0, |i| i + 1);
+    let before = at.checked_sub(1).map(|i| groups[owner].kids[i]);
     groups[owner].kids.insert(at, x);
     groups[owner].touched = true;
     groups[x].moved = true;
-    let pred = kids[..at].iter().rposition(|&k| !groups[k].moved);
-    let next = (at..kids.len()).find(|&i| !groups[kids[i]].moved);
-    let is_marker: Vec<bool> = kids
-        .iter()
-        .map(|&k| groups[k].slot == Slot::Marker)
-        .collect();
-    let marker = |i: Option<usize>| i.is_some_and(|i| is_marker[i]);
-    let calls_between = kids[pred.map_or(0, |i| i + 1)..next.unwrap_or(kids.len())]
-        .iter()
-        .any(|&k| span[k].is_none() && call(&groups[k]));
-    if !(marker(pred) || marker(next) || calls_between) {
+    placed.up[x] = Some(owner);
+    let pred = match before {
+        Some(q) if groups[q].moved => placed.anchor[q],
+        other => other,
+    };
+    placed.anchor[x] = pred;
+    let next = match pred {
+        Some(q) => placed.next_kept[q],
+        None => placed.first_kept[owner],
+    };
+    let marker = |k: Option<usize>| k.is_some_and(|k| groups[k].slot == Slot::Marker);
+    let (pred_marker, next_marker) = (marker(pred), marker(next));
+    if !(pred_marker || next_marker) {
         return;
     }
     if call(&groups[x]) {
-        for &k in &groups[owner].kids.clone()[at..] {
+        for i in at..groups[owner].kids.len() {
+            let k = groups[owner].kids[i];
             groups[k].unsure = true;
         }
-        if let Some(n) = next.filter(|_| marker(next)).map(|i| kids[i]) {
+        if let Some(n) = next.filter(|_| next_marker) {
             for k in groups[n].kids.clone() {
                 groups[k].unsure = true;
             }
         }
         return;
     }
-    let up = parents(groups);
-    let mut chains = vec![file_of(groups, &up, owner)];
-    let mut end = pred.map(|i| kids[i]);
+    let up = &placed.up;
+    let mut chains = vec![file_of(groups, up, owner)];
+    let mut end = pred;
     while let Some(m) = end.filter(|&m| groups[m].slot == Slot::Marker) {
-        chains.push(file_of(groups, &up, m));
+        chains.push(file_of(groups, up, m));
         end = groups[m].kids.last().copied();
     }
-    if let Some(n) = next.filter(|_| marker(next)) {
-        chains.push(file_of(groups, &up, kids[n]));
+    if let Some(n) = next.filter(|_| next_marker) {
+        chains.push(file_of(groups, up, n));
     }
     if chains.iter().any(|c| *c != chains[0]) {
         groups[x].fileless = true;
@@ -389,47 +451,96 @@ fn bare(g: &Group) -> bool {
     g.info.is_none() && g.slot != Slot::Marker
 }
 
-/// For each group, the group whose source information lists its call, its place among those calls, and each group's
-/// calls in order. A bare group lists nothing: the calls under it are in the list of the group above it, where the
-/// code that runs them is.
-type Listed = (Vec<Option<usize>>, Vec<Option<usize>>, Vec<Vec<usize>>);
+/// For each group, the group whose source information lists its call, its place among those calls, each group's calls
+/// in order, and how many of its calls came before the first group with no source information in its list. A bare
+/// group lists nothing: the calls under it are in the list of the group above it, where the code that runs them is.
+struct Listed {
+    owner: Vec<Option<usize>>,
+    index: Vec<Option<usize>>,
+    calls: Vec<Vec<usize>>,
+    branch: Vec<Option<usize>>,
+}
 
 fn listed(groups: &[Group]) -> Listed {
     let n = groups.len();
-    let (mut owner, mut index, mut calls) = (vec![None; n], vec![None; n], vec![Vec::new(); n]);
+    let mut l = Listed {
+        owner: vec![None; n],
+        index: vec![None; n],
+        calls: vec![Vec::new(); n],
+        branch: vec![None; n],
+    };
     for p in (0..n).filter(|&p| groups[p].info.is_some()) {
         let mut todo: Vec<usize> = groups[p].kids.iter().rev().copied().collect();
         while let Some(k) = todo.pop() {
-            owner[k] = Some(p);
+            l.owner[k] = Some(p);
             if bare(&groups[k]) {
+                l.branch[p].get_or_insert(l.calls[p].len());
                 todo.extend(groups[k].kids.iter().rev());
             } else if call(&groups[k]) {
-                index[k] = Some(calls[p].len());
-                calls[p].push(k);
+                l.index[k] = Some(l.calls[p].len());
+                l.calls[p].push(k);
             }
         }
     }
-    (owner, index, calls)
+    l
 }
 
 /// Whether a group's calls no longer match the calls its source information lists (decision D904). Compose drops an
 /// inline call's made-up group once a recomposition takes the last group out of it, and never makes it again, so the
-/// calls after it would take the line of the call before them. A list with a loop repeats from its first repeating
-/// call: there the count must close whole rounds, each place in the round must hold one widget, and the repair must
-/// not have changed the list.
-fn lossy(groups: &[Group], calls: &[usize], p: usize) -> bool {
+/// calls after it would take the line of the call before them.
+///
+/// A list with a loop repeats from its first repeating call, and nothing on screen says where one round ends: a
+/// `return@forEach` cuts a round short and the next round's calls take the lines of the ones skipped. A round can be cut
+/// only between two calls that no later call of the round holds as arguments (their offsets say which), and every
+/// round starts with the round's first widget. The calls are dealt round after round only when that is the one way to
+/// split them into rounds; a branch in a loop of several calls may draw nothing anywhere, so such a loop gets none. The
+/// calls before the loop must not carry a loop widget's name, as a loop call moved up into their places would, nor
+/// follow a branch. Each place in a round must hold one widget, and the repair must not have changed the list.
+fn lossy(groups: &[Group], listed: &Listed, p: usize) -> bool {
     let Some(info) = groups[p].info.as_ref().filter(|f| !f.lines.is_empty()) else {
         return false;
     };
+    let calls = &listed.calls[p];
     let (m, n) = (calls.len(), info.lines.len());
     let Some(r) = info.lines.iter().position(|l| l.1) else {
         return m != n;
     };
-    let name = |k: usize| groups[k].info.as_ref().map(|f| &f.name);
-    groups[p].touched
-        || m < r
-        || (m - r) % (n - r) != 0
-        || (n..m).any(|j| name(calls[j]) != name(calls[(j - r) % (n - r) + r]))
+    let name = |c: usize| groups[c].info.as_ref().map(|f| &f.name);
+    let k = n - r;
+    if groups[p].touched || m < r || (m - r) % k != 0 {
+        return true;
+    }
+    let round: Vec<_> = calls[r..m.min(n)].iter().map(|&c| name(c)).collect();
+    let branch = listed.branch[p];
+    if (k > 1 && branch.is_some())
+        || branch.is_some_and(|b| b < r)
+        || calls[..r].iter().any(|&c| round.contains(&name(c)))
+        || (n..m).any(|j| name(calls[j]) != name(calls[(j - r) % k + r]))
+    {
+        return true;
+    }
+    let held = |a: usize| {
+        let off = info.reach[r + a].map(|x| x.0);
+        (a + 1..k).any(|q| match (off, info.reach[r + q]) {
+            (Some(o), Some((from, len))) => o >= from && o < from + len,
+            _ => false,
+        })
+    };
+    let steps: Vec<usize> = (1..k)
+        .filter(|&a| info.reach.iter().any(Option::is_none) || !held(a - 1))
+        .chain([k])
+        .collect();
+    let mut ways = vec![0u8; m + 1];
+    ways[r] = 1;
+    for j in r..m {
+        if ways[j] == 0 || round.first() != Some(&name(calls[j])) {
+            continue;
+        }
+        for &l in steps.iter().filter(|&&l| j + l <= m) {
+            ways[j + l] = (ways[j + l] + ways[j]).min(2);
+        }
+    }
+    ways[m] > 1
 }
 
 /// The file and package hash a group's calls are in, when the groups above it tell it for certain (decision D904).
@@ -442,6 +553,7 @@ fn file_at(
     parent: &[Option<usize>],
     owner: &[Option<usize>],
     lossy: &[bool],
+    rank: &Rank,
     at: usize,
 ) -> Option<(String, String)> {
     let mut x = at;
@@ -460,15 +572,41 @@ fn file_at(
             return None;
         }
         if up.slot != Slot::Marker {
-            let marker = |k: &usize| groups[*k].slot == Slot::Marker;
-            let at = up.kids.iter().position(|&k| k == x)?;
-            let leading = !up.kids[..at].iter().any(marker);
-            let later = up.kids[at..].iter().any(marker);
+            let at = rank.at[x]?;
+            let (first, last) = rank.markers[y];
+            let leading = first.is_none_or(|f| f >= at);
+            let later = last.is_some_and(|l| l >= at);
             if (bare(up) && lossy[list]) || (leading && !g.moved && (later || lossy[list])) {
                 return None;
             }
         }
         x = y;
+    }
+}
+
+/// Each group's place among its parent's groups, and where each list's first and last made-up groups are.
+struct Rank {
+    at: Vec<Option<usize>>,
+    markers: Vec<(Option<usize>, Option<usize>)>,
+}
+
+impl Rank {
+    fn of(groups: &[Group]) -> Rank {
+        let mut at = vec![None; groups.len()];
+        let markers = groups
+            .iter()
+            .map(|g| {
+                for (i, &k) in g.kids.iter().enumerate() {
+                    at[k] = Some(i);
+                }
+                let marker = |k: &usize| groups[*k].slot == Slot::Marker;
+                (
+                    g.kids.iter().position(marker),
+                    g.kids.iter().rposition(marker),
+                )
+            })
+            .collect();
+        Rank { at, markers }
     }
 }
 
@@ -641,7 +779,9 @@ pub(crate) fn made(reply: &str, own: &HashSet<String>) -> std::result::Result<Ve
         }
     }
     let boxed = |i: usize| (groups[i].outer.or(outer[i]), groups[i].inner.or(inner[i]));
-    let (owner, index, calls) = listed(&groups);
+    let listed = listed(&groups);
+    let (owner, index) = (&listed.owner, &listed.index);
+    let rank = Rank::of(&groups);
     let rect = |b: Edges| Rect {
         x: b[0] / density,
         y: b[1] / density,
@@ -650,7 +790,7 @@ pub(crate) fn made(reply: &str, own: &HashSet<String>) -> std::result::Result<Ve
     };
     let mut made: Vec<Made> = Vec::new();
     let mut made_at: Vec<Option<usize>> = vec![None; n];
-    let lossy: Vec<bool> = (0..n).map(|i| lossy(&groups, &calls[i], i)).collect();
+    let lossy: Vec<bool> = (0..n).map(|i| lossy(&groups, &listed, i)).collect();
     let broken: Vec<bool> = (0..n).map(|i| broken(&groups, &lossy, i)).collect();
     let mut seen: HashMap<String, Vec<(u32, u32)>> = HashMap::new();
     for f in groups.iter().filter_map(|g| g.info.as_ref()) {
@@ -678,8 +818,8 @@ pub(crate) fn made(reply: &str, own: &HashSet<String>) -> std::result::Result<Ve
         if b[2] <= b[0] || b[3] <= b[1] {
             continue;
         }
-        let file = file_at(&groups, &parent, &owner, &lossy, p)
-            .or_else(|| contained(&groups, &parent, &index, &broken, &seen, own, p));
+        let file = file_at(&groups, &parent, owner, &lossy, &rank, p)
+            .or_else(|| contained(&groups, &parent, index, &broken, &seen, own, p));
         if file.as_ref().is_some_and(|f| !own.contains(&f.1)) {
             continue;
         }
@@ -774,9 +914,9 @@ fn awake(listed: &str) -> Vec<&str> {
     pids
 }
 
-/// What the reader in `app` sends now, or `None` when no reader runs there (the app was not started with
-/// `launch --source`, or it was started again since).
-pub(crate) async fn read(adb: &Adb, serial: &str, app: &str) -> Result<Option<String>> {
+/// What the reader in `app` sends now, with the app's pid, or `None` when no reader runs there (the app was not
+/// started with `launch --source`, or it was started again since).
+pub(crate) async fn read(adb: &Adb, serial: &str, app: &str) -> Result<Option<(String, String)>> {
     let pids = adb
         .shell(serial, &format!("pidof {app}"))
         .await?
@@ -798,7 +938,23 @@ pub(crate) async fn read(adb: &Adb, serial: &str, app: &str) -> Result<Option<St
         .read_to_end(&mut reply)
         .await
         .map_err(lost)?;
-    Ok((!reply.is_empty()).then(|| String::from_utf8_lossy(&reply).into_owned()))
+    Ok((!reply.is_empty()).then(|| {
+        (
+            pid.to_string(),
+            String::from_utf8_lossy(&reply).into_owned(),
+        )
+    }))
+}
+
+/// What a reply's reader counted as it read the screen, as `pid=changes:layout`, to compare with what the readers
+/// counted before (decision D908); `None` from a reader that does not tell.
+pub(crate) fn drawn(pid: &str, reply: &str) -> Option<String> {
+    let head = reply.lines().next()?.strip_prefix("compose ")?;
+    let word = |key: &str| {
+        head.split(' ')
+            .find_map(|w| w.strip_prefix(key)?.strip_prefix('='))
+    };
+    Some(format!("{pid}={}:{}", word("changes")?, word("layout")?))
 }
 
 /// The native agent for `abi`, from the agent jar.
@@ -947,6 +1103,7 @@ mod tests {
             root: String::new(),
             made: made(fixture, &testbed()).unwrap(),
             note: None,
+            drawn: None,
         }
     }
 
@@ -989,6 +1146,7 @@ mod tests {
             root: String::new(),
             made: made(reply, &own(&["dev.review.stress".to_string()].into())).unwrap(),
             note: None,
+            drawn: None,
         };
         let json: serde_json::Value = serde_json::from_str(json).unwrap();
         let (mut total, mut placed, mut wrong) = (0, 0, Vec::new());
@@ -1344,10 +1502,45 @@ mod tests {
         );
     }
 
-    /// A list Compose filled in reverse, as after a keyed list flips: every group but one goes back by its slot.
     #[test]
-    fn thousands_of_groups_out_of_place_are_put_back_in_a_fraction_of_the_limit() {
-        let n = 5000u32;
+    fn a_reply_tells_what_its_reader_counted_as_it_read() {
+        let reply = "compose density=2.625 changes=41 layout=-7731\nV 0 0\n";
+        assert_eq!(drawn("812", reply).as_deref(), Some("812=41:-7731"));
+        assert_eq!(drawn("812", "compose density=2.625\nV 0 0\n"), None);
+    }
+
+    /// `contacts.forEach { Text(name) /* :689 */; if (phone == null) return@forEach; Text(name) /* :691 */ }` over four
+    /// contacts, two without a phone, on its first composition: six `Text` calls in a list of two that repeat, which
+    /// split into rounds more than one way. None gets a line; the `Text` after the loop keeps `:693`.
+    #[test]
+    fn calls_of_a_loop_that_returns_early_get_no_line() {
+        let calls = made(
+            include_str!("../tests/fixtures/compose/return-in-foreach.txt"),
+            &own(&["dev.review.adv".to_string()].into()),
+        )
+        .unwrap();
+        let texts: Vec<(u32, bool)> = calls
+            .iter()
+            .filter(|m| m.widget == "Text" && (m.file == "Screens.kt" || m.unsure))
+            .map(|m| (m.line, m.unsure))
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                (0, true),
+                (0, true),
+                (0, true),
+                (0, true),
+                (0, true),
+                (0, true),
+                (693, false)
+            ]
+        );
+    }
+
+    /// A reply of `n` calls that Compose listed in reverse, as after a keyed list flips: every group but one goes back
+    /// by its slot.
+    fn reversed(n: u32) -> String {
         let mut body =
             String::from("compose density=1\nV 0 0\n0\tC(Screen)9@1L5:S.kt#f6hl9x\t#0\n");
         body.push_str("1\tC9@2L5:S.kt#f6hl9x\n2\tC(Text)\t#1\t0,0,10,10\n");
@@ -1362,11 +1555,30 @@ mod tests {
                 30 + i
             ));
         }
-        let began = std::time::Instant::now();
-        let calls = made(&body, &review()).unwrap();
-        let took = began.elapsed();
-        assert_eq!(calls.len(), n as usize + 1);
-        assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+        body
+    }
+
+    /// Four times the groups out of place take about four times as long, not sixteen (decision D899): the time a
+    /// shared runner takes varies, the growth does not.
+    #[test]
+    fn groups_out_of_place_are_put_back_in_time_that_grows_with_their_number() {
+        let took = |n: u32| {
+            let body = reversed(n);
+            (0..3)
+                .map(|_| {
+                    let began = std::time::Instant::now();
+                    let calls = made(&body, &review()).unwrap();
+                    assert_eq!(calls.len(), n as usize + 1);
+                    began.elapsed()
+                })
+                .min()
+                .unwrap()
+        };
+        let (small, large) = (took(2_500), took(10_000));
+        assert!(
+            large < small * 8,
+            "{small:?} for 2,500, {large:?} for 10,000"
+        );
     }
 
     #[test]
@@ -1380,6 +1592,7 @@ mod tests {
             )
             .unwrap(),
             note: None,
+            drawn: None,
         };
         let header = s
             .made

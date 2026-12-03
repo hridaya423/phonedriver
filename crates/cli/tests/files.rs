@@ -417,6 +417,17 @@ async fn a_listing_of_one_folder_shows_more_of_it_and_only_a_shelf_or_a_folder_u
     assert_eq!(r["more"], 0, "{r}");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_listing_says_how_many_files_it_left_out_for_their_names() {
+    let rig = setup("fake:1");
+    rig.fake.with_file_aged("/sdcard/Download/a.pdf", b"abc", 5);
+    rig.fake
+        .with_file_aged("/sdcard/Download/john's cv.pdf", b"abc", 5);
+    let r = rig.ok(json!({"list": "Download"})).await;
+    assert_eq!(r["files"].as_array().unwrap().len(), 1, "{r}");
+    assert_eq!(r["unnamed"], 1, "{r}");
+}
+
 /// The switch for files is the folder the person named: with none, nothing of the phone's files is told either.
 #[tokio::test(start_paused = true)]
 async fn a_listing_is_refused_until_the_person_names_a_folder() {
