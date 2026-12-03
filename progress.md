@@ -8784,3 +8784,26 @@ Not run: any physical device, so no iPhone's value was measured.
 - **Final tree** a5537825 (v0.2.0 77363c6f merged), win-pc: 2714 passed, 0 failed, 107 ignored (13 binaries), clippy `--workspace --all-targets -D warnings` clean, `cargo fmt --all --check` clean, packaging tests 20 of 20, both `SKILL.md` copies the same. B20 fails the secrets property and the every-step session there. The live pass is on 12b5694c, one merge earlier (D802 changes only how an iOS value is read). The Mac mini was not run.
 - 03:31 merge: push review fixes (bef5fce5, D834-D837) into v0.2.0; whole runs win-pc and mini green (cli 1551/1576 passed, 0 failed), clippy, fmt, sdk ts 59, py 60.
 - 03:32 docs: the second D17 and D18 (Android cargo feature; undrivable device not the default) renumbered D862 and D863, so every decision number is unique; architecture.md's reference follows.
+
+## 2026-12-03: hunt-ios round 17 (D843 to D849)
+
+**Started** on v0.2.0 at d386cce5 (round 16 with coredevice), rebased onto 14b2790e (ci2, beam D802, push review fixes) before the whole runs. The watch loop had been rewritten there (D804 to D806); the retry was put into the new loop.
+
+**Fixed.**
+- **Two close adb drops ended a watch** (D843). Red then green: `--test all watchphone::` on win-pc. Live (emulator-5562, 40 `adb reconnect` 1.2 s apart, `app:Settings` watch): the old build ended on drop 18 (`the screen stream … did not start`); a first fix that waited through transport errors only ended on drop 30 (`disconnected`, the drop landing in the look run again); the build as committed lasted all 40 and then fired.
+- **A read in flight while a Simulator shut down answered 10 s late** (D844). Live before, `shutdown` 0.35 s before a `snapshot`: 13.0 to 13.3 s, 4 of 4; after, 3.5 s, 3 of 3 (iOS 26.5), and 3.5 s and 0.5 s on iOS 27.0.
+- **A shutdown during the runner build booted the Simulator again** (D846, found while timing D844): 2 of 2 on the old guard, 1 of 3 on a single re-read before the test run. After: 5 of 5 (2.8 to 6.0 s into a first read, iOS 26.5) and 2 of 2 (iOS 27.0) answered `disconnected` and stayed off.
+- **The flaky lost-runner test** now finds its runner before timing the read: on win-pc finding it took 7 to 228 ms, the read 100 to 308 µs. The bound is unchanged (under 1 s), and it asserts no second runner is asked.
+- **Half an emoji in a runner reply** (D845, beam's item): sent as U+FFFD, a cut value stays 512 units. `ios-runner/tests/test_server.py` red then green; 10 of 10 on the rebased tree. Live through XCTest: 512 units ending in U+FFFD.
+- **A turned screen did not say so** (D847, found on `press landscape` in Maps): a diff, or `no change` plus the hint that the screen had not turned. `--test all daemon::a_screen_that_turned` red then green. Live in Calendar: `press portrait` and `press landscape` answer `new screen` with the device line.
+- **A prompt changing mid-read failed `launch Calendar`** (D848): unit test red then green; the live race happened once and not in 4 more.
+
+**Checked.** Landscape, iOS 26.5, a Simulator of mine (deleted after): Maps (read, tap by ref, tap by point, screenshots 874x402 looked at) and Calendar (read, tap on an alert, swipe, screenshots looked at). Photos crashed at start on that new Simulator with and without phonedriver (SIGABRT). iOS 27.0 (`pd-mb-1`, left booted): D797, D844 and D846 held; a watch ended `disconnected` with the `boot` line. **D795 does not help on iOS 27** (D849): a translator read right after a boot leaves it with no front app; not changed.
+
+**coredevice on the Simulator path.** Its HID stamps and VideoToolbox decode are reached only through `ios::coredevice` (a physical device); `press landscape` and `press portrait` on a Simulator go through the runner as before, tried above.
+
+**Whole runs** on 0914438e (v0.2.0 14b2790e merged). win-pc (`phonedriver`, `-core`, `-android`, `-video`, `-ios`): 3073 passed, 0 failed, 112 ignored, 16 binaries; clippy `--workspace --all-targets -D warnings` clean on the default and on stable 1.100.1. Mac mini (`phonedriver`, `-ios`): 2371 passed, 0 failed, 123 ignored; clippy clean. iOS e2e on `pd-v3-demo` (iOS 26.5): 18 of 18. `cargo fmt --all --check` clean, the plugin's `SKILL.md` equal, packaging tests 20 of 20.
+
+**Not exercised.** A physical iPhone, iPad or Android phone. D843 on a Simulator (it retries transport errors only there). D844 to D848 on iOS 27 beyond the shutdown cases. Landscape on an iPad. D848's race live after the fix.
+
+**Seen, not fixed.** D849. A first `launch Calendar` in landscape with its prompt up answered `still animating after 9830ms`; Maps lists `Satellite` before `Public Transport`, which reads in another order on screen.
