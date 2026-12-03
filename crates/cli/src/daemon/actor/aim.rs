@@ -2,6 +2,7 @@
 //! the windows over it are read from the newest tree, and a touch that would land on something else is not sent.
 
 use phonedriver_core::error::Banner;
+use phonedriver_core::raw::NodeFlags;
 use phonedriver_core::taken::{self, Aimed, Front, Took};
 
 use super::act::{SIMULATOR_CRASH_LOOK_EVERY, SIMULATOR_CRASH_LOOKS};
@@ -87,6 +88,15 @@ impl Actor {
             let id = &l.device.info().id;
             id.starts_with("sim:") || id.starts_with("ios:")
         })
+    }
+
+    /// Where a field that already has focus is typed into without a tap (decision D921).
+    pub(super) fn skips_the_tap_on_a_focused_field(&self) -> bool {
+        self.asks_front_each_touch()
+            || self
+                .live
+                .as_ref()
+                .is_some_and(|l| l.device.info().id.starts_with("android:"))
     }
 
     /// Notes a tree read for a call's target; the first of a call names the app it is aimed at. `heard` is the
@@ -404,6 +414,32 @@ impl Actor {
         let seen = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
         seen.as_ref()
             .is_some_and(|seen| super::observe::field_focused(&seen.tree))
+    }
+
+    /// Whether the newest tree read marks one text field alone as focused, over `bounds`, in the application window on
+    /// top: a field behind a dialog, or one of two that read as focused, may not be the one that gets the keys.
+    pub(super) fn sole_focus_on_top(&self, bounds: Rect) -> bool {
+        let seen = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.as_ref().is_some_and(|seen| {
+            let top = seen
+                .tree
+                .windows
+                .iter()
+                .filter(|w| w.kind == "application")
+                .max_by_key(|w| w.layer)
+                .map(|w| w.id);
+            let mut focused = seen
+                .tree
+                .nodes
+                .iter()
+                .filter(|n| n.flags.contains(NodeFlags::FOCUSED) && n.role.is_text_entry());
+            match (focused.next(), focused.next()) {
+                (Some(n), None) => {
+                    Some(n.window) == top && n.bounds.contains_point(bounds.center())
+                }
+                _ => false,
+            }
+        })
     }
 
     pub(super) fn focus_moved(&self, to: &str) -> Error {
