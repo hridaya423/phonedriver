@@ -484,7 +484,8 @@ pub(crate) enum Verb {
         #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var, requires = "path")]
         vars: Vec<(String, String)>,
         /// Start a debuggable Jetpack Compose app again with phonedriver's reader in it, so `snapshot --source` and
-        /// `where` name each Compose element's file and line (Android 10 or later).
+        /// `where` name each Compose element's file and line (Android 10 or later). Refused in 0.2.0: Compose source
+        /// lines are not in this release.
         #[arg(long, conflicts_with_all = ["jump", "path"])]
         source: bool,
     },

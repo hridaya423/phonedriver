@@ -9758,6 +9758,12 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Then seen after.** Screen 32 standing still: 16 of 16 lines; scrolling: 0 lines in each of 11 snapshots, each with that closing line, on both runtimes (before, 55 wrong). A daemon test: a pair that differs in count or in layout gives no line, the same pair gives `CheckoutScreen.kt:40`, and a reader without a pair says to restart it. On the review app's condition screen, debug builds, 20 snapshots a side twice, guest load 0.17 to 1.03: base 186 to 189 ms, new 163 to 180 ms. That is a third of the check's cost; the rest is the listing and one socket round trip before the tree read.
 
+**Then seen (2026-12-03, third re-check).** Screens that move by themselves still got wrong lines with nothing recomposing: a `LazyColumn` that jumps with `scrollToItem` every 1.2 s, two `Text`s swapped by `Modifier.offset` every 40 to 80 ms, pagers moved with `scrollToPage` and `animateScrollToPage`, and `animateScrollTo`. 74 of 857 placed lines were wrong on Compose 1.12.1 and 76 of 784 on 1.9.4. The accessibility tree can lag the reader by a whole row: rows 0 to 9 read from it sit exactly on the reader's boxes of rows 1 to 10 after a one-row jump, so the layout fingerprint and every check by geometry see nothing.
+
+**Then chosen.** Compose source lines are switched off in 0.2.0 (`native::COMPOSE_LINES`): a Compose app gets its layout lines only, its closing line says `Compose source lines are not in this release, so a layout view with no id is left out: it may be a Compose node`, and `launch --source` is refused on Android. Flutter, React Native and layout lines are unchanged. The reader and its checks stay in the code. A fix needs the text each call drew from the semantics tree, compared with the element's own, in the same read; it did not fit before the release.
+
+**Then seen (2026-12-03, CI).** Matching thousands of calls ran on past the 5 s limit on a blocking thread after the snapshot had answered, so the next call waited for a core (GitHub CI, all three systems). `sight::annotate` now takes the deadline and stops matching there (D899).
+
 ## D909. A source read past its limit cannot keep the old daemon alive, and `daemon stop` waits for the process on Windows (2026-12-03, fixes D899)
 
 **Seen.** After a source read timed out on win-pc, `daemon stop` reported success while the old process kept a core busy for 11 to 17 s, and a call in that window started a second daemon. `compose::made` ran on the actor's thread, outside D899's limit (5,000 moved groups took 4.06 s). The runtime's drop waits for blocking work, so the daemon closed its socket and lived on, and on Windows `daemon stop` did not wait for the process at all.
@@ -10096,6 +10102,16 @@ Median of a retype into a focused field on an API 37 emulator, build before and 
 
 **Proof.** Red then green: `daemon::a_miss_on_text_a_field_holds_names_the_field`.
 
+## D925. With nothing installed on an iPhone, a long erase selects all, so a filled field that had focus needs no tap (2026-12-03, amends D921)
+
+**Why.** D921 types into a focused field without a tap where the erase does not need the caret at the end. The no-install tier cannot set a value and erased with one backspace a character, so it still tapped a focused field that held text, and a tap there waits for the focus reads (D891).
+
+**Choice.** The tier says `long_erase_empties`, as the runner does: more than `LONG_ERASE` backspaces and nothing else are sent as a bare Shift, Cmd+A and one Backspace. The Shift leads because an app can drop the first modified key it hears. A replace or a `clear` of a focused filled field then sends no tap; the daemon's check of what is left (D625) is unchanged. `--append`, a web page's field and a field without focus are tapped as before.
+
+**Evidence.** Red then green: `touch::tests::more_backspaces_than_a_long_erase_select_all_and_delete_once`. The test iPhone (13 Pro Max, iOS 27.0.1, cable, nothing installed but the testbed), this build against v0.2.0 (`e72e45c7`) taking turns, each field judged by the testbed's log: 20 of 20 steps left the field exactly right (v0.2.0 14 of 14). Replacing or clearing a focused filled field (8 and 39 to 44 characters, paste and `--mode keys`, a password field) tapped 0 of 10 against 8 of 8, median 3.22 s (2.54 to 5.32) against 7.08 s (4.09 to 9.35). In a separate sitting of 10 retypes each into one focused field, the builds taking turns: before D891 2.40 s median, D891 6.54 s, v0.2.0 6.38 s, this build 5.65 s, every reply `verified`.
+
+**Limits.** A retype into a focused field on this tier is still slower than before D891 (5.65 s against 2.40 s in that sitting): the focus and name reads remain. A field that ignores Cmd+A keeps its text and the reply says what it shows. A Simulator does not use this tier.
+
 ## D945. What a bar's hit tests find outside the tree sends the screen to XCTest, and an empty bar over the keys is read again (2026-12-03, amends D898)
 
 **Found** (iOS 27.0 Simulator, a new testbed screen: a SwiftUI number pad with a `Done` keyboard toolbar). Two things. The toolbar is listed about 0.12 s before its `Done`, so the first read after the keyboard saw an empty bar and left the session to XCTest, 7.54 s median of 10. And once it has filled, the translator's walk leaves out the testbed's tab bar, which lies partly under the toolbar: reading it by simio, as D898 alone would, lost nine buttons that XCTest lists and a hit test finds.
@@ -10311,4 +10327,28 @@ Before and after in one sitting, the build without this change against this one:
 **Found** on an Honor X8 (MagicOS, Android 13): `type --into` a field whose tap opens Settings' search typed into Settings and answered `verified`, 3 of 3 (paste, `--mode keys`, `--submit`). Its `dumpsys activity activities` closes a record's name after the component, `ActivityRecord{hash u0 pkg/.Act} mVisible=false ... t1226 ...}`, where AOSP writes `ActivityRecord{hash u0 pkg/.Act t1226}`. The parser took the next word as the task, so every app read as task `mVisible=false`, and any move of focus passed as a screen of the same task. D924 refused nothing on that phone.
 **Choice.** The task is the first word after the component shaped `t<digits>`. A record with none has no task, so the move is refused.
 **Proof.** Red then green: `keys::tests::a_record_with_its_task_after_the_closing_brace_is_judged_by_that_task`, with the Honor's two records. On the Honor X8, judged by the testbed's log and the Settings screen, two rounds of paste, keys and `--submit` into `leave_away`: refused 6 of 6 with `focus moved to Settings; nothing more was sent`, and Settings' search stayed empty. The field that already had focus still took its text with no tap.
+
+## D953. A tap on the view that closes an iOS popup goes beside the popup (2026-12-03, extends D951; runs D952 live)
+
+**Found** (iOS 27.0 Simulator). An iOS sheet or popover is listed with `dismiss popup`, the whole screen, popup included. `tap "dismiss popup"` aimed at its middle: on a half-height sheet that is the sheet's blank space (`no change`, sheet still up), and on a date popover D951 moved it off the days to the popover's blank lower edge (still open). A hit test over the sheet's blank space answers with the dismiss view's own frame, and the sheet has no element, so nothing says where the popup ends.
+
+**Choice.** A tap that names an element which closes a popup goes 4 points from its left edge, at 20% of its height when that is above everything else listed, or at 80% when there is more room below. With room on neither side it goes where it did. This is the rule `set` already used to close a picker (D125), chosen by where the popup's elements are.
+
+**Rejected.** The middle of the space above the popup's elements: a sheet's blank space lies above them. The status bar: a tap there closed neither popup. 93% of the height: outside a date popover that tap closed it and pressed the testbed's tab bar behind. 10 points from the edge at that height pressed a tab too.
+
+**Proof.** Red then green: `daemon::a_tap_on_the_view_that_closes_a_popup_lands_beside_the_popup` (before: the touch at 201,437) and the hint assertion in `daemon::a_tap_by_name_on_what_a_button_covers_whole_is_refused_and_names_the_button`. iOS 27.0 Simulator, testbed `-tab sheets` and `-tab pickers`: both stayed open on the build before; closed 2 of 2 each on the fix, with nothing in the testbed's log but the touch. The same, 2 of 2 each, on an iOS 26.5 Simulator, and the four offer sheets once each there.
+
+**D952 on a live screen** (same Simulator, testbed `-tab offers`, orders `dismiss:"Not now"`). With "Not now" below a `Subscribe · $9.99` button, on a card that is that button, or half under it, only `Not now` was logged (2 of 2 for the last two). Wholly under it, nothing was logged and no approval was asked: `the order to tap "Not now" failed: @e80 is under the Subscribe · $9.99 button`.
+
+**Limits.** An iOS date popover lets a tap outside it reach the page: a full-width row or control at the left edge there would get the touch too. A sheet that fills the screen is not listed with `dismiss popup` (D954). Not run on a physical iPhone, an iPad or in landscape.
+
+## D954. A full-height iOS sheet is a page to a standing order (2026-12-03, corrects D150 and D953)
+
+**Found** (testbed `-tab offers`, `tall`, `tall-hidden` and `cover`; iOS 27.0 and 26.5 Simulators, the Simulator's own reader). A SwiftUI sheet at the large height and a full-screen cover list only their own contents: no `dismiss popup`, and no element for the sheet. `tap "Offer tall" --expect 'dismiss:"Not now"'` taps no order and says nothing of it, where the half-height sheet's order fires. The reference had said orders run on "a sheet (iOS)".
+
+**Choice.** The documents say which sheets an order runs on. No rule is added: nothing in the tree tells such a sheet from a page, and D150 does not tap a matching label on a page.
+
+**Held on the same screens.** `tap "Not now"` on the clear sheet and cover logged `Not now`; on `tall-hidden` it was refused `is under the Subscribe · $9.99 button` and nothing was logged (D951).
+
+**Limits.** The XCTest reader and a physical iPhone were not read. A sheet that carries a `Sheet Grabber` (Contacts' New Contact) was not given an order of its own.
 

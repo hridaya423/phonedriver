@@ -9545,3 +9545,36 @@ Whole runs on `c82aa21b` (D950 with local v0.2.0 `895a7bde` merged): win-pc `-p 
 - Also seen, not chased: a `type` with no target into a field whose caret is not at the end lands at the caret and answers `NOT verified`.
 - emulator-5562 left `adb devices` while it was being tidied, with no crash record; restarted with `pdv2 emu restart`.
 
+
+## hunt-ios round 23: popups close by name; D952 run live (D953, 2026-12-03, branch v7/hunt-ios)
+
+Done. (1) `tap "dismiss popup"` on an iOS sheet or popover goes to the far left edge, above or below what the popup lists (`core::aim::beside_popup`, D953); it aimed at the middle and the popup stayed. (2) The hint for a covered target says to close the cover where nothing scrolls. New testbed screen: iOS `-tab offers`.
+
+Evidence: red then green on win-pc, `daemon::a_tap_on_the_view_that_closes_a_popup_lands_beside_the_popup` and the hint assertion. iOS 27.0 Simulator (`pd-mb-1`): before, the half-height sheet and the date popover stayed open after `tap "dismiss popup"`; after, 2 of 2 closed each, testbed log holding only the touch. D952 on `-tab offers` with `dismiss:"Not now"`: only `Not now` logged on plain, card and clipped; hidden logged nothing and asked nothing. After an outside app switch, `type` (plain and `--secret --submit`), `type --into`, `--append`, `clear`, `press enter` and typing after the app was killed were refused; the secret was in no file under the home.
+- iOS 26.5 Simulator (the build before the merge): the same four popup closes at the same two points, and `-tab offers` once per kind with the same results.
+- Whole run on 0d162597 (local v0.2.0 e72e45c7 merged), win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2914 passed, 0 failed, 111 ignored; both clippys clean; SDK tools 4, TypeScript 59, Python 60. The Mac mini whole run was not done: 3.8 GB free there, under the 4 GB floor.
+
+## hunt-ios round 24: the merges since round 21, and full-screen sheets (D954, 2026-12-03, branch v8/hunt-ios)
+
+Done: documents corrected only (D954): a standing order does not run on an iOS sheet that fills the screen, which the reference had implied. No code changed. iOS `-tab offers` gained `tall`, `tall-hidden` and `cover`.
+
+Evidence, one binary from local v0.2.0 ae5cc65e, iOS 27.0 (`pd-mb-1`) and 26.5 Simulators: orders on `tall`, `tall-hidden` and `cover` tapped nothing, the `plain` control fired; `tap "Not now"` logged `Not now` on `tall` and `cover` and was refused on `tall-hidden` with nothing logged. D946 on iOS 27.0: four retypes into Settings' search (1.0 to 1.3 s each) and four into Contacts' (about 0.7 s) answered with the screen a read 2.5 s later showed. No build or whole run on this docs change. D939, D947 to D950 change Android paths only (read in the diff).
+
+## coredevice batch 8: D925 and the retype times on the test iPhone (2026-12-03, branch v5/coredevice-d925)
+
+On the test iPhone (13 Pro Max, iOS 27.0.1, cable, nothing installed but the testbed).
+
+- Retype into a focused field, 10 each, four builds taking turns in two rounds of opposite order, every reply `verified`: before D891 (`20418e12`) median 2.40 s (2.15 to 3.96); D891 (`35855691`) 6.54 s (5.94 to 12.62, 2 unsettled); v0.2.0 (`e72e45c7`) 6.38 s (5.67 to 9.33); with D925 5.65 s (4.11 to 7.75). Phases from the traces: `focus` about 3 s on D891 and v0.2.0, 1.3 s with D925.
+- D925 against `e72e45c7`, judged by the testbed's log: D925 20 of 20 steps exactly right, v0.2.0 14 of 14; focused filled replace or `clear` tapped 0 of 10 against 8 of 8, median 3.22 s against 7.08 s. The sitting ended on v0.2.0's `clear` in the second round: `focus moved to the home screen; nothing more was sent`, and the phone showed "Face Not Recognised"; nothing was touched after it.
+- The phone had no free storage: the testbed would not reinstall (1.4 MB free of the 2.7 MB needed). A Release build of it (668 KB) did, with its log also written to stdout for this sitting (not committed) and read through `devicectl ... launch --console`, because copying the log file from the phone timed out. The testbed's earlier log went with the reinstall.
+- Not done: the stuck-Shift count on the Simulator.
+
+**2026-12-03, matching stops at the deadline; Compose lines switched off for 0.2.0 (D899, D908 amended).** Branch v5/match-deadline from v0.2.0 11aa1030.
+
+*Timing fix.* CI run 47154480646 failed `sight::a_source_read_slow_to_match_ends_within_the_limit_and_the_device_answers_after` on all three systems: the snapshot answered at 5 s, but matching went on in `spawn_blocking` and the next call waited for a core. `sight::annotate` now takes the deadline (`Before.began + SIGHT_LIMIT`) and returns `None` once it passes; `sight_then` hands it to the work. Test and bounds unchanged. Proof on win-pc's WSL Ubuntu with the test binary pinned to core 0 (`taskset -c 0`) beside busy loops on the same core: v0.2.0 code, 1 busy loop: 2 of 5 failed; 2 busy loops: 10 of 10 failed. This code, 1 busy loop: 20 of 20 passed, 5.29 to 5.47 s; 2 busy loops: 17 of 20 passed, 3 failed (one at 9.99 s, two "the device answers again at once"), the snapshot's own work on 2,000 elements outside matching. A smaller screen with more calls (1,000 and 60,000) passed on the old code as well (10 of 10 under 2 busy loops), so the test keeps its merged size. Mini: the test passed 3 of 3 (5.91 s), core `sight::` 12/12, daemon `sight::` 14/14, android `native::` 9/9.
+
+*Compose fallback.* Re-check 3 found wrong lines with nothing recomposing on screens that move by themselves (74 of 857 on 1.12.1, 76 of 784 on 1.9.4). The accessibility tree can lag a whole row and land on the neighbour's boxes, so no geometry check sees it; the real fix (each call's drawn text from the semantics tree, compared with the element's) did not fit before 19:30. Handed in the fallback: `native::COMPOSE_LINES = false`. A Compose app gets its layout lines only, with the closing line `Compose source lines are not in this release, so a layout view with no id is left out: it may be a Compose node`; `launch --source` is refused on Android. Flutter, React Native and layout lines unchanged. CHANGELOG, reference, `launch --source` help and D908 say so. Not run live on the emulator.
+
+*Checks.* `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo clippy --locked -p phonedriver --no-default-features --all-targets -- -D warnings` clean on the mini; `cargo fmt --all --check` clean. Whole runs skipped (owner's deadline). Guard and secrets paths not touched.
+
+**2026-12-03, combined run before the last fixes** (hunt-ios rounds 22 to 24, D939 and the Honor proofs, coredevice-8, the cover hint) on aa71f291: `bash .context/v2/farm-test.sh pre1930`: win-pc 2,915 passed, 0 failed (both clippys, SDK tools 4/0, sdk-ts 59/0, sdk-py 60); mini 2,520 passed, 0 failed, clippy clean; packaging 20/0; fmt clean. Merged after it: D925 (agent: ios lib 356/0, daemon 425/0, both clippys) and the Compose deadline with Compose source lines switched off for 0.2.0 (agent: sight and native tests, both clippys); the final combined run covers them.
