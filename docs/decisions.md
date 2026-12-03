@@ -9466,3 +9466,11 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Choice.** The reader also sends the node's own box (its coordinates without its modifiers), and a call's overlap with an element is the better of the two boxes'. An element inside the app's own padding then matches its own call, not a larger one around it.
 
 **Seen after.** The list screen: 36 of 36 elements placed (header :25, chips :28, sections :33, merged rows :35, checkboxes :50, check labels :51), and 30 of 31 after a scroll; the one left is a checkbox the list cuts to 15 pixels at its bottom edge. With the inner box ignored, the recorded list reply gives `NotMade` for the header.
+
+## D902. `launch --source` refuses an app without Compose before it copies or restarts anything (2026-12-03, amends D865)
+
+**Seen.** On the review's `dev.review.plain` (debuggable, Views only), `launch --source` answered `restarted … with its Compose reader`, though the agent waits for `AndroidComposeView` and never starts the reader in such an app; the agent and the jar stayed in its `code_cache`.
+
+**Choice.** After the device checks (API level, `run-as`, launcher, processor), `launch --source` reads whether the APK's code carries `AndroidComposeView` (the same check `snapshot --source` makes) and, when it does not, refuses: `dev.review.plain has no Jetpack Compose in its code, so there is no Compose reader to start in it and nothing was copied or restarted; \`snapshot --source\` gives the lines its layouts declare`. Nothing is pushed, the app keeps running, and `snapshot --source` closes with `source: Android layouts, …` as for any app without a reader. The check comes after `run-as`, so a release build's APK is never pulled for it.
+
+**Seen after.** emulator-5554: the plain app running as pid 14000; `launch dev.review.plain --source` printed that refusal, exit 1, pid still 14000, `run-as dev.review.plain ls code_cache` empty, and `snapshot --source` ended `source: Android layouts, 1 of 1 elements` (`PLAIN BUTTON` ← `res/layout/main.xml:5`).

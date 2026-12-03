@@ -562,6 +562,17 @@ fn has_reader(jar: &[u8]) -> bool {
     })
 }
 
+/// The reader starts when the app first prepares `AndroidComposeView`, so an app without Compose would be started
+/// with a reader that never runs (decision D902).
+fn composed(name: &str, compose: bool) -> Result<()> {
+    if compose {
+        return Ok(());
+    }
+    Err(refused(format!(
+        "{name} has no Jetpack Compose in its code, so there is no Compose reader to start in it and nothing was copied or restarted; `snapshot --source` gives the lines its layouts declare"
+    )))
+}
+
 /// The agent for the device and the launcher activity to start, from the jar and what the device said to one shell
 /// call: its API level, its processor, `run-as <app> id`, and the resolved launcher activity. Each refusal says why.
 fn checked(jar: &[u8], name: &str, probe: &str) -> Result<(Vec<u8>, String)> {
@@ -623,6 +634,7 @@ pub(crate) async fn launch(adb: &Adb, serial: &str, app: &AppId) -> Result<()> {
         .await?
         .stdout_text();
     let (agent, component) = checked(crate::agent::JAR, name, &probe)?;
+    composed(name, crate::native::has_compose(adb, serial, name).await?)?;
     adb.push(serial, &agent, &format!("{TMP}/{AGENT}"), 0o644)
         .await?;
     adb.push(serial, crate::agent::JAR, &format!("{TMP}/{READER}"), 0o644)
@@ -1002,6 +1014,16 @@ mod tests {
             e.contains("dev.x is not a debuggable build (run-as: package not debuggable: dev.x)"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn an_app_without_compose_is_refused_with_its_reason() {
+        let e = composed("dev.review.plain", false).unwrap_err().to_string();
+        assert!(
+            e.starts_with("dev.review.plain has no Jetpack Compose in its code, so there is no Compose reader to start in it"),
+            "{e}"
+        );
+        assert!(composed("dev.review.compose", true).is_ok());
     }
 
     #[test]
