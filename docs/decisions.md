@@ -8309,6 +8309,16 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Limits.** No iPhone's field was measured; the same limit is applied there. A page that holds an address this long is read whole by nothing here but the clipboard.
 
+## D802. An iOS value of 512 UTF-16 units is marked as cut (2026-12-03)
+
+**Observed** on an iOS 26.5 Simulator, through the accessibility translator and through XCTest: an element's value longer than 512 UTF-16 units arrives as its first 512, and nothing says that there was more; a label arrives whole. The secret mask looks for the whole of a `--secret`, and for its head only before the `…` of a text that was cut, so a secret lying across unit 512 passed it: `--json snapshot` showed 12 of 20 characters.
+
+**Choice.** Where an iOS tree is read, which the Simulator, the runner, the tier with nothing installed and the alerts all share, a value of exactly 512 units ends with `…`, and the element is flagged as cut. A trailing U+FFFD, the half of a pair the cut split, is dropped first. The mask then does what it does for any cut text, in every reply, trace and saved step. What compares a value or types it back takes it without the mark: the check after `type`, `check` and `assert value`, `set`'s test of what a field already holds, the erase before a replace, the text a `--mode set --append` is added to, and the rule that does not print a long value beside the label it starts. `teach` and `ghost` save a cut value a person typed as a blank with no example, since what they typed is not known whole.
+
+**Rejected.** Marking in the runner: the translator's reads do not pass through it. Marking every value of 512 units or more: a longer value is a whole one, and the whole-secret mask covers it. A mark that no user text could end with: the flag already says which `…` is phonedriver's.
+
+**Limits.** One or two characters of a split secret still show, as before any `…`. A value that is exactly 512 units long reads with the `…`. `--mode set --append` into a cut field writes back only the 512 units iOS gave before the new text, as it did before this change. An emoji lying across units 511 and 512 reads whole through the translator, so it is neither cut nor marked; through the runner that read failed, and the runner's side of it must hand over 512 units, U+FFFD in place of the half, for the mark to apply. No physical iPhone's value was measured; the same rule is applied there. Android's values are not cut and are not marked.
+
 ## D719. On iOS `perf` reads the app's memory and no frame times, and its replies say which (2026-12-02)
 
 **Question.** Neither the Simulator nor an iPhone gives an app's frame times as `dumpsys gfxinfo` does. Does `perf` refuse on iOS, or answer with what is there?

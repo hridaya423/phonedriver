@@ -164,8 +164,7 @@ impl Actor {
             if other.is_none()
                 && let Some(i) = now.index_of(field)
                 && now.elements[i]
-                    .value
-                    .as_deref()
+                    .value_read()
                     .map_or(0, |v| v.chars().count())
                     >= chars
             {

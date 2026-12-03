@@ -135,6 +135,8 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-02, request paths (D775): once a password or code field was on a screen of the session, request lines show `(path left out)`; `logs` takes `paths` to print them. The fake screen here has a password field, so the property's `Step::Requests` now also calls `logs` with `net` and `paths`, which is where a path holding a secret still leaves. On win-pc the whole `-p phonedriver -p phonedriver-core` run passed; a break that makes the mask skip `requests` failed `secret_property::a_secret_reaches` with `step 1 (requests): the reply holds the secret Sn0mW4zR8nB3c`. The property does not check that paths are left out; `--test all requests::` does. The sync commit is not moved.
 
+2026-12-03, a value iOS cut (D802): the property gained `Step::Cut`, an iOS tree whose note and paragraph values are the first 512 UTF-16 units of a text that ends in a new secret, with 6 to 15 of its characters before the cut and, half the time, U+FFFD where an emoji was split. It reads that screen with `snapshot` (with and without `elements`), `find`, `check` (right and wrong), a tap and `journal`, and the oracle searches the head before the cut in every reply, file, saved step and `why` page, as it searches whole secrets. Before the mark the property failed (`the reply holds the secret Cu0Qz7kW`); B19 fails it again. On win-pc: `secret_property::` 4 passed.
+
 ## Run
 
 ```
@@ -163,7 +165,7 @@ If `every_kind_of_step_works_on_the_fake_phone` fails, fix the harness first: th
 
 2026-12-02, `ghost` review fixes (D739 to D742): `actor/teach.rs` now saves a `type --submit` or `press enter` step for the keyboard's action key, and the daemon refuses acting calls while a ghost watches with an error that names the session. No new place takes secret text. On win-pc: the property passed in a whole run; breaks B15 and B17 failed it as they should (`the reply holds the secret Ty0mW4zR8nB3c`, `… Tt0mW4zR8nB3c`). The property's fake screen has no keyboard, so it does not reach the action-key step. The sync commit is not moved.
 
-2026-12-03, `beam` and a cut address (D801): `beam_read` answers `{cut: true}` and no address for a Safari field of 512 UTF-16 units or more, because iOS cuts a field there and a secret split by the cut passes the whole-secret mask. The property's phone is not Safari, so it does not reach this; `--test all beam::no_part_of_a_secret_that_the_cut_splits_leaves_the_source` holds it, and the live run is in `progress.md`. The same limit is open elsewhere: `--json snapshot` of a cut iOS value shows the first part of a split secret. On win-pc at 38fc9881: `secret_property::` 4 passed, `--lib secrets` 6 passed, B1 failed three of the four as it should. The sync commit is not moved.
+2026-12-03, `beam` and a cut address (D801): `beam_read` answers `{cut: true}` and no address for a Safari field of 512 UTF-16 units or more, because iOS cuts a field there and a secret split by the cut passed the whole-secret mask (closed for the other readers by D802). The property's phone is not Safari, so it does not reach this; `--test all beam::no_part_of_a_secret_that_the_cut_splits_leaves_the_source` holds it, and the live run is in `progress.md`. On win-pc at 38fc9881: `secret_property::` 4 passed, `--lib secrets` 6 passed, B1 failed three of the four as it should. The sync commit is not moved.
 
 To see the check fail on purpose: `python3 .claude/skills/verify-secrets/breaks.py <name>` applies one break to the product code, runs the check, writes the file back as it was, and saves the output under `target/verify-secrets/`. Run it with no argument for the names.
 
@@ -189,6 +191,7 @@ The script writes the file back with a new modification time, which is what make
 | B16 the trace keeps a device's remark unmasked (`trace.rs`) | property, every-step session |
 | B17 a watch keeps paths and crash words after a password was on screen (`actor/ghost.rs`) | property, every-step session |
 | B18 the mask skips the `layout` field (`secrets.rs`) | property |
+| B19 a value iOS cut at 512 units is not marked (`raw.rs`) | property, fixed sessions, every-step session |
 
 Before a commit that touches the covered files, run at least one break in the area you changed and confirm it still fails. A check that cannot fail is dead.
 
