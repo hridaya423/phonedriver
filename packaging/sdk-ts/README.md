@@ -19,7 +19,7 @@ It needs the `phonedriver` binary (`npx -y phonedriver --version` fetches it; or
 
 ## How it works
 
-`connect()` opens the daemon's socket (a named pipe on Windows) and speaks its JSON-RPC protocol directly. When no daemon listens, the `phonedriver` binary starts one. Each phone is a session of its own: it holds the device's lease until `close()` runs or your test process dies. Calls on one phone run one at a time. A call with no answer in `callTimeoutMs` (300 s) throws `ServerError`; the daemon is still running it, so the next call waits behind it, and `close()` hangs up on both.
+`connect()` opens the daemon's socket (a named pipe on Windows) and speaks its JSON-RPC protocol directly. When no daemon listens, the `phonedriver` binary starts one. The SDK needs phonedriver 0.2.0 or newer: with an older one `connect()` raises `VersionMismatch`. Each phone is a session of its own: it holds the device's lease until `close()` runs or your test process dies. Calls on one phone run one at a time. A call with no answer in `callTimeoutMs` (300 s) throws `ServerError`; the daemon is still running it, so the next call waits behind it, and `close()` hangs up on both.
 
 ## The calls
 
@@ -40,7 +40,7 @@ It needs the `phonedriver` binary (`npx -y phonedriver --version` fetches it; or
 | `screenshot({marks, compare, within, unlabeled, unexplained})` | a `Screenshot` with `.png`, `.width`, `.height` and `await .save(path)` |
 | `replay(file, {save, from, vars, anyBuild, screens, as})` | run a saved steps file |
 | `devices({boot})`, `apps({action, app})`, `logs(...)` | `.devices[]`, `.apps[]`, and `.app`, `.output`, `.omitted`, `.crash` |
-| `shell(command, {grep, head, settle, secret})` | `.exit`, `.stdout`, `.stderr`, `.timedOut`, `.ms`; a nonzero exit is not an error |
+| `shell(command, {grep, head, settle, secret})` | `.exit`, `.stdout`, `.stderr`, `.timedOut`, `.ms`; a nonzero exit is not an error. The two streams are tidied, see below |
 | `batch(steps, {autonomous, expect, timeoutMs})` | steps such as `{tool: "tap", target: "Save"}`; the step that fails throws its own error with `data.step` |
 | `clear`, `record`, `checkpoint`, `rewind`, `fork`, `forkList`, `forkRm`, `release` | a field emptied, a recording, saved app states and copies of an emulator |
 | `clipboard`, `files`, `setting`, `network`, `location`, `camera`, `posture`, `listen`, `env`, `demo` | the device's own controls, with the options of the command of the same name |
@@ -50,6 +50,8 @@ It needs the `phonedriver` binary (`npx -y phonedriver --version` fetches it; or
 | `assertPixels(baseline, {region, tolerance, update})` | the screen against a baseline `.png` in the `cwd` of `connect`; `update: true` keeps one |
 | `assertAudit()`, `assertNetClean()`, `assertNetSeen(request, {timeoutMs})` | no unnamed or faulty controls; no failed request; a request seen |
 | `close()` | release the device and end the session |
+
+`shell` does not hand back raw bytes. ANSI codes, carriage returns and trailing blank lines are removed, a line is cut at 300 characters, and `head` (40 by default) caps the lines of `stdout` and `stderr` together, standard output first, one of them spent on the `stderr:` mark between them. `omitted` counts the lines `head` left out; `head: 0` keeps every line.
 
 Calls that act also take `timeoutMs` and `noSettle`. Every result has `.text`, a short rendering for people and logs, and `.data`, the daemon's object. `AssertFailed` carries `data.kind`, `data.expected`, `data.actual` and `data.waited_ms`.
 

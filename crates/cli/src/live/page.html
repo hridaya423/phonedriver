@@ -1780,23 +1780,41 @@ $("back").onclick = () => { focused = null; layout(); };
 /* connection */
 const RETRY_MS = [500, 1000, 2000, 5000];
 let retries = 0;
+let key = null;
+let refusals = 0;
+async function mint(k) {
+  const r = await fetch("/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: k }) });
+  if (!r.ok) return null;
+  const token = (await r.json()).token;
+  try { sessionStorage.setItem("pd-token", token); } catch (_) {}
+  return token;
+}
+function locked() {
+  try { sessionStorage.removeItem("pd-token"); } catch (_) {}
+  $("nokey").hidden = false; $("looking").hidden = true;
+  layout();
+  setStatus("lost", "Not connected");
+}
+// A browser does not say why an upgrade failed. A server that answers /session is up, so it refused the session.
+async function renew(token) {
+  let fresh;
+  try { fresh = await mint(key || ""); } catch (_) { open(token); return; }
+  if (fresh) open(fresh);
+  else if (key || ++refusals > 1) locked();
+  else open(token);
+}
 function open(token) {
+  let up = false;
   const ws = new WebSocket("ws://" + location.host + "/ws?t=" + token);
   ws.binaryType = "arraybuffer";
   socket = ws;
   for (const p of phones.values()) p.viewing = false;
-  ws.onopen = () => { opened = true; retries = 0; setStatus("live", "Connected"); };
+  ws.onopen = () => { up = opened = true; retries = refusals = 0; setStatus("live", "Connected"); };
   ws.onmessage = (m) => (typeof m.data === "string" ? onEvent(JSON.parse(m.data)) : onBinary(m.data));
   ws.onclose = () => {
-    if (!opened) {
-      try { sessionStorage.removeItem("pd-token"); } catch (_) {}
-      $("nokey").hidden = false; $("looking").hidden = true;
-      layout();
-      setStatus("lost", "Not connected");
-      return;
-    }
+    if (!opened) { locked(); return; }
     setStatus("lost", "Reconnecting");
-    setTimeout(() => open(token), RETRY_MS[Math.min(retries++, RETRY_MS.length - 1)]);
+    setTimeout(() => (up ? open(token) : renew(token)), RETRY_MS[Math.min(retries++, RETRY_MS.length - 1)]);
   };
 }
 async function start() {
@@ -1805,10 +1823,8 @@ async function start() {
   const given = /[#&]k=([0-9a-f]+)/.exec(location.hash);
   if (given) {
     history.replaceState(null, "", location.pathname);
-    try {
-      const r = await fetch("/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: given[1] }) });
-      if (r.ok) { token = (await r.json()).token; try { sessionStorage.setItem("pd-token", token); } catch (_) {} }
-    } catch (_) {}
+    key = given[1];
+    try { token = (await mint(key)) || token; } catch (_) {}
   }
   if (!token) { $("nokey").hidden = false; $("looking").hidden = true; layout(); setStatus("lost", "No key"); return; }
   open(token);

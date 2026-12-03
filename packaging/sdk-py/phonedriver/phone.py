@@ -141,11 +141,11 @@ class Phone(Verbs):
                 raise refusal(data["stopped"]["error"], {"set": data["stopped"].get("set")}, screen)
         return data
 
-    def _command(self, args: List[str], on: Optional[str] = None, expect: Optional[List[str]] = None) -> Reply:
+    def _command(self, args: List[str], value: str, on: Optional[str] = None, expect: Optional[List[str]] = None) -> Reply:
         tail = [part for order in expect or [] for part in ("--expect", order)]
         named = on or self.device
         device = ["--device", named] if named else []
-        ran = self._binary.run([*args, *tail, "--session", self.session, *device], _CLI_TIMEOUT)
+        ran = self._binary.run([*args, *tail, "--session", self.session, *device, "--", value], _CLI_TIMEOUT)
         if ran.returncode != 0:
             raise failure(ran)
         return Reply(ran.stdout.rstrip(), ran)
@@ -161,22 +161,20 @@ class Phone(Verbs):
             other = next((k for k in a if k not in ("file", "save", "device")), None)
             if other is not None:
                 raise refuse(f"`save` writes the session's steps to the file and takes no `{other}`")
-            return self._command(["save", a["file"]], a.get("device"))
+            return self._command(["save"], a["file"], a.get("device"))
         built = [
             "replay",
-            a["file"],
             *_flag("--from", a.get("from")),
             *_pairs("--var", a.get("vars")),
             *(["--any-build"] if a.get("any_build") else []),
             *_flag("--screens", a.get("screens")),
             *_pairs("--as", a.get("as")),
         ]
-        return self._command(built, a.get("device"), self._kept(a))
+        return self._command(built, a["file"], a.get("device"), self._kept(a))
 
     def _along_path(self, a: Dict[str, Any]) -> Reply:
         built = [
             "launch",
-            a["app"],
             *_flag("--path", a.get("path")),
             *_pairs("--var", a.get("vars")),
             *(["--restart"] if a.get("restart") else []),
@@ -184,20 +182,19 @@ class Phone(Verbs):
             *_flag("--timeout", a.get("timeout_ms")),
             *(["--no-settle"] if a.get("no_settle") else []),
         ]
-        return self._command(built, a.get("device"), self._kept(a))
+        return self._command(built, a["app"], a.get("device"), self._kept(a))
 
     def _pixels(self, a: Dict[str, Any]) -> Reply:
         tolerance = a.get("tolerance")
         built = [
             "assert",
             "pixels",
-            a["baseline"],
             *_flag("--region", a.get("region")),
             *_flag("--tolerance", tolerance),
             *(["--update"] if a.get("update") else []),
             "--json",
         ]
-        data = json.loads(self._command(built).text)
+        data = json.loads(self._command(built, a["baseline"]).text)
         return Reply(text_of("assert", data), data)
 
     def _compared(self, a: Dict[str, Any]) -> Screenshot:

@@ -44,10 +44,8 @@ export function dial(path: string): Promise<Socket> {
   return new Promise((resolve, reject) => {
     if (process.platform !== "win32") mustBePrivate(path);
     const socket = connect(path);
-    socket.once("error", reject);
-    socket.once("connect", () => {
-      socket.off("error", reject);
-      resolve(socket);
-    });
+    // Stays on: an error between this and the caller's own listener would otherwise end the process.
+    socket.on("error", reject);
+    socket.once("connect", () => resolve(socket));
   });
 }

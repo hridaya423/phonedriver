@@ -10,6 +10,7 @@ import {
   AssertFailed, ERROR_CLASSES, NeedsApproval, NeedsUser, NotFound, NotAsExpected, NotSettled, PhonedriverError,
   Screenshot, ServerError, connect, withPhone, socketPath, SPECS, OPTION_WIRE, type Phone, type Step,
 } from "../src/index.js";
+import { dial as dialSocket } from "../src/socket.js";
 
 const fake = fileURLToPath(new URL("../../../sdk/fake-phonedriver.mjs", import.meta.url));
 const shared = (name: string) => JSON.parse(readFileSync(fileURLToPath(new URL(`../../../sdk/${name}`, import.meta.url)), "utf8"));
@@ -262,14 +263,14 @@ describe("secrets", () => {
 });
 
 describe("the session", () => {
-  test("hello names an agent's client with a session of its own, which close releases before it hangs up", async () => {
+  test("hello names an SDK client with a session of its own, which close releases before it hangs up", async () => {
     const at = await daemon();
     const phone = await connect({ bin, device: "fake:1", env: at.env });
     await phone.tap("A");
     await phone.close();
     await phone.close();
     const [hello, tap, release] = at.lines().filter((l) => l.method);
-    assert.deepEqual({ ...hello!.params, session: "" }, { version: "0.2.0", client: "mcp", progress: false, session: "", app_scope: "" });
+    assert.deepEqual({ ...hello!.params, session: "" }, { version: "0.2.0", client: "sdk", progress: false, session: "", app_scope: "" });
     assert.match(hello!.params.session, /^sdk-\d+-[0-9a-f]+$/);
     assert.deepEqual([tap!.params.session, release!.method, release!.params], [hello!.params.session, "release", { session: hello!.params.session }]);
     await new Promise((r) => setTimeout(r, 100));
@@ -341,9 +342,58 @@ describe("the connection", () => {
     await assert.rejects(connect({ bin, env: at.env }), (e: unknown) => e instanceof ServerError && /the daemon did not start/.test(e.message));
   });
 
-  test("a daemon of the binary's version is joined at that version", async (t) => {
-    const { at } = await phoneOn(t, { FAKE_VERSION: "0.2.7" });
-    assert.deepEqual(at.lines().filter((l) => l.method === "hello").map((l) => l.params.version), ["0.2.0", "0.2.7"]);
+  const greeted = (at: Fake) => at.lines().filter((l) => l.method === "hello").map((l) => l.params.version);
+
+  for (const [version, hellos] of [["0.2.0", ["0.2.0"]], ["0.2.1", ["0.2.0", "0.2.1"]], ["0.10.0", ["0.2.0", "0.10.0"]], ["1.0.0", ["0.2.0", "1.0.0"]]] as const) {
+    test(`a daemon of the binary's version ${version} is joined at that version`, async (t) => {
+      const { at } = await phoneOn(t, { FAKE_VERSION: version });
+      assert.deepEqual(greeted(at), hellos);
+    });
+  }
+
+  const tooOld = (e: unknown) =>
+    e instanceof PhonedriverError && e.kind === "version_mismatch" && e.code === -32010 && /is 0\.1\.9.*needs 0\.2\.0 or newer/.test(e.reason) && /[Uu]pgrade phonedriver to 0\.2\.0/.test(e.hint ?? "");
+
+  test("a binary older than 0.2.0 does not join its own daemon, and leaves it running", async (t) => {
+    const at = await daemon({ FAKE_VERSION: "0.1.9" });
+    t.after(() => at.stop());
+    await assert.rejects(connect({ bin, env: at.env }), tooOld);
+    assert.deepEqual([greeted(at), at.lines().filter((l) => l.method === "shutdown")], [["0.2.0"], []]);
+  });
+
+  test("a binary older than 0.2.0 that cannot start a daemon is a version mismatch", async (t) => {
+    const at = place({ FAKE_VERSION: "0.1.9" });
+    t.after(() => at.stop());
+    await assert.rejects(connect({ bin, env: at.env }), tooOld);
+  });
+
+  test("a daemon older than the binary is replaced by one of the binary's version", async (t) => {
+    const at = await daemon({ FAKE_VERSION: "0.1.9" });
+    t.after(() => at.stop());
+    const phone = await connect({ bin, env: { ...at.env, FAKE_VERSION: "0.2.0" } });
+    t.after(() => phone.close());
+    assert.equal(at.lines().filter((l) => l.method === "shutdown").length, 1);
+  });
+
+  for (const how of ["answers and stays", "refuses", "silent"]) {
+    test(`a daemon whose shutdown ${how} is given up on, not dialed forever`, { timeout: 20_000 }, async (t) => {
+      const at = await daemon({ FAKE_VERSION: "0.2.1", FAKE_WEDGED: how });
+      t.after(() => at.stop());
+      const started = Date.now();
+      const connecting = connect({ bin, env: { ...at.env, FAKE_VERSION: "0.2.7" } });
+      const hung = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("still dialing after 12 s")), 12_000).unref());
+      await assert.rejects(Promise.race([connecting, hung]), (e: unknown) => e instanceof ServerError && /did not stop in 3 s.*phonedriver daemon stop/.test(e.reason));
+      assert.ok(Date.now() - started < 12_000);
+    });
+  }
+
+  test("a socket error before the connection listens for it is not thrown at the process", async (t) => {
+    const at = await daemon();
+    t.after(() => at.stop());
+    const socket = await dialSocket(at.env.PHONEDRIVER_SOCKET!);
+    const closed = new Promise((resolve) => socket.once("close", resolve));
+    socket.destroy(new Error("reset"));
+    await closed;
   });
 
   test("a hello the daemon refuses is thrown as it is", async (t) => {
@@ -390,10 +440,10 @@ describe("what the command line does", () => {
     assert.deepEqual([kept.text, (kept.data as { ok: boolean }).ok], ["ok kept the screen as home.png", true]);
     const tail = ["--session", s, "--device", "fake:1"];
     assert.deepEqual(at.argv(), [
-      ["replay", "flow.steps", "--from", "2", "--var", "a=1", "--any-build", "--screens", "kept", "--as", "bob=sim:x", "--expect", "alerts:allow", ...tail],
-      ["save", "flow.steps", ...tail],
-      ["launch", "Testbed", "--path", "cart", "--var", "n=2", "--restart", ...tail],
-      ["assert", "pixels", "home.png", "--region", "0,40,80,80", "--tolerance", "1.5", "--update", "--json", ...tail],
+      ["replay", "--from", "2", "--var", "a=1", "--any-build", "--screens", "kept", "--as", "bob=sim:x", "--expect", "alerts:allow", ...tail, "--", "flow.steps"],
+      ["save", ...tail, "--", "flow.steps"],
+      ["launch", "--path", "cart", "--var", "n=2", "--restart", ...tail, "--", "Testbed"],
+      ["assert", "pixels", "--region", "0,40,80,80", "--tolerance", "1.5", "--update", "--json", ...tail, "--", "home.png"],
     ]);
   });
 
@@ -401,9 +451,18 @@ describe("what the command line does", () => {
     const { phone, at } = await phoneOn(t);
     await phone.call("replay", { file: "flow.steps", device: "fake:9" });
     await phone.call("launch", { app: "Testbed", path: "cart", device: "fake:9" });
-    assert.deepEqual(at.argv().map((a) => a.slice(-2)), [["--device", "fake:9"], ["--device", "fake:9"]]);
+    assert.deepEqual(at.argv().map((a) => a.slice(-4, -2)), [["--device", "fake:9"], ["--device", "fake:9"]]);
     await phone.screenshot();
     await assert.rejects(phone.call("screenshot", { compare: true, device: "fake:9" }), /needs an earlier screenshot/);
+  });
+
+  test("a file or app whose name starts with a dash is the command's value, not a flag", async (t) => {
+    const { phone, at } = await phoneOn(t);
+    await phone.replay("--heal.steps");
+    await phone.replay("-flow.steps", { save: true });
+    await phone.launch("--restart", { path: "cart" });
+    await phone.assertPixels("--update.png");
+    assert.deepEqual(at.argv().map((a) => a.slice(a.indexOf("--"))), [["--", "--heal.steps"], ["--", "-flow.steps"], ["--", "--restart"], ["--", "--update.png"]]);
   });
 
   test("a command that fails is thrown by its exit code, with what it said", async (t) => {

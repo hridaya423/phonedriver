@@ -19,6 +19,7 @@ _START_TIMEOUT = 30.0
 _READY_WAIT = 3.0
 _RELEASE_TIMEOUT = 5.0
 _VERSION_MISMATCH = -32010
+_OLDEST = (0, 2, 0)
 _NAME_THE_DEVICE = {"ambiguous_device", "no_device"}
 _DEVICE_HINT = "In the SDK, pass `device` to connect() or set PHONEDRIVER_DEVICE."
 
@@ -125,11 +126,49 @@ def _listening(path: str) -> Optional[Stream]:
         return None
 
 
+def _installed_version(binary: Binary) -> Optional[str]:
+    found = re.search(r"phonedriver (\S+)", binary.run(["--version"], _START_TIMEOUT).stdout)
+    return found.group(1) if found else None
+
+
+def _speaks(version: str) -> bool:
+    parts = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
+    return parts is not None and tuple(map(int, parts.groups())) >= _OLDEST
+
+
+def _too_old(installed: Optional[str], refused: Optional[Dict[str, Any]] = None) -> PhonedriverError:
+    oldest = ".".join(map(str, _OLDEST))
+    data = {
+        **((refused or {}).get("data") or {}),
+        "code_name": "version_mismatch",
+        "hint": f"Upgrade phonedriver to {oldest} or newer, or pass `bin` (or set PHONEDRIVER_BIN) to one that is.",
+    }
+    found = installed or "of no version it names"
+    message = f"the installed phonedriver is {found}, and this SDK needs {oldest} or newer"
+    return refusal({"code": _VERSION_MISMATCH, "message": message, "data": data})
+
+
 def _start_daemon(binary: Binary, session: str) -> None:
     env = {k: v for k, v in binary.env.items() if k != "PHONEDRIVER_DEVICE"}
     ran = Binary(binary.command, env, binary.cwd).run(["expect", "--session", session], _START_TIMEOUT)
-    if ran.returncode != 0:
-        raise ServerError(f"the daemon could not be started: {ran.stderr.strip() or f'code {ran.returncode}'}")
+    if ran.returncode == 0:
+        return
+    # phonedriver 0.1 has no `expect`, so an old binary fails here before it can be greeted.
+    installed = _installed_version(binary)
+    if installed is not None and not _speaks(installed):
+        raise _too_old(installed)
+    raise ServerError(f"the daemon could not be started: {ran.stderr.strip() or f'code {ran.returncode}'}")
+
+
+def _gone(path: str) -> None:
+    deadline = time.monotonic() + _READY_WAIT
+    while (old := _listening(path)) is not None:
+        old.close()
+        if time.monotonic() >= deadline:
+            raise ServerError(
+                f"the daemon of another version did not stop in {_READY_WAIT:g} s: run `phonedriver daemon stop`, then connect again"
+            )
+        time.sleep(0.02)
 
 
 def _join(path: str, binary: Binary, session: str) -> _Connection:
@@ -156,8 +195,7 @@ class Session:
         timeout = max(call_timeout, _START_TIMEOUT)
         connection = _join(path, binary, self.id)
         greet: Callable[[str], Any] = lambda version: connection.request(
-            # `mcp` is the daemon's word for a client whose session ends with its connection.
-            "hello", {"version": version, "client": "mcp", "progress": False, "session": self.id, "app_scope": app_scope}, timeout
+            "hello", {"version": version, "client": "sdk", "progress": False, "session": self.id, "app_scope": app_scope}, timeout
         )
         try:
             try:
@@ -165,21 +203,20 @@ class Session:
             except _Refused as e:
                 if e.error.get("code") != _VERSION_MISMATCH:
                     raise
-                found = re.search(r"phonedriver (\S+)", binary.run(["--version"], _START_TIMEOUT).stdout)
-                installed = found.group(1) if found else VERSION
+                installed = _installed_version(binary)
+                if installed is None or not _speaks(installed):
+                    raise _too_old(installed, e.error)
                 try:
                     greet(installed)
                 except _Refused as again:
                     if again.error.get("code") != _VERSION_MISMATCH or (again.error.get("data") or {}).get("others", 0) > 0:
                         raise
                     try:
-                        connection.request("shutdown", {"session": self.id}, timeout)
+                        connection.request("shutdown", {"session": self.id}, _READY_WAIT)
                     except (_Refused, ServerError):
                         pass
                     connection.hang_up("restarting the daemon")
-                    while (old := _listening(path)) is not None:
-                        old.close()
-                        time.sleep(0.02)
+                    _gone(path)
                     connection = _join(path, binary, self.id)
                     greet(installed)
         except _Refused as e:

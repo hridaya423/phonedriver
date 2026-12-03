@@ -1609,3 +1609,88 @@ async fn devices_asked_for_one_that_is_not_connected_exits_4_as_snapshot_does() 
         .assert()
         .code(4);
 }
+
+#[test]
+fn the_sdks_command_lines_take_a_value_that_starts_with_a_dash_after_two_dashes() {
+    let tail = ["--session", "sdk-1-ab", "--device", "fake:1", "--"];
+    let cases: [(&[&str], &str); 4] = [
+        (
+            &[
+                "replay",
+                "--from",
+                "2",
+                "--var",
+                "a=1",
+                "--any-build",
+                "--screens",
+                "kept",
+                "--as",
+                "bob=sim:x",
+                "--expect",
+                "alerts:allow",
+            ],
+            "file",
+        ),
+        (&["save"], "file"),
+        (
+            &[
+                "launch",
+                "--path",
+                "cart",
+                "--var",
+                "n=2",
+                "--restart",
+                "--grant",
+                "camera",
+                "--timeout",
+                "10",
+                "--no-settle",
+            ],
+            "app",
+        ),
+        (
+            &[
+                "assert",
+                "pixels",
+                "--region",
+                "0,40,80,80",
+                "--tolerance",
+                "1.5",
+                "--update",
+                "--json",
+            ],
+            "args",
+        ),
+    ];
+    for (flags, positional) in cases {
+        let argv: Vec<&str> = ["phonedriver"]
+            .iter()
+            .chain(flags)
+            .chain(&tail)
+            .chain(&["--heal"])
+            .copied()
+            .collect();
+        let matches = phonedriver::commands::command()
+            .try_get_matches_from(&argv)
+            .unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+        let (_, verb) = matches.subcommand().unwrap();
+        let values: Vec<String> = verb
+            .get_raw(positional)
+            .unwrap()
+            .map(|v| v.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(values.last().unwrap(), "--heal", "{argv:?}");
+        let bare: Vec<&str> = argv.iter().filter(|a| **a != "--").copied().collect();
+        assert!(
+            phonedriver::commands::command()
+                .try_get_matches_from(&bare)
+                .map_or(true, |m| m
+                    .subcommand()
+                    .unwrap()
+                    .1
+                    .get_raw(positional)
+                    .is_none_or(|mut v| v.all(|v| v != "--heal"))),
+            "{bare:?}"
+        );
+    }
+}

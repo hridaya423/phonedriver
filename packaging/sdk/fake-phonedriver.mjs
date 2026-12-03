@@ -41,7 +41,7 @@ function masked(v) {
   return out;
 }
 
-function answer(method, p) {
+function answer(method, p, client) {
   const forced = strings(p).find((s) => s.startsWith("refuse:"));
   if (forced) return refusal(forced.slice(7));
   switch (method) {
@@ -76,7 +76,7 @@ function answer(method, p) {
     case "page": return { result: { title: "Shop", url: "https://example.com", text: "Hello", omitted_lines: 0 } };
     case "notifications": return { result: { lines: ["Mail: hello"], more: 0 } };
     case "mask": return { result: { text: p.text } };
-    case "resume": return { result: {} };
+    case "resume": return client === "mcp" && p.approval !== "autonomous" ? refusal("needs_approval", { category: "resume" }) : { result: {} };
     case "fork": return { result: { forks: [{ id: "android:emulator-5556" }] } };
     default: return { result: { ok: true, summary: `did ${method}` } };
   }
@@ -88,6 +88,7 @@ export function serve(path) {
   const server = createServer((socket) => {
     clients++;
     clearTimeout(idle);
+    let client;
     socket.setEncoding("utf8");
     socket.on("error", () => {});
     socket.on("close", () => {
@@ -106,17 +107,22 @@ export function serve(path) {
         if (m.method === "hello") {
           if (env.FAKE_HELLO_ERROR) send({ error: { code: -32039, message: "not today", data: { code_name: "scope_mismatch", hint: "stop it" } } });
           else if (m.params.version !== VERSION) send({ error: { code: -32010, message: `daemon is version ${VERSION}`, data: { code_name: "version_mismatch", daemon_version: VERSION, others: Number(env.FAKE_OTHERS ?? 0) } } });
-          else send({ result: { version: VERSION, pid: process.pid } });
+          else {
+            client = m.params.client;
+            send({ result: { version: VERSION, pid: process.pid } });
+          }
         } else if (m.method === "shutdown") {
-          send({ result: { pid: process.pid } });
-          setTimeout(() => process.exit(0), 20);
+          if (env.FAKE_WEDGED === "silent") continue;
+          if (env.FAKE_WEDGED === "refuses") send(refusal("refused"));
+          else send({ result: { pid: process.pid } });
+          if (!env.FAKE_WEDGED) setTimeout(() => process.exit(0), 20);
         } else if (m.method === "die") process.exit(3);
         else if (m.method === "hang") continue;
         else if (m.method === "slow") setTimeout(() => send({ result: { summary: "slow at last" } }), m.params.ms);
         else if (m.method === "answer_then_die") socket.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { summary: "last words" } }) + "\n", () => process.exit(3));
         else {
           socket.write(JSON.stringify({ jsonrpc: "2.0", method: "progress", params: { message: "working" } }) + "\n");
-          send(answer(m.method, m.params));
+          send(answer(m.method, m.params, client));
         }
       }
     });
@@ -167,6 +173,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     await serve(socket);
   } else if (argv[0] === "expect") {
     if (env.FAKE_ARGV) appendFileSync(env.FAKE_ARGV, JSON.stringify(argv) + "\n");
+    if (VERSION.startsWith("0.1.")) {
+      process.stderr.write("error: unrecognized subcommand 'expect'\n");
+      process.exit(2);
+    }
     if (env.FAKE_NO_DAEMON) {
       process.stderr.write("error: the daemon did not start\n");
       process.exit(1);

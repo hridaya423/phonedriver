@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,7 @@ from phonedriver import (
     PhonedriverError,
     Screenshot,
     ServerError,
+    _transport,
     connect,
     socket_path,
     with_phone,
@@ -289,7 +291,7 @@ def test_a_typed_secret_is_in_no_reply_and_no_error(fakes: Any) -> None:
     assert all(secret not in s for s in seen), seen
 
 
-def test_hello_names_an_agents_client_with_a_session_close_releases_before_it_hangs_up() -> None:
+def test_hello_names_an_sdk_client_with_a_session_close_releases_before_it_hangs_up() -> None:
     at = Fake().serve()
     try:
         phone = Phone.connect("fake:1", bin=BIN, env=at.env)
@@ -298,7 +300,7 @@ def test_hello_names_an_agents_client_with_a_session_close_releases_before_it_ha
         phone.close()
         hello, tap, release = [l for l in at.lines() if "method" in l]
         session = hello["params"]["session"]
-        assert hello["params"] == {"version": "0.2.0", "client": "mcp", "progress": False, "session": session, "app_scope": ""}
+        assert hello["params"] == {"version": "0.2.0", "client": "sdk", "progress": False, "session": session, "app_scope": ""}
         assert session.startswith(f"sdk-{os.getpid()}-")
         assert (tap["params"]["session"], release["method"], release["params"]) == (session, "release", {"session": session})
         time.sleep(0.2)
@@ -360,9 +362,74 @@ def test_a_binary_that_is_missing_or_cannot_start_the_daemon_is_a_server_error()
         at.stop()
 
 
-def test_a_daemon_of_the_binarys_version_is_joined_at_that_version(fakes: Any) -> None:
-    _, at = fakes({"FAKE_VERSION": "0.2.7"})
-    assert [l["params"]["version"] for l in at.lines() if l.get("method") == "hello"] == ["0.2.0", "0.2.7"]
+def greeted(at: Fake) -> List[str]:
+    return [l["params"]["version"] for l in at.lines() if l.get("method") == "hello"]
+
+
+@pytest.mark.parametrize(
+    "version,hellos",
+    [("0.2.0", ["0.2.0"]), ("0.2.1", ["0.2.0", "0.2.1"]), ("0.10.0", ["0.2.0", "0.10.0"]), ("1.0.0", ["0.2.0", "1.0.0"])],
+)
+def test_a_daemon_of_the_binarys_version_is_joined_at_that_version(fakes: Any, version: str, hellos: List[str]) -> None:
+    _, at = fakes({"FAKE_VERSION": version})
+    assert greeted(at) == hellos
+
+
+def refused_as_too_old(env: Dict[str, str]) -> None:
+    with pytest.raises(PhonedriverError) as e:
+        connect(bin=BIN, env=env)
+    assert (e.value.kind, e.value.code) == ("version_mismatch", -32010)
+    assert re.search(r"is 0\.1\.9.*needs 0\.2\.0 or newer", e.value.reason), e.value.reason
+    assert "Upgrade phonedriver to 0.2.0" in (e.value.hint or "")
+
+
+def test_a_binary_older_than_0_2_0_does_not_join_its_own_daemon_and_leaves_it_running() -> None:
+    at = Fake({"FAKE_VERSION": "0.1.9"}).serve()
+    try:
+        refused_as_too_old(at.env)
+        assert (greeted(at), [l for l in at.lines() if l.get("method") == "shutdown"]) == (["0.2.0"], [])
+    finally:
+        at.stop()
+
+
+def test_a_binary_older_than_0_2_0_that_cannot_start_a_daemon_is_a_version_mismatch() -> None:
+    at = Fake({"FAKE_VERSION": "0.1.9"})
+    try:
+        refused_as_too_old(at.env)
+    finally:
+        at.stop()
+
+
+def test_a_daemon_older_than_the_binary_is_replaced_by_one_of_the_binarys_version() -> None:
+    at = Fake({"FAKE_VERSION": "0.1.9"}).serve()
+    try:
+        with connect(bin=BIN, env={**at.env, "FAKE_VERSION": "0.2.0"}):
+            assert len([l for l in at.lines() if l.get("method") == "shutdown"]) == 1
+    finally:
+        at.stop()
+
+
+@pytest.mark.parametrize("how", ["answers and stays", "refuses", "silent"])
+def test_a_daemon_that_will_not_stop_is_given_up_on_not_dialed_forever(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    monkeypatch.setattr(_transport, "_READY_WAIT", 0.5)
+    at = Fake({"FAKE_VERSION": "0.2.1", "FAKE_WEDGED": how}).serve()
+    ended: List[BaseException] = []
+
+    def join() -> None:
+        try:
+            connect(bin=BIN, env={**at.env, "FAKE_VERSION": "0.2.7"}).close()
+        except BaseException as e:
+            ended.append(e)
+
+    try:
+        thread = threading.Thread(target=join, daemon=True)
+        thread.start()
+        thread.join(10)
+        assert not thread.is_alive(), "still dialing after 10 s"
+        assert isinstance(ended[0], ServerError), ended
+        assert re.search(r"did not stop in 0\.5 s.*phonedriver daemon stop", ended[0].reason), ended[0].reason
+    finally:
+        at.stop()
 
 
 def test_a_hello_the_daemon_refuses_is_raised_as_it_is() -> None:
@@ -419,10 +486,10 @@ def test_replay_save_a_launch_path_and_a_pixel_assert_run_the_binary_in_this_ses
     assert (kept.text, kept.data["ok"]) == ("ok kept the screen as home.png", True)
     tail = ["--session", phone.session, "--device", "fake:1"]
     assert at.argv() == [
-        ["replay", "flow.steps", "--from", "2", "--var", "a=1", "--any-build", "--screens", "kept", "--as", "bob=sim:x", "--expect", "alerts:allow", *tail],
-        ["save", "flow.steps", *tail],
-        ["launch", "Testbed", "--path", "cart", "--var", "n=2", "--restart", *tail],
-        ["assert", "pixels", "home.png", "--region", "0,40,80,80", "--tolerance", "1.5", "--update", "--json", *tail],
+        ["replay", "--from", "2", "--var", "a=1", "--any-build", "--screens", "kept", "--as", "bob=sim:x", "--expect", "alerts:allow", *tail, "--", "flow.steps"],
+        ["save", *tail, "--", "flow.steps"],
+        ["launch", "--path", "cart", "--var", "n=2", "--restart", *tail, "--", "Testbed"],
+        ["assert", "pixels", "--region", "0,40,80,80", "--tolerance", "1.5", "--update", "--json", *tail, "--", "home.png"],
     ]
 
 
@@ -430,10 +497,19 @@ def test_a_call_that_names_its_own_device_runs_the_binary_on_that_one(fakes: Any
     phone, at = fakes()
     phone.call("replay", {"file": "flow.steps", "device": "fake:9"})
     phone.call("launch", {"app": "Testbed", "path": "cart", "device": "fake:9"})
-    assert [a[-2:] for a in at.argv()] == [["--device", "fake:9"], ["--device", "fake:9"]]
+    assert [a[-4:-2] for a in at.argv()] == [["--device", "fake:9"], ["--device", "fake:9"]]
     phone.screenshot()
     with pytest.raises(PhonedriverError, match="needs an earlier screenshot"):
         phone.call("screenshot", {"compare": True, "device": "fake:9"})
+
+
+def test_a_file_or_app_whose_name_starts_with_a_dash_is_the_commands_value_not_a_flag(fakes: Any) -> None:
+    phone, at = fakes()
+    phone.replay("--heal.steps")
+    phone.replay("-flow.steps", save=True)
+    phone.launch("--restart", path="cart")
+    phone.assert_pixels("--update.png")
+    assert [a[a.index("--") :] for a in at.argv()] == [["--", "--heal.steps"], ["--", "-flow.steps"], ["--", "--restart"], ["--", "--update.png"]]
 
 
 def test_a_command_that_fails_is_raised_by_its_exit_code_with_what_it_said(fakes: Any) -> None:

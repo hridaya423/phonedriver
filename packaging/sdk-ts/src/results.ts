@@ -139,7 +139,14 @@ export class Logs extends Reply {
   }
 }
 
-/** A command that ran in the device's shell. A nonzero `exit` is not an error of the call. */
+/**
+ * A command that ran in the device's shell. A nonzero `exit` is not an error of the call.
+ *
+ * `stdout` and `stderr` are not the command's raw bytes: ANSI codes, carriage returns and trailing blank lines are
+ * removed, a line is cut at 300 characters (with `…`), only lines `grep` matches are kept, and `head` (40 by default)
+ * caps the lines of the two together, standard output first, one of them spent on the `stderr:` mark between them.
+ * `omitted` counts the lines `head` left out. Pass `head: 0` for every line; the 300 character cap stays.
+ */
 export class ShellReply extends Reply {
   constructor(
     text: string,

@@ -125,10 +125,10 @@ export class Phone extends Verbs {
     return data;
   }
 
-  private async command(args: string[], on: string | undefined = this.device, expect: unknown = undefined): Promise<Reply> {
+  private async command(args: string[], value: string, on: string | undefined = this.device, expect: unknown = undefined): Promise<Reply> {
     const tail = ((expect as string[] | undefined) ?? []).flatMap((o) => ["--expect", o]);
     const device = on === undefined ? [] : ["--device", on];
-    const ran = await run(this.binary, [...args, ...tail, "--session", this.session, ...device], CLI_TIMEOUT_MS);
+    const ran = await run(this.binary, [...args, ...tail, "--session", this.session, ...device, "--", value], CLI_TIMEOUT_MS);
     if (ran.code !== 0) throw failure(ran);
     return new Reply(ran.stdout.trimEnd(), ran);
   }
@@ -143,18 +143,18 @@ export class Phone extends Verbs {
     if (a.save) {
       const other = Object.keys(a).find((k) => !["file", "save", "device"].includes(k));
       if (other) throw refuse(`\`save\` writes the session's steps to the file and takes no \`${other}\``);
-      return this.command(["save", a.file], a.device);
+      return this.command(["save"], a.file, a.device);
     }
     return this.command(
       [
         "replay",
-        a.file,
         ...flag("--from", a.from),
         ...pairs("--var", a.vars),
         ...(a.any_build ? ["--any-build"] : []),
         ...flag("--screens", a.screens),
         ...pairs("--as", a.as),
       ],
+      a.file,
       a.device,
       await this.kept(a),
     );
@@ -164,7 +164,6 @@ export class Phone extends Verbs {
     return this.command(
       [
         "launch",
-        a.app,
         ...flag("--path", a.path),
         ...pairs("--var", a.vars),
         ...(a.restart ? ["--restart"] : []),
@@ -172,13 +171,14 @@ export class Phone extends Verbs {
         ...flag("--timeout", a.timeout_ms),
         ...(a.no_settle ? ["--no-settle"] : []),
       ],
+      a.app,
       a.device,
       await this.kept(a),
     );
   }
 
   private async pixels(a: Args): Promise<Reply> {
-    const ran = await this.command(["assert", "pixels", a.baseline, ...flag("--region", a.region), ...flag("--tolerance", a.tolerance), ...(a.update ? ["--update"] : []), "--json"]);
+    const ran = await this.command(["assert", "pixels", ...flag("--region", a.region), ...flag("--tolerance", a.tolerance), ...(a.update ? ["--update"] : []), "--json"], a.baseline);
     const data = JSON.parse(ran.text);
     return new Reply(textOf("assert", data), data);
   }

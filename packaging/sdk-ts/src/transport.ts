@@ -11,6 +11,7 @@ const START_TIMEOUT_MS = 30_000;
 const READY_WAIT_MS = 3000;
 const RELEASE_TIMEOUT_MS = 5000;
 const VERSION_MISMATCH = -32010;
+const OLDEST = [0, 2, 0];
 const NAME_THE_DEVICE = new Set(["ambiguous_device", "no_device"]);
 const DEVICE_HINT = "In the SDK, pass `device` to connect() or set PHONEDRIVER_DEVICE.";
 
@@ -56,6 +57,7 @@ class Connection {
   private gone: Error | null = null;
 
   constructor(private readonly socket: Socket) {
+    if (socket.destroyed) this.gone = new ServerError("lost the daemon");
     socket.setEncoding("utf8");
     socket.on("data", (chunk: string) => this.read(chunk));
     socket.on("error", (e) => this.fail(new ServerError(`lost the daemon: ${e.message}`)));
@@ -145,10 +147,44 @@ async function listening(path: string): Promise<Socket | null> {
   }
 }
 
+async function installedVersion(binary: Binary): Promise<string | null> {
+  return /phonedriver (\S+)/.exec((await run(binary, ["--version"], START_TIMEOUT_MS)).stdout)?.[1] ?? null;
+}
+
+function speaks(version: string): boolean {
+  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(version)?.slice(1).map(Number);
+  if (!parts) return false;
+  const differs = OLDEST.findIndex((n, i) => parts[i] !== n);
+  return differs < 0 || parts[differs]! > OLDEST[differs]!;
+}
+
+function tooOld(installed: string | null, refused: RpcError = {}): PhonedriverError {
+  const oldest = OLDEST.join(".");
+  const is = installed === null ? "of no version it names" : installed;
+  return refusal({
+    code: VERSION_MISMATCH,
+    message: `the installed phonedriver is ${is}, and this SDK needs ${oldest} or newer`,
+    data: { ...refused.data, code_name: "version_mismatch", hint: `Upgrade phonedriver to ${oldest} or newer, or pass \`bin\` (or set PHONEDRIVER_BIN) to one that is.` },
+  });
+}
+
 async function startDaemon(options: SessionOptions, session: string): Promise<void> {
   const env = { ...options.binary.env, PHONEDRIVER_DEVICE: undefined };
   const ran = await run({ ...options.binary, env }, ["expect", "--session", session], START_TIMEOUT_MS);
-  if (ran.code !== 0) throw new ServerError(`the daemon could not be started: ${ran.stderr.trim() || `code ${ran.code}`}`);
+  if (ran.code === 0) return;
+  // phonedriver 0.1 has no `expect`, so an old binary fails here before it can be greeted.
+  const installed = await installedVersion(options.binary);
+  if (installed !== null && !speaks(installed)) throw tooOld(installed);
+  throw new ServerError(`the daemon could not be started: ${ran.stderr.trim() || `code ${ran.code}`}`);
+}
+
+async function gone(path: string): Promise<void> {
+  const deadline = Date.now() + READY_WAIT_MS;
+  for (let socket = await listening(path); socket; socket = await listening(path)) {
+    socket.destroy();
+    if (Date.now() >= deadline) throw new ServerError(`the daemon of another version did not stop in ${READY_WAIT_MS / 1000} s: run \`phonedriver daemon stop\`, then connect again`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
 }
 
 async function join(path: string, options: SessionOptions, session: string): Promise<Connection> {
@@ -180,24 +216,21 @@ export class Session {
     const path = socketPath(options.binary.env);
     const timeout = Math.max(options.callTimeoutMs, START_TIMEOUT_MS);
     let connection = await join(path, options, id);
-    // `mcp` is the daemon's word for a client whose session ends with its connection.
-    const hello = (version: string) => connection.request("hello", { version, client: "mcp", progress: false, session: id, app_scope: options.appScope }, timeout);
+    const hello = (version: string) => connection.request("hello", { version, client: "sdk", progress: false, session: id, app_scope: options.appScope }, timeout);
     try {
       try {
         await hello(VERSION);
       } catch (e) {
         if (!(e instanceof Refused) || e.error.code !== VERSION_MISMATCH) throw e;
-        const installed = /phonedriver (\S+)/.exec((await run(options.binary, ["--version"], START_TIMEOUT_MS)).stdout)?.[1] ?? VERSION;
+        const installed = await installedVersion(options.binary);
+        if (installed === null || !speaks(installed)) throw tooOld(installed, e.error);
         try {
           await hello(installed);
         } catch (again) {
           if (!(again instanceof Refused) || again.error.code !== VERSION_MISMATCH || Number(again.error.data?.others ?? 0) > 0) throw again;
-          await connection.request("shutdown", { session: id }, timeout).catch(() => undefined);
+          await connection.request("shutdown", { session: id }, READY_WAIT_MS).catch(() => undefined);
           await connection.hangUp("restarting the daemon");
-          for (let socket = await listening(path); socket; socket = await listening(path)) {
-            socket.destroy();
-            await new Promise((r) => setTimeout(r, 20));
-          }
+          await gone(path);
           connection = await join(path, options, id);
           await hello(installed);
         }

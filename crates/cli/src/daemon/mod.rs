@@ -689,7 +689,7 @@ impl Daemon {
                                "hint": "Run `phonedriver daemon stop`, then try again: the next command starts a daemon with the scope this client has."}),
                     ));
                 }
-                if params["client"] == "mcp" {
+                if matches!(params["client"].as_str(), Some("mcp" | "sdk")) {
                     self.agents
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -1708,6 +1708,7 @@ impl Daemon {
         let (read, mut write) = split(stream);
         let mut lines = BufReader::new(read).lines();
         let mut mcp = false;
+        let mut sdk = false;
         let mut wants_progress = false;
         let mut sessions: Vec<String> = Vec::new();
         let mut greeted = false;
@@ -1760,10 +1761,9 @@ impl Daemon {
                         .as_str()
                         .unwrap_or("default")
                         .to_string();
-                    if req.method == "hello" && req.params["client"] == "mcp" {
-                        mcp = true;
-                    }
                     if req.method == "hello" {
+                        mcp |= req.params["client"] == "mcp";
+                        sdk |= req.params["client"] == "sdk";
                         wants_progress = req.params["progress"] == true;
                         legs.remember_hello(&req.params);
                     }
@@ -1994,7 +1994,7 @@ impl Daemon {
         for (device, session) in profiles {
             self.remove_abandoned_profile(&device, &session).await;
         }
-        if mcp {
+        if mcp || sdk {
             for session in sessions {
                 self.forget(&session).await;
             }
