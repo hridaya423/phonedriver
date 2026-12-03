@@ -9,7 +9,7 @@ use std::process::Stdio;
 use phonedriver_core::device::TimedPoint;
 use phonedriver_core::element::{Element, ElementState};
 use phonedriver_core::error::{Error, Op};
-use phonedriver_core::geometry::Point;
+use phonedriver_core::geometry::{Point, Rect};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
@@ -318,14 +318,18 @@ impl SimIo {
         Ok(r["took"] == true)
     }
 
-    /// Whether a notification banner covers the point, as the accessibility translator's hit test says.
-    pub async fn banner(&mut self, at: Point) -> Result<bool> {
+    /// The card of the notification banner over the point, as the accessibility translator's hit test finds it;
+    /// `None` when it finds none there.
+    pub async fn banner(&mut self, at: Point) -> Result<Option<Rect>> {
         let r = self
             .ask(json!({"op": "banner", "x": at.x, "y": at.y}))
             .await?;
-        r["covered"]
-            .as_bool()
-            .ok_or_else(|| failed("simio: banner gave no answer".into()))
+        let card = serde_json::from_value::<[f32; 4]>(r["frame"].clone());
+        match (r["covered"].as_bool(), card) {
+            (Some(false), _) => Ok(None),
+            (Some(true), Ok([x, y, w, h])) => Ok(Some(Rect { x, y, w, h })),
+            _ => Err(failed("simio: banner gave no answer".into())),
+        }
     }
 
     /// Where SpringBoard's status bar ends, in points from the top of the screen held upright, when the accessibility

@@ -19,8 +19,8 @@
 //                                                          "h":placeholder,"b":[x,y,w,h],"e","s","f":enabled,
 //                                                          selected, focused,"k":traits,"a":[x,y] activation point}],
 //                                                          "cut": the walk stopped at 4,000 nodes or 80 levels}
-//   {"op":"banner","x":200,"y":70}                         {"covered"}: whether a notification banner covers the
-//                                                          point
+//   {"op":"banner","x":200,"y":70}                         {"covered","frame":[x,y,w,h]}: whether a notification
+//                                                          banner covers the point, and its card
 //   {"op":"status_bar"}                                    {"bottom","items"}: where SpringBoard's status bar ends, from
 //                                                          its elements found across the top of the screen held upright
 //   {"op":"screenshot"}                                    {"w","h","png_b64"}: the screen at one pixel per point.
@@ -368,7 +368,13 @@ static NSDictionary *PUBanner(NSDictionary *request)
         PUTranslator, hitTest, CGPointMake(x.doubleValue, y.doubleValue), 0, token);
     NSDictionary *a = hit ? PUAXAttributes(hit, token) : nil;
     if (hit && !a) return @{@"ok": @NO, @"error": @"the element under the point answered no attributes"};
-    return @{@"ok": @YES, @"covered": @([PUText(a[@25]) isEqual:@"NotificationShortLookView"])};
+    if (![PUText(a[@25]) isEqual:@"NotificationShortLookView"]) return @{@"ok": @YES, @"covered": @NO};
+    if (![a[@21] respondsToSelector:@selector(rectValue)]) {
+        return @{@"ok": @NO, @"error": @"the banner answered no frame"};
+    }
+    CGRect f = [a[@21] rectValue];
+    return @{@"ok": @YES, @"covered": @YES,
+             @"frame": @[@(f.origin.x), @(f.origin.y), @(f.size.width), @(f.size.height)]};
 }
 
 // SpringBoard's status bar: the elements with the status bar trait that a hit test finds 30, 60 and 90 points in from

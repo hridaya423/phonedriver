@@ -439,6 +439,12 @@ impl Session {
         }
     }
 
+    /// The element `r` of the screen last shown, as a target that names it resolves on that screen.
+    pub fn resolved_ref(&self, r: phonedriver_core::element::Ref) -> Option<Resolved> {
+        let now = self.last.as_ref()?;
+        now.index_of(r).map(|i| element_at(now, i))
+    }
+
     /// Finds where a target is on `now`. A ref the screen no longer has fails with the closest current element.
     pub fn resolve(&self, target: &Target, now: &Rendered) -> Result<Resolved, Error> {
         match target {

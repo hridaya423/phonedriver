@@ -15,7 +15,7 @@ use phonedriver_core::device::{
 };
 use phonedriver_core::element::{Element, Role};
 use phonedriver_core::error::{Error, Op};
-use phonedriver_core::geometry::Size;
+use phonedriver_core::geometry::{Rect, Size};
 use phonedriver_core::network::{LogWait, LogWaited};
 use phonedriver_core::notice::Notices;
 use phonedriver_core::raw::RawTree;
@@ -1274,6 +1274,13 @@ impl Drop for IosDevice {
 }
 
 /// The error of a tap answered at its lift, as the next input reports it.
+/// How far down the screen's middle a notification banner is looked for when a picture is taken (iPhone 17 Pro
+/// Simulator, iOS 27.0: the card at y 59 to 125 upright, 8 to 74 sideways).
+const BANNER_AT: f32 = 70.0;
+/// How far below its card a banner is left out of a picture with it; on a white and on a gray screen no pixel under
+/// the card differed.
+const BANNER_SHADOW: f32 = 8.0;
+
 /// A banner the hit test no longer finds still takes touches for a moment: on an iOS 27.0 Simulator a touch made as
 /// soon as the test lost it was swallowed 3 of 3 times, and one made 0.3 s later reached the app.
 const BANNER_LEAVING: Duration = Duration::from_millis(500);
@@ -1318,7 +1325,7 @@ async fn clear_for_hid(
         return Ok(true);
     };
     let at = p.at;
-    clear_of_banner(|| async move { simio.lock().await.banner(at).await }).await
+    clear_of_banner(|| async move { Ok(simio.lock().await.banner(at).await?.is_some()) }).await
 }
 
 fn before_this(e: Error) -> Error {
@@ -1557,6 +1564,43 @@ impl Device for IosDevice {
             "a tap looks for its text in a list, and only the runner reads where a list is",
         );
         true
+    }
+
+    /// A Simulator's notification banner, which no read of the screen lists, as the band `replay --screens` leaves
+    /// out (decision D880). The hit test takes points of the screen held upright: sideways, as `press landscape`
+    /// holds it, the top of what is seen lies along that screen's right side.
+    async fn overlays(&self) -> Vec<(&'static str, Rect)> {
+        let Some(simio) = &self.simio else {
+            return Vec::new();
+        };
+        let screen = self.screen();
+        let sideways = screen.w > screen.h;
+        let at = match sideways {
+            true => phonedriver_core::geometry::Point {
+                x: screen.h - BANNER_AT,
+                y: screen.w / 2.0,
+            },
+            false => phonedriver_core::geometry::Point {
+                x: screen.w / 2.0,
+                y: BANNER_AT,
+            },
+        };
+        let Ok(Some(card)) = simio.lock().await.banner(at).await else {
+            return Vec::new();
+        };
+        let bottom = match sideways {
+            true => screen.h - card.x,
+            false => card.y + card.h,
+        };
+        vec![(
+            "notification",
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: screen.w,
+                h: bottom + BANNER_SHADOW,
+            },
+        )]
     }
 
     /// What a Simulator said of its status bar and home indicator (decisions D277, D283); a phone reports none.
@@ -3801,7 +3845,8 @@ done
             )
         }
 
-        const SAYS: &str = r#"echo "{\"id\":$id,\"ok\":true,\"covered\":$covered}""#;
+        const SAYS: &str =
+            r#"echo "{\"id\":$id,\"ok\":true,\"covered\":$covered,\"frame\":[8,59,386,66]}""#;
 
         #[tokio::test]
         async fn a_touch_near_the_top_under_no_banner_asks_the_runner_nothing() {
@@ -3841,6 +3886,51 @@ done
                 Some("gesture")
             );
             assert_eq!(helper_ops(home.path()), ["banner"]);
+        }
+
+        /// `replay --screens` leaves out what this names, so a banner that came by does not stop it (decision D880).
+        #[tokio::test]
+        async fn a_banner_is_named_for_a_picture_as_a_band_across_the_screen_to_below_its_card() {
+            let looks =
+                r#"echo "{\"id\":$id,\"ok\":true,\"covered\":true,\"frame\":[8,59,386,66]}""#;
+            let (device, mut received, _home) = simulator("U-BAND", looks).await;
+            let found = device.overlays().await;
+            assert_eq!(found.len(), 1, "{found:?}");
+            let (kind, r) = found[0];
+            assert_eq!(kind, "notification");
+            assert_eq!((r.x, r.y, r.w), (0.0, 0.0, 402.0), "{r:?}");
+            assert!((126.0..=140.0).contains(&(r.y + r.h)), "{r:?}");
+            assert_eq!(runner_ops(&mut received), Vec::<String>::new());
+        }
+
+        /// An iOS 27.0 Simulator's hit test takes points of the screen held upright, whichever way it is held.
+        #[tokio::test]
+        async fn a_banner_on_a_sideways_screen_is_asked_for_where_it_lies_held_upright() {
+            let looks = format!(
+                "covered=false; [[ $line == *'\"x\":332.0'* && $line == *'\"y\":437.0'* ]] && covered=true; {}",
+                SAYS.replace("[8,59,386,66]", "[328,159,66,556]")
+            );
+            let (device, _received, _home) = simulator("U-SIDEWAYS", &looks).await;
+            *device.screen.lock().unwrap() = Size { w: 874.0, h: 402.0 };
+            let found = device.overlays().await;
+            assert_eq!(found.len(), 1, "{found:?}");
+            let r = found[0].1;
+            assert_eq!(
+                (r.x, r.y, r.w, r.h),
+                (0.0, 0.0, 874.0, 402.0 - 328.0 + 8.0),
+                "{r:?}"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_screen_with_no_banner_or_no_answer_names_no_area() {
+            let looks = format!(
+                "if [ $asked -le 1 ]; then covered=false; {SAYS}; else echo \"{{\\\"id\\\":$id,\\\"ok\\\":false,\\\"error\\\":\\\"no\\\"}}\"; fi"
+            );
+            let (device, _received, home) = simulator("U-NONE", &looks).await;
+            assert_eq!(device.overlays().await, []);
+            assert_eq!(device.overlays().await, []);
+            assert_eq!(helper_ops(home.path()), ["banner", "banner"]);
         }
 
         #[tokio::test(start_paused = true)]

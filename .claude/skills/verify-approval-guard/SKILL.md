@@ -149,3 +149,5 @@ Limit: the key binds the answer to the call's arguments, not to what the screen 
 2026-12-03, D833: `type --into` and `clear` move their focus tap out of the gesture areas before `guard_tap` sees it, as `tap` already did (D264); what is held is unchanged. The 16 `guard_property` tests passed in the win-pc whole run.
 
 2026-12-03, D886: `clear` hides a covering keyboard before `guard_tap` and checks focus after its tap (`focused_by_tap`, shared with `type --into`); the guard is asked with the field's point after the keyboard is gone. `--test all guard` passed on win-pc.
+
+2026-12-03, `hunt-ios` (D886, iOS): `clear` and `type --into` go through `Actor::uncovered` (hide the keyboard, or refuse a field under a bar) before `guard_tap`, so the guard is asked with the point that is tapped. A call it refuses sends nothing. What is held is unchanged. The sync commit is not moved.

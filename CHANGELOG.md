@@ -5,6 +5,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 ## Unreleased
 
 - **The first touch near the top of an iOS Simulator screen no longer waits for XCTest** (D879): to look for a notification banner it started the runner, and the tap answered after about 6 s with `still animating`. The Simulator helper looks instead, and the same tap answers in 0.63 s (median of 10).
+- **`type --into` and `clear` no longer press a bar on the keyboard** (D886, iOS 27 Safari): `clear` of a field under the suggestions took a suggestion, which was typed into the focused field, and a field under the form bar was tapped on the bar. The keyboard is hidden first, and a field under a bar that stays is refused.
+- **`replay --screens` leaves out an iOS Simulator's notification banner** (D880): a banner that came by stopped the replay.
 - **`clear` no longer empties a different field** (D886): on a field under the keyboard it tapped a key and cleared whatever had focus. It now hides the keyboard first, and refuses when its tap did not move focus.
 - **`ghost` says what it could not watch after a touch it did not save** (D885): an app that crashed after such a touch left the result at `0 findings` with no gap named.
 - **A refused `profile new` reads as a sentence** (Android, D884): the reason Android gave came with `Error: android.os.ServiceSpecificException:` in front of it.

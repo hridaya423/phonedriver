@@ -9468,6 +9468,18 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Proof.** `--test all daemon::text_and_clear_tap_a_field_half_under_a_system_bar_where_a_tap_would`, red first (`Point { x: 180.0, y: 30.0 }`). Live, gesture and three-button navigation, the build before and after on the same screen, judged by the app's own log of touches and of each field's text: the new build typed into and cleared the top and bottom fields (touch at y 182, and 2319 or 2274 px), `verified`; the old one refused the top field in both modes and the bottom field and its `clear` in three-button navigation. The old refusals repeated in a second pass. Guest load in the passes was 6 to 13; each result was the same below 8 and above 10.
 
+## D880. `replay --screens` leaves out an iOS Simulator's notification banner (2026-12-03, amends D739 and D745)
+
+**Found.** An Android heads-up notification was left out of a kept screen's comparison (D745); an iOS banner was not, so a notification that came by during `replay --screens` stopped the replay.
+
+**Choice.** On an iOS Simulator `overlays` asks simio's `banner` op (D879) at the middle of the screen, 70 pt down, which now answers the card's frame, and names the band over the screen's width from the top to 8 pt below the card as a `notification`. The hit test takes points of the screen held upright: sideways, the middle top of what is seen is asked for along that screen's right side, where the card was [328, 159, 66, 556] with the card 8 to 74 pt down the picture.
+
+**Measured** (iOS 27.0 Simulator, iPhone 17 Pro). The card was at [8, 59, 386, 66]. Screenshots with and without it differed below the status bar down to y 126 on a white screen and 125 on a gray one: no shadow reached further.
+
+**Rejected.** Asking the XCTest runner, which sees the banner too: it takes about 10 s to start, and a session that never needed it would.
+
+**Limits.** An iPhone or iPad itself is not asked. A banner away from the middle of the screen at 70 pt down (an iPad's, one dragged taller) was not measured, nor the other landscape side, which `press landscape` does not turn to. A banner leaving when the picture is taken can be gone to the hit test and still drawn; the replay looks again until the screen holds still (D854).
+
 ## D884. A refused `profile new` says Android's reason without the Java exception (2026-12-03)
 
 **Observed** (API 37 emulator, a profile slot held by something else, and both held by phonedriver's). Both refusals quoted `pm create-user` whole: `Error: android.os.ServiceSpecificException: Cannot add more users of type …`.
@@ -9497,6 +9509,12 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Proof.** `--test all daemon::clearing_a_field_under_the_keyboard_hides_it_first` and `daemon::nothing_is_cleared_when_the_tap_left_focus_on_another_field`, both red first. Live, API 37, gesture navigation, the app's own log: the covered field was cleared with a touch on it and the focused field's text stayed; a field above the keyboard and the focused field were cleared too.
 
 **Limits.** An iOS field that is not in a web page is not waited for, as with `type --into`. The web path of `clear` was not run live.
+
+**iOS (2026-12-03).** An iOS device has no `TEXT_SET`, so `clear` there is a `type` of nothing into the field, which hid the keyboard since D852. On an iOS 27.0 Simulator in Safari two bars on the keyboard still took its tap. The bar of suggestions on the keys (`SystemInputAssistantView`, y 546 to 590, keys from 590) lay mostly outside the keyboard's rect, which started at 572: `clear` of a field under it, with another field focused, took a suggestion, which was typed into the focused field (`keeptop` became `keep Topping `), and answered that focus had not moved. The keyboard window now starts at the top of that bar. Safari's form bar (y 488 to 536) refused a `tap` but not `type --into` or `clear`, which tapped it. Both now go through `Actor::uncovered`, Android's `clear` too: the keyboard is hidden for a field it or a bar on it covers (`hid the keyboard, then cleared`), and a bar that stays is the `tap` error with nothing sent. A bar over the part above the keyboard counts also when the field's middle is under the keyboard.
+
+**Proof (iOS).** `map::tests::the_keyboard_window_reaches_up_over_its_bar_of_suggestions`, `--test all daemon::a_field_under_the_keyboards_bar_is_reached_once_the_keyboard_is_hidden` and `daemon::a_field_under_a_bar_that_floats_is_not_tapped_by_type_or_clear`, each red first.
+
+**Limits (iOS).** Measured with Apple's keyboard on an iPhone Simulator held upright. A bar of suggestions without that identifier is not seen. `tap` of a field under a bar on the keyboard still refuses and says to scroll.
 
 ## D887. The startup app-list test runs on a real clock while a frame is on its way (2026-12-03, amends the test of D583)
 
