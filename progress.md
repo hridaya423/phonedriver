@@ -9040,6 +9040,11 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 
 **Not run.** No real Linux host: WSL on win-pc is stopped and nothing was pushed.
 
+## 2026-12-03: `hunt-android`, the macOS CI failure in the startup app-list test (D887)
+
+- **Reproduced** (Mac mini, v0.2.0 `a2d82d55`): `device::app_list_tests::a_phone_still_starting_is_given_time_to_list_its_apps`, 197 of 200 alone and 183 of 200 ten at a time, the failures `DeviceGone` as on CI.
+- **Fixed, a test fault.** 200 of 200 alone, 200 of 200 ten at a time; with `APPS_RUNS_FOR` zero all 400 fail; `cargo test --locked -p phonedriver-android` 238 + 27 passed, 40 ignored; `clippy --locked -p phonedriver-android --all-targets -- -D warnings` clean.
+
 ## 2026-12-03, ci2: D855, a device that stops answering adb
 
 **Changed.** Every exchange with the adb server has a limit on silence: 60 s (`QUIET_LIMIT`), 300 s for `pm install` and unpacking an app's data. The error names the command and says the device may be stalled. Streams held open (the agent's, `track-devices`) have none.
