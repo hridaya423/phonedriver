@@ -8807,3 +8807,13 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Proof.** `--test all cli::an_empty_phonedriver_secret_leaves_stdin_to_give_the_secret`, red with that refusal and green after; `--test all -- cli:: secret` 91 passed.
 
+## D830. Android 8's connectivity dump is read (2026-12-03, amends D99)
+
+**Observed** (API 26 emulator). `network` answered `no network is up` while `dumpsys connectivity` listed Wi-Fi (the default) and cellular. Android 8 writes `ni{[type: WIFI[], state: CONNECTED/CONNECTED, ...]}` where later releases write `ni{WIFI CONNECTED extra: }`, and the parser took only the later form.
+
+**Choice.** Both forms count as connected. A VPN's owner is cut at the first comma, which the older form would run past.
+
+**Limits.** No VPN was run on API 26: its owner and user ids may be reported as not given.
+
+**Proof.** `-p phonedriver-android --lib network::tests::android_8s_dump`, red `no network`, with the emulator's own dump as the fixture. Live: the old binary `no network is up`, the new one `101 wifi (default) on wlan0` and `100 cellular on radio0`.
+

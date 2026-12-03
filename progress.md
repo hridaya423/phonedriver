@@ -8655,3 +8655,8 @@ Not run: any physical device.
 - **Red:** `--test all cli::an_empty_phonedriver_secret` failed with `the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is not set`. **Green:** `--test all -- cli:: secret` 91 passed, 3 ignored.
 - **Live** (API 26): the secret from a pipe, from the variable, and into plain and password fields typed and verified; `snapshot` showed `•••`, `shell "echo <it>"` printed `•••`, and `why` and `bug` files held none of the three.
 
+## 2026-12-03: `hunt-android` round 4, `network` on Android 8 (D830)
+
+- **Red:** `-p phonedriver-android --lib network::` 7 passed, 1 failed (`no network`). **Green:** 8 passed.
+- **Live** (`Pixel_API_26` in emulator-5566's place, old and new binary): old `no network is up`; new lists wifi (default) and cellular.
+
