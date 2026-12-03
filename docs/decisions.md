@@ -8995,7 +8995,7 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Rejected.** Naming it in `snapshot`: a read is not an action, and D682 promises the next action. Appending the lines to the error's message: scripts and replay match the message.
 
-**Limits.** An action that neither starts nor ends on the crashed app does not say it. A failed replay step that `--heal` finds again drops the first failure, and a crash it held.
+**Limits.** An action that neither starts nor ends on the crashed app does not say it. A replay that turned a reply into a failure dropped the crash it held (D861).
 
 ## D836. A batch step names its crash (2026-12-03)
 
@@ -9010,4 +9010,14 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Seen.** A review's hang trials lost `emulator-5570` once, with no Windows event. This work lost `emulator-5562` once, during `am crash` trials: its log ends with host GL errors and `Failed to restore previous context: 1229`, and the PC's system drive was then full (1.6 GB free; the restart refused for lack of space). Both guests ran `-gpu host`. After space was freed, the full reproduction, 8 hang trials and 2 crash batches on the same emulator ended with it up and no watchdog.
 
 **Choice.** Recorded, and crash push stays opt-in (D685). Reopen if a guest dies with push on under `-gpu swangle`, or with the drive not full.
+
+## D861. A replay keeps the crash of a reply it turns into a failure or sends again (2026-12-03, corrects D835)
+
+**Found.** D835's limits said that a failed step `--heal` finds again drops its crash. That was not so: `--heal` asks about the saved control before the step runs, which is a read, and the step runs once. The loss was elsewhere. A step saved as changing the screen whose successful reply changed nothing became the failure `it changed nothing this time`, and the reply's `crashed`, which the daemon counts as said, went with it. A replay that stops at crashes (`bisect`, `dev`) then took it for a failed step. A tap sent again to a Simulator that had dropped it replaced the first reply the same way.
+
+**Choice.** The failure carries that crash as `data.fault`, printed after the hint; a second reply carries it as its `crashed`, or in its line when it has one of its own. A replay that stops at crashes takes such a step for the crash.
+
+**Measured.** Three tests on the fake device, red before. Live, API 37 emulator, push on: a replay of a tap that blocks the testbed's main thread, saved as changing the screen. The build without this said only `it changed nothing this time` (2 of 2); this one also `not responding: dev.phonedriver.testbed stopped answering during this action` (2 of 2).
+
+**Limits.** A failed step of an app that hangs still reads the screen for its report, so that replay ends when the app answers again (3.84 to 3.95 s after `am_anr` on both builds). A Simulator's second send was not run on a Simulator.
 

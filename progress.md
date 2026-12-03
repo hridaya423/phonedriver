@@ -8784,3 +8784,11 @@ Not run: any physical device, so no iPhone's value was measured.
 - **Final tree** a5537825 (v0.2.0 77363c6f merged), win-pc: 2714 passed, 0 failed, 107 ignored (13 binaries), clippy `--workspace --all-targets -D warnings` clean, `cargo fmt --all --check` clean, packaging tests 20 of 20, both `SKILL.md` copies the same. B20 fails the secrets property and the every-step session there. The live pass is on 12b5694c, one merge earlier (D802 changes only how an iOS value is read). The Mac mini was not run.
 - 03:31 merge: push review fixes (bef5fce5, D834-D837) into v0.2.0; whole runs win-pc and mini green (cli 1551/1576 passed, 0 failed), clippy, fmt, sdk ts 59, py 60.
 - 03:32 docs: the second D17 and D18 (Android cargo feature; undrivable device not the default) renumbered D862 and D863, so every decision number is unique; architecture.md's reference follows.
+
+## 2026-12-03 v5/push: a replay keeps the crash of a step it fails or sends again (D861)
+
+- **A correction first.** My D835 report said `replay --heal` drops a crash attached to a first failure. I had not read the code: heal reads before the step runs, and nothing fails first. The orchestrator approved the scope below instead, and D835's sentence is corrected.
+- **Red then green**, win-pc, from v0.2.0 025cfe38: three tests in `tests/replay.rs` (failed for changing nothing; `bisect`; a Simulator's tap sent again) failed on the old code; `--test all -- replay:: assert:: dev::` 118 passed with the fix, clippy clean.
+- **Live**, emulator-5558, API 37, push on, base and fix in turn: a one-step replay of `tap "Export now"` on the hang tab, saved `changed: true`, with a second touch by `adb` to raise the ANR. Base, 2 of 2: `it changed nothing this time` and nothing of the hang. Fix, 2 of 2: that and `not responding: … stopped answering during this action`. Both ended 3.84 to 3.95 s after `am_anr`, when the app answered, because the failure's report reads the screen.
+- **The third round did not run:** Git Bash on win-pc began failing to fork (`File too large`, `0xC0000142`) mid-script; 28 GB RAM and 24 GB of C: were free a minute later, cause not known. One daemon of mine was left and was stopped. The guest's testbed (378ba11a5fab3c4a) was put back, my files removed, the lock released.
+
