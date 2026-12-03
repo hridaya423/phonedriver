@@ -1854,6 +1854,8 @@ The GitHub Action passes `--any-build`: it installs the build under test before 
 
 ## D117. Notifications are listed and waited for from the platform's list, not the shade (2026-11-24, #52)
 
+**Amended by D788:** Android no longer reads or parses the dump.
+
 **Choice.** `Device::notifications()` returns `Notices {now_ms, notices}`, newest first, each with package, title, text, post time on the device's clock, and whether it is ongoing. Android runs `date +%s; dumpsys notification --noredact` in the agent's shell and parses the `Notification List` section (`crates/android/src/notifications.rs`); a group summary with no text of its own is dropped. Every other device answers `Unsupported`. The daemon method `notifications {app?, limit?}` renders a line each. `WaitCondition::Notification {pattern, app?}` polls once a second for a notification posted since the session's last action began (at most 120 s back; since the wait began when the session has done none) whose title or text holds one of the words. Its reply's summary names the app and `rows` holds the line. CLI `notifications` and `wait notification:"text"`; MCP `snapshot` with `notifications` and `wait` with `notification`.
 
 **Why.** Issue #52, measured there on 0.1.7: reading a notification took `press notifications` (2.2 s, 1,108 characters of quick settings and every other notification) and `press back` (1.6 s), and a group came back collapsed. `cmd notification list` prints keys with no text.
@@ -8390,6 +8392,8 @@ A restarted app said so on both; a baseline of an app that was not running said 
 
 **Seen on iOS 27.0** (2026-12-03). `simctl push` to an app not allowed to notify fails there (`UNErrorDomain` 2003, `Source is not authorized`). Once the app was allowed, the files read as on 26.5: `notifications` listed both pushes and `watch-phone` fired for each.
 
+**Added 2026-12-03.** On an iOS 27.0 Simulator `simctl push` refuses an app that has no notification permission (`Source is not authorized`), as a review of this work measured. What is said above of an app that never asked holds on iOS 26.5 only.
+
 ## D732. What counts as new (2026-12-02, #62)
 
 **Choice.** A notification fires when it was not up at the look before: its identity is the platform's key, its post time, its title and its text, so the same tag posted again fires again. An ongoing notification (a download, a call) is identified by its key alone and fires once however often it rewrites itself. A text or an app fires when it appears: it must be missing from two looks in a row before it can fire again, and a look the device could not answer counts for nothing. What is already there at the first look never fires, and the first line says so.
@@ -8413,6 +8417,8 @@ A restarted app said so on both; a baseline of an app that was not running said 
 **Why.** Measured on an API 37 emulator, asking both every 150 ms: the agent's answer for the app in front was none for about 1.3 s after a launch and for most of a 2 s stay on the home screen. With that answer the first live run fired 1 time in 10.
 
 ## D735. A notification's text ends only where the dump's next field begins (2026-12-02, #62, amends D117)
+
+**Replaced by D788:** the rule rested on the dump's indentation, which a notification's sender can write.
 
 **Choice.** A line after the first of an `android.title`, `android.text` or `android.bigText` is part of it until a line at the dump's own indentation starts the next `android.` key, or its closing brace.
 
@@ -8828,3 +8834,112 @@ The testbed logged the 20 taps of each block in the order sent.
 **Proof.** `simulator::tests::a_simulator_shutting_down_counts_as_shut_down`, red then green. Live: the same two steps left the Simulator `Shutdown` for the 40 s watched, with no `xcodebuild`; both watches ended `disconnected` with the `boot` line, and a new one was refused with `is off`.
 
 **Limits.** A shutdown that begins after the check, while `xcodebuild` is starting, is not caught.
+
+## D812. A touch on nothing is told at the next read (2026-12-03, amends D229)
+
+**Seen** on API 37 emulators: keys tapped a few seconds after a field took focus were listed `where the screen showed nothing; not saved`, while the text they typed was saved as a `type` step.
+
+**Cause.** The keyboard takes keys before the element list has its window. Traced in one failing run with a debug build: the key landed 4.23 s after the focus tap, the screen held then had been read at 2.58 s with no keyboard, and the next read, at 4.98 s, had it. Of 13 runs the others agreed with the app's own log: where a line said nothing was typed, the app got nothing.
+
+**Choice.** A touch that nothing on the screen received is held until the next read, which a change brings, or else comes after 2 s, and the stop reads once more. Where that read has the keyboard under the touch, the line is `? a touch at x,y before the keyboard could be read: check the typed text for this key`, and it is not counted among the unsaved touches. Otherwise the line is as before. While a password or code field is on either screen neither line gives the point, since where a key is says what it types.
+
+**Rejected.** Counting the characters the field gained to say which held touch typed: shift, symbol pages and autocorrect break the count. Reading the screen again at the next touch: that read can be as early as the one it replaces, and would call a key that typed a touch on nothing.
+
+**Limits.** A held touch that typed nothing, followed by a read with the keyboard, is told as one to check. A read that lands while the keyboard is on the glass and still not in the list says "nothing" as before. A held line can follow the line of a step made before the read.
+
+**Proof.** `--test all teach::` tests, red then green.
+
+## D813. A step that opens or closes the keyboard is not judged for jank (2026-12-03, amends D646)
+
+**Seen** on API 37 emulators: `jank` on the tap that put the keyboard up, `20 of 29 frames late on the UI thread, worst 129 ms`.
+
+**Measured** with no phonedriver running, the testbed's own frame counts around a tap that opened the keyboard, cold and warm: 8 to 17 of 21 to 28 frames late on the UI thread, worst 150 ms; 1 of 23 readings met the stall rule by itself. Whether the ghost's reads during the animation add to it was not measured.
+
+**Choice.** A window keeps no frame counts when the keyboard was up on one of the screens before and after it and not on the other, or when its step tapped a text field with no keyboard up (the list can lag the keyboard by seconds, D812). The summary says `jank on step N: the keyboard opened or closed in it` under `not watched`.
+
+**Rejected.** Keeping the finding and adding that the keyboard opened: it still names the app for what the keyboard does. A higher bar for such windows: they hold different numbers of frames from run to run, and no count was measured that keeps a real stall apart from the animation.
+
+**Limits.** A stall of the app's own on such a step, the one that focuses a field or sends a form and drops the keyboard, goes unflagged, and the summary says which step. A text field tapped where no keyboard comes (a hardware keyboard) is left unjudged too.
+
+**Proof.** `--test all ghost::` tests, red then green.
+
+## D738. A shade kick that was cut off is finished by the next agent (2026-12-02)
+
+A replay during the D697 resets showed the notification shade open at step 1. The kick (task 3.1) opens the shade and closes it, and an agent that ends between the two leaves it open; `docs/bench/history/m2.md` had noted the same from a run killed mid-kick. On an API 37 emulator, killing the agent when the system logs `notification_panel_revealed` left the shade open 3 of 3, and the next launch drew nothing under it for 19 s.
+
+The kick writes a mark in `/data/local/tmp` before it opens the shade and deletes it when the shade has closed. An agent that starts and finds the mark waits for the shade, closes it, and deletes the mark. A shade a person opened is not closed: there is no mark.
+
+## D739. `replay --screens` leaves out the keyboard and toasts (2026-12-02)
+
+Replays with nothing wrong failed on what the system draws over a screen for a moment: after a `type`, Android's "pasted from your clipboard" bubble was on the kept screen and gone from the next, and a keyboard lit another key or appeared after the screen was kept.
+
+Both are left out of the comparison as the status bar is, from what the device names, not from guessed pixels. The keyboard is the `input_method` window of the tree. A toast is in no accessibility window list, so it is read from `dumpsys window windows`: a visible window of type `TOAST` on display 0, its frame widened by its surface insets, which is where its shadow is drawn. The two screens' areas are joined, and a kept screen carries its own areas inside the PNG, so a `NN.now.png` put in a kept screen's place brings them with it; a file beside the picture would have been left behind.
+
+What this stops catching: a change under a keyboard, a keyboard that one run shows and another does not (said on the step's line), and a toast whose words changed or that never came. `wait` and `assert` still check a toast. Heads-up notifications are not left out: they are drawn in the notification shade's window, and no failure of theirs has been seen.
+
+The areas are asked for only when they can matter, since each asking costs a tree read and a `dumpsys`.
+
+## D740. A `type` the connection dropped under is answered by its field (2026-12-02)
+
+D697 left a drop during a `type` to fail, because the text may have landed. The field can be read once the device is back, and that settles most cases: when it shows the wanted text the call goes on (and sends the Enter of a `submit` that had not been sent), when it shows what it showed before anything was sent the whole `type` runs once more, and when it shows anything else the call ends. A drop while Enter was on its way ends the call too: a field a submit emptied and a field nothing reached look the same. An Enter still owed passes the approval guard again, on the screen that came back, since the one it was let through on is from before the drop; if the guard holds it, the call ends saying the text landed and Enter was not sent. It does not answer `needs_approval`, whose retry of the whole call would type the text a second time.
+
+A password reads as dots, so equal counts say nothing about which characters they are, and a field that held something before has dots of its own. A password or `--secret` text is therefore never typed again. It counts as landed only when the field was empty before and now shows exactly one dot for each character.
+
+## D741. Any other action the connection dropped under fails `interrupted` (2026-12-02)
+
+A tap cannot be read back, so it is never repeated. It used to fail as `device_gone`, whose hint was to reconnect, which says nothing about the tap. It now fails `interrupted` (-32033, exit code 4): the message says the action may or may not have landed, and the hint says to look first. A replay, whose own hint would be to do the step by hand and could tap twice, says instead which `--from` runs the step again and which skips it. A `launch --restart` is still repeated (D697).
+
+## D742. Withdrawn: D581 holds this ground (2026-12-03)
+
+`ci2` saw the first call after a forced `adb reconnect` fail on the accessibility bridge (2 of 5 taps, 1 of 30 snapshots) and gave the agent a 2 s wait. D581 had landed in v0.2.0 first for the same cause, seen between two starts: it registers again for 3 s, over a new connection each time, and was measured over 200 restarts. D742's code and test were dropped at the merge.
+
+## D743. A finger an ended agent left down is lifted by the next one (2026-12-03)
+
+**Observed** (API 37 emulator). In a sweep of `adb reconnect` forced into `type`, one reset 220 ms in left the retype and the six calls after it failing with D584's `Android did not take the whole gesture`. `dumpsys input` showed windows still holding pointer 0 of the injected device, and Android refused an `adb shell input tap` as `Inconsistent event`.
+
+**Cause.** The reset ended the agent between the finger's DOWN and UP. Android does not lift it when the injecting process dies, and every later DOWN is then an inconsistent stream.
+
+**Choice.** Before a gesture on the main display the agent writes its pointer ids, in the order they land, to `/data/local/tmp/phonedriver-fingers`, and deletes the file once they are up. An agent that finds the file at start injects `ACTION_CANCEL` for those ids, dropping the last one until Android takes it, since a later finger may not have landed. A hidden display goes with its agent, so nothing is written for it. An unconditional cancel at every start was not chosen: it cannot know how many fingers to name, and Android logs each refused one.
+
+**Proof.** `--test all agent_live::a_finger_left_down_by_an_ended_agent_is_lifted_by_the_next_one` (one finger, then two; the agent killed mid-hold), red then green 3 of 3.
+
+**Limits.** API 37 only. Fingers left by an agent from an earlier version leave no file; restarting the device clears them. A key held down by an ended agent was not examined.
+
+## D788. Android's notifications are read as the notification service's objects (2026-12-03, #62, #52, amends D117, replaces D735)
+
+**Choice.** The agent registers a listener with the notification service for the length of one read (`INotificationManager.registerListener`, then `getActiveNotificationsFromListener`, then `unregisterListener`) and sends each `StatusBarNotification` as an object: its key, its package, the title, text and big text from its extras, `when` (the time it was posted when `when` is 0), and whether it is ongoing or a group's summary (`android-agent/src/dev/phonedriver/agent/Posted.java`, `crates/android/src/notifications.rs`). No dump is read. A shell that is refused the registration is answered `unsupported`, with nothing to fall back to.
+
+**Why.** A review posted a notification from `com.android.shell` whose later lines copied the dump's: `watch-phone --app` for our testbed fired with a title `Bank` and a code the testbed never sent, and `notifications` listed the entry under an app scope too. `dumpsys notification` prints a notification's words, tag and channel with no marking, so no line of it is beyond a sender, and the parser trusted indentation. `notifications` and `wait notification:` read that dump in 0.1.8.
+
+**Rejected.** A stricter parser of the same text. `cmd notification get` for each key `cmd notification list` prints: the keys carry the sender's tag, and one record's words can still write its other fields. `getActiveNotifications`, which needs `ACCESS_NOTIFICATIONS` (D117). Granting a listener, which changes a setting of the phone.
+
+**Where.** The registration needs `STATUS_BAR_SERVICE`. AOSP's `Shell` manifest asks for it from Android 10 and not in 8.0, 8.1 or 9, so those now answer `unsupported`; this was read in the source and not run on such a device. It was run on API 37 emulators, where the shell also holds `RECEIVE_SENSITIVE_NOTIFICATIONS` and a text with a one-time code arrived whole, and on an Honor X8 (Android 13).
+
+**Evidence.** A live test (`crates/android/tests/notifications_live.rs`) posts 12 notifications at once, 5 rounds a seed, whose titles, texts and some tags copy the dump's lines at indents of 0 to 24. On the old read, seeds 788, 1 and 20261203 each failed in the first round with 4, 4 and 2 records where 12 were posted, and records of `com.example.bank` among them. On the new one all three passed: every record the one posted, title and text equal, no other. The review's notification on an emulator: `watch-phone --app` for the testbed 0 runs, with an app scope and without, and the testbed's own notification then 1 run. On the Honor the testbed posted the copied lines: 1 run, title and text equal, one line listed. A probe that read five times took 0 to 3 ms a read on both.
+
+## D804. The program a watch runs has its own process group (2026-12-03, #62, amends D736)
+
+**Seen** by a review: Ctrl-C at a terminal ended the program a firing had started, because a terminal signals every process of the foreground group. D736 says a program still running is left to end by itself.
+
+**Choice.** The program starts in a process group of its own (`CREATE_NEW_PROCESS_GROUP` on Windows, which also turns Ctrl-C off for it). Stopping the watch stops only the watch. A program that fails in the second the watch gives it is now said, since the failure is its own.
+
+**Evidence.** A test types `^C` into a pseudo terminal on the Mac: before, the last line was `ok stopped watching after 0 s · 1 firing` and the program was gone; after, it says the program is still running and the program reaches its end. On Windows the test sends Ctrl-Break to the watch's group, with the same red and green. Typed at a pseudo terminal over the Honor: stopped in 1.06 s and the program ended by itself.
+
+**Limits.** To stop the program too, end it. On Unix a program that reads from the terminal itself would be stopped by the system. A Ctrl-Break typed on a Windows keyboard was not tried.
+
+## D805. A watch hears a stop at any point (2026-12-03, #62, amends D736)
+
+**Seen** by a review: while the first look waited behind another client's 40 s `wait`, SIGINT twice and SIGTERM were ignored for 37 s on macOS, and on Windows a second Ctrl-Break killed the watch with no output. The signals were taken over before the first look and listened to only after it.
+
+**Choice.** `watch-phone` listens before it reaches the daemon, until the process ends, and a stop ends whatever it is waiting for. The goodbye that drops the device's connection is given 1 s; the daemon runs it after whatever is queued either way.
+
+**Evidence.** Red: on the Mac the test's watch was still running after 5 s; on Windows it exited with `-1073741510`. Green on both. Live, with another session's `wait` holding the phone: an emulator 1.01 and 1.02 s, the Honor 1.00 to 1.01 s, exit 0, with `ok stopped watching after 3 s · 0 firings` or the `stopped` object.
+
+## D806. A watch that ends on an error says what never ran (2026-12-03, #62, amends D736)
+
+**Seen** by a review: three firings printed, the program ran once, the watch exited 4 with the device's error alone, and `--json` printed no `stopped`.
+
+**Choice.** An error ends a watch as a stop does: the running program is given its second, the connection is dropped, and the last line of standard output says `stopped watching after N s on an error`, how many firings there were, and how many the program never ran for. The error and its exit code follow as before. With `--json` the last line of standard output is always `stopped`, with `error` when there was one, also when the watch never began.
+
+**Evidence.** Two tests on the fake device, red before (no such line; the last object was `fired`) and green after, on Windows and the Mac. Not broken on purpose on a live device.
+

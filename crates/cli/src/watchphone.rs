@@ -3,6 +3,7 @@
 //! is here.
 
 use std::collections::HashSet;
+use std::convert::Infallible;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -14,10 +15,11 @@ use phonedriver_core::notice::Notice;
 use phonedriver_core::render::{plural, quote};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
 use crate::client::{Client, Failure, daemon_env};
+use crate::daemon::socket;
 use crate::wire::{NoticeCondition, Target};
 
 const LOOK_EVERY: Duration = Duration::from_millis(400);
@@ -28,7 +30,7 @@ const AWAY_FOR: Duration = Duration::from_secs(1);
 // Windows refuses a variable over 32,767 UTF-16 units, and Linux one over 128 KB.
 const VARIABLE_UNITS: usize = 30_000;
 const LAST_RUN_GETS: Duration = Duration::from_secs(1);
-const GOODBYE_GETS: Duration = Duration::from_secs(3);
+const GOODBYE_GETS: Duration = Duration::from_secs(1);
 
 /// What one look reads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -381,6 +383,12 @@ async fn run_each(
             .envs(daemon_env(std::env::vars_os()))
             .envs(firing.variables())
             .stdin(Stdio::null());
+        // A terminal's Ctrl-C goes to every process of its foreground group: stopping the watch is not for the
+        // program, which may be halfway through driving the phone.
+        #[cfg(unix)]
+        command.process_group(0);
+        #[cfg(windows)]
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP);
         if json_out {
             command.stdout(Stdio::from(std::io::stderr()));
         }
@@ -393,7 +401,7 @@ async fn run_each(
             Err(e) => Some(format!("did not start: {e}")),
         };
         progress.running.store(0, Ordering::SeqCst);
-        if let Some(failed) = failed.filter(|_| !progress.stopping.load(Ordering::SeqCst)) {
+        if let Some(failed) = failed {
             match json_out {
                 true => {
                     print(&json!({"event": "failed", "n": firing.n, "why": failed}).to_string())
@@ -404,28 +412,34 @@ async fn run_each(
     }
 }
 
-/// Ends when the person asks the watching to stop: Ctrl-C, or a request to terminate.
-async fn stop_asked() -> std::io::Result<()> {
+/// Ends when the person asks the watching to stop: Ctrl-C, or a request to terminate (Ctrl-Break on Windows). Both are
+/// heard from the moment this is called until the process ends.
+fn listen() -> std::io::Result<watch::Receiver<bool>> {
+    let (tell, asked) = watch::channel(false);
     #[cfg(unix)]
-    {
+    let (mut first, mut second) = {
         use tokio::signal::unix::{SignalKind, signal};
-        let mut interrupt = signal(SignalKind::interrupt())?;
-        let mut terminate = signal(SignalKind::terminate())?;
-        tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
-        }
-    }
+        (
+            signal(SignalKind::interrupt())?,
+            signal(SignalKind::terminate())?,
+        )
+    };
+    // Windows ends the process at a console event nobody listens for, so these are never dropped.
     #[cfg(windows)]
-    {
-        let mut interrupt = tokio::signal::windows::ctrl_c()?;
-        let mut broke = tokio::signal::windows::ctrl_break()?;
-        tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = broke.recv() => {}
+    let (mut first, mut second) = (
+        tokio::signal::windows::ctrl_c()?,
+        tokio::signal::windows::ctrl_break()?,
+    );
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = first.recv() => {}
+                _ = second.recv() => {}
+            }
+            tell.send_replace(true);
         }
-    }
-    Ok(())
+    });
+    Ok(asked)
 }
 
 fn unix_ms() -> u64 {
@@ -442,118 +456,155 @@ async fn look(client: &mut Client, device: &str, look: &Look) -> Result<Sensed, 
         .map_err(|e| Failure::Local(format!("the daemon sent a look that cannot be read: {e}")))
 }
 
-/// `watch-phone`: looks until the person stops it, printing a line for each firing and running the program.
+/// What a watch has come to, kept outside the looking so that a stop or an error can end it at any point.
+#[derive(Default)]
+struct Watched {
+    /// The device, once a look at it may have connected it.
+    device: Option<String>,
+    watching: bool,
+    fired: u32,
+    progress: Arc<Progress>,
+}
+
+impl Watched {
+    /// Looks until something fails.
+    async fn look_on(
+        &mut self,
+        session: &str,
+        device: Value,
+        args: Args,
+        hidden: bool,
+        json_out: bool,
+    ) -> Result<Infallible, Failure> {
+        let watched = condition(&args.on, args.app.as_deref()).map_err(Failure::Local)?;
+        let program = program(&args.run).map_err(Failure::Local)?;
+        if hidden {
+            return Err(Failure::Local(
+                "`watch-phone` watches the phone's own screen, so it takes no `--display hidden`"
+                    .into(),
+            ));
+        }
+        let mut client = Client::connect(session.to_string()).await?;
+        let resolved = client.call("device", device).await?;
+        let id = resolved["device"].as_str().unwrap_or_default().to_string();
+        if id.starts_with("ios:") || id.contains('/') {
+            return Err(Failure::Local(format!(
+                "`watch-phone` is proven on Android emulators and iOS Simulators and not yet on an iPhone or iPad or through a farm host, so it does not run on {id}"
+            )));
+        }
+        self.device = Some(id.clone());
+        let first = look(&mut client, &id, &watched).await?;
+        let mut edges = Edges::default();
+        let one_miss_tells = matches!(watched, Look::App(_));
+        let notifications = matches!(watched, Look::Notification(_));
+        if notifications {
+            edges.notices(&first.seen);
+        } else {
+            edges.level(&first, Instant::now(), one_miss_tells);
+        }
+        match json_out {
+            true => print(&json!({"event": "watching", "device": id, "on": args.on}).to_string()),
+            false => print(&watching_line(&watched, &first, &args.run)),
+        }
+        self.watching = true;
+        let kind = match watched {
+            Look::Notification(_) => "notification",
+            Look::Text(_) => "text",
+            _ => "app",
+        };
+        let (firings, queued) = mpsc::unbounded_channel();
+        tokio::spawn(run_each(
+            queued,
+            program,
+            args,
+            json_out,
+            self.progress.clone(),
+        ));
+        loop {
+            tokio::time::sleep(LOOK_EVERY).await;
+            let sensed = look(&mut client, &id, &watched).await?;
+            let new = match notifications {
+                true => edges.notices(&sensed.seen),
+                false => edges
+                    .level(&sensed, Instant::now(), one_miss_tells)
+                    .into_iter()
+                    .collect(),
+            };
+            for found in new {
+                self.fired += 1;
+                let firing = Firing {
+                    n: self.fired,
+                    device: id.clone(),
+                    kind,
+                    time_ms: match notifications {
+                        true => found.posted_ms,
+                        false => unix_ms(),
+                    },
+                    found,
+                };
+                match json_out {
+                    true => print(&firing.event().to_string()),
+                    false => print(&firing.line(sensed.now_ms)),
+                }
+                let _ = firings.send(firing);
+            }
+        }
+    }
+}
+
+/// `watch-phone`: looks until the person stops it, printing a line for each firing and running the program. It ends the
+/// same way after an error, which it then returns.
 pub async fn run(
-    client: &mut Client,
+    session: &str,
     device: Value,
     args: Args,
     hidden: bool,
     json_out: bool,
 ) -> Result<String, Failure> {
-    let watched = condition(&args.on, args.app.as_deref()).map_err(Failure::Local)?;
-    let program = program(&args.run).map_err(Failure::Local)?;
-    if hidden {
-        return Err(Failure::Local(
-            "`watch-phone` watches the phone's own screen, so it takes no `--display hidden`"
-                .into(),
-        ));
-    }
-    let resolved = client.call("device", device).await?;
-    let id = resolved["device"].as_str().unwrap_or_default().to_string();
-    if id.starts_with("ios:") || id.contains('/') {
-        return Err(Failure::Local(format!(
-            "`watch-phone` is proven on Android emulators and iOS Simulators and not yet on an iPhone or iPad or through a farm host, so it does not run on {id}"
-        )));
-    }
-    let stop = tokio::spawn(stop_asked());
-    tokio::pin!(stop);
+    let mut asked =
+        listen().map_err(|e| Failure::Local(format!("cannot hear Ctrl-C here: {e}")))?;
     let began = Instant::now();
-    let first = look(client, &id, &watched).await?;
-    let mut edges = Edges::default();
-    let one_miss_tells = matches!(watched, Look::App(_));
-    let notifications = matches!(watched, Look::Notification(_));
-    if notifications {
-        edges.notices(&first.seen);
-    } else {
-        edges.level(&first, Instant::now(), one_miss_tells);
-    }
-    match json_out {
-        true => print(&json!({"event": "watching", "device": id, "on": args.on}).to_string()),
-        false => print(&watching_line(&watched, &first, &args.run)),
-    }
-    let kind = match watched {
-        Look::Notification(_) => "notification",
-        Look::Text(_) => "text",
-        _ => "app",
+    let mut watched = Watched::default();
+    let failed = tokio::select! {
+        biased;
+        _ = asked.wait_for(|stop| *stop) => None,
+        ended = watched.look_on(session, device, args, hidden, json_out) => ended.err(),
     };
-    let progress = Arc::new(Progress::default());
-    let (firings, queued) = mpsc::unbounded_channel();
-    tokio::spawn(run_each(queued, program, args, json_out, progress.clone()));
-    let mut fired = 0u32;
-    loop {
-        let next = async {
-            tokio::time::sleep(LOOK_EVERY).await;
-            look(client, &id, &watched).await
-        };
-        let sensed = tokio::select! {
-            asked = &mut stop => {
-                asked
-                    .map_err(std::io::Error::other)
-                    .and_then(|r| r)
-                    .map_err(|e| Failure::Local(format!("cannot hear Ctrl-C here: {e}")))?;
-                break;
-            }
-            sensed = next => sensed?,
-        };
-        let new = match notifications {
-            true => edges.notices(&sensed.seen),
-            false => edges
-                .level(&sensed, Instant::now(), one_miss_tells)
-                .into_iter()
-                .collect(),
-        };
-        for found in new {
-            fired += 1;
-            let firing = Firing {
-                n: fired,
-                device: id.clone(),
-                kind,
-                time_ms: match notifications {
-                    true => found.posted_ms,
-                    false => unix_ms(),
-                },
-                found,
-            };
-            match json_out {
-                true => print(&firing.event().to_string()),
-                false => print(&firing.line(sensed.now_ms)),
-            }
-            let _ = firings.send(firing);
-        }
-    }
+    let progress = &watched.progress;
     progress.stopping.store(true, Ordering::SeqCst);
     let waited = Instant::now();
     while progress.running.load(Ordering::SeqCst) != 0 && waited.elapsed() < LAST_RUN_GETS {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    // A look cut off by the stop may have left half a reply on the old connection, so the goodbye takes a new one.
-    let goodbye = async {
-        let mut client = Client::connect_as(client.session().to_string(), "watch").await?;
-        look(&mut client, &id, &Look::Done).await
-    };
-    let _ = tokio::time::timeout(GOODBYE_GETS, goodbye).await;
-    client.late = None;
+    if let Some(id) = &watched.device {
+        // A look cut off by the stop may have left half a reply on its connection, so the goodbye takes a new one. The
+        // daemon runs it after whatever is queued, whether or not this process is still there to hear.
+        let goodbye = async {
+            let mut client =
+                Client::connect_to_as(&socket::socket_path(), session, "watch").await?;
+            look(&mut client, id, &Look::Done).await
+        };
+        let _ = tokio::time::timeout(GOODBYE_GETS, goodbye).await;
+    }
+    let fired = watched.fired;
     let running = progress.running.load(Ordering::SeqCst);
     let unrun = fired - progress.started.load(Ordering::SeqCst);
     if json_out {
-        return Ok(
-            json!({"event": "stopped", "fired": fired, "still_running": running, "not_run": unrun})
-                .to_string(),
-        );
+        let mut stopped =
+            json!({"event": "stopped", "fired": fired, "still_running": running, "not_run": unrun});
+        return match failed {
+            None => Ok(stopped.to_string()),
+            Some(failed) => {
+                stopped["error"] = json!(failed.message());
+                print(&stopped.to_string());
+                Err(failed)
+            }
+        };
     }
     let mut said = format!(
-        "ok stopped watching after {} s · {}",
+        "stopped watching after {} s{} · {}",
         began.elapsed().as_secs(),
+        if failed.is_some() { " on an error" } else { "" },
         plural(u64::from(fired), "firing")
     );
     if running != 0 {
@@ -567,7 +618,15 @@ pub async fn run(
             plural(u64::from(unrun), "firing")
         ));
     }
-    Ok(said)
+    match failed {
+        None => Ok(format!("ok {said}")),
+        Some(failed) => {
+            if watched.watching {
+                print(&said);
+            }
+            Err(failed)
+        }
+    }
 }
 
 #[cfg(test)]

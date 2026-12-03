@@ -261,6 +261,9 @@ impl Device for ScopedDevice {
     async fn gesture_zones(&self) -> Vec<Rect> {
         self.inner.gesture_zones().await
     }
+    async fn toasts(&self) -> Vec<Rect> {
+        self.inner.toasts().await
+    }
     fn aim(&self, windows: Option<Vec<i32>>) {
         self.inner.aim(windows);
     }

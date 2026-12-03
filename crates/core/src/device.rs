@@ -615,6 +615,11 @@ pub trait Device: Send + Sync {
     async fn gesture_zones(&self) -> Vec<Rect> {
         Vec::new()
     }
+    /// Where the system draws a toast over the app right now, in points, with its shadow: Android's own "pasted from
+    /// your clipboard" bubble is one. Empty where the platform names none.
+    async fn toasts(&self) -> Vec<Rect> {
+        Vec::new()
+    }
     async fn key(&self, k: Key) -> Result<()>;
     async fn button(&self, b: Button) -> Result<()>;
     /// Whether a key sent since the last call waited past the time an app gives the keyboard to answer it (2.5 s on

@@ -170,21 +170,23 @@ describe("the process", () => {
     assert.ok(!alive, "the server of the failed connect is still running");
   });
 
-  test("a server that exits mid call fails the call, and the next", async () => {
+  test("a server that exits mid call fails the call, and the next", async (t) => {
     const phone = await connect({ bin });
+    t.after(() => phone.close());
     await assert.rejects(phone.call("die"), ServerError);
     await assert.rejects(phone.tap("x"), ServerError);
   });
 
-  test("an answer written just before the server exits is still delivered", async () => {
+  test("an answer written just before the server exits is still delivered", async (t) => {
     const phone = await connect({ bin });
+    t.after(() => phone.close());
     assert.equal((await phone.call("answer_then_die")).text, "last words");
     await assert.rejects(phone.tap("x"), ServerError);
   });
 
-  test("a call the server never answers fails after callTimeoutMs", async () => {
+  test("a call the server never answers fails after callTimeoutMs", async (t) => {
     const phone = await connect({ bin, callTimeoutMs: 200 });
+    t.after(() => phone.close());
     await assert.rejects(phone.call("hang"), /no answer in 200 ms/);
-    await phone.close();
   });
 });

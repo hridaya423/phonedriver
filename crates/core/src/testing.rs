@@ -124,6 +124,7 @@ pub struct FakeDevice {
     shortcut_opens: Mutex<Option<AppId>>,
     display: Mutex<Option<Size>>,
     zones: Mutex<Vec<Rect>>,
+    toasts: Mutex<Vec<Rect>>,
     zone_reads: std::sync::atomic::AtomicUsize,
     landing: Mutex<std::time::Duration>,
     lost_inputs: Mutex<Vec<Error>>,
@@ -168,6 +169,8 @@ pub struct FakeDevice {
     late: std::sync::atomic::AtomicBool,
     tree_failures: Mutex<Vec<Error>>,
     text_failures: Mutex<Vec<Error>>,
+    text_drops: Mutex<Vec<Error>>,
+    key_failures: Mutex<Vec<Error>>,
     on_gesture: Mutex<Option<GestureHook>>,
     on_launch: Mutex<Option<LaunchHook>>,
     hidden: Option<u32>,
@@ -273,6 +276,7 @@ impl FakeDevice {
             shortcut_opens: Mutex::new(None),
             display: Mutex::new(None),
             zones: Mutex::new(Vec::new()),
+            toasts: Mutex::new(Vec::new()),
             zone_reads: Default::default(),
             landing: Default::default(),
             lost_inputs: Default::default(),
@@ -317,6 +321,8 @@ impl FakeDevice {
             late: std::sync::atomic::AtomicBool::new(false),
             tree_failures: Mutex::new(Vec::new()),
             text_failures: Mutex::new(Vec::new()),
+            text_drops: Mutex::new(Vec::new()),
+            key_failures: Mutex::new(Vec::new()),
             on_gesture: Mutex::new(None),
             on_launch: Mutex::new(None),
             hidden: None,
@@ -381,6 +387,11 @@ impl FakeDevice {
         self
     }
 
+    /// The toasts the system draws from now on.
+    pub fn set_toasts(&self, toasts: Vec<Rect>) {
+        *lock(&self.toasts) = toasts;
+    }
+
     /// The picture `screenshot()` returns from now on.
     pub fn set_screenshot(&self, image: Image) {
         *lock(&self.shot) = Some(image);
@@ -420,6 +431,16 @@ impl FakeDevice {
     /// The next `text()` calls fail with these errors, in order, before one succeeds.
     pub fn fail_text(&self, errors: Vec<Error>) {
         *lock(&self.text_failures) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `text()` calls take effect and then fail with these errors: the reply was lost, not the text.
+    pub fn drop_after_text(&self, errors: Vec<Error>) {
+        *lock(&self.text_drops) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `key()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_keys(&self, errors: Vec<Error>) {
+        *lock(&self.key_failures) = errors.into_iter().rev().collect();
     }
 
     /// `"tree"` and `"screenshot"` in the order the device was asked, to tell what a screenshot was taken after.
@@ -1135,6 +1156,9 @@ impl Device for FakeDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
     }
+    async fn toasts(&self) -> Vec<Rect> {
+        lock(&self.toasts).clone()
+    }
     async fn gesture_zones(&self) -> Vec<Rect> {
         self.zone_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1409,6 +1433,9 @@ impl Device for FakeDevice {
     }
 
     async fn key(&self, k: Key) -> Result<()> {
+        if let Some(e) = lock(&self.key_failures).pop() {
+            return Err(e);
+        }
         self.sent_keys();
         self.record(Call::Key(k))
     }
@@ -1499,7 +1526,8 @@ impl Device for FakeDevice {
             });
             tokio::time::sleep(confirmed.saturating_sub(shown)).await;
         }
-        self.record(Call::Text(t))
+        self.record(Call::Text(t))?;
+        lock(&self.text_drops).pop().map_or(Ok(()), Err)
     }
 
     async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
