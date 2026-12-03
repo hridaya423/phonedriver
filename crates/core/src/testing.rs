@@ -37,6 +37,7 @@ pub enum Call {
     Relaunch(AppId),
     /// A launch made so that the app's requests are heard.
     LaunchWatched(AppId),
+    LaunchSourced(AppId),
     Shortcut(AppId, String),
     Grant(AppId, Vec<String>),
     Revoke(AppId, Vec<String>),
@@ -1628,6 +1629,13 @@ impl Device for FakeDevice {
         drop(running);
         *lock(&self.foreground) = Some(app.clone());
         self.record(Call::LaunchWatched(app.clone()))
+    }
+
+    async fn launch_sourced(&self, app: &AppId) -> Result<()> {
+        lock(&self.running).retain(|a| a != app);
+        lock(&self.running).push(app.clone());
+        *lock(&self.foreground) = Some(app.clone());
+        self.record(Call::LaunchSourced(app.clone()))
     }
 
     async fn running(&self, app: &AppId) -> Result<Option<bool>> {

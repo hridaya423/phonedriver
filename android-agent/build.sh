@@ -11,7 +11,12 @@ AJ=$PLATFORM/android.jar
 D8=$BT/d8
 SEP=:
 WINDOWS=
-case $(uname -s) in MINGW*|MSYS*|CYGWIN*) D8=$BT/d8.bat; SEP=';'; WINDOWS=1 ;; esac
+EXE=
+case $(uname -s) in MINGW*|MSYS*|CYGWIN*) D8=$BT/d8.bat; SEP=';'; WINDOWS=1; EXE=.exe ;; esac
+NDK_VERSION=27.1.12297006
+NDK=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}
+if [ -z "$NDK" ] && [ -d "$SDK/ndk" ]; then NDK=$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -1); fi
+CLANG=$(ls "$NDK"/toolchains/llvm/prebuilt/*/bin/clang"$EXE" 2>/dev/null | head -1 || true)
 
 problems=()
 if [ ! -d "$SDK" ]; then
@@ -28,6 +33,7 @@ else
   [ -f "$AJ" ] || problems+=("- android.jar: platform $PLATFORM_NAME not found at $PLATFORM")
 fi
 command -v javac >/dev/null 2>&1 || problems+=("- javac: no JDK on PATH; install JDK 17")
+[ -n "$CLANG" ] || problems+=("- NDK: no clang under ${NDK:-$SDK/ndk} (it builds the Compose reader's agent)")
 
 if [ ${#problems[@]} -gt 0 ]; then
   {
@@ -39,7 +45,8 @@ if [ ${#problems[@]} -gt 0 ]; then
       echo "ANDROID_HOME is unset, so the SDK defaults to ${ANDROID_SDK_ROOT:-$DEFAULT_SDK}."
     fi
     echo "Do one of these:"
-    echo "  install the tools:   sdkmanager \"build-tools;$BT_VERSION\" \"platforms;$PLATFORM_NAME\" (and JDK 17)"
+    echo "  install the tools:   sdkmanager \"build-tools;$BT_VERSION\" \"platforms;$PLATFORM_NAME\" \"ndk;$NDK_VERSION\" (and JDK 17)"
+    echo "  use another NDK:     ANDROID_NDK_HOME=<ndk directory>"
     echo "  use another SDK:     ANDROID_HOME=<sdk directory>"
     echo "  use other versions:  ANDROID_BUILD_TOOLS=<version> ANDROID_PLATFORM=<android-NN.N>"
     echo "  use a built jar:     PHONEDRIVER_AGENT_JAR=<path to phonedriver-agent.jar> (none is published yet)"
@@ -67,3 +74,9 @@ javac -encoding UTF-8 -bootclasspath "$AJ" -cp "$BT/core-lambda-stubs.jar" -d "$
   -sourcepath "src$SEP$OUT/gen" src/dev/phonedriver/agent/*.java
 (cd "$OUT/classes" && "$D8" --min-api 26 --release --classpath "$AJ" --output ../agent.zip $(find . -name '*.class'))
 mv "$OUT/agent.zip" "$OUT/phonedriver-agent.jar"
+for pair in aarch64-linux-android29:arm64-v8a armv7a-linux-androideabi29:armeabi-v7a x86_64-linux-android29:x86_64 i686-linux-android29:x86; do
+  mkdir -p "$OUT/native/jvmti/${pair#*:}"
+  "$CLANG" --target="${pair%%:*}" -shared -fPIC -O2 -s -Wall -Werror -Wl,-z,max-page-size=16384 \
+    -o "$OUT/native/jvmti/${pair#*:}/libphonedriver-compose.so" jvmti/compose.c
+done
+(cd "$OUT/native" && "$(dirname "$(command -v javac)")/jar$EXE" uf ../phonedriver-agent.jar jvmti)

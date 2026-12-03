@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **Compose source lines** (D864 to D870, Android 10 and later, debug builds): `launch <app> --source` starts a debuggable Jetpack Compose app again with phonedriver's reader in it, and `snapshot --source` and `where` then name the file and line of the composable call that drew each element (`← ComposeScreen.kt:66`). On the API 37 emulator every element of the testbed's two Compose screens got its own call's line; a read holds the app's main thread 9 to 35 ms. Building the Android agent now needs the NDK.
 - **A finger an older version left down is lifted too** (D853, Android): the first new agent on a device asks Android once which fingers injected touches still hold.
 - **A heads-up notification no longer fails `replay --screens`** (D745, Android): its band at the top is left out of the comparison and the step's line says `notification`.
 - **A tapped button's shading no longer shows up as a changed region in `replay --screens`** (D744): a difference with no text is looked at again like any other, and a screen is kept only once it has stayed the same for 1.5 s. A step whose pixels really differ takes up to 5 s longer.

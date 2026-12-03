@@ -9011,3 +9011,59 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Choice.** Recorded, and crash push stays opt-in (D685). Reopen if a guest dies with push on under `-gpu swangle`, or with the drive not full.
 
+
+## D864. Compose source lines come from a reader inside the app, not from a debugger (2026-12-03, amends D497)
+
+**Question.** D497 left Compose without lines after JDWP held the main thread 338 to 549 ms a read, hung after about 40 reads and placed nodes at their parent's line. Android Studio's Layout Inspector reads the same lines with a JVMTI agent. Does that route hold?
+
+**Measured** (`docs/spikes/compose-source.md`, API 37 emulator, the testbed's two Compose screens, Compose 1.9.4). A 7 KB native agent loaded a reader into the app's process. Each read is one `Runnable` on the app's main looper: it held the thread a median of 9 to 12 ms (35 ms at most, 76 ms for the first read while classes load), and a read took 18 to 44 ms at the median from win-pc through adb. 303 reads in two processes all answered, the app's memory did not grow, and every call on both screens came out at its own line in `ComposeScreen.kt`.
+
+**Choice.** A debuggable app started with `launch --source` (D865) carries phonedriver's reader. `snapshot --source` and `where` ask it through adb for every composition group's `sourceInformation` and box, take each call's line from its caller's list of call locations as `ui-tooling-data` does, keep the calls of the app's own code (D867) and place an element on the call drawn where it is (D866). An app that carries Compose and no reader keeps D496's layout lines and its closing line says how to get Compose's.
+
+**Why D497's failures do not apply.** No debugger attaches and no thread is suspended; nothing in the app waits on phonedriver; the line comes from the compiler's per-call location list, which names each call, not from group keys joined to the dex.
+
+**Limits.** A debuggable build only (D868). Android 10 or later. An element whose box no call of the app's code covers by half (a node Compose widens on its own beyond that, an element drawn by a library composable alone) has no line.
+
+## D865. `launch --source` starts the app again with the reader; a source read never restarts or recomposes the app (2026-12-03)
+
+**Seen.** Compose 1.9.4 stores a group's `sourceInformation` only when the group is inserted after `collectParameterInformation()`, which runs at the root of a `ComposeView` whose tag `inspection_slot_table_set` was set because the top-level `isDebugInspectorInfoEnabled` was `true` when `setContent` ran. Nothing in an app sets it. A reader attached to a running app found 0 readable groups until the screen composed again. Android Studio composes the existing views again with `HotReloader`, which keeps `rememberSaveable` state and drops `remember` state: a read must not change the app (D497).
+
+**Choice.** `phonedriver launch <app> --source` stops the app and starts its launcher activity with `am start -S -W --attach-agent`. Android attaches that agent before `bindApplication`, when none of the app's classes can be loaded, so the agent waits for JVMTI's `ClassPrepare` of `AndroidComposeView`, then starts the reader with that class's loader: the reader sets `isDebugInspectorInfoEnabled` before the first `setContent`, and every composition records its lines from its first frame. The agent and the jar that holds the reader are copied into the app's own `code_cache` with `run-as` (Android 14 and later load only a read-only dex: the jar is `444`), and the copies in `/data/local/tmp` are removed. The reply says `restarted <app> with its Compose reader`. The reader lives until the app's process ends; a `launch` without `--source` that restarts it ends it.
+
+**Refused, each with what to do:** below Android 10; an app `run-as` refuses (not debuggable, not installed); a processor with no agent; an app with no launcher activity; a profile lane (it would start the main user's app); with `--jump`, `--path` or `--expect net`, which start the app their own way. iOS: `--source` names Android Compose apps only.
+
+**Cost.** Cold launches of the testbed took 3,676 to 4,015 ms with the agent and 3,349 to 3,743 ms without, taken in turn on a host running builds: about 250 ms, inside the noise. Without `--source` nothing is pushed or attached.
+
+**CLI only.** The MCP tool list is at its cap (7,404 of the 7,410 characters `crates/cli/tests/mcp.rs` allows); an agent reads the hint on the snapshot's closing line and runs the command in its shell. An agent with no shell gets no Compose lines.
+
+## D866. A Compose call is matched to an element by how much their boxes overlap (2026-12-03)
+
+**Seen.** A layout node's own coordinates are its innermost box: the Button's read 322 to 427 px where the accessibility tree says 312 to 437, padding and the 48 dp touch target left out. The union with its modifiers' coordinates read 311 to 437. Compose still widens some accessibility boxes on its own: list items sat 9 px lower and 64 px wider than their call's box (overlap 0.80 of the union), the text field was taller (0.78), two switches were cut where the field begins (0.84).
+
+**Choice.** The reader sends each layout node's box as the union of its own and its modifiers' coordinates, in the window, and the window's place on screen; the host divides by the density the reader sends. An element takes the call of the app's own code whose box covers the most of the two boxes' union, at least half. Calls with the same box (a call of the app's own composable and the call inside it that draws) give the innermost; two unrelated calls at different lines with the same overlap give no line, and `where` says how many places. This match comes before D495's id and text match, so a Compose element with the text of a layout view gets its own line.
+
+## D867. The app's own calls are told by the package hash the compiler writes (2026-12-03)
+
+**Seen.** Each `sourceInformation` ends `:<file>#<hash>`, the hash being the package's Java `hashCode`, made positive, in base 36: `dev.phonedriver.testbed` is `puuhs2`, `androidx.compose.material3` is `uh7d8r`. A Material `Button`'s inner `Surface` call has the Button's box and is deeper: without telling library calls apart, D866's innermost rule would name `Button.kt`.
+
+**Choice.** The APK's dex files are already read for D496's Compose check; their type lists now also give every class's package. A call counts as the app's when its caller's file hash is one of those packages, other than `androidx.`, `android.`, `kotlin.`, `kotlinx.`, `java.`, `javax.`, `com.google.android.`, `com.google.accompanist.` and `org.jetbrains.`. A call's file is named alone (`ComposeScreen.kt`); with a project folder, the one file of that name under it gives the path, and a file found nowhere keeps its name and its line.
+
+**Limits.** A third-party Compose library outside those prefixes counts as the app's own code.
+
+## D868. The reader sends no text, answers only adb's shell, and is put only in debuggable apps (2026-12-03)
+
+**Choice.** The reader listens on the abstract socket `phonedriver_compose_<pid>` and answers a peer whose uid is `shell` (2000) or root, which is what adb's `localabstract:` service connects as. A reply holds group depths, `sourceInformation` (function names, parameter names, lines, file names and package hashes) and boxes: no text on screen and no parameter value, so text typed with `--secret` cannot be in it, and nothing of it is written to the trace beyond the lines the snapshot shows. `launch --source` asks `run-as` first and refuses what it refuses: an emulator image with `ro.debuggable=1` would let `attach-agent` into any app, a release build included.
+
+## D869. The native agent is built from source with the NDK, into the agent jar (2026-12-03)
+
+**Choice.** `android-agent/jvmti/compose.c` is about 80 lines. It declares the five JVMTI functions and one event it uses by their place in the JVMTI specification's tables, so no JDK header (GPL with the Classpath exception) is copied. `android-agent/build.sh` builds it with the NDK's clang for `arm64-v8a`, `armeabi-v7a`, `x86_64` and `x86` (API 29, stripped, 16 KB pages for Android 15 devices), 4 to 6 KB each, and adds them to `phonedriver-agent.jar` under `jvmti/<abi>/`, beside the reader's class in `classes.dex`. The binary pushes the one the device's `ro.product.cpu.abi` names. `build.sh` now needs the NDK (`ANDROID_NDK_HOME`, or the newest under the SDK's `ndk/`), and its error says how to install it.
+
+**Limits.** Only the x86_64 agent has run (API 37 emulator). The arm builds are compiled, not proven on a device.
+
+## D870. Native views get no more than their layout line (2026-12-03)
+
+**Question.** With a reader in the app, can a View that no layout declares be placed too?
+
+**Seen.** Layout Inspector's extra View data is `View.getAttributeSourceResourceMap()` (Android 10 and later, only while the global setting `debug_view_attributes` is on, which Studio turns on and then restarts the activity): the layout resource each attribute came from, never a line, and nothing for a view made in code. D495 already gives the line of every view a layout declares with an id or a text.
+
+**Choice.** Nothing is built for Views. A view made in code (`new Button(context)`) has no source in any data the platform keeps, in Studio too.
