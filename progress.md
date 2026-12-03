@@ -9419,3 +9419,29 @@ All on win-pc at `c3eba1c5`.
 - verify-approval-guard: `PROPTEST_CASES=60 --test all guard_property::` 17 passed (667 s); breaks B1, B11, B12 and D944's each failed their tests.
 - verify-secrets: `secret_property::` 4 passed, `--lib secrets` 7 passed; breaks B1, B3, B9, B11 failed the check.
 - After the breaks were taken back, `--test all -- guard:: roaming::` 138 passed. Linux not run.
+
+## coredevice batch 6: search wait, append without a tap, the dialog cases (2026-12-03, branch v5/coredevice-6)
+
+Done. D946: a retype into a search field that already held a search is answered by one changed row. D947: on Android an `--append` into a field that has focus moves the caret to its end (`caret_end`) instead of tapping. D921's two fake-only cases ran on an emulator (testbed tab `behind`, new); D921's entry has the result and one limit, not fixed: behind a dialog that lets touches through, a `type` aimed at the covered field writes into the dialog's field and answers `verified: false`.
+
+Evidence, all this session, API 37 emulators on win-pc, judged by the testbed's `PUTB` log and the daemon's trace (an `input` phase means a tap):
+- D946 red then green on the unit test (red again with the fix switched off). Six sends of `againN` into Settings' search (five retypes), old build then new, one sitting, guest load under 4: retype median 2.40 s to 0.62 s, replies equal to the screen 1.5 s later. The first red on win-pc was the test's own fault: its fake field lacked the editable flag, so the value read as a label.
+- D947 red then green on `an_android_addition_to_a_focused_field_moves_the_caret_instead_of_tapping`; `--test all daemon::` 410 passed. `leave_held`: old 12/12 tapped, 4 pastes lost, 4 keys texts into Settings' search answered `verified: true`, 4 submits refused; new 12/12 in the testbed, no tap. Additions with the caret first put at the start: 30/30 right on both builds, no tap on the new one.
+- Modal dialog: covered field refused 12/12 by ref and by name, log unchanged; dialog field 15/15 with no tap. Dialog that lets touches through: both fields read focused (`uiautomator dump --windows`); dialog field 9/9 tapped and landed; covered field 6/6 into the dialog's field, `verified: false`; with no dialog field, refused 2/2 `no focused input field`.
+- Nothing was run on the test iPhone (no cable).
+
+Whole runs on `4d09532b` (local v0.2.0 `66cebcfa` merged): win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` 3233 passed, 0 failed, 115 ignored; SDK tools 4, TypeScript 59, Python 60; Mac mini without `-p phonedriver-android` 3025 passed, 0 failed, 124 ignored; workspace and `--no-default-features` clippy with `-D warnings` clean on both; `cargo fmt --all --check` clean; packaging 20 passed. verify-secrets: break B10 failed 3 of 4 `secret_property::` tests on win-pc, then 4 passed with the code restored.
+
+## coredevice batch 7: a window that keeps the keyboard (2026-12-03, branch v5/coredevice-7)
+
+Done. D948: on Android, a send aimed at a field is refused, naming the window, when input focus is in another window of the app that was up when the call aimed and the field's window is still listed. D949: text with no focused field is refused in plain words, not as a connection error.
+
+Evidence, all this session, API 37 emulators on win-pc, judged by the testbed's `PUTB` log:
+- Red then green on three tests in `daemon.rs`; `--test all daemon::` 418 passed, workspace clippy clean (Mac mini).
+- Found in review of the diff: the refusal quoted the other window's text cut to 40 characters, which could carry part of a secret past the mask. Now quoted whole, at most 60 characters, or not at all; `an_android_refusal_never_quotes_a_part_of_the_other_windows_text` red then green.
+- Dialog that lets touches through (`-tab behind`, `beside_name` and `beside_ask`): 30/30 sends aimed at the covered field refused, nothing written; with the check switched off in the same sitting, 5/5 sends behind the dialog with a field wrote into it.
+- Fields that open a window (new `-tab opens`): 16/16 landed in the new window's field with the check on and off; Settings' search bar 3/3. `dead_field`: both refusals in D949's words, nothing logged.
+- Ordinary fields (plain, multiline, web view, Compose, search, Settings) and the modal dialog cases answered as before.
+- Nothing was run on the test iPhone (no cable).
+
+Whole runs on `2477bd07` (local v0.2.0 `314cfcf6` merged): win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` 3254 passed, 0 failed, 115 ignored; SDK tools 4, TypeScript 59, Python 60; Mac mini without `-p phonedriver-android` 3046 passed, 0 failed, 124 ignored; workspace and `--no-default-features` clippy with `-D warnings` clean on both; `cargo fmt --all --check` clean; packaging 20 passed. On the same binary on `emulator-5554`: 10/10 covered-field sends refused with nothing written, 16/16 window-opening fields, both `dead_field` refusals. verify-secrets: breaks B1 and B10 failed as they should, then `secret_property::` 4 and `--lib secrets` 7 passed.
