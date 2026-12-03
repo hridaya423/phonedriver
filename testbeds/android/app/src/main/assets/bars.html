@@ -13,7 +13,9 @@
 <button style="height:72px;width:50%" onclick="log('tap','Pay')">Pay $5.00</button><button style="height:72px;width:50%" onclick="log('tap','Account')">Account</button>
 </div>
 <script>
-if (location.hash !== '#top') document.querySelectorAll('.top').forEach(function (e) { e.remove(); });
+if (!location.hash.startsWith('#top')) document.querySelectorAll('.top').forEach(function (e) { e.remove(); });
+// The page is scrolled before anything reads it: a WebView on API 37 keeps listing only scroll_down after a drag.
+if (location.hash === '#top-scrolled') addEventListener('load', function () { scrollTo(0, innerHeight * 0.06); });
 function log(kind, name, value) {
   Testbed.log(JSON.stringify({ev: 'bars', kind: kind, name: name, value: value}));
 }

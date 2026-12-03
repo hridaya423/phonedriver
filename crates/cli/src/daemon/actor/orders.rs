@@ -215,7 +215,10 @@ impl Actor {
             let alert = (pick.layer == orders::Layer::Alert)
                 .then(|| now.header.alerts.first().cloned())
                 .flatten();
-            match self.act_now(s, tap).await {
+            self.obeying = true;
+            let sent = self.act_now(s, tap).await;
+            self.obeying = false;
+            match sent {
                 Ok(r) => {
                     latest = Some(r);
                     if let Some(alert) = alert

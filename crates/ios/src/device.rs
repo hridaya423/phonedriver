@@ -1648,6 +1648,16 @@ impl Device for IosDevice {
         )]
     }
 
+    async fn hit(
+        &self,
+        at: phonedriver_core::geometry::Point,
+    ) -> Result<Option<phonedriver_core::geometry::Rect>> {
+        match &self.simio {
+            Some(simio) => simio.lock().await.hit(at).await,
+            None => Ok(None),
+        }
+    }
+
     /// What a Simulator said of its status bar and home indicator (decisions D277, D283); a phone reports none.
     fn gesture_held_until(&self) -> Option<Instant> {
         *self.held.lock().unwrap_or_else(|e| e.into_inner())
