@@ -23,6 +23,37 @@ pub struct Notice {
 pub struct Notices {
     pub now_ms: u64,
     pub notices: Vec<Notice>,
+    /// Apps with notifications up whose words the platform could not tell from another's (decision D858).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub withheld: Vec<Withheld>,
+}
+
+/// An app whose notifications are up and not listed: the platform files `other`'s with them, unmarked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Withheld {
+    pub package: String,
+    pub other: String,
+}
+
+impl Notices {
+    /// Why nothing of `package` is listed, when its words are withheld.
+    pub fn withholds(&self, package: &str) -> Option<&Withheld> {
+        self.withheld.iter().find(|w| w.package == package)
+    }
+}
+
+impl Withheld {
+    /// Why nothing of `app`, the name to show for the package, is listed.
+    pub fn why(&self, app: &str) -> String {
+        let app: String = app
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        format!(
+            "{app} · words withheld: this Android's dump files records of {} under {}, where one app's words could pass as the other's",
+            self.other, self.package
+        )
+    }
 }
 
 impl Notice {

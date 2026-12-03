@@ -2549,6 +2549,7 @@ impl Device for IosDevice {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64),
             notices: crate::simnotify::read(data).map_err(|detail| Error::Transport { detail })?,
+            ..Notices::default()
         })
     }
 

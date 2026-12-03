@@ -337,6 +337,7 @@ fn up(notices: Vec<Notice>) -> Notices {
     Notices {
         now_ms: 5_000_000,
         notices,
+        ..Default::default()
     }
 }
 
