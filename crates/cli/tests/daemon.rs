@@ -10007,6 +10007,8 @@ struct Reel {
     strip: bool,
     stretch: f32,
     page: bool,
+    /// A fixed header over the top of the page.
+    header: bool,
     late: Mutex<Vec<(usize, f32)>>,
     drags: Mutex<usize>,
     at: Mutex<f32>,
@@ -10026,6 +10028,7 @@ impl Reel {
             strip: false,
             stretch: 0.0,
             page: false,
+            header: false,
             late: Mutex::new(Vec::new()),
             drags: Mutex::new(0),
             at: Mutex::new(at),
@@ -10042,6 +10045,7 @@ impl Reel {
             strip: false,
             stretch,
             page: false,
+            header: false,
             late: Mutex::new(Vec::new()),
             drags: Mutex::new(0),
             at: Mutex::new(0.0),
@@ -10057,6 +10061,7 @@ impl Reel {
             strip: true,
             stretch: 0.0,
             page: false,
+            header: false,
             late: Mutex::new(Vec::new()),
             drags: Mutex::new(0),
             at: Mutex::new(0.0),
@@ -10073,12 +10078,19 @@ impl Reel {
             strip: false,
             stretch: 0.0,
             page: true,
+            header: false,
             late: Mutex::new(Vec::new()),
             drags: Mutex::new(0),
             at: Mutex::new(0.0),
             pulled: Mutex::new(0.0),
             shortest: Mutex::new(f32::MAX),
         })
+    }
+
+    fn headed_page() -> Arc<Reel> {
+        let mut reel = Reel::page();
+        Arc::get_mut(&mut reel).unwrap().header = true;
+        reel
     }
 
     fn end(&self) -> f32 {
@@ -10136,6 +10148,17 @@ impl Reel {
                 nodes.push(format!(
                     r#"{{"p":{},"w":1,"n":"bar{i}","cls":"android.widget.Button","text":"{name}","b":[{},640,{},700],"f":"vVe","a":["tap"]}}"#,
                     bar + 1,
+                    180 * i,
+                    180 * (i + 1)
+                ));
+            }
+        }
+        if self.header {
+            let head = nodes.len();
+            nodes.push(r#"{"p":1,"w":1,"n":"head","cls":"android.view.View","b":[0,100,360,160],"f":"vVe"}"#.to_string());
+            for (i, name) in ["Menu", "Cart"].iter().enumerate() {
+                nodes.push(format!(
+                    r#"{{"p":{head},"w":1,"n":"head{i}","cls":"android.widget.Button","text":"{name}","b":[{},100,{},160],"f":"vVe","a":["tap"]}}"#,
                     180 * i,
                     180 * (i + 1)
                 ));
@@ -10353,6 +10376,23 @@ async fn a_way_back_that_falls_far_short_is_measured_against_the_screens_the_loo
 #[tokio::test(start_paused = true)]
 async fn a_look_does_not_take_a_pages_fixed_bar_for_rows_that_stayed_put() {
     let reel = Reel::page();
+    let (d, _fake, _home) = reel.daemon().await;
+    let e = err(&d, "default", "act", tap_text("Zebra")).await;
+    assert_eq!(e.data["code_name"], "not_found", "{e:?}");
+    let hint = e.data["hint"].as_str().unwrap();
+    assert!(reel.at() > 0.5, "{hint}");
+    assert!(
+        hint.starts_with(
+            "Scrolled down to the end without finding it. The screen is where that left it."
+        ),
+        "{hint}"
+    );
+}
+
+/// The same under a fixed header: its buttons stayed put too, and the page left at its end read as gone back.
+#[tokio::test(start_paused = true)]
+async fn a_look_does_not_take_a_pages_fixed_header_for_rows_that_stayed_put() {
+    let reel = Reel::headed_page();
     let (d, _fake, _home) = reel.daemon().await;
     let e = err(&d, "default", "act", tap_text("Zebra")).await;
     assert_eq!(e.data["code_name"], "not_found", "{e:?}");
@@ -12738,6 +12778,92 @@ async fn a_field_under_a_bar_that_floats_is_not_tapped_by_type_or_clear() {
         assert!(e.message.contains("under the Toolbar"), "{}", e.message);
         assert!(fake.calls().is_empty(), "{:?}", fake.calls());
     }
+}
+
+/// A field under the keyboard in a list, with a bar over it at the bottom of the screen that the keyboard hides too.
+fn notes_over_a_low_bar(keyboard: bool) -> RawTree {
+    let (window, node) = if keyboard {
+        (
+            r#",{"id":2,"type":"input_method","package":"com.google.ime","bounds":[0,500,360,800]}"#,
+            r#",{"p":-1,"w":2,"cls":"android.inputmethodservice.SoftInputWindow","b":[0,500,360,800],"f":"vVe"}"#,
+        )
+    } else {
+        ("", "")
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}{window}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,90,360,800],"f":"vVeS","a":["scroll_down"]}},
+        {{"p":1,"w":1,"cls":"android.widget.EditText","text":"old","desc":"Notes","b":[0,520,360,560],"f":"vVeE","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"androidx.appcompat.widget.Toolbar","desc":"Toolbar","b":[0,510,360,570],"f":"vVe"}}{node}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// The keyboard went for a field under it and a bar still lay over the field: the refusal read as if nothing had
+/// happened to the screen.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_under_a_bar_says_the_keyboard_was_hidden_for_it() {
+    for params in [tap_text("Notes"), type_into_notes(), clear_notes()] {
+        let (source, fake) = FakeSource::with(vec![notes_over_a_low_bar(true)]);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let watch = fake.clone();
+        tokio::spawn(async move {
+            loop {
+                if watch
+                    .calls()
+                    .contains(&Call::Button(phonedriver_core::device::Button::Back))
+                {
+                    watch.set_tree(notes_over_a_low_bar(false));
+                    watch.push_frame(big_frame(1));
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        let e = err(&d, "default", "act", params).await;
+        assert_eq!(e.code, -32009, "{e:?}");
+        assert!(
+            e.message.starts_with("hid the keyboard, but @")
+                && e.message.ends_with("is under the Toolbar"),
+            "{}",
+            e.message
+        );
+        assert_eq!(e.data["hid_keyboard"], true, "{e:?}");
+        assert_eq!(
+            fake.calls(),
+            [Call::Button(phonedriver_core::device::Button::Back)]
+        );
+    }
+}
+
+/// A field that holds text prints as `textbox "keep"`, and `tap "keep"` answered only that nothing matched.
+#[tokio::test(start_paused = true)]
+async fn a_miss_on_text_a_field_holds_names_the_field() {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.EditText","hint":"Open field","text":"keep","b":[0,100,360,150],"f":"vVeE","a":["tap","set_text"]},
+        {"p":0,"w":1,"cls":"android.widget.EditText","hint":"PIN","text":"4321","b":[0,200,360,250],"f":"vVeEP","a":["tap","set_text"]},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Save","b":[0,300,360,350],"f":"vVe","a":["tap"]}]}"#;
+    let tree = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+    let (source, fake) = FakeSource::with(vec![tree]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(&d, "default", "act", tap_text("Keep")).await;
+    assert_eq!(e.data["code_name"], "not_found", "{e:?}");
+    let hint = e.data["hint"].as_str().unwrap();
+    assert!(
+        hint.starts_with("A field holds that text: @e1 textbox \"keep\"."),
+        "{hint}"
+    );
+    assert!(hint.contains("`type --into @e1`"), "{hint}");
+    for miss in ["4321", "nowhere"] {
+        let e = err(&d, "default", "act", tap_text(miss)).await;
+        let hint = e.data["hint"].as_str().unwrap();
+        assert!(!hint.contains("A field holds"), "{miss}: {hint}");
+    }
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
 }
 
 #[tokio::test(start_paused = true)]

@@ -176,6 +176,7 @@ pub struct FakeDevice {
     shell: Mutex<ShellReply>,
     page: Mutex<Option<WebPage>>,
     sight: Mutex<FakeSight>,
+    compose_changes: Mutex<std::collections::VecDeque<String>>,
     on_text: Mutex<Option<TextHook>>,
     on_field: Mutex<Option<FieldHook>>,
     late_next: std::sync::atomic::AtomicBool,
@@ -341,6 +342,7 @@ impl FakeDevice {
             shell: Mutex::new(ShellReply::default()),
             page: Mutex::new(None),
             sight: Mutex::new(FakeSight::Refuse),
+            compose_changes: Mutex::new(std::collections::VecDeque::new()),
             on_text: Mutex::new(None),
             on_field: Mutex::new(None),
             late_next: std::sync::atomic::AtomicBool::new(false),
@@ -964,6 +966,11 @@ impl FakeDevice {
     /// What `sight()` answers from now on; by default it refuses, as a native app's does.
     pub fn show_sight(&self, answer: FakeSight) {
         *lock(&self.sight) = answer;
+    }
+
+    /// What the next calls of `compose_changes()` answer, one each; after them it answers `None`.
+    pub fn count_compose_changes(&self, counts: &[&str]) {
+        *lock(&self.compose_changes) = counts.iter().map(|c| c.to_string()).collect();
     }
 
     /// The web page `page()` reads from now on; without one it refuses, as an app with no web page does.
@@ -2245,6 +2252,10 @@ impl Device for FakeDevice {
         lock(&self.page).clone().ok_or(Error::Refused {
             detail: "com.example has no web page that can be read".into(),
         })
+    }
+
+    async fn compose_changes(&self) -> Option<String> {
+        lock(&self.compose_changes).pop_front()
     }
 
     async fn sight(&self, app: &AppId) -> Result<crate::sight::Sight> {

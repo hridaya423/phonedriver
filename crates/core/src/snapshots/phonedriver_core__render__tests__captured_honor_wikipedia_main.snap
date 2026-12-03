@@ -10,13 +10,13 @@ app com.android.settings (Settings)
   @e4 button "See 19 tabs"
   @e5 button "Customise and control Google Chrome"
 @e6 webview scrollable↓
-  @e7 button #main-menu-input collapsed
-  @e8 button "Wikipedia"
-  @e9 button "Search"
-  @e10 button #minerva-user-menu-checkbox collapsed
-  @e11 heading "Welcome to [Wikipedia @e13]"
-  @e14 text "the [free @e15] encyclopedia that [anyone can edit @e17] [265,650 @e18] active editors [7,261,328 @e20] articles in [English @e22]"
-  @e23 heading "From today's featured article"
-  @e26 text "[Romeo Santos @e24] [Fórmula, Vol. 1 @e25] is the debut studio album of [Romeo Santos @e27] (pictured), released on November 8, 2011. It experiments with [bachata @e31] [R&B @e32] and"
-  @e35 text "[flamenco @e34] music genres. In the U.S., the album peaked at number one on the [Billboard Top Latin @e36] and [Tropical Albums @e38]"
-  @e39 text "charts, and was the best-selling Latin album of 2012. It was certified three times platinum (Latin field) by the"
+  @e8 button #main-menu-input collapsed
+  @e9 button "Wikipedia"
+  @e10 button "Search"
+  @e11 button #minerva-user-menu-checkbox collapsed
+  @e12 heading "Welcome to [Wikipedia @e14]"
+  @e15 text "the [free @e16] encyclopedia that [anyone can edit @e18] [265,650 @e19] active editors [7,261,328 @e21] articles in [English @e23]"
+  @e24 heading "From today's featured article"
+  @e27 text "[Romeo Santos @e25] [Fórmula, Vol. 1 @e26] is the debut studio album of [Romeo Santos @e28] (pictured), released on November 8, 2011. It experiments with [bachata @e32] [R&B @e33] and"
+  @e36 text "[flamenco @e35] music genres. In the U.S., the album peaked at number one on the [Billboard Top Latin @e37] and [Tropical Albums @e39]"
+  @e40 text "charts, and was the best-selling Latin album of 2012. It was certified three times platinum (Latin field) by the"

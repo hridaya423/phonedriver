@@ -283,6 +283,33 @@ pub fn receiver<'a>(now: &'a Rendered, e: &'a Element, ask: &[Category]) -> Opti
     }
 }
 
+/// A guarded element that lies where a tap named for element `i` goes: the finger can land on it. Which of the two is
+/// drawn on top cannot be told from a read, so the human is asked (decision D944). What a dialog is over takes no
+/// touch.
+pub fn lying_over<'a>(
+    now: &'a Rendered,
+    i: usize,
+    at: Point,
+    ask: &[Category],
+) -> Option<&'a Element> {
+    if now.dialog_over() {
+        return None;
+    }
+    let above =
+        |j: usize| std::iter::successors(now.parents[i], |&p| now.parents[p]).any(|a| a == j);
+    now.elements
+        .iter()
+        .enumerate()
+        .find(|(j, e)| {
+            *j != i
+                && !above(*j)
+                && takes_touch(e)
+                && holds(&e.bounds, at)
+                && guarded(e, ask).is_some()
+        })
+        .map(|(_, e)| e)
+}
+
 /// The guarded element a touch at the point commits.
 pub fn clicked<'a>(now: &'a Rendered, at: Point, ask: &[Category]) -> Option<&'a Element> {
     receiver(now, hit(now, at)?, ask)

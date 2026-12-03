@@ -214,7 +214,7 @@ JSON-RPC `error` with `code` from the table, `message`, and `data: {code_name, h
 | -32006 | stale_ref (`data.screen`, when the session had seen a screen: what changed since the one it was last shown, or the whole screen when there is nothing to compare with, and `""` when nothing changed; the session's last screen is then this one, so its refs can be used at once. Decision D114) |
 | -32007 | not_found (`data.screen` as for `stale_ref`, on a failed `act` or `check`) |
 | -32008 | ambiguous |
-| -32009 | off_screen (`data.behind_keyboard` is true when the keyboard covers the element; `data.covered_by` names a floating toolbar that covers it) |
+| -32009 | off_screen (`data.behind_keyboard` is true when the keyboard covers the element; `data.covered_by` names a floating toolbar that covers it; `data.hid_keyboard` is true when the call hid the keyboard before it refused) |
 | -32010 | version_mismatch |
 | -32039 | scope_mismatch (`hello` asks for an app scope the daemon was not started with; run `phonedriver daemon stop`; decision D102) |
 | -32011 | unsupported |

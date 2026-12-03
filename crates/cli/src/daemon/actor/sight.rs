@@ -10,6 +10,11 @@ use super::*;
 /// never answers its VM service.
 const SIGHT_LIMIT: Duration = Duration::from_secs(5);
 
+const REDRAWN: &str =
+    "the app recomposed while its screen was read, so no Compose call is given a line";
+
+const UNSURE: &str = "Compose's record of the calls drawn there fell out of order in a recomposition, or changed while it was read, so which call made it cannot be told";
+
 fn why(e: &Error) -> String {
     match e {
         Error::Refused { detail } => detail.clone(),
@@ -25,15 +30,25 @@ fn front(rendered: &Rendered) -> Option<AppId> {
 impl Actor {
     /// The app's source read and what `work` makes of it, within `SIGHT_LIMIT` in all. `work` runs off the actor's
     /// thread, so a reply that is slow to match cannot hold the daemon (decision D899).
+    ///
+    /// `before` is what the device's Compose readers counted before the screen was read: when they count otherwise
+    /// now, the app recomposed in between and no Compose call gets a line (decision D908).
     async fn sight_then<T: Send + 'static>(
         &self,
         rendered: &Rendered,
+        before: Option<String>,
         work: impl FnOnce(sight::Sight) -> T + Send + 'static,
     ) -> Result<T, String> {
         let app = front(rendered).ok_or("no app is in front")?;
         let device = self.device().map_err(|e| why(&e))?;
         let job = async {
-            let sight = device.sight(&app).await.map_err(|e| why(&e))?;
+            let mut sight = device.sight(&app).await.map_err(|e| why(&e))?;
+            if before.is_some() && device.compose_changes().await != before {
+                for m in sight.made.iter_mut().filter(|m| m.boxed) {
+                    m.unsure = true;
+                }
+                sight.note = Some(REDRAWN.into());
+            }
             tokio::task::spawn_blocking(move || work(sight))
                 .await
                 .map_err(|e| e.to_string())
@@ -56,6 +71,7 @@ impl Actor {
         rendered: &Rendered,
         text: String,
         folder: Option<&Path>,
+        before: Option<String>,
     ) -> (String, Option<sight::Sight>) {
         let (shown, on, from) = (
             text.clone(),
@@ -66,7 +82,7 @@ impl Actor {
             let sight = sight.placed(from.as_deref());
             (sight::annotate(&shown, &on, &sight, from.as_deref()), sight)
         };
-        match self.sight_then(rendered, work).await {
+        match self.sight_then(rendered, before, work).await {
             Ok((text, sight)) => (text, Some(sight)),
             Err(why) => (format!("{text}\nsource: none: {why}"), None),
         }
@@ -77,6 +93,7 @@ impl Actor {
         s: &mut Session,
         p: crate::wire::WhereParams,
     ) -> Result<Value, Error> {
+        let before = self.device()?.compose_changes().await;
         let now = self.fresh(s).await?;
         let found = s.resolve_read(&p.target, &now)?;
         let e = found.element.ok_or_else(|| Error::Refused {
@@ -92,7 +109,7 @@ impl Actor {
             let sight = sight.placed(from.as_deref());
             (sight.spot(&target, from.as_deref()), sight.note)
         };
-        let (spot, note) = self.sight_then(&now, work).await.map_err(|why| {
+        let (spot, note) = self.sight_then(&now, before, work).await.map_err(|why| {
             let id =
                 e.id.as_deref()
                     .map(|i| i.split_once(":id/").map_or(i, |(_, n)| n));
@@ -112,6 +129,7 @@ impl Actor {
             Err(Unplaced::Places(n)) => Err(no(format!(
                 "the app's own widgets with its text were made in {n} places"
             ))),
+            Err(Unplaced::Unsure) => Err(no(note.unwrap_or_else(|| UNSURE.into()))),
         }
     }
 }

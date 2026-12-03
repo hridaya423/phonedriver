@@ -447,6 +447,11 @@ impl Actor {
             self.lap("settle", t);
             Some(st)
         };
+        let before = if p.source {
+            device.compose_changes().await
+        } else {
+            None
+        };
         let t = Instant::now();
         let mut tree = device.tree().await?;
         // Run a7: a snapshot right after `shell am start` read the screen between two activities and printed a
@@ -527,7 +532,8 @@ impl Actor {
         let mut text = text;
         let mut sight = None;
         if p.source {
-            (text.1, sight) = Box::pin(self.sourced(&rendered, text.1, p.folder.as_deref())).await;
+            (text.1, sight) =
+                Box::pin(self.sourced(&rendered, text.1, p.folder.as_deref(), before)).await;
         }
         if p.audit {
             text.1

@@ -53,7 +53,9 @@ impl Actor {
             (Some(e), _) => {
                 let now = self.screen_for_guard(s).await?;
                 match now.index_of(e.r#ref) {
-                    Some(i) => guard::receiver(&now, &now.elements[i], &c.ask).cloned(),
+                    Some(i) => guard::receiver(&now, &now.elements[i], &c.ask)
+                        .or_else(|| guard::lying_over(&now, i, at, &c.ask))
+                        .cloned(),
                     None => guard::guarded(e, &c.ask).map(|_| e.clone()),
                 }
             }

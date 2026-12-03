@@ -555,6 +555,9 @@ impl Device for Stoppable {
     async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
         self.inner.sight(app).await
     }
+    async fn compose_changes(&self) -> Option<String> {
+        self.inner.compose_changes().await
+    }
     async fn setting(&self, op: SettingOp) -> Result<SettingReply> {
         self.gate()?;
         self.inner.setting(op).await

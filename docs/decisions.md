@@ -9687,6 +9687,72 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Seen after.** On emulator-5554, testbed 9ae1dae1: `fix …/ComposeScreen.kt:73: add Modifier.semantics { contentDescription = "Compose switch" } to the Switch's modifier` for each switch (`Compose switch 2`, `3` from their tags), and `:86 … "Compose field" … BasicTextField's modifier`. The same edits made to a copy of the testbed, built and installed: the four "no name" findings were gone and the switches read `"Compose switch"`; the size findings that a named switch then shows (52x40pt) get no fix line. The original build was put back.
 
+## D904. A Compose list that lost calls, and a group Compose may have moved, give no line (2026-12-03, amends D900)
+
+**Seen.** A re-check drove the stress app `dev.review.stress` (20 screens, each label on the line that must be reported) through 12 states a screen: 1,698 element reads, 1,315 placed, 162 wrong. Some lines were in the wrong file and past its end (`t1111` → `Wrap.kt:339`; the call is `Fuzz.kt:339`, and `Wrap.kt` has 48 lines), some were the `Column` around an `if` (`t101` → `Edge.kt:23`, really `:24`), and some were the call before (`t129` → `:66`, really `:69`). Compose 1.9.4's source records explain each one. A recomposition that empties an inline call's made-up group drops that group for good, so every later call takes its neighbour's line. A group added later goes to the top of the nearest real group's list, so it inherits the file of whatever sits there. Several groups added before any made-up group all stay first, and in order.
+
+**Choice.** A list whose calls no longer match its entries gives none of them a line. A list with a loop must close whole rounds, each place in a round must hold one widget, and the repair must not have touched it; one loop of one call is exempt, since all its calls share that line. A group's file is taken only through steps Compose cannot have moved: a made-up group's contents, or a real group's member that is neither moved, nor among the groups before its first made-up group, nor inside a group with no source information whose list lost calls. A group the repair moved is judged by the nearest groups it did not move. A real group with no source information of its own (`key`, a node's content) lists nothing: the calls under it count in the list above, where they are written. A call left without a line in the app's own code still covers its element, so an element it draws gets no line instead of the line of the call around it (`Unplaced::Unsure`).
+
+**Seen after.** The same 240 recorded states read offline: 1,262 placed, 0 wrong. Recorded again live on Compose 1.12.1 (`stress-2026.09.00`): 1,262 of 1,698 placed, 0 wrong. A test reads four recorded states (one for each kind of fault); on the merged tree it fails with `t108 got Edge.kt:36` and `t101 got Edge.kt:23`.
+
+**Limits.** 436 of the 1,698 reads get no line, among them every call after a dropped made-up group, and the calls of a function that returned early (an early `return` and a dropped group leave the same count). Giving a short list that the repair never touched its leading entries put `t1238` and `t1239` on `Fuzz.kt:713`, the inner `Column` whose lambda's group Compose dropped (8 wrong on each runtime), so the rule stays. The review app's condition screen therefore places 21 of 22 at first: `Early(n)` returns after `Text("Early head")` while `n` is 0, and that text gets no line.
+
+## D905. A moved group's file comes from where its calls are (2026-12-03, amends D904)
+
+**Seen.** D904 alone placed 925 of the 1,698 reads: every `if` that Compose moved out of a `Column`'s lambda lost its line, though its own record names its call's line and offset.
+
+**Choice.** Compose only ever moves a group up. So a group whose file is not certain is in the file of the app's own call it sits under, when that call's text (its offset and length) reaches over every call of the group, the list holding that call is whole, and the group's lines and offsets agree with every other call of that file on screen (a later line at a later offset, at least one character a line). The walk passes library groups, and it stops at the first call of the app's own code that does not hold the group. A library's file is never concluded this way, so a group it cannot place stays in the app's code and covers its element.
+
+**Seen after.** 1,262 of 1,698 placed, 0 wrong, on both runtimes (from 925).
+
+**Limits.** An `if` in the body of an inline function from another file of the app, moved out of a group Compose dropped, lands in the caller's file by offset only by chance. The check of lines against offsets narrows that chance; D906 closes it when the project folder is there.
+
+## D906. With the project folder, a Compose line must be in its file and name its call (2026-12-03, amends D866)
+
+**Seen.** The re-check suggested a cheap guard: `Wrap.kt:339` is past the file's end, and line 66 of `Edge.kt` is `Pass {`, not the `Text` the element shows.
+
+**Choice.** When `snapshot --source` or `where` runs from the project folder and a call's file is found there once, its line must exist and contain the call's name (`colorScheme` for the getter `<get-colorScheme>`). A call that fails gets no line and still covers its element.
+
+**Seen after.** A core test gives a `Text` claimed at a `Column`'s line, and a `Box` at line 339 of a five-line file, no line, and keeps `Column`, `Text` and the getter on their own lines.
+
+**Limits.** A call through an import alias (`import …Text as T`) gets no line.
+
+## D907. A Compose call in a loop gets no single name, and a text field gets a label (2026-12-03, amends D903)
+
+**Seen.** The testbed's three switches are one `Switch` call at `ComposeScreen.kt:73` inside `forEach`. D903 printed three fix lines with three names for that one line; applied, all three switches read "Compose switch". An element with no id got the name `…`.
+
+**Choice.** A call in a loop (its entry repeats in its source information, or two elements share its line) gets one line that says so and gives no literal: `the Switch runs once for each item of its loop, so one fixed name would name every one alike: add Modifier.semantics { contentDescription = ... } to its modifier, built from the item`. A text field gets a label, `label = { Text("<what to type>") }`, on `TextField` and `OutlinedTextField`, and no fix on a field without a `label` parameter. Android's guidance for `EditText` is that a content description is read in place of the typed text; this was not checked with TalkBack on a Compose field. An element with no id gets `"<what it does>"` (`"<what to type>"` for a layout field's hint).
+
+**Seen after.** A core test: the two looped switches get the loop line, an unnamed `IconButton` `"<what it does>"`, a `TextField` its label, a `BasicTextField` nothing. The testbed's recorded reply marks all three `:73` switches as repeating and the title at `:65` not.
+
+## D908. A Compose screen that recomposed while it was read gives no lines (2026-12-03, amends D866)
+
+**Seen.** On the heavy app's H3, which recomposes every frame and adds or drops a `Text` every third, about half the lines named the sibling call: the accessibility snapshot and the reader's read are moments apart, and the call drawn at a place changed between them. Reading the tree twice and comparing caught 4 of 7 snapshots; H3 changes about 15 times a second on the emulator, so two reads 30 ms apart often agree.
+
+**Choice.** The reader answers `changes` with how many times the app's running recomposers have applied changes (`Recomposer.runningRecomposers`, `RecomposerInfo.changeCount`), off the main thread. `snapshot --source` and `where` ask every reader on the device before they read the accessibility tree and again after the source read. When the counts differ, no Compose call gets a line and the closing line says `the app recomposed while its screen was read, so no Compose call is given a line`.
+
+**Seen after.** H3: 0 of 296 placed and 0 wrong across 7 snapshots, each ending with that line (before: 223 placed, 72 wrong). H4 (1,200 keyed rows reversed) and H5 in the same run: 616 and 35 placed, 0 wrong. A daemon test with counts that differ gives no line and says so, and with counts that agree gives `CheckoutScreen.kt:40`.
+
+**Limits.** An app that recomposes for an unrelated reason during the read (a clock, a timer) gets no lines for that snapshot. A change drawn without recomposing (a scroll, an animated offset) is not counted.
+
+**Then seen.** The first live gate run hung at screen 8: the review app, started with `--source` earlier and since sent to the background, was cached (`oom_score_adj` 900) and frozen (`isFrozen=true`), and its reader took the count's connection and never answered. The count ran outside the 5 s limit, so the daemon waited for good. Now only readers of apps that are not cached are asked (an unreadable score is asked), each for at most 1 s. A test with three readers (one answers, one cached, one silent) gets `101=7` in about 1 s and never asks the cached one; on the old code it waited past 4 s. Live, with the review app still frozen, `snapshot --source` of the stress app took 153 to 157 ms. The rerun then placed 1,255 of 1,698 on Compose 1.9.4 and 1,262 on 1.12.1, 0 wrong on both; the 7 fewer on 1.9.4 are one snapshot that recomposed while it was read and said so.
+
+## D909. A source read past its limit cannot keep the old daemon alive, and `daemon stop` waits for the process on Windows (2026-12-03, fixes D899)
+
+**Seen.** After a source read timed out on win-pc, `daemon stop` reported success while the old process kept a core busy for 11 to 17 s, and a call in that window started a second daemon. `compose::made` ran on the actor's thread, outside D899's limit (5,000 moved groups took 4.06 s). The runtime's drop waits for blocking work, so the daemon closed its socket and lived on, and on Windows `daemon stop` did not wait for the process at all.
+
+**Choice.** `compose::made` runs on a blocking thread inside the 5 s limit. The daemon drops its runtime without waiting for blocking work. `daemon stop` waits up to 5 s for the process on Windows as on Unix (`WaitForSingleObject`), and says so when it has not ended instead of reporting success.
+
+**Seen after.** A test on Windows waits for a child process that ends after a second and sees it end (1.05 s). 5,000 groups listed in reverse are matched in under 0.3 s in a debug build.
+
+## D910. A release build's closing line says it has no reader (2026-12-03, amends D902)
+
+**Seen.** On a release build of the stress app, `snapshot --source` closed with `Compose lines need the app started with \`phonedriver launch … --source\``, and that command then refused the app as not debuggable.
+
+**Choice.** When a Compose app's reader does not answer, `run-as` decides the line: a debuggable app keeps the line that names `launch --source`, and one that is not gets `<app> is not a debuggable build, so it has no Compose reader and a layout view with no id is left out: it may be a Compose node; a debug build (\`./gradlew installDebug\`) started with \`phonedriver launch <app> --source\` gives Compose lines`.
+
+**Seen after.** On emulator-5566, the stress app's release build (`dev.review.stress.rel`) launched without `--source`: `snapshot --source` closed with that line, and `launch dev.review.stress.rel --source` refused it with `is not a debuggable build (run-as: package not debuggable: dev.review.stress.rel)`.
+
 ## D889. The install and pairing tests that talk over loopback do not leave the clock paused (2026-12-03, amends D782 and the "left" of D887)
 
 **Observed.** GitHub's `test (macos-latest)` on main `8476381d` failed `an_install_the_connection_dropped_out_of_is_looked_up_and_found_installed` with `the device has not answered for 30 s`. On the Mac mini the three `adb_fake_server::an_install_the` tests together passed 54 of 200 runs, ten at a time. `wireless::tests::a_failing_adb_ends_the_wait_for_a_scan_with_its_own_error`, which pairs the same two things, passed 168 of 200.
@@ -9968,6 +10034,80 @@ Median of a retype into a focused field on an API 37 emulator, build before and 
 **Evidence.** Red then green: `daemon::android_text_is_not_sent_to_an_app_that_has_taken_the_keys`, `daemon::android_text_and_enter_are_meant_for_the_app_that_holds_the_field`, `keys::tests::keys_follow_a_screen_of_another_package_only_within_the_apps_task`. On the emulator: the field without focus 9 of 9 refused (paste, keys, `--submit`) with the text in neither app; the focused field with `--submit` 3 of 3 refused; Settings' search opened after the snapshot, then `type` with no `--into`, 6 of 6 refused. `type --into "Search Settings"` still typed into the search screen, 3 of 3 verified, and the home screen's search bar answered as before. The testbed's plain, multiline, web view and Compose fields and its send and search fields answered no worse than on the build before.
 
 **Limits.** A field that had focus before its tap, when that tap itself brings another app up, can pass the check before focus has moved: of 6 such sends on the emulator, the 3 in keys mode landed in the other app, of the 3 pastes 1 reached the testbed and 2 nowhere. D921 now types such a field without the tap, and D947 adds to one the same way; a field that is not the only one that reads as focused is still tapped. D517 already refuses a tap that a new window has got under. The check is made once for each send, so focus that moves in the middle of a long keys text is not seen. `press enter` names no app. A permission dialog the app raises is in its task and counts as the app.
+
+## D897. The keyboard's bar is told from the app's controls by the window each element is in (2026-12-03, replaces D894's trait rule)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, then iOS 26.5). The translator's attribute 12 is the number of the element's window. The app's fields and tab bar share one number; the keys, the word suggestions, AutoFill's `Passwords` and the keyboard's background share another; an `inputAccessoryView` has a third. D894's trait bit named only the suggestions, so a password field still started XCTest: 7.58 s median of 10.
+
+**Choice.** A node that ends on the keyboard's top edge is the keyboard's when its window is the keys': it is left out, and the keyboard reaches over it. In any other window it is the app's and stays listed. Without a number for it or for the keys, or when it holds other nodes, the screen goes to XCTest as before. The trait rule is gone.
+
+**Rejected.** Reading `Passwords` by its label, which is localized. Keeping the trait rule beside this one: no read has been seen without window numbers.
+
+**Proof.** Red then green: `simtree::tests::a_bar_in_the_keys_own_window_is_left_out_and_the_keyboard_reaches_over_it`, `a_control_of_another_window_on_the_keyboards_top_edge_stays_the_apps`; `a_node_on_the_keyboards_top_edge_with_nothing_to_tell_whose_it_is_sends_the_screen_to_the_runner` guards the rest. Pairs recorded on iOS 26.5 render the runner's lines: `axp_parity` `password`, `accessory` and a new `keyboard`. Live on iOS 27.0, `tap` that raises the password field's keyboard, 10 fresh sessions each in turn: 7.58 s before (XCTest 10 of 10), 1.15 s after (1.12 to 1.22, none). On both, the fast read of the plain, multiline and password fields, the toolbar and plain accessory screens and both composers was XCTest's, line for line.
+
+**Limits.** The window number is not in Apple's public headers. An app element that sits in the keyboard's own window and ends on the keys' edge would be left out. Not seen on an iPad, in landscape or with a third-party keyboard.
+
+## D898. A toolbar the translator lists empty is read by hit-testing along it (2026-12-03, narrows D187)
+
+**Found.** A field whose `inputAccessoryView` is a `UIToolbar` lists the toolbar with no children, which D187 reads as a gap in the tree, so the tap started XCTest: 7.63 s median of 10. A hit test inside the toolbar returns `Done`, whose parent is the toolbar.
+
+**Choice.** simio asks the translator what lies every 20 points across the middle of an empty navigation bar, tab bar or toolbar, and lists under it what is in the bar's own window and within its frame, once each. A bar still empty after that goes to XCTest as before.
+
+**Proof.** Live on iOS 27.0: `Done [317.7, 505, 63.3, 38]` listed once; the tree read 89 ms against 53 to 83 ms on screens without an empty bar; `tap Done` reached the app. `axp_parity::a_field_with_a_toolbar_above_the_keyboard_renders_the_same_lines_through_either_tree` (iOS 26.5 pair). The tap that raises the keyboard: 7.63 s before, 1.60 s after (1.52 to 2.02), 10 fresh sessions each.
+
+**Limits.** A control narrower than 20 points that no probe lands in, or off the bar's middle line, is missed, and a bar that also held a found control is then listed without it. D945 sends the screen to XCTest when the probes find something the walk left out.
+
+## D942. A refusal that follows hiding the keyboard says so (2026-12-03)
+
+**Found.** `type --into`, `clear` and `tap` hide the keyboard for a covered element (D852, D886), and a bar or the gesture area can still refuse the call. The reply named the cover alone, while the screen had changed under the agent.
+
+**Choice.** `off_screen` begins `hid the keyboard, but` and carries `data.hid_keyboard: true` when the call hid it.
+
+**Proof.** Red then green: `daemon::a_refusal_under_a_bar_says_the_keyboard_was_hidden_for_it` (`tap`, `type --into`, `clear`).
+
+## D943. A miss names the field that holds the text (2026-12-03)
+
+**Found** (round 20). A field holding `keep` prints as `textbox "keep"`; `tap "keep"` answered that nothing matched. A text target names an element by its label, hint or id, not by what was typed in it.
+
+**Choice.** `tap` still does not match values. A `not_found` whose text is held by a text field names that field's line and `type --into` its ref. A password field is never matched, so the reply cannot confirm a guess at its text.
+
+**Proof.** Red then green: `daemon::a_miss_on_text_a_field_holds_names_the_field`.
+
+## D945. What a bar's hit tests find outside the tree sends the screen to XCTest, and an empty bar over the keys is read again (2026-12-03, amends D898)
+
+**Found** (iOS 27.0 Simulator, a new testbed screen: a SwiftUI number pad with a `Done` keyboard toolbar). Two things. The toolbar is listed about 0.12 s before its `Done`, so the first read after the keyboard saw an empty bar and left the session to XCTest, 7.54 s median of 10. And once it has filled, the translator's walk leaves out the testbed's tab bar, which lies partly under the toolbar: reading it by simio, as D898 alone would, lost nine buttons that XCTest lists and a hit test finds.
+
+**Choice.** A hit test along an empty bar that finds an element of another window which the walk did not list marks the read `unlisted`, and the screen goes to XCTest. An empty bar on a screen with keys is read again every 100 ms for up to 1 s before it counts as a gap.
+
+**Rejected.** Adding what the hit tests find outside the bar: they sample one line, so the list would still have holes.
+
+**Proof.** Red then green: `device::tests::a_toolbar_over_the_keys_that_is_still_empty_is_read_again`, `simtree::tests::a_tree_that_leaves_out_what_lies_under_a_bar_is_left_to_the_runner`. Live on iOS 27.0: with the tab bar under the toolbar the screen goes to XCTest, 3 of 3; with nothing under it the tap answers in 1.32 to 1.34 s with no hand-over, 3 of 3. The password field, both accessory screens and the composer stayed on simio with XCTest's lines.
+
+**Limits.** Only what lies on a bar's middle line is looked for: an element the walk leaves out elsewhere under a bar is not found. With nothing under the toolbar, XCTest also lists an empty `Toolbar` group that simio does not.
+
+## D941. A block at the head of a web page is a bar for the search, and covers taps once the page says it has scrolled (2026-12-03, extends D896)
+
+**Found** (API 37 emulator, a new testbed page with a fixed header over a fixed foot). A missed `tap` left the page at its end and said `and back`: the header's buttons stayed put and were counted as rows. A `tap` on a field slid under the header pressed the header.
+
+**Choice.** A block as wide as the web view, at most half its height and flush with its top is a page bar, as one flush with its bottom is: it takes a ref and prints no line, and the search does not count what it holds. It refuses a tap under it only where the web view says it can scroll up, and never for an element inside such a block of its own.
+
+**Rejected.** Covering at the top of a page too: a hero with the site's links drawn over it has the same shape, and each of the two would refuse the other's links.
+
+**Proof.** Red then green: `render::tests::a_pages_fixed_header_covers_what_a_scrolled_page_slid_under_it`, `daemon::a_look_does_not_take_a_pages_fixed_header_for_rows_that_stayed_put`. Live, a `tap` on text that is nowhere, the build before and this one in turn, 3 runs each: before, `... and back without finding it` with the page left at its end 3 of 3; after, `... without finding it. The screen is where that left it.` 3 of 3.
+
+**Limits.** The testbed's Android WebView went on saying it could only scroll down after it had scrolled, so no tap is refused under a header there; the recorded Chrome captures of scrolled pages say `scroll_up`, but the refusal was not seen live in Chrome. In the Wikipedia capture the head block takes `@e7`, and every ref after it is one higher.
+
+## D944. The guard also asks about a payment or delete button that lies where a named tap goes (2026-12-03, amends D27)
+
+**Found** (API 37 emulator). `tap "Under top field"` on a field under a page's header pressed the header's `Pay $5.00`: the guard looked at the element the tap was named for, and the finger landed on another. The same holds for any button floating over a list.
+
+**Choice.** For a tap, `type --into`, `clear` or `set` that names an element, the guard also takes any enabled payment, delete or asked-for button that holds the point to be touched and is not one of the element's ancestors, unless a dialog is in front. Which of the two is drawn on top cannot be told from the read, so the human is asked.
+
+**Rejected.** Taking the drawing order for it: Chrome lists none.
+
+**Proof.** Red then green: `guard::a_tap_by_name_under_a_guarded_button_that_lies_over_it_is_held`. Live on the same page, the build before and this one: before, `ok tapped`, and the page logged a tap on `Pay`; after, the approval question and nothing logged, at the top of the page and after a swipe.
+
+**Limits.** A guarded button drawn behind the element is asked about too. A button that is not guarded and lies over the element is still tapped; at the top of a page, or in a view that does not say it scrolled, nothing else stops it. A tap given as `x,y` is judged by the element under the point, as before.
 
 ## D946. A search field that already held a search is answered by one changed row (2026-12-03)
 
