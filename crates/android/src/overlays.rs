@@ -1,7 +1,8 @@
-//! What Android draws over an app for a moment, from `dumpsys window windows`: toasts, which no accessibility window
-//! list names, and heads-up notifications.
+//! What comes and goes over an app by itself: toasts and heads-up notifications from `dumpsys window windows`, since
+//! no accessibility window list names a toast, and the text caret from the agent.
 
 use phonedriver_core::geometry::Rect;
+use serde_json::Value;
 
 /// How far below its card a heads-up notification's shadow was still seen: 43 px at 2.625 px a point (API 37).
 const BANNER_SHADOW: f32 = 18.0;
@@ -21,6 +22,26 @@ pub fn parse(dumpsys: &str, density: f32) -> Vec<(&'static str, Rect)> {
             }
         })
         .collect()
+}
+
+/// The agent's `caret` reply in points: `caret`, the strip a 2 dp caret takes beside the character placed, or `empty
+/// field`, the bounds of a focused field with no character to place it by.
+pub fn caret(reply: &Value, density: f32) -> Option<(&'static str, Rect)> {
+    let at = |v: &Value| v.as_f64().map(|v| v as f32 / density);
+    if let Some(b) = reply["empty"].as_array() {
+        let [left, top, right, bottom] = <&[Value; 4]>::try_from(b.as_slice()).ok()?;
+        let (x, y) = (at(left)?, at(top)?);
+        let (w, h) = (at(right)? - x, at(bottom)? - y);
+        return Some(("empty field", Rect { x, y, w, h }));
+    }
+    let (x, top, bottom) = (at(&reply["x"])?, at(&reply["top"])?, at(&reply["bottom"])?);
+    let strip = Rect {
+        x: x - 0.5,
+        y: top - 1.0,
+        w: 3.0,
+        h: bottom - top + 2.0,
+    };
+    Some(("caret", strip))
 }
 
 fn frame(window: &str) -> Option<[f32; 4]> {
@@ -169,5 +190,30 @@ mod tests {
         ] {
             assert!(parse(&screen, 2.625).is_empty(), "{screen}");
         }
+    }
+
+    #[test]
+    fn a_caret_is_a_thin_strip_beside_its_character_and_an_empty_field_its_bounds() {
+        let at = serde_json::json!({"ok": true, "x": 105.0, "top": 294.0, "bottom": 357.0});
+        let (kind, r) = caret(&at, 2.5).unwrap();
+        assert_eq!(
+            (kind, r.x, r.y, r.w),
+            ("caret", 41.5, 294.0 / 2.5 - 1.0, 3.0)
+        );
+        assert!((r.h - (63.0 / 2.5 + 2.0)).abs() < 0.001, "{r:?}");
+        let empty = serde_json::json!({"ok": true, "empty": [0, 250, 1000, 375]});
+        assert_eq!(
+            caret(&empty, 2.5),
+            Some((
+                "empty field",
+                Rect {
+                    x: 0.0,
+                    y: 100.0,
+                    w: 400.0,
+                    h: 50.0
+                }
+            ))
+        );
+        assert_eq!(caret(&serde_json::json!({"ok": true}), 2.5), None);
     }
 }

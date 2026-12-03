@@ -8942,6 +8942,70 @@ On `Pixel_API_28` (held slot emulator-5570, restored to `Pixel_API_37_e` after),
 - **Seen, not changed:** on API 26 `press lock` answers `another app (unknown) is over the screen` and later snapshots say `secure content hidden`. With crash push on in this round: 3 crashes unnamed among about 25 after a daemon was killed and a new one started (17 aimed pairs later all named); once a crash already named was claimed again by the next `open`; `drain` does not say the app crashed in its window; a link that crashes the app at start takes about 13 s to answer; under `am monitor` a tap that crashes answers `device disconnected` after 31 s. A refused fourth `profile new` leaves that lane leased with a hidden display, and its message holds the raw Java `ServiceSpecificException`.
 
 - 05:22 merge: hunt-android round 4 (310bfdbd, D782-D784, D827-D832) into v0.2.0; whole runs win-pc and mini green (cli 1573/1598 passed, 0 failed), clippy, fmt, sdk.
+## 2026-12-03: Compose source lines (#33, #40; D864 to D870)
+
+**Spike** (`docs/spikes/compose-source.md`, API 37 emulator): a JVMTI agent loads a reader into a debuggable app. Every call on the testbed's two Compose screens read at its own line; the main thread was held a median of 9 to 12 ms a read (35 ms at most), a read took 18 to 44 ms at the median, 303 reads all answered, the app's memory did not grow. Compose 1.9.4 keeps lines only for what it composes after the inspector flag is set, so the reader has to be in the app before its first frame: `launch --source`.
+
+**Built.** `phonedriver launch <app> --source` (CLI only) copies the agent (`android-agent/jvmti/compose.c`, four ABIs, built by `build.sh` with the NDK into the agent jar) and the jar into the app's `code_cache` with `run-as` and starts it with `am start -S --attach-agent`; the agent waits for `ClassPrepare` of `AndroidComposeView` and starts `ComposeReader`. `snapshot --source` and `where` read it over `localabstract:phonedriver_compose_<pid>`; `crates/android/src/compose.rs` gives each call its caller's location and keeps the app's own calls by package hash; `core::sight` places an element on the call whose box overlaps it most.
+
+**Tests**, red then green on win-pc: `-p phonedriver-core --lib sight::` (the overlap test failed with `lib/main.dart:118:11  ElevatedButton`, then 10 passed); `-p phonedriver-android --lib -- compose:: native::` 15 passed (the two recorded screens, 11 elements); `--test all -- sight::` 12 passed (`launch --source` was refused by the scope and stop wrappers until they forwarded it). The check that a refused `--source` stops nothing was added with its fix, not seen red.
+
+**Live** (emulator-5566, my testbed build, sha256 `378ba11a5fab3c4a` on the guest and on disk):
+- `launch dev.phonedriver.testbed --source` → `ok restarted phonedriver testbed with its Compose reader · new screen`; `/data/local/tmp` clean after.
+- 11 of 11 `where` answers right against `ComposeScreen.kt`: `Compose title` 65, `#compose_button` 66, `#compose_switch`, `_2`, `_3` 73, `#compose_field` 86, `#compose_list` 96, `Item 0` and `Item 3` 98, `Compose later` 127, `Composed 0` 128. `snapshot --source`: `source: Compose and Android layouts, 23 of 30 elements` (the six tab buttons are made in code; `Item 16`, cut at the screen's edge, gets none).
+- `launch com.google.android.apps.maps --source` → `error: com.google.android.apps.maps is not a debuggable build (run-as: package not debuggable: …)`, exit 1, Maps not started or stopped.
+- Without the reader: `source: Android layouts, 0 of 30 elements; Compose lines need the app started with \`phonedriver launch dev.phonedriver.testbed --source\`, …`.
+- Plain `snapshot`, 10 + 10 a side in turn, guest load 0.26 to 1.72: v0.2.0 baseline medians 57 and 59 ms, this branch 55 and 58 ms.
+- `snapshot --source` on the same screen, 10 each: 497 ms median without the reader, 551 ms with it (debug build).
+
+**Whole run** on e619bdf6 (v0.2.0 5bec9a0b merged), win-pc: `phonedriver`, `-core`, `-android`, `-video` 2,750 passed, 0 failed, 109 ignored; clippy `--workspace --all-targets -D warnings` clean; `cargo fmt --all --check` clean; SDK generate `--check` and tools test (4 of 4) pass. Mac mini not run: nothing iOS or macOS-only changed.
+
+**Not proven.** The arm agents (compiled, never loaded on a device); a physical phone; API 29 to 36 (refusal below 29 is from the code, no API 26 guest was started). CI's NDK path on GitHub runners was not run.
+
+**Seen, not this item.** `snapshot --source` on an Android app costs about 440 ms before any Compose read (497 ms against 58 ms plain): the Flutter log probe, the Metro probe and the APK check that every Android source read makes.
+
+## 2026-12-03: Compose source, the batch before merge (D871-D873)
+
+**NDK optional (D871).** `android-agent/build.sh` finds the NDK through `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `ANDROID_NDK_LATEST_HOME` or the SDK's `ndk/` (a Windows path goes through `cygpath`); with none it prints one note and builds the jar with no agents, exit 0. `launch --source` with that jar refuses: `this build of phonedriver has no Compose reader (built without the Android NDK)`. On the MacBook: with the NDK 4 agents; with the NDK hidden, the note once, exit 0, 0 agents. Workflows: GitHub's ubuntu-22.04/24.04, windows-2022/2025 and macos-15 images set `ANDROID_NDK_HOME` (27.3.13750724); `release.yml`'s agent-jar job now fails when any of the four `jvmti/<abi>/libphonedriver-compose.so` is missing; the CI and replay-action cache keys include `android-agent/jvmti/**`. Not run on a GitHub runner (no push). Build farm: `pdv2 sync` builds the jar on the MacBook (NDK 27.1) and sets `PHONEDRIVER_AGENT_JAR` on win-pc and the mini; the win-pc jar listed 9 `jvmti/` entries.
+
+**API 26-28 (D872).** The checks of `compose::launch` are now `checked(jar, app, probe)`; tests: API 26, 27, 28 refused with the version message, 29 accepted, a release build refused, a jar without agents refused first. Red: with `MIN_API` set to 26 on the win-pc copy, `android_9_and_older_are_refused_with_the_version_needed` failed; restored, 9 of 9 `compose::` and `flutter::tests::a_plain…` pass. Live: `Pixel_API_26` booted on port 5580 from a temporary task (`-gpu swangle_indirect -feature -Vulkan`) under `api26.lock`: with the testbed running as pid 4025, `launch dev.phonedriver.testbed --source` → `error: Compose source lines need Android 10 (API 29) or later, where phonedriver can load its reader into an app; this device runs API 26`, exit 1, pid still 4025. Emulator killed, task deleted, the stale `multiinstance.lock` removed, lock released.
+
+**Metro probe skipped for a known process (D873).** The Flutter log probe prints the app's pid; a process whose log names no Dart VM service and no React Native library and that no Metro lists is kept (`serial app pid`), and its next reads skip the Metro probe. emulator-5566 under the lock, testbed with its reader on the compose tab (pid 7959 throughout), old and new builds in turn, one read to fill the cache then 10 each, guest load 0.32 to 1.79: `snapshot --source` medians 688 and 543 ms old, 264 and 238 ms new, the same `23 of 30 elements`; plain `snapshot` 52 to 60 ms both.
+
+**Whole run** on 857f984a (v0.2.0 defe1fcd merged), win-pc: `phonedriver`, `-core`, `-android`, `-video` 2,778 passed, 0 failed, 109 ignored; clippy `--workspace --all-targets -D warnings` clean; `cargo fmt --all --check` clean; SDK generate `--check` and tools test (4 of 4) pass. A first attempt, cut when its local ssh was stopped, had 7 `watchphone` tests fail with Windows os error 1450 (socket resources; the RUNBOOK's netsimd note) and its clippy step exit 127; the rerun had none.
+
+**Not proven.** A GitHub runner building the jar (nothing pushed); the arm agents on a device; API 29 to 36.
+- 05:55 merge: compose-source (e00c42d7, D864-D873: Compose file:line through a JVMTI agent and ComposeReader after launch --source; NDK optional; API 26-28 refused; snapshot --source skips the Metro probe for a known native app) into v0.2.0; whole runs win-pc and mini green (cli 1575/1600 passed, 0 failed), clippy, fmt, sdk.
+
+
+## 2026-12-03: `ci2`, the SDK start bound asked for again (D699)
+
+- The fix was already in v0.2.0 (D699: `initialize` waits 30 s or the call limit if longer). The D699 test now starts the fake 1 s late with a 0.3 s call limit and expects only the hung call to time out.
+- **Red against the transport before D699**, win-pc: both SDKs failed it with `initialize got no answer`, and that old `npm test` was still running when `timeout` ended it at 60 s. Green against the current one.
+- **Twenty times each beside a build.** win-pc, four clean builds of the four packages running back to back in another slot: `pytest` 20 of 20 (60 passed each, 11 to 21 s), `npm test` 20 of 20 (59 of 59, 9 to 14 s); no fake server left.
+
+## 2026-12-03, ci2: D854, a blinking text cursor and `replay --screens`
+
+**Reproduced** (old binary, `emulator-5554`, host loaded with clean builds and SDK suite loops): 3 of 6 replays of `testbeds/android/runs/text.steps --screens` failed with `step 3 of 4 (type "hello from CI" into "plain") failed: its screen is not the one in …\03.png` and `~ "hello from Cll" → "hello from Cl" at 55,124`. Looked at the pair: the kept picture has the caret drawn, the replay's has not, and text recognition reads the bar as `l`.
+
+**Changed.** A new Android agent op `caret` gives the place of the character beside the focused field's caret, or the bounds of a focused field with nothing in it. `screenshot` with `transient` names it (`caret`, `empty field`). `replay --screens` paints each picture over at its own caret, row by row with the pixel beside the strip, before the pixels are compared and the text is read; in an empty field, one upright mark at most 8 px wide that differs is the caret.
+
+**Red.** `cargo test -p phonedriver --test all replay_with_screens` on win-pc: `replay_with_screens_does_not_fail_on_the_blink_of_a_text_caret … FAILED` (the step line named no caret). Green after: 3 of 3.
+
+**Live, API 37 emulator, new binary.** 30 of 30 replays of `text.steps --screens` under the same kind of load (four clean builds on the host, four busy loops on the guest, guest load 8.6 to 18.3), each with `caret` on steps 3 and 4 and no changed region noted. An earlier block with the same binary had 16 of 16 pass and then four calls that never ran (below). A tap into the empty `plain` field, kept and replayed: 10 of 10 and 16 of 16; 7 of the first 10 and 0 of the 16 noted regions with no text. Planted: `hello from CIl`, `hello from CJ` and `hello from C` against the kept `hello from CI` failed 9 of 9; the one letter `i` typed into the field kept empty failed. Looked at the kept pictures: the strip (columns 105 to 108) is the caret, clear of the `I`; the `CIl` picture shows the added letter. `agent_live::the_caret_of_the_focused_field_is_placed_where_its_text_ends` 16 of 16 once it tapped until the field had focus (before that, 1 of 14 failed with no focused node).
+
+**Not done.** An iOS caret is not named. Web page, Flutter and right-to-left fields were not tried.
+
+**Seen on the way, not changed.**
+- After r16 of the first block, three `replay` calls and then a fourth each ran 200 s and printed nothing. The daemon's trace ends at their `hello` and `device`: the first `launch` with restart never finished, the testbed was not restarted, and the agent's thread dump showed every lane idle. `Adb::shell` has no time limit, and a plain `adb shell "cmd statusbar collapse; am force-stop …"` of the test script had hung on the same emulator for over 10 minutes earlier, so a stuck `am force-stop` is the likely cause; not proved. It did not come back in 30 replays with prints around every adb call.
+- At 03:54 win-pc refused to start the test binary with `Insufficient system resources exist to complete the requested service. (os error 1450)`; `emulator-5554` then stopped answering `adb shell`. Restarted with `pdv2 emu restart` while holding it (booted in 48 s).
+- On the same emulator the notification shade stayed open after an agent start that followed `install -r` on a stalled System UI, with no `phonedriver-shade-kick` mark left; the likely cause is `kick()` collapsing before the shade was seen open.
+
+**D854, whole run on win-pc** (`v0.2.0` `defe1fcd` merged, `88a76f3f`). `cargo test --locked --no-fail-fast` of the four packages: 2747 passed, 20 failed, 110 ignored; each of the 20 failures was `os error 1450` (`Insufficient system resources`), and the same 20 run again passed 20 of 20. Clippy `-D warnings`, `cargo fmt --all --check` and `generate.mjs --check` clean; TypeScript SDK 59 of 59, Python 60. On `emulator-5554`: `agent_live` 27 of 27, and 8 of 8 replays of `text.steps --screens` with the merged binary.
+
+**win-pc.** At the time of the failures the `System` process held 16.7 million handles (nonpaged pool 2.6 GB, paged 4.0 GB, up since 2026-11-22): the likely source of the 1450s, and nothing a build or an agent can free. `emulator-5554` was found not running at 05:46 win-pc time (cause not looked for) and was restarted with `pdv2 emu restart` while held.
+- 06:05 merge: ci2 (d73ebbf6, D854: a text caret is painted over at its own place in both pictures, so its blink never fails replay --screens) into v0.2.0; whole runs win-pc and mini green (cli 1576/1601 passed, 0 failed), clippy, fmt, sdk.
+- 06:07 fix(cli): doctor's tests name serde_json::Value where they use it, so clippy without the android feature (GitHub CI's Linux lint) has no unused import; win-pc: clippy -p phonedriver --no-default-features --all-targets -D warnings clean, workspace clippy clean.
 
 ## 2026-12-03: `hunt-android` round 5, fields half under a system bar (D833)
 

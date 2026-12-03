@@ -12,6 +12,14 @@ use crate::render::Rendered;
 /// How far a measured view may differ from an element's bounds, in points, and still be the same view.
 const BOUNDS_SLACK: f32 = 1.5;
 
+/// The least share of their union a Compose call's box and an element's must both cover. Compose widens an
+/// element's accessibility box beyond its layout box on its own: on the API 37 emulator a list item's covered 0.80
+/// of the union, a text field's 0.78 (docs/spikes/compose-source.md).
+const MIN_OVERLAP: f32 = 0.5;
+
+/// Calls whose overlaps differ by less than this have the same box.
+const SAME_OVERLAP: f32 = 0.01;
+
 /// What the app's own code made on the screen now, read from a framework's debug build.
 #[derive(Clone, PartialEq)]
 pub struct Sight {
@@ -59,6 +67,8 @@ pub struct Made {
     /// The few attributes of a layout element that an accessibility fix reads, as the layout wrote them:
     /// `layout_width` `24dp`, `contentDescription` `Share`.
     pub attrs: Vec<(String, String)>,
+    /// This entry is a Compose call, found by where it is drawn: `bounds` is its box (decision D866).
+    pub boxed: bool,
 }
 
 /// Where one element was made.
@@ -97,8 +107,11 @@ impl Sight {
         false
     }
 
-    /// The widget that made `e`, by its id first and then by its label.
+    /// The widget that made `e`: the Compose call drawn where it is, else by its id and then by its label.
     pub fn locate(&self, e: &Element) -> Result<(usize, Option<usize>), Unplaced> {
+        if let Some(found) = self.locate_boxed(e) {
+            return found.map(|i| (i, None));
+        }
         if self.made.iter().any(|m| m.exact) {
             return self.locate_exact(e).map(|i| (i, None));
         }
@@ -180,6 +193,31 @@ impl Sight {
         }
     }
 
+    /// The Compose call whose box overlaps `e`'s the most, by at least `MIN_OVERLAP` of their union, and the innermost
+    /// of calls with that same box. `None` when no call is drawn there.
+    fn locate_boxed(&self, e: &Element) -> Option<Result<usize, Unplaced>> {
+        let scored: Vec<(usize, f32)> = (0..self.made.len())
+            .filter(|&i| self.made[i].boxed)
+            .filter_map(|i| Some((i, overlap(self.made[i].bounds.as_ref()?, &e.bounds))))
+            .filter(|&(_, o)| o >= MIN_OVERLAP)
+            .collect();
+        let best = scored.iter().map(|&(_, o)| o).reduce(f32::max)?;
+        let top: Vec<usize> = scored
+            .iter()
+            .filter(|&&(_, o)| best - o < SAME_OVERLAP)
+            .map(|&(i, _)| i)
+            .collect();
+        let inner: Vec<usize> = top
+            .iter()
+            .copied()
+            .filter(|&i| !top.iter().any(|&j| j != i && self.descends(j, i)))
+            .collect();
+        Some(match self.places(&inner) {
+            1 => Ok(inner[0]),
+            n => Err(Unplaced::Places(n)),
+        })
+    }
+
     fn places(&self, v: &[usize]) -> usize {
         let mut p: Vec<(&str, u32)> = v
             .iter()
@@ -225,8 +263,8 @@ impl Sight {
     /// For an Android app, whose layout files are named by their place in the package (`res/layout/shop.xml`):
     /// each file found once under `folder` gets its path from there and its line moves to where the tag begins, a
     /// file found nowhere under it is a library's and not the app's, so its entries go, and a file found twice keeps
-    /// its name. A folder that
-    /// holds none of the files is not the project, and nothing changes.
+    /// its name. A Compose call's file is named alone (`ComposeScreen.kt`) and gets its path the same way, but stays
+    /// when it is not found. A folder that holds none of the files is not the project, and nothing changes.
     pub fn placed(mut self, folder: Option<&Path>) -> Sight {
         let Some(folder) = folder.filter(|_| self.root.is_empty()) else {
             return self;
@@ -234,7 +272,7 @@ impl Sight {
         let mut wanted: Vec<String> = self
             .made
             .iter()
-            .filter(|m| m.exact)
+            .filter(|m| m.exact || m.boxed)
             .map(|m| m.file.clone())
             .collect();
         wanted.sort_unstable();
@@ -348,6 +386,17 @@ fn tag_start(src: &str, line: u32) -> u32 {
         at -= 1;
     }
     at as u32
+}
+
+/// The share of two boxes' union that both cover.
+fn overlap(a: &Rect, b: &Rect) -> f32 {
+    let w = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x);
+    let h = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
+    if w <= 0.0 || h <= 0.0 {
+        return 0.0;
+    }
+    let both = w * h;
+    both / (a.w * a.h + b.w * b.h - both)
 }
 
 fn near(a: &Rect, b: &Rect) -> bool {
@@ -545,6 +594,72 @@ mod tests {
     }
 
     #[test]
+    fn a_compose_call_is_placed_by_the_box_that_overlaps_the_element_most_and_the_innermost_of_equal_boxes()
+     {
+        let r = screen();
+        let mut s = taps();
+        let elevated = element(&r, Some("Elevated"), None).bounds;
+        let filled = element(&r, Some("Filled"), None).bounds;
+        let boxed = |widget: &str, line, parent, bounds| Made {
+            file: "ComposeScreen.kt".into(),
+            column: 0,
+            bounds: Some(bounds),
+            boxed: true,
+            ..made(widget, line, parent)
+        };
+        let first = s.made.len();
+        s.made.push(boxed(
+            "Column",
+            64,
+            None,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 2000.0,
+                h: 4000.0,
+            },
+        ));
+        s.made.push(boxed(
+            "Button",
+            66,
+            Some(first),
+            Rect {
+                y: elevated.y + 2.0,
+                h: elevated.h - 4.0,
+                ..elevated
+            },
+        ));
+        s.made.push(boxed(
+            "Text",
+            69,
+            Some(first + 1),
+            Rect {
+                x: elevated.x + 12.0,
+                y: elevated.y + 10.0,
+                w: elevated.w - 24.0,
+                h: elevated.h - 20.0,
+            },
+        ));
+        s.made.push(boxed("Greeting", 10, Some(first), filled));
+        s.made.push(boxed("Text", 30, Some(first + 3), filled));
+        let at = |label| s.spot(element(&r, Some(label), None), None).unwrap().line();
+        assert_eq!(at("Elevated"), "ComposeScreen.kt:66  Button");
+        assert_eq!(at("Filled"), "ComposeScreen.kt:30  Text");
+        assert_eq!(
+            at("Quiet"),
+            "lib/main.dart:150:11  GestureDetector (label at :157)",
+            "an element no call's box covers is found as before"
+        );
+        s.made[first + 4].line = 31;
+        s.made[first + 4].parent = Some(first);
+        assert_eq!(
+            s.spot(element(&r, Some("Filled"), None), None),
+            Err(Unplaced::Places(2)),
+            "two calls side by side with the element's box are two places"
+        );
+    }
+
+    #[test]
     fn a_label_made_at_two_places_is_placed_by_the_view_that_is_where_the_element_is() {
         let r = screen();
         let mut s = taps();
@@ -607,15 +722,35 @@ mod tests {
             exact: true,
             ..Made::default()
         };
+        let kt = dir.join("app/src/main/java/dev/x");
+        std::fs::create_dir_all(&kt).unwrap();
+        std::fs::write(kt.join("Screen.kt"), "fun a() {}\n").unwrap();
+        let call = |file: &str| Made {
+            file: file.into(),
+            line: 1,
+            boxed: true,
+            ..Made::default()
+        };
         let s = Sight {
             framework: "Android layouts".into(),
             root: String::new(),
-            made: vec![entry("buy", 5), entry("sell", 6)],
+            made: vec![
+                entry("buy", 5),
+                entry("sell", 6),
+                call("Screen.kt"),
+                call("Button.kt"),
+            ],
             note: None,
         }
         .placed(Some(&dir));
         assert_eq!(s.made[0].line, 3);
         assert_eq!(s.made[1].line, 6);
+        assert_eq!(s.made[2].file, "app/src/main/java/dev/x/Screen.kt");
+        assert_eq!(
+            (s.made[3].file.as_str(), s.made[3].line),
+            ("Button.kt", 1),
+            "a call's file found nowhere keeps its name and its line"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
