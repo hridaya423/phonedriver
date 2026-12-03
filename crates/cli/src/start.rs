@@ -109,6 +109,15 @@ pub fn remembered(home: &Path) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Forgets the saved default device, and says which it was.
+pub fn forget(home: &Path) -> std::io::Result<Option<String>> {
+    let was = remembered(home);
+    match std::fs::remove_file(home.join(DEFAULT_DEVICE)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(was),
+    }
+}
+
 fn remember(home: &Path, id: &str) {
     let _ = std::fs::create_dir_all(home);
     let _ = std::fs::write(home.join(DEFAULT_DEVICE), format!("{id}\n"));

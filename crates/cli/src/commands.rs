@@ -144,7 +144,6 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("wait", &["no_settle"]),
     ("check", &["no_settle", "timeout", "expect_change"]),
     ("assert", &["no_settle", "expect_change"]),
-    ("bisect", &["no_settle", "timeout", "expect_change"]),
     ("screenshot", &["no_settle", "timeout", "expect_change"]),
     ("apps", &["no_settle", "timeout", "expect_change"]),
     ("find", &["no_settle", "timeout", "expect_change"]),
@@ -175,12 +174,21 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ("up", ALL_GLOBALS),
     ("down", ALL_GLOBALS),
     ("status", ALL_GLOBALS),
-    ("doctor", ALL_GLOBALS),
+    (
+        "doctor",
+        &[
+            "session",
+            "no_settle",
+            "timeout",
+            "expect_change",
+            "share",
+            "display",
+        ],
+    ),
     ("pair", ALL_GLOBALS),
     (
         "start",
         &[
-            "session",
             "json",
             "no_settle",
             "timeout",
@@ -213,7 +221,18 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
     ),
     ("skill", ALL_GLOBALS),
     ("version", ALL_GLOBALS),
-    ("ios", ALL_GLOBALS),
+    (
+        "ios",
+        &[
+            "session",
+            "json",
+            "no_settle",
+            "timeout",
+            "expect_change",
+            "share",
+            "display",
+        ],
+    ),
 ];
 
 /// The commands an action goes through: only they take `--expect`.
@@ -283,8 +302,86 @@ pub fn command() -> clap::Command {
             if own { s } else { s.arg(ignored_here("net")) }
         });
     }
+    cmd = cmd.mut_subcommand("devices", |s| s.arg(clear_default_arg()));
     cmd.build();
     cmd.mut_subcommands(own_options_only)
+}
+
+/// The unused options that are refused when typed: each asks for something the command would not do. `--device` and
+/// `--session` say where a call goes and a wrapper adds them to every call, and a command that touches no screen
+/// ignores a standing order (decision D151).
+const REFUSED_WHEN_UNUSED: &[&str] = &[
+    "json",
+    "no_settle",
+    "timeout",
+    "expect_change",
+    "share",
+    "display",
+];
+
+fn refuse_unused(matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+    let Some((verb, _)) = matches.subcommand() else {
+        return Ok(());
+    };
+    let typed = UNUSED_GLOBALS
+        .iter()
+        .filter(|(v, _)| *v == verb)
+        .flat_map(|(_, unused)| unused.iter())
+        .filter(|id| REFUSED_WHEN_UNUSED.contains(id))
+        .find(|id| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine));
+    let Some(id) = typed else {
+        return Ok(());
+    };
+    let instead = match (verb, *id) {
+        ("doctor", "display") => "set PHONEDRIVER_DISPLAY for it",
+        _ => "leave it out",
+    };
+    Err(command().error(
+        clap::error::ErrorKind::UnknownArgument,
+        format!(
+            "`{verb}` does nothing with `--{}`: {instead}",
+            id.replace('_', "-")
+        ),
+    ))
+}
+
+/// Runs the command line `command()` parsed.
+pub fn start(matches: clap::ArgMatches) -> ExitCode {
+    if let Err(e) = refuse_unused(&matches) {
+        e.exit();
+    }
+    if let Some(("devices", devices)) = matches.subcommand()
+        && devices.get_flag(CLEAR_DEFAULT)
+    {
+        return clear_default(&socket::home(), matches.get_flag("json"));
+    }
+    run(<Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit()))
+}
+
+const CLEAR_DEFAULT: &str = "clear_default";
+
+fn clear_default_arg() -> clap::Arg {
+    clap::Arg::new(CLEAR_DEFAULT)
+        .long("clear-default")
+        .action(clap::ArgAction::SetTrue)
+        .help("Forget the device `start` saved as the default, marked `(default)` in the list")
+}
+
+fn clear_default(home: &std::path::Path, json: bool) -> ExitCode {
+    match crate::start::forget(home) {
+        Ok(was) => {
+            match was {
+                _ if json => println!("{}", json!({"cleared": was})),
+                Some(id) => println!("ok forgot the saved default device {id}"),
+                None => println!("ok no default device was saved"),
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: cannot forget the saved default device: {e}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 const GLOBALS_POINTER: &str =
@@ -293,16 +390,21 @@ const GLOBALS_POINTER: &str =
 /// A command's help lists its own options. The copies of the global options clap puts on it are hidden: they
 /// were 14 lines on every command.
 fn own_options_only(cmd: clap::Command) -> clap::Command {
+    let after = match cmd.get_after_help() {
+        Some(own) => format!("{own}\n\n{GLOBALS_POINTER}"),
+        None => GLOBALS_POINTER.to_string(),
+    };
     cmd.mut_args(|a| if a.is_global_set() { a.hide(true) } else { a })
         .mut_subcommands(own_options_only)
-        .after_help(GLOBALS_POINTER)
+        .after_help(after)
 }
 
 const DIRECTIONS: [&str; 4] = ["up", "down", "left", "right"];
 
 #[derive(Subcommand, Clone)]
 pub(crate) enum Verb {
-    /// List devices, tier, capabilities and leases.
+    /// List devices, tier, capabilities and leases. `(default)` marks the one `start` saved, which a command that
+    /// names no device takes when several are connected.
     Devices,
     /// Start an iOS simulator or an Android virtual device that is off, by name or id. Without a name, list the
     /// ones that can be started.
@@ -377,7 +479,7 @@ pub(crate) enum Verb {
         /// one line.
         #[arg(long, requires = "layout")]
         all: bool,
-        /// After each element, the file and line of the app's code that made it: a Flutter or React Native debug build, an Android app's layout views, or a Jetpack Compose app started with `launch --source`.
+        /// After each element, the file and line of the app's code that made it: a Flutter or React Native debug build, or an Android app's layout views. A Jetpack Compose app gets only its layout views that have an id: Compose lines are not in this release.
         #[arg(long)]
         source: bool,
         /// Save the device's own tree and a screenshot as a test fixture.
@@ -798,7 +900,7 @@ pub(crate) enum Verb {
         /// `set` or `restore`; without one, say what is pinned.
         #[arg(value_parser = ["set", "restore"])]
         action: Option<String>,
-        /// With `set`: `key=value` pairs. The keys are locale, tz, clock, font, theme, animations and demo.
+        /// With `set`: `key=value` pairs. The keys are locale, tz, clock, font, theme, animations and demo. `clock` is `12` or `24`, the hour format: it does not set or freeze the time.
         pairs: Vec<String>,
         /// With `set`: read the pairs from this file (pairs on the command line win).
         #[arg(long, value_name = "FILE")]
@@ -1305,7 +1407,7 @@ pub(crate) enum Verb {
     },
     /// Hold the screen to a condition and fail, naming what it shows instead, when it does not meet it: `assert text
     /// "Order placed"`, `no-text "Error"`, `value Total "€24.99"`, `screen "Cart"`, `pixels home.png`, `audit`, `net
-    /// clean` or `net seen "/api/cart"`. It touches nothing; saved with the run, `replay` holds each step to it.
+    /// clean` or `net seen "/api/cart"`. It touches nothing; saved with the run, `replay` holds each step to it. `perf` and `storage` are refused: `assert` reads neither yet (`phonedriver perf` and `phonedriver storage <app>` show them).
     Assert {
         /// What to hold the screen to, and the text, target or file it takes.
         args: Vec<String>,
@@ -2191,7 +2293,15 @@ async fn execute_verb(
             } else {
                 let listed = listed_names(&result);
                 let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
-                with_default_device(device_table(&result), g.device.as_deref(), &listed)?
+                let saved = match &g.device {
+                    Some(_) => None,
+                    None => crate::start::remembered(&socket::home()),
+                };
+                with_default_device(
+                    device_table(&result, saved.as_deref()),
+                    g.device.as_deref(),
+                    &listed,
+                )?
             };
             if hidden > 0 {
                 out.push_str(&format!(
@@ -4886,7 +4996,7 @@ fn show_boot(result: &Value) -> String {
     table(&rows)
 }
 
-fn device_table(result: &Value) -> String {
+fn device_table(result: &Value, saved: Option<&str>) -> String {
     let Ok(devices) = serde_json::from_value::<Vec<DeviceEntry>>(result.clone()) else {
         return result.to_string();
     };
@@ -4894,6 +5004,7 @@ fn device_table(result: &Value) -> String {
         return NO_DEVICES.into();
     }
     let any_hidden = devices.iter().any(|d| d.hidden_display.is_some());
+    let gone = saved.filter(|id| !devices.iter().any(|d| d.id == *id));
     let by_hand = devices.iter().any(|d| crate::daemon::stop::by_hand(&d.id));
     let mut head = vec!["ID", "MODEL", "OS", "TIER", "LEASE"];
     if any_hidden {
@@ -4915,7 +5026,10 @@ fn device_table(result: &Value) -> String {
             silent.push(format!("{} is not answering: {why}", d.id));
         }
         let mut row = vec![
-            d.id,
+            match saved {
+                Some(id) if d.id == id => format!("{id} (default)"),
+                _ => d.id,
+            },
             d.model,
             match (d.os.is_empty(), &d.not_answering) {
                 (true, Some(_)) => "not answering".into(),
@@ -4948,6 +5062,9 @@ fn device_table(result: &Value) -> String {
             });
         }
         rows.push(row);
+    }
+    if let Some(id) = gone {
+        silent.push(format!("saved default {id} is not connected"));
     }
     let mut shown = table(&rows);
     for line in silent {
@@ -8095,10 +8212,13 @@ mod tests {
             json!({"id": id, "model": "X8", "os": "Android API 33", "tier": "agent", "capabilities": "TREE",
                    "leased_by": null, "stopped": stopped})
         };
-        let phone = super::device_table(&json!([entry(
-            "android:HX8TEST000000001",
-            json!({"on": "phone", "at": "14:02:07"})
-        )]));
+        let phone = super::device_table(
+            &json!([entry(
+                "android:HX8TEST000000001",
+                json!({"on": "phone", "at": "14:02:07"})
+            )]),
+            None,
+        );
         assert!(
             phone.contains("stopped on the phone at 14:02:07"),
             "{phone}"
@@ -8109,10 +8229,10 @@ mod tests {
             ),
             "{phone}"
         );
-        let emulator = super::device_table(&json!([entry(
-            "android:emulator-5554",
-            serde_json::Value::Null
-        )]));
+        let emulator = super::device_table(
+            &json!([entry("android:emulator-5554", serde_json::Value::Null)]),
+            None,
+        );
         assert!(!emulator.contains("Volume Down"), "{emulator}");
     }
 
@@ -9365,7 +9485,7 @@ mod tests {
 
     #[test]
     fn devices_with_nothing_connected_says_so_and_what_to_do() {
-        let shown = device_table(&json!([]));
+        let shown = device_table(&json!([]), None);
         assert!(shown.starts_with("no devices"), "{shown}");
         let off = json!({"off": [
             {"id": "sim:C", "model": "iPhone 16", "os": "iOS 26.5"},

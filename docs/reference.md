@@ -51,7 +51,7 @@ The questions `start` asks:
 
 The Wi-Fi offer is a convenience, not a step to a phone that answers, so without a terminal it does not stop `start`. A person's answer to it is kept per phone in `<home>/start-wifi` (one `<id> yes|no` line each) and not asked again; delete the line to be asked again. `ios wifi off` takes an iPhone off Wi-Fi.
 
-`start` keeps the id of the device it ended on in `<home>/default-device` (`<home>` is `PHONEDRIVER_HOME`, else `~/.phonedriver`). With several devices connected, a command that names none takes that device when it is one of them; `--device` and `PHONEDRIVER_DEVICE` always win. Delete the file to clear it; the next `start` writes it again. Decision D234.
+`start` keeps the id of the device it ended on in `<home>/default-device` (`<home>` is `PHONEDRIVER_HOME`, else `~/.phonedriver`). With several devices connected, a command that names none takes that device when it is one of them; `--device` and `PHONEDRIVER_DEVICE` always win. `devices` marks that device `(default)`, or says that the saved one is not connected. `phonedriver devices --clear-default` forgets it; the next `start` writes it again. Decisions D234, D1013.
 
 `init` looks for five agents and prints one line for each:
 

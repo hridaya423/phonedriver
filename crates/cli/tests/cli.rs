@@ -243,6 +243,45 @@ impl Drop for Env {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn devices_marks_the_saved_default_and_clear_default_forgets_it() {
+    let env = Env::new(DEVICES).await;
+    let kept = env.home.path().join("default-device");
+    std::fs::write(&kept, "android:emulator-5554\n").unwrap();
+    let said = |args: &[&str]| {
+        let out = env.cmd().args(args).assert().success();
+        String::from_utf8(out.get_output().stdout.clone()).unwrap()
+    };
+    let table = said(&["devices"]);
+    assert!(
+        table
+            .lines()
+            .any(|l| l.starts_with("android:emulator-5554 (default)")),
+        "{table}"
+    );
+    assert_eq!(
+        said(&["devices", "--clear-default"]),
+        "ok forgot the saved default device android:emulator-5554\n"
+    );
+    assert!(!kept.exists());
+    assert_eq!(
+        said(&["devices", "--clear-default"]),
+        "ok no default device was saved\n"
+    );
+    assert!(!said(&["devices"]).contains("(default)"));
+    std::fs::write(&kept, "android:R5CT-gone\n").unwrap();
+    let table = said(&["devices"]);
+    assert!(
+        table.contains("saved default android:R5CT-gone is not connected"),
+        "{table}"
+    );
+    assert!(!table.contains("(default)"), "{table}");
+    assert!(
+        said(&["devices", "--help"]).contains("--clear-default"),
+        "the flag is in the help"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn devices_starts_the_daemon_and_the_next_call_reuses_it() {
     let env = Env::new(DEVICES).await;
     let out = env.cmd().arg("devices").assert().success();

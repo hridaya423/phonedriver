@@ -190,6 +190,103 @@ fn a_command_s_help_lists_its_own_options_and_points_at_the_top_help_for_the_glo
     }
 }
 
+fn help_of(home: &tempfile::TempDir, args: &[&str]) -> String {
+    let out = phonedriver(home).args(args).assert().success();
+    String::from_utf8(out.get_output().stdout.clone()).unwrap()
+}
+
+#[test]
+fn set_help_keeps_its_values_and_points_at_the_global_options() {
+    let home = tempfile::tempdir().unwrap();
+    let text = help_of(&home, &["set", "--help"]);
+    let values = text.find("a switch or a checkbox").expect(&text);
+    let pointer = text.find("`phonedriver --help`").expect(&text);
+    assert!(values < pointer, "{text}");
+    assert!(
+        text.contains("phonedriver set \"Name=Ada Lovelace\""),
+        "{text}"
+    );
+}
+
+#[test]
+fn help_says_what_snapshot_source_assert_and_env_clock_do_not_do() {
+    let home = tempfile::tempdir().unwrap();
+    let one_line = |args: &[&str]| {
+        help_of(&home, args)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let snapshot = one_line(&["snapshot", "--help"]);
+    assert!(
+        !snapshot.contains("started with `launch --source`")
+            && snapshot.contains("Compose lines are not in this release"),
+        "{snapshot}"
+    );
+    let assert_help = one_line(&["assert", "--help"]);
+    assert!(
+        assert_help.contains("`perf` and `storage` are refused"),
+        "{assert_help}"
+    );
+    let env = one_line(&["env", "--help"]);
+    assert!(
+        env.contains(
+            "`clock` is `12` or `24`, the hour format: it does not set or freeze the time"
+        ),
+        "{env}"
+    );
+}
+
+#[test]
+fn a_flag_a_command_does_nothing_with_is_refused_by_name() {
+    let home = tempfile::tempdir().unwrap();
+    for (args, flag) in [
+        (["doctor", "--no-settle"].as_slice(), "--no-settle"),
+        (&["--no-settle", "doctor"], "--no-settle"),
+        (&["version", "--json"], "--json"),
+        (&["skill", "--timeout", "5"], "--timeout"),
+        (&["daemon", "--share", "stop"], "--share"),
+        (&["devices", "--no-settle"], "--no-settle"),
+        (&["screenshot", "--expect-change", "5"], "--expect-change"),
+        (&["doctor", "--display", "hidden"], "--display"),
+        (&["start", "--json"], "--json"),
+    ] {
+        let mut c = phonedriver(&home);
+        c.args(args);
+        let stderr = stderr_of(c, 2);
+        assert!(
+            stderr.contains(&format!("does nothing with `{flag}`")),
+            "{args:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn the_flags_that_say_where_a_command_goes_and_standing_orders_are_still_taken_everywhere() {
+    let home = tempfile::tempdir().unwrap();
+    for args in [
+        ["--device", "x", "--session", "s", "version"].as_slice(),
+        &["version", "--expect", "alerts:deny"],
+        &["--net", "version"],
+    ] {
+        phonedriver(&home).args(args).assert().success();
+    }
+    let mut c = phonedriver(&home);
+    c.env("PHONEDRIVER_DISPLAY", "hidden").arg("version");
+    c.assert().success();
+}
+
+#[test]
+fn the_ios_commands_take_the_device_their_errors_say_to_pass() {
+    for args in [
+        ["phonedriver", "ios", "wifi", "on", "--device", "ios:X"].as_slice(),
+        &["phonedriver", "ios", "register", "--device", "ios:X"],
+    ] {
+        let parsed = phonedriver::commands::command().try_get_matches_from(args);
+        assert!(parsed.is_ok(), "{args:?}: {parsed:?}");
+    }
+}
+
 #[test]
 fn within_is_one_name_and_in_still_works() {
     let home = tempfile::tempdir().unwrap();

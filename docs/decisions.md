@@ -10602,6 +10602,16 @@ A failed `assert` (exit 6) ended `diff-builds` with `step 4 of 6 failed` and no 
 
 **Proof.** Red then green: `guard::tests::removing_a_filter_or_erasing_a_drawing_is_not_held_as_delete`.
 
+## D1013. A flag a command does nothing with is refused, and `devices` shows and clears the saved default (2026-12-03, amends D234)
+
+**Found.** Global options are hidden from the commands that ignore them, but typing one was accepted and dropped: `doctor --no-settle`, `version --json`. The table of what is ignored was also wrong about flags that work: `doctor --device` and `--json` (D963), `bisect`'s `--no-settle`, `--timeout` and `--expect-change`, `ios`'s `--device` (so `ios wifi on --device <id>`, which an error says to type, was `unexpected argument`) and `start`'s `--session`. `set --help` lost its values, because every command's closing text was replaced by the pointer to the global options. `start`'s saved default (D234) was invisible, and cleared only by deleting a file.
+
+**Choice.** `--json`, `--no-settle`, `--timeout`, `--expect-change`, `--share` and `--display` typed on a command that ignores them end with exit code 2, naming the command and the flag. A variable such as `PHONEDRIVER_DISPLAY` is not typed and is never refused. `--device` and `--session` are still accepted everywhere: they say where a call goes, and wrappers (the live test rig among them) put them on every command. `--expect` and `--net` are accepted everywhere, as D151 says. The table is corrected. A command keeps its own closing help and the pointer follows it. `devices` appends `(default)` to the saved device's id, or ends `saved default <id> is not connected`; with `--device` it names that one as before. `devices --clear-default` removes the file without starting the daemon.
+
+**Proof.** Red then green: `dx::a_flag_a_command_does_nothing_with_is_refused_by_name`, `dx::the_ios_commands_take_the_device_their_errors_say_to_pass`, `dx::set_help_keeps_its_values_and_points_at_the_global_options`, `dx::help_says_what_snapshot_source_assert_and_env_clock_do_not_do`, `cli::devices_marks_the_saved_default_and_clear_default_forgets_it`.
+
+**Limits.** An MCP configuration that passes one of the refused flags to `mcp` no longer starts. `(default)` is part of the ID column: copy the id without it, or take `--json`. MCP's `devices` shows the same mark and has no way to clear it.
+
 ## D1014. With Compose lines off, nothing is spent on them (2026-12-03, extends D908)
 
 **Found.** With `native::COMPOSE_LINES` false, `snapshot --source` and `where` still ran `grep` over `/proc/net/unix` for readers that cannot be used, and reading an APK unpacked every `classes*.dex` whole and hashed its packages for a value nothing read.
