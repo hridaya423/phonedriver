@@ -9379,6 +9379,7 @@ Evidence, all this session:
 - After merging v0.2.0 d4c25452 (`hunt-android` round 8): win-pc again 2862 passed, 0 failed, 110 ignored, both clippys and SDKs clean. The Mac mini was not run again on that tree.
 
 Not done: the header refusal was not seen live: the testbed's WebView goes on saying it can only scroll down after it scrolled, and Chrome on the emulator stood at its terms screen. An iPad, landscape, a third-party keyboard and a physical iPhone were not tried.
+- hunt-ios round 21 merged (D897, D898, D941-D945): farm-test win 2869 passed 0 failed, both clippys, SDKs; mini 2484 passed 0 failed, clippy clean.
 
 ## 2026-12-03: `roaming-fix`, a reviewer's three blockers on roaming (D926 to D934)
 
