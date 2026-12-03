@@ -1445,6 +1445,10 @@ impl Device for IosDevice {
         &self.info
     }
 
+    fn long_erase_empties(&self) -> bool {
+        true
+    }
+
     fn shared_model(&self) -> Option<String> {
         self.shared_model.clone()
     }

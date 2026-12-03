@@ -8800,3 +8800,16 @@ Not run: any physical device, so no iPhone's value was measured.
 
 **Android 10 and later with the changed listener**, emulator-5566 (API 37, held): `--test all notifications_live --ignored`, seeds 788 and 1, passed.
 - 03:55 merge: watchphone (53eb7d57, D856-D858: Android 8-9 notifications from proto keys plus per-package words with checked record starts; the D788 listener fixed on 8.0) into v0.2.0; whole runs win-pc and mini green (cli 1552/1577 passed, 0 failed), clippy, fmt, sdk.
+
+## beam: edits of a cut field, past 512 on a Simulator, one or two characters before the cut (D803, D859, D860)
+
+`type --append` into a field iOS cut wrote the 512 units it had read plus the new text and answered `ok`. It is refused now, as is a whole-field write that adds to such a field, and a replace or clear on the tier with nothing installed. A Simulator refuses text its runs would have to read past unit 512; `--mode paste` sends it in one piece and the reply says what was not checked. Up to this change 1 or 2 characters of a secret split by the cut showed, and any number of a card number shown in groups; they are dropped as the screen is read.
+
+Red then green on win-pc. Before: 4 new `cut_values::` tests and 2 `secret_property::` tests failed (`the reply holds the secret ---C`). After: `cut_values::` 9 of 9, lib `secrets`, `verify` and wrapper tests 24 passed, clippy `-D warnings` clean. `breaks.py B21-one-or-two-characters-before-an-ios-cut-are-kept` fails the property.
+
+Live, one iOS 26.5 Simulator this run created and deleted (Mac mini), v0.2.0 77363c6f against a5a9e49c, with a local server counting what arrived. Address field of 600: `type --secret --append` and Enter, asked for 527 before, refused and 600 after. `type --into` of 600, both forms: stopped at 528 before; after, refused up front, and `--mode paste` delivered 600. Textarea of 2,000: `--append` 2,008 `NOT verified` before, refused with 2,000 kept after; tap then `type --mode paste`, 2,008; replace, `new`; a 600-character paste, 600 received. XCTest tier, after only: both replaces right (`new`, and 40 characters asked). A secret with 2 characters before the cut: shown by `--json snapshot` before, in no reply or file under the home after.
+
+Not run: any physical device. The tier with nothing installed is covered by the fake device only.
+
+Whole runs on 8540f597 (v0.2.0 025cfe38 merged, which took break number B20, so this one is B21): win-pc (`phonedriver`, `-core`, `-android`, `-video`) 2725 passed, 0 failed, 108 ignored; Mac mini (`phonedriver`, `-ios`) 2373 passed, 0 failed, 123 ignored; clippy `-D warnings` clean on both; `cargo fmt --all --check` clean; node 29 of 29. Both machines' sources matched the head file for file before the runs. The mini target and the win-pc target are removed.
+- 04:14 merge: beam last batch (84fc24c7, D803, D859-D860) into v0.2.0; whole runs: mini green (cli 1581 passed, 0 failed), win-pc green on the rerun after the fork fix (cli 1556 passed, 0 failed; first run failed to start processes, not code), clippy, fmt, sdk.

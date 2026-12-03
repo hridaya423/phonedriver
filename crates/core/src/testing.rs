@@ -98,6 +98,7 @@ type OpenHook = Box<dyn Fn(&str) -> Option<String> + Send>;
 pub struct FakeDevice {
     info: DeviceInfo,
     back_via: Option<&'static str>,
+    selects_to_erase: bool,
     bars: Vec<Rect>,
     web_page_lags: bool,
     shared_model: Option<String>,
@@ -233,6 +234,7 @@ impl FakeDevice {
     pub fn new(trees: Vec<RawTree>) -> FakeDevice {
         FakeDevice {
             back_via: None,
+            selects_to_erase: false,
             bars: Vec::new(),
             web_page_lags: false,
             shared_model: None,
@@ -597,6 +599,12 @@ impl FakeDevice {
     }
 
     /// `back` answers that it went back this way, as an iPhone's `edge-swipe`.
+    /// A device that empties a field with one select-all when sent a long run of backspaces, as the iOS runner does.
+    pub fn erasing_by_selecting(mut self) -> FakeDevice {
+        self.selects_to_erase = true;
+        self
+    }
+
     pub fn with_back_via(mut self, via: &'static str) -> FakeDevice {
         self.back_via = Some(via);
         self
@@ -1447,6 +1455,10 @@ impl Device for FakeDevice {
 
     fn key_maybe_twice(&self) -> bool {
         self.late.swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn long_erase_empties(&self) -> bool {
+        self.selects_to_erase
     }
 
     fn system_bars(&self) -> Vec<Rect> {

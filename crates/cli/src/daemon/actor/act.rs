@@ -3,11 +3,13 @@
 use super::aim::{exit_of, only_the_signal};
 use super::look::Skip;
 use super::typing::{
-    Enter, NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, Typing, no_field_for_secret, not_set, one_run,
+    Enter, NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, Typing, no_adding, no_erasing,
+    no_field_for_secret, not_set, one_run, runs_outgrow, too_long_for_runs,
 };
 use super::*;
 use crate::daemon::repeats_after_a_drop;
 use phonedriver_core::device::LONG_ERASE;
+use phonedriver_core::raw::IOS_VALUE_UNITS;
 
 /// The share of its container a `scroll` keeps from each end.
 const GESTURE_AREA: &str = "system gesture area";
@@ -1652,6 +1654,28 @@ impl Actor {
                         });
                     }
                 }
+                let replace = into.is_some() && !append;
+                let sim = device.info().id.starts_with("sim:");
+                let cut = field.as_ref().filter(|f| is_cut(f));
+                if let Some(f) = cut {
+                    if !replace && (append || mode == TypeMode::Set) {
+                        return Err(no_adding(f.r#ref, mode == TypeMode::Set));
+                    }
+                    if replace && !can_set && !device.long_erase_empties() && (!can_place || web) {
+                        return Err(no_erasing(f.r#ref));
+                    }
+                }
+                let held_units = match &field {
+                    _ if replace => 0,
+                    Some(_) if cut.is_some() => IOS_VALUE_UNITS,
+                    Some(f) => f.value_read().map_or(0, |v| v.encode_utf16().count()),
+                    None => 0,
+                };
+                let outgrows = sim && mode != TypeMode::Set && runs_outgrow(&text, held_units);
+                let one_piece = outgrows && chosen && mode == TypeMode::Paste;
+                if outgrows && !one_piece {
+                    return Err(too_long_for_runs());
+                }
                 let focus_tap = match (&into, tap_at) {
                     (Some(t), Some(at)) => {
                         self.guard_tap(s, &consent, t, field.as_ref(), at).await?
@@ -1665,7 +1689,6 @@ impl Actor {
                 };
                 let approved = focus_tap.or(sent);
                 let secure = secret || field.as_ref().is_some_and(is_secure);
-                let replace = into.is_some() && !append;
                 let mut held = field
                     .as_ref()
                     .and_then(|f| f.value_read().map(str::to_string))
@@ -1772,6 +1795,12 @@ impl Actor {
                 }
                 let mut kept_back = 0;
                 if let Some(held) = held.filter(|_| wipe && !emptied_in_place) {
+                    if !can_set
+                        && !device.long_erase_empties()
+                        && let Some(f) = field.as_ref().filter(|f| is_cut(f))
+                    {
+                        return Err(no_erasing(f.r#ref));
+                    }
                     let emptied = if can_set {
                         TextInput::SetValue(String::new())
                     } else {
@@ -1831,7 +1860,8 @@ impl Actor {
                 } else if !(replace && text.is_empty()) {
                     let t = Instant::now();
                     let in_runs = mode != TypeMode::Set
-                        && device.info().id.starts_with("sim:")
+                        && sim
+                        && !one_piece
                         && text.chars().count() > RUN_CHARS;
                     let typed = match (&field, &meant_for) {
                         (Some(f), Some(app)) if in_runs => {

@@ -2,6 +2,7 @@
 //! is leaving: a secret is set on the aimed field itself (decision D625), and other text goes in short runs, the next
 //! sent only once the field shows the last (D626).
 
+use phonedriver_core::raw::IOS_VALUE_UNITS;
 use phonedriver_core::taken;
 
 use super::*;
@@ -78,6 +79,56 @@ pub(super) fn not_set(field: Ref, why: &str) -> Error {
             "nothing was typed: @{field} could not be set on the app's own field ({why}), and a secret sent as keys could reach an app that comes up meanwhile. Put it in a single-line or password field if the app has one. To type it into this one as keys: `phonedriver daemon stop`, then set PHONEDRIVER_SIM_SECRET_KEYS=1 where the daemon is started (an MCP client: the server's env), and keep other apps from coming to the front while it types"
         ),
     }
+}
+
+/// What a reply adds when the field should hold more than iOS reads back.
+pub(super) const REST_UNREAD: &str = "; iOS reads back only the first 512 characters of a field, so what lies past the first 512 is not checked";
+
+/// Nothing can be added to a field whose value was cut; `whole` when the field would be written as one value, from
+/// what was read of it (decision D803).
+pub(super) fn no_adding(field: Ref, whole: bool) -> Error {
+    let why = if whole {
+        "setting it, as a secret on a Simulator and `--mode set` do, writes the whole field, so the rest would be lost"
+    } else {
+        "an addition to it cannot be checked"
+    };
+    let instead = if whole {
+        "Replace all it holds with `type --into` without `--append`, or add to it by hand"
+    } else {
+        "To add to it, tap where the text should go, then `type --mode paste` with no target"
+    };
+    Error::Refused {
+        detail: format!(
+            "nothing was typed: iOS reads back only the first 512 characters of @{field}, which holds that many or more, and {why}. {instead}"
+        ),
+    }
+}
+
+pub(super) fn no_erasing(field: Ref) -> Error {
+    Error::Refused {
+        detail: format!(
+            "nothing was erased or typed: iOS reads back only the first 512 characters of @{field}, which holds that many or more, and this device empties a field with one backspace for each character read, which would leave the rest. Select all it holds (hold the field, `Select All`), then `type` with no target"
+        ),
+    }
+}
+
+pub(super) fn too_long_for_runs() -> Error {
+    Error::Refused {
+        detail: "nothing was typed: the field would hold more than the 512 characters iOS reads back, and on a Simulator long text goes in short runs that each wait for the field to show the one before. `--mode paste` sends it in one piece without waiting (an app that came to the front meanwhile could receive part of it), and what lies past the first 512 is then not checked".into(),
+    }
+}
+
+/// Whether typing `text` in runs into a field that holds `held` UTF-16 units would wait for the field to show more
+/// than iOS reads back. Past a tab or a line end the field is not waited for.
+pub(super) fn runs_outgrow(text: &str, held: usize) -> bool {
+    let runs = runs(text);
+    let waited_for = runs
+        .iter()
+        .take(runs.len().saturating_sub(1))
+        .take_while(|run| !run.contains(['\n', '\t']))
+        .map(|run| run.encode_utf16().count())
+        .sum::<usize>();
+    waited_for > 0 && held + waited_for > IOS_VALUE_UNITS
 }
 
 /// The input that carries one run of a longer text.
