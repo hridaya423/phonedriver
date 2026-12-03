@@ -8280,3 +8280,11 @@ Seen on the machines: emulator-5562 exited during this round's cleanup (its log 
 
 - Changed: `press landscape|portrait` on the no-install tier. The pushed tree was measured and not built.
 - Evidence: ios lib 341 passed and `cargo clippy --locked -p phonedriver-ios --all-targets -- -D warnings` clean on the Mac mini; on the test iPhone, Calculator, `press landscape` twice, `press portrait` twice, `landscape`, `portrait`: each `ok`, ending 812x375 or 375x812 as asked; tap on `7` in landscape showed 7.
+
+## coredevice: the job suite on both tiers and the default (D761), 2026-12-03
+
+- Not met: the no-install tier as the default. D145 stays. The table is in D761.
+- Run: a scratch script over `phonedriver` with `--device`, `PHONEDRIVER_IOS_TIER=coredevice` then `runner`, taps and text checked against the testbed's log.
+- Also passed with nothing installed: `type --mode paste` into Settings' search (`ok typed into @e10 · verified`, results in the tree, clipboard empty afterwards; checklist 6), which failed in November.
+- Found, not fixed: on the runner tier `launch --restart` of the test iPhone replies `ok restarted` and the testbed logs no new process, only background and foreground.
+- Not run: Wi-Fi (checklist 13). usbmuxd lists the phone on USB only, and `ios wifi on` is a setting that needs a yes first.
