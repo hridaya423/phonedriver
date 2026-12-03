@@ -45,6 +45,16 @@ impl Actor {
         })
     }
 
+    /// The crash a read of `app`'s log names, unless a reply has named that very one: the read reaches
+    /// `CRASH_MARGIN` back before its call, so the call after a crash finds it again.
+    pub(super) fn unsaid_crash(&mut self, app: &str, read: LogReply) -> Option<String> {
+        let crash = read.crash?;
+        match read.pid {
+            Some(pid) if !self.crashes_said.insert((app.to_string(), pid)) => None,
+            _ => Some(crash),
+        }
+    }
+
     /// Resolves with what Android was waiting for once the device says `app` stopped answering, from now on. Never
     /// resolves for no app, or on a device that pushes nothing.
     pub(super) fn until_unanswering(

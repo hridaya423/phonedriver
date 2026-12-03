@@ -9,8 +9,8 @@ use std::time::Duration;
 use base64::Engine;
 use phonedriver_core::device::{
     App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent,
-    DisplayMode, FrameRef, Gesture, Key, LogRequest, Quality, ScreenState, ShellRequest, TextInput,
-    TimedPoint, Url,
+    DisplayMode, FrameRef, Gesture, Key, LogReply, LogRequest, Quality, ScreenState, ShellRequest,
+    TextInput, TimedPoint, Url,
 };
 use phonedriver_core::diff::{Change, DiffOrFull, Field, diff, drop_echo, drop_set};
 use phonedriver_core::element::{Actions, Element, ElementState, Ref, Role, Source};
@@ -481,6 +481,7 @@ pub fn spawn(
         power_heard: false,
         working_on: None,
         faults_said: None,
+        crashes_said: Default::default(),
         apps: Arc::default(),
         reshaped: None,
         leaving: None,
@@ -739,6 +740,8 @@ struct Actor {
     working_on: Option<String>,
     /// Up to when the pushed crashes and ANRs have been said in a reply (decision D682).
     faults_said: Option<Instant>,
+    /// The crashes read from the log that a reply has named, by app and process.
+    crashes_said: HashSet<(String, u32)>,
     /// The apps this connection's device listed, kept for names it holds exactly (`app_named`). The list read at
     /// connect for the header's app names fills it.
     apps: Arc<std::sync::Mutex<Option<Vec<App>>>>,

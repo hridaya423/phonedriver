@@ -41,6 +41,8 @@ pub struct Session {
     shown_at: u32,
     /// The agent was shown all of `last`: a snapshot with `--interactive`, `--within` or `--max-lines` leaves lines out.
     whole: bool,
+    /// The last diff for a reply was of a screen the agent had left, back again: to the app, a new screen.
+    pub came_back: bool,
     /// The last snapshot merged text from pixels, so target resolution does too.
     pub ocr: bool,
     /// The categories of guarded tap the human allowed for the rest of this session; it ends with the daemon.
@@ -277,6 +279,7 @@ impl Session {
         if !same_screen {
             self.whole = true;
         }
+        self.came_back = !same_screen && matches!(reply, DiffOrFull::Diff(_));
         let ocr = prev.elements.iter().any(|e| e.source == Source::Ocr);
         if !same_screen {
             let here = refs_of(now);

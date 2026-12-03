@@ -2439,6 +2439,7 @@ impl Device for IosDevice {
         Ok(LogReply {
             text: String::new(),
             crash,
+            pid: None,
         })
     }
 

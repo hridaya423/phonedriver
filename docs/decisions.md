@@ -8758,3 +8758,13 @@ The testbed logged the 20 taps of each block in the order sent.
 **Limits.** Another package installed or updated in the same seconds would be listed with it; the reply names what it found. An app large enough to still be installing 10 s after the device answers is reported as not shown, which the words say.
 
 **Proof.** `-p phonedriver-android --test all adb_fake_server::an_install_` (five tests), `-p phonedriver --test all daemon::an_install_the_connection_dropped`, `daemon::the_call_after_an_install_that_lost`, `daemon::a_connection_that_drops_while_the_replaced_app`. Live, API 37: with the reconnect 0.9 to 2.0 s into the call the new binary answered `ok installed` and the testbed took the next tap, `lastUpdateTime` changed, 4 of 4; at 0.25 s it answered that nothing was installed and the time had not changed.
+
+## D783. A crash is named by the action that caused it, once (2026-12-03, amends D58)
+
+**Observed** (API 37 emulator, crash push off, the default). The testbed's `ghost` tab, `tap Crash`: the reply was `the screen before the last one is back, unchanged` with no `crashed:`, and the `open` 2 s later, which worked, answered `crashed: ... stopped during this action: ... planted crash`. 2 of 2, then 2 of 3 in a second sitting. D58 reads the log after an action that ends on a new screen; a reply that says an earlier screen is back is a diff, so no read was made, and the next action's read reaches 2 s back.
+
+**Choice.** A screen that is back counts as a new one for the read. `LogReply` carries the crashed process's id where the log names it (Android), and a reply does not name a crash of a process an earlier reply of this device named. A dialog that closes is also a screen that is back, so it now costs the read (70 to 100 ms, D58).
+
+**Limits.** A crash after which the app shows the very same screen is still not read. The reply of a crash between two calls still says `during this action` when it was under 2 s before. A launch's own read at start is not filtered by process.
+
+**Proof.** `--test all daemon::a_tap_that_crashes_back_to_a_screen` and `daemon::a_crash_one_reply_has_named`, red then green; `-p phonedriver-android --lib logs::`. Live, emulator-5558, crash push off: the old binary named it on the tap 0 of 2 times it came back to a seen screen and claimed it on the next `open` both times; the new one named it on the tap 3 of 3 and on no `open`.

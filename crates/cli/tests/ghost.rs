@@ -280,6 +280,7 @@ async fn a_crash_is_named_with_the_step_that_caused_it() {
     g.fake.answer_logs(LogReply {
         text: String::new(),
         crash: Some("java.lang.IllegalStateException: boom at com.example.A.b(A.java:1)".into()),
+        pid: None,
     });
     g.tap(230.0).await;
     g.show(tree(&["Home"])).await;
@@ -435,6 +436,7 @@ async fn a_password_a_person_typed_reaches_no_finding_step_line_or_file() {
         crash: Some(format!(
             "java.lang.IllegalStateException: {secret} at com.example.A.b(A.java:1)"
         )),
+        pid: None,
     });
     let mut seen = Vec::new();
     let (tx, mut rest) = tokio::sync::mpsc::unbounded_channel::<String>();

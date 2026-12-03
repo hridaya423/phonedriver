@@ -116,6 +116,7 @@ async fn the_home_screen_after_a_crash_with_a_report_says_the_app_crashed_and_ho
     fake.answer_logs(phonedriver_core::device::LogReply {
         text: String::new(),
         crash: Some("EXC_BREAKPOINT (SIGTRAP) in Feed.reload()".into()),
+        pid: None,
     });
     front(&fake, "com.example").await;
     let e = act(&d, scroll_until("Never there")).await.unwrap_err();
@@ -130,6 +131,7 @@ fn report(crash: Option<&str>) -> phonedriver_core::device::LogReply {
     phonedriver_core::device::LogReply {
         text: String::new(),
         crash: crash.map(str::to_string),
+        pid: None,
     }
 }
 

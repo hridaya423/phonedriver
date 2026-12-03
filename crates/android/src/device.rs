@@ -1091,13 +1091,15 @@ impl Device for AndroidDevice {
             };
             Ok::<_, Error>(self.shell(&request).await?.stdout)
         };
-        let crash = logs::crash_of(&run(logs::crash_command(seconds)).await?, &req.app.0);
+        let crashes = run(logs::crash_command(seconds)).await?;
+        let crash = logs::crash_of(&crashes, &req.app.0);
+        let pid = logs::crashed_process(&crashes, &req.app.0);
         let text = if req.crashes {
             String::new()
         } else {
             run(logs::app_command(&req.app.0, seconds, self.lane_user())).await?
         };
-        Ok(LogReply { text, crash })
+        Ok(LogReply { text, crash, pid })
     }
 
     async fn touches(

@@ -331,6 +331,8 @@ pub struct LogRequest {
 pub struct LogReply {
     pub text: String,
     pub crash: Option<String>,
+    /// The process that crashed, where the log names it, so that one crash is told apart from the next.
+    pub pid: Option<u32>,
 }
 
 /// What a device's own log says became of an app's process in a stretch of time.

@@ -4999,6 +4999,7 @@ async fn a_launch_whose_app_crashed_at_start_says_so_with_the_crash() {
     fake.answer_logs(phonedriver_core::device::LogReply {
         text: String::new(),
         crash: Some("java.lang.IllegalStateException: no config".into()),
+        pid: None,
     });
     let (d, _home) = daemon(source);
     let r = ok(
@@ -5036,6 +5037,7 @@ async fn a_simulator_launch_whose_app_crashed_at_start_names_the_crash_and_not_a
     fake.answer_logs(phonedriver_core::device::LogReply {
         text: String::new(),
         crash: Some("EXC_BREAKPOINT (SIGTRAP) in AppDelegate.start()".into()),
+        pid: None,
     });
     let (d, _home) = daemon(source);
     let r = ok(
@@ -5082,6 +5084,7 @@ async fn a_simulator_launch_looks_a_moment_for_a_crash_report_that_macos_writes_
         late.answer_logs(phonedriver_core::device::LogReply {
             text: String::new(),
             crash: Some("EXC_BAD_ACCESS (SIGSEGV) in Late.start()".into()),
+            pid: None,
         });
     });
     let (d, _home) = daemon(source);
@@ -5144,6 +5147,7 @@ async fn launch_gone_during_settle(crash: Option<&str>) -> Value {
     fake.answer_logs(phonedriver_core::device::LogReply {
         text: String::new(),
         crash: crash.map(String::from),
+        pid: None,
     });
     let crashing = Arc::downgrade(&fake);
     fake.on_launch(move |app| {
@@ -5232,6 +5236,7 @@ async fn launch_under(dialog: RawTree, quits: bool) -> Value {
     fake.answer_logs(phonedriver_core::device::LogReply {
         text: String::new(),
         crash: Some("java.lang.RuntimeException: shell-induced crash".into()),
+        pid: None,
     });
     fake.on_launch(move |_| Some(vec![dialog.clone()]));
     let (d, _home) = daemon(source);
@@ -7662,6 +7667,74 @@ async fn a_dialog_that_closes_is_told_as_the_screen_being_back_not_as_a_new_scre
         text, "the screen before the last one is back, unchanged",
         "{text}"
     );
+}
+
+/// A screen, a dialog over it, and the screen back, as an app that crashes lands on one the agent has seen.
+async fn crash_back_to_a_seen_screen(
+    replies: usize,
+) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir, Vec<Value>) {
+    let screen = || {
+        tree(&[
+            "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight",
+        ])
+    };
+    let mut trees = vec![screen()];
+    for turn in 0..replies {
+        let next = || {
+            if turn % 2 == 0 {
+                dialog_tree()
+            } else {
+                screen()
+            }
+        };
+        trees.extend((0..4).map(|_| next()));
+    }
+    let (source, fake) = FakeSource::with(trees);
+    let (d, home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let pusher = tokio::spawn({
+        let fake = fake.clone();
+        async move {
+            for seq in 1..60 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                fake.push_frame(big_frame(seq));
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
+        }
+    });
+    let mut said = Vec::new();
+    for turn in 0..replies {
+        if turn == 1 {
+            fake.answer_logs(phonedriver_core::device::LogReply {
+                text: String::new(),
+                crash: Some("java.lang.IllegalStateException: planted".into()),
+                pid: Some(41),
+            });
+        }
+        said.push(ok(&d, "default", "act", tap_point(10.0, 10.0)).await);
+    }
+    pusher.abort();
+    (d, fake, home, said)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_crashes_back_to_a_screen_the_agent_has_seen_names_the_crash() {
+    let (_d, _fake, _home, said) = crash_back_to_a_seen_screen(2).await;
+    let back = &said[1];
+    assert_eq!(back["observation"]["kind"], "diff", "{back}");
+    assert_eq!(
+        back["crashed"]["what"], "java.lang.IllegalStateException: planted",
+        "{back}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_crash_one_reply_has_named_is_not_said_again_by_the_next_action() {
+    let (_d, _fake, _home, said) = crash_back_to_a_seen_screen(4).await;
+    assert!(said[1]["crashed"].is_object(), "{}", said[1]);
+    for later in &said[2..] {
+        assert!(later["crashed"].is_null(), "{later}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -11079,6 +11152,7 @@ mod jumps {
         fake.answer_logs(phonedriver_core::device::LogReply {
             text: String::new(),
             crash: Some("java.lang.IllegalStateException: no config".into()),
+            pid: None,
         });
         let (d, _home) = daemon(source);
         let r = ok(

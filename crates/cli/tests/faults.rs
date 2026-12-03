@@ -43,6 +43,7 @@ fn setup(first: RawTree) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
     fake.answer_logs(LogReply {
         text: String::new(),
         crash: Some("a crash only the log names".into()),
+        pid: None,
     });
     let home = tempfile::tempdir().unwrap();
     let d = Daemon::new(

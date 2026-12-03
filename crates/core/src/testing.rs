@@ -1478,6 +1478,7 @@ impl Device for FakeDevice {
             *lock(&self.logs) = Some(LogReply {
                 text: String::new(),
                 crash,
+                pid: None,
             });
         }
         Ok(app.cloned().or_else(|| lock(&self.url_handler).clone()))
