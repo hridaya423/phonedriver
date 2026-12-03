@@ -8860,3 +8860,8 @@ Whole runs on 8540f597 (v0.2.0 025cfe38 merged, which took break number B20, so 
 **win-pc.** Before the sitting Git Bash forks and `schtasks` failed and emulator-5570 hung; the cause was pdv2's old ssh master (the orchestrator retired it). 5570 was restarted with `emu restart` and booted in 48 s.
 
 - 04:29 merge: watchphone (97e4c4d0, D874-D875: Android 9 proven on Pixel_API_28, 8.1 reasoned from source) into v0.2.0; docs and one ignored live test's message only; the Android 9 live test passed 3 seeds.
+
+## 2026-12-03: `watchphone`, can an ordinary app forge an `opPkg` on Android 9 (D883)
+
+On `Pixel_API_28` (held slot emulator-5570, restored to `Pixel_API_37_e` after), hidden API settings unset. Testbed `targetSdk` 37: `NoSuchMethodException` (`dark greylist`). A copy of `testbeds/android` built with `targetSdk = 27` on win-pc (`gradlew.bat --no-daemon`, sources not changed in the repository): the post went through and `android` was withheld; `on_android_8_and_9_no_words_of_a_sender_make_a_record_of_another_app` seed 788 passed with it, `40 read exactly, 5 rounds withheld`. The `targetSdk` 37 testbed was installed back and car mode turned off.
+
