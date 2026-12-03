@@ -10031,3 +10031,77 @@ Median of a retype into a focused field on an API 37 emulator, build before and 
 
 **Limits.** A field that had focus before its tap, when that tap itself brings another app up, can pass the check before focus has moved: of 6 such sends on the emulator, the 3 in keys mode landed in the other app, of the 3 pastes 1 reached the testbed and 2 nowhere. D921 now types such a field without the tap; an addition still taps it, as does a field that is not the only one that reads as focused. D517 already refuses a tap that a new window has got under. The check is made once for each send, so focus that moves in the middle of a long keys text is not seen. `press enter` names no app. A permission dialog the app raises is in its task and counts as the app.
 
+## D897. The keyboard's bar is told from the app's controls by the window each element is in (2026-12-03, replaces D894's trait rule)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, then iOS 26.5). The translator's attribute 12 is the number of the element's window. The app's fields and tab bar share one number; the keys, the word suggestions, AutoFill's `Passwords` and the keyboard's background share another; an `inputAccessoryView` has a third. D894's trait bit named only the suggestions, so a password field still started XCTest: 7.58 s median of 10.
+
+**Choice.** A node that ends on the keyboard's top edge is the keyboard's when its window is the keys': it is left out, and the keyboard reaches over it. In any other window it is the app's and stays listed. Without a number for it or for the keys, or when it holds other nodes, the screen goes to XCTest as before. The trait rule is gone.
+
+**Rejected.** Reading `Passwords` by its label, which is localized. Keeping the trait rule beside this one: no read has been seen without window numbers.
+
+**Proof.** Red then green: `simtree::tests::a_bar_in_the_keys_own_window_is_left_out_and_the_keyboard_reaches_over_it`, `a_control_of_another_window_on_the_keyboards_top_edge_stays_the_apps`; `a_node_on_the_keyboards_top_edge_with_nothing_to_tell_whose_it_is_sends_the_screen_to_the_runner` guards the rest. Pairs recorded on iOS 26.5 render the runner's lines: `axp_parity` `password`, `accessory` and a new `keyboard`. Live on iOS 27.0, `tap` that raises the password field's keyboard, 10 fresh sessions each in turn: 7.58 s before (XCTest 10 of 10), 1.15 s after (1.12 to 1.22, none). On both, the fast read of the plain, multiline and password fields, the toolbar and plain accessory screens and both composers was XCTest's, line for line.
+
+**Limits.** The window number is not in Apple's public headers. An app element that sits in the keyboard's own window and ends on the keys' edge would be left out. Not seen on an iPad, in landscape or with a third-party keyboard.
+
+## D898. A toolbar the translator lists empty is read by hit-testing along it (2026-12-03, narrows D187)
+
+**Found.** A field whose `inputAccessoryView` is a `UIToolbar` lists the toolbar with no children, which D187 reads as a gap in the tree, so the tap started XCTest: 7.63 s median of 10. A hit test inside the toolbar returns `Done`, whose parent is the toolbar.
+
+**Choice.** simio asks the translator what lies every 20 points across the middle of an empty navigation bar, tab bar or toolbar, and lists under it what is in the bar's own window and within its frame, once each. A bar still empty after that goes to XCTest as before.
+
+**Proof.** Live on iOS 27.0: `Done [317.7, 505, 63.3, 38]` listed once; the tree read 89 ms against 53 to 83 ms on screens without an empty bar; `tap Done` reached the app. `axp_parity::a_field_with_a_toolbar_above_the_keyboard_renders_the_same_lines_through_either_tree` (iOS 26.5 pair). The tap that raises the keyboard: 7.63 s before, 1.60 s after (1.52 to 2.02), 10 fresh sessions each.
+
+**Limits.** A control narrower than 20 points that no probe lands in, or off the bar's middle line, is missed, and a bar that also held a found control is then listed without it. D945 sends the screen to XCTest when the probes find something the walk left out.
+
+## D942. A refusal that follows hiding the keyboard says so (2026-12-03)
+
+**Found.** `type --into`, `clear` and `tap` hide the keyboard for a covered element (D852, D886), and a bar or the gesture area can still refuse the call. The reply named the cover alone, while the screen had changed under the agent.
+
+**Choice.** `off_screen` begins `hid the keyboard, but` and carries `data.hid_keyboard: true` when the call hid it.
+
+**Proof.** Red then green: `daemon::a_refusal_under_a_bar_says_the_keyboard_was_hidden_for_it` (`tap`, `type --into`, `clear`).
+
+## D943. A miss names the field that holds the text (2026-12-03)
+
+**Found** (round 20). A field holding `keep` prints as `textbox "keep"`; `tap "keep"` answered that nothing matched. A text target names an element by its label, hint or id, not by what was typed in it.
+
+**Choice.** `tap` still does not match values. A `not_found` whose text is held by a text field names that field's line and `type --into` its ref. A password field is never matched, so the reply cannot confirm a guess at its text.
+
+**Proof.** Red then green: `daemon::a_miss_on_text_a_field_holds_names_the_field`.
+
+## D945. What a bar's hit tests find outside the tree sends the screen to XCTest, and an empty bar over the keys is read again (2026-12-03, amends D898)
+
+**Found** (iOS 27.0 Simulator, a new testbed screen: a SwiftUI number pad with a `Done` keyboard toolbar). Two things. The toolbar is listed about 0.12 s before its `Done`, so the first read after the keyboard saw an empty bar and left the session to XCTest, 7.54 s median of 10. And once it has filled, the translator's walk leaves out the testbed's tab bar, which lies partly under the toolbar: reading it by simio, as D898 alone would, lost nine buttons that XCTest lists and a hit test finds.
+
+**Choice.** A hit test along an empty bar that finds an element of another window which the walk did not list marks the read `unlisted`, and the screen goes to XCTest. An empty bar on a screen with keys is read again every 100 ms for up to 1 s before it counts as a gap.
+
+**Rejected.** Adding what the hit tests find outside the bar: they sample one line, so the list would still have holes.
+
+**Proof.** Red then green: `device::tests::a_toolbar_over_the_keys_that_is_still_empty_is_read_again`, `simtree::tests::a_tree_that_leaves_out_what_lies_under_a_bar_is_left_to_the_runner`. Live on iOS 27.0: with the tab bar under the toolbar the screen goes to XCTest, 3 of 3; with nothing under it the tap answers in 1.32 to 1.34 s with no hand-over, 3 of 3. The password field, both accessory screens and the composer stayed on simio with XCTest's lines.
+
+**Limits.** Only what lies on a bar's middle line is looked for: an element the walk leaves out elsewhere under a bar is not found. With nothing under the toolbar, XCTest also lists an empty `Toolbar` group that simio does not.
+
+## D941. A block at the head of a web page is a bar for the search, and covers taps once the page says it has scrolled (2026-12-03, extends D896)
+
+**Found** (API 37 emulator, a new testbed page with a fixed header over a fixed foot). A missed `tap` left the page at its end and said `and back`: the header's buttons stayed put and were counted as rows. A `tap` on a field slid under the header pressed the header.
+
+**Choice.** A block as wide as the web view, at most half its height and flush with its top is a page bar, as one flush with its bottom is: it takes a ref and prints no line, and the search does not count what it holds. It refuses a tap under it only where the web view says it can scroll up, and never for an element inside such a block of its own.
+
+**Rejected.** Covering at the top of a page too: a hero with the site's links drawn over it has the same shape, and each of the two would refuse the other's links.
+
+**Proof.** Red then green: `render::tests::a_pages_fixed_header_covers_what_a_scrolled_page_slid_under_it`, `daemon::a_look_does_not_take_a_pages_fixed_header_for_rows_that_stayed_put`. Live, a `tap` on text that is nowhere, the build before and this one in turn, 3 runs each: before, `... and back without finding it` with the page left at its end 3 of 3; after, `... without finding it. The screen is where that left it.` 3 of 3.
+
+**Limits.** The testbed's Android WebView went on saying it could only scroll down after it had scrolled, so no tap is refused under a header there; the recorded Chrome captures of scrolled pages say `scroll_up`, but the refusal was not seen live in Chrome. In the Wikipedia capture the head block takes `@e7`, and every ref after it is one higher.
+
+## D944. The guard also asks about a payment or delete button that lies where a named tap goes (2026-12-03, amends D27)
+
+**Found** (API 37 emulator). `tap "Under top field"` on a field under a page's header pressed the header's `Pay $5.00`: the guard looked at the element the tap was named for, and the finger landed on another. The same holds for any button floating over a list.
+
+**Choice.** For a tap, `type --into`, `clear` or `set` that names an element, the guard also takes any enabled payment, delete or asked-for button that holds the point to be touched and is not one of the element's ancestors, unless a dialog is in front. Which of the two is drawn on top cannot be told from the read, so the human is asked.
+
+**Rejected.** Taking the drawing order for it: Chrome lists none.
+
+**Proof.** Red then green: `guard::a_tap_by_name_under_a_guarded_button_that_lies_over_it_is_held`. Live on the same page, the build before and this one: before, `ok tapped`, and the page logged a tap on `Pay`; after, the approval question and nothing logged, at the top of the page and after a swipe.
+
+**Limits.** A guarded button drawn behind the element is asked about too. A button that is not guarded and lies over the element is still tapped; at the top of a page, or in a view that does not say it scrolled, nothing else stops it. A tap given as `x,y` is judged by the element under the point, as before.
+

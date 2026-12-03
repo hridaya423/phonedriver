@@ -9337,6 +9337,9 @@ Evidence, on aabf4855:
 - `cargo fmt --all --check` clean; packaging tests 20 passed.
 
 Not done: nothing was run on the test iPhone. It answered `devicectl` over the local network only, with no cable, and phonedriver did not list it; the Wi-Fi switch is a setting and was not turned on. Waiting for it: installing the updated testbed (built, not installed), provoking D891's refusal 8 times on `-tab leaving`, timing a retype before D891, with D891 and now, and the proof of D925 (on branch v5/coredevice-d925: the no-install tier's long erase selects all, so a filled field that had focus needs no tap either).
+
+**After merging v0.2.0 `d619d0bf`** (`hunt-android` round 7; the changelog, decisions and progress conflicted), `6f3a5390`: win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android`, `--test-threads=4`: 2,772 passed, 0 failed, 110 ignored; workspace clippy `-D warnings` clean. The Mac mini was not run again on this tree.
+
 - coredevice-3 merged (D841, D842, D891, D921-D924): farm-test win 2847 passed 0 failed, both clippys, SDKs 4/59/60; mini 2461 passed 0 failed, clippy clean.
 
 **After merging v0.2.0 `d619d0bf`** (`hunt-android` round 7; the changelog, decisions and progress conflicted), `6f3a5390`: win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android`, `--test-threads=4`: 2,772 passed, 0 failed, 110 ignored; workspace clippy `-D warnings` clean. The Mac mini was not run again on this tree.
@@ -9362,3 +9365,17 @@ Whole runs on 4195f2f2 (local v0.2.0 aa01661a merged): win-pc `-p phonedriver -p
 - **D921 on Android** after the merge, API 37, both navigation modes: retype, replace, `--append`, `clear` and a fresh field all landed in the testbed's log; `type --into` right after a keyboard-raising tap under load, 10 of 10.
 - **Whole run** on `8524406e` (v0.2.0 `3a58b04c` merged): win-pc, the four packages with `--test-threads=4`: 2857 passed, 0 failed, 110 ignored; `clippy --locked --workspace --all-targets -- -D warnings` and `clippy --locked -p phonedriver --no-default-features --all-targets -- -D warnings` exit 0; `cargo fmt --all --check` clean. Linux not run: nothing changed here depends on the host.
 - compose-fix2 merged (D904-D910): farm-test win 2864 passed 0 failed, both clippys, SDKs; mini 2474 passed 1 failed (D909's stop-wait test waited on its own zombie child under kill -0); test fixed to use an orphan as the daemon is one: mini client::late_tests 3x2/2, clippy clean.
+
+
+## hunt-ios round 21: bars over the keyboard, a page's header, the guard under an overlay (D897, D898, D941 to D945, 2026-12-03, branch v5/hunt-ios)
+
+Done. (1) A password field's AutoFill bar and a field with a toolbar above the keyboard are read by simio (D897, D898): the window number tells the keyboard's bar from the app's controls, and an empty toolbar is hit-tested along its middle. A SwiftUI keyboard toolbar is read again until it fills, and the screen goes to XCTest when the walk left out what lies under it (D945). (2) A refusal that follows hiding the keyboard says so (D942). A miss on text a field holds names the field (D943). A block at the head of a web page is a bar for the search, and covers taps where the page says it can scroll up (D941). The guard asks about a payment or delete button that lies where a named tap goes (D944).
+
+Evidence, all this session:
+- Red then green: `simtree` (window rule, unlisted), `device::tests::a_toolbar_over_the_keys_that_is_still_empty_is_read_again`, `axp_parity` `keyboard`, `password`, `accessory` (recorded on a temporary iOS 26.5 Simulator), `daemon::a_refusal_under_a_bar_says_the_keyboard_was_hidden_for_it`, `daemon::a_miss_on_text_a_field_holds_names_the_field`, `render::tests::a_pages_fixed_header_covers_what_a_scrolled_page_slid_under_it`, `daemon::a_look_does_not_take_a_pages_fixed_header_for_rows_that_stayed_put`, `guard::a_tap_by_name_under_a_guarded_button_that_lies_over_it_is_held`.
+- iOS 27.0 Simulator, `tap` that raises the keyboard, 10 fresh sessions each, a5b4421e and the new build in turn: password field 7.58 s to 1.15 s, field under a UIToolbar 7.63 s to 1.60 s (XCTest 10/10 before, 0/10 after). SwiftUI number pad over nothing: 7.54 s to 1.34 s (10 each, on the build with the retry alone); with the tab bar under its toolbar it goes to XCTest, 3/3, with XCTest's lines. `tap Done` reached the app on both accessory screens.
+- API 37 emulator, testbed `-tab webtopbar`: the build before pressed the header's `Pay $5.00` on `tap "Under top field"` with no question (the page logged it); after, the approval question and nothing logged. A missed `tap`: before `and back` with the page left at its end 3/3, after `The screen is where that left it.` 3/3.
+- Whole runs on d0edc67d: win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2859 passed, 0 failed, 110 ignored; Mac mini `-p phonedriver -p phonedriver-ios` 2480 passed, 0 failed, 124 ignored, and `e2e_ios` 18/18 on iOS 26.5; both clippys clean; SDK tools 4, TypeScript 59, Python 60; packaging 20; fmt clean.
+- After merging v0.2.0 d4c25452 (`hunt-android` round 8): win-pc again 2862 passed, 0 failed, 110 ignored, both clippys and SDKs clean. The Mac mini was not run again on that tree.
+
+Not done: the header refusal was not seen live: the testbed's WebView goes on saying it can only scroll down after it scrolled, and Chrome on the emulator stood at its terms screen. An iPad, landscape, a third-party keyboard and a physical iPhone were not tried.
