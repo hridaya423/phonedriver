@@ -195,15 +195,33 @@ pub async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
     } else {
         None
     };
-    let calls = reply
-        .map(|r| crate::compose::made(&r, &parsed.own))
-        .transpose()
-        .map_err(|e| refused(format!("{}'s Compose reader: {e}", app.0)))?;
-    sight_of(&parsed, &app.0, calls)
+    let calls = match reply {
+        Some(r) => {
+            let own = parsed.own.clone();
+            let calls = tokio::task::spawn_blocking(move || crate::compose::made(&r, &own))
+                .await
+                .map_err(|e| refused(format!("{}'s Compose reader: {e}", app.0)))?;
+            Some(calls.map_err(|e| refused(format!("{}'s Compose reader: {e}", app.0)))?)
+        }
+        None => None,
+    };
+    let debuggable = calls.is_some()
+        || !parsed.compose
+        || adb
+            .shell(serial, &format!("run-as {} id 2>&1", app.0))
+            .await?
+            .stdout_text()
+            .contains("uid=");
+    sight_of(&parsed, &app.0, calls, debuggable)
 }
 
 /// The app's layout views, and its Compose calls when its reader answered.
-fn sight_of(parsed: &Parsed, app: &str, calls: Option<Vec<Made>>) -> Result<Sight> {
+fn sight_of(
+    parsed: &Parsed,
+    app: &str,
+    calls: Option<Vec<Made>>,
+    debuggable: bool,
+) -> Result<Sight> {
     let mut made = made(&parsed.views);
     if parsed.compose {
         made.retain(|m| m.identifier.is_some());
@@ -216,7 +234,7 @@ fn sight_of(parsed: &Parsed, app: &str, calls: Option<Vec<Made>>) -> Result<Sigh
             c
         }));
     }
-    let unread = (parsed.compose && !read).then(|| compose_note(app));
+    let unread = (parsed.compose && !read).then(|| compose_note(app, debuggable));
     if made.is_empty() {
         let compose = match (&unread, read) {
             (Some(note), _) => format!("; {note}"),
@@ -242,10 +260,17 @@ fn sight_of(parsed: &Parsed, app: &str, calls: Option<Vec<Made>>) -> Result<Sigh
     })
 }
 
-fn compose_note(app: &str) -> String {
-    format!(
-        "Compose lines need the app started with `phonedriver launch {app} --source`, so a layout view with no id is left out: it may be a Compose node"
-    )
+/// Why a Compose app's calls were not read (decision D910): a debuggable build was not started with its reader, or a
+/// release build cannot have one.
+fn compose_note(app: &str, debuggable: bool) -> String {
+    let how = if debuggable {
+        format!("Compose lines need the app started with `phonedriver launch {app} --source`")
+    } else {
+        format!(
+            "{app} is not a debuggable build, so it has no Compose reader and gives no Compose lines; a debug build (`./gradlew installDebug`) started with `phonedriver launch {app} --source` does"
+        )
+    };
+    format!("{how}, so a layout view with no id is left out: it may be a Compose node")
 }
 
 #[cfg(test)]
@@ -317,9 +342,9 @@ mod tests {
                 own: HashSet::new(),
             }
         };
-        let plain = sight_of(&parsed(false), "dev.x", None).unwrap();
+        let plain = sight_of(&parsed(false), "dev.x", None, true).unwrap();
         assert!(plain.note.is_none() && plain.made.iter().any(|m| m.identifier.is_none()));
-        let mixed = sight_of(&parsed(true), "dev.x", None).unwrap();
+        let mixed = sight_of(&parsed(true), "dev.x", None, true).unwrap();
         assert!(mixed.made.iter().all(|m| m.identifier.is_some()));
         assert_eq!(mixed.framework, "Android layouts");
         assert!(mixed.note.unwrap().starts_with(
@@ -330,9 +355,19 @@ mod tests {
             compose: true,
             own: HashSet::new(),
         };
-        let e = sight_of(&bare, "dev.x", None).unwrap_err().to_string();
+        let e = sight_of(&bare, "dev.x", None, true)
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("phonedriver launch dev.x --source"), "{e}");
-        let e = sight_of(&bare, "dev.x", Some(Vec::new()))
+        let release = sight_of(&bare, "dev.x", None, false)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            release.contains("dev.x is not a debuggable build")
+                && release.contains("a debug build (`./gradlew installDebug`) started with"),
+            "{release}"
+        );
+        let e = sight_of(&bare, "dev.x", Some(Vec::new()), true)
             .unwrap_err()
             .to_string();
         assert!(e.contains("its Compose reader found no call"), "{e}");
@@ -358,6 +393,7 @@ mod tests {
             &parsed,
             "dev.x",
             Some(vec![call(10, None), call(12, Some(0))]),
+            true,
         )
         .unwrap();
         assert_eq!(s.framework, "Compose and Android layouts");

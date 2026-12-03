@@ -446,14 +446,19 @@ pub async fn stop_daemon(path: &Path) -> Result<Option<Value>, Failure> {
             path.display()
         )));
     }
-    if let Some(pid) = reply["pid"].as_u64().and_then(|p| u32::try_from(p).ok()) {
-        wait_until_exited(pid).await;
+    if let Some(pid) = reply["pid"].as_u64().and_then(|p| u32::try_from(p).ok())
+        && !wait_until_exited(pid).await
+    {
+        return Err(Failure::Local(format!(
+            "the daemon (pid {pid}) closed its socket but had not exited within 5 s; a call now would start a \
+             second one, so wait for it to end or end it"
+        )));
     }
     Ok(Some(reply))
 }
 
 #[cfg(unix)]
-async fn wait_until_exited(pid: u32) {
+async fn wait_until_exited(pid: u32) -> bool {
     for _ in 0..250 {
         let alive = tokio::process::Command::new("kill")
             .arg("-0")
@@ -463,14 +468,35 @@ async fn wait_until_exited(pid: u32) {
             .await
             .is_ok_and(|s| s.success());
         if !alive {
-            return;
+            return true;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    false
 }
 
-#[cfg(not(unix))]
-async fn wait_until_exited(_pid: u32) {}
+#[cfg(windows)]
+#[allow(unsafe_code)]
+async fn wait_until_exited(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    tokio::task::spawn_blocking(move || {
+        // SAFETY: the handle comes from OpenProcess, is checked, waited on and closed once.
+        unsafe {
+            let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            if process.is_null() {
+                return true;
+            }
+            let ended = WaitForSingleObject(process, 5_000) == WAIT_OBJECT_0;
+            CloseHandle(process);
+            ended
+        }
+    })
+    .await
+    .unwrap_or(false)
+}
 
 async fn wait_until_gone(path: &Path) {
     for _ in 0..150 {
@@ -733,6 +759,24 @@ fn late_line(reply: &Value) -> Option<String> {
 #[cfg(test)]
 mod late_tests {
     use super::*;
+
+    /// `daemon stop` waits for the daemon's process itself, on Windows too (decision D909): a process that ends on
+    /// its own is seen to end.
+    #[tokio::test]
+    async fn a_stopped_process_is_waited_for_until_it_has_exited() {
+        let mut child = if cfg!(windows) {
+            std::process::Command::new("cmd")
+                .args(["/c", "ping -n 2 127.0.0.1 > nul"])
+                .spawn()
+        } else {
+            std::process::Command::new("sleep").arg("1").spawn()
+        }
+        .unwrap();
+        let began = std::time::Instant::now();
+        assert!(wait_until_exited(child.id()).await);
+        assert!(began.elapsed() >= Duration::from_millis(500));
+        assert!(child.try_wait().unwrap().is_some());
+    }
 
     #[test]
     fn a_reply_without_a_summary_that_queued_says_so_and_one_that_did_not_says_nothing() {
