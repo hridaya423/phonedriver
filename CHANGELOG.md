@@ -4,6 +4,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **Text no longer goes into the wrong field** (D851, D852): `type --into` a field half under an iPhone Simulator's status bar replaced the text of the field that had focus and answered `verified`, and `type --into` a field under the keyboard pressed a key into it. A tap now lands below the status bar, a field under the keyboard is uncovered first, and a web field that does not take focus is refused with nothing typed.
+- **`press hide-keyboard` closes Safari's keyboard on iOS 27** (D876).
 - **An iOS 27 Simulator read right after it boots stays on the fast reads** (D850): asked too early, its accessibility translator named no app in front until the next boot, and every session read through XCTest, about 25 s before the first reply. phonedriver now restarts the Simulator process that answers it (`CoreSimulatorBridge`) and reads again.
 - **A long field on iOS is no longer shortened by an addition** (D803, D859): `type --secret --append` into a field of more than 512 characters wrote back the 512 iOS had handed over plus the secret and answered `ok`. Adding to such a field is refused, and so is typing past 512 characters on a Simulator unless `--mode paste` is asked for; neither types anything.
 - **A secret that iOS cut in two no longer shows** (D802, D860): iOS hands over the first 512 characters of a value and says nothing of the rest, so `--json snapshot` printed the part of a `--secret` that came before the cut. Such a value now ends with `…`, and the secret is masked up to it.

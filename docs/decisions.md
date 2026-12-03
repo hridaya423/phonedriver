@@ -9143,6 +9143,34 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Limits.** A translator not ready within 25 s still hands the session to XCTest; the next session restarts it again. Not seen on iOS 26.5, where the translator recovered by itself (D795); the restart command works there too.
 
+## D851. A tap below the status bar, and no text when a web field did not take focus (2026-12-03, amends D264)
+
+**Found** (iOS 27.0 Simulator, Safari, a page scrolled so that a text area lay half under the status bar, its middle at y 42). `tap` on it answered `ok` and nothing changed: the status bar took the touch. `type --into` it with another field focused tapped the same way, then replaced that other field's text and answered `ok … verified`: a web field's check (the follow after a tap, built for pages that swap fields) took whatever field had focus.
+
+**Choice.** A tap, a `type --into` and a `clear` on an element whose point lies in a system bar along the top go to the middle of the part below the bar; an element wholly inside the bar, such as a back link there, keeps its point. In a web view, a tap that leaves focus on the field that had it, while the field asked for stays unfocused for the wait native fields get, refuses with nothing typed, in the same words.
+
+**Rejected.** Listing the iOS status bar as a gesture area (D264): that refuses an element wholly inside it. Tapping a web field a second time, as a native Android field is: no tap was seen to be lost that way.
+
+**Limits.** The bar is the one a Simulator held upright reports (D283); a physical iPhone, a Simulator held sideways and Android report none here. A point given as `x,y` is not moved.
+
+**Proof.** `daemon::a_tap_on_a_field_half_under_the_status_bar_goes_below_the_bar` and `text_is_not_typed_when_a_web_page_kept_focus_on_another_field`, red then green. Live (iOS 27.0 Simulator): before, the text replaced the other field's, `ok … verified`; after, it landed in the field asked for. A text area whose page cancels the focus on a tap: refused, nothing typed.
+
+## D852. `type --into` a field under the keyboard hides the keyboard first (2026-12-03)
+
+**Found** (iOS 27.0 Simulator, Safari). `type --into` a field the keyboard covered tapped its middle, on a key: a `P` went into the field that had focus. A `tap` on such an element already hid the keyboard first; `type` did not.
+
+**Choice.** `type --into` a covered field does what `tap` does: hides the keyboard, reads the field again, and goes on, saying `hid the keyboard, then typed`; a field still covered, or `--no-settle`, answers `off_screen` with nothing tapped.
+
+**Proof.** `daemon::text_for_a_field_under_the_keyboard_goes_in_once_the_keyboard_is_hidden` and `text_for_a_field_still_under_the_keyboard_is_not_typed_and_nothing_is_tapped`, red then green. Live (iOS 27.0 Simulator): after, `ok hid the keyboard, then typed into @e11 · verified`.
+
+## D876. Safari's Done is found on iOS 27's taller bar (2026-12-03)
+
+**Found** (iOS 27.0 Simulator, Safari, read through XCTest). `press hide-keyboard` failed with `this screen kept the keyboard`: the bar's Done ends 59 pt above the keys there, past the 48 pt a Done on the keyboard's bar may end, so the keyboard was dragged instead, which Safari keeps.
+
+**Choice.** A Done button that ends up to 64 pt above the keys counts (was 48).
+
+**Proof.** `map::tests::hiding_the_keyboard_taps_done_on_the_taller_bar_of_ios_27` with the observed bounds, red then green; live, `press hide-keyboard` closed it.
+
 ## D861. A replay keeps the crash of a reply it turns into a failure or sends again (2026-12-03, corrects D835)
 
 **Found.** D835's limits said that a failed step `--heal` finds again drops its crash. That was not so: `--heal` asks about the saved control before the step runs, which is a read, and the step runs once. The loss was elsewhere. A step saved as changing the screen whose successful reply changed nothing became the failure `it changed nothing this time`, and the reply's `crashed`, which the daemon counts as said, went with it. A replay that stops at crashes (`bisect`, `dev`) then took it for a failed step. A tap sent again to a Simulator that had dropped it replaced the first reply the same way.

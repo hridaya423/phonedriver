@@ -11497,3 +11497,154 @@ mod dropped {
         );
     }
 }
+
+const STATUS_BAR: Rect = Rect {
+    x: 0.0,
+    y: 0.0,
+    w: 360.0,
+    h: 48.0,
+};
+
+/// A web page scrolled so that its Notes field lies half under the status bar.
+fn notes_under_the_status_bar(notes: &str, focus_on_notes: bool) -> RawTree {
+    let (name_flags, notes_flags) = if focus_on_notes {
+        ("vVeE", "vVeEF")
+    } else {
+        ("vVeEF", "vVeE")
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.apple.mobilesafari","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.webkit.WebView","text":"Order","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":1,"w":1,"cls":"android.widget.EditText","text":"{notes}","desc":"Notes","b":[0,2,360,82],"f":"{notes_flags}","a":["tap"]}},
+        {{"p":1,"w":1,"cls":"android.widget.EditText","text":"Ada","desc":"Name","b":[0,300,360,360],"f":"{name_flags}","a":["tap"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// On an iOS 27 Simulator a textarea half under the status bar was tapped at its middle, which the status bar took:
+/// focus stayed on the field below, `type --into` replaced that one's text and answered `verified` (decision D851).
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_a_field_half_under_the_status_bar_goes_below_the_bar() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![notes_under_the_status_bar("", false)])
+            .with_system_bars(vec![STATUS_BAR]),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    ok(&d, "default", "act", tap_text("Notes")).await;
+    fake.on_gesture(|g| {
+        let at = g.fingers[0].first()?.at;
+        (at.y > STATUS_BAR.h).then(|| vec![notes_under_the_status_bar("", true)])
+    });
+    fake.on_text(|_| Some(vec![notes_under_the_status_bar("ring", true)]));
+    let params = json!({"action": {"kind": "type", "text": "ring", "into": {"text": "Notes"}}});
+    let r = ok(&d, "default", "act", params).await;
+    assert_eq!(r["verified"], true, "{r}");
+    let starts = starts(&fake);
+    assert_eq!(starts.len(), 2, "{starts:?}");
+    assert!(
+        starts.iter().all(|p| p.y > STATUS_BAR.h && p.y < 82.0),
+        "{starts:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn text_is_not_typed_when_a_web_page_kept_focus_on_another_field() {
+    let (source, fake) = FakeSource::with(vec![notes_under_the_status_bar("", false)]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let params = json!({"action": {"kind": "type", "text": "ring", "into": {"text": "Notes"}}});
+    let e = err(&d, "default", "act", params).await;
+    assert_eq!(e.data["code_name"], "refused", "{e:?}");
+    assert!(
+        e.message.contains("did not take focus") && e.message.contains("so nothing was typed"),
+        "{e:?}"
+    );
+    let calls = fake.calls();
+    assert!(
+        !calls.iter().any(|c| matches!(c, Call::Text(_))),
+        "{calls:?}"
+    );
+}
+
+/// A form whose Notes field the keyboard covers, with the Name field above it focused.
+fn notes_under_the_keyboard(notes: &str) -> RawTree {
+    let json = format!(
+        r#"{{"windows":[
+        {{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}},
+        {{"id":2,"type":"input_method","package":"com.google.ime","bounds":[0,500,360,800]}}],
+      "nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"Ada","desc":"Name","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{notes}","desc":"Notes","b":[0,600,360,660],"f":"vVeE","a":["tap","set_text"]}},
+        {{"p":-1,"w":2,"cls":"android.inputmethodservice.SoftInputWindow","b":[0,500,360,800],"f":"vVe"}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+fn notes_without_a_keyboard(notes: &str, focused: bool) -> RawTree {
+    let flags = if focused { "vVeEF" } else { "vVeE" };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"Ada","desc":"Name","b":[0,100,360,160],"f":"vVeE","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{notes}","desc":"Notes","b":[0,300,360,360],"f":"{flags}","a":["tap","set_text"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+fn type_into_notes() -> Value {
+    json!({"action": {"kind": "type", "text": "ring", "into": {"text": "Notes"}}})
+}
+
+/// On an iOS 27 Simulator `type --into` a text area under the keyboard tapped a key, which typed a letter into the
+/// field that had focus (decision D852).
+#[tokio::test(start_paused = true)]
+async fn text_for_a_field_under_the_keyboard_goes_in_once_the_keyboard_is_hidden() {
+    let (source, fake) = FakeSource::with(vec![notes_under_the_keyboard("")]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let watch = fake.clone();
+    tokio::spawn(async move {
+        loop {
+            if watch
+                .calls()
+                .contains(&Call::Button(phonedriver_core::device::Button::Back))
+            {
+                watch.set_tree(notes_without_a_keyboard("", false));
+                watch.push_frame(big_frame(1));
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    fake.on_gesture(|_| Some(vec![notes_without_a_keyboard("", true)]));
+    fake.on_text(|_| Some(vec![notes_without_a_keyboard("ring", true)]));
+    let r = ok(&d, "default", "act", type_into_notes()).await;
+    assert!(
+        r["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("hid the keyboard, then typed"),
+        "{r}"
+    );
+    assert_eq!(r["verified"], true, "{r}");
+    let starts = starts(&fake);
+    assert_eq!(starts.len(), 1, "{:?}", fake.calls());
+    assert_eq!(starts[0].y, 330.0, "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn text_for_a_field_still_under_the_keyboard_is_not_typed_and_nothing_is_tapped() {
+    let (source, fake) = FakeSource::with(vec![notes_under_the_keyboard("")]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(&d, "default", "act", type_into_notes()).await;
+    assert_eq!(e.data["behind_keyboard"], true, "{e:?}");
+    assert_eq!(
+        fake.calls(),
+        [Call::Button(phonedriver_core::device::Button::Back)],
+        "it tried to hide the keyboard, which stayed, and neither tapped nor typed"
+    );
+}
