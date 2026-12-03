@@ -9095,3 +9095,4 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 - **Whole run** on `50082162` (v0.2.0 `a2d82d55` merged): win-pc, the four packages with `--test-threads=4`: 2790 passed, 0 failed, 110 ignored; `clippy --locked --workspace --all-targets -D warnings` exit 0; `cargo fmt --all --check` clean.
 - **After merging v0.2.0 `7e678052`** (D855, D887; conflicts in the changelog and docs alone), `f70a0125`: clippy of the workspace exit 0, fmt clean, `-p phonedriver-android` 260 passed, 0 failed, 40 ignored, `--test all daemon:: ghost:: faults::` 442 passed, 0 failed. The whole run was not repeated on this tree.
 - **Linux** not run: nothing changed here depends on the host.
+- hunt-android round 5 merged (0f6b1345): win-pc whole run 2790 passed, 4 failed (files:: push/pull, all four at once under load); rerun of files:: and profiles:: on the same tree 26/26; clippy clean. hunt-android's own whole run 2790/0.
