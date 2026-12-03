@@ -704,10 +704,13 @@ fn not_found(query: &str, covered: Option<&Banner>) -> String {
     let Some(b) = covered else {
         return said;
     };
-    let thing = match (b.call, b.top) {
-        (true, _) => "an incoming call's banner".to_string(),
-        (false, true) => format!("a {} banner", b.who),
-        (false, false) => format!("a {} window", b.who),
+    let noun = if b.top { "banner" } else { "window" };
+    let thing = if b.call {
+        "an incoming call's banner".to_string()
+    } else if b.who.starts_with("the ") {
+        format!("{}'s {noun}", b.who)
+    } else {
+        format!("a {} {noun}", b.who)
     };
     let place = if b.top {
         "the top of the screen"
@@ -1152,6 +1155,22 @@ mod tests {
             "{text}"
         );
         assert!(!text.starts_with("Ask"), "{text}");
+    }
+
+    #[test]
+    fn a_cover_whose_name_has_its_own_article_is_said_without_a_second_one() {
+        let said = |top| {
+            not_found(
+                "Send",
+                Some(&Banner {
+                    who: "the home screen".into(),
+                    call: false,
+                    top,
+                }),
+            )
+        };
+        assert!(said(false).contains("; the home screen's window covers part of the screen,"));
+        assert!(said(true).contains("; the home screen's banner covers the top of the screen,"));
     }
 
     #[test]

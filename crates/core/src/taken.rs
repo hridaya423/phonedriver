@@ -173,6 +173,30 @@ pub fn over_front(tree: &RawTree, screen: Size) -> Option<Cover> {
 /// bars are left out. The window stays, so a tap into it is still not the app's. Android 17 draws that taskbar
 /// for a few seconds after a launch, and a saved flow read its going as the change a tap had made.
 pub fn leave_out_taskbar(tree: &mut RawTree) {
+    leave_out(tree, is_taskbar);
+}
+
+/// Takes a launcher's navigation bar out of a tree of the phone's own display, as the system's is left out:
+/// Android 17 draws three-button navigation in its launcher's window, and its Back, Home and Recents would answer
+/// for an app's own. A bar that holds anything else, such as a tablet's taskbar with apps on it, is kept.
+pub fn leave_out_navigation_bar(tree: &mut RawTree) {
+    leave_out(tree, |tree, w, screen| {
+        is_taskbar(tree, w, screen)
+            && tree
+                .nodes
+                .iter()
+                .filter(|n| n.window == w.id && (n.label.is_some() || !n.actions.is_empty()))
+                .all(|n| {
+                    n.resource_id.as_deref().is_some_and(|r| {
+                        [":id/back", ":id/home", ":id/recent_apps"]
+                            .iter()
+                            .any(|button| r.ends_with(button))
+                    })
+                })
+    });
+}
+
+fn leave_out(tree: &mut RawTree, unwanted: impl Fn(&RawTree, &RawWindow, Size) -> bool) {
     let screen = tree
         .windows
         .iter()
@@ -183,7 +207,7 @@ pub fn leave_out_taskbar(tree: &mut RawTree) {
     let bars: Vec<i32> = tree
         .windows
         .iter()
-        .filter(|w| is_taskbar(tree, w, screen))
+        .filter(|w| unwanted(tree, w, screen))
         .map(|w| w.id)
         .collect();
     if bars.is_empty() {
@@ -217,7 +241,10 @@ fn is_taskbar(tree: &RawTree, w: &RawWindow, screen: Size) -> bool {
 /// The first system window over the front application window, as `over_front` judges one, and where it lies.
 pub fn system_over_front(tree: &RawTree, screen: Size) -> Option<(Cover, Rect)> {
     let front = front_window(tree, screen)?;
-    over(tree, screen, front.id, |w| w.kind == "system").map(|w| (cover(tree, w), w.bounds))
+    over(tree, screen, front.id, |w| {
+        w.kind == "system" && !is_taskbar(tree, w, screen)
+    })
+    .map(|w| (cover(tree, w), w.bounds))
 }
 
 fn cover(tree: &RawTree, w: &RawWindow) -> Cover {
@@ -435,6 +462,61 @@ mod tests {
         let screen = Size { w: 411.0, h: 923.0 };
         assert_eq!(over_front(&tree, screen), None);
         assert!(covering(&tree, screen, &here(200.0, 890.0), None).is_some());
+    }
+
+    /// The launcher's window under an app on a phone's own display with three-button navigation (API 37), with
+    /// `extra` beside its three buttons.
+    fn three_buttons(extra: &str) -> RawTree {
+        let button = |id: &str, desc: &str, x: u32| {
+            format!(
+                r#"{{"p":0,"w":9,"cls":"android.widget.ImageView","id":"com.google.android.apps.nexuslauncher:id/{id}","desc":"{desc}","b":[{x},877,{},921],"f":"vVe","a":["tap"]}}"#,
+                x + 79
+            )
+        };
+        android(&format!(
+            r#"{{"windows":[{{"id":9,"type":"system","package":"com.google.android.apps.nexuslauncher","layer":2,"bounds":[0,875,411,923]}},
+                {{"id":1,"type":"application","package":"com.example","layer":0,"bounds":[0,0,411,923]}}],
+                "nodes":[{{"p":-1,"w":9,"cls":"android.widget.FrameLayout","b":[0,875,411,923],"f":"vVe"}},{},{},{}{extra},
+                {{"p":-1,"w":1,"cls":"android.widget.TextView","text":"Row","b":[0,100,360,150],"f":"vVe"}}]}}"#,
+            button("back", "Back", 48),
+            button("home", "Home", 165),
+            button("recent_apps", "Recents", 284),
+        ))
+    }
+
+    fn labels(tree: &RawTree) -> Vec<&str> {
+        tree.nodes
+            .iter()
+            .filter_map(|n| n.label.as_deref())
+            .collect()
+    }
+
+    #[test]
+    fn a_launchers_navigation_bar_gives_the_phones_own_display_no_elements() {
+        let screen = Size { w: 411.0, h: 923.0 };
+        let mut tree = three_buttons("");
+        assert_eq!(
+            system_over_front(&tree, screen),
+            None,
+            "it covers no target"
+        );
+        leave_out_navigation_bar(&mut tree);
+        assert_eq!(labels(&tree), ["Row"]);
+        assert_eq!(over_front(&tree, screen), None);
+        assert_eq!(system_over_front(&tree, screen), None);
+        assert!(
+            covering(&tree, screen, &here(200.0, 899.0), None).is_some(),
+            "a tap there presses Home"
+        );
+    }
+
+    #[test]
+    fn a_taskbar_with_an_app_on_it_keeps_its_elements() {
+        let mut tree = three_buttons(
+            r#",{"p":0,"w":9,"cls":"android.widget.TextView","desc":"Photos","b":[330,877,374,921],"f":"vVe","a":["tap"]}"#,
+        );
+        leave_out_navigation_bar(&mut tree);
+        assert_eq!(labels(&tree), ["Back", "Home", "Recents", "Photos", "Row"]);
     }
 
     #[test]

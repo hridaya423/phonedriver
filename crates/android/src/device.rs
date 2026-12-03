@@ -670,6 +670,8 @@ impl Device for AndroidDevice {
         tree.screen_off = reply["off"].as_bool().unwrap_or(false);
         if self.hidden_display.is_some() {
             phonedriver_core::taken::leave_out_taskbar(&mut tree);
+        } else {
+            phonedriver_core::taken::leave_out_navigation_bar(&mut tree);
         }
         crate::treecache::report(&self.trees, &self.info.id, &reply, &tree, self.density);
         if let Some(app) = web_view_app(&tree) {
