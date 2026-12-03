@@ -49,7 +49,13 @@ pub fn list(dcim: &Path, folder: Option<&str>, now: u64) -> Listing {
         None | Some("DCIM") => dcim.to_path_buf(),
         Some(f) => match f.strip_prefix("DCIM/") {
             Some(rest) => dcim.join(rest),
-            None => return Listing { now, files: vec![] },
+            None => {
+                return Listing {
+                    now,
+                    files: vec![],
+                    unnamed: 0,
+                };
+            }
         },
     };
     let mut found = Vec::new();
@@ -76,7 +82,11 @@ pub fn list(dcim: &Path, folder: Option<&str>, now: u64) -> Listing {
             })
         })
         .collect();
-    Listing { now, files }
+    Listing {
+        now,
+        files,
+        unnamed: 0,
+    }
 }
 
 /// The file of this Mac behind `path`, which `files::shared` made: an original under `dcim` that no link takes

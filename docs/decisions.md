@@ -10144,3 +10144,13 @@ Median of a retype into a focused field on an API 37 emulator, build before and 
 **Choice.** That answer of the agent reads `no field has input focus, so no text was set; tap the field, then type`.
 
 **Proof.** `-p phonedriver-android --lib map::tests::text_set_with_no_field_in_focus`, red then green. Not seen live after D920, which removed the way found to reach it.
+
+## D938. `files` says what is wrong with a name, and how many it left out for theirs (2026-12-03, amends D119 and D129)
+
+**Observed** (API 37 emulator). `files pull "Download/pd9 dev's.txt"` answered that the path was not under Download, Pictures or DCIM, which it was. A listing left the same file out without a word, so a folder holding only such files read `no files`.
+
+**Choice.** A pull under one of the three folders that names such a file says `cannot be pulled` and the rule it breaks. A listing counts the files it left out for their names and prints `left out for their names: N`.
+
+**Limits.** Hidden files are still not listed or counted. The count is Android's; the Simulator's photo library lists camera names only.
+
+**Proof.** `-p phonedriver-core --lib files::tests::a_pull_of_a_name`, `-p phonedriver --test all files::a_listing_says_how_many` and `--lib commands::tests::a_listing_names`, red then green. Live, emulator-5558: both replies as above.

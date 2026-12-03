@@ -5484,15 +5484,14 @@ fn listed(files: &[Value], r: &Value, folder: Option<&str>) -> String {
         .map(|f| f.line(now))
         .collect();
     let more = r["more"].as_u64().unwrap_or_default();
-    match (lines.is_empty(), folder) {
-        (true, Some(folder)) => return format!("no files in {folder}"),
-        (true, None) => {
-            return format!(
-                "no files in {}",
-                phonedriver_core::files::PULL_FROM.join(", ")
-            );
-        }
-        _ => {}
+    if lines.is_empty() {
+        let places = phonedriver_core::files::PULL_FROM.join(", ");
+        lines.push(format!("no files in {}", folder.unwrap_or(&places)));
+    }
+    if let Some(unnamed) = r["unnamed"].as_u64() {
+        lines.push(format!(
+            "left out for their names: {unnamed} (a name with a quote, `$` or a control character, or over 200 bytes, cannot be pulled)"
+        ));
     }
     if more > 0 {
         lines.push(format!("{more} more, older"));
@@ -8028,6 +8027,14 @@ fn run_daemon(trace: TraceOptions) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn a_listing_names_the_files_it_could_not_offer() {
+        let r = json!({"now": 0, "more": 0, "unnamed": 2});
+        let said = listed(&[], &r, Some("Download"));
+        assert!(said.contains("no files in Download"), "{said}");
+        assert!(said.contains("left out for their names: 2"), "{said}");
+    }
 
     #[test]
     fn the_orders_in_force_at_save_join_the_ones_a_step_was_recorded_with() {

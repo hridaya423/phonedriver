@@ -15,17 +15,21 @@ pub fn command(folder: Option<&str>) -> String {
     )
 }
 
-/// The files the command printed. A file a pull would refuse (a quote or a control character in its name) is left
-/// out, since it could not be asked for.
+/// The files the command printed. A file a pull would refuse (`files::name`) is left out, since it could not be
+/// asked for, and counted.
 pub fn parse(out: &str) -> Option<Listing> {
     let mut lines = out.lines();
     let now = lines.next()?.trim().parse().ok()?;
+    let mut unnamed = 0;
     let files = lines
         .filter_map(|line| {
             let mut parts = line.splitn(3, ' ');
             let modified = parts.next()?.parse().ok()?;
             let bytes = parts.next()?.parse().ok()?;
-            let path = shared(parts.next()?).ok()?;
+            let Ok(path) = shared(parts.next()?) else {
+                unnamed += 1;
+                return None;
+            };
             Some(Entry {
                 path: path.strip_prefix("/sdcard/")?.to_string(),
                 bytes,
@@ -33,7 +37,11 @@ pub fn parse(out: &str) -> Option<Listing> {
             })
         })
         .collect();
-    Some(Listing { now, files })
+    Some(Listing {
+        now,
+        files,
+        unnamed,
+    })
 }
 
 #[cfg(test)]
@@ -59,6 +67,7 @@ mod tests {
         assert_eq!(
             parse(out).unwrap(),
             Listing {
+                unnamed: 1,
                 now: 1_795_000_000,
                 files: vec![
                     Entry {

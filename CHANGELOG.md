@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`files` says why a name cannot be pulled, and counts the files a listing leaves out for their names** (Android, D938).
 - **Text set with no field in focus is said in words** (Android, D937), not as a connection error with a Java exception.
 - **`press landscape` on a lane no longer turns the phone's own screen** (Android, D936): it also left auto-rotate off there while saying nothing had turned. It is refused.
 - **A tap on a lane no longer lands in the lane's status bar** (Android, D920): a button or field half under it answered `ok` or failed to take text, and the app got nothing.

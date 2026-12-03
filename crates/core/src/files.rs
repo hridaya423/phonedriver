@@ -60,6 +60,8 @@ impl Entry {
 pub struct Listing {
     pub now: u64,
     pub files: Vec<Entry>,
+    /// Files left out because their name is one a pull refuses.
+    pub unnamed: usize,
 }
 
 /// `path` as a folder a listing may read: one of the three shelves or a folder under one, `DCIM/Camera`.
@@ -105,13 +107,14 @@ pub fn shared(path: &str) -> Result<String, String> {
         .find_map(|root| path.strip_prefix(root))
         .unwrap_or(path);
     let parts: Vec<&str> = inside.split('/').collect();
-    let allowed =
-        parts.len() >= 2 && PULL_FROM.contains(&parts[0]) && parts.iter().all(|p| name(p).is_ok());
-    if !allowed {
+    if parts.len() < 2 || !PULL_FROM.contains(&parts[0]) {
         return Err(format!(
             "{path:?} is not a file a pull may read: it takes a path under {}, such as `Download/report.pdf`",
             PULL_FROM.join(", ")
         ));
+    }
+    if let Some(why) = parts.iter().find_map(|p| name(p).err()) {
+        return Err(format!("{path:?} cannot be pulled: {why}"));
     }
     Ok(format!("/sdcard/{}", parts.join("/")))
 }
@@ -147,6 +150,17 @@ mod tests {
         ] {
             assert!(shared(refused).is_err(), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_pull_of_a_name_it_cannot_ask_for_says_what_is_wrong_with_the_name() {
+        for path in ["Download/it's.txt", "Download/a$b/c.pdf", "Pictures/.x.png"] {
+            let said = shared(path).unwrap_err();
+            assert!(said.contains("a quote, `$`"), "{said}");
+            assert!(!said.contains("such as"), "{said}");
+        }
+        let said = shared("Android/data/a'b").unwrap_err();
+        assert!(said.contains("such as `Download/report.pdf`"), "{said}");
     }
 
     #[test]

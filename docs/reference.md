@@ -2035,7 +2035,7 @@ phonedriver files list                                 # the 10 newest files of 
 phonedriver files list DCIM/Camera                     # the 50 newest of one folder
 ```
 
-Each transfer copies one file and prints a receipt: `ok copied cat.jpg to /sdcard/Pictures/cat.jpg, where the gallery shows it · 48213 bytes · sha256 ac40…`. A listing prints a line a file, newest first, `Download/invoice.pdf · 48213 bytes · 3m ago`, then how many older files it left out. The contents are never in a reply, a trace or a saved step.
+Each transfer copies one file and prints a receipt: `ok copied cat.jpg to /sdcard/Pictures/cat.jpg, where the gallery shows it · 48213 bytes · sha256 ac40…`. A listing prints a line a file, newest first, `Download/invoice.pdf · 48213 bytes · 3m ago`, then how many files it left out for a name that cannot be pulled (a quote, `$`, a control character, over 200 bytes) and how many older ones. The contents are never in a reply, a trace or a saved step.
 
 Android. An iOS Simulator lists and pulls its photo library (`files list`, `files pull DCIM/100APPLE/IMG_0005.JPG`) and takes no push; a physical iPhone answers `unsupported`.
 
