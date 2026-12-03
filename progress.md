@@ -9330,6 +9330,14 @@ Evidence, all this session:
 
 Whole runs on 4195f2f2 (local v0.2.0 aa01661a merged): win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` 3213 passed, 0 failed, 114 ignored; SDK tools 4, TypeScript 59, Python 60; Mac mini without `-p phonedriver-android` 3007 passed, 0 failed, 124 ignored; workspace and no-android clippy clean on both; fmt clean; packaging tests 20 passed.
 
+## 2026-12-03: `hunt-android` round 8 (round 7's loose ends)
+
+- **R4, reported, not fixed** (it is in `daemon/android.rs`, the roaming agent's): `AdbSource::identify` asks every connected device who it is, and waits up to 5 s for a silent one, once the named device has a network connection, or while any silent network connection is listed. A throwaway test on v0.2.0: 5.007 s beside a silent emulator, 34 µs within the 30 s its silence is kept, 1.2 ms with no network connection anywhere.
+- **A `clear` while the keyboard slid in** (D917): reproduced under guest load. The tree held the field, marked as not visible to the user, with no keyboard window yet. Live, old and new build in turn: 6 of 31 failed against 0 of 23.
+- **Back, Home and Recents reappearing as the keyboard slid in** (D918, a hole in D913): the keyboard's window, still below the screen, stretched the screen the bar was judged by. Live: 5 of 30 reads against 0 of 30.
+- **D921 on Android** after the merge, API 37, both navigation modes: retype, replace, `--append`, `clear` and a fresh field all landed in the testbed's log; `type --into` right after a keyboard-raising tap under load, 10 of 10.
+- **Whole run** on `8524406e` (v0.2.0 `3a58b04c` merged): win-pc, the four packages with `--test-threads=4`: 2857 passed, 0 failed, 110 ignored; `clippy --locked --workspace --all-targets -- -D warnings` and `clippy --locked -p phonedriver --no-default-features --all-targets -- -D warnings` exit 0; `cargo fmt --all --check` clean. Linux not run: nothing changed here depends on the host.
+
 ## 2026-12-03: `roaming-fix`, a reviewer's three blockers on roaming (D926 to D934)
 
 Branch `v5/roaming-fix` from `20418e12` (the tree of the published `d471139e`). Tests that use the fake adb server are in `crates/cli/tests/roaming.rs`.

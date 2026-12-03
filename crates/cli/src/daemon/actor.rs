@@ -125,6 +125,10 @@ const TOGGLE_WAIT: Duration = Duration::from_secs(3);
 const CONFIRM_WAIT: Duration = Duration::from_secs(1);
 const MAX_CHECKBOXES: usize = 16;
 const TREE_STEP: Duration = Duration::from_millis(100);
+/// How long a target the agent saw is waited for while the tree still holds it in its place but marks it as not
+/// visible to the user. An API 37 emulator under load did so to the fields at the bottom while a keyboard slid in,
+/// for about a second, before it listed the keyboard.
+const HIDDEN_WAIT: Duration = Duration::from_secs(3);
 /// How long a settle about to say `no change` waits for frames the device says it presented and the video has not
 /// delivered (decision D284). On the API 37 emulator under load, such frames arrived up to 5 s late; this many
 /// seconds covered tap 33 of the second pass's trace, and past it the reply says the video is behind.
