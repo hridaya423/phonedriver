@@ -244,6 +244,7 @@ impl Actor {
         s: &mut Session,
         field: Option<&Element>,
         had_focus: Option<Ref>,
+        clearing: bool,
     ) -> Result<(), Error> {
         let Some(want) = self.typing_app(s) else {
             return Ok(());
@@ -283,9 +284,13 @@ impl Actor {
                 } else {
                     "took focus"
                 };
+                let (done, then) = match clearing {
+                    true => ("cleared", "clear"),
+                    false => ("typed", "type"),
+                };
                 return Err(Error::Refused {
                     detail: format!(
-                        "{name} {did} after the tap, so nothing was typed; look at the screen, then type again"
+                        "{name} {did} after the tap, so nothing was {done}; look at the screen, then {then} again"
                     ),
                 });
             }
@@ -1672,6 +1677,11 @@ impl Actor {
                 let followed = self
                     .focused_by_tap(s, r.element.as_ref(), had_focus, at, true)
                     .await?;
+                if self.asks_front_each_touch() {
+                    let field = followed.as_ref().or(r.element.as_ref());
+                    self.focus_stayed(s, field, had_focus, true).await?;
+                    self.still_typing_into(s).await?;
+                }
                 device
                     .text(TextInput::SetValue(String::new()))
                     .await
@@ -1966,7 +1976,8 @@ impl Actor {
                         field = Some(f);
                     }
                     if self.asks_front_each_touch() {
-                        self.focus_stayed(s, field.as_ref(), had_focus).await?;
+                        self.focus_stayed(s, field.as_ref(), had_focus, false)
+                            .await?;
                     }
                     self.lap("focus", focus);
                 }

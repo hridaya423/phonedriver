@@ -1564,20 +1564,26 @@ async fn text_is_not_sent_once_the_tap_for_it_left_the_app_or_did_not_give_the_f
             "did not take focus",
         ),
     ];
-    for (case, before, after, said) in cases {
+    let typed = json!({"action": {"kind": "type", "text": "stray", "mode": "keys",
+        "into": {"text": "Email"}}});
+    let cleared = json!({"action": {"kind": "clear", "target": {"text": "Email"}}});
+    for ((case, before, after, said), (params, nothing)) in cases.iter().flat_map(|c| {
+        [
+            (c.clone(), (typed.clone(), "nothing was typed")),
+            (c.clone(), (cleared.clone(), "nothing was cleared")),
+        ]
+    }) {
         let (source, fake) =
             FakeSource::of(FakeDevice::new(vec![before]).with_id("ios:00000000-FAKE"));
         let (d, _home) = daemon(source);
         ok(&d, "default", "snapshot", json!({})).await;
         fake.on_gesture(move |_| Some(after.clone()));
-        let params = json!({"action": {"kind": "type", "text": "stray", "mode": "keys",
-            "into": {"text": "Email"}}});
-        let e = err(&d, "default", "act", params).await;
+        let e = err(&d, "default", "act", params.clone()).await;
         assert!(e.message.contains(said), "{case}: {e:?}");
-        let nothing = ["nothing was typed", "nothing more was sent"];
+        let nothing = [nothing, "nothing more was sent"];
         assert!(
             nothing.iter().any(|n| e.message.contains(n)),
-            "{case}: {e:?}"
+            "{case} {params}: {e:?}"
         );
         assert!(
             !fake.calls().iter().any(|c| matches!(c, Call::Text(_))),
