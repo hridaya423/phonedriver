@@ -9544,3 +9544,12 @@ Evidence: red then green on win-pc, `daemon::a_tap_on_the_view_that_closes_a_pop
 - iOS 26.5 Simulator (the build before the merge): the same four popup closes at the same two points, and `-tab offers` once per kind with the same results.
 - Whole run on 0d162597 (local v0.2.0 e72e45c7 merged), win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2914 passed, 0 failed, 111 ignored; both clippys clean; SDK tools 4, TypeScript 59, Python 60. The Mac mini whole run was not done: 3.8 GB free there, under the 4 GB floor.
 
+## 2026-12-03: beam B1, an addition through Safari's closed address bar (branch v5/beam-append, D959)
+
+`type --append` into the closed bar left only the typed text in the field and answered `verified`. The field is now read again after the tap, a Simulator's append into a native field is set on the field as the old text and the new, a field its tap changed gets nothing where that cannot be done, and an addition is verified only as old text then new.
+
+Red then green. win-pc, first six `opened_fields::` tests against the code before: 6 failed, 1 control passed (`left: "ZZ"`; `verified: true` for a replaced address). Mac mini, one iOS 26.5 Simulator this run created and deleted, closed bar, a local server counting what arrived. Before (v0.2.0 e72e45c7): 100 and 633 characters, `verified: true`, the field read 2 characters; `--submit` never reached the server; the `--secret` form was refused (`could not be set`). After (the branch, 4f9bc35f): 100 characters, plain verified with the server asked for the address and `ZZ`; `--submit` the same request; `--secret` verified, asked for the address and the secret. 633 characters, all three refused, 0 requests, the field kept, Enter then asked for all of it. No 4-character piece of the secret in 50 replies or in the home's files (the runner's build folder left out).
+
+Tried and dropped: moving the caret. Through the runner, left, right and down arrows, with and without Command, and one or two taps at the field's end left Safari's selection as it was.
+
+Not run: a physical device, Chrome's omnibox on Android, an already opened and selected field live (the fake device holds it).
