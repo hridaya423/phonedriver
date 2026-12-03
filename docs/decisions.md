@@ -9142,3 +9142,15 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Evidence.** `cargo test --locked -p phonedriver-video --lib -- pictures_ffmpeg` before the change: `openh264` gave 95 pictures whose hash was not ffmpeg's (the Mac mini). After it, on win-pc and the Mac mini, `h264::tests::openh264_gives_the_pictures_ffmpeg_gives_on_a_capture_of_the_ios_stream` passes: all three planes of all 95 pictures of the iPad capture.
 
 **Limits.** Proven on one iPad capture. Not run on Linux; its `openh264` is the same source.
+
+## D839. On a physical iPhone the runner ends an app, and a restart that cannot end it fails (2026-12-03)
+
+**Found.** On the runner tier `launch --restart` of the test iPhone answered `ok restarted` 10 times of 10 while the testbed logged no new process, only background and foreground. `Device::app_op` was for Simulators only, and the daemon dropped its error.
+
+**Choice.** The runner has a `terminate` op (`XCUIApplication terminate`, then the app's state is checked), and `app_op(Stop)` on a physical iPhone sends it, so `apps stop` works there too. The daemon fails a restart whose stop failed, saying the app was not restarted; only a device that says it cannot stop apps at all is launched anyway, since the no-install tier ends the app as it launches it. `simctl terminate` of an app that is not running (exit 3) counts as ended.
+
+**Rejected.** Ending it from the host over CoreDevice's app service: the runner tier also drives older iPhones and phones off a cable, and the runner is already on the phone.
+
+**Evidence.** Red then green: `device::tests::lost_runner::stopping_an_app_on_a_phone_asks_the_runner_to_end_it` failed with `Unsupported`, and `daemon::a_restart_whose_stop_fails_does_not_say_the_app_was_restarted` got `restarted Calculator` (win-pc). EVIDENCE839
+
+**Limits.** `apps clear`, `uninstall` and `install` stay unimplemented on a physical iPhone.

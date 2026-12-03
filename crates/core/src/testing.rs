@@ -180,6 +180,7 @@ pub struct FakeDevice {
     gesture_failures: Mutex<Vec<Error>>,
     launch_failures: Mutex<Vec<Error>>,
     page_failures: Mutex<Vec<Error>>,
+    app_op_failures: Mutex<Vec<Error>>,
     after_shot: Mutex<Option<Vec<RawTree>>>,
     order: Mutex<Vec<&'static str>>,
     scrolls: std::sync::atomic::AtomicUsize,
@@ -333,6 +334,7 @@ impl FakeDevice {
             gesture_failures: Mutex::new(Vec::new()),
             launch_failures: Mutex::new(Vec::new()),
             page_failures: Mutex::new(Vec::new()),
+            app_op_failures: Mutex::new(Vec::new()),
             after_shot: Mutex::new(None),
             order: Mutex::new(Vec::new()),
             scrolls: Default::default(),
@@ -413,6 +415,11 @@ impl FakeDevice {
     /// The next `gesture()` and `scroll()` calls fail with these errors, in order, after the screen has changed.
     pub fn fail_gestures(&self, errors: Vec<Error>) {
         *lock(&self.gesture_failures) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `app_op()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_app_ops(&self, errors: Vec<Error>) {
+        *lock(&self.app_op_failures) = errors.into_iter().rev().collect();
     }
 
     /// The next `launch()` calls fail with these errors, in order, before one succeeds.
@@ -2041,6 +2048,9 @@ impl Device for FakeDevice {
     }
 
     async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
+        if let Some(e) = lock(&self.app_op_failures).pop() {
+            return Err(e);
+        }
         self.record(Call::AppOp(op, app.clone()))
     }
 

@@ -944,7 +944,7 @@ impl IosDevice {
             Host::Simulator => Ok(()),
             Host::Cable(_) | Host::Network | Host::Tunnel(_) => Err(Error::Unsupported {
                 op: Op::App,
-                reason: "installing, stopping or removing apps on a physical iPhone is not implemented",
+                reason: "installing or removing apps and clearing their data on a physical iPhone is not implemented",
             }),
         }
     }
@@ -2347,11 +2347,20 @@ impl Device for IosDevice {
     }
 
     async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
+        if matches!(op, AppOp::Stop) && !matches!(self.host, Host::Simulator) {
+            let _busy = Busy::new(&self.activity);
+            self.request(Op::App, json!({"op": "terminate", "bundle_id": app.0}))
+                .await?;
+            return Ok(());
+        }
         self.simulator_only()?;
         match op {
-            AppOp::Stop => {
-                simctl(&["terminate", &self.udid, &app.0]).await?;
-            }
+            AppOp::Stop => match simctl(&["terminate", &self.udid, &app.0]).await {
+                Err(Error::Transport { detail }) if nothing_to_end(&detail) => {}
+                ended => {
+                    ended?;
+                }
+            },
             AppOp::ClearData => {
                 let _ = simctl(&["terminate", &self.udid, &app.0]).await;
                 let dir = simctl(&["get_app_container", &self.udid, &app.0, "data"]).await?;
@@ -2970,6 +2979,11 @@ fn names_a_mac_file(url: &str) -> bool {
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
 }
 
+/// `simctl terminate` exits 3, "found nothing to terminate", for an app that is not running.
+fn nothing_to_end(simctl_error: &str) -> bool {
+    simctl_error.starts_with("simctl terminate exited with exit status: 3:")
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -3533,6 +3547,18 @@ done
         }
     }
 
+    #[test]
+    fn an_app_that_was_not_running_counts_as_ended_and_other_failures_do_not() {
+        let said = |code| {
+            format!("simctl terminate exited with exit status: {code}: An error was encountered")
+        };
+        assert!(nothing_to_end(&said(3)));
+        assert!(!nothing_to_end(&said(4)));
+        assert!(!nothing_to_end(
+            "cannot run xcrun simctl (is Xcode installed?): no"
+        ));
+    }
+
     mod lost_runner {
         use super::*;
         use crate::runner::{Token, fake};
@@ -3627,6 +3653,17 @@ done
             phone.gesture(tap()).await.unwrap();
             let _ = phone.landed().await;
             assert_eq!(asked(&mut received), ["gesture", "landed"]);
+        }
+
+        #[tokio::test]
+        async fn stopping_an_app_on_a_phone_asks_the_runner_to_end_it() {
+            use phonedriver_core::device::{AppOp, Device};
+            let (phone, mut received, _home) = phone("STOP", "answers").await;
+            phone
+                .app_op(AppOp::Stop, &AppId("com.example".into()))
+                .await
+                .unwrap();
+            assert_eq!(asked(&mut received), ["terminate"]);
         }
 
         #[tokio::test]

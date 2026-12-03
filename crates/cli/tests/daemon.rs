@@ -5473,6 +5473,36 @@ async fn a_launch_whose_app_starts_slowly_still_settles_after_it_starts() {
     assert_eq!(r["summary"], "launched Calculator", "{r}");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_restart_whose_stop_fails_does_not_say_the_app_was_restarted() {
+    let (source, fake) = installed();
+    let (d, _home) = daemon(source);
+    fake.fail_app_ops(vec![Error::Transport {
+        detail: "the app is still running".into(),
+    }]);
+    let e = d
+        .call(
+            "default",
+            "act",
+            act_with(json!({"kind": "launch", "app": "Calculator", "restart": true})),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        e.message.contains("not restarted") && e.message.contains("still running"),
+        "{}",
+        e.message
+    );
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|c| matches!(c, Call::Launch(_) | Call::Relaunch(_))),
+        "{:?}",
+        fake.calls()
+    );
+}
+
 /// Issue #51: stopping the app was not enough. A screen another package had put in its task stayed in front of
 /// every restart, so the launch itself asks for the first screen.
 #[tokio::test(start_paused = true)]

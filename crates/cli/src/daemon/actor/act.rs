@@ -1074,9 +1074,19 @@ impl Actor {
                 let started = self.begin_action();
                 if restart {
                     let t = Instant::now();
-                    // `simctl terminate` exits 3 ("found nothing to terminate") when the app is not running, and
-                    // such an app opens on its first screen anyway.
-                    let _ = device.app_op(AppOp::Stop, &found.id).await;
+                    // A device with no way of its own to end an app ends it as it launches it afresh.
+                    match device.app_op(AppOp::Stop, &found.id).await {
+                        Ok(()) | Err(Error::Unsupported { .. }) => {}
+                        Err(Error::Transport { detail }) => {
+                            return Err(Error::Transport {
+                                detail: format!(
+                                    "{} was not restarted, since it could not be ended: {detail}",
+                                    found.name
+                                ),
+                            });
+                        }
+                        Err(e) => return Err(e),
+                    }
                     self.lap("stop", t);
                 }
                 let t = Instant::now();
