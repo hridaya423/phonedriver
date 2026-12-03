@@ -1668,7 +1668,7 @@ impl Actor {
                 let replace = into.is_some() && !append;
                 let mut held = field
                     .as_ref()
-                    .and_then(|f| f.value.clone())
+                    .and_then(|f| f.value_read().map(str::to_string))
                     .filter(|v| !v.is_empty());
                 let mut wipe = replace && held.is_some() && mode != TypeMode::Set;
                 self.typing = Some(Typing::new(
@@ -1722,7 +1722,7 @@ impl Actor {
                                 before.r#ref == f.r#ref
                                     && f.bounds.w > before.bounds.w * PAGE_ZOOMED
                             });
-                        held = f.value.clone().filter(|v| !v.is_empty());
+                        held = f.value_read().filter(|v| !v.is_empty()).map(str::to_string);
                         wipe = replace && held.is_some() && mode != TypeMode::Set;
                         field = Some(f);
                     } else if !in_page
@@ -1905,7 +1905,7 @@ impl Actor {
                     Expect::Appended {
                         before: field
                             .as_ref()
-                            .and_then(|f| f.value.clone())
+                            .and_then(|f| f.value_read().map(str::to_string))
                             .unwrap_or_default(),
                         text: text.clone(),
                     }
@@ -2271,7 +2271,7 @@ impl Actor {
             let Some(i) = now.index_of(field) else {
                 return Ok(None);
             };
-            let value = now.elements[i].value.clone().unwrap_or_default();
+            let value = now.elements[i].value_read().unwrap_or_default().to_string();
             if value.is_empty() || !cut_from(held, &value) {
                 return Ok(None);
             }

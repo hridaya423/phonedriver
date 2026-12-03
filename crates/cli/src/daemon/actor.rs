@@ -2466,7 +2466,7 @@ fn approved_summary(summary: String, note: Option<&str>) -> String {
 fn field_shows(now: Option<&Rendered>, field: Option<Ref>, text: &str) -> bool {
     now.zip(field)
         .and_then(|(n, r)| n.index_of(r).map(|i| &n.elements[i]))
-        .is_none_or(|e| e.value.as_deref().unwrap_or_default() == text)
+        .is_none_or(|e| e.value_read().unwrap_or_default() == text)
 }
 
 /// The field offers to have its text set and is not in a web page, whose fields keep paste and keys.

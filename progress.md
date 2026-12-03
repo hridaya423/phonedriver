@@ -8725,6 +8725,21 @@ Not run: any physical device.
 **Tests.** win-pc: `watchphone::`, `secret_property::`, `farm::every_command`, `app_scope::` 51 passed, lib `watchphone::` 6, `phonedriver-android` lib 194, clippy `--workspace --all-targets -D warnings` clean. Mac mini: the same filter 53 passed, lib 6, android lib 199, clippy clean. No whole run.
 - 02:35 merge: watchphone review fixes (9ff1c921, D788, D804-D806) into v0.2.0 on top of the ci2 merge; whole runs win-pc and mini green for both (cli 1532/1557 passed, 0 failed), clippy, fmt, sdk ts 59, py 60.
 
+## secrets: a value iOS cut at 512 UTF-16 units is marked (branch v5/beam, D802)
+
+`--json snapshot` showed the part of a `--secret` before iOS's cut. A value of exactly 512 units now ends with `…` where an iOS tree is read (`RawTree::from_ios_json`: Simulator, runner, the tier with nothing installed, alerts), flagged `CUT`; what compares or retypes a value takes it without the mark. `ios-runner` is unchanged: the emoji across units 511 and 512 is hunt-ios's, and the mark expects it to hand over 512 units with U+FFFD in place of the half.
+
+Red then green on win-pc. Before the mark: `secret_property::` 3 of 4 failed (`step 0 (a read of a value iOS cut): the reply holds the secret Cu0Qz7kW`), and 2 of 5 `cut_values::`. With the mark alone all 5 `cut_values::` failed (512 typed read as unverified, set mode wrote `…` into the field, `set` retyped, `assert value` failed). Fixed: `cut_values`, `secret_property` and `beam` 38 passed, 1 ignored. `breaks.py B19-a-value-ios-cut-is-not-marked`: 3 of 4 `secret_property::` failed.
+
+Live, one iOS 26.5 Simulator this run created and deleted (Mac mini), the build without the mark and with it, translator and XCTest: a 20-character secret from character 500 of an address, in Safari's open field. `--json snapshot` 12 of 20 shown before, `•••…` and `CUT` after. Neither build showed its first 4 characters in `snapshot`, `find`, `check`, the replies of `open`, `tap`, `save`, `why`, or any of the 1,970 files under the home (full trace, saved steps, `why` page). Translator, both builds: 512 typed `verified`; `check --equals` with the 512 iOS gave passed; a cut value replaced by a short one `verified`.
+
+Found, older than the mark, same on both builds, not fixed (QUEUE): `type --secret --append` into Safari's field holding a 600-character address lost the 81 characters past unit 512 and answered `ok` (a local server was asked for 527); typing 600 characters there is refused after 528.
+
+Whole runs on 4c313453 (v0.2.0 01299c29 merged): win-pc (`phonedriver`, `-core`, `-android`, `-video`) 2699 passed, 0 failed, 107 ignored; Mac mini (`phonedriver`, `-ios`) 2349 passed, 0 failed, 123 ignored; clippy `-D warnings` clean on both; `cargo fmt --all --check` clean; node 29 of 29.
+
+Not run: any physical device, so no iPhone's value was measured.
+- 02:47 merge: beam cut marking (a1ea1f5f, D802: an iOS value of 512 UTF-16 units is marked cut, so a secret split by the cut is masked; property case and break B19) into v0.2.0; tree equals the branch head, whose whole runs passed on 01299c29 (win-pc 2699, mini 2308+, 0 failed).
+
 ## 2026-12-03 v5/push: the fresh review's three crash push faults (D834 to D837)
 
 - **Reproduced first** on an API 37 emulator with a binary of v0.2.0 6666309d. A batch on a button that blocks the main thread replied 4.81 s after `am_anr`, 0.40 s after the app's hang ended. After `am crash`, the next `launch` named it in no reply (nor the `press home` after), a tap that then failed did not, and a crash of Settings in the background was never said. `batch 'tap "Send"' 'press back'` named the planted crash in no reply, push on and off. The reviewer's third case, `press home` after `am crash`, was said in my run.
@@ -8733,3 +8748,6 @@ Not run: any physical device.
 - **Live** (emulator-5562, API 37, my testbed 88908c613954ecd6): ANR batches 5 of 5 and `set` 3 of 3 replied 0.09 to 0.16 s after `am_anr`, 4.27 to 4.38 s before the hang ended; `am crash` then `launch`, a failing `tap`, `press home`, and `snapshot` then `launch` each said it once; Settings' crash was said by the next `swipe up` on Settings; the batch crash is under step 1 in text and `--json` with push on and off, the base binary beside it naming nothing with push off. 0 watchdogs. The guest's testbed (b7d5a55ed885f303) was put back and my files removed.
 - **Disk and a dead guest.** win-pc's C: had 1.6 GB free. emulator-5562 exited at 01:46:06 mid-run (host `gfxstream`: `Failed to restore previous context: 1229`, `-gpu host`), and the restart refused for lack of space. I removed only my own `push/target` and four old binaries, told the orchestrator, and restarted it once space was free. D837.
 - **Not proven:** a hang declared while a call is still looking for its target (not raced, D834's limit); the printed `data.fault` over a live MCP connection (unit tests cover the text); a physical device; the Mac mini (under its disk line, no builds).
+- **Merged v0.2.0** 01299c29 (my action wrapper and D741's dropped-connection wrapper are now one `act` around `act_through`) and then 77363c6f (D802; its secrets break kept the number B19, mine is B20). Whole run on 12b5694c, win-pc: 2707 passed, 0 failed, 107 ignored (13 binaries); `PROPTEST_CASES=60 guard_property::` 16 passed; clippy clean. `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed (182 s) and B1 and the crash break failed the property, on the tree before the merges.
+- **Live again on 12b5694c** (emulator-5570, API 37): the whole reproduction as above, and ANR batches 5 of 5 and `set` 3 of 3 at 0.09 to 0.22 s after `am_anr`. 0 watchdogs, the guest up at the end; its testbed (378ba11a5fab3c4a) put back and my files removed.
+

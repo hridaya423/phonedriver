@@ -7,6 +7,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **A crash during a `batch` is named under its step** (D836): no reply of a batch named it, in text or `--json`.
 - **A pushed crash is no longer used up by a reply that did not print it** (D835, with `PHONEDRIVER_CRASH_PUSH=1`): a `launch` after a crash, a tap that failed because the app was gone, and a crash of another app in the background were lost. A failed action now prints it after its hint.
 - **A `batch` or `set` whose app stops answering replies at once** (D834, with `PHONEDRIVER_CRASH_PUSH=1`): it read the blocked app's screen once more and replied only when the app answered again (4.81 s after Android's declaration, now 0.09 to 0.16 s on an API 37 emulator).
+- **A secret that iOS cut in two no longer shows** (D802): iOS hands over the first 512 characters of a value and says nothing of the rest, so `--json snapshot` printed the part of a `--secret` that came before the cut. Such a value now ends with `…`, and the secret is masked up to it.
 - **A Simulator you shut down stays shut down** (D797): with the daemon holding it, `simctl shutdown` was followed within 5 s by phonedriver booting it again for its XCTest runner.
 - **A Simulator just booted stays on the fast reads** (D795): its first read found no app in front yet, and the whole session moved to XCTest, about 15 s more before the first reply.
 - **A snapshot no longer prints an element id that holds a UUID** (D796): Safari held sideways spent 150 characters on each tab.

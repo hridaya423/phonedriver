@@ -430,8 +430,8 @@ impl Actor {
         if let Some(held) = field
             .as_ref()
             .filter(|e| !secure && !is_secure(e))
-            .and_then(|e| e.value.clone().or(Some(String::new())))
-            .filter(|held| *held == f.value)
+            .filter(|e| e.value_read().unwrap_or_default() == f.value)
+            .map(|e| e.value.clone().unwrap_or_default())
         {
             let result = FieldResult {
                 field: label.to_string(),
@@ -932,6 +932,7 @@ impl Actor {
             check::Reading {
                 name: String::new(),
                 value: Some(shown.to_string()),
+                cut: false,
                 whole: None,
             }
             .equals(&f.value)

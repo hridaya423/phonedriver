@@ -1,7 +1,7 @@
 //! What `beam` reads from the device it takes from (decisions D712, D716, D801, D815). What holds text given with `secret` is
 //! never handed back: the reply says `secret` instead, so none of it can reach the other device.
 
-use phonedriver_core::raw::RawNode;
+use phonedriver_core::raw::{IOS_VALUE_UNITS, RawNode};
 
 use super::*;
 use crate::wire::{BeamRead, BeamReadParams};
@@ -20,9 +20,6 @@ const CLOSE_AGAIN: Duration = Duration::from_millis(600);
 // `beam` at once sends it, was dropped in 3 rounds of 3, and the bar stood as before.
 const TAP_AGAIN: Duration = Duration::from_secs(1);
 const BAR_STEP: Duration = Duration::from_millis(50);
-// Seen on the iOS 26.5 Simulator, through the accessibility translator and through XCTest: a field's value arrives as
-// its first 512 UTF-16 units, with nothing to say that it was cut (decision D801).
-const CUT_AT: usize = 512;
 const OTHERS: &str = "`beam` also takes `clipboard` or `screenshot`";
 
 fn node<'a>(tree: &'a RawTree, id: &str) -> Option<&'a RawNode> {
@@ -31,16 +28,18 @@ fn node<'a>(tree: &'a RawTree, id: &str) -> Option<&'a RawNode> {
     })
 }
 
-fn address_in(tree: &RawTree) -> Option<String> {
-    let value = node(tree, OPEN_FIELD)?.value.as_deref()?;
+/// What Safari's open field holds, and whether iOS cut it.
+fn address_in(tree: &RawTree) -> Option<(String, bool)> {
+    let field = node(tree, OPEN_FIELD)?;
     // Safari starts the text of its closed bar with a left-to-right mark.
-    Some(value.trim_start_matches('\u{200e}').to_string())
+    let url = field.value.as_deref()?.trim_start_matches('\u{200e}');
+    Some((url.to_string(), field.flags.contains(NodeFlags::CUT_VALUE)))
 }
 
 /// What Safari's open field held. Of a value that may have been cut nothing is handed on: its end is unknown, and a
 /// secret that the cut split would pass the check for the whole of it.
-fn safaris(url: &str, opened: bool) -> Value {
-    if url.encode_utf16().count() >= CUT_AT {
+fn safaris((url, cut): (String, bool), opened: bool) -> Value {
+    if cut || url.encode_utf16().count() >= IOS_VALUE_UNITS {
         json!({"cut": true, "app": "Safari", "opened": opened})
     } else {
         json!({"url": url, "app": "Safari", "opened": opened})
@@ -153,7 +152,7 @@ impl Actor {
             )));
         }
         if let Some(url) = address_in(&tree) {
-            return Ok(safaris(&url, false));
+            return Ok(safaris(url, false));
         }
         let began = Instant::now();
         let mut tapped: Option<(Role, Instant)> = None;
@@ -195,7 +194,7 @@ impl Actor {
             tokio::time::sleep(BAR_STEP).await;
             tree = device.tree().await?;
         };
-        Ok(safaris(&url, true))
+        Ok(safaris(url, true))
     }
 
     /// Whether the field is still open when the wait for it ends.
