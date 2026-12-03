@@ -1600,7 +1600,10 @@ async fn android_plain_text_stays_out_of_a_password_field_that_a_tap_brought_up(
         json!({"action": {"kind": "type", "text": "mine", "into": {"text": "Email"}}}),
     )
     .await;
-    assert!(e.message.contains("secret"), "{e:?}");
+    assert!(
+        e.data["hint"].as_str().unwrap().contains("--secret"),
+        "{e:?}"
+    );
     assert!(texts(&fake).is_empty(), "{:?}", fake.calls());
 }
 
@@ -3801,8 +3804,10 @@ async fn plain_text_is_refused_in_a_password_field_and_nothing_is_typed() {
     assert_eq!(e.code, -32020, "{e:?}");
     assert_eq!(e.data["code_name"], "secret_field");
     assert!(e.message.contains("password"), "{}", e.message);
-    assert!(e.message.contains("--secret"), "{}", e.message);
-    assert!(e.message.contains("secret"), "{}", e.message);
+    assert!(
+        e.data["hint"].as_str().unwrap().contains("--secret"),
+        "{e:?}"
+    );
     assert!(!e.to_json().to_string().contains("hunter2"));
     assert!(!trace_text(home.path()).contains("hunter2"));
     assert!(
@@ -4028,7 +4033,7 @@ async fn a_batch_refuses_plain_text_for_a_password_field_and_says_what_to_do() {
     .await;
     assert_eq!(r["failed"]["error"]["code"], -32020, "{r}");
     assert!(
-        r["failed"]["error"]["message"]
+        r["failed"]["error"]["data"]["hint"]
             .as_str()
             .unwrap()
             .contains("--secret"),

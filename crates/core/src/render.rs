@@ -424,11 +424,8 @@ impl Rendered {
             .filter(|(i, _)| self.is_unlabeled(*i) && self.shown_id(&self.elements[*i]).is_none())
             .count();
         if bare > 0 {
-            let _ = write!(
-                out,
-                "\nhint: {} with no label: `phonedriver screenshot --unlabeled` shows them",
-                plural(bare as u64, "control")
-            );
+            out.push('\n');
+            out.push_str(&unlabeled_hint(bare, "control"));
         }
         if self.header.cut {
             out.push_str("\nhint: this screen was read in part, so some elements are not listed; `phonedriver screenshot` shows them, and `tap x,y` taps a point on the picture");
@@ -877,6 +874,13 @@ pub(crate) fn list_size(e: &Element) -> Option<String> {
         (1, cols) => plural(cols.into(), "column"),
         (rows, cols) => format!("{rows}x{cols} cells"),
     })
+}
+
+pub(crate) fn unlabeled_hint(bare: usize, what: &str) -> String {
+    format!(
+        "hint: {} with no label: `phonedriver screenshot --unlabeled` shows them",
+        plural(bare as u64, what)
+    )
 }
 
 /// `1 time`, `2 times`.

@@ -46,6 +46,16 @@ pub enum NoChange {
 }
 
 impl NoChange {
+    /// The next step worth taking after this reason, in the command line's words.
+    pub fn hint(&self) -> Option<String> {
+        match self {
+            NoChange::Drew { r#ref, .. } => Some(format!(
+                "`phonedriver screenshot --unexplained` crops what the snapshot has no text for, `phonedriver screenshot --within @{ref}` that element"
+            )),
+            _ => None,
+        }
+    }
+
     /// The words after ` · ` on the reply's summary line, which is `summary` before them.
     pub fn words(&self, summary: &str) -> String {
         match self {
@@ -254,4 +264,26 @@ fn covered(tree: &RawTree, target: Rect, at: Point) -> Option<Rect> {
         return None;
     }
     Some(tree.nodes[hit].bounds)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Pixels that changed with no change in the tree's text are what a crop of the parts with no text shows.
+    #[test]
+    fn only_a_change_the_tree_has_no_text_for_points_at_a_crop_of_it() {
+        let drew = NoChange::Drew {
+            r#ref: Ref(5),
+            area_pt2: 4096.0,
+        };
+        assert_eq!(
+            drew.hint().as_deref(),
+            Some(
+                "`phonedriver screenshot --unexplained` crops what the snapshot has no text for, `phonedriver screenshot --within @e5` that element"
+            )
+        );
+        assert_eq!(NoChange::Pressed.hint(), None);
+        assert_eq!(NoChange::Disabled { r#ref: Ref(5) }.hint(), None);
+    }
 }

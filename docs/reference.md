@@ -841,7 +841,7 @@ ok 3 unlabeled controls · 196x72 px · /…/tmp/…/01J….png
 e14 e15 e19
 ```
 
-The picture is each of those controls cut from one capture, side by side, each in a frame with its ref beside the frame, so `e14` in the picture is the ref of `tap @e14`. A control is shown with 4 points around it, and one larger than 96 points is shown by its middle 96. A row ends at 400 pixels and the next tile starts a new row. With none on the screen there is no picture, only `ok no unlabeled controls on this screen`. `--within <target>` keeps the controls inside that element. A snapshot that has such controls ends with one line that says how many and names the flag; a control whose line shows its id is not counted there. A switch, checkbox, radio button, slider or text field is not counted: its role word already says what it is. In MCP it is `screenshot` with `unlabeled`.
+The picture is each of those controls cut from one capture, side by side, each in a frame with its ref beside the frame, so `e14` in the picture is the ref of `tap @e14`. A control is shown with 4 points around it, and one larger than 96 points is shown by its middle 96. A row ends at 400 pixels and the next tile starts a new row. With none on the screen there is no picture, only `ok no unlabeled controls on this screen`. `--within <target>` keeps the controls inside that element. A snapshot that has such controls ends with one line that says how many and names the flag, and so does a reply whose changes bring new ones (`hint: 2 new controls with no label: …`); the MCP server sends it once a session. A control whose line shows its id is not counted there. A switch, checkbox, radio button, slider or text field is not counted: its role word already says what it is. In MCP it is `screenshot` with `unlabeled`.
 
 ### Screens too deep or too large to read whole
 
@@ -1147,7 +1147,7 @@ $ phonedriver launch Chrome --expect 'dismiss:"No thanks"' --expect 'dismiss:"St
 ok launched Chrome · dismissed "Stay signed out", "No thanks" (standing orders) · new screen
 ```
 
-An order is `dismiss:"<label>"` (tap the control with exactly that label) or `alerts:allow`, `alerts:deny` or `alerts:stop` (answer a system permission alert, or leave it alone, which is the default). `--expect` is repeatable and belongs to one call; `phonedriver expect 'dismiss:"No thanks"' alerts:deny` keeps orders for the session, `phonedriver expect` lists them and `phonedriver expect --clear` removes them. In MCP, `expect` is a list on `launch` and `batch`, and `keep: true` makes it the session's. A `launch` whose order meets a button that needs approval asks the person; on allow that button is tapped where it is, and the app is not launched again. A `launch` with `path` does not ask (D926).
+An order is `dismiss:"<label>"` (tap the control with exactly that label) or `alerts:allow`, `alerts:deny` or `alerts:stop` (answer a system permission alert, or leave it alone, which is the default). `--expect` is repeatable and belongs to one call; `phonedriver expect 'dismiss:"No thanks"' alerts:deny` keeps orders for the session, `phonedriver expect` lists them and `phonedriver expect --clear` removes them. In MCP, `expect` is a list on `launch`, `batch` and `set` (and accepted on the other tools that touch the screen), and `keep: true` makes it the session's. A `launch` whose order meets a button that needs approval asks the person; on allow that button is tapped where it is, and the app is not launched again. A `launch` with `path` does not ask (D926).
 
 An order is tapped only when the screen is an interruption the action did not ask for, and the control is in it:
 
@@ -1342,6 +1342,7 @@ $ phonedriver tap 180,330
 ok tapped at 180,330 · no change: covered by @e11 "Cookie notice", which took the tap
 $ phonedriver tap "Canvas"
 ok tapped @e14 "Canvas" · no text change, pixels changed in @e14 (3,136 pt²)
+hint: `phonedriver screenshot --unexplained` crops what the snapshot has no text for, `phonedriver screenshot --within @e14` that element
 $ phonedriver tap "Dead"
 ok tapped @e8 "Dead" · no change: the app drew the press and did nothing more
 ```

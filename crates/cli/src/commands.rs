@@ -1773,6 +1773,7 @@ pub fn run(cli: Cli) -> ExitCode {
                 files: files_folder(),
                 ask,
                 folder: None,
+                mcp: false,
             };
             if let Verb::Dev {
                 artifact,
@@ -1846,6 +1847,8 @@ pub(crate) struct Globals {
     pub ask: Vec<Category>,
     /// Where `paths/` is looked for (decision D118): the MCP server's folder, else the working directory.
     pub folder: Option<PathBuf>,
+    /// The call is the MCP server's.
+    pub mcp: bool,
 }
 
 /// The opt-in categories of tap the human wants to be asked about, from `PHONEDRIVER_ASK` (decision D30). A name that
@@ -2361,7 +2364,7 @@ async fn execute_verb(
                 return Ok(unlabeled_reply(refs, &shot, &path));
             }
             if let Some(parts) = &shot.unexplained {
-                return Ok(unexplained_reply(parts));
+                return Ok(unexplained_reply(parts, true));
             }
             let mut line = format!("{path} {}x{}", shot.width, shot.height);
             if let Some(o) = shot.origin {
@@ -2460,6 +2463,7 @@ async fn execute_verb(
                 app, jump: None, ..
             } = &verb
                 && !g.json
+                && !g.mcp
                 && let Ok(jumps) = client.call("jumps", with(json!({"app": app}))).await
                 && let Some(line) = jumps["line"].as_str()
             {
@@ -4122,8 +4126,8 @@ fn unlabeled_reply(
 pub(crate) const NO_UNLABELED: &str = "no unlabeled controls on this screen";
 
 /// The reply to `screenshot --unexplained`: how many parts, then each part's top left in screen points, its size and
-/// file, and how a pixel of a part becomes a point to tap. With none there is no file.
-pub(crate) fn unexplained_reply(parts: &[crate::wire::Part]) -> String {
+/// (with `files`) its file, and how a pixel of a part becomes a point to tap. With none there is no file.
+pub(crate) fn unexplained_reply(parts: &[crate::wire::Part], files: bool) -> String {
     let Some(first) = parts.first() else {
         return format!("ok {NO_UNEXPLAINED}");
     };
@@ -4133,9 +4137,13 @@ pub(crate) fn unexplained_reply(parts: &[crate::wire::Part]) -> String {
     );
     for p in parts {
         out.push_str(&format!(
-            "\nat {},{} · {}x{} px · {}",
-            p.origin.x, p.origin.y, p.width, p.height, p.path
+            "\nat {},{} · {}x{} px",
+            p.origin.x, p.origin.y, p.width, p.height
         ));
+        if files {
+            out.push_str(" · ");
+            out.push_str(&p.path);
+        }
     }
     let (px, py) = (first.width / 2, first.height / 2);
     out.push_str(&format!(
@@ -7821,8 +7829,12 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
     if let Some(u) = &r.untouched {
         out.push_str(&format!("\nhint: none of the last {} taps changed anything, so the Simulator may not be delivering touches: run `phonedriver doctor --device {}` to check", u.taps, u.device));
     } else if let Some(n) = r.unchanged_repeats {
-        out.push_str(&format!("\nhint: this action has changed nothing {n} times in a row, so repeating it will not help: `phonedriver screenshot` shows what is on screen, `phonedriver why` saves the last 30 s for a person, or act on another target"));
-    } else if r.nochange.is_some() {
+        out.push_str(&format!("\nhint: this changed nothing {n} times in a row, so do not repeat it: `phonedriver screenshot` shows the screen, or act on another target; a person can run `phonedriver why`"));
+    } else if let Some(why) = &r.nochange {
+        if let Some(hint) = why.hint().filter(|_| r.settled) {
+            out.push_str("\nhint: ");
+            out.push_str(&hint);
+        }
     } else if r.settled
         && !r.changed
         && matches!(r.summary.as_str(), "pressed landscape" | "pressed portrait")
@@ -8764,7 +8776,7 @@ mod tests {
                 true,
                 "tapped @e14",
                 json!({"reason": "drew", "ref": "e14", "area_pt2": 3100.4}),
-                "ok tapped @e14 · no text change, pixels changed in @e14 (3,100 pt²)",
+                "ok tapped @e14 · no text change, pixels changed in @e14 (3,100 pt²)\nhint: `phonedriver screenshot --unexplained` crops what the snapshot has no text for, `phonedriver screenshot --within @e14` that element",
             ),
             (
                 true,
@@ -9077,7 +9089,7 @@ mod tests {
         assert_eq!(
             hints,
             [
-                "hint: this action has changed nothing 3 times in a row, so repeating it will not help: `phonedriver screenshot` shows what is on screen, `phonedriver why` saves the last 30 s for a person, or act on another target"
+                "hint: this changed nothing 3 times in a row, so do not repeat it: `phonedriver screenshot` shows the screen, or act on another target; a person can run `phonedriver why`"
             ],
             "{shown}"
         );

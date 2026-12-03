@@ -6,6 +6,7 @@
 use serde_json::{Map, Value};
 
 const HIDDEN: &[(&str, &[&str])] = &[
+    ("devices", &["resume", "autonomous"]),
     (
         "snapshot",
         &["diff", "interactive", "within", "max_lines", "pixels"],
@@ -20,7 +21,7 @@ const HIDDEN: &[(&str, &[&str])] = &[
     ("press", &["autonomous", "expect", "keep"]),
     ("shell", &["grep", "head", "settle", "force", "secret"]),
     ("batch", &["timeout_ms", "autonomous", "keep"]),
-    ("set", &["timeout_ms", "autonomous"]),
+    ("set", &["timeout_ms", "autonomous", "expect", "keep"]),
     ("setting", &["force", "value"]),
     ("logs", &["head", "since", "net", "failed", "paths"]),
     (
@@ -68,6 +69,24 @@ mod tests {
         let props = s["properties"].as_object().unwrap();
         assert_eq!(props.keys().collect::<Vec<_>>(), ["target"]);
         assert_eq!(s["required"], json!(["target"]));
+    }
+
+    #[test]
+    fn devices_and_set_hide_the_arguments_a_hint_names_when_they_are_needed() {
+        for (tool, hidden) in [
+            ("devices", &["resume", "autonomous"][..]),
+            ("set", &["autonomous", "timeout_ms", "expect", "keep"][..]),
+        ] {
+            let mut props = Map::new();
+            for name in hidden.iter().chain(&["kept"]) {
+                props.insert((*name).into(), json!({"type": "boolean"}));
+            }
+            let mut s = Map::new();
+            s.insert("properties".into(), Value::Object(props));
+            lean(tool, &mut s);
+            let left = s["properties"].as_object().unwrap();
+            assert_eq!(left.keys().collect::<Vec<_>>(), ["kept"], "{tool}");
+        }
     }
 
     #[test]
