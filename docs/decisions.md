@@ -9646,12 +9646,32 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 ## D894. The keyboard's word suggestions are left to simio's reads (2026-12-03, amends D322)
 
-**Found** (iPhone 17 Pro Simulator, iOS 27.0, MacBook, the testbed's Text tab). A tap that raised the keyboard handed the session to XCTest by D322's rule, since the suggestions end on the keyboard's top edge, and the runner started inside the tap: 7.59 s median (7.42 to 7.81, 10 fresh sessions). The translator gives each suggestion trait bit `0x20000000` (`0x220000001` on iOS 27.0, `0x220000000` on iOS 26.5, D322's dumps), which no other of 336 elements in earlier dumps had; AutoFill's `Passwords` there has the traits of an app's button.
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, MacBook, the testbed's Text tab). A tap that raised the keyboard handed the session to XCTest by D322's rule, since the suggestions end on the keyboard's top edge, and the runner started inside the tap: 7.65 s median (7.42 to 7.81, 10 fresh sessions). The translator gives each suggestion trait bit `0x20000000` (`0x220000001` on iOS 27.0, `0x220000000` on iOS 26.5, D322's dumps), which no other of 336 elements in earlier dumps had; AutoFill's `Passwords` there has the traits of an app's button.
 
 **Choice.** `simtree::translate` takes a bar on the keyboard's top edge for suggestions when every node ending there has that bit, no identifier and no child. It leaves them out, as the runner does, and adds the `inputView` that `map` reads, from their top down, so a touch under them counts as under the keyboard (D886). Anything else on the edge hands over as before. A button with `UIAccessibilityTraitKeyboardKey` that reaches below the keys is the keyboard's: on iOS 27.0 Emoji and Dictate began 5 points higher over the last keys than the rule allowed and were listed as the app's.
 
 **Rejected.** Starting the runner ahead of a tap on a text field: a Simulator session that never reads such a screen would pay for it, and the AutoFill bar is the only common case left. Telling AutoFill's bar apart by its label: it is localized, and an app's button can carry it.
 
-**Proof.** `simtree::tests::the_keyboards_word_suggestions_are_left_out_and_the_keyboard_reaches_over_them`, `a_button_with_the_keyboard_key_trait_under_the_keys_is_the_keyboards` and `axp_parity::the_testbeds_text_tab_with_the_keyboards_suggestions_renders_the_same_lines_through_either_tree` (the recorded iOS 26.5 pair: same lines, windows and keyboard top), red then green. Live, iOS 27.0, `tap` that raises the keyboard, 10 fresh sessions each in turn: 7.59 s before, 1.35 s after (1.32 to 1.41), no hand-over; the next `snapshot` 0.06 s. The default route's snapshot and tap reply were the runner's, line for line, on the Text tab's plain field and on the testbed's composer, where `tap Send` after `type` reached the app with its text 3 of 3.
+**Proof.** `simtree::tests::the_keyboards_word_suggestions_are_left_out_and_the_keyboard_reaches_over_them`, `a_button_with_the_keyboard_key_trait_under_the_keys_is_the_keyboards` and `axp_parity::the_testbeds_text_tab_with_the_keyboards_suggestions_renders_the_same_lines_through_either_tree` (the recorded iOS 26.5 pair: same lines, windows and keyboard top), red then green. Live, iOS 27.0, `tap` that raises the keyboard, 10 fresh sessions each in turn: 7.65 s before, 1.35 s after (1.32 to 1.41), no hand-over; the next `snapshot` 0.06 s. The default route's snapshot and tap reply were the runner's, line for line, on the Text tab's plain field and on the testbed's composer, where `tap Send` after `type` reached the app with its text 3 of 3.
 
 **Limits.** The Text tab's multiline and password fields show AutoFill's bar and still start the runner in the tap, as does a bar above an app's `inputAccessoryView` (an older rule). The trait bit is not in Apple's public headers; an app element that carried it and ended on the keyboard's top edge would be left out. Not seen on an iPad, in landscape or with another keyboard.
+
+## D895. A rect contains what ends on its edge, whatever turning pixels into points rounds off (2026-12-03)
+
+**Found** (Android 17 emulator, 2.625 pixels to the point, the testbed's new `webbars` page, keyboard up). The right button of the page's fixed bar, which ends on the screen's right edge, was not in the snapshot: `find Search` answered `no match on this screen`, and the keyboard's diff said it was gone. The platform calls a view under the keyboard invisible, and prune keeps one the keyboard's window contains. The window's right edge is 1080 px, 411.42856 pt; the button's, as its `x` 204.95238 plus its width 206.47620, is 411.42859.
+
+**Choice.** `Rect::contains` allows 0.01 pt on each side.
+
+**Proof.** `render::tests::a_control_under_the_keyboard_at_the_screens_right_edge_is_listed` on the captured tree, red then green.
+
+## D896. A bar that stays put is no row of the list under it (2026-12-03, amends D140)
+
+**Found** (Android 17 emulator, the testbed's `webbars` page: fields with a hint and no label over a fixed bar of two buttons). `tap` on a text that was not there dragged the page to its end and answered `Scrolled down to the end and right 2 times and back without finding it`, with the page still at its end and its fields gone from the snapshot (screenshot checked). The way back is measured from rows with a label, and the only ones on both screens were the bar's buttons, which had not moved, so there seemed to be nothing to drag back.
+
+**Choice.** The rows a look measures by leave out what a bar holds, `Rendered::is_bar`: a "Toolbar", or a web view's fixed bottom bar, the same bars a tap is refused under (D886). With no other row the look cannot measure the way back and says `The screen is where that left it`. The same rows tell a drag that skipped past its list (D309), which the bar's buttons also hid.
+
+**Rejected.** Dragging back by the length of the drags forward: D140 gave that up because it leaves a list short from its middle and pulls on at its top. Taking a field's hint as its row's name: on this page the last drag shared no field with the screen before it either.
+
+**Proof.** `--test all daemon::a_look_does_not_take_a_pages_fixed_bar_for_rows_that_stayed_put`, red (`Scrolled down to the end and back`) then green.
+
+**Limits.** A page's fixed top bar is not told apart from its rows. Rows with names of their own are measured as before, and the page goes back.
