@@ -51,23 +51,40 @@ final class ComposerController: UIViewController {
     }
 }
 
-/// A field whose `inputAccessoryView` is a toolbar holding Done: the toolbar is drawn by the keyboard's window, above
-/// the keys, but it is the app's control (decision D322).
+/// A field whose `inputAccessoryView` is a toolbar holding Done: the toolbar is drawn above the keys in a window of
+/// the keyboard's, but it is the app's control (decision D322). `plain` makes the accessory a bare view with a Done
+/// button down to its lower edge and turns the keyboard's bar off, so the button ends where the keys begin.
 struct AccessoryScreen: UIViewRepresentable {
+    var plain: Bool
+
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         let field = UITextField()
         field.placeholder = "Note"
         field.borderStyle = .roundedRect
         field.accessibilityIdentifier = "accessory.field"
-        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 402, height: 44))
-        let done = UIBarButtonItem(title: "Done", primaryAction: UIAction { [weak field] _ in
+        let tapped = UIAction(title: "Done") { [weak field] _ in
             Log.event("done", ["text": field?.text ?? ""])
             field?.resignFirstResponder()
-        })
-        done.accessibilityIdentifier = "accessory.done"
-        bar.items = [UIBarButtonItem(systemItem: .flexibleSpace), done]
-        field.inputAccessoryView = bar
+        }
+        if plain {
+            field.autocorrectionType = .no
+            field.spellCheckingType = .no
+            let row = UIView(frame: CGRect(x: 0, y: 0, width: 402, height: 44))
+            row.backgroundColor = .secondarySystemBackground
+            let done = UIButton(type: .system, primaryAction: tapped)
+            done.accessibilityIdentifier = "accessory.done"
+            done.frame = CGRect(x: 300, y: 0, width: 90, height: 44)
+            done.autoresizingMask = [.flexibleLeftMargin]
+            row.addSubview(done)
+            field.inputAccessoryView = row
+        } else {
+            let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 402, height: 44))
+            let done = UIBarButtonItem(primaryAction: tapped)
+            done.accessibilityIdentifier = "accessory.done"
+            bar.items = [UIBarButtonItem(systemItem: .flexibleSpace), done]
+            field.inputAccessoryView = bar
+        }
         field.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(field)
         NSLayoutConstraint.activate([
