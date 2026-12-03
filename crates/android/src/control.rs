@@ -17,7 +17,8 @@ use crate::adb::Result;
 use crate::agent::{read_frame, write_frame};
 use crate::map;
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
+/// The requests waiting for a reply; `None` once the stream has ended, when no reply can come.
+type Pending = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>>>;
 
 /// Observed through an ssh tunnel to the adb server that stalled without closing: a tap waited 631 s for its reply,
 /// until the kernel gave up on the connection, and every other call on the device queued behind it.
@@ -41,7 +42,7 @@ impl Control {
         events: broadcast::Sender<DeviceEvent>,
     ) -> Control {
         let (mut read, write) = stream.into_split();
-        let pending: Pending = Arc::default();
+        let pending: Pending = Arc::new(Mutex::new(Some(HashMap::new())));
         let waiting = pending.clone();
         let reader = tokio::spawn(async move {
             while let Ok(frame) = read_frame(&mut read).await {
@@ -49,7 +50,8 @@ impl Control {
                     let sender = waiting
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .remove(&id);
+                        .as_mut()
+                        .and_then(|w| w.remove(&id));
                     if let Some(tx) = sender {
                         let _ = tx.send(frame);
                     }
@@ -57,7 +59,7 @@ impl Control {
                     let _ = events.send(event);
                 }
             }
-            waiting.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            waiting.lock().unwrap_or_else(|e| e.into_inner()).take();
             let _ = events.send(DeviceEvent::Gone);
         });
         Control {
@@ -66,6 +68,17 @@ impl Control {
             pending,
             next_id: AtomicU64::new(1),
             reader,
+        }
+    }
+
+    fn forget(&self, id: u64) {
+        if let Some(waiting) = self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            waiting.remove(&id);
         }
     }
 
@@ -80,25 +93,24 @@ impl Control {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         req["id"] = id.into();
         let (tx, rx) = oneshot::channel();
-        self.pending
+        match self
+            .pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(id, tx);
+            .as_mut()
+        {
+            Some(waiting) => waiting.insert(id, tx),
+            None => return Err(gone()),
+        };
         if write_frame(&mut *self.writer.lock().await, &req)
             .await
             .is_err()
         {
-            self.pending
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&id);
+            self.forget(id);
             return Err(gone());
         }
         let Ok(reply) = tokio::time::timeout(runs_for + NO_REPLY_MARGIN, rx).await else {
-            self.pending
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&id);
+            self.forget(id);
             return Err(gone());
         };
         let reply = reply.map_err(|_| gone())?;
@@ -152,6 +164,32 @@ mod tests {
             }
         );
         assert_eq!(started.elapsed(), Duration::from_secs(90));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_made_after_the_agents_stream_ended_fails_at_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (mut agent, _) = listener.accept().await.unwrap();
+        let (events, mut heard) = broadcast::channel(4);
+        let control = Control::new("android:x".into(), host, 2.0, events);
+        tokio::io::AsyncWriteExt::shutdown(&mut agent)
+            .await
+            .unwrap();
+        assert_eq!(heard.recv().await.unwrap(), DeviceEvent::Gone);
+        let started = tokio::time::Instant::now();
+        let e = control
+            .request(Op::Tree, json!({"op": "tree"}), Duration::ZERO)
+            .await
+            .unwrap_err();
+        assert!(matches!(e, Error::DeviceGone { .. }), "{e:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[tokio::test]

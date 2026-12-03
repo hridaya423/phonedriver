@@ -8433,3 +8433,17 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Proof.** `--test all trace::a_claim_of_hidden_secure_content`, red then green. Not reproduced in the 30 load loops of D777.
 
+## D780. A request made after the agent's stream ended fails at once (2026-12-03)
+
+**Observed** (API 37 emulator). `adb -s <serial> reconnect` 0.2 to 0.5 s into `press home`: the key landed, and the call failed after 30.3 to 30.7 s, 3 of 5. The agent's control stream had ended and reported the device gone; the settle's next tree read then joined the waiting list, its write into the half-closed socket succeeded, and it waited out the 30 s reply margin (`PROBE Tree 30006 answered=false`).
+
+**Choice.** The waiting list closes when the reader ends, so a later request fails with `DeviceGone` without writing.
+
+**Proof.** `-p phonedriver-android --lib control::tests::a_request_made_after_the_agents_stream_ended`, red then green. Live: see D781.
+
+## D781. A dropped Android device says the call may have acted (2026-12-03)
+
+**Observed.** The same drop during `tap b3`: the testbed logged the tap, and the reply was `device ... disconnected`, hint `Reconnect the device`. An agent that runs it again taps twice. The Simulator's hint already says a call that was running may have acted.
+
+**Choice.** The Android hint says it too, and names `snapshot`.
+

@@ -841,7 +841,7 @@ impl Error {
                 "The Simulator was shut down or is restarting: `phonedriver boot {id}` starts it, then run the command again. A call that was running when it went down may have acted: `phonedriver snapshot` shows the screen."
             ),
             Error::DeviceGone { .. } => {
-                "Reconnect the device, then run `phonedriver devices`.".into()
+                "Reconnect the device, then run `phonedriver devices`. A call that was running when it went down may have acted: `phonedriver snapshot` shows the screen.".into()
             }
             Error::NotAsExpected { .. } => "The check did not hold, so no step after it ran.".into(),
             Error::HandedBack { .. } => "Use the screen below: it is the phone as the person left it.".into(),
