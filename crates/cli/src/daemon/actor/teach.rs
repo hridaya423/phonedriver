@@ -17,6 +17,9 @@ const EDGE: f32 = 24.0;
 /// After a change the screen is read again once it has been still this long, so what a person typed is seen before
 /// a key that takes the screen away.
 const QUIET: Duration = Duration::from_millis(300);
+/// A touch the screen showed nothing under is told after this long if nothing had the screen read before: a keyboard
+/// takes keys before the element list has it.
+const HELD: Duration = Duration::from_secs(2);
 /// Teaching ends by itself after this long with no touch, so a terminal that was closed does not keep the device.
 const IDLE: Duration = LEASE_TTL;
 /// A blank is named after its field's label, cut to this many characters.
@@ -42,6 +45,8 @@ pub(super) struct Teaching {
     typing: Option<Typing>,
     blanks: BTreeSet<String>,
     last_touch: Instant,
+    /// Touches the screen showed nothing under, and when each ended, told at the next read.
+    held: Vec<(Point, Instant)>,
     from: usize,
     pub ghost: Option<super::ghost::Watch>,
 }
@@ -83,7 +88,12 @@ pub(super) async fn next(teaching: &mut Option<Teaching>) -> Event {
     let Some(t) = teaching else {
         return pending().await;
     };
-    let quiet = t.stale.map(|at| at + QUIET);
+    let quiet = t
+        .stale
+        .map(|at| at + QUIET)
+        .into_iter()
+        .chain(t.held.first().map(|(_, at)| *at + HELD))
+        .min();
     let idle = t.last_touch + IDLE;
     let close = t.ghost.as_ref().and_then(super::ghost::Watch::close_at);
     tokio::select! {
@@ -114,7 +124,7 @@ pub(super) async fn next(teaching: &mut Option<Teaching>) -> Event {
 enum Reading {
     Step(Action, String),
     Typing,
-    Unmapped(String),
+    Nothing,
 }
 
 impl Actor {
@@ -185,6 +195,7 @@ impl Actor {
             typing: None,
             blanks: BTreeSet::new(),
             last_touch: Instant::now(),
+            held: Vec::new(),
             from: asked.from,
             ghost,
         });
@@ -393,6 +404,30 @@ impl Actor {
         self.tell(format!("  ? {why}; not saved"));
     }
 
+    /// Tells the touches the screen showed nothing under. Where `now`, read since, has the keyboard over one, it may
+    /// have typed before the keyboard could be read. Where a key is says what it types, so no point is given while a
+    /// password or code field is on screen.
+    fn tell_held(&mut self, held: Vec<(Point, Instant)>, now: Option<&Rendered>) {
+        let before = self.teaching.as_ref().and_then(Teaching::screen);
+        let secret = before
+            .into_iter()
+            .chain(now)
+            .any(|s| s.elements.iter().any(|e| secret_field::kind(e).is_some()));
+        for (at, _) in held {
+            let point = format!(" at {:.0},{:.0}", at.x, at.y);
+            let (point, comma) = if secret { ("", "") } else { (&*point, ",") };
+            if now.is_some_and(|now| on_keyboard(now, at)) {
+                self.tell(format!(
+                    "  ? a touch{point} before the keyboard could be read: check the typed text for this key"
+                ));
+            } else {
+                self.unmapped(format!(
+                    "a touch{point}{comma} where the screen showed nothing"
+                ));
+            }
+        }
+    }
+
     async fn teach_down(&mut self, at: Point, touched: Instant) {
         let Some(t) = &mut self.teaching else { return };
         t.last_touch = touched;
@@ -467,10 +502,10 @@ impl Actor {
         let reading = read(&s, &down.now, screen, from, to, ms);
         match reading {
             Reading::Typing => {}
-            Reading::Unmapped(why) => {
-                self.sessions.insert(session, s);
-                self.unmapped(why);
-                return;
+            Reading::Nothing => {
+                if let Some(t) = &mut self.teaching {
+                    t.held.push((from, Instant::now()));
+                }
             }
             Reading::Step(action, line) => {
                 s.set_last(Some(down.now.clone()));
@@ -490,7 +525,11 @@ impl Actor {
         if let Some(t) = &mut self.teaching {
             let n = t.from + t.steps.len();
             if let Some(watch) = &mut t.ghost {
-                watch.step(n, line, tap, on);
+                let opens = !keyboard_up(on)
+                    && tap.and_then(|at| receiver(on, at)).is_some_and(|e| {
+                        e.role.is_text_entry() || e.actions.contains(Actions::EDIT)
+                    });
+                watch.step(n, line, tap, on, opens);
                 t.stale = Some(Instant::now());
             }
         }
@@ -535,6 +574,7 @@ impl Actor {
     async fn teach_read(&mut self) {
         let Some(t) = &mut self.teaching else { return };
         t.stale = None;
+        let held = std::mem::take(&mut t.held);
         let session = t.session.clone();
         let tree = match self.device() {
             Ok(device) => device.tree().await,
@@ -543,6 +583,7 @@ impl Actor {
         let tree = match tree {
             Ok(tree) => tree,
             Err(e) => {
+                self.tell_held(held, None);
                 self.tell(format!("  ? the screen could not be read: {e}"));
                 if let Some(t) = &mut self.teaching {
                     t.seen = None;
@@ -556,6 +597,7 @@ impl Actor {
             watch.read(&tree, &now);
         }
         let screen = self.screen_of(&tree, now);
+        self.tell_held(held, Some(&screen.now));
         let typed = self
             .teaching
             .as_ref()
@@ -705,10 +747,7 @@ fn read(s: &Session, now: &Rendered, screen: Size, from: Point, to: Point, ms: u
     }
     if dx.hypot(dy) < SLOP {
         let Some(e) = receiver(now, from) else {
-            return Reading::Unmapped(format!(
-                "a touch at {:.0},{:.0}, where the screen showed nothing",
-                from.x, from.y
-            ));
+            return Reading::Nothing;
         };
         let target = name(s, now, e, from);
         let long = (ms >= LONG_MS).then_some(ms / 100 * 100);
@@ -818,6 +857,10 @@ fn center(e: &Element) -> PointJson {
         x: e.bounds.x + e.bounds.w / 2.0,
         y: e.bounds.y + e.bounds.h / 2.0,
     }
+}
+
+pub(super) fn keyboard_up(now: &Rendered) -> bool {
+    now.header.keyboard.is_some() || now.elements.iter().any(|e| e.role == Role::Keyboard)
 }
 
 /// Whether `at` is on the keyboard: its window's frame where the device gives one. On the API 37 emulator the

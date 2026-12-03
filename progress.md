@@ -8635,3 +8635,12 @@ Not run: any physical device.
 
 **Not exercised.** A physical iPhone, iPad or Android phone. D795 and D797 off iOS 26.5. A landscape app other than Safari. `ios` end-to-end tests after the merge. `watch-phone` on a farm host's device.
 - 02:14 merge: hunt-ios round 16 (10ae391e, D791-D797) into v0.2.0; whole runs win-pc and mini green (cli 1512/1537 passed, 0 failed), clippy, fmt, sdk.
+
+## 2026-12-03: ghost3, two faults seen and not fixed by ghost2 (D812, D813), branch `v5/ghost3`
+
+- **D812**: keys tapped before the keyboard reached the element list were listed `where the screen showed nothing; not saved` though they typed. Such a touch is now told at the next read (at most 2 s later); with the keyboard under it the line asks to check the typed text. No point is given while a password or code field is on screen.
+- **D813**: `ghost` no longer judges frames on a step that opens or closes the keyboard, or taps a field with none up, and names the step under `not watched`.
+- **Red**: `cargo test --locked -p phonedriver --test all -- teach:: ghost::` on win-pc, 4 of 38 failed (three jank, one line); the password-screen test then failed on the point it printed.
+- **Green**: whole run on win-pc (`-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`) 2,658 passed, 0 failed, 104 ignored; `clippy --locked --workspace --all-targets -- -D warnings` and `fmt --check` clean; `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed; secrets breaks B15 and B17 failed it as they should.
+- **Live**, API 37 emulator, a person through the console: 3 of 3 keyboard openings unjudged and named; the planted stall without a keyboard still flagged (51 of 53 frames, worst 300 ms); 10 sessions of early letters, none called a typed key unsaved (in the one where only `i` landed, both early taps read `check the typed text`; in the one where neither did, the same).
+- 02:23 merge: ghost3 (6bf0593f, D812-D813) into v0.2.0; whole runs win-pc and mini green (cli 1519/1544 passed, 0 failed), clippy, fmt, sdk.

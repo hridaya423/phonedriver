@@ -326,6 +326,86 @@ async fn a_labelled_control_with_an_id_of_its_own_is_kept_by_the_id_with_its_lab
     );
 }
 
+fn sign_up(value: &str, keyboard: bool) -> RawTree {
+    field_over_keys(value, keyboard, "vVeEF")
+}
+
+fn field_over_keys(value: &str, keyboard: bool, flags: &str) -> RawTree {
+    let (window, keys) = if keyboard {
+        (
+            r#"{"id":2,"type":"input_method","bounds":[0,500,360,800]},"#,
+            r#",{"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[0,500,360,800],"f":"vVe"},
+        {"p":2,"w":2,"cls":"android.widget.Button","desc":"i","b":[80,680,120,720],"f":"vVe","a":["tap"]}"#,
+        )
+    } else {
+        ("", "")
+    };
+    let json = format!(
+        r#"{{"windows":[{window}{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{value}","desc":"Email","b":[0,200,360,260],"f":"{flags}","a":["tap","set_text"]}}{keys}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+#[tokio::test]
+async fn a_key_tapped_before_the_keyboard_could_be_read_is_not_said_to_have_touched_nothing() {
+    let mut t = teach(sign_up("", false)).await;
+    t.tap(100.0, 700.0);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    t.show(sign_up("i", true)).await;
+    assert_eq!(
+        t.line().await,
+        "  ? a touch at 100,700 before the keyboard could be read: check the typed text for this key"
+    );
+    let done = t.stop().await;
+    assert_eq!(done["unmapped"], 0, "{done}");
+    assert_eq!(actions(&done)[0]["kind"], "type", "{done}");
+}
+
+/// Where a key is says what it types, so no such line gives the point while a password field is on screen.
+#[tokio::test]
+async fn a_key_tapped_early_under_a_password_field_is_told_without_its_point() {
+    let mut t = teach(field_over_keys("", false, "vVeEFP")).await;
+    t.tap(100.0, 700.0);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    t.show(field_over_keys("\u{2022}", true, "vVeEFP")).await;
+    assert_eq!(
+        t.line().await,
+        "  ? a touch before the keyboard could be read: check the typed text for this key"
+    );
+    t.show(field_over_keys("\u{2022}", false, "vVeEFP")).await;
+    t.tap(100.0, 700.0);
+    assert_eq!(t.line().await, "  1 type secret --into password \"Email\"");
+    assert_eq!(
+        t.line().await,
+        "  ? a touch where the screen showed nothing; not saved"
+    );
+    t.stop().await;
+}
+
+#[tokio::test]
+async fn a_touch_on_nothing_just_before_the_stop_is_still_told() {
+    let t = teach(sign_up("", false)).await;
+    t.tap(100.0, 700.0);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let Teach {
+        d,
+        mut lines,
+        teacher,
+        ..
+    } = t;
+    d.call("someone else", "teach", json!({"stop": true}))
+        .await
+        .unwrap();
+    let done = teacher.await.unwrap().unwrap();
+    assert_eq!(done["unmapped"], 1, "{done}");
+    assert_eq!(
+        lines.recv().await.unwrap(),
+        "  ? a touch at 100,700, where the screen showed nothing; not saved"
+    );
+}
+
 #[tokio::test]
 async fn a_touch_above_the_keyboard_is_a_step_and_one_on_its_keys_is_typing() {
     let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]},
