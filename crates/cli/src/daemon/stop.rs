@@ -702,6 +702,7 @@ mod tests {
         "screenshot_pixels",
         "gesture_zones",
         "overlays",
+        "hit",
         "apps",
         "shortcuts",
         "watching",
