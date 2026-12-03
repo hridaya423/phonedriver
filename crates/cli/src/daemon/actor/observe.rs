@@ -364,15 +364,15 @@ impl Actor {
             }
             let now = self.now();
             let reads_due = match (&device, &inflight, det.last_significant()) {
-                (Some(_), None, Some(last)) => vec![
+                (Some(_), None, Some(last)) => [
                     Some(last + READ_LAG),
                     Some(looked_at + TREE_STEP),
                     placed
                         .and_then(|place| drawn_over(drawn, &unseen, place))
                         .map(|over| over + READ_LAG),
                 ],
-                (Some(_), None, None) => vec![Some(started.max(probed_at) + FIRST_READ)],
-                _ => Vec::new(),
+                (Some(_), None, None) => [Some(started.max(probed_at) + FIRST_READ), None, None],
+                _ => [None; 3],
             };
             let holding_due = [
                 holding.then_some(looked_at + TREE_STEP),
