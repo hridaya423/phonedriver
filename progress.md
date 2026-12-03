@@ -9445,3 +9445,18 @@ Evidence, all this session, API 37 emulators on win-pc, judged by the testbed's 
 - Nothing was run on the test iPhone (no cable).
 
 Whole runs on `2477bd07` (local v0.2.0 `314cfcf6` merged): win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` 3254 passed, 0 failed, 115 ignored; SDK tools 4, TypeScript 59, Python 60; Mac mini without `-p phonedriver-android` 3046 passed, 0 failed, 124 ignored; workspace and `--no-default-features` clippy with `-D warnings` clean on both; `cargo fmt --all --check` clean; packaging 20 passed. On the same binary on `emulator-5554`: 10/10 covered-field sends refused with nothing written, 16/16 window-opening fields, both `dead_field` refusals. verify-secrets: breaks B1 and B10 failed as they should, then `secret_property::` 4 and `--lib secrets` 7 passed.
+
+## coredevice batch 8: a window the tap brought up (D950, 2026-12-03, branch v5/coredevice-8)
+
+Done. On Android the text, its check and its second send follow the field into a window the tap opened; no second send while another field reads as focused.
+
+- Red then green: three `daemon::android_` tests (see D950); all `--test all` on the Mac mini during the change: 1686 passed, 0 failed, 89 ignored.
+- verify-secrets (the `Type` arm changed): on the Mac mini `--test all secret_property::` 4 passed, `--lib secrets` 7 passed, breaks B1 and B10 failed the check as they should.
+- API 37 emulator numbers are in D950. A first version that sent as soon as the new window's field read as focused lost 1 of 40 `--mode keys` sends; the send now waits 1 s while the tapped field is still listed.
+
+## coredevice batch 8: on the test iPhone (13 Pro Max, iOS 27.0.1, cable, no-install tier)
+
+- Installed the updated testbed (built and signed on the MacBook); binaries built on the Mac mini.
+- D891 on `-tab leaving`, current v0.2.0 (`eda5285e`): 8 of 8 `type`/`clear` into the unfocused field sent nothing (the testbed's log has no typed text): 7 `focus moved to Settings; nothing more was sent` (2.0 to 5.0 s), 1 `@e2 did not take focus after the tap, so nothing was typed` (13.7 s, the testbed still in front). The focused field was typed into and cleared 2 of 2, verified, with no tap that left.
+- Retype into a focused field, one cycle only: before D891 (`20418e12`) 1.86, 3.77, 3.49, 2.88, 1.93 s (median 2.88), verified 5 of 5; D891 (`35855691`) 7.29, 4.50, 5.64, 4.51 s (median 5.08), verified 4 of 4. The fifth D891 retype was refused (`focus moved to the home screen; nothing more was sent`): the testbed went inactive and to the background, and the phone then showed "Face Not Recognised". Not touched after that.
+- Owed: the current build's retype time in an interleaved sitting, the D925 proof (branch v5/coredevice-d925, rebased to `bb9def53`), the stuck-Shift count.
