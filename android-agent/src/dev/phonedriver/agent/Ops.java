@@ -49,13 +49,22 @@ final class Ops {
                 Input.gesture(q.getJSONArray("pointers"));
                 return r;
             case "key": {
+                try {
+                    TextInput.meantFor(app(q), q.has("app") ? Accessibility.focusedInput() : null);
+                } catch (TextInput.Elsewhere e) {
+                    return r.put("focus_moved", e.app);
+                }
                 Input.startKeys();
                 Input.key(q.getInt("keycode"), q.optString("action", "press"));
                 return keyed(r);
             }
             case "text":
                 Input.startKeys();
-                TextInput.run(q.getString("mode"), q.getString("text"), q.optBoolean("sensitive"));
+                try {
+                    TextInput.run(q.getString("mode"), q.getString("text"), q.optBoolean("sensitive"), app(q));
+                } catch (TextInput.Elsewhere e) {
+                    return r.put("focus_moved", e.app);
+                }
                 return keyed(r);
             case "clipboard_get":
                 CharSequence text = TextInput.clipboardText();
@@ -133,6 +142,11 @@ final class Ops {
     }
 
     private Ops() {}
+
+    /** The app a send of text or keys is meant for, or null when it may go to any. */
+    private static String app(JSONObject q) throws org.json.JSONException {
+        return q.isNull("app") ? null : q.getString("app");
+    }
 
     /** The Android user a launch is for: a lane's profile, or null for the current user. */
     private static Integer user(JSONObject q) throws org.json.JSONException {

@@ -93,6 +93,7 @@ pub struct AndroidDevice {
     late_key: std::sync::atomic::AtomicBool,
     placed: std::sync::atomic::AtomicBool,
     aim: std::sync::Mutex<Option<(Vec<i32>, std::time::Instant)>>,
+    keys_for: std::sync::Mutex<Option<(String, std::time::Instant)>>,
     lane: Option<String>,
     profile: std::sync::Mutex<Option<Profile>>,
 }
@@ -109,6 +110,10 @@ impl Drop for AndroidDevice {
 
 /// How long what a touch was aimed at holds: an aim older than this belongs to a call that sent nothing.
 const AIM_LIFE: std::time::Duration = std::time::Duration::from_secs(3);
+
+fn key_press(keycode: i32) -> Value {
+    json!({"op": "key", "keycode": keycode, "action": "press"})
+}
 
 /// A console that wants a token nobody gave is a refusal the person can fix, not a broken connection.
 fn console_failed(detail: String) -> Error {
@@ -193,6 +198,7 @@ impl AndroidDevice {
             late_key: std::sync::atomic::AtomicBool::new(false),
             placed: std::sync::atomic::AtomicBool::new(false),
             aim: std::sync::Mutex::new(None),
+            keys_for: std::sync::Mutex::new(None),
             events,
             log,
             _launched: launched,
@@ -513,12 +519,41 @@ impl AndroidDevice {
     }
 
     async fn press(&self, op: Op, keycode: i32) -> Result<()> {
-        let reply = self
-            .simple(
-                op,
-                json!({"op": "key", "keycode": keycode, "action": "press"}),
-            )
-            .await?;
+        let reply = self.simple(op, key_press(keycode)).await?;
+        self.keyed(&reply);
+        Ok(())
+    }
+
+    /// Sends a request that types, for the app `keys_for` named: the agent sends nothing when another app would get
+    /// the keys, and answers with that app (decision D924).
+    async fn send_keys(&self, op: Op, mut request: Value) -> Result<()> {
+        let meant = self
+            .keys_for
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .filter(|(_, at)| at.elapsed() < AIM_LIFE)
+            .map(|(app, _)| app);
+        if let Some(app) = &meant {
+            request["app"] = app.as_str().into();
+        }
+        let mut reply = self.simple(op, request.clone()).await?;
+        if let (Some(meant), Some(moved)) = (&meant, reply["focus_moved"].as_str()) {
+            let activities = self
+                .adb
+                .shell(&self.serial, "dumpsys activity activities")
+                .await?
+                .stdout_text();
+            if crate::keys::same_app(&activities, meant, moved) {
+                request["app"] = moved.into();
+                reply = self.simple(op, request).await?;
+            }
+        }
+        if let Some(moved) = reply["focus_moved"].as_str() {
+            return Err(Error::Refused {
+                detail: format!("{}{moved}", phonedriver_core::device::KEYS_ELSEWHERE),
+            });
+        }
         self.keyed(&reply);
         Ok(())
     }
@@ -828,7 +863,15 @@ impl Device for AndroidDevice {
         self.play(g, true).await
     }
 
+    fn keys_for(&self, app: Option<String>) {
+        *self.keys_for.lock().unwrap_or_else(|e| e.into_inner()) =
+            app.map(|a| (a, std::time::Instant::now()));
+    }
+
     async fn key(&self, k: Key) -> Result<()> {
+        if k == Key::Enter {
+            return self.send_keys(Op::Key, key_press(map::keycode(k))).await;
+        }
         self.press(Op::Key, map::keycode(k)).await
     }
 
@@ -871,9 +914,7 @@ impl Device for AndroidDevice {
     }
 
     async fn text(&self, t: TextInput) -> Result<()> {
-        let reply = self.simple(Op::Text, map::text_request(&t)).await?;
-        self.keyed(&reply);
-        Ok(())
+        self.send_keys(Op::Text, map::text_request(&t)).await
     }
 
     fn key_maybe_twice(&self) -> bool {

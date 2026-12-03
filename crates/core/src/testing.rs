@@ -133,6 +133,8 @@ pub struct FakeDevice {
     overlays: Mutex<Vec<(&'static str, Rect)>>,
     zone_reads: std::sync::atomic::AtomicUsize,
     landing: Mutex<std::time::Duration>,
+    holds: Mutex<std::time::Duration>,
+    held_until: Mutex<Option<tokio::time::Instant>>,
     lost_inputs: Mutex<Vec<Error>>,
     landings: std::sync::atomic::AtomicUsize,
     events: broadcast::Sender<DeviceEvent>,
@@ -142,6 +144,9 @@ pub struct FakeDevice {
     aim: Mutex<Option<Vec<i32>>>,
     aims_refused: Mutex<usize>,
     aims_seen: Mutex<Vec<Option<Vec<i32>>>>,
+    keys_meant: Mutex<Option<String>>,
+    keys_go_to: Mutex<Option<String>>,
+    keys_meant_seen: Mutex<Vec<Option<String>>>,
     frames: watch::Sender<FrameRef>,
     held: Mutex<Option<Vec<FrameRef>>>,
     stuck: Mutex<Option<Stuck>>,
@@ -291,6 +296,8 @@ impl FakeDevice {
             overlays: Mutex::new(Vec::new()),
             zone_reads: Default::default(),
             landing: Default::default(),
+            holds: Default::default(),
+            held_until: Default::default(),
             lost_inputs: Default::default(),
             landings: Default::default(),
             events: broadcast::channel(64).0,
@@ -300,6 +307,9 @@ impl FakeDevice {
             aim: Mutex::new(None),
             aims_refused: Mutex::new(0),
             aims_seen: Mutex::new(Vec::new()),
+            keys_meant: Mutex::new(None),
+            keys_go_to: Mutex::new(None),
+            keys_meant_seen: Mutex::new(Vec::new()),
             frames: watch::channel(FrameRef::default()).0,
             held: Mutex::new(None),
             stuck: Mutex::new(None),
@@ -668,6 +678,11 @@ impl FakeDevice {
         *lock(&self.lost_inputs) = errors.into_iter().rev().collect();
     }
 
+    /// Each gesture from now on is held back this long before it is made, as a touch under a notification banner is.
+    pub fn hold_gestures(&self, wait: std::time::Duration) {
+        *lock(&self.holds) = wait;
+    }
+
     /// How many times `landed()` was asked.
     pub fn landings(&self) -> usize {
         self.landings.load(std::sync::atomic::Ordering::SeqCst)
@@ -1001,6 +1016,27 @@ impl FakeDevice {
     /// Every `aim` the device was told, in order.
     pub fn aims(&self) -> Vec<Option<Vec<i32>>> {
         lock(&self.aims_seen).clone()
+    }
+
+    /// Makes `app` the one that gets the keys from now on, whatever the trees say.
+    pub fn keys_go_to(&self, app: &str) {
+        *lock(&self.keys_go_to) = Some(app.to_string());
+    }
+
+    /// The app each `text` and Enter key was meant for (`Device::keys_for`), in the order they were asked for.
+    pub fn keys_meant(&self) -> Vec<Option<String>> {
+        lock(&self.keys_meant_seen).clone()
+    }
+
+    fn keys_refusal(&self) -> Result<()> {
+        let meant = lock(&self.keys_meant).take();
+        lock(&self.keys_meant_seen).push(meant.clone());
+        match (meant, lock(&self.keys_go_to).clone()) {
+            (Some(meant), Some(to)) if meant != to => Err(Error::Refused {
+                detail: format!("{}{to}", crate::device::KEYS_ELSEWHERE),
+            }),
+            _ => Ok(()),
+        }
     }
 
     fn aimed_refusal(&self) -> Result<()> {
@@ -1447,8 +1483,16 @@ impl Device for FakeDevice {
         lock(&self.lost_inputs).pop().map_or(Ok(()), Err)
     }
 
+    fn gesture_held_until(&self) -> Option<tokio::time::Instant> {
+        *lock(&self.held_until)
+    }
+
     fn frames_follow(&self) -> bool {
         self.follows || self.info.capabilities.contains(Capabilities::FRAMES)
+    }
+
+    fn keys_for(&self, app: Option<String>) {
+        *lock(&self.keys_meant) = app;
     }
 
     fn aim(&self, windows: Option<Vec<i32>>) {
@@ -1458,6 +1502,11 @@ impl Device for FakeDevice {
 
     async fn gesture(&self, g: Gesture) -> Result<()> {
         self.aimed_refusal()?;
+        let held = *lock(&self.holds);
+        if !held.is_zero() {
+            tokio::time::sleep(held).await;
+            *lock(&self.held_until) = Some(tokio::time::Instant::now());
+        }
         {
             let mut screen = lock(&self.screen);
             if screen.locked && !screen.secure {
@@ -1482,6 +1531,9 @@ impl Device for FakeDevice {
     }
 
     async fn key(&self, k: Key) -> Result<()> {
+        if k == Key::Enter {
+            self.keys_refusal()?;
+        }
         if let Some(e) = lock(&self.key_failures).pop() {
             return Err(e);
         }
@@ -1556,6 +1608,7 @@ impl Device for FakeDevice {
     }
 
     async fn text(&self, t: TextInput) -> Result<()> {
+        self.keys_refusal()?;
         if let Some(e) = lock(&self.text_failures).pop() {
             return Err(e);
         }

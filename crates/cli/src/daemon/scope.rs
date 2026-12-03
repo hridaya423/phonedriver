@@ -216,6 +216,9 @@ impl Device for ScopedDevice {
         self.inner.frames_follow()
     }
 
+    fn gesture_held_until(&self) -> Option<tokio::time::Instant> {
+        self.inner.gesture_held_until()
+    }
     fn system_bars(&self) -> Vec<phonedriver_core::geometry::Rect> {
         self.inner.system_bars()
     }
@@ -269,6 +272,9 @@ impl Device for ScopedDevice {
     }
     fn aim(&self, windows: Option<Vec<i32>>) {
         self.inner.aim(windows);
+    }
+    fn keys_for(&self, app: Option<String>) {
+        self.inner.keys_for(app);
     }
     async fn gesture(&self, g: Gesture) -> Result<()> {
         self.clear("a touch").await?;

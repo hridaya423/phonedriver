@@ -377,6 +377,10 @@ pub const HOST_SHELL: &str = "PHONEDRIVER_HOST_SHELL";
 /// them has appeared since: nothing was sent (decision D517).
 pub const AIM_CHANGED: &str = "a window appeared over the touch";
 
+/// How a device's refusal begins when the app a send was meant for (`Device::keys_for`) is not the one that would get
+/// the keys; the other app's id follows, and nothing was sent (decision D924).
+pub const KEYS_ELSEWHERE: &str = "the keys would have gone to ";
+
 /// Whether the daemon was started with `PHONEDRIVER_HOST_SHELL=1`.
 pub fn host_shell() -> bool {
     std::env::var_os(HOST_SHELL).is_some_and(|v| v == "1")
@@ -515,6 +519,11 @@ pub trait Device: Send + Sync {
     }
     /// `None` when the device has no frame stream and settle polls screenshots.
     fn frames(&self) -> Option<watch::Receiver<FrameRef>>;
+    /// When the last gesture that was held back was made: an iOS Simulator holds a touch near the top while it looks
+    /// for a notification banner over it. The wait for the screen's answer starts there (decision D882).
+    fn gesture_held_until(&self) -> Option<tokio::time::Instant> {
+        None
+    }
     /// What the frame stream shows moving by itself, for a device whose `frames()` come from a `FrameStore`.
     fn motion(&self) -> Option<std::sync::Arc<crate::motion::Tracker>> {
         None
@@ -615,6 +624,10 @@ pub trait Device: Send + Sync {
     /// windows just before it touches sends nothing and refuses with `AIM_CHANGED` when a window outside them (not the
     /// keyboard, a bar or an overlay of the accessibility service) has appeared since. `None` forgets it.
     fn aim(&self, _windows: Option<Vec<i32>>) {}
+    /// Names the app the next `text` or Enter key is meant for. A device that can ask which app would get the keys
+    /// right before it sends them sends nothing and refuses with `KEYS_ELSEWHERE` when it is another one. The name is
+    /// for that one send.
+    fn keys_for(&self, _app: Option<String>) {}
     /// A scroll: a drag after which the list rests where the finger held still before the lift. A device whose
     /// `gesture` already stops it there plays it as a gesture.
     async fn scroll(&self, g: Gesture) -> Result<()> {

@@ -9240,9 +9240,92 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 - **Whole run** on `5c98b1ad` (v0.2.0 `aaa59d22` merged): win-pc, the four packages with `--test-threads=4`: 2829 passed, 0 failed, 110 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0; `cargo fmt --all --check` clean. Linux not run: nothing changed here depends on the host.
 - **Looked at, left:** every command of `profile new` runs under D855's 60 s of silence. Not reproduced as a failure: on an idle API 37 emulator each took 1 to 11 s (`am wait-for-broadcast-idle` the 11), and with the guest at load 22 to 87 `profile new` took 148 s in all and succeeded. Nothing changed.
 
+## 2026-12-03: hunt-ios round 20 (D882, D893-D896, D886 live on Android)
+
+**D882, a banner that is leaving.** iOS 27.0: a banner stays about 7.55 s; the hit test loses it 23 to 56 ms before its first moved frame, and iOS swallows touches under the card for up to 0.11 s after that. A touch near the top that finds no banner now looks again 150 ms later, and the reply settles from when the touch was made (`gesture_held_until`). Red then green: `--lib banner` and `--test all daemon::a_tap_the_device_held_back_is_settled_from_when_it_was_made` on the mini. Live on a MacBook Simulator: the build the round started from swallowed 5 of 6 taps at banner ages 7.52 to 7.60 s and answered `ok tapped`; the final build, 20 timed taps from 6.00 to 8.85 s: 20 of 20 reached the app, none opened the banner. Cost: a touch near the top is made 0.213 s after the call (0.046 s before); lower touches are unchanged.
+
+**D893.** On iOS 27 an app answers the translator 2.7 s after accessibility is turned on, and the wait was 1.5 s from the start of the read, so the first read after an XCTest session went to XCTest for good. Red then green on the mini; live, 8.58 s median on XCTest 4 of 4 before, 2.45 s on simio 6 of 6 after.
+
+**D894.** A tap that raises the keyboard no longer starts the runner when the bar holds only word suggestions. Live, iOS 27.0, 10 fresh sessions each in turn: 7.65 s median before (7.42 to 7.81), 1.35 s after (1.32 to 1.41); snapshot and tap reply the same lines as the runner's. A password field's AutoFill bar and a bar above an `inputAccessoryView` still start it.
+
+**D886 live on Android** (API 37 emulator, the new testbed screen `webbars`, its own log). Keyboard down: `type --into` and `clear` of a field under the page's bar refused, nothing logged. Keyboard up with another field focused: `type --into` and `clear` of the field under the keyboard each answered `hid the keyboard, then …`, and the log shows input on that field alone; `clear` and `type --into` of the field under the keyboard and the bar refused, nothing logged; the focused field kept its text throughout.
+
+**D895, D896, found there.** A button under the keyboard that ends on the screen's right edge vanished from the snapshot (float rounding in `Rect::contains`). A failed `tap` on a page with a fixed bar left it at its end and said `and back` (the bar's buttons were the only named rows). Both red then green on win-pc, then live: `tap Search` with the keyboard up answered `hid the keyboard, then tapped` and the log has `tap Search`; the failed search says `The screen is where that left it`.
+
+**Whole run** on `9c7c8f7c` (v0.2.0 `20418e12` merged). win-pc, `--test-threads=4`, `phonedriver`, `-core`, `-android`, `-video`, `-ios`: 3,190 passed, 0 failed, 114 ignored; `clippy --locked --workspace --all-targets -D warnings` clean. Mac mini, `-p phonedriver -p phonedriver-ios`: 2,454 passed, 0 failed, 124 ignored, `secret_property` and `guard_property` among them; workspace clippy clean; `e2e_ios::` on an iOS 26.5 Simulator 18 of 18. `cargo fmt --all --check` clean.
+
+**Not proven.** D894 live on iOS 26.5 (the recorded pair only; the mini's Simulator shows no software keyboard), on an iPad, sideways or with another keyboard. D896 does not tell a page's fixed top bar from its rows. No physical device.
+
 ## 2026-12-03: `hunt-android` round 7 (three-button navigation, roaming)
 
 - **Three-button navigation (D913, D916), API 37.** Found while proving D886 under it: every snapshot listed Back, Home and Recents as the app's, `wait "Home"` answered at once, a missed target said `a the home screen window covers part of the screen`; in landscape every action also said the home screen was over the app. Core tests red then green. Live on emulator-5558, portrait and landscape: only the app's elements, the wait times out, a point tap on the bar is refused, and taps, `type --into` and `clear` reach the testbed's own log. The first landscape form dropped the status bar window and every tap answered `a window appeared over the touch`; live testing caught it before the commit.
 - **D886 on Android.** `clear` and `type --into` under the navigation bar, keyboard up and down, held in the testbed log (more than ten runs). One `clear` sent while a first keyboard was still sliding in answered `no element matches`; not reproduced in 5 further tries. A web page's fixed bar was not run on Android.
 - **Roaming (D914, D915).** `devices --device <second name>` said not connected; a `wait` cut mid-way restarted its clock (15 s took 20.4 s, now 15.1 s). Reported to the orchestrator for the roaming agent, not fixed here: `files push` and `pull` over a stalled connection wait 60 s and do not move; a cut `files push` says to check with `snapshot`; a `batch` cut during a later step does not say which steps ran. Held: moves in 0.2 to 0.3 s, a `+a` lane's hidden screen across a move, a stalled tap landing once, a cut `files pull` re-run with a matching hash.
 - **Whole run** on `01f4a41a` (v0.2.0 `20418e12`, unmoved): win-pc, the four packages with `--test-threads=4`: 2837 passed, 0 failed, 110 ignored; `clippy --locked --workspace --all-targets -- -D warnings` and `clippy --locked -p phonedriver --no-default-features --all-targets -- -D warnings` exit 0; `cargo fmt --all --check` clean. Linux not run: nothing changed here depends on the host.
+
+
+## coredevice batch 3: the review's two keys faults (D841, D842, 2026-12-03, branch v5/coredevice-3)
+
+- **Dropped characters in a field the app rewrites (D841).** Every key is 25 ms from the next again. Red then green: `cargo test -p phonedriver-ios --lib keys_stay_as_far` (`left: 12ms`, `right: 25ms` on win-pc). On the test iPhone, taking turns with 09537c7c in `Caps`: `abc 12` whole 8 of 8 against 3 of 8, `hello World 42!` 3 of 120 characters lost against 12, 26 letters 24 of 208 lost against 28; `zz` over a 24-character text whole 5 of 8 against 8 of 8. In `Exact`, replacing 24 characters exact 8 of 8 on both; erase and typing 3.54 s against 3.32 s, and 2.14 s at v0.2.0's 12 ms, so D757's faster typing is not kept. Tried and dropped, with numbers in D841: 12 ms backspaces, waiting for the field's value between keys, longer gaps.
+- **The retype (D842).** Removed. Red then green: `cargo test -p phonedriver --test all daemon::keys_` (the fake iPhone's field was typed into twice first).
+- **Stuck Shift at 25 ms.** 18 of 20 first texts from a stopped daemon and 49 of 50 on a kept one verified; the rest read `NOT verified`.
+- **Incidents on the lent phone.** A phone call arrived during a comparison, and the loop, which ignored errors, relaunched the testbed about 20 times in 20 s before it was stopped. The loops then stopped at the first error and checked the front app before each relaunch. Later another app came to the front as a typing began; that text may have gone into it, and phone work ended there.
+- **Owed on the phone.** The stuck-Shift rate with lone Shifts back at 12 ms (or a longer attach wait), over 60 first texts; nothing else for D841 and D842.
+
+## coredevice batch 3: text typed into another app (D891, 2026-12-03, branch v5/coredevice-3)
+
+- **Cause.** On the test iPhone a tap meant for a testbed field landed on an arriving notification banner, another app opened, and the keys went into it. No Return, Command key or tap followed the text. iOS `type` never looked whether the tap gave the field focus, and the front-app look before the keys still named the testbed.
+- **Fix.** `focus_stayed` in `daemon/actor/act.rs`, D891.
+- **Red then green.** Fake: `cargo test -p phonedriver --test all text_is_not_sent_once` (the call succeeded and typed). Mini, iOS 26.5 Simulator, testbed `-tab leaving`: unfixed 8 of 8 sent their keys; fixed 12 of 12 `error: focus moved to Settings; nothing more was sent`, no text in the testbed's log. A `simctl push` banner does not catch an injected tap there (4 of 4).
+- **Ordinary fields, same Simulator.** 16 fields typed three times each (unfocused, focused, `--mode keys`) on the fixed build and on ab652010: same verdicts. The first fixed build refused the `net` tab's Server field, which its keyboard pushes off the screen; fixed with a test (`..._pushed_off_the_screen_is_sent`, red then green). Time: unfocused field 0.86 s against 0.87 s; focused field 1.7 s against 0.64 s; web field focused 2.4 s against 1.3 s. First typing into `Caps` whole 17 of 24 against 21 of 24 (known drops, D841; too few runs to tell apart).
+- **`clear` too.** It tapped and erased with no look at the app in front. Red: the fake test extended to `clear` (the call succeeded in the other app); on `-tab leaving` the build without the fix answered `ok cleared` 4 of 4 as Settings came up. Green: 6 of 6 `focus moved to Settings; nothing more was sent`; ordinary clears verified.
+- **Mini disk.** The mini fell under 4 GB free while my target held 5.8 GB; my target removed, later builds with `CARGO_INCREMENTAL=0`.
+- **On the test iPhone** (nothing installed, ac91d5b5 against ab652010, scripts stop unless the testbed is in front before every type, tap or clear): the fields above and the web page's two took type, retype, `--mode keys`, clear with the same verdicts; `net` Server refused (not in the phone's tree once the keyboard pushed it off). The first version waited about 4 s where 1 s was meant (snapshot-style reads wait for a software keyboard); red then green, plain reads. Retype into a focused field: median 6.0 s against 4.9 s, in a later sitting 8.5 s with 3 of 8 unsettled.
+- **Phone, the refusal.** Not proven. One try, bringing Calculator up with `devicectl` mid-call: it landed before the field was looked up and the call ended `no element matches "Plain"`, nothing typed. Starting the testbed again over Calculator left the accessibility service answering nothing (`the session did not open`, 6 tries over 100 s, also after a testbed restart) until Calculator was ended: D274's wedge, through a switch phonedriver did not make.
+- **Owed.** The refusal on the phone (needs the testbed with `-tab leaving` installed there). Android: the fake sends the text when another app comes up between the tap and the keys (D891's limits).
+
+## coredevice batch 4: the cost of D891, and `type` without `--into` (D921 to D923, 2026-12-03, branch v5/coredevice-3)
+
+Done. A field that already had focus is read once instead of tapped and waited on (D921); `type` with no field reads once before its keys (D922); the focus reads are added to the settle's limit (D923). D923 is also the answer to the 8.5 s sitting on the iPhone: the settle's 5 s started before the tap.
+
+Evidence, all this session:
+- `daemon::` tests red before (5 new or changed), then on the Mac mini `cargo test --locked -p phonedriver --test all`: 1645 passed, 0 failed, 89 ignored.
+- iOS 26.5 Simulator (made and deleted here), the testbed's fields: retype of a focused field 0.61 to 0.67 s (D891: 1.7 s), first typing 0.87 to 0.93 s, web fields 2.4 s, secret 0.46 s. `-tab leaving`: the unfocused field 12 of 12 `focus moved to Settings; nothing more was sent`, no text in the testbed's log; the focused field typed and cleared 12 of 12 with no tap logged. No `--into`: 6 of 6 refused with Settings opened after the snapshot, 3 of 3 refused with nothing focused, 3 of 3 typed in 0.52 s.
+- A web field's `clear` there answered `NOT verified: @e shows` its placeholder, on a path this change does not take.
+
+## coredevice batch 4: the same check on Android (D924, 2026-12-03, branch v5/coredevice-3)
+
+Done. Each text and Enter of a `type` or `clear` names its app, and the Android agent sends nothing when another app holds input focus. New testbed screen `tab/leaving` (`leave_away`, `leave_held`).
+
+Evidence, all this session:
+- Red on the fake (2 tests), then green on win-pc with `phonedriver-android` and `phonedriver-core` tests, `--test all android_` 34 passed, workspace and no-android clippy clean.
+- win-pc emulator-5554 (API 37), the build before (35855691) against this one, judged by the testbed's `PUTB` log and the screen after. Before: `leave_away` 9 of 9 `ok typed into`, the text in Settings' search. Now: 9 of 9 `focus moved to com.google.android.settings.intelligence; nothing more was sent`; `leave_held --submit` 3 of 3 refused; no `--into` after `APP_SEARCH_SETTINGS` 6 of 6 refused; `Search Settings` 3 of 3 typed and verified; ordinary fields no worse than before.
+- Open: `leave_held` in keys mode still landed in the search 3 of 3 (D924's first limit).
+
+
+## coredevice batch 4: whole runs, and what waits for the test iPhone (2026-12-03, branch v5/coredevice-3)
+
+The branch was replayed onto d471139e, whose tree is the same as the 20418e12 it started from (`git diff` between the heads before and after: empty).
+
+Evidence, on aabf4855:
+- win-pc: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios`: 3196 passed, 0 failed, 114 ignored; workspace clippy and `-p phonedriver --no-default-features` clippy with `-D warnings` clean; SDK: tools 4, TypeScript 59, Python 60 passed.
+- Mac mini: the same tests without `-p phonedriver-android`: 2988 passed, 0 failed, 124 ignored; both clippies clean.
+- `cargo fmt --all --check` clean; packaging tests 20 passed.
+
+Not done: nothing was run on the test iPhone. It answered `devicectl` over the local network only, with no cable, and phonedriver did not list it; the Wi-Fi switch is a setting and was not turned on. Waiting for it: installing the updated testbed (built, not installed), provoking D891's refusal 8 times on `-tab leaving`, timing a retype before D891, with D891 and now, and the proof of D925 (on branch v5/coredevice-d925: the no-install tier's long erase selects all, so a filled field that had focus needs no tap either).
+- coredevice-3 merged (D841, D842, D891, D921-D924): farm-test win 2847 passed 0 failed, both clippys, SDKs 4/59/60; mini 2461 passed 0 failed, clippy clean.
+
+**After merging v0.2.0 `d619d0bf`** (`hunt-android` round 7; the changelog, decisions and progress conflicted), `6f3a5390`: win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android`, `--test-threads=4`: 2,772 passed, 0 failed, 110 ignored; workspace clippy `-D warnings` clean. The Mac mini was not run again on this tree.
+- hunt-ios round 20 merged (D882, D893-D896): farm-test win 2850 passed 0 failed, both clippys, SDKs; mini 2467 passed 0 failed, clippy clean.
+
+## coredevice batch 5: D921 on Android (2026-12-03, branch v5/coredevice-4)
+
+Done. A focused field is typed into and cleared without a tap on Android, web view fields included, when it is the only text field that reads as focused, in the window on top. A replace is sent once the wiped field reads empty (a Compose field appended otherwise, on the build before too).
+
+Evidence, all this session:
+- Red on the fake (2 tests, then the wipe test: "sent after 0 reads of the wiped field"), then win-pc `cargo test --locked -p phonedriver --test all`: 1628 passed, 0 failed, 69 ignored.
+- win-pc emulators 5562 and 5554 (API 37), f6c9155e against this build, judged by the testbed's `PUTB` log and the daemon's trace (an `input` phase means a tap). `leave_held`: before, 4/4 pastes lost, 4/4 keys split between the testbed and Settings' search, 4/4 `--submit` refused; now 12/12 and a clear in the testbed, no tap. Fields plain, multiline, web view, Compose, `search_field`, Settings' search: 74 of 77 replies `verified True` (73 before); the other 3 are `--submit` replies (two unjudged, the multiline one `NOT verified` for the newline its Enter adds); tapped 11 times (first typings and appends) against 71 before. Medians in D921.
+- Compose retypes that appended: before 6/30, 6/30, 8/30; no-tap without the wait 12/30; now 0/30, 0/30.
+- Not run on an emulator: a dialog over a focused field, two fields that read as focused (fake only).
+
+Whole runs on 4195f2f2 (local v0.2.0 aa01661a merged): win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` 3213 passed, 0 failed, 114 ignored; SDK tools 4, TypeScript 59, Python 60; Mac mini without `-p phonedriver-android` 3007 passed, 0 failed, 124 ignored; workspace and no-android clippy clean on both; fmt clean; packaging tests 20 passed.

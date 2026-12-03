@@ -247,6 +247,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         switch (tab) {
             case "text": screen = Screens.text(this); break;
             case "enter": screen = Screens.enter(this); break;
+            case "leaving": screen = Screens.leaving(this); break;
             case "list": screen = Screens.list(this, row); break;
             case "reorder": screen = Screens.reorder(this); break;
             case "gestures": screen = Screens.gestures(this); break;
@@ -261,6 +262,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "biometric": screen = Screens.biometric(this); break;
             case "web": screen = Screens.web(this); break;
             case "webopaque": screen = Screens.web(this, false); break;
+            case "webbars": screen = Screens.webBars(this); break;
             case "settle": screen = Screens.settle(this); break;
             case "wait": screen = Screens.waiting(this); break;
             case "checkout": screen = Screens.checkout(this); break;
