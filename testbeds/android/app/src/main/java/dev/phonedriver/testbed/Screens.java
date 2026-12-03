@@ -176,6 +176,40 @@ final class Screens {
         return root;
     }
 
+    /** A focused field with a dialog over it: `behind_ask` raises a dialog with a button alone, `behind_name` one
+     * whose own field takes focus, so two fields read as focused. Each field logs its text, and the dialogs log
+     * {"ev":"behind_dialog"} as they show and close. */
+    static View behind(Activity a) {
+        LinearLayout root = column(a);
+        EditText field = editor(a, "behind_field", android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        root.addView(field);
+        for (String name : new String[] {"behind_ask", "behind_name"}) {
+            android.widget.Button open = new android.widget.Button(a);
+            open.setText(name);
+            open.setAllCaps(false);
+            open.setOnClickListener(v -> {
+                android.app.AlertDialog.Builder asked = new android.app.AlertDialog.Builder(a)
+                        .setMessage(name).setPositiveButton("OK", null);
+                EditText own = name.equals("behind_name")
+                        ? editor(a, "dialog_field", android.view.inputmethod.EditorInfo.IME_ACTION_DONE)
+                        : null;
+                if (own != null) {
+                    asked.setView(own);
+                }
+                android.app.AlertDialog dialog = asked.create();
+                dialog.setOnDismissListener(d -> Events.emit(Events.put(Events.event("behind_dialog"), "shown", false)));
+                dialog.show();
+                Events.emit(Events.put(Events.event("behind_dialog"), "shown", true));
+                if (own != null) {
+                    own.post(own::requestFocus);
+                }
+            });
+            root.addView(open);
+        }
+        field.post(field::requestFocus);
+        return root;
+    }
+
     /** Fields whose tap opens Settings' search in a task of its own, as another app coming up under a tap does
      * (decision D924): `leave_away` never gets focus from it, `leave_held` had focus before it. Logs
      * {"ev":"leaving"} and each field's text. */
