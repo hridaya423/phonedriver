@@ -1260,7 +1260,7 @@ impl Device for AndroidDevice {
     }
 
     async fn compose_changes(&self) -> Option<String> {
-        crate::compose::changes(&self.adb, &self.serial).await
+        compose_changes(&self.adb, &self.serial).await
     }
 
     async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
@@ -2292,6 +2292,13 @@ async fn app_list(control: &Control) -> Result<Value> {
         .await
 }
 
+async fn compose_changes(adb: &Adb, serial: &str) -> Option<String> {
+    if !crate::native::COMPOSE_LINES {
+        return None;
+    }
+    crate::compose::changes(adb, serial).await
+}
+
 #[cfg(test)]
 mod app_list_tests {
     use std::time::Duration;
@@ -2329,6 +2336,28 @@ mod app_list_tests {
         .await
         .unwrap();
         listed.await.unwrap().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod compose_changes_tests {
+    use tokio::net::TcpListener;
+
+    use super::compose_changes;
+    use crate::adb::Adb;
+
+    #[tokio::test]
+    async fn with_compose_lines_off_the_device_is_not_asked_for_readers() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adb = Adb::with_addr(&listener.local_addr().unwrap().to_string());
+        let asked = tokio::select! {
+            counted = compose_changes(&adb, "emulator-5554") => {
+                assert_eq!(counted, None);
+                false
+            }
+            _ = listener.accept() => true,
+        };
+        assert!(!asked, "adb was asked for a reader that cannot be used");
     }
 }
 

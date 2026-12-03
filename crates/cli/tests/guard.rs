@@ -1413,6 +1413,21 @@ async fn press_enter_after_typing_into_the_form_is_held() {
 }
 
 #[tokio::test]
+async fn press_enter_reads_again_before_it_passes_a_disabled_pay_button() {
+    let rig = rig_showing(transfer(false, true)).await;
+    let mut c = Client::connect_to(&rig.socket, "guard-test").await.unwrap();
+    c.call("snapshot", json!({})).await.unwrap();
+    rig.fake.set_tree(transfer(true, true));
+    let enter = json!({"kind": "press", "key": "enter"});
+    let data = refused(rig.act(enter.clone(), None).await);
+    assert_eq!(data["label"], "Pay €250.00");
+    assert_eq!(sent(&rig).2, 0, "no enter reached the device");
+    rig.fake.set_tree(transfer(false, true));
+    rig.act(enter, None).await.unwrap();
+    assert_eq!(sent(&rig).2, 1, "a disabled button takes no enter");
+}
+
+#[tokio::test]
 async fn swipes_drags_pinches_and_gestures_that_click_a_guarded_button_are_held() {
     let rig = rig().await;
     let place = json!({"text": "Place order"});

@@ -21,6 +21,16 @@ pub const EXACT: &[&str] = &[
     "complete purchase",
     "complete order",
     "complete payment",
+    "submit order",
+    "submit your order",
+    "submit my order",
+    "submit payment",
+    "authorize payment",
+    "authorise payment",
+    "charge card",
+    "charge my card",
+    "renew subscription",
+    "renew my subscription",
     "order now",
     "send money",
     "transfer",
@@ -207,6 +217,8 @@ pub const PREFIX: &[&str] = &[
     "pay now",
     "place order",
     "place your order",
+    "submit order",
+    "submit your order",
     "comprar ahora",
     "comprar con",
     "pagar ahora",
@@ -302,6 +314,10 @@ pub const AMOUNT_VERBS: &[&str] = &[
     "confirm",
     "place",
     "complete",
+    "authorize",
+    "authorise",
+    "renew",
+    "upgrade",
     "pagar",
     "comprar",
     "suscribirse",
@@ -358,14 +374,43 @@ pub const AMOUNT_VERBS: &[&str] = &[
     "abonneer",
 ];
 
-/// Verbs that also name a list (`Order 2 items`), so they are guarded only when the amount follows them directly.
+/// Verbs that also name a thing (`Order history`, `Tip: ...`), so they are guarded only when the amount follows them
+/// directly.
 pub const ORDER_VERBS: &[&str] = &[
     "order",
+    "charge",
+    "tip",
     "pedir",
     "commander",
     "bestellen",
     "ordina",
     "bestel",
+];
+
+/// Money verbs that are also nouns: before a `#` number they name a record of a past payment.
+pub const RECORD_NOUNS: &[&str] = &[
+    "order",
+    "purchase",
+    "transfer",
+    "compra",
+    "pedir",
+    "commander",
+    "bestellen",
+    "ordina",
+    "bestel",
+];
+
+/// What can stand before the verb of a label that asks to be tapped.
+pub const LEAD_INS: &[&[&str]] = &[
+    &["tap", "here", "to"],
+    &["click", "here", "to"],
+    &["tap", "to"],
+    &["click", "to"],
+];
+
+/// Things whose removal or erasure loses nothing the person keeps, so `Remove` and `Erase` before them are not held.
+pub const HARMLESS_TO_REMOVE: &[&str] = &[
+    "filter", "filters", "tag", "tags", "coupon", "coupons", "promo",
 ];
 
 /// The whole run of Japanese, Chinese or Korean characters at the start of a label.
