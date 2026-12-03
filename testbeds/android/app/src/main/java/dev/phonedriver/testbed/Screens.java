@@ -239,6 +239,48 @@ final class Screens {
         return root;
     }
 
+    /** Fields whose tap brings up another window with a field of its own, which takes focus: `open_screen` an
+     * activity (field `screen_field`), `open_sheet` a dialog at the foot (`sheet_field`), `open_picker` a dialog in
+     * the middle (`picker_field`), and `open_popup` one that lets touches through, so the tapped field stays in the
+     * accessibility tree (`popup_field`). */
+    static View opens(Activity a) {
+        LinearLayout root = column(a);
+        for (String kind : new String[] {"screen", "sheet", "picker", "popup"}) {
+            EditText open = editor(a, "open_" + kind, android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+            open.setFocusable(false);
+            open.setOnClickListener(v -> {
+                if (kind.equals("screen")) {
+                    a.startActivity(new android.content.Intent(a, SecondActivity.class).putExtra("field", "screen_field"));
+                    return;
+                }
+                android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(a).setMessage(kind).create();
+                EditText own = editor(a, kind + "_field", android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+                dialog.setView(own);
+                android.view.Window window = dialog.getWindow();
+                if (!kind.equals("picker")) {
+                    window.setGravity(android.view.Gravity.BOTTOM);
+                }
+                if (kind.equals("popup")) {
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                }
+                dialog.show();
+                own.post(own::requestFocus);
+            });
+            root.addView(open);
+        }
+        return root;
+    }
+
+    /** A screen with one field, which takes focus. */
+    static View opened(Activity a, String name) {
+        LinearLayout root = column(a);
+        EditText field = editor(a, name, android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        root.addView(field);
+        field.post(field::requestFocus);
+        return root;
+    }
+
     private static EditText editor(Activity a, String name, int action) {
         EditText e = new EditText(a);
         e.setId(id(a, name));

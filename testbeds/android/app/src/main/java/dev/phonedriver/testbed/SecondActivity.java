@@ -17,7 +17,8 @@ public final class SecondActivity extends Activity {
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             t.setAccessibilityHeading(true);
         }
-        setContentView(t);
+        String field = getIntent().getStringExtra("field");
+        setContentView(field == null ? t : Screens.opened(this, field));
         Events.emit(Events.put(Events.event("second"), "state", "created"));
     }
 
