@@ -1,0 +1,360 @@
+compose density=2.625
+V 0 0
+0		#0
+1		#1
+2		#2
+3		#3
+4	CC(remember):Wrapper.android.kt#9igjgp
+4	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+4	CC(remember):Wrapper.android.kt#9igjgp
+4	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+4	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+5	CC(remember):ComposableLambda.kt#9igjgp
+4	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp	#4
+5		#5
+6		#6
+7	C139@6175L47:Wrapper.android.kt#itgzvw	#7
+8	C(ProvideAndroidCompositionLocals)P(1)104@4528L75,106@4645L37,108@4705L39,115@4981L102,118@5111L49,118@5088L72,120@5187L184,128@5400L46,129@5473L30,131@5575L7,143@6248L105,132@5620L733:AndroidCompositionLocals.android.kt#itgzvw	#8
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+10	CC(remember):Effects.kt#9igjgp
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	C(obtainImageVectorCache)P(1)181@7395L31,182@7473L88,185@7582L628,203@8250L169,203@8215L204:AndroidCompositionLocals.android.kt#itgzvw
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+11	CC(remember):Effects.kt#9igjgp
+9	C(obtainResourceIdCache)151@6474L30,152@6525L469,168@7033L169,168@6999L203:AndroidCompositionLocals.android.kt#itgzvw
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+11	CC(remember):Effects.kt#9igjgp
+9	CC(<get-current>):CompositionLocal.kt#9igjgp
+9	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+10	CC(remember):ComposableLambda.kt#9igjgp
+9	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#9
+10		#10
+11		#11
+11		#12
+12	C144@6258L89:AndroidCompositionLocals.android.kt#itgzvw	#13
+13	C(ProvideCommonCompositionLocals)P(1,2)215@9101L1367:CompositionLocals.kt#itgzvw	#14
+14	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp	#15
+15		#16
+16		#17
+16		#18
+17	C249@11156L9:ComposeView.android.kt#itgzvw	#19
+18	C(Content):ComposeView.android.kt#itgzvw	#20
+19	430@18067L8	#21
+20	C26@1078L24,26@1061L41,27@1141L28,27@1124L45,28@1182L2451:MainActivity.kt#ddo0ba	#22
+21	CC(remember):MainActivity.kt#9igjgp
+21	C(rememberSaveable)N(inputs,init)142@6736L71:RememberSaveable.kt#r2ddri
+22	C(rememberSaveable)N(inputs,saver,key,init)80@3807L27,90@4177L7,92@4203L293,100@4582L59,100@4571L70:RememberSaveable.kt#r2ddri
+23	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+23	CC(<get-current>):CompositionLocal.kt#9igjgp
+23	CC(remember):RememberSaveable.kt#9igjgp
+23	CC(remember):RememberSaveable.kt#9igjgp
+23	C(SideEffect)N(effect):Effects.kt#9igjgp
+21	CC(remember):MainActivity.kt#9igjgp
+21	C(rememberSaveable)N(inputs,init)142@6736L71:RememberSaveable.kt#r2ddri
+22	C(rememberSaveable)N(inputs,saver,key,init)80@3807L27,90@4177L7,92@4203L293,100@4582L59,100@4571L70:RememberSaveable.kt#r2ddri
+23	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+23	CC(<get-current>):CompositionLocal.kt#9igjgp
+23	CC(remember):RememberSaveable.kt#9igjgp
+23	CC(remember):RememberSaveable.kt#9igjgp
+23	C(SideEffect)N(effect):Effects.kt#9igjgp
+21	CC(Column)N(modifier,verticalArrangement,horizontalAlignment,content)87@4443L61,88@4509L134:Column.kt#2w3rfo
+22	C(columnMeasurePolicy)N(verticalArrangement,horizontalAlignment):Column.kt#2w3rfo
+23		#23
+22	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+23	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+23		#24
+24		#25
+25	C240@11404L9,241@11422L136:WindowInsetsPadding.android.kt#2w3rfo	#26
+26	C(current)550@22351L7,553@22443L125,553@22418L150:WindowInsets.android.kt#2w3rfo
+27	CC(<get-current>):CompositionLocal.kt#9igjgp
+27	CC(remember):WindowInsets.android.kt#9igjgp
+27	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+28	CC(remember):Effects.kt#9igjgp
+26	CC(remember):WindowInsetsPadding.android.kt#9igjgp
+23	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+24		#27	0,0,529,533	=0,142,529,470
+25	38@1781L1820	#81
+26	37@1738L21	#82
+27	C(rememberScrollState)N(initial)69@3216L34,69@3172L78:Scroll.kt#71ulvw
+28	CC(remember):Scroll.kt#9igjgp
+28	C(rememberSaveable)N(inputs,saver,init)182@8584L65:RememberSaveable.kt#r2ddri
+29	C(rememberSaveable)N(inputs,saver,key,init)80@3807L27,90@4177L7,92@4203L293,100@4582L59,100@4571L70:RememberSaveable.kt#r2ddri
+30	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+30	CC(<get-current>):CompositionLocal.kt#9igjgp
+30	CC(remember):RememberSaveable.kt#9igjgp
+30	CC(remember):RememberSaveable.kt#9igjgp
+30	C(SideEffect)N(effect):Effects.kt#9igjgp
+26	CC(Column)N(modifier,verticalArrangement,horizontalAlignment,content)87@4443L61,88@4509L134:Column.kt#2w3rfo
+27	C(columnMeasurePolicy)N(verticalArrangement,horizontalAlignment):Column.kt#2w3rfo
+28		#83
+27	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+28	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+28		#84
+28	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+29		#85	0,302,87,470	=0,302,87,470
+30	C89@4557L9:Column.kt#2w3rfo
+31	C:MainActivity.kt#ddo0ba
+32	71@2990L6	#86
+33	C(G31)N(s)686@16977L239:Screens.kt#ddo0ba	#87
+34	CC(Column)N(modifier,verticalArrangement,horizontalAlignment,content)87@4443L61,88@4509L134:Column.kt#2w3rfo
+35	C(columnMeasurePolicy)N(verticalArrangement,horizontalAlignment):Column.kt#2w3rfo
+36		#88
+35	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+36	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+36		#89
+36	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+37		#90	0,302,87,470	=0,302,87,470
+38	C89@4557L9:Column.kt#2w3rfo
+39	C692@17184L26:Screens.kt#ddo0ba
+40	*688@17042L32,690@17133L32	#91
+41	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#92
+42	119@6296L7	#93
+42		#94
+43	*122@6392L7	#95
+44	CC(<get-current>):CompositionLocal.kt#9igjgp
+42	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#96
+43	CC(<get-current>):CompositionLocal.kt#9igjgp
+43		#97
+43	CC(<get-current>):CompositionLocal.kt#9igjgp
+43	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+44	CC(<get-current>):CompositionLocal.kt#9igjgp
+44		#98
+43		#99
+43	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+44	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+44		#100
+44	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+45		#101	0,302,87,326	=0,302,87,326
+41	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#102
+42	119@6296L7	#103
+42		#104
+43	*122@6392L7	#105
+44	CC(<get-current>):CompositionLocal.kt#9igjgp
+42	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#106
+43	CC(<get-current>):CompositionLocal.kt#9igjgp
+43		#107
+43	CC(<get-current>):CompositionLocal.kt#9igjgp
+43	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+44	CC(<get-current>):CompositionLocal.kt#9igjgp
+44		#108
+43		#109
+43	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+44	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+44		#110
+44	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+45		#111	0,326,87,350	=0,326,87,350
+41	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#112
+42	119@6296L7	#113
+42		#114
+43	*122@6392L7	#115
+44	CC(<get-current>):CompositionLocal.kt#9igjgp
+42	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#116
+43	CC(<get-current>):CompositionLocal.kt#9igjgp
+43		#117
+43	CC(<get-current>):CompositionLocal.kt#9igjgp
+43	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+44	CC(<get-current>):CompositionLocal.kt#9igjgp
+44		#118
+43		#119
+43	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+44	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+44		#120
+44	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+45		#121	0,350,85,374	=0,350,85,374
+41	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#122
+42	119@6296L7	#123
+42		#124
+43	*122@6392L7	#125
+44	CC(<get-current>):CompositionLocal.kt#9igjgp
+42	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#126
+43	CC(<get-current>):CompositionLocal.kt#9igjgp
+43		#127
+43	CC(<get-current>):CompositionLocal.kt#9igjgp
+43	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+44	CC(<get-current>):CompositionLocal.kt#9igjgp
+44		#128
+43		#129
+43	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+44	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+44		#130
+44	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+45		#131	0,374,81,398	=0,374,81,398
+41	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#132
+42	119@6296L7	#133
+42		#134
+43	*122@6392L7	#135
+44	CC(<get-current>):CompositionLocal.kt#9igjgp
+42	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#136
+43	CC(<get-current>):CompositionLocal.kt#9igjgp
+43		#137
+43	CC(<get-current>):CompositionLocal.kt#9igjgp
+43	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+44	CC(<get-current>):CompositionLocal.kt#9igjgp
+44		#138
+43		#139
+43	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+44	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+44		#140
+44	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+45		#141	0,398,81,422	=0,398,81,422
+41	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#142
+42	119@6296L7	#143
+42		#144
+43	*122@6392L7	#145
+44	CC(<get-current>):CompositionLocal.kt#9igjgp
+42	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#146
+43	CC(<get-current>):CompositionLocal.kt#9igjgp
+43		#147
+43	CC(<get-current>):CompositionLocal.kt#9igjgp
+43	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+44	CC(<get-current>):CompositionLocal.kt#9igjgp
+44		#148
+43		#149
+43	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+44	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+44		#150
+44	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+45		#151	0,422,85,446	=0,422,85,446
+40	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#152
+41	119@6296L7	#153
+41		#154
+42	*122@6392L7	#155
+43	CC(<get-current>):CompositionLocal.kt#9igjgp
+41	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#156
+42	CC(<get-current>):CompositionLocal.kt#9igjgp
+42		#157
+42	CC(<get-current>):CompositionLocal.kt#9igjgp
+42	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+43	CC(<get-current>):CompositionLocal.kt#9igjgp
+43		#158
+42		#159
+42	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+43	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+43		#160
+43	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+44		#161	0,446,43,470	=0,446,43,470
+25	C89@4557L9:Column.kt#2w3rfo
+26	C29@1238L333,35@1588L25:MainActivity.kt#ddo0ba
+27	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+28	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+29		#28
+28	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+29	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+29		#29
+29	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+30		#30	0,142,529,259	=0,142,529,259
+31	C101@5233L9:Row.kt#2w3rfo
+32	C30@1295L7,30@1264L54,31@1370L7,31@1339L54,32@1445L10,32@1414L57,33@1523L14,33@1492L61:MainActivity.kt#ddo0ba
+33	CC(remember):MainActivity.kt#9igjgp
+33	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#31
+34	119@6296L7	#32
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+34		#33
+35	*122@6392L7	#34
+36	CC(<get-current>):CompositionLocal.kt#9igjgp
+34	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#35
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+35		#36
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+36	CC(<get-current>):CompositionLocal.kt#9igjgp
+36		#37
+35		#38
+35	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+36	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+36		#39
+36	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+37		#40	0,142,130,259	=37,179,93,222
+33	CC(remember):MainActivity.kt#9igjgp
+33	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#41
+34	119@6296L7	#42
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+34		#43
+35	*122@6392L7	#44
+36	CC(<get-current>):CompositionLocal.kt#9igjgp
+34	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#45
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+35		#46
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+36	CC(<get-current>):CompositionLocal.kt#9igjgp
+36		#47
+35		#48
+35	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+36	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+36		#49
+36	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+37		#50	130,142,257,259	=167,179,220,222
+33	CC(remember):MainActivity.kt#9igjgp
+33	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#51
+34	119@6296L7	#52
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+34		#53
+35	*122@6392L7	#54
+36	CC(<get-current>):CompositionLocal.kt#9igjgp
+34	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#55
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+35		#56
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+36	CC(<get-current>):CompositionLocal.kt#9igjgp
+36		#57
+35		#58
+35	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+36	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+36		#59
+36	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+37		#60	257,142,403,259	=294,179,366,222
+33	CC(remember):MainActivity.kt#9igjgp
+33	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#61
+34	119@6296L7	#62
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+34		#63
+35	*122@6392L7	#64
+36	CC(<get-current>):CompositionLocal.kt#9igjgp
+34	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#65
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+35		#66
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+36	CC(<get-current>):CompositionLocal.kt#9igjgp
+36		#67
+35		#68
+35	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+36	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+36		#69
+36	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+37		#70	403,142,529,259	=440,179,492,222
+27	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r	#71
+28	119@6296L7	#72
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+28		#73
+29	*122@6392L7	#74
+30	CC(<get-current>):CompositionLocal.kt#9igjgp
+28	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5	#75
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29		#76
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+30	CC(<get-current>):CompositionLocal.kt#9igjgp
+30		#77
+29		#78
+29	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+30	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+30		#79
+30	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+31		#80	0,259,265,302	=0,259,265,302

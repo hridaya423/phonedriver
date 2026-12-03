@@ -448,7 +448,7 @@ impl Actor {
             Some(st)
         };
         let before = if p.source {
-            device.compose_changes().await
+            Some(self.before_read().await)
         } else {
             None
         };
@@ -531,7 +531,7 @@ impl Actor {
         };
         let mut text = text;
         let mut sight = None;
-        if p.source {
+        if let Some(before) = before {
             (text.1, sight) =
                 Box::pin(self.sourced(&rendered, text.1, p.folder.as_deref(), before)).await;
         }

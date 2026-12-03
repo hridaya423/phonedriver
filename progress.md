@@ -9380,3 +9380,19 @@ Evidence, all this session:
 
 Not done: the header refusal was not seen live: the testbed's WebView goes on saying it can only scroll down after it scrolled, and Chrome on the emulator stood at its terms screen. An iPad, landscape, a third-party keyboard and a physical iPhone were not tried.
 - hunt-ios round 21 merged (D897, D898, D941-D945): farm-test win 2869 passed 0 failed, both clippys, SDKs; mini 2484 passed 0 failed, clippy clean.
+
+## 2026-12-03: CI timing tests, the second re-check's blockers (D899, D904, D908 amended), branch v5/timing-tests from v0.2.0 66cebcfa
+
+**Growth (D899).** `made` was quadratic in moved groups: 1k/2k/5k/10k reversed groups took 13/42/252/964 ms on win-pc. `put` cloned its list, scanned it, and rebuilt every parent per move; `file_at` scanned the parent's list per call. Now parents are kept as groups move, a place is found by halving, the nearest unmoved groups come from the run's anchor, and list ranks are counted once: 5k/10k in 21/46 ms. Equivalence: `made` output of 998 recorded replies (stress 1.9.4/1.12.1 recordings, H3, the review app, the re-check's screen 31, the fixtures), 24,659 lines, byte-identical to 66cebcfa. Test `groups_out_of_place_are_put_back_in_time_that_grows_with_their_number` (10,000 under 8x 2,500, least of 3): passes here; on the old repair it fails 3 of 3 (61-62 ms vs 854-889 ms).
+
+**Slow-matching test (D899).** The old test could not fail: with the limit lifted it took 5.19 s (bound 5.6 s). Now a 3 s read and 30,000 calls over 2,000 elements on one box: 5.34 s on win-pc; mutation (limit lifted) 12.37 s, red. Mac mini, 50 runs each: growth 50/50, slow matching 50/50 at 5.29-5.44 s.
+
+**Loops (D904).** `return@forEach` dealt `*Text, Text` rounds alternately. Now a loop is dealt only if its calls split into rounds one way, with cuts only where no later call of the round holds the earlier as an argument (offsets). Red: `calls_of_a_loop_that_returns_early_get_no_line` on 66cebcfa gave `689, 691` alternately; green here. The testbed switches (`*remember, remember, Switch`) keep `:73`.
+
+**Self-scrolling list (D908).** The reader fingerprints placed layout boxes; `changes` answers `count:layout`, the tree reply's header carries the pair it saw, the daemon compares the front app's before-pair with it, and the limit starts before the count. Daemon test covers differing count, differing layout, agreeing pair and an old reader.
+
+**Live, emulator-5566** (re-check's `prop.py`, `fuzzrec.py`): adv screens 0-33, steps `+-j.v^`, 238 snapshots: 1.9.4 1,275/1,875, 1.12.1 1,284/1,873, 0 wrong both. Screen 32 `+..........`: step 0 16/16 lines, then 0 lines with the closing line on each, both runtimes (re-check: 55 wrong). Stress 20 screens: 1,259/1,698, 0 wrong, both runtimes. Review app: 21/22, 25/25, 27/27, 36/36, 30/31, rows identical to the verified run. `where "Early head"` → the new message; `where "Very last"` → `Cond.kt:56`. Speed, review cond screen, 20 a side twice: base 186-189 ms, new 163-180 ms. Apps I installed were uninstalled; lock released.
+
+**Whole runs.** win-pc `--test-threads=4`: 3,244 passed, 0 failed, 115 ignored; fmt clean; clippy found 3 lints in compose.rs and 1 in sight.rs, fixed; then `clippy --workspace --all-targets -D warnings` clean on win-pc and on the mini, `-p phonedriver-android --lib` 242 and `sight::` 14 passed again. Mac mini `cargo test --workspace --no-fail-fast`: 3,312 passed, 0 failed, 165 ignored.
+
+**Not done.** `snapshot --source` is 20 ms faster than with the first D908 check, not back to before it: the listing shell call and one socket round trip remain before the tree read.
