@@ -341,6 +341,9 @@ impl Device for Stoppable {
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
         self.inner.frames()
     }
+    fn frames_after(&self, seq: u64) -> Vec<FrameRef> {
+        self.inner.frames_after(seq)
+    }
     fn motion(&self) -> Option<Arc<phonedriver_core::motion::Tracker>> {
         self.inner.motion()
     }

@@ -539,6 +539,11 @@ pub trait Device: Send + Sync {
     }
     /// `None` when the device has no frame stream and settle polls screenshots.
     fn frames(&self) -> Option<watch::Receiver<FrameRef>>;
+    /// The frames numbered after `seq` that the stream still holds, oldest first: `frames()` gives only the newest, and
+    /// a settle reads every frame that arrived while it awaited something else. Empty for a device that keeps none.
+    fn frames_after(&self, _seq: u64) -> Vec<FrameRef> {
+        Vec::new()
+    }
     /// When the last gesture that was held back was made: an iOS Simulator holds a touch near the top while it looks
     /// for a notification banner over it. The wait for the screen's answer starts there (decision D882).
     fn gesture_held_until(&self) -> Option<tokio::time::Instant> {

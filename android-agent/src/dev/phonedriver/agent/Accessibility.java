@@ -341,9 +341,8 @@ final class Accessibility {
     // all until the first window change, and neither waiting nor setServiceInfo again nor a tap or key changes
     // that. Opening and closing the notification shade is a window change, and it repairs the connection. It is
     // tried once per connection, because a hollow tree is also what a dark screen looks like.
-    static JSONObject tree() throws Exception {
+    static JSONObject tree(DisplayInfo di) throws Exception {
         clearCache();
-        DisplayInfo di = ServiceManager.getDisplayManager().getDisplayInfo(Hidden.displayId());
         Lane lane = Lane.here();
         lane.screenW = di.getSize().getWidth();
         lane.screenH = di.getSize().getHeight();

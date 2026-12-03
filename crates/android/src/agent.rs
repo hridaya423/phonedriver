@@ -536,10 +536,12 @@ async fn launch_new(adb: &Adb, serial: &str, boot: Option<&str>) -> Result<Launc
 }
 
 pub async fn write_frame<W: AsyncWrite + Unpin>(s: &mut W, v: &Value) -> Result<()> {
-    let body =
-        serde_json::to_vec(v).map_err(|e| transport(format!("cannot encode a frame: {e}")))?;
-    let mut msg = (body.len() as u32).to_be_bytes().to_vec();
-    msg.extend(body);
+    let mut msg = Vec::with_capacity(256);
+    msg.extend_from_slice(&[0u8; 4]);
+    serde_json::to_writer(&mut msg, v)
+        .map_err(|e| transport(format!("cannot encode a frame: {e}")))?;
+    let length = (msg.len() - 4) as u32;
+    msg[..4].copy_from_slice(&length.to_be_bytes());
     s.write_all(&msg)
         .await
         .map_err(|e| transport(format!("the agent connection broke: {e}")))

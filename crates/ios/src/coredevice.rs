@@ -1198,6 +1198,10 @@ impl Device for CoreDevice {
         Some(self.store.subscribe())
     }
 
+    fn frames_after(&self, seq: u64) -> Vec<FrameRef> {
+        self.store.after(seq)
+    }
+
     fn motion(&self) -> Option<Arc<phonedriver_core::motion::Tracker>> {
         Some(self.store.motion())
     }

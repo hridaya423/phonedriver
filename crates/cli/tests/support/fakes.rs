@@ -81,6 +81,9 @@ impl Device for Pixels {
     fn frames(&self) -> Option<tokio::sync::watch::Receiver<FrameRef>> {
         self.0.frames()
     }
+    fn frames_after(&self, seq: u64) -> Vec<FrameRef> {
+        self.0.frames_after(seq)
+    }
     async fn screenshot(&self, _q: Quality) -> Result<Image, Error> {
         Ok(Image {
             width: 360,

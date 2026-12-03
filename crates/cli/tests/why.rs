@@ -460,6 +460,26 @@ async fn a_tap_whose_stream_catches_up_inside_the_time_left_counts_its_late_fram
     assert_eq!(r["changed"], true, "{r}");
 }
 
+/// A catch-up delivers the frames it held at once, and the settle reads each: the tap's change is in the first of
+/// them and the last changed nothing. Read through a one-slot channel, only the last was seen and the tap replied
+/// that it changed nothing.
+#[tokio::test]
+async fn frames_a_catch_up_delivers_together_are_each_read() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    fake.catch_up_late(
+        std::time::Duration::from_millis(300),
+        vec![stamped(2, 9_000_000, 56_737.0), stamped(3, 9_016_000, 0.0)],
+    );
+    let r = s
+        .daemon
+        .call("agent", "act", crate::watch::tap("Two"))
+        .await
+        .unwrap();
+    assert_eq!(r["changed"], true, "{r}");
+}
+
 /// Both can be true at once: the screen was still changing when the settle gave up, and the stream was behind.
 #[tokio::test]
 async fn a_screen_that_moves_while_the_stream_is_behind_says_both() {

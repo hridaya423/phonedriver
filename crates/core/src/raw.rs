@@ -349,6 +349,15 @@ impl RawTree {
         Self::from_wire(wire, scale, Platform::Android)
     }
 
+    /// `from_android_json` of a reply already read as JSON, without writing it out and reading it again.
+    pub fn from_android_value(
+        value: &serde_json::Value,
+        scale: Scale,
+    ) -> Result<RawTree, ParseError> {
+        let wire = WireTree::deserialize(value)?;
+        Self::from_wire(wire, scale, Platform::Android)
+    }
+
     /// A line per window, for the trace: package, kind, layer, bounds, how many nodes were read in it, and its title
     /// where the device sent one.
     pub fn window_list(&self) -> Vec<String> {
@@ -637,6 +646,28 @@ mod tests {
 
     fn settings() -> RawTree {
         RawTree::from_android_json(FIXTURE, Scale { density: 3.0 }).unwrap()
+    }
+
+    #[test]
+    fn a_reply_read_as_json_parses_as_its_text_does() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/android");
+        let mut count = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let scale = Scale { density: 2.625 };
+            let (a, b) = (
+                RawTree::from_android_json(&text, scale).map_err(|e| e.to_string()),
+                RawTree::from_android_value(&value, scale).map_err(|e| e.to_string()),
+            );
+            assert_eq!(a, b, "{}", path.display());
+            count += 1;
+        }
+        assert!(count >= 20, "{count} fixtures");
     }
 
     /// The runner's first read of the testbed's web tab after accessibility came on, and the page 675 ms later

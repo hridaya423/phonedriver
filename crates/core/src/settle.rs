@@ -126,6 +126,19 @@ impl Detector {
         self.last_significant
     }
 
+    /// The earliest time at which `poll` can end the settle with no further input; `None` once it has ended.
+    pub fn next_deadline(&self) -> Option<Duration> {
+        if self.result.is_some() {
+            return None;
+        }
+        let quiet_ends = match (self.last_significant, self.config.expect_change) {
+            (Some(t), _) => t + self.config.quiet,
+            (None, None) => self.start + self.config.quiet,
+            (None, Some(expect)) => self.start + expect,
+        };
+        Some(quiet_ends.min(self.start + self.config.timeout))
+    }
+
     pub fn poll(&mut self, now: Duration) -> State {
         if let Some(r) = self.result {
             return r;
@@ -364,7 +377,86 @@ mod tests {
         assert_eq!(done(d.poll(ms(320))), Some((true, false)));
     }
 
+    #[test]
+    fn the_deadline_is_the_end_of_the_first_change_window_until_a_change_comes() {
+        let mut d = Detector::new(Config::action(), ms(1_000));
+        assert_eq!(d.next_deadline(), Some(ms(1_500)));
+        d.feed(frame(96.0), ms(1_100));
+        assert_eq!(d.next_deadline(), Some(ms(1_500)));
+        assert_eq!(done(d.poll(ms(1_499))), None);
+        assert_eq!(done(d.poll(ms(1_500))), Some((true, false)));
+        assert_eq!(d.next_deadline(), None);
+    }
+
+    #[test]
+    fn the_deadline_is_the_end_of_the_quiet_after_the_last_change() {
+        let mut d = Detector::new(Config::action(), ms(0));
+        d.feed(frame(400.0), ms(100));
+        assert_eq!(d.next_deadline(), Some(ms(350)));
+        d.feed(frame(20_000.0), ms(300));
+        assert_eq!(d.next_deadline(), Some(ms(550)));
+        d.feed(frame(400.0), ms(400));
+        assert_eq!(d.next_deadline(), Some(ms(550)));
+        let snap = Detector::new(Config::snapshot(), ms(0));
+        assert_eq!(snap.next_deadline(), Some(ms(250)));
+        let launch = Detector::new(Config::launch(), ms(0));
+        assert_eq!(launch.next_deadline(), Some(ms(3_000)));
+    }
+
+    #[test]
+    fn the_deadline_is_the_timeout_when_the_quiet_would_end_after_it() {
+        let mut d = Detector::new(Config::action(), ms(0));
+        d.feed(frame(20_000.0), ms(4_900));
+        assert_eq!(d.next_deadline(), Some(ms(5_000)));
+        assert!(matches!(
+            d.poll(ms(5_000)),
+            State::Done { settled: false, .. }
+        ));
+        d.reopen();
+        assert_eq!(d.next_deadline(), Some(ms(5_000)));
+    }
+
     proptest! {
+        #[test]
+        fn polling_only_at_the_deadline_ends_where_polling_every_millisecond_does(
+            inputs in prop::collection::vec((0u64..6_000, prop_oneof![Just(None), (0f32..60_000.0).prop_map(Some)]), 0..40),
+            config in prop_oneof![Just(Config::action()), Just(Config::launch()), Just(Config::snapshot())],
+        ) {
+            let mut inputs = inputs;
+            inputs.sort_by_key(|(t, _)| *t);
+            let input = |area: Option<f32>| match area { None => Input::WindowChanged, Some(a) => frame(a) };
+            let mut every = Detector::new(config, ms(0));
+            let mut ended_every = None;
+            let mut next = 0;
+            for now in 0..=6_000u64 {
+                while next < inputs.len() && inputs[next].0 <= now {
+                    every.feed(input(inputs[next].1), ms(inputs[next].0));
+                    next += 1;
+                }
+                if let State::Done { .. } = every.poll(ms(now)) {
+                    ended_every = Some(now);
+                    break;
+                }
+            }
+            let mut woken = Detector::new(config, ms(0));
+            let mut now = 0u64;
+            let mut next = 0;
+            let ended_woken = loop {
+                while next < inputs.len() && inputs[next].0 <= now {
+                    woken.feed(input(inputs[next].1), ms(inputs[next].0));
+                    next += 1;
+                }
+                if let State::Done { .. } = woken.poll(ms(now)) {
+                    break now;
+                }
+                let deadline = woken.next_deadline().expect("a deadline while waiting");
+                prop_assert!(deadline > ms(now), "deadline {deadline:?} not after {now}");
+                let arrival = inputs.get(next).map(|(t, _)| *t);
+                now = arrival.map_or(deadline.as_millis() as u64, |t| t.min(deadline.as_millis() as u64));
+            };
+            prop_assert_eq!(Some(ended_woken), ended_every);
+        }
+
         #[test]
         fn settles_between_last_significant_plus_quiet_and_timeout(
             inputs in prop::collection::vec((0u64..6_000, prop_oneof![Just(None), (0f32..60_000.0).prop_map(Some)]), 0..60),

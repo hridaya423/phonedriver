@@ -1,5 +1,6 @@
 //! The latest decoded frame, its change against the previous one, and stream health.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,6 +17,8 @@ const STALL_AFTER: Duration = Duration::from_secs(1);
 const SAMPLE_POINTS: f32 = 4.0;
 /// Limited-range video black is luma 16 (spike A3 measured exactly 16 over a FLAG_SECURE window).
 const BLACK_LEVEL: u8 = 20;
+/// Frames `after` can still give: about 2 s of a 60 Hz mirror, 4 s of the 30 Hz stream.
+pub const RECENT: usize = 128;
 
 /// A decoded picture in planar YUV 4:2:0, rows tightly packed.
 #[derive(Clone)]
@@ -146,6 +149,7 @@ pub struct FrameStore {
     density: f32,
     screen_long_pt: Option<f32>,
     inner: Mutex<Inner>,
+    recent: Mutex<VecDeque<FrameRef>>,
     tx: watch::Sender<FrameRef>,
     motion: Arc<Tracker>,
     decode_errors: AtomicU64,
@@ -173,6 +177,7 @@ impl FrameStore {
                 thumb: None,
                 last_frame: Instant::now(),
             }),
+            recent: Mutex::new(VecDeque::with_capacity(RECENT)),
             tx: watch::Sender::new(FrameRef::default()),
             motion: Arc::new(Tracker::new()),
             decode_errors: AtomicU64::new(0),
@@ -199,31 +204,46 @@ impl FrameStore {
             _ => (h, w),
         };
         let (cols, rows) = (shown_w / b, shown_h / b);
-        let mut samples = vec![0u8; cols * rows];
+        if w == 0 || h == 0 || cols == 0 || rows == 0 {
+            return Picture {
+                luma: Vec::new(),
+                cols,
+                rows,
+                sample_pt: b as f32 / self.pixels_per_point(frame),
+            };
+        }
         let area = (b * b) as u32;
-        let row_sum = |row: usize, col: usize| {
-            let start = row * w + col;
-            frame.y[start..start + b]
-                .iter()
-                .map(|&p| p as u32)
-                .sum::<u32>()
-        };
-        for ty in 0..rows {
-            for tx in 0..cols {
-                let mut sum = 0u32;
-                for d in 0..b {
-                    sum += match frame.turns {
-                        0 => row_sum(ty * b + d, tx * b),
-                        1 => row_sum(h - 1 - (tx * b + d), ty * b),
-                        2 => row_sum(h - 1 - (ty * b + d), w - (tx + 1) * b),
-                        _ => row_sum(tx * b + d, w - (ty + 1) * b),
-                    };
+        let mut sums = vec![0u32; cols * rows];
+        let y = &frame.y;
+        match frame.turns {
+            0 => {
+                for (row, line) in y.chunks_exact(w).take(rows * b).enumerate() {
+                    let out = &mut sums[(row / b) * cols..(row / b + 1) * cols];
+                    for (sum, block) in out.iter_mut().zip(line.chunks_exact(b)) {
+                        *sum += block.iter().map(|&p| p as u32).sum::<u32>();
+                    }
                 }
-                samples[ty * cols + tx] = (sum / area) as u8;
+            }
+            turns => {
+                let row_sum = |row: usize, col: usize| {
+                    let start = row * w + col;
+                    y[start..start + b].iter().map(|&p| p as u32).sum::<u32>()
+                };
+                for ty in 0..rows {
+                    for tx in 0..cols {
+                        sums[ty * cols + tx] = (0..b)
+                            .map(|d| match turns {
+                                1 => row_sum(h - 1 - (tx * b + d), ty * b),
+                                2 => row_sum(h - 1 - (ty * b + d), w - (tx + 1) * b),
+                                _ => row_sum(tx * b + d, w - (ty + 1) * b),
+                            })
+                            .sum();
+                    }
+                }
             }
         }
         Picture {
-            luma: samples,
+            luma: sums.into_iter().map(|sum| (sum / area) as u8).collect(),
             cols,
             rows,
             sample_pt: b as f32 / self.pixels_per_point(frame),
@@ -231,15 +251,12 @@ impl FrameStore {
     }
 
     fn change(
-        &self,
         previous: &Picture,
         now: &Picture,
-        frame: &Frame,
+        shown_pt: (f32, f32),
     ) -> (f32, Option<Rect>, Option<Cells>) {
         if previous.cols != now.cols || previous.rows != now.rows {
-            let (shown_w, shown_h) = frame.display_size();
-            let ppp = self.pixels_per_point(frame);
-            let (w, h) = (shown_w as f32 / ppp, shown_h as f32 / ppp);
+            let (w, h) = shown_pt;
             return (
                 w * h,
                 Some(Rect {
@@ -254,17 +271,15 @@ impl FrameStore {
         let mut cells = Cells::new(now.cols, now.rows, now.sample_pt);
         let (mut count, mut min_c, mut max_c, mut min_r, mut max_r) =
             (0usize, usize::MAX, 0usize, usize::MAX, 0usize);
-        for r in 0..now.rows {
-            for c in 0..now.cols {
-                let i = r * now.cols + c;
-                if previous.luma[i].abs_diff(now.luma[i]) > CHANGED_LEVELS {
-                    count += 1;
-                    cells.set(c, r);
-                    min_c = min_c.min(c);
-                    max_c = max_c.max(c);
-                    min_r = min_r.min(r);
-                    max_r = max_r.max(r);
-                }
+        for (i, (&was, &is)) in previous.luma.iter().zip(&now.luma).enumerate() {
+            if was.abs_diff(is) > CHANGED_LEVELS {
+                let (r, c) = (i / now.cols, i % now.cols);
+                count += 1;
+                cells.set(c, r);
+                min_c = min_c.min(c);
+                max_c = max_c.max(c);
+                min_r = min_r.min(r);
+                max_r = max_r.max(r);
             }
         }
         if count == 0 {
@@ -298,27 +313,43 @@ impl FrameStore {
         device_us: Option<u64>,
     ) -> FrameRef {
         let thumb = Arc::new(self.thumb(&frame));
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let (changed_area_pt2, changed_box, cells) = match &inner.thumb {
-            Some(previous) => self.change(previous, &thumb, &frame),
+        let ppp = self.pixels_per_point(&frame);
+        let (shown_w, shown_h) = frame.display_size();
+        let shown_pt = (shown_w as f32 / ppp, shown_h as f32 / ppp);
+        let (seq, previous) = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.seq += 1;
+            frame.seq = inner.seq;
+            inner.latest = Some(Arc::new(frame));
+            inner.last_frame = Instant::now();
+            (inner.seq, inner.thumb.replace(thumb.clone()))
+        };
+        let (changed_area_pt2, changed_box, cells) = match &previous {
+            Some(previous) => Self::change(previous, &thumb, shown_pt),
             None => (0.0, None, None),
         };
-        inner.seq += 1;
-        frame.seq = inner.seq;
         let r = FrameRef {
-            seq: inner.seq,
+            seq,
             shown_by,
             device_us,
             changed_area_pt2,
             changed_box,
         };
-        inner.latest = Some(Arc::new(frame));
-        inner.thumb = Some(thumb.clone());
-        inner.last_frame = Instant::now();
-        drop(inner);
         self.motion.show(thumb);
         if let Some(cells) = cells {
             self.motion.observe(&cells);
+        }
+        {
+            let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+            if recent.len() == RECENT {
+                recent.pop_front();
+            }
+            if recent.back().is_some_and(|last| last.seq > r.seq) {
+                let idx = recent.partition_point(|f| f.seq < r.seq);
+                recent.insert(idx, r);
+            } else {
+                recent.push_back(r);
+            }
         }
         self.tx.send_replace(r);
         r
@@ -329,9 +360,16 @@ impl FrameStore {
         self.motion.clone()
     }
 
-    /// A receiver that always holds the newest `FrameRef`; intermediate ones are skipped.
+    /// A receiver that always holds the newest `FrameRef`; intermediate ones are skipped, and `after` has them.
     pub fn subscribe(&self) -> watch::Receiver<FrameRef> {
         self.tx.subscribe()
+    }
+
+    /// The frames published after the one numbered `seq`, oldest first, of the newest `RECENT` published.
+    pub fn after(&self, seq: u64) -> Vec<FrameRef> {
+        let recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+        let from = recent.partition_point(|f| f.seq <= seq);
+        recent.range(from..).copied().collect()
     }
 
     pub fn latest(&self) -> Option<Arc<Frame>> {
@@ -385,6 +423,26 @@ impl FrameStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_frames_after_a_number_are_kept_in_order_while_they_are_recent() {
+        let store = FrameStore::new(1.0);
+        for shade in 0..(RECENT as u8 + 10) {
+            store.publish(Frame::from_i420(
+                8,
+                8,
+                vec![shade; 64],
+                vec![128; 16],
+                vec![128; 16],
+            ));
+        }
+        let newest = RECENT as u64 + 10;
+        let seqs = |after: u64| store.after(after).iter().map(|f| f.seq).collect::<Vec<_>>();
+        assert_eq!(seqs(newest - 3), [newest - 2, newest - 1, newest]);
+        assert_eq!(seqs(newest), Vec::<u64>::new());
+        assert_eq!(seqs(0).first(), Some(&11));
+        assert_eq!(seqs(0).len(), RECENT);
+    }
 
     #[test]
     fn a_picture_of_odd_width_and_height_turns_without_a_panic() {

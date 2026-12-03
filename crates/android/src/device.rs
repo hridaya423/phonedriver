@@ -757,6 +757,10 @@ impl Device for AndroidDevice {
         Some(self.video.store.subscribe())
     }
 
+    fn frames_after(&self, seq: u64) -> Vec<FrameRef> {
+        self.video.store.after(seq)
+    }
+
     fn motion(&self) -> Option<std::sync::Arc<phonedriver_core::motion::Tracker>> {
         Some(self.video.store.motion())
     }

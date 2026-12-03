@@ -59,7 +59,8 @@ final class TreeCache {
                 JSONObject r = Json.put(Json.put(new JSONObject(), "gen", generation), "same", true);
                 if (audit) {
                     long before = lane.stirs();
-                    JSONObject fresh = Accessibility.tree();
+                    JSONObject fresh = Accessibility.tree(
+                            ServiceManager.getDisplayManager().getDisplayInfo(Hidden.displayId()));
                     r.put("audit", fresh).put("audit_stirred", lane.stirs() != before);
                 }
                 return r;
@@ -115,7 +116,7 @@ final class TreeCache {
         w.stirs = lane.stirs();
         w.at = System.nanoTime();
         boolean quiet = w.at - lane.stirredAt() >= QUIET_NS;
-        w.tree = Accessibility.tree();
+        w.tree = Accessibility.tree(di);
         JSONArray windows = w.tree.getJSONArray("windows");
         JSONArray nodes = w.tree.getJSONArray("nodes");
         w.head = windows.toString() + w.tree.optInt("bar");

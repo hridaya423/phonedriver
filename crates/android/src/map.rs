@@ -26,10 +26,8 @@ const KEYCODE_APP_SWITCH: i32 = 187;
 const KEYCODE_SLEEP: i32 = 223;
 
 pub fn raw_tree(reply: &Value, density: f32) -> Result<RawTree, Error> {
-    RawTree::from_android_json(&reply.to_string(), Scale { density }).map_err(|e| {
-        Error::Transport {
-            detail: format!("the agent sent a tree that does not parse: {e}"),
-        }
+    RawTree::from_android_value(reply, Scale { density }).map_err(|e| Error::Transport {
+        detail: format!("the agent sent a tree that does not parse: {e}"),
     })
 }
 

@@ -69,7 +69,6 @@ pub const TERMINAL_HOLD: Duration = Duration::from_secs(30);
 /// Around a tap, frames are read whole even inside what moves by itself (D153): a control drawn over a video can
 /// change its look and nothing the tree shows. A 48 dp target is about this far across from its middle.
 const TOUCH_RADIUS: f32 = 32.0;
-const TICK: Duration = Duration::from_millis(5);
 const SETTING_LINES: usize = 12;
 const AUDIT_LINES: usize = 20;
 const LOGS_SINCE_S: u64 = 60;
@@ -619,7 +618,7 @@ const SEVERED: Duration = Duration::from_secs(2);
 struct Live {
     device: Arc<dyn Device>,
     display: DisplayMode,
-    frames: watch::Receiver<FrameRef>,
+    frames: Frames,
     events: broadcast::Receiver<DeviceEvent>,
     motion: Option<Arc<phonedriver_core::motion::Tracker>>,
     screen: Size,
@@ -629,6 +628,53 @@ struct Live {
 impl Live {
     fn screen(&self) -> Size {
         self.device.current_screen().unwrap_or(self.screen)
+    }
+}
+
+/// The device's frames in order. Its channel holds only the newest, so the frames it skipped while the actor awaited
+/// something else are taken from `Device::frames_after`, as far as the device still holds them.
+struct Frames {
+    rx: watch::Receiver<FrameRef>,
+    unread: std::collections::VecDeque<FrameRef>,
+    newest: u64,
+}
+
+impl Frames {
+    fn new(rx: watch::Receiver<FrameRef>) -> Frames {
+        let newest = rx.borrow().seq;
+        Frames {
+            rx,
+            unread: Default::default(),
+            newest,
+        }
+    }
+
+    /// Takes the newest frame and leaves every frame before it unread, as at the start of an action.
+    fn skip(&mut self) -> FrameRef {
+        let latest = *self.rx.borrow_and_update();
+        self.unread.clear();
+        self.newest = self.newest.max(latest.seq);
+        latest
+    }
+
+    async fn next(&mut self, device: &dyn Device) -> Option<FrameRef> {
+        if let Some(f) = self.unread.pop_front() {
+            return Some(f);
+        }
+        self.rx.changed().await.ok()?;
+        let newest = *self.rx.borrow_and_update();
+        if newest.seq > self.newest.saturating_add(1) {
+            let (after, upto) = (self.newest, newest.seq);
+            self.unread.extend(
+                device
+                    .frames_after(after)
+                    .into_iter()
+                    .filter(|f| f.seq > after && f.seq < upto),
+            );
+        }
+        self.newest = newest.seq;
+        self.unread.push_back(newest);
+        self.unread.pop_front()
     }
 }
 
@@ -908,9 +954,9 @@ async fn next_signal(live: &mut Option<Live>) -> Signal {
         return pending().await;
     };
     tokio::select! {
-        r = l.frames.changed() => match r {
-            Ok(()) => Signal::Frame(*l.frames.borrow_and_update()),
-            Err(_) => pending().await,
+        f = l.frames.next(&*l.device) => match f {
+            Some(f) => Signal::Frame(f),
+            None => pending().await,
         },
         e = l.events.recv() => match e {
             Ok(DeviceEvent::WindowChanged { .. }) | Err(broadcast::error::RecvError::Lagged(_)) => Signal::Window,
@@ -1355,7 +1401,7 @@ impl Actor {
         self.live = Some(Live {
             device,
             display,
-            frames,
+            frames: Frames::new(frames),
             events,
             motion,
             screen,
