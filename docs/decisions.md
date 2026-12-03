@@ -1854,6 +1854,8 @@ The GitHub Action passes `--any-build`: it installs the build under test before 
 
 ## D117. Notifications are listed and waited for from the platform's list, not the shade (2026-11-24, #52)
 
+**Amended by D788:** Android no longer reads or parses the dump.
+
 **Choice.** `Device::notifications()` returns `Notices {now_ms, notices}`, newest first, each with package, title, text, post time on the device's clock, and whether it is ongoing. Android runs `date +%s; dumpsys notification --noredact` in the agent's shell and parses the `Notification List` section (`crates/android/src/notifications.rs`); a group summary with no text of its own is dropped. Every other device answers `Unsupported`. The daemon method `notifications {app?, limit?}` renders a line each. `WaitCondition::Notification {pattern, app?}` polls once a second for a notification posted since the session's last action began (at most 120 s back; since the wait began when the session has done none) whose title or text holds one of the words. Its reply's summary names the app and `rows` holds the line. CLI `notifications` and `wait notification:"text"`; MCP `snapshot` with `notifications` and `wait` with `notification`.
 
 **Why.** Issue #52, measured there on 0.1.7: reading a notification took `press notifications` (2.2 s, 1,108 characters of quick settings and every other notification) and `press back` (1.6 s), and a group came back collapsed. `cmd notification list` prints keys with no text.
@@ -8378,6 +8380,8 @@ A restarted app said so on both; a baseline of an app that was not running said 
 
 **Seen on iOS 27.0** (2026-12-03). `simctl push` to an app not allowed to notify fails there (`UNErrorDomain` 2003, `Source is not authorized`). Once the app was allowed, the files read as on 26.5: `notifications` listed both pushes and `watch-phone` fired for each.
 
+**Added 2026-12-03.** On an iOS 27.0 Simulator `simctl push` refuses an app that has no notification permission (`Source is not authorized`), as a review of this work measured. What is said above of an app that never asked holds on iOS 26.5 only.
+
 ## D732. What counts as new (2026-12-02, #62)
 
 **Choice.** A notification fires when it was not up at the look before: its identity is the platform's key, its post time, its title and its text, so the same tag posted again fires again. An ongoing notification (a download, a call) is identified by its key alone and fires once however often it rewrites itself. A text or an app fires when it appears: it must be missing from two looks in a row before it can fire again, and a look the device could not answer counts for nothing. What is already there at the first look never fires, and the first line says so.
@@ -8401,6 +8405,8 @@ A restarted app said so on both; a baseline of an app that was not running said 
 **Why.** Measured on an API 37 emulator, asking both every 150 ms: the agent's answer for the app in front was none for about 1.3 s after a launch and for most of a 2 s stay on the home screen. With that answer the first live run fired 1 time in 10.
 
 ## D735. A notification's text ends only where the dump's next field begins (2026-12-02, #62, amends D117)
+
+**Replaced by D788:** the rule rested on the dump's indentation, which a notification's sender can write.
 
 **Choice.** A line after the first of an `android.title`, `android.text` or `android.bigText` is part of it until a line at the dump's own indentation starts the next `android.` key, or its closing brace.
 
@@ -8886,4 +8892,42 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Proof.** `--test all agent_live::a_finger_left_down_by_an_ended_agent_is_lifted_by_the_next_one` (one finger, then two; the agent killed mid-hold), red then green 3 of 3.
 
 **Limits.** API 37 only. Fingers left by an agent from an earlier version leave no file; restarting the device clears them. A key held down by an ended agent was not examined.
+
+## D788. Android's notifications are read as the notification service's objects (2026-12-03, #62, #52, amends D117, replaces D735)
+
+**Choice.** The agent registers a listener with the notification service for the length of one read (`INotificationManager.registerListener`, then `getActiveNotificationsFromListener`, then `unregisterListener`) and sends each `StatusBarNotification` as an object: its key, its package, the title, text and big text from its extras, `when` (the time it was posted when `when` is 0), and whether it is ongoing or a group's summary (`android-agent/src/dev/phonedriver/agent/Posted.java`, `crates/android/src/notifications.rs`). No dump is read. A shell that is refused the registration is answered `unsupported`, with nothing to fall back to.
+
+**Why.** A review posted a notification from `com.android.shell` whose later lines copied the dump's: `watch-phone --app` for our testbed fired with a title `Bank` and a code the testbed never sent, and `notifications` listed the entry under an app scope too. `dumpsys notification` prints a notification's words, tag and channel with no marking, so no line of it is beyond a sender, and the parser trusted indentation. `notifications` and `wait notification:` read that dump in 0.1.8.
+
+**Rejected.** A stricter parser of the same text. `cmd notification get` for each key `cmd notification list` prints: the keys carry the sender's tag, and one record's words can still write its other fields. `getActiveNotifications`, which needs `ACCESS_NOTIFICATIONS` (D117). Granting a listener, which changes a setting of the phone.
+
+**Where.** The registration needs `STATUS_BAR_SERVICE`. AOSP's `Shell` manifest asks for it from Android 10 and not in 8.0, 8.1 or 9, so those now answer `unsupported`; this was read in the source and not run on such a device. It was run on API 37 emulators, where the shell also holds `RECEIVE_SENSITIVE_NOTIFICATIONS` and a text with a one-time code arrived whole, and on an Honor X8 (Android 13).
+
+**Evidence.** A live test (`crates/android/tests/notifications_live.rs`) posts 12 notifications at once, 5 rounds a seed, whose titles, texts and some tags copy the dump's lines at indents of 0 to 24. On the old read, seeds 788, 1 and 20261203 each failed in the first round with 4, 4 and 2 records where 12 were posted, and records of `com.example.bank` among them. On the new one all three passed: every record the one posted, title and text equal, no other. The review's notification on an emulator: `watch-phone --app` for the testbed 0 runs, with an app scope and without, and the testbed's own notification then 1 run. On the Honor the testbed posted the copied lines: 1 run, title and text equal, one line listed. A probe that read five times took 0 to 3 ms a read on both.
+
+## D804. The program a watch runs has its own process group (2026-12-03, #62, amends D736)
+
+**Seen** by a review: Ctrl-C at a terminal ended the program a firing had started, because a terminal signals every process of the foreground group. D736 says a program still running is left to end by itself.
+
+**Choice.** The program starts in a process group of its own (`CREATE_NEW_PROCESS_GROUP` on Windows, which also turns Ctrl-C off for it). Stopping the watch stops only the watch. A program that fails in the second the watch gives it is now said, since the failure is its own.
+
+**Evidence.** A test types `^C` into a pseudo terminal on the Mac: before, the last line was `ok stopped watching after 0 s · 1 firing` and the program was gone; after, it says the program is still running and the program reaches its end. On Windows the test sends Ctrl-Break to the watch's group, with the same red and green. Typed at a pseudo terminal over the Honor: stopped in 1.06 s and the program ended by itself.
+
+**Limits.** To stop the program too, end it. On Unix a program that reads from the terminal itself would be stopped by the system. A Ctrl-Break typed on a Windows keyboard was not tried.
+
+## D805. A watch hears a stop at any point (2026-12-03, #62, amends D736)
+
+**Seen** by a review: while the first look waited behind another client's 40 s `wait`, SIGINT twice and SIGTERM were ignored for 37 s on macOS, and on Windows a second Ctrl-Break killed the watch with no output. The signals were taken over before the first look and listened to only after it.
+
+**Choice.** `watch-phone` listens before it reaches the daemon, until the process ends, and a stop ends whatever it is waiting for. The goodbye that drops the device's connection is given 1 s; the daemon runs it after whatever is queued either way.
+
+**Evidence.** Red: on the Mac the test's watch was still running after 5 s; on Windows it exited with `-1073741510`. Green on both. Live, with another session's `wait` holding the phone: an emulator 1.01 and 1.02 s, the Honor 1.00 to 1.01 s, exit 0, with `ok stopped watching after 3 s · 0 firings` or the `stopped` object.
+
+## D806. A watch that ends on an error says what never ran (2026-12-03, #62, amends D736)
+
+**Seen** by a review: three firings printed, the program ran once, the watch exited 4 with the device's error alone, and `--json` printed no `stopped`.
+
+**Choice.** An error ends a watch as a stop does: the running program is given its second, the connection is dropped, and the last line of standard output says `stopped watching after N s on an error`, how many firings there were, and how many the program never ran for. The error and its exit code follow as before. With `--json` the last line of standard output is always `stopped`, with `error` when there was one, also when the watch never began.
+
+**Evidence.** Two tests on the fake device, red before (no such line; the last object was `fired`) and green after, on Windows and the Mac. Not broken on purpose on a live device.
 

@@ -8710,3 +8710,17 @@ Not run: any physical device.
 - **Red, then green.** `a_finger_left_down_by_an_ended_agent_is_lifted_by_the_next_one`: old agent, `the system rejected an input event`, and 4 windows left holding the finger; new agent, 3 of 3 and 0 windows.
 - **Live, emulator-5566 (API 37, held), new agent.** `agent_li` 25 of 25. A sweep of 28 appends reset 170 to 280 ms in: 28 fields ended `preadd` (17 typed once more, 11 no drop seen), no error, no window holding a finger after. The D740 drop run again: append 17 of 17 once (8 typed once more, 7 already held, 2 no drop); secret 8 trials, 1 no reset, 3 already held, 4 `interrupted`, in no reply or daemon file; tap 11 trials, 6 exit 0 and 5 `interrupted`, the app counted 1 tap in each, never 2.
 - 02:25 merge: ci2 (3f4ade10, D738-D741, D743) into v0.2.0; whole runs taken together with the next merge (watchphone review fixes).
+
+
+## 2026-12-03: `watchphone`, four findings of a review (D788, D804 to D806)
+
+**Fixed.** A notification's words could forge another app's notification, in `watch-phone` and in 0.1.8's `notifications` and `wait notification:` (D788: the agent reads the service's objects; Android 8 and 9 refuse). Ctrl-C ended the running program (D804). A stop was ignored while the first look was queued (D805). A watch ending on an error dropped queued firings without a word (D806). iOS 27.0's refusal of a push to an app without permission is in D731 and the reference.
+
+**Red, then green.** The live hostile-notification test: 2 to 4 records of 12, then all exact over 3 seeds of 5 rounds. Four CLI tests on win-pc and four on the Mac mini (one of them the pseudo terminal) failed on the old command and pass.
+
+**Live, fixed binary.** Honor X8, testbed only, under the app scope: notification 10/10 (median 0.477 s, worst 0.783), app to front 10/10 (0.709, 0.720), text 5/5 (0.421, 0.499), forged lines posted by the testbed read as its own text, `^C` at a pseudo terminal left the program to finish, a queued first look stopped in 1.0 s, daemon to `127.0.0.1:5037` only over 146 samples, no other app's notification text or package in 26 files, permission revoked, no listener or file of ours left. API 37 emulators: notification 20/20 (0.523, 0.702), text 10/10, metacharacters intact, the review's forgery 0 runs, unscoped watch left no notification text in 46 files, sockets to `127.0.0.1:5037` only, app to front 10/10 and 10/10 under a scope on `Pixel_API_37_b` (in each block nine under 1 s, and one of 4.4 s and one of 7.5 s).
+
+**A stall that is not ours.** On `Pixel_API_37_e` and `Pixel_API_37` the app block fired 1, 5 and 1 of 10: single looks at the launcher took 4 to 16 s. The binary of bab190c3, alternated with the new one on `Pixel_API_37`, took 11 to 13 s on such looks too. No cause found; the host then showed 41 % CPU, 30 GB free and idle disks.
+
+**Tests.** win-pc: `watchphone::`, `secret_property::`, `farm::every_command`, `app_scope::` 51 passed, lib `watchphone::` 6, `phonedriver-android` lib 194, clippy `--workspace --all-targets -D warnings` clean. Mac mini: the same filter 53 passed, lib 6, android lib 199, clippy clean. No whole run.
+- 02:35 merge: watchphone review fixes (9ff1c921, D788, D804-D806) into v0.2.0 on top of the ci2 merge; whole runs win-pc and mini green for both (cli 1532/1557 passed, 0 failed), clippy, fmt, sdk ts 59, py 60.
