@@ -129,8 +129,21 @@ fn drives_only(step: &Value) -> Result<(), String> {
             "types a secret: a recipe holds none; keep such a run in a file of your own".into(),
         );
     }
-    if ["device", "on"].iter().any(|k| !step[*k].is_null()) || !step["params"]["device"].is_null() {
+    if !step["device"].is_null() || !step["params"]["device"].is_null() {
         return Err("names a device: a recipe runs on the one you give it".into());
+    }
+    if step["params"]["action"]["grant"]
+        .as_array()
+        .is_some_and(|g| !g.is_empty())
+    {
+        return Err(
+            "grants permissions: a recipe changes nothing but the screen; give them yourself with `apps grant`"
+                .into(),
+        );
+    }
+    if step["method"] == "shot" {
+        crate::storeshots::shot_name(step["params"]["name"].as_str().unwrap_or_default())
+            .map_err(|why| format!("takes a picture it cannot: {why}"))?;
     }
     if !step["expect"].is_null() || !step["params"]["expect"].is_null() {
         return Err("carries standing orders, which would answer dialogs for you".into());
@@ -432,6 +445,11 @@ mod tests {
             ),
             step("check", r#"{"target":{"text":"x"}}"#),
             step("shot", r#"{"name":"home"}"#),
+            step(
+                "act",
+                r#"{"action":{"kind":"tap","target":{"id":"x","text":"Display"}}},"on":{"app":"com.apple.Preferences","over":false}"#,
+            ),
+            step("act", r#"{"action":{"kind":"launch","app":"x","grant":[]}}"#),
         ]
         .join("\n");
         assert!(parse("fine", &fine).is_ok(), "{:?}", parse("fine", &fine));
@@ -463,6 +481,17 @@ mod tests {
                     r#"{"action":{"kind":"press","key":"back"},"device":"android:R58"}"#,
                 ),
                 "names a device",
+            ),
+            (
+                step(
+                    "act",
+                    r#"{"action":{"kind":"launch","app":"x","grant":["photos"]}}"#,
+                ),
+                "grants",
+            ),
+            (
+                step("shot", r#"{"name":"../../escaped"}"#),
+                "not a name for a shot",
             ),
             ("not a step".into(), "line 1"),
         ];

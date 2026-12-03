@@ -136,9 +136,9 @@ impl Actor {
         let touches = match device.touches().await {
             Ok(rx) => Some(rx),
             Err(_) if asked.page => None,
-            Err(Error::Unsupported { op, .. }) if asked.ghost => {
+            Err(Error::Unsupported { .. }) if asked.ghost => {
                 return Err(Error::Unsupported {
-                    op,
+                    op: Op::Ghost,
                     reason: "ghost watches the phone's own touches and frame times: an Android device gives both, an iOS Simulator or iPhone neither",
                 });
             }

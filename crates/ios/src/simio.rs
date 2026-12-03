@@ -24,7 +24,7 @@ const LOST_DEVICE: &str = "Mach port invalid";
 pub struct SimIo {
     home: PathBuf,
     udid: String,
-    _child: Child,
+    child: Child,
     stdin: ChildStdin,
     stdout: Lines<BufReader<ChildStdout>>,
     sent: u64,
@@ -238,7 +238,7 @@ impl SimIo {
         Ok(SimIo {
             home: home.to_path_buf(),
             udid: udid.to_string(),
-            _child: child,
+            child,
             stdin,
             stdout,
             sent: 0,
@@ -249,9 +249,20 @@ impl SimIo {
         })
     }
 
+    async fn restart(&mut self) -> Result<()> {
+        let (child, stdin, stdout, _) = spawn(&self.home, &self.udid, &["touch"]).await?;
+        (self.child, self.stdin, self.stdout) = (child, stdin, stdout);
+        Ok(())
+    }
+
     /// Sends a request and reads the reply that carries its id. A caller that gave up on an earlier request (its
     /// future was dropped after the write) left that reply in the pipe, and it is read past here.
     async fn ask(&mut self, mut request: Value) -> Result<Value> {
+        // Seen with the helper killed under a running daemon (iOS 26.5 Simulator): every later tap and screenshot
+        // answered `simio: Broken pipe` until the daemon stopped. Nothing has been sent yet (decision D752).
+        if self.child.try_wait().is_ok_and(|exited| exited.is_some()) {
+            self.restart().await?;
+        }
         let began = std::time::Instant::now();
         let op = request["op"].as_str().unwrap_or_default().to_string();
         self.sent += 1;
@@ -328,8 +339,7 @@ impl SimIo {
     async fn hid(&mut self, request: Value) -> Result<()> {
         match self.ask(request.clone()).await {
             Err(Error::Transport { detail }) if detail.contains(LOST_DEVICE) => {
-                let (child, stdin, stdout, _) = spawn(&self.home, &self.udid, &["touch"]).await?;
-                (self._child, self.stdin, self.stdout) = (child, stdin, stdout);
+                self.restart().await?;
                 self.ask(request).await.map(|_| ())
             }
             r => r.map(|_| ()),
@@ -440,6 +450,41 @@ done
             .await
             .unwrap();
         io.touch(&[at, at], false).await.unwrap();
+        io.button("home").await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("starts")).unwrap().trim(),
+            "2"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_helper_that_died_is_started_again_before_the_next_request() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("simio").join(hash());
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("simio");
+        std::fs::write(
+            &exe,
+            r#"#!/bin/bash
+starts=$(( $(cat "$(dirname "$0")/starts" 2>/dev/null || echo 0) + 1 ))
+echo $starts > "$(dirname "$0")/starts"
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  echo "{\"id\":$id,\"ok\":true}"
+  [ "$starts" = 1 ] && exit 0
+done
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut io = SimIo::start(home.path(), "5579D6B5-9313-4094-ABE1-71415FFCB940")
+            .await
+            .unwrap();
+        io.button("home").await.unwrap();
+        io.child.wait().await.unwrap();
         io.button("home").await.unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.join("starts")).unwrap().trim(),

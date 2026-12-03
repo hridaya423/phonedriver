@@ -291,8 +291,23 @@ impl Lazy {
     }
 
     /// Sends `req` to the runner once: an input that failed after it was sent may have reached the screen.
-    async fn send(&self, op: Op, req: Value) -> Result<Value> {
-        self.get().await?.client.request(op, req).await
+    async fn send<F: Future<Output = bool>>(
+        &self,
+        op: Op,
+        req: Value,
+        still_booted: impl FnOnce() -> F,
+    ) -> Result<Value> {
+        let runner = self.get().await?;
+        let sent = runner.client.request(op, req).await;
+        if !matches!(sent, Err(Error::DeviceGone { .. })) || !still_booted().await {
+            return sent;
+        }
+        // Seen with the runner killed between two calls (iOS 26.5 Simulator): the next `open` answered that the
+        // Simulator had been shut down, and said to boot it (decision D753).
+        self.forget(&runner).await;
+        Err(Error::Transport {
+            detail: "the XCTest runner stopped under this input, which may or may not have reached the screen; the next call starts another, and `phonedriver snapshot` shows the screen".into(),
+        })
     }
 
     /// Sends a read. A Simulator's runner that another process started and left (a `device_live` run) stopped while
@@ -889,14 +904,14 @@ impl IosDevice {
 
     async fn request(&self, op: Op, req: Value) -> Result<Value> {
         self.quiet_the_runner().await;
-        self.runner
-            .read(op, req, || async {
-                matches!(self.host, Host::Simulator)
-                    && crate::simulator::Simulator::list()
-                        .await
-                        .is_ok_and(|all| all.iter().any(|s| s.udid == self.udid))
-            })
-            .await
+        self.runner.read(op, req, || self.still_booted()).await
+    }
+
+    async fn still_booted(&self) -> bool {
+        matches!(self.host, Host::Simulator)
+            && crate::simulator::Simulator::list()
+                .await
+                .is_ok_and(|all| all.iter().any(|s| s.udid == self.udid))
     }
 
     /// Sends an input to the runner once an earlier tap is confirmed. A tap answered early is asked after at once,
@@ -909,12 +924,12 @@ impl IosDevice {
             return Err(before_this(e));
         }
         let early = req["early"] == true;
-        let reply = self.runner.send(op, req).await?;
+        let reply = self.runner.send(op, req, || self.still_booted()).await?;
         if early {
             let runner = self.runner.clone();
             tokio::spawn(async move {
                 *tap = runner
-                    .send(Op::Gesture, json!({"op": "landed"}))
+                    .send(Op::Gesture, json!({"op": "landed"}), || async { false })
                     .await
                     .err();
             });
@@ -3482,12 +3497,32 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn an_input_to_a_runner_that_stopped_says_so_and_the_next_goes_to_a_new_one() {
+            let (lazy, token, _home) = lazy("LOST-NEXT").await;
+            let _first = fake::runner(&token, "LOST-NEXT", "first", Some(0)).await;
+            let tap = || json!({"op": "tap", "x": 10, "y": 10});
+            let r = lazy.send(Op::Gesture, tap(), || async { true }).await;
+            assert!(
+                matches!(&r, Err(Error::Transport { detail }) if detail.contains("runner stopped")),
+                "{r:?}"
+            );
+            let mut second = fake::runner(&token, "LOST-NEXT", "second", None).await;
+            let r = lazy.send(Op::Gesture, tap(), || async { true }).await;
+            assert_eq!(r.unwrap()["from"], "second");
+            assert_eq!(second.recv().await.unwrap()["op"], "tap");
+        }
+
+        #[tokio::test]
         async fn an_input_is_sent_once_whatever_fails_after_it() {
             let (lazy, token, _home) = lazy("LOST-INPUT").await;
             let mut first = fake::runner(&token, "LOST-INPUT", "first", Some(0)).await;
             let mut second = fake::runner(&token, "LOST-INPUT", "second", None).await;
             let r = lazy
-                .send(Op::Gesture, json!({"op": "tap", "x": 10, "y": 10}))
+                .send(
+                    Op::Gesture,
+                    json!({"op": "tap", "x": 10, "y": 10}),
+                    || async { false },
+                )
                 .await;
             assert!(gone(&r), "{r:?}");
             assert_eq!(first.recv().await.unwrap()["op"], "tap");

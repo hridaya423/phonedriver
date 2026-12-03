@@ -493,6 +493,12 @@ impl Daemon {
             self.tell_unread_once(session, reply);
         }
         let secrets = self.secrets.with(carried);
+        if matches!(method, "journal" | "teach")
+            && let Ok(reply) = &mut result
+            && let Some(steps) = reply.get_mut("steps")
+        {
+            secrets::left_to_a_person(steps, &secrets);
+        }
         secrets::hide(&mut result, &secrets);
         if let Some(seen) = &mut seen {
             seen.remarks = settles

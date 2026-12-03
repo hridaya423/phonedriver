@@ -471,7 +471,9 @@ async fn a_device_with_no_touches_of_its_own_is_refused_by_what_ghost_needs() {
         .unwrap_err()
         .message;
     assert!(
-        said.contains("ghost watches the phone's own touches"),
+        said.starts_with(
+            "ghost is not supported on this device: ghost watches the phone's own touches"
+        ),
         "{said}"
     );
 }

@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use phonedriver_core::device::Device;
+use phonedriver_core::device::{Capabilities, Device};
 use phonedriver_core::error::{DeviceSummary, Error, UserAction};
 use phonedriver_ios::coredevice::CoreDevice;
 use phonedriver_ios::device::IosDevice;
@@ -18,7 +18,7 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use super::progress::after_a_second;
-use super::{Booted, DeviceSource, Forked, Listed, named};
+use super::{Asked, Booted, DeviceSource, Forked, Listed, named, names};
 
 /// `simctl list` takes about 70 ms on the Mac mini and the daemon lists devices on every request, which added that
 /// much to every iOS call; a listing this recent is reused.
@@ -409,31 +409,69 @@ impl PhysicalSource {
         Ok(transport::with_network(cabled, browse.lan.as_ref()).await)
     }
 
-    /// Every attached device, described once per udid: describing an iOS 27 device opens a CoreDevice tunnel, and a
-    /// tunnel opened while the display stream runs stopped its frames (observed 2026-11-06 on the iPad: the
-    /// daemon listed devices on every request and the screenshot went stale).
-    async fn found(&self) -> Result<Vec<(transport::Attached, discovery::Found)>, Error> {
-        described_only(self.each_found().await?)
-    }
-
+    /// The attached devices `wanted` says yes to, each described once per udid: describing one opens a lockdown
+    /// session, and an iOS 27 device a CoreDevice tunnel, and a tunnel opened while the display stream runs stopped
+    /// its frames (observed 2026-11-06 on the iPad: the daemon listed devices on every request and the screenshot went
+    /// stale). A device already described is among them whether wanted or not; the udids of the rest come second.
     async fn each_found(
         &self,
-    ) -> Result<Vec<(transport::Attached, Result<discovery::Found, Error>)>, Error> {
+        refused: impl Fn(&str) -> bool,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Result<(Described, Vec<String>), Error> {
         let mut described = self.described.lock().await;
-        let mut out = Vec::new();
+        let (mut out, mut unasked) = (Vec::new(), Vec::new());
         for attached in self.attached().await? {
+            let id = format!("ios:{}", attached.udid);
+            if refused(&id) {
+                continue;
+            }
             let known = described.iter().find(|f| f.udid == attached.udid).cloned();
             let found = match known {
                 Some(f) => Ok(f),
+                None if !wanted(&id) => {
+                    unasked.push(id);
+                    continue;
+                }
                 None => discovery::describe(&attached).await.inspect(|f| {
                     described.push(f.clone());
                 }),
             };
             out.push((attached, found));
         }
+        Ok((out, unasked))
+    }
+
+    async fn listed(
+        &self,
+        refused: impl Fn(&str) -> bool,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Result<Vec<Listed>, Error> {
+        let (each, unasked) = self.each_found(refused, wanted).await?;
+        let mut out: Vec<Listed> = described_only(each)?
+            .into_iter()
+            .map(|(_, d)| Listed {
+                id: format!("ios:{}", d.udid),
+                model: d.name,
+                os: Some(d.os),
+                tier: self.tier(d.tier).name().into(),
+                capabilities: match self.tier(d.tier) {
+                    discovery::Tier::CoreDevice => CoreDevice::CAPABILITIES,
+                    discovery::Tier::Runner => IosDevice::CAPABILITIES,
+                },
+            })
+            .collect();
+        out.extend(unasked.into_iter().map(|id| Listed {
+            id,
+            model: "iPhone or iPad".into(),
+            os: None,
+            tier: "-".into(),
+            capabilities: Capabilities::empty(),
+        }));
         Ok(out)
     }
 }
+
+type Described = Vec<(transport::Attached, Result<discovery::Found, Error>)>;
 
 /// The devices that could be described. One that could not (locked, not trusted yet) is left out while others list,
 /// and its error is the answer only when it is the only device: it made the whole list fail for every device.
@@ -457,21 +495,24 @@ fn described_only<A, F>(each: Vec<(A, Result<F, Error>)>) -> Result<Vec<(A, F)>,
 #[async_trait]
 impl DeviceSource for PhysicalSource {
     async fn list(&self) -> Result<Vec<Listed>, Error> {
-        Ok(self
-            .found()
-            .await?
-            .into_iter()
-            .map(|(_, d)| Listed {
-                id: format!("ios:{}", d.udid),
-                model: d.name,
-                os: Some(d.os),
-                tier: self.tier(d.tier).name().into(),
-                capabilities: match self.tier(d.tier) {
-                    discovery::Tier::CoreDevice => CoreDevice::CAPABILITIES,
-                    discovery::Tier::Runner => IosDevice::CAPABILITIES,
-                },
-            })
-            .collect())
+        self.listed(|_| false, |_| true).await
+    }
+
+    /// An iPhone is asked about itself only when the call is about it (decision D747).
+    async fn list_asking(
+        &self,
+        refused: &(dyn for<'x> Fn(&'x str) -> bool + Sync),
+        asked: Asked<'_>,
+    ) -> Result<Vec<Listed>, Error> {
+        self.listed(refused, |id| asked.covers(id, "")).await
+    }
+
+    async fn list_for(&self, requested: Option<&str>) -> Result<Vec<Listed>, Error> {
+        let Some(requested) = requested else {
+            return self.list().await;
+        };
+        let other = |id: &str| !names(id, requested);
+        self.listed(other, |_| true).await
     }
 
     fn blocker(&self, id: &str) -> Option<&'static str> {
@@ -488,8 +529,9 @@ impl DeviceSource for PhysicalSource {
     async fn connect(&self, id: &str) -> Result<Arc<dyn Device>, Error> {
         let udid = id.strip_prefix("ios:").unwrap_or(id);
         let (attached, found) = self
-            .each_found()
+            .each_found(|id| !names(id, udid), |_| true)
             .await?
+            .0
             .into_iter()
             .find(|(w, _)| w.udid == udid)
             .ok_or_else(|| Error::DeviceGone { id: id.to_string() })?;
@@ -551,6 +593,41 @@ mod tests {
         assert_eq!(tier_of(CoreDevice, Some("coredevice"), true), CoreDevice);
         assert_eq!(tier_of(CoreDevice, Some("runner"), false), Runner);
         assert_eq!(tier_of(Runner, Some("coredevice"), false), Runner);
+    }
+
+    /// The entry is one no usbmuxd holds, so whatever describes it fails.
+    #[tokio::test]
+    async fn a_request_about_another_device_asks_an_attached_iphone_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let source = PhysicalSource::new(home.path().into());
+        *source.attached.lock().await = Some((
+            Instant::now(),
+            Ok(vec![transport::Attached {
+                udid: "NO-SUCH-PHONE".into(),
+                link: transport::Link::Usb { mux_id: u32::MAX },
+            }]),
+        ));
+        let ids = |list: Vec<Listed>| list.into_iter().map(|l| l.id).collect::<Vec<_>>();
+        for asked in [
+            Asked::Named("sim:AAAA"),
+            Asked::Named("emulator-5554"),
+            Asked::Named("no-such-name"),
+            Asked::Nothing,
+        ] {
+            let list = source.list_asking(&|_| false, asked).await.unwrap();
+            assert_eq!(ids(list), ["ios:NO-SUCH-PHONE"], "{asked:?}");
+        }
+        let denied = source.list_asking(&|_| true, Asked::All).await.unwrap();
+        assert_eq!(ids(denied), Vec::<String>::new());
+        let other = source.list_for(Some("sim:AAAA")).await.unwrap();
+        assert_eq!(ids(other), Vec::<String>::new());
+        for asked in [Asked::All, Asked::Named("ios:NO-SUCH-PHONE")] {
+            assert!(
+                source.list_asking(&|_| false, asked).await.is_err(),
+                "{asked:?}"
+            );
+        }
+        assert!(source.list_for(Some("NO-SUCH-PHONE")).await.is_err());
     }
 
     #[test]
