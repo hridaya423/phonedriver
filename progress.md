@@ -9297,3 +9297,4 @@ Evidence, on aabf4855:
 - `cargo fmt --all --check` clean; packaging tests 20 passed.
 
 Not done: nothing was run on the test iPhone. It answered `devicectl` over the local network only, with no cable, and phonedriver did not list it; the Wi-Fi switch is a setting and was not turned on. Waiting for it: installing the updated testbed (built, not installed), provoking D891's refusal 8 times on `-tab leaving`, timing a retype before D891, with D891 and now, and the proof of D925 (on branch v5/coredevice-d925: the no-install tier's long erase selects all, so a filled field that had focus needs no tap either).
+- coredevice-3 merged (D841, D842, D891, D921-D924): farm-test win 2847 passed 0 failed, both clippys, SDKs 4/59/60; mini 2461 passed 0 failed, clippy clean.
