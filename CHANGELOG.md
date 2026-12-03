@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`type` no longer types into another app on an iPhone or Simulator** (D891): a tap that landed on a notification banner as it arrived opened the sender's app, and the text went there. `type --into` now sends nothing unless its field has focus in the app it aimed at, and says `focus moved to <app>`. Typing into a field that already had focus takes about a second longer.
 - **A link whose app crashes at start answers in about 3 s** (Android, D912): `open` waited the 10 s that app is given to draw, then named the crash.
 - **A crash a tap had named is no longer claimed by the next `open`** (Android with `PHONEDRIVER_CRASH_PUSH=1`, D911): a link opened right after said that the app stopped during the `open`.
 - **Android 8 no longer reports another app over a locked screen** (D888): after `press volume-up`, `press lock` answered `another app (unknown) is over the screen`, and a `snapshot` of the dark screen said `secure content hidden`. With the screen off neither is claimed, and the `snapshot` says the screen is off.

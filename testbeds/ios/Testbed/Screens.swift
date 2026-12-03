@@ -237,6 +237,31 @@ struct TypingScreen: View {
     }
 }
 
+/// Fields whose tap takes the app away, as a tap that lands on an arriving banner does (D891): `Away` never gets
+/// focus from it, `Held` had focus before it.
+struct LeavingScreen: View {
+    @State private var away = ""
+    @State private var held = ""
+    @FocusState private var holding: Bool
+
+    var body: some View {
+        Form {
+            TextField("Away", text: $away).accessibilityIdentifier("leaving.away").overlay(leave)
+            TextField("Held", text: $held).accessibilityIdentifier("leaving.held").focused($holding).overlay(leave)
+        }
+        .onAppear { holding = true }
+        .onChange(of: away) { _, value in Log.event("text", ["field": "away", "value": value]) }
+        .onChange(of: held) { _, value in Log.event("text", ["field": "held", "value": value]) }
+    }
+
+    private var leave: some View {
+        Color.clear.contentShape(Rectangle()).onTapGesture {
+            Log.event("leaving", [:])
+            UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
+        }
+    }
+}
+
 struct GesturesScreen: View {
     var body: some View {
         Rectangle()

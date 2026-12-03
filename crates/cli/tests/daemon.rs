@@ -1525,6 +1525,110 @@ async fn keys_that_read_back_different_are_reported_and_never_typed_again() {
     }
 }
 
+/// The two-field screen of another app, nothing focused.
+fn another_apps_tree() -> RawTree {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.apple.MobileSMS","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.EditText","text":"","desc":"Message","b":[0,700,360,760],"f":"vVeEF","a":["tap","set_text"]}]}"#;
+    RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+}
+
+/// On an iPhone or Simulator a tap can land on a notification banner as it arrives: the app that sent it opens over
+/// the next second, and the keys that followed the tap went into it (decision D891). Nothing is typed unless the
+/// field tapped has focus in the app it was aimed at, a moment after the tap when it had focus before it.
+#[tokio::test(start_paused = true)]
+async fn text_is_not_sent_once_the_tap_for_it_left_the_app_or_did_not_give_the_field_focus() {
+    let ours = || two_fields_tree("", false);
+    let held = || two_fields_tree("", true);
+    let cases = [
+        (
+            "the app left",
+            ours(),
+            vec![another_apps_tree()],
+            "focus moved to",
+        ),
+        (
+            "the app left as it still named ours with the field focused",
+            held(),
+            {
+                let mut trees = vec![held(); 4];
+                trees.push(another_apps_tree());
+                trees
+            },
+            "focus moved to",
+        ),
+        (
+            "the field never took focus",
+            ours(),
+            vec![ours()],
+            "did not take focus",
+        ),
+    ];
+    for (case, before, after, said) in cases {
+        let (source, fake) =
+            FakeSource::of(FakeDevice::new(vec![before]).with_id("ios:00000000-FAKE"));
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        fake.on_gesture(move |_| Some(after.clone()));
+        let params = json!({"action": {"kind": "type", "text": "stray", "mode": "keys",
+            "into": {"text": "Email"}}});
+        let e = err(&d, "default", "act", params).await;
+        assert!(e.message.contains(said), "{case}: {e:?}");
+        let nothing = ["nothing was typed", "nothing more was sent"];
+        assert!(
+            nothing.iter().any(|n| e.message.contains(n)),
+            "{case}: {e:?}"
+        );
+        assert!(
+            !fake.calls().iter().any(|c| matches!(c, Call::Text(_))),
+            "{case}: {:?}",
+            fake.calls()
+        );
+    }
+}
+
+/// The tap that gives a field focus on an iPhone is followed by its text.
+#[tokio::test(start_paused = true)]
+async fn text_for_an_iphone_field_is_sent_once_the_tap_gave_it_focus() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("", false)]).with_id("ios:00000000-FAKE"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.on_gesture(|_| Some(vec![two_fields_tree("", false), two_fields_tree("", true)]));
+    fake.on_text(|_| Some(vec![two_fields_tree("mine", true)]));
+    let params = json!({"action": {"kind": "type", "text": "mine", "mode": "keys",
+        "into": {"text": "Email"}}});
+    let r = ok(&d, "default", "act", params).await;
+    assert_eq!(r["verified"], true, "{r}");
+}
+
+/// A keyboard can push the field it was raised for off the screen, where only the device's own tree still has it.
+#[tokio::test(start_paused = true)]
+async fn text_for_an_iphone_field_the_keyboard_pushed_off_the_screen_is_sent() {
+    let pushed_off = || {
+        let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+            {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+            {"p":0,"w":1,"cls":"android.widget.EditText","text":"","desc":"Email","b":[0,-90,360,-30],"f":"eEF","a":["tap","set_text"]},
+            {"p":0,"w":1,"cls":"android.widget.Button","text":"Send","b":[0,100,360,160],"f":"vVe","a":["tap"]}]}"#;
+        RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+    };
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("", false)]).with_id("ios:00000000-FAKE"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.on_gesture(move |_| Some(vec![pushed_off()]));
+    let params = json!({"action": {"kind": "type", "text": "mine", "mode": "keys",
+        "into": {"text": "Email"}}});
+    ok(&d, "default", "act", params).await;
+    assert!(
+        fake.calls().iter().any(|c| matches!(c, Call::Text(_))),
+        "{:?}",
+        fake.calls()
+    );
+}
+
 /// A `type --submit` whose Enter the keyboard was slow to answer says the text may have arrived twice.
 #[tokio::test(start_paused = true)]
 async fn a_submit_the_keyboard_was_slow_to_answer_says_so() {

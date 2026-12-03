@@ -8,6 +8,7 @@ use super::typing::{
 };
 use super::*;
 use crate::daemon::repeats_after_a_drop;
+use crate::daemon::verify::takes_keys_of;
 use phonedriver_core::device::LONG_ERASE;
 use phonedriver_core::raw::IOS_VALUE_UNITS;
 
@@ -33,12 +34,15 @@ fn focus_not_taken(field: Ref, kept: Ref, clearing: bool) -> Error {
 }
 
 fn field_with_focus(s: &Session) -> Option<Ref> {
-    s.last.as_ref().and_then(|l| {
-        l.elements
-            .iter()
-            .find(|e| e.state.contains(ElementState::FOCUSED) && e.role.is_text_entry())
-            .map(|e| e.r#ref)
-    })
+    s.last.as_ref().and_then(focused_field)
+}
+
+fn focused_field(screen: &Rendered) -> Option<Ref> {
+    screen
+        .elements
+        .iter()
+        .find(|e| e.state.contains(ElementState::FOCUSED) && e.role.is_text_entry())
+        .map(|e| e.r#ref)
 }
 
 /// ` as Android user N` on a lane that has a profile, so the reply says which account's app it was.
@@ -229,6 +233,64 @@ impl Actor {
             }
         }
         Ok(followed)
+    }
+
+    /// Keys go to whatever has the keyboard, so after the tap for them on an iPhone or Simulator the field must have
+    /// focus in the app the call was aimed at: a tap that landed on a notification banner as it arrived opened the
+    /// sender's app, and the keys went into it (decision D891). A field that had focus before the tap is judged
+    /// only once an app the tap opened would show.
+    async fn focus_stayed(
+        &mut self,
+        s: &mut Session,
+        field: Option<&Element>,
+        had_focus: Option<Ref>,
+    ) -> Result<(), Error> {
+        let Some(want) = self.typing_app(s) else {
+            return Ok(());
+        };
+        let target = field.map(|f| f.r#ref);
+        let had_it = had_focus.is_some() && had_focus == target;
+        let started = Instant::now();
+        loop {
+            let waited = started.elapsed();
+            let now = self.fresh(s).await?;
+            if let Some(front) = now.header.app.as_ref().map(|a| a.id.clone())
+                && !takes_keys_of(&want, &front)
+            {
+                return Err(self.focus_moved(&front));
+            }
+            let focused = focused_field(&now);
+            let on_target = target.is_some_and(|t| {
+                now.index_of(t)
+                    .is_some_and(|i| now.elements[i].state.contains(ElementState::FOCUSED))
+            });
+            // The keyboard can push the field off the screen (a SwiftUI stack on an iOS 26.5 Simulator), where
+            // only the device's own tree still has it.
+            let pushed_off = focused.is_none()
+                && target.is_some_and(|t| now.index_of(t).is_none())
+                && self.read_a_focused_field();
+            // A tap can open another field to type in, as a search button does.
+            let took = on_target
+                || focused.is_some_and(|r| Some(r) != had_focus)
+                || (pushed_off && waited >= LEFT_SHOWS);
+            if took && (!had_it || waited >= LEFT_SHOWS) {
+                return Ok(());
+            }
+            if waited >= LEFT_SHOWS + FOCUS_WAIT {
+                let name = target.map_or_else(|| "no field".to_string(), |t| format!("@{t}"));
+                let did = if target.is_some() {
+                    "did not take focus"
+                } else {
+                    "took focus"
+                };
+                return Err(Error::Refused {
+                    detail: format!(
+                        "{name} {did} after the tap, so nothing was typed; look at the screen, then type again"
+                    ),
+                });
+            }
+            tokio::time::sleep(FOCUS_STEP).await;
+        }
     }
 
     /// Wakes a dark screen, swipes a swipe-only lock screen away, and refuses a PIN lock (architecture 6.3).
@@ -1902,6 +1964,9 @@ impl Actor {
                         held = f.value_read().filter(|v| !v.is_empty()).map(str::to_string);
                         wipe = replace && held.is_some() && mode != TypeMode::Set;
                         field = Some(f);
+                    }
+                    if self.asks_front_each_touch() {
+                        self.focus_stayed(s, field.as_ref(), had_focus).await?;
                     }
                     self.lap("focus", focus);
                 }

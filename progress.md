@@ -9249,3 +9249,11 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 - **Incidents on the lent phone.** A phone call arrived during a comparison, and the loop, which ignored errors, relaunched the testbed about 20 times in 20 s before it was stopped. The loops then stopped at the first error and checked the front app before each relaunch. Later another app came to the front as a typing began; that text may have gone into it, and phone work ended there.
 - **Owed on the phone.** The stuck-Shift rate with lone Shifts back at 12 ms (or a longer attach wait), over 60 first texts; nothing else for D841 and D842.
 
+## coredevice batch 3: text typed into another app (D891, 2026-12-03, branch v5/coredevice-3)
+
+- **Cause.** On the test iPhone a tap meant for a testbed field landed on an arriving notification banner, another app opened, and the keys went into it. No Return, Command key or tap followed the text. iOS `type` never looked whether the tap gave the field focus, and the front-app look before the keys still named the testbed.
+- **Fix.** `focus_stayed` in `daemon/actor/act.rs`, D891.
+- **Red then green.** Fake: `cargo test -p phonedriver --test all text_is_not_sent_once` (the call succeeded and typed). Mini, iOS 26.5 Simulator, testbed `-tab leaving`: unfixed 8 of 8 sent their keys; fixed 12 of 12 `error: focus moved to Settings; nothing more was sent`, no text in the testbed's log. A `simctl push` banner does not catch an injected tap there (4 of 4).
+- **Ordinary fields, same Simulator.** 16 fields typed three times each (unfocused, focused, `--mode keys`) on the fixed build and on ab652010: same verdicts. The first fixed build refused the `net` tab's Server field, which its keyboard pushes off the screen; fixed with a test (`..._pushed_off_the_screen_is_sent`, red then green). Time: unfocused field 0.86 s against 0.87 s; focused field 1.7 s against 0.64 s; web field focused 2.4 s against 1.3 s. First typing into `Caps` whole 17 of 24 against 21 of 24 (known drops, D841; too few runs to tell apart).
+- **Owed.** Proof on the phone. Android: the fake sends the text when another app comes up between the tap and the keys (D891's limits).
+
