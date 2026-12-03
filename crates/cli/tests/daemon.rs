@@ -10,7 +10,7 @@ use phonedriver_core::device::{
 };
 use phonedriver_core::error::{DeviceSummary, Error};
 use phonedriver_core::geometry::{Point, Rect, Scale};
-use phonedriver_core::raw::RawTree;
+use phonedriver_core::raw::{NodeFlags, RawTree};
 use phonedriver_core::testing::{Call, FakeDevice};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -1452,6 +1452,156 @@ async fn an_android_field_is_not_held_to_a_window_its_own_tap_brought_up() {
     .await;
     let untargeted = fake.keys_windows().split_off(before);
     assert!(!untargeted.is_empty() && untargeted.iter().all(Option::is_none));
+}
+
+/// The app's window, number 1, whose Email field holds "old", and over it a window of the same app, number 3, with
+/// one focused field that holds `own`. `email_focused`: the first field keeps its focus mark too.
+fn opened_window_tree(own: &str, email_focused: bool, password: bool) -> RawTree {
+    let email = if email_focused { "vVeEF" } else { "vVeE" };
+    let own_flags = if password { "vVeEFP" } else { "vVeEF" };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","layer":1,"bounds":[0,0,360,800]}},{{"id":3,"type":"application","package":"com.example","layer":2,"bounds":[0,500,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,400],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"old","desc":"Email","b":[0,100,360,160],"f":"{email}","a":["tap","set_text"]}},
+        {{"p":-1,"w":3,"cls":"android.widget.EditText","text":"{own}","desc":"Own","b":[0,600,360,660],"f":"{own_flags}","a":["tap","set_text"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+fn unfocused_email_tree() -> RawTree {
+    let mut tree = two_fields_tree("old", false);
+    for n in &mut tree.nodes {
+        n.flags.remove(NodeFlags::FOCUSED);
+    }
+    tree
+}
+
+fn texts(fake: &FakeDevice) -> Vec<TextInput> {
+    fake.calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            Call::Text(t) => Some(t),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A tap on a field can open a window of the app with a field of its own that takes the keys: the text, what is
+/// checked and what a second send holds are then that field's (decision D950).
+#[tokio::test(start_paused = true)]
+async fn android_text_for_a_field_whose_tap_opened_a_window_goes_to_and_is_checked_on_the_field_there()
+ {
+    let paste = |t: &str| TextInput::Paste(t.into());
+    let set = |t: &str| TextInput::SetValue(t.into());
+    let into = json!({"kind": "type", "text": "mine", "into": {"text": "Email"}});
+    let append = json!({"kind": "type", "text": "mine", "into": {"text": "Email"}, "append": true});
+    let clear = json!({"kind": "clear", "target": {"text": "Email"}});
+    for (action, paste_lands, wanted, end, carets) in [
+        (&append, true, vec![paste("mine")], "ymine", 1),
+        (
+            &append,
+            false,
+            vec![paste("mine"), set("ymine")],
+            "ymine",
+            1,
+        ),
+        (&into, true, vec![set(""), paste("mine")], "mine", 0),
+        (
+            &into,
+            false,
+            vec![set(""), paste("mine"), set("mine")],
+            "mine",
+            0,
+        ),
+        (&clear, true, vec![set("")], "", 0),
+    ] {
+        let (source, fake) = FakeSource::of(
+            FakeDevice::new(vec![unfocused_email_tree()])
+                .with_id("android:emulator-5554")
+                .moving_the_caret(),
+        );
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        fake.on_gesture(|_| Some(vec![opened_window_tree("y", false, false)]));
+        let began = tokio::time::Instant::now();
+        let first_sent = Arc::new(Mutex::new(None));
+        let sent = first_sent.clone();
+        fake.on_text(move |t| {
+            sent.lock().unwrap().get_or_insert(began.elapsed());
+            match t {
+                TextInput::Paste(_) => {
+                    paste_lands.then(|| vec![opened_window_tree(end, false, false)])
+                }
+                TextInput::SetValue(v) => Some(vec![opened_window_tree(v, false, false)]),
+                _ => None,
+            }
+        });
+        let r = ok(&d, "default", "act", json!({"action": action})).await;
+        // The tapped field is still up, and the window over it may not have input focus yet.
+        let first_sent = *first_sent.lock().unwrap();
+        assert!(first_sent >= Some(Duration::from_secs(1)), "{first_sent:?}");
+        assert_eq!(texts(&fake), wanted, "{action} {paste_lands}: {r}");
+        assert_eq!(r["verified"], true, "{action} {paste_lands}: {r}");
+        assert_eq!(fake.carets_moved().len(), carets, "{action} {paste_lands}");
+    }
+}
+
+/// A second send goes into whatever has focus, so there is none while another field reads as focused (decision D950).
+#[tokio::test(start_paused = true)]
+async fn android_text_is_not_sent_again_while_another_field_reads_as_focused() {
+    for (after_tap, what) in [
+        (
+            two_fields_tree("old", false),
+            "focus went to the next field",
+        ),
+        (
+            opened_window_tree("y", true, false),
+            "both fields read as focused",
+        ),
+    ] {
+        let (source, fake) = FakeSource::of(
+            FakeDevice::new(vec![unfocused_email_tree()])
+                .with_id("android:emulator-5554")
+                .moving_the_caret(),
+        );
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        fake.on_gesture(move |_| Some(vec![after_tap.clone()]));
+        let r = ok(
+            &d,
+            "default",
+            "act",
+            json!({"action": {"kind": "type", "text": "mine", "into": {"text": "Email"}, "append": true}}),
+        )
+        .await;
+        assert_eq!(
+            texts(&fake),
+            vec![TextInput::Paste("mine".into())],
+            "{what}: {r}"
+        );
+        assert_eq!(r["verified"], false, "{what}: {r}");
+    }
+}
+
+/// The field a tap's window brought up is held to the same rules as the one aimed at: plain text stays out of a
+/// password field (decision D950).
+#[tokio::test(start_paused = true)]
+async fn android_plain_text_stays_out_of_a_password_field_that_a_tap_brought_up() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![unfocused_email_tree()]).with_id("android:emulator-5554"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.on_gesture(|_| Some(vec![opened_window_tree("", false, true)]));
+    let e = err(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "type", "text": "mine", "into": {"text": "Email"}}}),
+    )
+    .await;
+    assert!(e.message.contains("secret"), "{e:?}");
+    assert!(texts(&fake).is_empty(), "{:?}", fake.calls());
 }
 
 /// An agent that finds no field to put text into says so, not that the connection failed (decision D949).

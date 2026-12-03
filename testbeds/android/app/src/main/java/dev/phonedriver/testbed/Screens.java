@@ -242,12 +242,13 @@ final class Screens {
 
     /** Fields whose tap brings up another window with a field of its own, which takes focus: `open_screen` an
      * activity (field `screen_field`), `open_sheet` a dialog at the foot (`sheet_field`), `open_picker` a dialog in
-     * the middle (`picker_field`), and `open_popup` one that lets touches through, so the tapped field stays in the
-     * accessibility tree (`popup_field`). `dead_field` holds text, and a tap on it brings up nothing and gives no
-     * field focus. */
+     * the middle (`picker_field`), `open_popup` one that lets touches through, so the tapped field stays in the
+     * accessibility tree (`popup_field`), and `open_filled` such a one whose field holds "kept", with the caret
+     * before it (`filled_field`). `open_next` moves focus to `next_field`, which holds "kept", in the same window.
+     * `dead_field` holds text, and a tap on it brings up nothing and gives no field focus. */
     static View opens(Activity a) {
         LinearLayout root = column(a);
-        for (String kind : new String[] {"screen", "sheet", "picker", "popup"}) {
+        for (String kind : new String[] {"screen", "sheet", "picker", "popup", "filled"}) {
             EditText open = editor(a, "open_" + kind, android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
             open.setFocusable(false);
             open.setOnClickListener(v -> {
@@ -262,15 +263,28 @@ final class Screens {
                 if (!kind.equals("picker")) {
                     window.setGravity(android.view.Gravity.BOTTOM);
                 }
-                if (kind.equals("popup")) {
+                if (kind.equals("popup") || kind.equals("filled")) {
                     window.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
                     window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                }
+                if (kind.equals("filled")) {
+                    own.setText("kept");
                 }
                 dialog.show();
                 own.post(own::requestFocus);
             });
             root.addView(open);
         }
+        EditText next = editor(a, "next_field", android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        next.setText("kept");
+        EditText forward = editor(a, "open_next", android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        forward.setFocusable(false);
+        forward.setOnClickListener(v -> {
+            next.requestFocus();
+            next.setSelection(next.length());
+        });
+        root.addView(forward);
+        root.addView(next);
         EditText dead = editor(a, "dead_field", android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         dead.setText("held");
         dead.setFocusable(false);
@@ -278,9 +292,10 @@ final class Screens {
         return root;
     }
 
-    /** A screen with a field, which takes focus, over two buttons. */
+    /** A screen with a field, which takes focus, over two buttons, below the status bar. */
     static View opened(Activity a, String name) {
         LinearLayout root = column(a);
+        root.setFitsSystemWindows(true);
         EditText field = editor(a, name, android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         root.addView(field);
         for (String label : new String[] {"Recent", "Nearby"}) {
