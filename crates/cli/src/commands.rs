@@ -1806,6 +1806,9 @@ pub fn run(cli: Cli) -> ExitCode {
                     if let Some(h) = f.hint() {
                         eprintln!("hint: {h}");
                     }
+                    if let Some(fault) = f.fault() {
+                        eprintln!("{fault}");
+                    }
                     if let Some(screen) = f.screen() {
                         eprintln!("{screen}");
                     }
@@ -1960,8 +1963,8 @@ fn secret_text(verb: &Verb) -> Result<Option<String>, String> {
 
 fn read_secret() -> Result<String, String> {
     let text = match std::env::var("PHONEDRIVER_SECRET") {
-        Ok(t) => t,
-        Err(_) => {
+        Ok(t) if !t.is_empty() => t,
+        _ => {
             let mut buf = String::new();
             std::io::stdin()
                 .read_to_string(&mut buf)
@@ -1978,7 +1981,7 @@ fn secret_of(text: &str) -> Result<String, String> {
         .or_else(|| text.strip_suffix('\n'))
         .unwrap_or(text);
     if secret.is_empty() {
-        return Err("the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is not set; nothing was typed\nexample: echo -n \"$PW\" | phonedriver type --secret --into @e3".into());
+        return Err("the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is empty or not set; nothing was typed\nexample: echo -n \"$PW\" | phonedriver type --secret --into @e3".into());
     }
     Ok(secret.to_string())
 }
@@ -4574,9 +4577,22 @@ fn show_batch(
     lines.extend(perf_lines(result));
     let said_before = lines.len();
     lines.extend(earlier.lines.iter().cloned());
+    let simulator = r
+        .observation
+        .header
+        .device
+        .as_ref()
+        .is_some_and(|d| d.id.starts_with("sim:"));
     for (i, s) in r.steps.iter().enumerate() {
+        // A step's own "not responding" ends its summary, so only an earlier one needs lines of its own.
+        let fault = s
+            .crashed
+            .as_ref()
+            .filter(|c| !c.not_responding || c.earlier)
+            .map(|c| fault_lines(c, simulator));
         if alone && !s.fields.is_empty() {
             lines.extend(s.fields.iter().map(FieldResult::line));
+            lines.extend(fault.iter().flat_map(|f| f.lines().map(str::to_string)));
             continue;
         }
         let verified = match (&s.verified, &s.unverified) {
@@ -4595,6 +4611,11 @@ fn show_batch(
         if let Some(u) = &s.unverified {
             lines.push(format!("   hint: {}", u.hint));
         }
+        lines.extend(
+            fault
+                .iter()
+                .flat_map(|f| f.lines().map(|l| format!("   {l}"))),
+        );
     }
     if let Some(f) = &r.failed {
         let code = f.error["code"].as_i64().unwrap_or(-32603) as i32;
@@ -5522,6 +5543,44 @@ pub(crate) struct Replay {
     pub folder: Option<PathBuf>,
 }
 
+/// A replayed step's outcome after its reply was turned into a failure or its touch sent again, still saying the
+/// crash that reply held: the daemon counts it as said and no later reply names it (decision D861).
+fn keeping_crash(
+    outcome: Result<Value, Failure>,
+    crashed: Option<Value>,
+    simulator: bool,
+) -> Result<Value, Failure> {
+    let Some(crashed) = crashed else {
+        return outcome;
+    };
+    let note = crash_note(&json!({ "crashed": crashed }));
+    match outcome {
+        Ok(mut r) => {
+            if r["crashed"].is_null() {
+                r["crashed"] = crashed;
+            } else if r["crashed"] != crashed {
+                let said = r["summary"].as_str().unwrap_or_default();
+                r["summary"] = json!(format!("{said}{note}"));
+            }
+            Ok(r)
+        }
+        Err(Failure::Rpc(mut e)) => {
+            match e.data.as_object_mut() {
+                Some(data) if !data.contains_key("fault") => {
+                    data.insert("fault".into(), crashed);
+                    if simulator {
+                        data.insert("simulator".into(), json!(true));
+                    }
+                }
+                _ => e.message.push_str(&note),
+            }
+            Err(Failure::Rpc(e))
+        }
+        Err(Failure::Local(m)) => Err(Failure::Local(format!("{m}{note}"))),
+        Err(report) => Err(report),
+    }
+}
+
 /// ` · crashed: <what>` for a replayed step after which the app stopped, so a replay of a bug report shows the bug.
 fn crash_note(reply: &Value) -> String {
     let kind = match reply["crashed"]["not_responding"] == true {
@@ -5536,7 +5595,7 @@ fn crash_note(reply: &Value) -> String {
 
 /// The lines a reply ends with for an app that crashed or that Android declared unanswering. A Simulator's logs cannot
 /// be read, so its crash points at `why` while macOS has written no report, and else at nothing.
-fn fault_lines(c: &Crashed, simulator: bool) -> String {
+pub(crate) fn fault_lines(c: &Crashed, simulator: bool) -> String {
     let when = match c.earlier {
         true => "before this action, and no reply has said so",
         false => "during this action",
@@ -6055,7 +6114,8 @@ impl Replay {
                                     "step {} of {total}, checking the first touch",
                                     i + 1
                                 ));
-                                match simulator_answers(client, with).await {
+                                let crashed = r.get("crashed").cloned();
+                                let second = match simulator_answers(client, with).await {
                                     Err(why) => Err(why),
                                     Ok(Touch::Landed) => {
                                         let said = r["summary"].as_str().unwrap_or_default();
@@ -6082,7 +6142,8 @@ impl Replay {
                                         ));
                                         r
                                     }),
-                                }
+                                };
+                                keeping_crash(second, crashed, true)
                             }
                             (first, _) => first,
                         }
@@ -6171,6 +6232,10 @@ impl Replay {
                 }
                 _ => Err(refused("this is not a step this version can run")),
             };
+            let crashed = outcome
+                .as_ref()
+                .ok()
+                .and_then(|r| r.get("crashed").cloned());
             let outcome = outcome.and_then(|r| match unexpected_exit(step, &r) {
                 Some(why) => Err(refused(&why)),
                 None => Ok(r),
@@ -6180,7 +6245,8 @@ impl Replay {
                     if step["changed"] == true
                         && r["changed"] == false
                         && step["params"]["action"]["kind"] != "set"
-                        && step["params"]["action"]["until"].is_null() =>
+                        && step["params"]["action"]["until"].is_null()
+                        && !(self.stop_at_crash && r["crashed"].is_object()) =>
                 {
                     Err(refused(
                         "it changed nothing this time; when it was saved it changed the screen",
@@ -6188,6 +6254,10 @@ impl Replay {
                 }
                 other => other,
             };
+            let simulator = on(step, json!({}))["device"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("sim:"));
+            let outcome = keeping_crash(outcome, crashed, simulator);
             if self.stop_at_crash
                 && let Ok(r) = &outcome
                 && let Some(what) = r["crashed"]["what"].as_str()
@@ -9406,5 +9476,30 @@ mod tests {
             "set stopped at field 2 of 4, \"Date\": no element matches \"Date\"\n✓ \"Name\" Ada\nnot tried: \"Volume\", \"Plan\""
         );
         assert_eq!(e.data["step"], 1);
+    }
+
+    #[test]
+    fn a_batch_prints_each_steps_crash_under_it_and_does_not_repeat_a_steps_not_responding() {
+        let done = json!({"ok": true, "settled": true, "settle_ms": 300, "changed": true,
+            "observation": {"header": {}, "text": "", "kind": "full", "changed": true,
+                "settled": true, "settle_ms": 300, "loading": false},
+            "steps": [
+                {"summary": "tapped @e1 \"Send\"", "crashed": {"app": "com.example", "what": "boom"}},
+                {"summary": "tapped @e2 \"Go\" · not responding: waited", "crashed":
+                    {"app": "com.example", "what": "waited", "not_responding": true}},
+                {"summary": "pressed back"}]});
+        assert_eq!(
+            show_batch(&done, false, 3, &Earlier::default()).unwrap(),
+            "ok 3 steps · new screen\n1. tapped @e1 \"Send\"\n   crashed: com.example stopped during this action: boom\n   hint: `phonedriver logs com.example` prints its last log lines\n2. tapped @e2 \"Go\" · not responding: waited\n3. pressed back"
+        );
+        let failed = Failure::Rpc(crate::daemon::rpc::RpcError::new(
+            -32007,
+            "no element matches \"Send\"",
+            json!({"fault": {"app": "com.example", "what": "boom", "earlier": true}}),
+        ));
+        assert_eq!(
+            failed.fault().unwrap(),
+            "crashed: com.example stopped before this action, and no reply has said so: boom\nhint: `phonedriver logs com.example` prints its last log lines"
+        );
     }
 }

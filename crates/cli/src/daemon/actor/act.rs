@@ -3,11 +3,13 @@
 use super::aim::{exit_of, only_the_signal};
 use super::look::Skip;
 use super::typing::{
-    Enter, NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, Typing, no_field_for_secret, not_set, one_run,
+    Enter, NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, SHIFT_STUCK, Typing, no_adding, no_erasing,
+    no_field_for_secret, not_set, one_run, runs_outgrow, shows_shifted, too_long_for_runs,
 };
 use super::*;
 use crate::daemon::repeats_after_a_drop;
 use phonedriver_core::device::LONG_ERASE;
+use phonedriver_core::raw::IOS_VALUE_UNITS;
 
 /// The share of its container a `scroll` keeps from each end.
 const GESTURE_AREA: &str = "system gesture area";
@@ -294,15 +296,26 @@ impl Actor {
             .map(|front| format!("{} is in front", front.0)))
     }
 
-    /// `act_through`. An action the connection dropped under is not sent again (a `type` is answered by what its
-    /// field shows, and the daemon repeats a launch that restarts), so its failure says it may have landed (D741).
+    /// `act_through`, with what was pushed of the action's apps that no reply has said: in the result, or on a
+    /// failure in `owed`. The caller whose reply holds it says so with [`Actor::said`] (decision D835). An action the
+    /// connection dropped under is not sent again (a `type` is answered by what its field shows, and the daemon
+    /// repeats a launch that restarts), so its failure says it may have landed (D741).
     pub(super) async fn act(
         &mut self,
         s: &mut Session,
         p: ActParams,
     ) -> Result<ActionResult, Error> {
+        let launches = matches!(&p.action, Action::Launch { .. });
+        let front = s.last.as_ref().and_then(|last| last.header.app.as_ref());
+        self.asked = front
+            .filter(|_| !launches)
+            .map(|app| app.id.clone())
+            .into_iter()
+            .collect();
+        self.owed = None;
+        let began = Instant::now();
         let action = p.action.clone();
-        match self.act_through(s, p).await {
+        let mut done = match Box::pin(self.act_through(s, p)).await {
             Err(lost) if self.can_come_back(&lost) && !repeats_after_a_drop(&action) => {
                 self.live = None;
                 let kind = serde_json::to_value(&action)
@@ -317,7 +330,22 @@ impl Actor {
                 })
             }
             other => other,
+        };
+        match &mut done {
+            Ok(r) => {
+                if let Some(app) = &r.observation.header.app {
+                    self.asked.push(app.id.clone());
+                }
+                if r.crashed.is_none() {
+                    r.crashed = self.unsaid_fault(&self.asked, began);
+                }
+            }
+            // No reply prints these as they are: a dropped connection may be tried again, and a held tap is asked
+            // about.
+            Err(e) if crate::daemon::dropped(e) || matches!(e, Error::NeedsApproval { .. }) => {}
+            Err(_) => self.owed = self.unsaid_fault(&self.asked, began),
         }
+        done
     }
 
     pub(super) fn can_come_back(&self, e: &Error) -> bool {
@@ -330,6 +358,7 @@ impl Actor {
         mut p: ActParams,
     ) -> Result<ActionResult, Error> {
         s.acted_at = Some(self.now());
+        s.came_back = false;
         self.zones = None;
         let reads_before = self.seen_serial();
         let t = Instant::now();
@@ -458,8 +487,8 @@ impl Actor {
                 }
             };
         }
-        if let Some(pushed) = self.unsaid_fault(front.as_deref().filter(|_| !launches), began) {
-            result.crashed = Some(pushed);
+        if result.crashed.is_none() {
+            result.crashed = self.unsaid_fault(&self.asked, began);
         }
         let stayed = s
             .last
@@ -468,7 +497,7 @@ impl Actor {
             .map(|now| now.id.as_str())
             == front.as_deref();
         let unread = result.crashed.is_none()
-            && result.observation.kind == Kind::Full
+            && (result.observation.kind == Kind::Full || s.came_back)
             && !self.told(began, stayed);
         let was_front = front.clone();
         if let Some(app) = front.filter(|_| !launches && unread) {
@@ -480,7 +509,11 @@ impl Actor {
             };
             let device = self.device()?;
             let simulator = device.info().id.starts_with("sim:");
-            let mut crash = device.logs(&asked).await.ok().and_then(|r| r.crash);
+            let mut crash = device
+                .logs(&asked)
+                .await
+                .ok()
+                .and_then(|r| self.unsaid_crash(&app, r));
             let gone = simulator
                 && !to_home
                 && app != SPRINGBOARD
@@ -556,6 +589,9 @@ impl Actor {
     }
 
     async fn act_once(&mut self, s: &mut Session, p: ActParams) -> Result<ActionResult, Error> {
+        if let Some(c) = &self.stuck {
+            return Err(faults::left_unread(c));
+        }
         self.aim_afresh();
         if let Action::Clear { target } = p.action.clone()
             && !self
@@ -977,6 +1013,7 @@ impl Actor {
                 let t = Instant::now();
                 let found = self.app_named(&*device, &app).await?;
                 self.lap("apps", t);
+                self.asked.push(found.id.0.clone());
                 let jump = match jump {
                     Some(_) if every_request(&p.expect) && device.watches_launches() => {
                         return Err(Error::Refused {
@@ -1042,9 +1079,19 @@ impl Actor {
                 let started = self.begin_action();
                 if restart {
                     let t = Instant::now();
-                    // `simctl terminate` exits 3 ("found nothing to terminate") when the app is not running, and
-                    // such an app opens on its first screen anyway.
-                    let _ = device.app_op(AppOp::Stop, &found.id).await;
+                    // A device with no way of its own to end an app ends it as it launches it afresh.
+                    match device.app_op(AppOp::Stop, &found.id).await {
+                        Ok(()) | Err(Error::Unsupported { .. }) => {}
+                        Err(Error::Transport { detail }) => {
+                            return Err(Error::Transport {
+                                detail: format!(
+                                    "{} was not restarted, since it could not be ended: {detail}",
+                                    found.name
+                                ),
+                            });
+                        }
+                        Err(e) => return Err(e),
+                    }
                     self.lap("stop", t);
                 }
                 let t = Instant::now();
@@ -1197,6 +1244,9 @@ impl Actor {
                 let mut r = self
                     .finish(s, p.settle, cfg, started, summary, None, None)
                     .await?;
+                if unanswering(&r) {
+                    return Ok(r);
+                }
                 // Observed on the API 37 emulator: Clock crashed about 300 ms after its process appeared, after the
                 // check above had found it in front, and the reply said `launched Clock` over the launcher (D314).
                 let crash_shown = r.observation.header.alerts.iter().any(|a| {
@@ -1619,6 +1669,28 @@ impl Actor {
                         });
                     }
                 }
+                let replace = into.is_some() && !append;
+                let sim = device.info().id.starts_with("sim:");
+                let cut = field.as_ref().filter(|f| is_cut(f));
+                if let Some(f) = cut {
+                    if !replace && (append || mode == TypeMode::Set) {
+                        return Err(no_adding(f.r#ref, mode == TypeMode::Set));
+                    }
+                    if replace && !can_set && !device.long_erase_empties() && (!can_place || web) {
+                        return Err(no_erasing(f.r#ref));
+                    }
+                }
+                let held_units = match &field {
+                    _ if replace => 0,
+                    Some(_) if cut.is_some() => IOS_VALUE_UNITS,
+                    Some(f) => f.value_read().map_or(0, |v| v.encode_utf16().count()),
+                    None => 0,
+                };
+                let outgrows = sim && mode != TypeMode::Set && runs_outgrow(&text, held_units);
+                let one_piece = outgrows && chosen && mode == TypeMode::Paste;
+                if outgrows && !one_piece {
+                    return Err(too_long_for_runs());
+                }
                 let focus_tap = match (&into, tap_at) {
                     (Some(t), Some(at)) => {
                         self.guard_tap(s, &consent, t, field.as_ref(), at).await?
@@ -1632,7 +1704,6 @@ impl Actor {
                 };
                 let approved = focus_tap.or(sent);
                 let secure = secret || field.as_ref().is_some_and(is_secure);
-                let replace = into.is_some() && !append;
                 let mut held = field
                     .as_ref()
                     .and_then(|f| f.value_read().map(str::to_string))
@@ -1739,6 +1810,12 @@ impl Actor {
                 }
                 let mut kept_back = 0;
                 if let Some(held) = held.filter(|_| wipe && !emptied_in_place) {
+                    if !can_set
+                        && !device.long_erase_empties()
+                        && let Some(f) = field.as_ref().filter(|f| is_cut(f))
+                    {
+                        return Err(no_erasing(f.r#ref));
+                    }
                     let emptied = if can_set {
                         TextInput::SetValue(String::new())
                     } else {
@@ -1798,7 +1875,8 @@ impl Actor {
                 } else if !(replace && text.is_empty()) {
                     let t = Instant::now();
                     let in_runs = mode != TypeMode::Set
-                        && device.info().id.starts_with("sim:")
+                        && sim
+                        && !one_piece
                         && text.chars().count() > RUN_CHARS;
                     let typed = match (&field, &meant_for) {
                         (Some(f), Some(app)) if in_runs => {
@@ -1913,6 +1991,14 @@ impl Actor {
                     (again && mode == TypeMode::Paste && can_set && (replace || !secure))
                         .then_some((input, TypeMode::Set))
                 };
+                // iOS can leave a Shift of a new hardware keyboard down past its release: "HELLO WORLD! AB@!" for
+                // "Hello World! Ab@1" in 4 of 60 typings of one daemon (iPhone 13 Pro Max, iOS 27.0.1, D838).
+                let unshift = (!submit
+                    && !text.is_empty()
+                    && !secure
+                    && mode == TypeMode::Keys
+                    && device.info().id.starts_with("ios:"))
+                .then(|| "\u{8}".repeat(text.chars().count()) + &text);
                 let cfg = if submit || p.expect_change_ms.is_some() {
                     cfg
                 } else {
@@ -1942,11 +2028,24 @@ impl Actor {
                 {
                     first.summary.push_str(KEYBOARD_STAYED);
                 }
-                let Some((input, mode)) = retry.filter(|(_, mode)| {
-                    first.verified == Some(false)
-                        && field_shows(s.last.as_ref(), field_ref, &left)
-                        && (*mode == TypeMode::Keys || takes_text(s.last.as_ref(), field_ref))
-                }) else {
+                let failed = first.verified == Some(false);
+                let unshift = unshift
+                    .filter(|_| failed && shows_shifted(s.last.as_ref(), field_ref, &left, &text));
+                let summary = match &unshift {
+                    Some(_) => format!("{summary}{SHIFT_STUCK}"),
+                    None => summary,
+                };
+                let Some((input, mode)) = unshift
+                    .map(|keys| (TextInput::Keystrokes(keys), TypeMode::Keys))
+                    .or_else(|| {
+                        retry.filter(|(_, mode)| {
+                            failed
+                                && field_shows(s.last.as_ref(), field_ref, &left)
+                                && (*mode == TypeMode::Keys
+                                    || takes_text(s.last.as_ref(), field_ref))
+                        })
+                    })
+                else {
                     return Ok(first);
                 };
                 let started = self.begin_action();

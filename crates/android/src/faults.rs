@@ -78,6 +78,7 @@ pub(crate) fn crash_since(faults: &Faults, req: &LogRequest) -> Option<LogReply>
     (crash.is_some() || faults.proven_since(from)).then(|| LogReply {
         text: String::new(),
         crash,
+        pid: None,
     })
 }
 

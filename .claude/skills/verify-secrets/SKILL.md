@@ -141,6 +141,11 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-03, a value iOS cut (D802): the property gained `Step::Cut`, an iOS tree whose note and paragraph values are the first 512 UTF-16 units of a text that ends in a new secret, with 6 to 15 of its characters before the cut and, half the time, U+FFFD where an emoji was split. It reads that screen with `snapshot` (with and without `elements`), `find`, `check` (right and wrong), a tap and `journal`, and the oracle searches the head before the cut in every reply, file, saved step and `why` page, as it searches whole secrets. Before the mark the property failed (`the reply holds the secret Cu0Qz7kW`); B19 fails it again. On win-pc: `secret_property::` 4 passed.
 
+2026-12-03, D834 to D836 (`daemon/mod.rs`, `actor.rs`, `actor/act.rs`, `actor/faults.rs`, `actor/wait.rs`, `actor/set.rs`, `actor/report.rs`): a pushed fault's words get two new doors, `data.fault` in a failed `act`'s error and a batch step's `crashed`. The actor hands the first to `Daemon::call` as a note in the settle list, which is taken out of that list before the trace and put into the error before the mask. The property's fault step now also fails a tap and a batch step after a push, and the every-step session asserts both hold the fault. On win-pc: `secret_property::` 4 passed, `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed (182 s), `--lib secrets` 6 passed; B20 (the fault put into the error after the mask; run before the merge of D802 took the number B19) failed the property and the every-step session at `step 29 (a fault): the reply holds the secret`, and B1 failed them and the fixed sessions. The sync commit is not moved.
+
+2026-12-03, one or two characters before an iOS cut (D860): the mask for a cut text starts at 3 characters, so `Step::Cut` now draws 1 to 15 characters before the cut, with a fixed session at 1 and 2, and the oracle searches them with the padding in front (`---C`), since one or two characters alone are in any reply. Before the change the property failed (`the reply holds the secret ---C`); B21 fails it again. The new refusals (D803, D859) send nothing and reply fixed sentences and a ref. On win-pc: `secret_property::` 4 passed.
+
+
 ## Run
 
 ```
@@ -198,6 +203,8 @@ The script writes the file back with a new modification time, which is what make
 | B17 a watch keeps paths and crash words after a password was on screen (`actor/ghost.rs`) | property, every-step session |
 | B18 the mask skips the `layout` field (`secrets.rs`) | property |
 | B19 a value iOS cut at 512 units is not marked (`raw.rs`) | property, fixed sessions, every-step session |
+| B20 a crash in a failure is added after the mask (`mod.rs`) | property, every-step session |
+| B21 one or two characters before an iOS cut are kept (`actor/ops.rs`) | property, fixed sessions |
 
 Before a commit that touches the covered files, run at least one break in the area you changed and confirm it still fails. A check that cannot fail is dead.
 
@@ -256,3 +263,10 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 2026-12-02, crash push (D681, D682): a new source of reply text, the exception and annotation Android pushes, which can repeat anything the app was given. It leaves in `crashed` through `Daemon::call`'s mask; the host cuts Android's annotation before its first `(` or `{`. The property draws pushed faults whose words repeat every earlier secret (`Step::Fault`). On win-pc at 854e1357: `secret_property::` 4 passed (1 ignored survey), `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed (187 s), `--lib secrets` 6 passed, and break B1 failed the property as it should. The agent's own jar holds no daemon secret and is not under the property. The sync commit is not moved.
 
 2026-12-02, `watch-phone` (D730): a new method, `sense`, replies with the matching notifications or the text on screen through `Daemon::call`; only a failed look is traced, and `trace::sanitize` keeps the length of the words it looked for. The property generates it (`Step::Sense`: a notification that repeats every earlier secret and a text look for the last one). `watch-phone` passes the reply on to a program's environment and removes `PHONEDRIVER_SECRET` and `PHONEDRIVER_SECRET_*` from what it inherits; that is the command line's, outside the property (`--test all watchphone::a_secret_shown`). On win-pc: `secret_property::` passed, and break B1 failed as it should (`step 0 (type): the reply holds the secret`). The sync commit is not moved.
+
+2026-12-03, `hunt-android` (D782): new refusals from `apps install` quote what adb or `pm` said, and the `ok` reply names packages found after a dropped connection. Both leave through `Daemon::call` and its mask; `install` takes a path and no secret text, and the property does not generate it. `--test all secret_property::` passed in the win-pc run of the three crates; no break was run for these lines.
+
+2026-12-03, `hunt-android` (D828): a screen wait can now carry `crashed`, and a wait that times out carries the crash as `data.fault` (D835). Both come from the device's log or pushed faults and leave through `Daemon::call` as every reply and error does; no file is new. The property does not generate a wait over a crash.
+
+2026-12-03, `hunt-android` (D829): `commands.rs` `read_secret` reads past an empty `PHONEDRIVER_SECRET` to stdin; nothing new is written or replied. `--test all -- cli:: secret` passed on win-pc.
+

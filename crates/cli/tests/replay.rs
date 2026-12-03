@@ -3833,3 +3833,93 @@ async fn a_tap_the_connection_dropped_under_says_which_step_to_go_on_from() {
         "{said}"
     );
 }
+
+const BOOM: &str = "java.lang.IllegalStateException: boom at com.example.Main.onClick(Main.kt:12)";
+
+const ONE_THAT_CHANGED: &str = concat!(
+    r#"{"method":"act","params":{"action":{"kind":"tap","target":{"text":"One"}}},"summary":"tapped \"One\"","changed":true}"#,
+    "\n"
+);
+
+/// A device told of a crash at its first touch, whose screen stays as it was until the touch numbered `moves`.
+async fn crashing_at_the_first_touch(
+    id: &str,
+    moves: Option<usize>,
+) -> (tempfile::TempDir, PathBuf, String) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let fake = Arc::new(
+        FakeDevice::new(vec![tree(&["One", "Two"])])
+            .with_id(id)
+            .lacking(Capabilities::FRAMES)
+            .telling_faults(),
+    );
+    let weak = Arc::downgrade(&fake);
+    let touches = AtomicUsize::new(0);
+    fake.on_gesture(move |_| {
+        let touch = touches.fetch_add(1, Ordering::SeqCst) + 1;
+        if touch == 1
+            && let Some(fake) = weak.upgrade()
+        {
+            fake.fault("com.example", phonedriver_core::fault::Kind::Crashed, BOOM);
+        }
+        (Some(touch) == moves).then(|| vec![tree(&["One", "Two", "Three"])])
+    });
+    let (home, socket) = served(fake).await;
+    let steps = home.path().join("one.steps");
+    std::fs::write(&steps, ONE_THAT_CHANGED).unwrap();
+    let steps = steps.to_str().unwrap().to_string();
+    run(&home, &socket, &["snapshot"]).await;
+    (home, socket, steps)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replayed_step_failed_for_changing_nothing_still_says_its_crash() {
+    let (home, socket, steps) = crashing_at_the_first_touch("emu:1", None).await;
+    let (replayed, said) = run(&home, &socket, &["replay", &steps]).await;
+    assert!(!replayed, "{said}");
+    assert!(said.contains("it changed nothing this time"), "{said}");
+    assert!(
+        said.contains(&format!(
+            "crashed: com.example stopped during this action: {BOOM}"
+        )),
+        "{said}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replay_that_stops_at_crashes_takes_a_step_that_changed_nothing_for_the_crash_it_was() {
+    let (home, socket, steps) = crashing_at_the_first_touch("emu:1", None).await;
+    for apk in ["old.apk", "new.apk"] {
+        std::fs::write(home.path().join(apk), b"apk").unwrap();
+    }
+    let old = home.path().join("old.apk");
+    let new = home.path().join("new.apk");
+    let (passed, said) = run(
+        &home,
+        &socket,
+        &[
+            "bisect",
+            &steps,
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+        ],
+    )
+    .await;
+    assert!(!passed, "{said}");
+    assert!(said.contains(&format!("crashed: {BOOM}")), "{said}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tap_sent_again_still_says_the_crash_of_the_first_touch() {
+    let (home, socket, steps) = crashing_at_the_first_touch("sim:0EF08F28", Some(2)).await;
+    let (replayed, said) = run(&home, &socket, &["replay", &steps]).await;
+    assert!(replayed, "{said}");
+    assert!(said.contains("tapped again"), "{said}");
+    assert!(said.contains(&format!("crashed: {BOOM}")), "{said}");
+
+    let (home, socket, steps) = crashing_at_the_first_touch("sim:0EF08F28", None).await;
+    let (replayed, said) = run(&home, &socket, &["replay", &steps]).await;
+    assert!(!replayed, "{said}");
+    assert!(said.contains("it changed nothing this time"), "{said}");
+    assert!(said.contains(BOOM), "{said}");
+}

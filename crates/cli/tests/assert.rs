@@ -931,6 +931,7 @@ async fn bisect_takes_a_build_that_crashes_on_the_way_for_one_that_fails() {
         crash: Some(
             "java.lang.IllegalStateException: boom at com.example.Cart.onPay(Cart.kt:12)".into(),
         ),
+        pid: None,
     });
     let file = r.home.path().join("pay.steps");
     std::fs::write(

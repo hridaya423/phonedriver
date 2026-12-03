@@ -283,7 +283,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => Just(Step::Tap(Field::Note)),
         1 => Just(Step::Tap(Field::Password)),
         1 => Just(Step::Find),
-        1 => (6..16usize, any::<bool>()).prop_map(|(shows, halved)| Step::Cut { shows, halved }),
+        1 => (1..16usize, any::<bool>()).prop_map(|(shows, halved)| Step::Cut { shows, halved }),
         1 => (any::<bool>(), any::<bool>()).prop_map(|(note, wrong)| Step::Check {
             field: if note { Field::Note } else { Field::Password },
             wrong,
@@ -393,6 +393,7 @@ struct Seen {
     wipes: (usize, usize),
     placed: usize,
     faults: usize,
+    owed: usize,
     cuts: usize,
     leaks: Vec<String>,
 }
@@ -567,7 +568,7 @@ async fn session(
             Step::Cut { shows, halved } => {
                 let secret = format!("Cu{i}Qz7kWm3pRx9tLd");
                 secrets.push(secret.clone());
-                heads.push(secret[..*shows].to_string());
+                heads.push(format!("---{}", &secret[..*shows]));
                 fake.answer_shell(ShellReply {
                     exit: 0,
                     stdout: String::new(),
@@ -767,6 +768,18 @@ async fn session(
                     said.push(' ');
                     said.push_str(&call("s", method, params).await.1);
                 }
+                let nowhere = json!({"kind": "tap", "target": {"text": "Nowhere at all"}});
+                for (method, params) in [
+                    ("act", json!({"action": nowhere})),
+                    ("batch", json!({"steps": [nowhere]})),
+                ] {
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                    fake.fault("com.example", kind, &what);
+                    let failed = call("s", method, params).await.1;
+                    seen.owed += usize::from(failed.contains("fault"));
+                    said.push(' ');
+                    said.push_str(&failed);
+                }
                 ("a fault", (tapped, said))
             }
             Step::Requests { all } => {
@@ -855,6 +868,7 @@ async fn session(
                         posted_ms: 10_000_000,
                         ongoing: false,
                     }],
+                    ..Default::default()
                 }]);
                 if *waited {
                     (
@@ -881,6 +895,7 @@ async fn session(
                         posted_ms: 10_000_000,
                         ongoing: false,
                     }],
+                    ..Default::default()
                 }]);
                 let shown = secrets.last().cloned().unwrap_or_else(|| "Note".into());
                 let mut read = (true, String::new());
@@ -1032,6 +1047,7 @@ async fn session(
                     fake.answer_logs(LogReply {
                         text: String::new(),
                         crash: Some(format!("java.lang.IllegalStateException: refused {typed}")),
+                        pid: None,
                     });
                 }
                 said.push_str(
@@ -1231,7 +1247,22 @@ fn typed(flagged: bool, into: Aim, in_batch: bool) -> Step {
 
 #[test]
 fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
-    let found: [(&str, Vec<Step>, bool); 14] = [
+    let found: [(&str, Vec<Step>, bool); 15] = [
+        (
+            "D860, one and two characters of a secret before iOS's cut",
+            vec![
+                Step::Cut {
+                    shows: 1,
+                    halved: false,
+                },
+                Step::Cut {
+                    shows: 2,
+                    halved: true,
+                },
+                Step::Journal,
+            ],
+            false,
+        ),
         (
             "D802, a secret lying across unit 512 of a value iOS cut",
             vec![
@@ -1476,6 +1507,10 @@ fn every_kind_of_step_works_on_the_fake_phone() {
     assert_eq!(
         set.faults, 4,
         "each pushed fault reaches a tap's reply and a wait's error"
+    );
+    assert_eq!(
+        set.owed, 4,
+        "each pushed fault reaches a failed tap and a failed batch step"
     );
     assert_eq!(
         (set.typed_ok, set.typed_refused, set.placed),

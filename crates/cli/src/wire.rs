@@ -1359,6 +1359,9 @@ pub struct StepResult {
     pub verified: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub unverified: Option<crate::daemon::verify::Unverified>,
+    /// The app that crashed or stopped answering, as this step's reply says it (decision D836).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub crashed: Option<Crashed>,
 }
 
 /// The step that failed: its 1-based position and the error as `Error::to_rpc` builds it.

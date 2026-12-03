@@ -483,7 +483,7 @@ impl Daemon {
         self.secrets.with(carried.clone());
         let seen =
             watch::on_a_device(method).then(|| watch::Seen::new(self.watchers.next_action()));
-        let (mut result, phases, settles, mut seen) = SEEN
+        let (mut result, phases, mut settles, mut seen) = SEEN
             .scope(
                 std::cell::RefCell::new(seen),
                 PHASES.scope(
@@ -502,6 +502,14 @@ impl Daemon {
             .await;
         if let Ok(reply) = &mut result {
             self.tell_unread_once(session, reply);
+        }
+        if let Some(at) = settles.iter().position(|v| v.get("fault").is_some()) {
+            let mut note = settles.remove(at);
+            if let Err(e) = &mut result
+                && let Some(data) = e.data.as_object_mut()
+            {
+                data.insert("fault".into(), note["fault"].take());
+            }
         }
         let secrets = self.secrets.with(carried);
         if matches!(method, "journal" | "teach")
@@ -1028,7 +1036,7 @@ impl Daemon {
                     sent => sent?,
                 };
                 match (method, reply.get("stopped")) {
-                    ("act", Some(stop)) => Err(set_stopped(stop, &reply)),
+                    ("act", Some(stop)) => Err(set_stopped(stop, &reply, id.starts_with("sim:"))),
                     _ => Ok(reply),
                 }
             }
@@ -2072,7 +2080,7 @@ fn act_error(e: &serde_json::Error, params: &Value) -> RpcError {
 
 /// The reply of a `set` that stopped, as the error of the field it could not set: its code and message, and in
 /// `data` where it stopped (`set`) and the screen after it.
-fn set_stopped(stop: &Value, reply: &Value) -> RpcError {
+fn set_stopped(stop: &Value, reply: &Value, simulator: bool) -> RpcError {
     let code = stop["error"]["code"].as_i64().unwrap_or(-32603) as i32;
     let message = stop["error"]["message"].as_str().unwrap_or_default();
     let mut data = stop["error"]["data"].clone();
@@ -2083,6 +2091,12 @@ fn set_stopped(stop: &Value, reply: &Value) -> RpcError {
             .filter(|text| !text.is_empty())
         {
             data.insert("screen".into(), json!(screen));
+        }
+        if let Some(crashed) = reply.get("crashed") {
+            data.insert("fault".into(), crashed.clone());
+            if simulator {
+                data.insert("simulator".into(), json!(true));
+            }
         }
     }
     RpcError::new(code, message, data)

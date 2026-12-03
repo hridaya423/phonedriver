@@ -4,9 +4,9 @@ use async_trait::async_trait;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
-    DisplayMode, FrameRef, Gesture, Image, ImageFormat, Key, LogReply, LogRequest, Profile,
-    Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Touch,
-    Url, WebPage,
+    DisplayMode, FrameRef, Gesture, Image, ImageFormat, Installed, Key, LogReply, LogRequest,
+    Profile, Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest, Shortcut, TextInput,
+    Touch, Url, WebPage,
 };
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::files::Shelf;
@@ -21,11 +21,12 @@ use phonedriver_video::stream::VideoStream;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
-use crate::adb::{Adb, ShellOutput, ShellPacket};
+use crate::adb::{Adb, ShellPacket};
 use crate::agent::{Agent, AgentLog, Launched};
 use crate::console;
 use crate::control::Control;
 use crate::devtools;
+use crate::dumped;
 use crate::logs;
 use crate::map;
 use crate::network;
@@ -75,6 +76,7 @@ pub struct AndroidDevice {
     serial: String,
     info: DeviceInfo,
     hidden_display: Option<u32>,
+    api: u32,
     density: f32,
     control: Control,
     video: VideoStream,
@@ -155,6 +157,7 @@ impl AndroidDevice {
                 capabilities: CAPABILITIES,
             },
             hidden_display: hello.hidden_display,
+            api: hello.api,
             density,
             control: Control::new(id, control, density, events.clone()),
             video,
@@ -217,6 +220,34 @@ impl AndroidDevice {
         }
     }
 
+    async fn dumped_notifications(&self, now_ms: u64) -> Result<Notices> {
+        let unread = || Error::Transport {
+            detail: "the notification service did not name its notifications".into(),
+        };
+        let named = self.printed(dumped::RECORDS).await?;
+        let mut read = Vec::new();
+        for (package, records) in dumped::records(&named).ok_or_else(unread)? {
+            let words = match dumped::command(&package) {
+                Some(command) => {
+                    let dump = self.printed(&command).await?;
+                    dumped::words(&String::from_utf8_lossy(&dump), &package, &records)
+                }
+                None => Err("a name that is no package's".to_string()),
+            };
+            read.push((package, words));
+        }
+        Ok(dumped::notices(now_ms, read))
+    }
+
+    async fn printed(&self, command: &str) -> Result<Vec<u8>> {
+        let out = tokio::time::timeout(DUMP_LIMIT, self.adb.shell(&self.serial, command))
+            .await
+            .map_err(|_| Error::Transport {
+                detail: format!("`{command}` did not end within {} s", DUMP_LIMIT.as_secs()),
+            })??;
+        Ok(out.stdout)
+    }
+
     async fn pm(&self, cmd: &str) -> Result<String> {
         let out = self.adb.shell(&self.serial, cmd).await?.stdout_text();
         let last = out
@@ -231,11 +262,6 @@ impl AndroidDevice {
                 detail: format!("`{cmd}` said: {}", last.trim()),
             })
         }
-    }
-
-    async fn packages(&self) -> Result<Vec<String>> {
-        let out = self.adb.shell(&self.serial, "pm list packages").await?;
-        listed_packages(&out)
     }
 
     /// A connection to the emulator's console and the token it may ask for, or why there is none. `op` is what
@@ -601,7 +627,10 @@ impl Device for AndroidDevice {
         let request = self.trees.request(held.as_deref());
         let reply = self.simple(Op::Tree, request).await?;
         self.zones.hear(&reply);
-        let tree = self.trees.accept(held, &reply, self.density)?;
+        let mut tree = self.trees.accept(held, &reply, self.density)?;
+        if self.hidden_display.is_some() {
+            phonedriver_core::taken::leave_out_taskbar(&mut tree);
+        }
         crate::treecache::report(&self.trees, &self.info.id, &reply, &tree, self.density);
         if let Some(app) = web_view_app(&tree) {
             self.net.saw(&self.adb, &self.serial, &app);
@@ -989,7 +1018,12 @@ impl Device for AndroidDevice {
         };
         match step {
             DemoStep::Read => {
-                let (was, in_demo) = read().await?;
+                let dump = sh(crate::demo::read_command()).await?;
+                if let Some(refusal) = crate::demo::cannot_tell(&dump) {
+                    return Err(refusal);
+                }
+                let (was, in_demo) =
+                    crate::demo::parse_read(&dump).map_err(|detail| Error::Transport { detail })?;
                 if let Some(detail) = crate::demo::dressed_by_another(in_demo, &was) {
                     return Err(Error::Refused { detail });
                 }
@@ -1110,13 +1144,15 @@ impl Device for AndroidDevice {
             };
             Ok::<_, Error>(self.shell(&request).await?.stdout)
         };
-        let crash = logs::crash_of(&run(logs::crash_command(seconds)).await?, &req.app.0);
+        let crashes = run(logs::crash_command(seconds)).await?;
+        let crash = logs::crash_of(&crashes, &req.app.0);
+        let pid = logs::crashed_process(&crashes, &req.app.0);
         let text = if req.crashes {
             String::new()
         } else {
             run(logs::app_command(&req.app.0, seconds, self.lane_user())).await?
         };
-        Ok(LogReply { text, crash })
+        Ok(LogReply { text, crash, pid })
     }
 
     async fn touches(
@@ -1274,10 +1310,14 @@ impl Device for AndroidDevice {
             .simple(Op::Notifications, json!({"op": "active_notifications"}))
             .await?;
         if reply["refused"] == true {
-            return Err(Error::Unsupported {
-                op: Op::Notifications,
-                reason: "this Android does not let the shell read notifications as objects (Android 10 and later do), and the text of its dump can be forged by a notification's own words",
-            });
+            let now = reply["device_ms"].as_u64();
+            return match now {
+                Some(now) if self.api <= dumped::LAST_API => self.dumped_notifications(now).await,
+                _ => Err(Error::Unsupported {
+                    op: Op::Notifications,
+                    reason: "this Android does not let the shell read notifications as objects",
+                }),
+            };
         }
         notifications::read(&reply).ok_or_else(|| Error::Transport {
             detail: "the agent did not send the notifications".into(),
@@ -1433,23 +1473,12 @@ impl Device for AndroidDevice {
         })
     }
 
-    async fn install(&self, path: &std::path::Path) -> Result<Vec<AppId>> {
+    async fn install(&self, path: &std::path::Path) -> Result<Installed> {
         self.main_user_only("`install`")?;
         let bytes = std::fs::read(path).map_err(|e| Error::Refused {
             detail: format!("cannot read {}: {e}", path.display()),
         })?;
-        let before = self.packages().await?;
-        let remote = "/data/local/tmp/phonedriver-install.apk";
-        self.adb.push(&self.serial, &bytes, remote, 0o644).await?;
-        let installed = self.pm(&format!("pm install -r {remote}")).await;
-        let _ = self.adb.shell(&self.serial, &format!("rm {remote}")).await;
-        installed?;
-        let after = self.packages().await?;
-        Ok(after
-            .into_iter()
-            .filter(|p| !before.contains(p))
-            .map(AppId)
-            .collect())
+        crate::install::install(&self.adb, &self.serial, &bytes).await
     }
 
     async fn installed_at(&self, app: &AppId) -> Result<Option<String>> {
@@ -1828,25 +1857,6 @@ fn shell_of(
     }
 }
 
-fn listed_packages(out: &ShellOutput) -> Result<Vec<String>> {
-    let packages: Vec<String> = out
-        .stdout_text()
-        .lines()
-        .filter_map(|l| l.strip_prefix("package:").map(|p| p.trim().to_string()))
-        .collect();
-    if out.exit_code != 0 {
-        return Err(Error::Transport {
-            detail: format!("`pm list packages` exited with {}", out.exit_code),
-        });
-    }
-    if packages.is_empty() {
-        return Err(Error::Transport {
-            detail: "`pm list packages` listed no packages".into(),
-        });
-    }
-    Ok(packages)
-}
-
 /// `versionName (versionCode)` from `dumpsys package`, whose `versionCode=437001 minSdk=26 targetSdk=36` line comes
 /// before `versionName=4.37.1`. The first of each is the installed package; an updated system app lists its
 /// factory version after it.
@@ -1874,6 +1884,8 @@ fn dumped(dump: &str, key: &str) -> Option<String> {
 
 const LOGS_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// `dumpsys connectivity` took 6 s to 10 s for a minute after a VPN app was force-stopped (API 37 emulator).
+/// How long one `dumpsys notification` is waited for.
+const DUMP_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 const NETWORK_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// An app id goes into shell commands, so it must look like a package name.
@@ -2549,35 +2561,7 @@ mod permission_tests {
 
 #[cfg(test)]
 mod package_tests {
-    use crate::adb::ShellOutput;
-
-    use super::{first_install_time, listed_packages, version};
-
-    fn output(stdout: &str, exit_code: i32) -> ShellOutput {
-        ShellOutput {
-            stdout: stdout.as_bytes().to_vec(),
-            stderr: Vec::new(),
-            exit_code,
-        }
-    }
-
-    #[test]
-    fn a_package_listing_that_failed_is_an_error_even_with_some_lines() {
-        let e = listed_packages(&output("package:com.a\n", 1)).unwrap_err();
-        assert!(format!("{e:?}").contains("pm list packages"), "{e:?}");
-    }
-
-    #[test]
-    fn an_empty_package_listing_is_an_error() {
-        let e = listed_packages(&output("", 0)).unwrap_err();
-        assert!(format!("{e:?}").contains("no packages"), "{e:?}");
-    }
-
-    #[test]
-    fn a_package_listing_names_each_package() {
-        let listed = listed_packages(&output("package:com.a\npackage:com.b\n", 0)).unwrap();
-        assert_eq!(listed, ["com.a", "com.b"]);
-    }
+    use super::{first_install_time, version};
 
     #[test]
     fn the_version_is_read_from_the_package_dump_and_the_installed_one_comes_first() {

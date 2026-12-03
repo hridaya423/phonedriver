@@ -1,7 +1,9 @@
 //! Text a caller marked secret is masked in every reply, error and trace line from then on (decision D70).
 
+use std::borrow::Cow;
 use std::sync::Mutex;
 
+use phonedriver_core::raw::{NodeFlags, RawTree};
 use serde_json::Value;
 
 use super::rpc::RpcError;
@@ -70,6 +72,31 @@ impl Secrets {
         }
         all.sort_by_key(|s| std::cmp::Reverse(s.len()));
         all
+    }
+
+    /// `tree` without the start of a remembered secret at the end of a value the device cut, where the mask for a cut
+    /// text would pass it: one or two characters, or any number with separators between them (decision D860). It
+    /// is dropped where the screen is read, since only there is it known which `…` ends a cut value.
+    pub fn without_cut_heads<'a>(&self, tree: &'a RawTree) -> Cow<'a, RawTree> {
+        let known = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let head = |node: &phonedriver_core::raw::RawNode| {
+            let read = node
+                .value
+                .as_deref()
+                .filter(|_| node.flags.contains(NodeFlags::CUT_VALUE))?
+                .strip_suffix('…')?;
+            cut_head(read, &known).map(|at| format!("{}…", &read[..at]))
+        };
+        if !tree.nodes.iter().any(|n| head(n).is_some()) {
+            return Cow::Borrowed(tree);
+        }
+        let mut tree = tree.clone();
+        for node in &mut tree.nodes {
+            if let Some(value) = head(node) {
+                node.value = Some(value);
+            }
+        }
+        Cow::Owned(tree)
     }
 
     /// `text` with every remembered secret masked: for what the daemon writes to disk itself.
@@ -177,6 +204,28 @@ fn hide_spaced(text: &mut String, secret: &str) {
     }
 }
 
+/// Where the longest end of `read`, a value the device cut, that begins one of `secrets` starts. `None` when no end
+/// does, or when the mask for a cut text takes that end as it is.
+fn cut_head(read: &str, secrets: &[String]) -> Option<usize> {
+    let from = secrets.iter().filter_map(|s| spaced_head(read, s)).min()?;
+    let end = &read[from..];
+    let masked = end.chars().count() >= CUT_FROM && secrets.iter().any(|s| s.starts_with(end));
+    (!masked).then_some(from)
+}
+
+/// Where the longest end of `read` that begins `secret`, short of all of it, starts, separators aside.
+fn spaced_head(read: &str, secret: &str) -> Option<usize> {
+    let core: Vec<char> = secret.chars().filter(|c| !is_separator(*c)).collect();
+    let first = *core.first()?;
+    read.match_indices(first).map(|(at, _)| at).find(|&at| {
+        let mut matched = 0;
+        read[at..].chars().filter(|c| !is_separator(*c)).all(|c| {
+            matched += 1;
+            matched < core.len() && c == core[matched - 1]
+        })
+    })
+}
+
 /// Masks the start of a secret just before a `…` where phonedriver or the device cut a long text: the rest of the
 /// secret was cut off, so no whole secret is there to match.
 fn hide_cut(text: &mut String, secrets: &[String]) {
@@ -267,6 +316,46 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn the_start_of_a_secret_that_ends_a_cut_value_is_dropped_where_the_mask_would_pass_it() {
+        let secrets = Secrets::default();
+        secrets.with(vec!["Zq9vTk".into(), "4000123412341234".into()]);
+        let read = |value: &str| {
+            let units: Vec<u16> = value.encode_utf16().collect();
+            let padded = format!("{}{value}", "x".repeat(512 - units.len()));
+            let tree = RawTree::from_ios_json(&format!(
+                r#"{{"nodes":[{{"p":-1,"cls":"XCUIElementTypeTextView","sd":{},"b":[0,0,100,40],"f":"vVe"}}]}}"#,
+                serde_json::json!(padded)
+            ))
+            .unwrap();
+            let kept = secrets.without_cut_heads(&tree).nodes[0]
+                .value
+                .clone()
+                .unwrap();
+            kept.trim_start_matches('x').to_string()
+        };
+        assert_eq!(read("=Z"), "=…");
+        assert_eq!(read("=Zq"), "=…");
+        // Three characters and more are the mask's, which shows that it took something.
+        assert_eq!(read("=Zq9"), "=Zq9…");
+        assert_eq!(read("=4000 12"), "=…");
+        assert_eq!(read("=4000-1234-1"), "=…");
+        assert_eq!(read("=4"), "=…");
+        assert_eq!(read("=Zx"), "=Zx…");
+        let whole = "x".repeat(511) + "Z";
+        let android = RawTree::from_android_json(
+            &format!(
+                r#"{{"windows":[],"nodes":[{{"p":-1,"w":1,"cls":"android.widget.EditText","text":"{whole}","b":[0,0,100,40],"f":"vVeE"}}]}}"#
+            ),
+            phonedriver_core::geometry::Scale { density: 1.0 },
+        )
+        .unwrap();
+        assert_eq!(
+            secrets.without_cut_heads(&android).nodes[0].value,
+            Some(whole)
+        );
+    }
 
     #[test]
     fn a_secret_is_masked_in_later_replies_and_errors_but_not_in_a_screenshots_pixels() {

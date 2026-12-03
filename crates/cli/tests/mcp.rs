@@ -1207,6 +1207,7 @@ async fn notifications_are_listed_by_snapshot_and_waited_for_by_wait_and_stay_ou
             posted_ms: 9_999_500,
             ongoing: false,
         }],
+        ..Default::default()
     }]);
     let rig = rig_with(fake).await;
     let r = rig.call("snapshot", json!({"notifications": true})).await;
@@ -2411,6 +2412,7 @@ async fn logs_prints_the_crash_then_the_last_lines_of_the_app_in_front() {
         crash: Some(
             "java.lang.IllegalStateException: boom at com.example.Main.onClick(Main.kt:12)".into(),
         ),
+        pid: None,
     });
     let rig = rig_with(fake.clone()).await;
     let r = rig.call("logs", json!({})).await;

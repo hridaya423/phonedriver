@@ -263,6 +263,17 @@ impl fmt::Debug for ClipboardOp {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct AppId(pub String);
 
+/// What an install left on the device.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Installed {
+    /// The apps that were not there before: none when the file replaced one, and more than one when something else
+    /// was installed meanwhile.
+    pub new: Vec<AppId>,
+    /// The connection dropped before the device answered, and these are the apps found installed or replaced once
+    /// it was back.
+    pub cut: Option<Vec<AppId>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct App {
     pub id: AppId,
@@ -320,6 +331,8 @@ pub struct LogRequest {
 pub struct LogReply {
     pub text: String,
     pub crash: Option<String>,
+    /// The process that crashed, where the log names it, so that one crash is told apart from the next.
+    pub pid: Option<u32>,
 }
 
 /// What a device's own log says became of an app's process in a stretch of time.
@@ -629,6 +642,11 @@ pub trait Device: Send + Sync {
     fn key_maybe_twice(&self) -> bool {
         false
     }
+    /// Whether more than [`LONG_ERASE`] backspaces sent at once empty the focused field whatever it holds, because
+    /// the device selects all and deletes once.
+    fn long_erase_empties(&self) -> bool {
+        false
+    }
     /// Opens `url`, in `app` when given, and returns the app that handles it when the platform says which.
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>>;
     async fn text(&self, t: TextInput) -> Result<()>;
@@ -838,9 +856,8 @@ pub trait Device: Send + Sync {
             reason: "this device has no settings to read or write by key (Android 17 has them); use `shell`, or the Settings app",
         })
     }
-    /// Installs the app file at `path` (on the daemon's machine). Returns the apps that were not on the device
-    /// before: none when the file replaced one, and more than one when something else was installed meanwhile.
-    async fn install(&self, _path: &std::path::Path) -> Result<Vec<AppId>> {
+    /// Installs the app file at `path` (on the daemon's machine).
+    async fn install(&self, _path: &std::path::Path) -> Result<Installed> {
         Err(Error::Unsupported {
             op: Op::App,
             reason: "this device cannot install apps",

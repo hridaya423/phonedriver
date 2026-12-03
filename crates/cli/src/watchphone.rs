@@ -27,6 +27,9 @@ const LOOK_EVERY: Duration = Duration::from_millis(400);
 const GONE_AFTER: u32 = 2;
 // A read of an API 37 emulator's home screen took 1.5 to 1.9 s, so an app left for 2 s was missed by one look only.
 const AWAY_FOR: Duration = Duration::from_secs(1);
+// The daemon runs a dropped look once more (D697). With adb drops 1.2 s apart the second came in the look run again or
+// while the screen stream was coming back, and ended a watch within 30 drops.
+const UNANSWERED_FOR: Duration = Duration::from_secs(10);
 // Windows refuses a variable over 32,767 UTF-16 units, and Linux one over 128 KB.
 const VARIABLE_UNITS: usize = 30_000;
 const LAST_RUN_GETS: Duration = Duration::from_secs(1);
@@ -520,9 +523,21 @@ impl Watched {
             json_out,
             self.progress.clone(),
         ));
+        let mut unanswered = None;
         loop {
             tokio::time::sleep(LOOK_EVERY).await;
-            let sensed = look(&mut client, &id, &watched).await?;
+            let sensed = match look(&mut client, &id, &watched).await {
+                // A transport error, or a device gone. A Simulator that is gone was shut down.
+                Err(Failure::Rpc(e))
+                    if (e.code == -32015 || e.code == -32003 && !id.starts_with("sim:"))
+                        && unanswered.get_or_insert_with(Instant::now).elapsed()
+                            < UNANSWERED_FOR =>
+                {
+                    continue;
+                }
+                sensed => sensed?,
+            };
+            unanswered = None;
             let new = match notifications {
                 true => edges.notices(&sensed.seen),
                 false => edges

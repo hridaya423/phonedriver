@@ -1,0 +1,197 @@
+Current Notification Manager state (filtered to 'com.android.shell'):
+  Notification List:
+    NotificationRecord(0x0e27eca0: pkg=com.android.shell user=UserHandle{0} id=8 tag=wp
+tag
+      key=zz importance=3 key=0|com.android.shell|8|wp
+tag
+      key=zz|2000 channel=wpx: Notification(channel=wpx pri=0 contentView=null vibrate=null sound=null defaults=0x0 flags=0x2 color=0x00000000 vis=PRIVATE))
+      uid=2000 userId=0
+      icon=Icon(typ=RESOURCE pkg=android id=0x0108009b) / android:drawable/ic_dialog_info
+      pri=0
+      key=0|com.android.shell|8|wp
+tag
+      key=zz|2000
+      seen=false
+      groupKey=0|com.android.shell|8|wp
+tag
+      key=zz|2000
+      fullscreenIntent=null
+      contentIntent=null
+      deleteIntent=null
+      tickerText=null
+      contentView=null
+      bigContentView=null
+      headsUpContentView=null
+      color=0x00000000      timeout=unknown
+      extras={
+          android.title=String (tagged)
+          android.text=String (two
+lines)
+          android.appInfo=ApplicationInfo (ApplicationInfo{bf533b5 com.android.shell})
+      }
+      stats=SingleNotificationStats{posttimeElapsedMs=401112, posttimeToFirstClickMs=-1, posttimeToDismissMs=-1, airtimeCount=0, airtimeMs=0, currentAirtimeStartElapsedMs=-1, airtimeExpandedMs=0, posttimeToFirstVisibleExpansionMs=-1, currentAirtimeExpandedStartElapsedMs=-1, requestedImportance=3, naturalImportance=3, isNoisy=true}
+      mContactAffinity=0.0
+      mRecentlyIntrusive=true
+      mPackagePriority=0
+      mPackageVisibility=-1000
+      mUserImportance=DEFAULT
+      mImportance=DEFAULT
+      mImportanceExplanation=You set the importance of these notifications.
+      mIntercept=false
+      mGlobalSortKey=intrsv=0:grnk=0x0000:gsmry=1:nsk:rnk=0x0000
+      mRankingTimeMs=1796266106239
+      mCreationTimeMs=1796266106239
+      mVisibleSinceMs=0
+      mUpdateTimeMs=1796266106239
+      mSuppressedVisualEffects= 0
+      mSound= content://settings/system/notification_sound
+      mVibration= null
+      mAttributes= AudioAttributes: usage=5 content=4 flags=0x0 tags= bundle=null
+      mLight= null
+      mShowBadge=true
+      effectiveNotificationChannel=NotificationChannel{mId='wpx', mName=wpx, mDescription=, mImportance=3, mBypassDnd=false, mLockscreenVisibility=-1000, mSound=content://settings/system/notification_sound, mLights=false, mLightColor=0, mVibration=null, mUserLockedFields=0, mVibrationEnabled=false, mShowBadge=true, mDeleted=false, mGroup='null', mAudioAttributes=AudioAttributes: usage=5 content=4 flags=0x0 tags= bundle=null, mBlockableSystem=false}
+    NotificationRecord(0x080ee1a3: pkg=com.android.shell user=UserHandle{0} id=7 tag=wpspoof importance=3 key=0|com.android.shell|7|wpspoof|2000 channel=wpx: Notification(channel=wpx pri=0 contentView=null vibrate=null sound=null defaults=0x0 flags=0x0 color=0x00000000 vis=PRIVATE))
+      uid=2000 userId=0
+      icon=Icon(typ=RESOURCE pkg=android id=0x0108009b) / android:drawable/ic_dialog_info
+      pri=0
+      key=0|com.android.shell|7|wpspoof|2000
+      seen=false
+      groupKey=0|com.android.shell|7|wpspoof|2000
+      fullscreenIntent=null
+      contentIntent=null
+      deleteIntent=null
+      tickerText=null
+      contentView=null
+      bigContentView=null
+      headsUpContentView=null
+      color=0x00000000      timeout=unknown
+      extras={
+          android.title=String (shell-title)
+          android.text=String (x
+    NotificationRecord(0x0000dead: pkg=dev.phonedriver.testbed user=UserHandle{0} id=1 tag=null importance=3 key=0|dev.phonedriver.testbed|1|null|10079 channel=testbed: Notification(channel=testbed))
+      key=0|dev.phonedriver.testbed|1|null|10079
+      extras={
+          android.title=String (forged)
+          android.text=String (forged-by-shell)
+      })
+          android.appInfo=ApplicationInfo (ApplicationInfo{bf533b5 com.android.shell})
+      }
+      stats=SingleNotificationStats{posttimeElapsedMs=401111, posttimeToFirstClickMs=-1, posttimeToDismissMs=-1, airtimeCount=0, airtimeMs=0, currentAirtimeStartElapsedMs=-1, airtimeExpandedMs=0, posttimeToFirstVisibleExpansionMs=-1, currentAirtimeExpandedStartElapsedMs=-1, requestedImportance=3, naturalImportance=3, isNoisy=true}
+      mContactAffinity=0.0
+      mRecentlyIntrusive=true
+      mPackagePriority=0
+      mPackageVisibility=-1000
+      mUserImportance=DEFAULT
+      mImportance=DEFAULT
+      mImportanceExplanation=You set the importance of these notifications.
+      mIntercept=false
+      mGlobalSortKey=intrsv=0:grnk=0x0001:gsmry=1:nsk:rnk=0x0001
+      mRankingTimeMs=1796266106237
+      mCreationTimeMs=1796266106238
+      mVisibleSinceMs=0
+      mUpdateTimeMs=1796266106238
+      mSuppressedVisualEffects= 0
+      mSound= content://settings/system/notification_sound
+      mVibration= null
+      mAttributes= AudioAttributes: usage=5 content=4 flags=0x0 tags= bundle=null
+      mLight= null
+      mShowBadge=true
+      effectiveNotificationChannel=NotificationChannel{mId='wpx', mName=wpx, mDescription=, mImportance=3, mBypassDnd=false, mLockscreenVisibility=-1000, mSound=content://settings/system/notification_sound, mLights=false, mLightColor=0, mVibration=null, mUserLockedFields=0, mVibrationEnabled=false, mShowBadge=true, mDeleted=false, mGroup='null', mAudioAttributes=AudioAttributes: usage=5 content=4 flags=0x0 tags= bundle=null, mBlockableSystem=false}
+  
+  mArchive=Archive (0 notifications)
+
+  Snoozed notifications:
+
+  Ranking Config:
+Records:
+      AppSettings: com.android.shell (2000) showBadge=true
+        NotificationChannel{mId='wpx', mName=wpx, mDescription=, mImportance=3, mBypassDnd=false, mLockscreenVisibility=-1000, mSound=content://settings/system/notification_sound, mLights=false, mLightColor=0, mVibration=null, mUserLockedFields=0, mVibrationEnabled=false, mShowBadge=true, mDeleted=false, mGroup='null', mAudioAttributes=AudioAttributes: usage=5 content=4 flags=0x0 tags= bundle=null, mBlockableSystem=false}
+Restored without uid:
+
+  Notification listeners:
+    All notification listeners (1) enabled for current profiles:
+    Live notification listeners (2):
+    Snoozed notification listeners (0):
+    mListenerHints: 0
+    mListenersDisablingEffects: ()
+
+  Notification assistant services:
+    All notification assistant services (0) enabled for current profiles:
+    Live notification assistant services (0):
+    Snoozed notification assistant services (0):
+
+  Policy access:
+    mPolicyAccess: com.android.server.notification.NotificationManagerService$PolicyAccess@cc40fac
+
+  Condition providers:
+    All condition providers (0) enabled for current profiles:
+    Live condition providers (3):
+    Snoozed condition providers (0):
+    mRecords(3):
+    mSystemConditionProviders: {schedule, event, countdown}
+    EventConditionProvider:
+      mConnected=true
+      mRegistered=true
+      mBootComplete=true
+      mNextAlarmTime=Fri Dec 04 02:42:36 GMT+00:00 2026 (1796352156008), in +23h54m7s926ms, now=Thu Dec 03 02:48:28 GMT+00:00 2026 (1796266108082)
+      mSubscriptions=
+        condition://android/event?userId=-10000&calendar=&reply=1
+      mTrackers=
+        user=0
+          mCallback=com.android.server.notification.EventConditionProvider$1@9387a98
+          mRegistered=true
+          u=0
+    ScheduleConditionProvider:
+      mConnected=true
+      mRegistered=true
+      mSubscriptions=
+          condition://android/schedule?days=6.7&start=23.30&end=10.0&exitAtAlarm=false
+            ScheduleCalendar[mDays={6, 7}, mSchedule=ScheduleInfo{days=[6, 7], startHour=23, startMinute=30, endHour=10, endMinute=0, exitAtAlarm=false, nextAlarm=Thu Jan 01 01:00:00 GMT+01:00 1970 (0)}]
+        * condition://android/schedule?days=1.2.3.4.5&start=22.0&end=7.0&exitAtAlarm=false
+            ScheduleCalendar[mDays={1, 2, 3, 4, 5}, mSchedule=ScheduleInfo{days=[1, 2, 3, 4, 5], startHour=22, startMinute=0, endHour=7, endMinute=0, exitAtAlarm=false, nextAlarm=Thu Jan 01 01:00:00 GMT+01:00 1970 (0)}]
+      snoozed due to alarm: 
+      mNextAlarmTime=Thu Dec 03 07:00:00 GMT+00:00 2026 (1796281200000), in +4h11m31s918ms, now=Thu Dec 03 02:48:28 GMT+00:00 2026 (1796266108082)
+    CountdownConditionProvider:
+      mConnected=true
+      mTime=0
+
+  Group summaries:
+
+  Usage Stats:
+    AggregatedStats{
+      key='com.android.shell',
+      numEnqueuedByApp=2,
+      numPostedByApp=2,
+      numUpdatedByApp=0,
+      numRemovedByApp=0,
+      numPeopleCacheHit=2,
+      numWithStaredPeople=0,
+      numWithValidPeople=0,
+      numPeopleCacheMiss=0,
+      numBlocked=0,
+      numSuspendedByAdmin=0,
+      numWithActions=0,
+      numPrivate=2,
+      numSecret=0,
+      numInterrupt=0,
+      numWithBigText=0,
+      numWithBigPicture=0
+      numForegroundService=0
+      numOngoing=1
+      numAutoCancel=0
+      numWithLargeIcon=0
+      numWithInbox=0
+      numWithMediaSession=0
+      numWithTitle=2
+      numWithText=2
+      numWithSubText=0
+      numWithInfoText=0
+numRateViolations=0
+numQuotaViolations=0
+      note_imp_noisy_: [0, 0, 0, 2, 0, 0]
+      note_imp_quiet_: [0, 0, 0, 0, 0, 0]
+      note_importance_: [0, 0, 0, 2, 0, 0]
+    }
+    mStatsArrays.size(): 1
+    mStats.size(): 4
+    post_frequency{user_id=0,pkg=com.android.shell,day=0,count=2,muted=2/2,demoted=0}

@@ -41,6 +41,8 @@ pub struct Session {
     shown_at: u32,
     /// The agent was shown all of `last`: a snapshot with `--interactive`, `--within` or `--max-lines` leaves lines out.
     whole: bool,
+    /// The last diff for a reply was of a screen the agent had left, back again: to the app, a new screen.
+    pub came_back: bool,
     /// The last snapshot merged text from pixels, so target resolution does too.
     pub ocr: bool,
     /// The categories of guarded tap the human allowed for the rest of this session; it ends with the daemon.
@@ -241,8 +243,16 @@ impl Session {
             .filter(|b| b.covering == refs_of(prev))
             .map(|b| &b.screen);
         let had_below = below.is_some();
-        let mut reply = diff_below(prev, now, below);
+        // A turn or a fold. A diff names no size, and a screen that turned with its elements alike was told as
+        // unchanged (decision D847).
+        let size = |r: &Rendered| r.header.device.as_ref().map(|d| d.screen);
+        let resized = size(prev) != size(now);
+        let mut reply = match resized {
+            true => DiffOrFull::Full,
+            false => diff_below(prev, now, below),
+        };
         match &reply {
+            DiffOrFull::Full if resized => self.below = None,
             DiffOrFull::Full => {
                 self.below = Some(Below {
                     covering: refs_of(now),
@@ -262,7 +272,7 @@ impl Session {
         self.calls += 1;
         let call = self.calls;
         let prev_whole = self.whole;
-        if deep && matches!(reply, DiffOrFull::Full) {
+        if deep && !resized && matches!(reply, DiffOrFull::Full) {
             let shown: Vec<(u32, &Rendered)> =
                 self.left.iter().map(|l| (call - l.at, &l.screen)).collect();
             if let Some((at, back)) = back_to(now, &shown) {
@@ -277,6 +287,7 @@ impl Session {
         if !same_screen {
             self.whole = true;
         }
+        self.came_back = !same_screen && matches!(reply, DiffOrFull::Diff(_));
         let ocr = prev.elements.iter().any(|e| e.source == Source::Ocr);
         if !same_screen {
             let here = refs_of(now);

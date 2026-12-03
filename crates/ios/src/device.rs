@@ -10,8 +10,8 @@ use base64::Engine;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
-    FrameRef, Gesture, Image, ImageFormat, Key, LogReply, LogRequest, Quality, Recorded, Result,
-    ScreenState, ShellReply, ShellRequest, TextInput, Url, host_shell,
+    FrameRef, Gesture, Image, ImageFormat, Installed, Key, LogReply, LogRequest, Quality, Recorded,
+    Result, ScreenState, ShellReply, ShellRequest, TextInput, Url, host_shell,
 };
 use phonedriver_core::element::{Element, Role};
 use phonedriver_core::error::{Error, Op};
@@ -944,7 +944,7 @@ impl IosDevice {
             Host::Simulator => Ok(()),
             Host::Cable(_) | Host::Network | Host::Tunnel(_) => Err(Error::Unsupported {
                 op: Op::App,
-                reason: "installing, stopping or removing apps on a physical iPhone is not implemented",
+                reason: "installing or removing apps and clearing their data on a physical iPhone is not implemented",
             }),
         }
     }
@@ -1044,9 +1044,13 @@ impl IosDevice {
         self.await_tap().await;
         if self.reads.simio.load(Ordering::Relaxed) {
             keep_automation(&self.udid, false).await;
-            match self.simio_snapshot().await {
+            match self
+                .simio_snapshot(|| crate::simulator::going_down(&self.udid))
+                .await
+            {
                 Ok(Some(wire)) => return Ok(wire),
                 Ok(None) => {}
+                Err(e @ Error::DeviceGone { .. }) => return Err(e),
                 Err(e) => self.hand_over(&format!("simio's read failed: {e}")),
             }
         }
@@ -1119,7 +1123,10 @@ impl IosDevice {
     }
 
     /// `None` when this screen is for the runner to read.
-    async fn simio_snapshot(&self) -> Result<Option<Value>> {
+    async fn simio_snapshot<F: Future<Output = bool>>(
+        &self,
+        going_down: impl Fn() -> F,
+    ) -> Result<Option<Value>> {
         let Some(simio) = &self.simio else {
             return Ok(None);
         };
@@ -1131,10 +1138,15 @@ impl IosDevice {
             let read = match asked {
                 // A Simulator just booted for the first time names no application in front for a while: 4 of 4 new
                 // iPhone 17 Pro Simulators (iOS 26.5, 2026-12-03) answered so once and held SpringBoard at the next
-                // read, and one at load average 235 answered so twice (decision D795).
+                // read, and one at load average 235 answered so twice (decision D795). One shutting down names none
+                // either (decision D844).
                 Err(Error::Transport { detail })
                     if detail.ends_with(NO_FRONT_APP) && began.elapsed() < FRONT_APP_WAIT =>
                 {
+                    if going_down().await {
+                        let said = Error::Transport { detail };
+                        return Err(gone_when_not_ready(said, true, &self.udid));
+                    }
                     tokio::time::sleep(APP_START_RETRY).await;
                     continue;
                 }
@@ -1443,6 +1455,10 @@ async fn installed_apps(services: &mut Services, id: &str) -> Result<Vec<App>> {
 impl Device for IosDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
+    }
+
+    fn long_erase_empties(&self) -> bool {
+        true
     }
 
     fn shared_model(&self) -> Option<String> {
@@ -2213,7 +2229,7 @@ impl Device for IosDevice {
         Ok(())
     }
 
-    async fn install(&self, path: &Path) -> Result<Vec<AppId>> {
+    async fn install(&self, path: &Path) -> Result<Installed> {
         self.simulator_only()?;
         let app = path.to_string_lossy().into_owned();
         if !path.is_dir() || path.extension().is_none_or(|e| e != "app") {
@@ -2226,7 +2242,10 @@ impl Device for IosDevice {
         simctl(&["install", &self.udid, &app]).await?;
         let plist = format!("{app}/Info.plist");
         let id = crate::simulator::plutil_extract(&plist, "CFBundleIdentifier").await?;
-        Ok(vec![AppId(id)])
+        Ok(Installed {
+            new: vec![AppId(id)],
+            cut: None,
+        })
     }
 
     async fn listen(
@@ -2331,11 +2350,20 @@ impl Device for IosDevice {
     }
 
     async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
+        if matches!(op, AppOp::Stop) && !matches!(self.host, Host::Simulator) {
+            let _busy = Busy::new(&self.activity);
+            self.request(Op::App, json!({"op": "terminate", "bundle_id": app.0}))
+                .await?;
+            return Ok(());
+        }
         self.simulator_only()?;
         match op {
-            AppOp::Stop => {
-                simctl(&["terminate", &self.udid, &app.0]).await?;
-            }
+            AppOp::Stop => match simctl(&["terminate", &self.udid, &app.0]).await {
+                Err(Error::Transport { detail }) if nothing_to_end(&detail) => {}
+                ended => {
+                    ended?;
+                }
+            },
             AppOp::ClearData => {
                 let _ = simctl(&["terminate", &self.udid, &app.0]).await;
                 let dir = simctl(&["get_app_container", &self.udid, &app.0, "data"]).await?;
@@ -2454,6 +2482,7 @@ impl Device for IosDevice {
         Ok(LogReply {
             text: String::new(),
             crash,
+            pid: None,
         })
     }
 
@@ -2549,6 +2578,7 @@ impl Device for IosDevice {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64),
             notices: crate::simnotify::read(data).map_err(|detail| Error::Transport { detail })?,
+            ..Notices::default()
         })
     }
 
@@ -2953,6 +2983,11 @@ fn names_a_mac_file(url: &str) -> bool {
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
 }
 
+/// `simctl terminate` exits 3, "found nothing to terminate", for an app that is not running.
+fn nothing_to_end(simctl_error: &str) -> bool {
+    simctl_error.starts_with("simctl terminate exited with exit status: 3:")
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -3149,8 +3184,57 @@ done
             home_indicator: None,
         })
         .unwrap();
-        let read = device.simio_snapshot().await.unwrap().unwrap();
+        let read = device
+            .simio_snapshot(|| async { false })
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(read["nodes"][1]["text"], "Settings");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_read_stops_asking_for_the_front_app_of_a_simulator_that_is_shutting_down() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  echo "{\"id\":$id,\"ok\":false,\"error\":\"the Simulator reports no frontmost application\"}"
+done
+"#,
+        );
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-OFF".into(),
+            udid: "U-OFF".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-OFF", home.path()),
+            simio: Some(SimIo::start(home.path(), "U-OFF").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        let began = Instant::now();
+        let read = device.simio_snapshot(|| async { true }).await;
+        assert!(
+            matches!(&read, Err(Error::DeviceGone { id }) if id == "sim:U-OFF"),
+            "{read:?}"
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            began.elapsed()
+        );
     }
 
     #[cfg(target_os = "macos")]
@@ -3467,6 +3551,18 @@ done
         }
     }
 
+    #[test]
+    fn an_app_that_was_not_running_counts_as_ended_and_other_failures_do_not() {
+        let said = |code| {
+            format!("simctl terminate exited with exit status: {code}: An error was encountered")
+        };
+        assert!(nothing_to_end(&said(3)));
+        assert!(!nothing_to_end(&said(4)));
+        assert!(!nothing_to_end(
+            "cannot run xcrun simctl (is Xcode installed?): no"
+        ));
+    }
+
     mod lost_runner {
         use super::*;
         use crate::runner::{Token, fake};
@@ -3564,6 +3660,17 @@ done
         }
 
         #[tokio::test]
+        async fn stopping_an_app_on_a_phone_asks_the_runner_to_end_it() {
+            use phonedriver_core::device::{AppOp, Device};
+            let (phone, mut received, _home) = phone("STOP", "answers").await;
+            phone
+                .app_op(AppOp::Stop, &AppId("com.example".into()))
+                .await
+                .unwrap();
+            assert_eq!(asked(&mut received), ["terminate"]);
+        }
+
+        #[tokio::test]
         async fn a_runner_given_at_the_start_is_replaced_for_the_same_device_and_home() {
             let (_, token, home) = lazy("LOST-GIVEN").await;
             let _first = fake::runner(&token, "LOST-GIVEN", "first", Some(1)).await;
@@ -3647,6 +3754,9 @@ done
             let (lazy, token, _home) = lazy("LOST-SHUT").await;
             let _first = fake::runner(&token, "LOST-SHUT", "first", Some(0)).await;
             let mut second = fake::runner(&token, "LOST-SHUT", "second", None).await;
+            // A daemon holds its runner by the time the Simulator goes. Finding it tries the runner ports in turn,
+            // up to 228 ms on an idle Windows machine and past this bound on a loaded one.
+            lazy.get().await.unwrap();
             let t = Instant::now();
             let r = lazy
                 .read(Op::Tree, json!({"op": "snapshot"}), || async { false })

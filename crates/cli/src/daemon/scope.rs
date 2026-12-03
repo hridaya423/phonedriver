@@ -8,8 +8,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use phonedriver_core::device::{
     App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
-    Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
-    ShellRequest, Shortcut, TextInput, Url, WebPage,
+    Gesture, Image, Installed, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState,
+    ShellReply, ShellRequest, Shortcut, TextInput, Url, WebPage,
 };
 use phonedriver_core::element::Element;
 use phonedriver_core::error::Error;
@@ -285,6 +285,9 @@ impl Device for ScopedDevice {
     fn key_maybe_twice(&self) -> bool {
         self.inner.key_maybe_twice()
     }
+    fn long_erase_empties(&self) -> bool {
+        self.inner.long_erase_empties()
+    }
     async fn key(&self, k: Key) -> Result<()> {
         self.clear("a key").await?;
         self.inner.key(k).await
@@ -489,6 +492,12 @@ impl Device for ScopedDevice {
     async fn notifications(&self) -> Result<Notices> {
         let mut seen = self.inner.notifications().await?;
         seen.notices.retain(|n| self.scope.allows(&n.package));
+        seen.withheld.retain(|w| self.scope.allows(&w.package));
+        for w in &mut seen.withheld {
+            if !self.scope.allows(&w.other) {
+                w.other = "an app outside the app scope".into();
+            }
+        }
         Ok(seen)
     }
 
@@ -562,7 +571,7 @@ impl Device for ScopedDevice {
         )))
     }
 
-    async fn install(&self, path: &Path) -> Result<Vec<AppId>> {
+    async fn install(&self, path: &Path) -> Result<Installed> {
         self.inner.install(path).await
     }
 

@@ -1,5 +1,8 @@
 //! The calls that are not touches: apps, shell, recordings, logs, web pages, settings, health, screenshots and builds.
 
+use phonedriver_core::device::Installed;
+use phonedriver_core::error::{INSTALL_DROPPED, INSTALL_NOT_BEGUN};
+
 use super::*;
 
 /// How many files a listing shows, newest first: of each shelf when it reads all three, and of one folder.
@@ -12,6 +15,11 @@ const CLOSED_AFTER: Duration = Duration::from_secs(4);
 /// The package of the "Updating..." screen.
 const UPDATE_SCREEN: &str = "com.android.systemui";
 
+/// An install refusal after which the connection that carried it is of no more use.
+fn lost_the_device(e: &Error) -> bool {
+    matches!(e, Error::Refused { detail } if detail.starts_with(INSTALL_DROPPED) || detail.starts_with(INSTALL_NOT_BEGUN))
+}
+
 impl Actor {
     /// Install, stop, clear data or uninstall. On a physical device only an app phonedriver installed (recorded in
     /// `installed.json` under the daemon's home) can be cleared or removed.
@@ -22,7 +30,21 @@ impl Actor {
                 detail: "install needs the path of an app file".into(),
             })?;
             let front = front_and_stamp(&*device).await;
-            let added = device.install(std::path::Path::new(&path)).await?;
+            let display = self.live.as_ref().map_or(DisplayMode::Main, |l| l.display);
+            let installed = device.install(std::path::Path::new(&path)).await;
+            if installed.as_ref().is_err_and(lost_the_device) {
+                self.live = None;
+            }
+            let Installed { new: added, cut } = installed?;
+            let mut device = device;
+            let mut gone = false;
+            if cut.is_some() {
+                match self.reconnected(display).await {
+                    Some(again) => device = again,
+                    None => gone = true,
+                }
+                s.set_last(None);
+            }
             self.forget_apps();
             let summary = match added.as_slice() {
                 [] if self.physical() => "installed (it replaced an app already there, which phonedriver counts as its own only if it installed that one; if not, `apps clear`, `uninstall` and `checkpoint` refuse it until phonedriver installs it where none is, or it is listed in PHONEDRIVER_APPS_UNDER_TEST)".to_string(),
@@ -55,7 +77,19 @@ impl Actor {
                 }
             };
             let mut summary = summary;
-            if let Some((app, before)) = front
+            if let Some(found) = &cut {
+                let names: Vec<&str> = found.iter().map(|a| a.0.as_str()).collect();
+                summary.push_str(&format!(
+                    "; the connection dropped during the install, and {} {} found installed once the device was back",
+                    names.join(", "),
+                    if names.len() == 1 { "was" } else { "were" }
+                ));
+            }
+            if gone {
+                summary.push_str(
+                    "; phonedriver could not connect to it again yet: `snapshot` shows the screen",
+                );
+            } else if let Some((app, before)) = front
                 && device
                     .updated_at(&app)
                     .await
@@ -63,7 +97,7 @@ impl Actor {
                     .flatten()
                     .is_some_and(|after| after != before)
             {
-                summary.push_str(&self.after_replacement(&*device, &app).await);
+                summary.push_str(&self.after_replacement(device.clone(), display, &app).await);
                 s.set_last(None);
             }
             let apps: Vec<&str> = added.iter().map(|a| a.0.as_str()).collect();
@@ -381,15 +415,33 @@ impl Actor {
 
     /// Waits for the app in front that an install replaced, and says what became of it (decision D776): Android stops
     /// a replaced app, and Android 17 starts it again behind an "Updating..." screen, where a touch is lost.
-    async fn after_replacement(&mut self, device: &dyn Device, app: &AppId) -> String {
+    async fn reconnected(&mut self, display: DisplayMode) -> Option<Arc<dyn Device>> {
+        self.live = None;
+        self.ensure_live(display).await.ok()?;
+        self.device().ok()
+    }
+
+    async fn after_replacement(
+        &mut self,
+        mut device: Arc<dyn Device>,
+        display: DisplayMode,
+        app: &AppId,
+    ) -> String {
         let began = tokio::time::Instant::now();
         let mut elsewhere = None;
         let was = format!("; it was the app in front ({})", app.0);
+        let mut lost = false;
         while began.elapsed() < BACK_WITHIN {
-            match device.foreground().await.ok().flatten() {
+            let read = device.foreground().await;
+            lost = read.as_ref().is_err_and(crate::daemon::dropped);
+            if lost && let Some(again) = self.reconnected(display).await {
+                device = again;
+                continue;
+            }
+            match read.ok().flatten() {
                 Some(front) if front == *app => {
                     elsewhere = None;
-                    if on_top(device, app).await {
+                    if on_top(&*device, app).await {
                         let (cfg, started) = self.observe(Config::action(), None);
                         self.settle(cfg, started).await;
                         return format!(
@@ -409,6 +461,11 @@ impl Actor {
                 _ => elsewhere = None,
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        if lost {
+            return format!(
+                "{was}, and the connection to the device dropped while phonedriver waited for it: `snapshot` shows the screen now"
+            );
         }
         format!(
             "{was} and was not back after {} s: `snapshot` shows the screen now",
@@ -1505,6 +1562,7 @@ impl Actor {
         tree: &RawTree,
         settle: Option<SettleLine>,
     ) -> Rendered {
+        let tree = &*self.secrets.without_cut_heads(tree);
         *self.shown.lock().unwrap_or_else(|e| e.into_inner()) = Some(tree.clone());
         let (info, screen, secure_hidden, notice) = match &self.live {
             Some(l) => (
