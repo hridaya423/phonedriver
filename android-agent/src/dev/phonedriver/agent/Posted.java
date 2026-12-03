@@ -67,7 +67,8 @@ final class Posted {
                 .put("title", words(n, Notification.EXTRA_TITLE))
                 .put("text", words(n, Notification.EXTRA_TEXT))
                 .put("big_text", words(n, Notification.EXTRA_BIG_TEXT))
-                .put("posted_ms", n.when > 0 ? n.when : s.getPostTime())
+                // The sender chooses `when`; the service sets this.
+                .put("posted_ms", s.getPostTime())
                 .put("ongoing", (n.flags & Notification.FLAG_ONGOING_EVENT) != 0)
                 .put("group_summary", (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0);
     }

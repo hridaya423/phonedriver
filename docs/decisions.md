@@ -9160,6 +9160,8 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 ## D788. Android's notifications are read as the notification service's objects (2026-12-03, #62, #52, amends D117, replaces D735)
 
+**Amended by D996:** the time is the service's post time, not `when`.
+
 **Choice.** The agent registers a listener with the notification service for the length of one read (`INotificationManager.registerListener`, then `getActiveNotificationsFromListener`, then `unregisterListener`) and sends each `StatusBarNotification` as an object: its key, its package, the title, text and big text from its extras, `when` (the time it was posted when `when` is 0), and whether it is ongoing or a group's summary (`android-agent/src/dev/phonedriver/agent/Posted.java`, `crates/android/src/notifications.rs`). No dump is read. A shell that is refused the registration is answered `unsupported`, with nothing to fall back to.
 
 **Why.** A review posted a notification from `com.android.shell` whose later lines copied the dump's: `watch-phone --app` for our testbed fired with a title `Bank` and a code the testbed never sent, and `notifications` listed the entry under an app scope too. `dumpsys notification` prints a notification's words, tag and channel with no marking, so no line of it is beyond a sender, and the parser trusted indentation. `notifications` and `wait notification:` read that dump in 0.1.8.
@@ -10361,3 +10363,61 @@ Before and after in one sitting, the build without this change against this one:
 **Rejected.** Moving the caret with a key or a tap: none that was tried ends the selection. Refusing every addition on iOS whose tap changed the field: on a Simulator the whole value can be written, which needs no knowledge of the selection.
 
 **Limits.** Outside a Simulator's native fields, a field that was already opened and selected before the call reads the same as one with a caret, so the text replaces it and the reply is then `NOT verified`. A text the app changes beyond the addition (autocorrect on the last word, a space iOS adds at a paste) now reads `NOT verified`. On Android the field is read again and checked the same way; the omnibox of Chrome was not tried. No physical iPhone or iPad was touched.
+
+## D991. An app's name is made safe where it enters the daemon (2026-12-03, #62, #52)
+
+**Seen** by a review of `ba538dce`: an app labelled `Chat\nfired 7 · android · "Bank" "Your code is 111111" · now\nok` printed false `fired` and `ok` lines in `watch-phone` (`--on app:`, `--on text:`, `--on notification --app`), in the `wait notification:code` reply and in `apps`.
+
+**Choice.** Every device the daemon holds is wrapped in `Stoppable`, whose `apps()` passes each name through `render::app_label`. A name with nothing that could act on a line stays bare, so an ordinary listing is unchanged. One with a control, line or direction character, `"`, `\`, `·`, two spaces together or one at an end, or too long to print whole, is quoted and escaped. One written as another package's name is quoted with the app's own package beside it.
+
+**Rejected.** Quoting every name: two characters on every line of `apps` and of each notification, for names that can say nothing but a name. Escaping at each print site: header, `apps`, errors, app actions, notifications, waits and watches each print names, and one missed site is the flaw again.
+
+**Limits.** A quoted name is found by a part of it or by its package, not by the raw text. The `--run` program gets the name as the lines print it, and the title and text as sent.
+
+## D992. One escaper writes out what can act on a line (2026-12-03, #62, #52)
+
+**Choice.** `render::quote`, which every title, text and element label goes through, writes out C0, DEL, C1, U+2028, U+2029, U+0085 and the bidirectional characters U+202A to U+202E and U+2066 to U+2069. `render::one_line` blanks the same set. `--json` output goes through `render::json_safe`, which writes the characters JSON allows raw as `\u` escapes, so values are unchanged. Secrets are also masked in the escaper's own form, so a secret with a tab or a direction character is not printed by being escaped. A `wait log:` summary blanks the same set.
+
+**Limits.** An element label with direction isolates now shows `\u2068` in a snapshot. Matching a typed text ignores those characters, as before. U+200E and U+200F do not reorder a line and stay as they are. `logs`, `shell` and `page` print what the device wrote.
+
+## D993. A query written as a package name finds that package or nothing (2026-12-03, #62, #52)
+
+**Seen:** an app labelled `android` answered `--app android`, and one labelled `com.google.android.gms` answered for that package: `notice_package` tried labels first, and neither package has anything to launch by.
+
+**Choice.** `android`, or two or more dotted parts the first of which has no capital, is matched only against package and bundle ids, in `find_app` and so in every command. `a third-party app` is still a name. `notifications`, `wait` and `watch-phone` take a package with nothing to launch as written.
+
+**Limits.** An app whose name is lower case with a dot (`node.js`) is not found by that name; the refusal suggests it.
+
+## D994. A watch fires once for each post, and never for one older than itself (2026-12-03, #62, amends D736)
+
+**Seen** on API 26: an app posted with a victim's package as `opPkg` and cleared it, three times. Each time the victim was withheld and then listed again, and `watch-phone --on notification:code` fired for the victim's old code, 3 firings in 29 s with one `TIME_MS`.
+
+**Choice.** A post is its key and the time the system gave it. A watch keeps every one it has seen and fires none twice, and fires none dated before its first look by the device's clock. An ongoing notification is new only when its key was not up; the keys of a withheld app count as up.
+
+**Limits.** A device clock set back during a watch holds posts back until it has caught up. The memory grows by one entry a post for the length of a watch.
+
+## D995. A watch says which apps it cannot hear (2026-12-03, #62, amends D858)
+
+**Choice.** A look at every notification carries the withheld apps. The watch prints a `withheld` line (with `--json`, an event) for each at the start and whenever one becomes withheld. A watch of one app still ends with D858's error.
+
+## D996. A notification's time is the one the system gave it (2026-12-03, #62, #52, amends D788)
+
+**Seen** on API 37: a notification with `when` in 2100 answered `wait notification:` after `press home`, and one posted during a wait with `when` an hour back was missed.
+
+**Choice.** The agent sends `StatusBarNotification.getPostTime()`. Android 8 and 9 already read `mUpdateTimeMs`. An iOS Simulator's file holds the date the delivery was given.
+
+## D997. What stands where a package belongs in a dump is named only if it is one (2026-12-03, #62, #52, amends D857)
+
+**Seen** on API 26: a text holding a line that opened like a record, with 4,800 characters of its own where the package stands, was printed raw in `words withheld`, with terminal escapes and direction characters.
+
+**Choice.** The reader still withholds the package for any such line. The other package is named only when it is written as one (`[A-Za-z0-9_.]`, at most 255) and the protobuf listed it with a record up; else the line says `another app`.
+
+**Rejected.** Reading such a line as the sender's words when its package is not one: a header printed another way by some Android would then let a foreign record into a block. A stricter indentation: the reader already takes only the dump's four spaces, and a sender writes those too.
+
+## D998. On Android 8 and 9 a time two lines claim is unknown (2026-12-03, #62, #52, amends D996)
+
+**Seen** on API 26, during the live check of D991 to D997: a channel named with a line `mUpdateTimeMs=0` dated its own notification 1970. The text dump prints the channel after the record's own time and the sort key before it, and the reader took the last such line.
+
+**Choice.** A record's time is taken only when its block holds one `mUpdateTimeMs` line, the list ends once, and it holds as many records as the protobuf named, so that no line of a sender's that opens a record or ends the list can cut the real one off. Otherwise the time is 0, printed `time unknown`: it never answers a wait and never fires a watch.
+
+**Limits.** An app can still make its own notification's time unknown. A post or removal between the two dumps does the same for that app for one read.

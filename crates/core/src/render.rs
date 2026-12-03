@@ -904,15 +904,88 @@ pub fn quote(s: &str) -> String {
     quote_upto(s, MAX_TEXT)
 }
 
-/// Names a device or an app gave itself, printed unquoted in the header: a line break or a line separator in one
+/// Whether `c` can end a line, drive a terminal or turn the order text reads in: C0, DEL, C1, the line and paragraph
+/// separators, and the bidirectional embeddings, overrides and isolates.
+pub fn unprintable(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Names a device or an app gave itself, printed unquoted in the header: each [`unprintable`] character in one
 /// becomes a space, so it cannot print a line that reads as the screen's.
 pub fn one_line(s: &str) -> std::borrow::Cow<'_, str> {
-    let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{85}');
-    if s.contains(breaks) {
-        s.replace(breaks, " ").into()
+    if s.contains(unprintable) {
+        s.replace(unprintable, " ").into()
     } else {
         s.into()
     }
+}
+
+/// `s` as it stands between quotes: every [`unprintable`] character written out, and `\` and `"` marked.
+pub fn escaped(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' | '"' => out.extend(['\\', c]),
+            '\n' | '\u{85}' | '\u{2028}' | '\u{2029}' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if unprintable(c) => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Whether `s` is written as a package name is: `android`, or two or more parts with dots between, the first with no
+/// capital, each a letter followed by letters, digits, `_` or `-`. `a third-party app` is not.
+pub fn reads_as_package(s: &str) -> bool {
+    let part = |p: &str| {
+        p.starts_with(|c: char| c.is_ascii_alphabetic())
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    };
+    s == "android"
+        || s.split_once('.').is_some_and(|(first, rest)| {
+            part(first)
+                && !first.contains(|c: char| c.is_ascii_uppercase())
+                && rest.split('.').all(part)
+        })
+}
+
+/// An app's name as a line prints it. The app chose it, so one that could read as more than a name is quoted: one with
+/// an [`unprintable`] character, `"`, `\`, the `·` the lines are built with, two spaces together or one at an end, or
+/// too long to print whole. One written as another package's name also has the app's own package beside it.
+pub fn app_label(name: &str, package: &str) -> String {
+    if name != package && reads_as_package(name) {
+        return format!("{} ({})", quote(name), one_line(package));
+    }
+    let plain = !name.is_empty()
+        && name.trim() == name
+        && !name.contains("  ")
+        && !name.contains(|c: char| unprintable(c) || matches!(c, '"' | '\\' | '·'))
+        && name.chars().count() <= MAX_TEXT;
+    if plain { name.to_string() } else { quote(name) }
+}
+
+/// JSON as it is printed: the [`unprintable`] characters JSON lets a string hold as they are written as `\u` escapes,
+/// so the values stay the same.
+pub fn json_safe(json: &str) -> std::borrow::Cow<'_, str> {
+    let acts = |c: char| c >= ' ' && unprintable(c);
+    if !json.contains(acts) {
+        return json.into();
+    }
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if acts(c) {
+            let _ = write!(out, "\\u{:04x}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out.into()
 }
 
 fn quote_upto(s: &str, max: usize) -> String {
@@ -923,15 +996,7 @@ fn quote_upto(s: &str, max: usize) -> String {
     } else {
         s.to_string()
     };
-    format!(
-        "\"{}\"",
-        body.replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r")
-            .replace(['\u{2028}', '\u{2029}', '\u{85}'], "\\n")
-            .replace(char::is_control, " ")
-    )
+    format!("\"{}\"", escaped(&body))
 }
 
 pub fn state_words(e: &Element) -> Vec<&'static str> {
@@ -997,6 +1062,72 @@ pub fn state_words(e: &Element) -> Vec<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    const ACTS: &str = "\u{0}\t\r\n\u{1b}\u{7f}\u{85}\u{9b}\u{2028}\u{2029}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}";
+
+    #[test]
+    fn a_quoted_string_writes_out_everything_that_could_act_on_a_line() {
+        let quoted = quote(&format!("a{ACTS}\"\\b"));
+        assert!(!quoted.chars().any(unprintable), "{quoted:?}");
+        assert_eq!(
+            quoted,
+            r#""a\u0000\t\r\n\u001b\u007f\n\u009b\n\n\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\"\\b""#
+        );
+        assert!(!one_line(ACTS).chars().any(unprintable));
+    }
+
+    #[test]
+    fn json_made_safe_holds_the_same_values() {
+        let said = serde_json::json!({"title": format!("a{ACTS}b")});
+        for json in [
+            said.to_string(),
+            serde_json::to_string_pretty(&said).unwrap(),
+        ] {
+            let safe = json_safe(&json);
+            assert!(
+                !safe.chars().any(|c| c != '\n' && unprintable(c)),
+                "{safe:?}"
+            );
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&safe).unwrap(),
+                said
+            );
+        }
+    }
+
+    #[test]
+    fn an_apps_name_stands_bare_only_when_it_can_be_read_as_nothing_but_a_name() {
+        for plain in [
+            "Messages",
+            "a third-party app",
+            "Files (beta)",
+            "Google\u{a0}One",
+            "\u{8a2d}\u{5b9a}",
+            "com.example.own",
+        ] {
+            assert_eq!(app_label(plain, "com.example.own"), plain);
+        }
+        for quoted in [
+            "",
+            " Chat",
+            "a  b",
+            "Bank · \"now\"",
+            "a\\b",
+            "Pay\u{202e}knab",
+        ] {
+            assert_eq!(app_label(quoted, "com.example.own"), quote(quoted));
+        }
+        for package in ["android", "com.google.android.gms", "com.apple.Preferences"] {
+            assert_eq!(
+                app_label(package, "dev.evil"),
+                format!("\"{package}\" (dev.evil)")
+            );
+        }
+        assert!(app_label(&"x".repeat(5000), "a.b").len() < 300);
+        assert!(
+            !reads_as_package("Android") && !reads_as_package("a.") && !reads_as_package("v 1.2")
+        );
+    }
+
     #[test]
     fn a_windows_verbatim_prefix_is_left_off_what_a_person_reads() {
         use std::path::Path;

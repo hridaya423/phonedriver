@@ -19,7 +19,7 @@ use crate::daemon::trace::TraceOptions;
 use crate::daemon::{Config, Daemon, socket};
 use phonedriver_core::device::DisplayMode;
 use phonedriver_core::error::{Category, STOPPED_ANSWERING, span};
-use phonedriver_core::render::plural;
+use phonedriver_core::render::{json_safe, plural};
 use phonedriver_core::scope::AppScope;
 
 use crate::paths;
@@ -1792,20 +1792,24 @@ pub fn run(cli: Cli) -> ExitCode {
                 };
                 return rt.block_on(dev.run(&cli.session, &globals));
             }
+            let printed = |out: &str| match globals.json {
+                true => println!("{}", json_safe(out)),
+                false => println!("{out}"),
+            };
             match rt.block_on(execute(verb, secret, &cli.session, &globals)) {
                 Ok(out) => {
-                    println!("{out}");
+                    printed(&out);
                     ExitCode::SUCCESS
                 }
                 Err(crate::client::Failure::Report(out)) => {
-                    println!("{out}");
+                    printed(&out);
                     ExitCode::from(1)
                 }
                 Err(f) => {
                     if globals.json
                         && let Some(failed) = f.assertions()
                     {
-                        println!("{failed}");
+                        printed(&failed.to_string());
                     }
                     eprintln!("error: {}", f.message());
                     if let Some(h) = f.hint() {
