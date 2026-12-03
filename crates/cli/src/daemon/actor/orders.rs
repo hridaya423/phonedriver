@@ -206,6 +206,7 @@ impl Actor {
                 next: None,
                 expect: Vec::new(),
             };
+            self.guarded_out |= st.approval == Some(Approval::Autonomous);
             match self.act_now(s, tap).await {
                 Ok(r) => {
                     done.push(Dismissed {

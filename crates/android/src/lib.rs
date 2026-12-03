@@ -15,6 +15,7 @@ mod dumped;
 mod env;
 mod faults;
 mod flutter;
+pub mod identity;
 pub mod install;
 mod layouts;
 mod logs;

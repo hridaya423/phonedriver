@@ -32,6 +32,7 @@ pub struct Control {
     next_id: AtomicU64,
     reader: JoinHandle<()>,
     faults: watch::Receiver<Faults>,
+    events: broadcast::Sender<DeviceEvent>,
 }
 
 impl Control {
@@ -47,6 +48,7 @@ impl Control {
         let pending: Pending = Arc::new(Mutex::new(Some(HashMap::new())));
         let waiting = pending.clone();
         let (heard, faults) = watch::channel(Faults::default());
+        let told = events.clone();
         let reader = tokio::spawn(async move {
             while let Ok(frame) = read_frame(&mut read).await {
                 if let Some(id) = frame["id"].as_u64() {
@@ -75,7 +77,25 @@ impl Control {
             next_id: AtomicU64::new(1),
             reader,
             faults,
+            events: told,
         }
+    }
+
+    /// Whether the stream from the agent has ended or was given up.
+    pub fn ended(&self) -> bool {
+        self.reader.is_finished()
+            || self
+                .pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none()
+    }
+
+    /// Gives up a stream that stopped answering: what waits on it fails now and `DeviceEvent::Gone` is sent.
+    pub fn sever(&self) {
+        self.reader.abort();
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = self.events.send(DeviceEvent::Gone);
     }
 
     /// What the agent's activity controller has pushed on this stream.

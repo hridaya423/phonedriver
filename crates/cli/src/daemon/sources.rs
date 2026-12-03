@@ -58,24 +58,35 @@ impl DeviceSource for Sources {
     /// be asked, the answer says so: with the adb server unreachable and simulators present, a bare
     /// `emulator-5554` was answered with `no device "emulator-5554"; connected: sim:...` and no word about adb.
     async fn list_for(&self, requested: Option<&str>) -> Result<Vec<Listed>, Error> {
+        self.list_for_asking(requested, &|_| false).await
+    }
+
+    async fn list_for_asking(
+        &self,
+        requested: Option<&str>,
+        refused: &(dyn for<'x> Fn(&'x str) -> bool + Sync),
+    ) -> Result<Vec<Listed>, Error> {
         let Some(requested) = requested else {
-            return self.list().await;
+            return self.list_asking(refused, Asked::All).await;
         };
         if let Some((_, owner)) = self
             .0
             .iter()
             .find(|(prefix, _)| requested.starts_with(prefix))
         {
-            return owner.list_for(Some(requested)).await;
+            return owner.list_for_asking(Some(requested), refused).await;
         }
         let mut out = Vec::new();
         let mut errors = Vec::new();
         let mut answered = false;
         for (_, source) in &self.0 {
-            match source.list_for(Some(requested)).await {
+            match source.list_for_asking(Some(requested), refused).await {
                 Ok(list) => {
                     answered = true;
-                    let found = list.iter().any(|l| super::names(&l.id, requested));
+                    let other = source.same_as(requested);
+                    let found = list
+                        .iter()
+                        .any(|l| super::names(&l.id, requested) || other.as_ref() == Some(&l.id));
                     out.extend(list);
                     if found {
                         return Ok(out);
@@ -147,6 +158,46 @@ impl DeviceSource for Sources {
             .iter()
             .find(|(prefix, _)| id.starts_with(prefix))
             .and_then(|(_, s)| s.unanswered(id))
+    }
+
+    fn same_as(&self, requested: &str) -> Option<String> {
+        self.0.iter().find_map(|(_, s)| s.same_as(requested))
+    }
+
+    fn over(&self, id: &str) -> Option<String> {
+        self.0
+            .iter()
+            .find(|(prefix, _)| id.starts_with(prefix))
+            .and_then(|(_, s)| s.over(id))
+    }
+
+    async fn can_move(&self, id: &str) -> bool {
+        match self.0.iter().find(|(prefix, _)| id.starts_with(prefix)) {
+            Some((_, source)) => source.can_move(id).await,
+            None => false,
+        }
+    }
+
+    async fn stalled(&self, id: &str) {
+        match self.0.iter().find(|(prefix, _)| id.starts_with(prefix)) {
+            Some((_, source)) => source.stalled(id).await,
+            None => std::future::pending().await,
+        }
+    }
+
+    async fn is_gone(&self, id: &str) -> bool {
+        match self.0.iter().find(|(prefix, _)| id.starts_with(prefix)) {
+            Some((_, source)) => source.is_gone(id).await,
+            None => false,
+        }
+    }
+
+    fn also(&self, id: &str) -> Vec<String> {
+        self.0
+            .iter()
+            .find(|(prefix, _)| id.starts_with(prefix))
+            .map(|(_, s)| s.also(id))
+            .unwrap_or_default()
     }
 
     async fn boot(&self, name: &str) -> Result<Option<Booted>, Error> {

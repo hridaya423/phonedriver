@@ -1161,6 +1161,7 @@ impl Device for CoreDevice {
             _ => None,
         };
         Ok(RawTree {
+            screen_off: false,
             unread: unread.map(|u| match u {
                 Unread::App { .. } => phonedriver_core::raw::Unread::App,
                 Unread::Stalled { .. } => phonedriver_core::raw::Unread::Stalled,

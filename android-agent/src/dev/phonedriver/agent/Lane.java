@@ -1,6 +1,7 @@
 package dev.phonedriver.agent;
 
 import android.net.LocalSocket;
+import android.os.SystemClock;
 import java.io.IOException;
 import com.genymobile.scrcpy.display.DisplayInfo;
 import java.util.ArrayList;
@@ -48,6 +49,10 @@ final class Lane {
     int screenW;
     int screenH;
     private boolean controlTaken;
+    /** The host said goodbye on the control stream that holds the lane. */
+    volatile boolean leaving;
+    /** When the lane's host connection went without a goodbye, and 0 while it has one or left (decision D820). */
+    private long lostAt;
     private LocalSocket controlSocket;
     private LocalSocket videoSocket;
     volatile boolean videoEvicted;
@@ -126,7 +131,7 @@ final class Lane {
     static Lane claimControl(boolean hidden, String name, LocalSocket socket) throws Exception {
         synchronized (Lane.class) {
             long until = System.nanoTime() + TAKEOVER_NS;
-            while (hidden ? HIDDEN.containsKey(name) || OPENING.contains(name) : MAIN.controlTaken) {
+            while (hidden ? taken(name) || OPENING.contains(name) : MAIN.controlTaken) {
                 long left = until - System.nanoTime();
                 if (left <= 0) {
                     throw new IllegalStateException(
@@ -138,10 +143,13 @@ final class Lane {
                 }
                 Lane.class.wait(Math.min(left / 1_000_000L, 50L) + 1);
             }
-            if (!hidden) {
-                MAIN.controlTaken = true;
-                MAIN.controlSocket = socket;
-                return MAIN;
+            Lane kept = hidden ? HIDDEN.get(name) : MAIN;
+            if (kept != null) {
+                kept.controlTaken = true;
+                kept.controlSocket = socket;
+                kept.lostAt = 0;
+                kept.leaving = false;
+                return kept;
             }
             OPENING.add(name);
         }
@@ -162,6 +170,46 @@ final class Lane {
                 Lane.class.notifyAll();
             }
         }
+    }
+
+    private static boolean taken(String name) {
+        Lane lane = HIDDEN.get(name);
+        return lane != null && lane.controlTaken;
+    }
+
+    /** Whether some screen is still kept for a host that went without a goodbye. */
+    static synchronized boolean awaited() {
+        for (Lane lane : all()) {
+            if (lane.lostAt != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void drop() {
+        lostAt = 0;
+        if (hidden != null) {
+            closed = true;
+            HIDDEN.remove(name);
+            hidden.close();
+        }
+    }
+
+    private void expireAfter(long since) {
+        Thread wait = new Thread(() -> {
+            SystemClock.sleep(Main.LOST_HOST_MS);
+            synchronized (Lane.class) {
+                if (lostAt != since) {
+                    return;
+                }
+                System.err.println("no host came back for lane " + (hidden == null ? "main" : "\"" + name + "\""));
+                drop();
+            }
+            Main.maybeExit();
+        });
+        wait.setDaemon(true);
+        wait.start();
     }
 
     private static void shut(LocalSocket s) {
@@ -210,10 +258,11 @@ final class Lane {
             lane.controlSocket = null;
             lane.unwatch();
             Lane.class.notifyAll();
-            if (lane.hidden != null) {
-                lane.closed = true;
-                HIDDEN.remove(lane.name);
-                lane.hidden.close();
+            if (lane.leaving) {
+                lane.drop();
+            } else {
+                lane.lostAt = System.nanoTime();
+                lane.expireAfter(lane.lostAt);
             }
         } else {
             lane.videoTaken = false;

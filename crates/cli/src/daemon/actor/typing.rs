@@ -16,6 +16,8 @@ pub(super) struct Typing {
     /// What the field showed before anything was sent.
     was: String,
     enter: Enter,
+    /// The call's `once` was already used when the guard was asked about Enter (decision D825).
+    spent_before_enter: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -27,7 +29,13 @@ pub(super) enum Enter {
 
 impl Typing {
     /// For `text` typed into `field`, `replace`-ing what it holds or after it.
-    pub fn new(field: Option<&Element>, replace: bool, text: &str, verify: Verify) -> Typing {
+    pub fn new(
+        field: Option<&Element>,
+        replace: bool,
+        text: &str,
+        verify: Verify,
+        spent_before_enter: bool,
+    ) -> Typing {
         let was = field.and_then(|f| f.value.clone()).unwrap_or_default();
         let expect = if replace {
             Expect::Exactly(text.to_string())
@@ -45,6 +53,7 @@ impl Typing {
             },
             was,
             enter: Enter::NotSent,
+            spent_before_enter,
         }
     }
 
@@ -353,6 +362,9 @@ impl Actor {
         let Some(typing) = typing else {
             return self.once_more(s, p).await.map(Ok);
         };
+        if typing.enter == Enter::NotSent {
+            self.once_spent = typing.spent_before_enter;
+        }
         if typing.enter == Enter::Sending {
             return Ok(Err(
                 "whether Enter was sent is not known, so nothing more was sent".into(),

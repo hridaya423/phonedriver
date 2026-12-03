@@ -340,6 +340,35 @@ async fn a_device_without_user_profiles_refuses() {
     assert!(e.message.contains("user profiles"), "{e:?}");
 }
 
+/// A `profile new` that was refused set nothing up, so a lane it was the first call on is let go again, with its
+/// hidden display (D890).
+#[tokio::test]
+async fn a_refused_profile_new_lets_go_of_the_lane_it_took() {
+    let bare = || Arc::new(FakeDevice::new(vec![tree(&["x"])]).on_hidden_display(7));
+    let (d, _home) = daemon(vec![("fake:1+a", bare()), ("fake:1+b", bare())]);
+    let ask = |lane: &str| json!({"device": lane, "action": "new", "apps": []});
+    let look = |lane: &str| json!({"device": lane});
+
+    d.call("one", "profile", ask("fake:1+a")).await.unwrap_err();
+    let list = d.call("one", "devices", json!({})).await.unwrap();
+    let held = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "fake:1+a");
+    let kept = |e: &Value| !e["leased_by"].is_null() || e["connected"] == json!(true);
+    assert!(!held.is_some_and(kept), "{list}");
+    d.call("two", "snapshot", look("fake:1+a")).await.unwrap();
+
+    d.call("one", "snapshot", look("fake:1+b")).await.unwrap();
+    d.call("one", "profile", ask("fake:1+b")).await.unwrap_err();
+    let busy = d
+        .call("two", "snapshot", look("fake:1+b"))
+        .await
+        .unwrap_err();
+    assert!(busy.message.contains("one"), "{busy:?}");
+}
+
 fn scene_phones() -> (Arc<FakeDevice>, Arc<FakeDevice>, Arc<dyn DeviceSource>) {
     let alice = lane("Chat");
     let bob = lane("Chat");

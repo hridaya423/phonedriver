@@ -5,8 +5,12 @@ import android.net.LocalSocket;
 import android.os.Looper;
 import android.os.SystemClock;
 import com.genymobile.scrcpy.Workarounds;
+import java.io.BufferedReader;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
@@ -14,6 +18,10 @@ import org.json.JSONObject;
 
 public final class Main {
     private static final long NOBODY_CONNECTED_EXIT_MS = 10_000;
+    /** How long the agent keeps its screens for a host whose connection went without a goodbye (decision D820). */
+    static final long LOST_HOST_MS = 10_000;
+    /** The host writes this file's line before it starts the agent, and kills no agent another line names. */
+    private static final File OWNER = new File("/data/local/tmp/phonedriver-owner");
     private static final int HELLO_MAX_BYTES = 1 << 20;
     /** Any app on the device can open the socket; one that never says hello held a thread until the host left. */
     private static final int HELLO_TIMEOUT_MS = 5_000;
@@ -21,7 +29,9 @@ public final class Main {
     static String version;
     private static byte[] token;
     private static boolean everConnected;
-    private static int streams;
+    /** The connections that are, or may turn out to be, a control stream. */
+    private static int holding;
+    private static String owner = "";
 
     public static void main(String[] args) {
         try {
@@ -50,6 +60,7 @@ public final class Main {
             System.err.println("no token on stdin");
             System.exit(2);
         }
+        owner = read(OWNER);
         Workarounds.apply();
         try {
             Accessibility.connect();
@@ -104,13 +115,48 @@ public final class Main {
     }
 
     private static synchronized void opened() {
-        streams++;
+        holding++;
     }
 
-    /** True when the stream that just closed was the last one of a host that had connected. */
-    private static synchronized boolean closedTheLast() {
-        streams--;
-        return streams == 0 && everConnected;
+    private static synchronized void letGo() {
+        holding--;
+    }
+
+    /**
+     * Ends the agent when no host holds it and none is to be waited for: at once after a goodbye, and when a screen
+     * of a lost host has been kept its time. Meanwhile the owner line is taken down, so another daemon may take the
+     * phone.
+     */
+    static synchronized void maybeExit() {
+        if (holding > 0 || !everConnected) {
+            return;
+        }
+        if (!Lane.awaited()) {
+            System.err.println("every host connection closed, exiting");
+            System.exit(0);
+        }
+        if (!owner.isEmpty() && owner.equals(read(OWNER))) {
+            OWNER.delete();
+        }
+    }
+
+    private static synchronized void takeBack() {
+        if (!owner.isEmpty() && read(OWNER).isEmpty()) {
+            try (FileOutputStream out = new FileOutputStream(OWNER)) {
+                out.write((owner + "\n").getBytes("UTF-8"));
+            } catch (IOException e) {
+                System.err.println("owner line not written back: " + e);
+            }
+        }
+    }
+
+    private static String read(File file) {
+        try (BufferedReader in = new BufferedReader(new FileReader(file))) {
+            String line = in.readLine();
+            return line == null ? "" : line;
+        } catch (IOException e) {
+            return "";
+        }
     }
 
     private static void refuse(DataOutputStream out, JSONObject hello, String error) throws IOException {
@@ -126,6 +172,7 @@ public final class Main {
     private static void serve(LocalSocket socket) {
         int kind = 0;
         Lane lane = null;
+        boolean video = false;
         try {
             Looper.prepare();
             DataInputStream in = new DataInputStream(socket.getInputStream());
@@ -144,6 +191,12 @@ public final class Main {
             }
             socket.setSoTimeout(0);
             connected();
+            video = kind == 'V';
+            if (video) {
+                letGo();
+            } else {
+                takeBack();
+            }
             boolean hidden = "hidden".equals(first.optString("display"));
             String name = first.optString("lane");
             if (kind == 'C') {
@@ -177,10 +230,10 @@ public final class Main {
             if (lane != null) {
                 Lane.release(lane, kind);
             }
-            if (closedTheLast()) {
-                System.err.println("every stream closed, exiting");
-                System.exit(0);
+            if (!video) {
+                letGo();
             }
+            maybeExit();
         }
     }
 }

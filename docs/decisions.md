@@ -8658,6 +8658,101 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Not counted.** One socket block on an emulator fired 25 times for 28 posts: the shell held 50 notifications, Android's cap, and refused the rest. Cleared, 31 posts fired 31 times.
 
+## D817. Two adb connections are one device only when a shell started over one is seen over the other (2026-12-03, #11)
+
+**Seen** on an API 37 emulator on a Windows PC: reached as `emulator-5558` and, after `adb connect 127.0.0.1:5559`, a second time, both report `ro.serialno=EMULATOR37X2X13X0` and the same `/proc/sys/kernel/random/boot_id`. Every API 37 emulator of that version reports that serial. D30's folding matched addresses by serial alone, so two different emulators reached by address were listed as one, and a command with no `--device` drove whichever came first: reproduced against a scripted adb server (`roaming::two_emulators_with_one_serial_reached_by_address_stay_two`, listed `["android:127.0.0.1:5555"]` for two devices).
+
+**Choice.** Two connections are one device when three things hold: they report the same serial (`ro.serialno`, else `ro.boot.serialno`), the same kernel boot id, and a shell started over one, holding a random mark in its command line, is found by `pgrep` over the other. The third is needed because two emulators restored from one saved state repeat the first two. Nothing is written on the device, and the shell ends with the question. Connections that fail or cannot answer stay separate entries. A device that restarted has another boot id and is not the one it was.
+
+**Cost.** Nothing is asked where no connection is over the network (an address or an mDNS name): a cable and an emulator's own name never share a device. Otherwise one shell per connection once, and two per pair once, each for at most 5 s (D695). A connection the device list hides by id is asked nothing and joins nothing.
+
+**Rejected.** Matching serial and boot id alone (the saved-state copies). A marker file (it writes on a phone, and a copy made after the write repeats it).
+
+**Limits.** A connection that appears after the other is already gone is a new device: with both never listed together there is nothing to show they are one. The proof was run on emulators and a scripted adb server; on a phone it is not proven.
+
+## D818. A device with several connections is listed once, under one id, and any of its names means it (2026-12-03, #11, amends D30)
+
+**Choice.** The daemon keeps one entry, one actor and one lease for a device. Its id is `android:<connection>` of the first connection the daemon opened it on, else of the preferred one (the cable or the emulator's own name, then an address, then mDNS), and it stays that id when that connection goes, as long as another proven one is listed. `--device` and `PHONEDRIVER_DEVICE` take any of its connections' names. `devices` adds `android:emulator-5558 is also connected as 127.0.0.1:5567`, or `... is driven over ...` when the connection in use is not the one in the id (`--json`: `also`, `over`). `doctor` and `untether` fold connections by the same proof.
+
+**Why the id does not become the hardware serial.** Every id in use, in scripts, saved runs and the device list, is a connection's name; and a serial is not unique (D817).
+
+**Limits.** The device list names connections: an allow list that holds only one of a device's names hides the others, which then do not join it. Name each, or the phone's hardware serial.
+
+## D819. A held device is opened over another of its connections as soon as the one in use is lost (2026-12-03, #11)
+
+**Choice.** When the connection a device or lane is driven over goes while a session holds it, its actor lists the devices and opens it again over another proven connection without waiting for a call. A released device is not opened again. Each device and each lane remembers its own connection in use; what one lane moved over says nothing about another. A device is taken to have somewhere to go when it was proven on more than one connection and adb lists one of them, the one just lost included once it is back; a connection that is back is proven again by the listing that precedes the connect.
+
+**Limits.** A loss adb notices is heard from the streams closing, so nothing is polled for it; one that stalls without closing is D823. A device with one connection is not moved.
+
+## D820. The agent outlives a lost connection by 10 s, and ends at once on a goodbye (2026-12-03, #11, amends D8 and D73)
+
+**Seen** on an API 37 emulator: `adb disconnect` sends the shell's process group a hangup, which ended the agent, and with it every hidden display and the apps on it. A child started under `setsid` survived the same disconnect.
+
+**Choice.** The agent is started under `setsid`, its token still on standard input. A host that is done with it says `bye` on the control stream; a lane whose host went without a goodbye keeps its screen for 10 s, and the agent exits when no connection holds it and no screen is waited for. While it waits, the owner file's line is taken down, so another daemon may take the phone, and a host that comes back writes it again. A host that comes back claims the same lane and finds its hidden display as it left it. The hidden display's encoder is replaced for each video connection after its first: a codec gives its configuration once and a still screen gives it no frame, so a screenshot on a lane that had moved timed out until this (seen live, three times of three). The display goes from the old encoder's surface straight to the new one's, which makes it draw.
+
+**Limits.** An agent whose daemon was killed lives 10 s longer than before. `setsid` and the survival were seen on API 37 emulators; on API 26, on a vendor's Android and over a physical cable they are not proven.
+
+## D821. A call cut by a lost connection is run again only when that cannot do anything twice (2026-12-03, #11, extends D697, amends D741)
+
+**Choice.** Each request that reaches the device's input counts. A call whose connection was lost is run again, once, over a connection that answers, when the count has not moved since it began, or when running it twice ends the same (a call that only looks, `check`, `launch` with `restart`). Any other call fails `interrupted` and says where the device went: an action keeps D741's message, followed by `; moved from X to Y`, or `; the connection was lost and opened again` when the same connection came back; any other call says `moved from X to Y while this call was being carried out (...). What it sent may or may not have landed: `snapshot` before repeating it`. A `type` is answered by its field first (D740), read over whichever connection answers. A call that ends `interrupted` keeps the connection it ended with: letting go of one opened since the loss would say goodbye and end a lane's hidden screen (D820). Two losses that took 30 s to be told are told at once: a request made after the control stream ended fails without being written, and a `wait` whose connection goes reads the tree then and not at its time limit.
+
+**Measured** on 2026-12-03 before the last two: a tap's settle ran 30.4 s after the connection it used was gone, and a `wait` with a 30 s limit took 60.4 s to move.
+
+**Live** after the merge with D740 and D741 (API 37 emulator, two connections): 8 taps cut while they ran each failed `interrupted` naming the move, with one tap in the app's log; 10 `type`s cut while they ran each answered `ok` from the field, with the text in the log once.
+
+## D822. The reply that follows a move names it (2026-12-03, #11)
+
+**Choice.** The first reply after a device or lane was opened over another connection ends its summary with `moved from emulator-5558 to 127.0.0.1:5559` (`--json`: `moved`), once. If the hidden screen it had is not the one it has now, the line says the agent did not outlive the move and the screen is new and empty, so a lane that lost its apps never looks as if it kept them.
+
+## D823. While a call waits, a connection that stopped answering is given up if another still answers (2026-12-03, #11)
+
+**Seen** on an API 37 emulator on a Windows PC, reached also through a local proxy that stopped passing bytes and kept its sockets open, as a phone that walks out of Wi-Fi leaves them: `adb devices` went on listing the proxy as `device`, and a snapshot while idle, the next one, and a tap each ran past 150 s with the emulator's own connection idle beside them (three of three).
+
+**Choice.** While a call or a connect has waited 2 s on a device with more than one proven connection, the one in use and another are each asked to run `true`. When the other answers and the one in use has still not 3 s later, its control stream is severed: what waits on it fails as on a drop, and D821 decides whether the call runs again. A severed host sends no `bye`. That connection is tried last until adb lists a new one of its name. Both are asked together, so a device that is slow on every connection keeps the one it has.
+
+**Measured** the same way after: the idle snapshot answered in 5.7 s, the tap failed with `may or may not have landed` in 5.3 s with one tap in the app's log, and a wait ended in 8.2 s, 3.6 s after the text it waited for appeared. No connection was given up in 40 drops under guest loads up to 10.
+
+**Rejected.** A heartbeat every second on every device: with one connection there is nowhere to go, and D695 and the requests' own limits already end the call. A shorter silence: a loaded emulator's own replies run to seconds.
+
+**Limits.** A device with one connection waits as before (30 s past a request's own time). An adb shell already running over the dead connection (not a request to the agent) is not ended by this. Seen through a proxy on an emulator, not on a phone leaving Wi-Fi.
+
+## D824. A device is not started ahead of the first call about it (2026-12-03, #11)
+
+**Choice.** Nothing is started on a device because it appeared, whether or not phonedriver drove it before.
+
+**Why.** The most it could save is a connect: over 34 snapshots that had to connect on API 37 emulators on 2026-12-03 the connect took a median 3.4 s (0.5 to 6.6 s), once a session. Starting the agent unasked takes the device: it writes the owner line another daemon respects (D34), replaces an older agent, and runs a process and an encoder on a phone no one has asked about, against D696. Following a held device to its other connection (D819) is where a second connect was paid in the middle of work, and that is done.
+
+## D825. One allow reaches the device at most once (2026-12-03, #11, amends D31, D150, D531, D697 and D821)
+
+**Found.** A `launch --restart` is one of the calls run again after a lost connection (D697, and over another connection, D821), and it can carry the person's `Allow` for a tap one of its standing orders makes (D150). The rerun sent the same approval and the order tapped again. Within one call a button that came back after its tap was tapped again under the same `once`, up to the order's three. A replay of an exposed run sent an allowed tap a second time when a Simulator seemed to drop it (D531). Red on the fake: 26 of 36 cases of `guard_property::an_allow_reaches_the_device_once_whatever_is_lost_moved_or_back_on_screen`, up to 5 taps under one `once`; the replay case sent 2.
+
+**Choice.**
+
+- A `once` lets one held input of a call through. The next one in the same call (the button back on screen for an order, a second held tap of a `set`) is asked about.
+- A call in which the guard let a held input through, or a standing order tapped under `autonomous`, is not run again after a dropped or moved connection. It fails `interrupted` and says the input may or may not have landed. When nothing at all was sent since the call began, nothing was let through to the device, and it runs again as before.
+- A dropped `type` keeps D740: the Enter still owed is asked about on the screen that came back and sent under the same `once`; a retype whose focus tap was the held one asks again. A touch the device refused because a window appeared (D517) never landed and uses no allow.
+- A replay does not send again a Simulator tap whose reply says the person approved it, for once or for the session. The step fails and says so.
+
+**Why.** The person was asked about one tap. Whether the first one landed cannot be known once the connection is gone, and a tap that drew nothing may still have paid or deleted.
+
+**Rejected.** Running the launch again without the approval: its order would find the button, the guard would ask, and the person would read a question about a tap that may already have happened. Counting taps at the device: the daemon cannot read what landed.
+
+**Limits.** `autonomous` is not one allow: within a call an order may still tap a button that comes back, and a replayed Simulator tap under `autonomous` or `PHONEDRIVER_GUARD=off` that seems dropped is still sent again, since the replay is not told that it was one the guard would hold. `Allow for this session` covers later calls of its kind, as before. Proven on the fake device: no guarded button was tapped on a real one.
+
+**Proof.** `--test all guard_property::an_allow_reaches` (36 cases) and `guard::{legacy,mrtr}::an_allowed_tap_a_simulator_seems_to_drop_is_not_sent_again`, red then green. Breaks B11 and B12 of `verify-approval-guard`.
+
+## D826. A move never carries a secret onto an unencrypted transport (2026-12-03, #11, design only, iOS; extends D106)
+
+**Context.** Moving a held iPhone between the cable and Wi-Fi is not built. When it is, the two ends differ: on a Mac the runner's traffic over Wi-Fi is plain TCP, screens and typed text included (D106). On the cable it goes through usbmuxd, and off a Mac through the Wi-Fi pairing's encrypted tunnel.
+
+**Choice.** Each transport says whether it is encrypted. A call that carries `--secret` text, and would be served by moving from an encrypted transport to an unencrypted one, is refused instead of moved: nothing of it is sent over the new transport, and the reply says the phone moved to Wi-Fi, that this traffic is unencrypted on a Mac, and to plug the cable back or, to send it over Wi-Fi anyway, to make the call again. This covers a call in flight when the cable goes, a call that finds the cable gone and would open Wi-Fi, a rerun (D821, D825) and a batch or replay step. The refusal is the reply that names the move (D822). A later call is an ordinary call on Wi-Fi, under D106 as it stands.
+
+**Why.** The person who typed a password with the cable in chose that path. A move they did not ask for must not change who can read it.
+
+**Rejected.** Moving and warning in the reply: the secret has already crossed the network. Refusing every secret over Wi-Fi on a Mac: that is a change to D106, which a person who works without the cable has not asked for.
+
+**Limits.** Nothing is built on iOS. It needs `Call` to say it holds a secret before the first byte is sent, and the property in `verify-secrets` extended to a fake with two transports of different kinds.
+
 ## D775. A request's path is left out once a password or code field was on screen (2026-12-02)
 
 **Observed.** `logs --net` printed a path that held a password a person had typed on the phone. phonedriver never reads such text (the field shows dots), so D70's mask cannot know it. D651 closed this for `ghost` only.
@@ -9605,6 +9700,39 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Rejected.** A client with no limit for tests: a way to switch the limit off that only tests would use. Waiting the 10 s and 30 s out: 40 s on every run.
 
 **Proof.** Mac mini: each of the three install tests and the pairing test passed 200 of 200 alone and 200 of 200 ten at a time. `-p phonedriver-android` 260 passed, 0 failed, 40 ignored, and `-p phonedriver --lib wireless::` 11 passed (win-pc); workspace clippy is clean.
+
+## D888. A screen that is off is claimed to hide nothing and to have nothing over it (2026-12-03)
+
+**Found.** On the API 26 emulator (lock screen disabled), `press volume-up` and then `press lock` answered `ok pressed lock · another app (unknown) is over the screen`, in another run `(System UI)`, and a `snapshot` after any `press lock` said `secure content hidden` of the home screen.
+
+**Cause.** Android 8 goes on listing the app's windows with the screen off. The volume panel was still listed while it closed, once without its package. A screen that is off draws every window black, which `secure content hidden` is read from.
+
+**Choice.** The agent's `tree` reply carries `off: true` while the phone's own screen is off, except on a hidden display, which draws without it. On such a tree nothing is claimed to lie over the app or to be hidden, and a `snapshot` that lists elements adds `hint: the screen is off; any action wakes it first, such as `press home``.
+
+**Rejected.** Dropping the claim for `press lock` alone: the `snapshot` after it was as wrong. Ignoring windows with no package: a real overlay can have none (D777). Asking for the screen's state in a second request on every claim.
+
+## D890. A refused `profile new` lets go of the lane it took (2026-12-03)
+
+**Found.** A `profile new` refused by Android's limit of users left its lane leased to the caller with a hidden display on the device.
+
+**Choice.** When `profile new` was the call that took a device and connected it, and it is refused, the daemon releases the device. Every other refused call keeps it, as before: an agent that is refused usually corrects and calls again, a new connection costs seconds, another session could take the device in between, and an idle lease ends by itself (a command line's yields after 30 s, an MCP server's ends with `release` or its connection). A refused `profile new` leaves nothing to go on with: the lane is for the account that was not made.
+
+
+## D911. A crash a reply has named is not claimed again by a log read the push answered (2026-12-03)
+
+**Found.** With `PHONEDRIVER_CRASH_PUSH=1` on an API 37 emulator, a tap crashed the testbed and named the crash, and the `open` sent right after said `stopped during this action` with the same crash: 4 of 4. With the push off, 0 of 4. A 3 s pause between the two hid it.
+
+**Cause.** A read of the log reaches 2 s back before its call. While the watch covers it, it is answered from what was pushed, and such an answer names no process, which is how one crash is told from the next.
+
+**Choice.** For an answer with no process, the newest crash pushed of that app in the same words is looked up. If a reply has said it, the read names nothing; else it is marked as said. A later crash in the same words is a newer push and is named.
+
+## D912. An `open` stops waiting for an app to draw once the log says it crashed (2026-12-03, amends D511)
+
+**Found.** On an API 37 emulator, a link that crashes its app at start answered in 11 to 13 s, with the crash push on or off: the `open` waited the 10 s the handling app has to draw, then read the log.
+
+**Choice.** While that app has drawn nothing, the log is asked once a second whether it crashed since the link was sent. A crash ends the wait, and the reply no longer says that the app has not drawn yet and that a `snapshot` will read it once it has. Not on a Simulator, whose crash report comes late (D393), or an iPhone.
+
+**Seen.** 3.0 s, 3 of 3 with the push on and 3 of 3 with it off; a good link to a force-stopped app, 1.7 to 2.4 s.
 
 ## D881. The runner turns the device without waiting for the app to go idle (2026-12-03, amends D78)
 

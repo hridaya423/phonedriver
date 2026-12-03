@@ -84,7 +84,29 @@ impl Actor {
         let crash = read.crash?;
         match read.pid {
             Some(pid) if !self.crashes_said.insert((app.to_string(), pid)) => None,
+            None if !self.say_pushed(app, &crash) => None,
             _ => Some(crash),
+        }
+    }
+
+    /// Marks the newest crash pushed of `app` in these words as said, for a read of the log that names no process,
+    /// as one answered from what was pushed does not (decision D911). False when a reply had said it.
+    fn say_pushed(&mut self, app: &str, what: &str) -> bool {
+        let Some(faults) = self.faults() else {
+            return true;
+        };
+        let newest = faults
+            .borrow()
+            .of(&AppId(app.to_string()), kept(Instant::now()))
+            .rfind(|f| f.kind == Kind::Crashed && f.what == what)
+            .cloned();
+        match newest {
+            Some(fault) if self.faults_said.contains(&fault) => false,
+            Some(fault) => {
+                self.faults_said.push(fault);
+                true
+            }
+            None => true,
         }
     }
 

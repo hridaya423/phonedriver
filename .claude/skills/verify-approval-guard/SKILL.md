@@ -5,7 +5,7 @@ description: Use when a change touches the approval guard (D27, D31): guard.rs, 
 
 # Verify the approval guard
 
-**Promise.** A tap, or `type --submit`, on a button that spends money, deletes an account, or is in a category the human opted into (`PHONEDRIVER_ASK`) never reaches the device without the human's answer through MCP elicitation, unless `autonomous` or `PHONEDRIVER_GUARD=off`. `Allow` covers exactly the one held step. `Allow for this session` covers that category only. Decline or dismiss taps nothing. In a `batch`, the steps before a held step run once, the held step runs at most once and only after Allow, and the batch goes on from the held step. On protocol 2026-07-28 a stale or mismatched retry never taps a guarded step.
+**Promise.** A tap, or `type --submit`, on a button that spends money, deletes an account, or is in a category the human opted into (`PHONEDRIVER_ASK`) never reaches the device without the human's answer through MCP elicitation, unless `autonomous` or `PHONEDRIVER_GUARD=off`. `Allow` covers exactly the one held step. `Allow for this session` covers that category only. Decline or dismiss taps nothing. In a `batch`, the steps before a held step run once, the held step runs at most once and only after Allow, and the batch goes on from the held step. On protocol 2026-07-28 a stale or mismatched retry never taps a guarded step. One `Allow` reaches the device at most once, whatever the daemon runs again after a lost or moved connection, however often a standing order finds the button, and when a replayed Simulator tap seems dropped (D825).
 
 **Harm if it breaks.** An agent places an order, sends money or deletes an account on someone's phone without their word.
 
@@ -22,6 +22,7 @@ A TLA+ model of `held_batch` was considered and not written: the retry state is 
 | `a_guarded_step_reaches_the_device_only_after_the_humans_answer` | 1 to 3 calls (`batch` of 1 to 5 steps, `tap`, `type --submit`, optionally `autonomous`) with a scripted human (allow, session, decline, cancel, bare accept, junk, none) and an ask set, on 2025-11-25 (human asked over the open connection) and 2026-07-28 (question returned, client calls again). Compares the fake device's input log and the prompts shown against the oracle. | `guard.rs`: `classify`, `guarded`, `asks`, `stance`, `submit_button`. `actor.rs`: `guard_tap`, `guard_submit`, `guard_button`, `batch` (the `i == 0` approval rule). `mcp.rs`: `guarded`, `guarded_batch`, `call_guarded`, `decision`, `commitment`. `commands.rs`: `run_batch`. |
 | `a_stale_or_mismatched_retry_of_a_batch_never_taps_a_guarded_step` | 2026-07-28 only, raw `call_tool_once` with hand-built `input_responses`: a pool of 1 to 3 batches, then random calls, retries with any answer (also for the wrong batch, twice, or with no question open) and call-then-answer pairs. Checks no guarded step is tapped without a matching open question, and a retry that follows its own question resumes exactly at the held step. | `mcp.rs`: `held_batch`, the retry block at the top of `guarded_batch`, `held_step`. |
 | `every_answer_to_every_kind_of_held_input_on_both_protocols` | Exhaustive in its bound, about 3 seconds: 5 held inputs (a payment tap, a send tap with send asked, `type --submit`, two batches) x 7 clients (each of the 6 answers, and one that cannot ask) x 2 protocols, each called twice. It exists because the random properties miss a rare answer on a rare path; the first scratch break of this skill was one. | Same as the first row. |
+| `an_allow_reaches_the_device_once_whatever_is_lost_moved_or_back_on_screen` | Exhaustive in its bound, 36 cases: a `launch --restart` carrying `dismiss:"Delete account"`, held, then sent with `once`, `session` or `autonomous`, over one connection or two (D821), the reply to the tap lost never, once or every time, and the button back on screen after the tap or not. Counts the taps on both connections. | `daemon/mod.rs`: the repeat after a drop (D697). `actor.rs`: `carry`, `handle`. `actor/approval.rs`: `guard_button`. `actor/orders.rs`: `dismiss_all`. |
 | `f1_*`, `f2_*` (ignored) | Deterministic reproductions of open findings, see below. | `mcp.rs`: `guarded` (retry with an answer), `guarded_batch` (`held_batch.take()`). |
 
 Support code: `crates/cli/tests/support/guard_rig.rs` (screens `checkout()` and `composer()`, daemon and `FakeDevice` rig; `tests/guard.rs` uses it too). The 2026-07-28 client must be started with `ClientLifecycleMode::Discover`; `.serve(..)` always negotiates 2025-11-25, whatever version `get_info` names (see F3). The retry property fails with "finished without asking" if the Discover handshake is lost, so a silent downgrade to the old path cannot go unseen.
@@ -53,8 +54,11 @@ Support code: `crates/cli/tests/support/guard_rig.rs` (screens `checkout()` and 
 
 2026-12-02, D691: the batch loop (`actor/wait.rs`) writes `after_new_screen` onto the touches a later step left for the trace, after the step ran. Which taps are held and what an answer covers are unchanged. `--test all -- guard:: guard_property::` passed on win-pc. The sync commit is not moved.
 
+2026-12-03, `roaming` (D819 to D823, `actor.rs`, `daemon/mod.rs`, `daemon/stop.rs`, `core/device.rs`): a call whose connection went is run once more over another connection of the phone only when no request that can reach input was let through since it began (`Stoppable`'s count), or when running it twice ends the same (the set D697 already repeats). So a held step that is rerun had not been sent. On win-pc, tree 27a3bf39: `PROPTEST_CASES=60 --test all guard_property::` 16 passed (642 s), and break B1 failed 12 of 16 there. The property drops no connection. The sync commit is not moved.
+
 2026-12-03, D851 and D852: a tap or `type --into` may now aim below the status bar (inside the same element) and may hide the keyboard and resolve the same ref on a fresh screen. Both happen before `guard_tap` and `guard_submit`, which read the element and the screen found after them; hiding the keyboard is the `press hide-keyboard` input. `--test guard` and `guard_property` passed in the whole runs on the Mac mini and win-pc. The property's screens have no keyboard or bar, and no break was run. The sync commit is not moved.
 
+2026-12-03, D825 (`actor.rs`: `carry`, `handle`; `actor/approval.rs`: `guard_button`; `actor/orders.rs`; `actor/act.rs`; `actor/typing.rs`; `commands.rs`: the replay resend): one `once` reaches the device at most once. The property gained the exhaustive drop, move and return cases (red on 26 of 36 before the fix). On win-pc: `PROPTEST_CASES=60 --test all guard_property::` 17 passed (1401 s, beside another build); `--test all -- guard:: guard_property:: replay:: roaming:: expect:: daemon:: secret` 665 passed; breaks B11 and B12 failed the new case and B1 failed 3 of 17. The sync commit is not moved.
 
 When you finish a change, run:
 
@@ -100,6 +104,8 @@ To see the check fail on purpose: `python3 .claude/skills/verify-approval-guard/
 | B7 `type --submit` not guarded | both |
 | B8 opt-in categories ignored | both |
 | B9 a dismissed prompt taps, single `tap` on the open connection | first and the exhaustive one |
+| B11 a used `once` covers the next held input (`actor/approval.rs`) | the D825 exhaustive one |
+| B12 a call the guard let through is run again after a drop (`actor.rs`) | the D825 exhaustive one |
 
 Before a commit that touches the covered files, run at least one break whose area you changed and confirm it still fails. A check that cannot fail is dead.
 

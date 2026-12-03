@@ -202,6 +202,7 @@ pub struct FakeDevice {
     launch_lasts: Mutex<Duration>,
     tree_takes: Duration,
     stall: Mutex<Duration>,
+    severed: watch::Sender<bool>,
     notice: Option<&'static str>,
     secure_hidden: std::sync::atomic::AtomicBool,
     networks: Mutex<Vec<NetworkView>>,
@@ -361,6 +362,7 @@ impl FakeDevice {
             launch_lasts: Mutex::new(Duration::ZERO),
             tree_takes: Duration::ZERO,
             stall: Mutex::new(Duration::ZERO),
+            severed: watch::Sender::new(false),
             notice: None,
             secure_hidden: Default::default(),
             networks: Mutex::new(Vec::new()),
@@ -1270,6 +1272,10 @@ impl Device for FakeDevice {
         std::mem::take(&mut *lock(&self.remarks))
     }
 
+    fn sever(&self) {
+        self.severed.send_replace(true);
+    }
+
     async fn tree(&self) -> Result<RawTree> {
         lock(&self.order).push("tree");
         lock(&self.reads_may_rest).push(self.looking.load(std::sync::atomic::Ordering::SeqCst));
@@ -1297,7 +1303,13 @@ impl Device for FakeDevice {
         }
         let stall = *lock(&self.stall);
         if !stall.is_zero() {
-            tokio::time::sleep(stall).await;
+            let mut severed = self.severed.subscribe();
+            tokio::select! {
+                () = tokio::time::sleep(stall) => {}
+                _ = severed.wait_for(|severed| *severed) => {
+                    return Err(Error::DeviceGone { id: self.info.id.clone() });
+                }
+            }
         }
         read
     }

@@ -17,6 +17,8 @@ pub struct RawTree {
     pub cut: bool,
     /// The device read no elements because a service did not answer (decision D265).
     pub unread: Option<Unread>,
+    /// The phone's own screen, which this tree was read from, was off.
+    pub screen_off: bool,
 }
 
 /// Why an iPhone with nothing installed gave no elements: the accessibility service named the app in front and did
@@ -407,6 +409,7 @@ impl RawTree {
             outside: Vec::new(),
             cut: wire.cut,
             unread: None,
+            screen_off: false,
         })
     }
 

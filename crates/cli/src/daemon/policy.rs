@@ -356,9 +356,15 @@ impl DeviceSource for Gated {
         let Some(wanted) = requested else {
             return self.list().await;
         };
-        match self.inner.list_for(requested).await {
+        let rules = self.policy.rules()?;
+        let left_out = |id: &str| rules.hides_by_id(id);
+        match self.inner.list_for_asking(requested, &left_out).await {
             Ok(mut list) => {
-                list.retain(|l| names(&l.id, lane_of(wanted).0) || called(l, lane_of(wanted).0));
+                let name = lane_of(wanted).0;
+                let other = self.inner.same_as(name);
+                list.retain(|l| {
+                    names(&l.id, name) || called(l, name) || other.as_ref() == Some(&l.id)
+                });
                 self.visible(list).await
             }
             Err(Error::NoDevice {
@@ -412,6 +418,30 @@ impl DeviceSource for Gated {
 
     fn unanswered(&self, id: &str) -> Option<String> {
         self.inner.unanswered(id)
+    }
+
+    fn same_as(&self, requested: &str) -> Option<String> {
+        self.inner.same_as(requested)
+    }
+
+    fn over(&self, id: &str) -> Option<String> {
+        self.inner.over(id)
+    }
+
+    async fn can_move(&self, id: &str) -> bool {
+        self.inner.can_move(id).await
+    }
+
+    async fn stalled(&self, id: &str) {
+        self.inner.stalled(id).await
+    }
+
+    async fn is_gone(&self, id: &str) -> bool {
+        self.inner.is_gone(id).await
+    }
+
+    fn also(&self, id: &str) -> Vec<String> {
+        self.inner.also(id)
     }
 
     /// The name is resolved against the devices that may be started before anything is started, so a hidden

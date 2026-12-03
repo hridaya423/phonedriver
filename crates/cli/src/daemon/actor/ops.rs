@@ -1568,7 +1568,7 @@ impl Actor {
             Some(l) => (
                 l.device.info().clone(),
                 l.screen(),
-                l.device.secure_content_hidden(tree),
+                !tree.screen_off && l.device.secure_content_hidden(tree),
                 l.device.notice(),
             ),
             None => return Rendered::build(Vec::new(), &[], Header::default()),

@@ -162,6 +162,9 @@ pub fn covering(
 /// The first window over the front application window that is not the keyboard, an alert, a bar or the app's own,
 /// and that is worth saying to be over the screen.
 pub fn over_front(tree: &RawTree, screen: Size) -> Option<Cover> {
+    if tree.screen_off {
+        return None;
+    }
     let front = front_window(tree, screen)?;
     over(tree, screen, front.id, |w| !is_taskbar(tree, w, screen)).map(|w| cover(tree, w))
 }

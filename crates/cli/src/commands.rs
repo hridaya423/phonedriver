@@ -4876,6 +4876,15 @@ fn device_table(result: &Value) -> String {
     let mut rows = vec![head.into_iter().map(String::from).collect::<Vec<_>>()];
     let mut silent = Vec::new();
     for d in devices {
+        if let Some(way) = &d.over {
+            silent.push(format!("{} is driven over {way}", d.id));
+        } else if !d.also.is_empty() {
+            silent.push(format!(
+                "{} is also connected as {}",
+                d.id,
+                d.also.join(", ")
+            ));
+        }
         if let Some(why) = &d.not_answering {
             silent.push(format!("{} is not answering: {why}", d.id));
         }
@@ -6133,6 +6142,15 @@ impl Replay {
                                         ));
                                         r["changed"] = json!(true);
                                         Ok(r)
+                                    }
+                                    Ok(Touch::Dropped)
+                                        if r["summary"].as_str().is_some_and(|s| {
+                                            s.contains("approved by the human")
+                                        }) =>
+                                    {
+                                        Err(refused(
+                                            "the tap the person allowed drew nothing; it is not sent again, because it may have done what it was allowed to do: `snapshot` to see, and replay from this step with a new approval if it did not",
+                                        ))
                                     }
                                     Ok(Touch::Dropped) => Replay::act(
                                         client,

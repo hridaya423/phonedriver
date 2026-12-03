@@ -37,6 +37,9 @@ final class Ops {
                 if (Lane.here().hidden == null && !tree.optBoolean("same")) {
                     tree.put("nav", DeviceState.navigation());
                 }
+                if (Lane.here().hidden == null && Accessibility.dark()) {
+                    tree.put("off", true);
+                }
                 return tree;
             }
             case "gesture":
