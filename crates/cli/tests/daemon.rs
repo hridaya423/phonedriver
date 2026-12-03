@@ -48,6 +48,7 @@ struct FakeSource {
     devices: Mutex<Vec<(Listed, Arc<FakeDevice>)>>,
     off: Mutex<Vec<DeviceSummary>>,
     never_connects: std::sync::atomic::AtomicBool,
+    connects: std::sync::atomic::AtomicUsize,
 }
 
 impl FakeSource {
@@ -74,6 +75,7 @@ impl FakeSource {
             )]),
             off: Mutex::new(vec![]),
             never_connects: Default::default(),
+            connects: Default::default(),
         });
         (source, fake)
     }
@@ -92,6 +94,8 @@ impl DeviceSource for FakeSource {
     }
 
     async fn connect(&self, id: &str) -> Result<Arc<dyn Device>, Error> {
+        self.connects
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if self
             .never_connects
             .load(std::sync::atomic::Ordering::SeqCst)
@@ -5110,6 +5114,7 @@ async fn a_launch_whose_app_crashed_at_start_says_so_with_the_crash() {
     fake.answer_logs(phonedriver_core::device::LogReply {
         text: String::new(),
         crash: Some("java.lang.IllegalStateException: no config".into()),
+        pid: None,
     });
     let (d, _home) = daemon(source);
     let r = ok(
@@ -5147,6 +5152,7 @@ async fn a_simulator_launch_whose_app_crashed_at_start_names_the_crash_and_not_a
     fake.answer_logs(phonedriver_core::device::LogReply {
         text: String::new(),
         crash: Some("EXC_BREAKPOINT (SIGTRAP) in AppDelegate.start()".into()),
+        pid: None,
     });
     let (d, _home) = daemon(source);
     let r = ok(
@@ -5193,6 +5199,7 @@ async fn a_simulator_launch_looks_a_moment_for_a_crash_report_that_macos_writes_
         late.answer_logs(phonedriver_core::device::LogReply {
             text: String::new(),
             crash: Some("EXC_BAD_ACCESS (SIGSEGV) in Late.start()".into()),
+            pid: None,
         });
     });
     let (d, _home) = daemon(source);
@@ -5255,6 +5262,7 @@ async fn launch_gone_during_settle(crash: Option<&str>) -> Value {
     fake.answer_logs(phonedriver_core::device::LogReply {
         text: String::new(),
         crash: crash.map(String::from),
+        pid: None,
     });
     let crashing = Arc::downgrade(&fake);
     fake.on_launch(move |app| {
@@ -5343,6 +5351,7 @@ async fn launch_under(dialog: RawTree, quits: bool) -> Value {
     fake.answer_logs(phonedriver_core::device::LogReply {
         text: String::new(),
         crash: Some("java.lang.RuntimeException: shell-induced crash".into()),
+        pid: None,
     });
     fake.on_launch(move |_| Some(vec![dialog.clone()]));
     let (d, _home) = daemon(source);
@@ -7805,6 +7814,114 @@ async fn a_dialog_that_closes_is_told_as_the_screen_being_back_not_as_a_new_scre
     );
 }
 
+/// A screen, a dialog over it, and the screen back, as an app that crashes lands on one the agent has seen.
+async fn crash_back_to_a_seen_screen(
+    replies: usize,
+) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir, Vec<Value>) {
+    let screen = || {
+        tree(&[
+            "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight",
+        ])
+    };
+    let mut trees = vec![screen()];
+    for turn in 0..replies {
+        let next = || {
+            if turn % 2 == 0 {
+                dialog_tree()
+            } else {
+                screen()
+            }
+        };
+        trees.extend((0..4).map(|_| next()));
+    }
+    let (source, fake) = FakeSource::with(trees);
+    let (d, home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let pusher = tokio::spawn({
+        let fake = fake.clone();
+        async move {
+            for seq in 1..60 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                fake.push_frame(big_frame(seq));
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
+        }
+    });
+    let mut said = Vec::new();
+    for turn in 0..replies {
+        if turn == 1 {
+            fake.answer_logs(phonedriver_core::device::LogReply {
+                text: String::new(),
+                crash: Some("java.lang.IllegalStateException: planted".into()),
+                pid: Some(41),
+            });
+        }
+        said.push(ok(&d, "default", "act", tap_point(10.0, 10.0)).await);
+    }
+    pusher.abort();
+    (d, fake, home, said)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_crashes_back_to_a_screen_the_agent_has_seen_names_the_crash() {
+    let (_d, _fake, _home, said) = crash_back_to_a_seen_screen(2).await;
+    let back = &said[1];
+    assert_eq!(back["observation"]["kind"], "diff", "{back}");
+    assert_eq!(
+        back["crashed"]["what"], "java.lang.IllegalStateException: planted",
+        "{back}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_crash_one_reply_has_named_is_not_said_again_by_the_next_action() {
+    let (_d, _fake, _home, said) = crash_back_to_a_seen_screen(4).await;
+    assert!(said[1]["crashed"].is_object(), "{}", said[1]);
+    for later in &said[2..] {
+        assert!(later["crashed"].is_null(), "{later}");
+    }
+}
+
+/// A phone on `com.example` that is on the home screen from its third read on, with a crash in its log.
+async fn crashes_under_a_wait(then: RawTree) -> (Arc<Daemon>, tempfile::TempDir) {
+    let app = || tree_of("com.example", &["Loading"]);
+    let (source, fake) = FakeSource::with(vec![app(), app(), then]);
+    let (d, home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.answer_logs(phonedriver_core::device::LogReply {
+        text: String::new(),
+        crash: Some("java.lang.IllegalStateException: planted".into()),
+        pid: Some(41),
+    });
+    (d, home)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_the_app_crashes_out_of_names_the_crash() {
+    let launcher = || tree_of("com.launcher", &["Gmail"]);
+    for condition in [
+        json!({"gone": {"text": "Loading"}}),
+        json!({"appears": {"text": "Gmail"}}),
+    ] {
+        let (d, _home) = crashes_under_a_wait(launcher()).await;
+        let p = json!({"condition": condition, "timeout_ms": 2000});
+        let r = ok(&d, "default", "wait", p).await;
+        assert_eq!(r["crashed"]["app"], "com.example", "{r}");
+    }
+    let (d, _home) = crashes_under_a_wait(launcher()).await;
+    let p = json!({"condition": {"appears": {"text": "Done"}}, "timeout_ms": 2000});
+    let e = err(&d, "default", "wait", p).await;
+    assert_eq!(e.data["fault"]["app"], "com.example", "{}", e.data);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_that_ends_in_the_app_it_began_in_reads_no_crash() {
+    let (d, _home) = crashes_under_a_wait(tree_of("com.example", &["Done"])).await;
+    let p = json!({"condition": {"appears": {"text": "Done"}}, "timeout_ms": 2000});
+    let r = ok(&d, "default", "wait", p).await;
+    assert!(r["crashed"].is_null(), "{r}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn press_hide_keyboard_with_no_keyboard_sends_nothing_because_back_would_leave_the_screen() {
     let (source, fake) = FakeSource::with(vec![ime_tree(false)]);
@@ -8492,6 +8609,7 @@ fn physical() -> (Arc<FakeSource>, Arc<FakeDevice>) {
         )]),
         off: Mutex::new(vec![]),
         never_connects: Default::default(),
+        connects: Default::default(),
     });
     (source, fake)
 }
@@ -8736,6 +8854,53 @@ async fn an_install_over_the_app_in_front_that_never_comes_back_says_so() {
         summary.ends_with("; it was the app in front (com.example) and was not back after 20 s: `snapshot` shows the screen now"),
         "{summary}"
     );
+}
+
+fn connects(source: &FakeSource) -> usize {
+    source.connects.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_install_the_connection_dropped_out_of_says_what_it_found_and_connects_again() {
+    let (source, fake) = replacing_the_front_app(Some(6));
+    fake.set_install_cut(Some(&["com.example"]));
+    let (d, _home) = daemon(source.clone());
+    let r = install_apk(&d).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("installed (it replaced an app already there")
+            && summary.contains("; the connection dropped during the install, and com.example was found installed once the device was back; it was the app in front (com.example)"),
+        "{summary}"
+    );
+    assert_eq!(connects(&source), 2, "the old connection is dead");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_drops_while_the_replaced_app_is_waited_for_is_made_again() {
+    let (source, fake) = replacing_the_front_app(Some(6));
+    fake.set_drops_after_install();
+    let (d, _home) = daemon(source.clone());
+    let r = install_apk(&d).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(summary.ends_with("and it is on screen again"), "{summary}");
+    assert_eq!(connects(&source), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_call_after_an_install_that_lost_the_device_connects_again() {
+    let (source, fake) = replacing_the_front_app(None);
+    fake.set_install_cut(None);
+    let (d, _home) = daemon(source.clone());
+    let e = err(
+        &d,
+        "default",
+        "app",
+        json!({"action": "install", "path": "/tmp/a.apk"}),
+    )
+    .await;
+    assert_eq!(e.code, -32025, "{e:?}");
+    ok(&d, "default", "snapshot", json!({})).await;
+    assert_eq!(connects(&source), 2);
 }
 
 #[tokio::test]
@@ -11172,6 +11337,7 @@ mod jumps {
         fake.answer_logs(phonedriver_core::device::LogReply {
             text: String::new(),
             crash: Some("java.lang.IllegalStateException: no config".into()),
+            pid: None,
         });
         let (d, _home) = daemon(source);
         let r = ok(

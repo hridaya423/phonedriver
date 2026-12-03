@@ -34,7 +34,11 @@ impl Actor {
             since: began.elapsed() + CRASH_MARGIN,
             crashes: true,
         };
-        let mut crash = device.logs(&asked).await.ok().and_then(|r| r.crash);
+        let mut crash = device
+            .logs(&asked)
+            .await
+            .ok()
+            .and_then(|r| self.unsaid_crash(&app.0, r));
         // An alert on the home screen may be the system still asking about the link.
         let gone = simulator
             && on_home

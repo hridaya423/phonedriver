@@ -457,6 +457,7 @@ impl Actor {
             _ => None,
         };
         let hung = self.until_unanswering(on.as_deref());
+        let began = Instant::now();
         let waited = {
             let waiting = Box::pin(self.wait_on(s, &condition, p));
             tokio::select! {
@@ -465,7 +466,7 @@ impl Actor {
                 result = waiting => Ok(result),
             }
         };
-        let result = match waited {
+        let mut result = match waited {
             Ok(result) => result?,
             Err((app, what)) => {
                 s.unsure = true;
@@ -482,6 +483,15 @@ impl Actor {
                 });
             }
         };
+        if let Some(app) = on.as_deref().filter(|_| result.crashed.is_none()) {
+            let left = result
+                .observation
+                .header
+                .app
+                .as_ref()
+                .is_none_or(|now| now.id != app);
+            result.crashed = self.crashed_in_wait(app, left, began).await;
+        }
         step["summary"] = json!(match condition {
             WaitCondition::Log(_) => "a log line matched".to_string(),
             WaitCondition::Notification(_) => "a notification matched".to_string(),
@@ -969,8 +979,18 @@ impl Actor {
                         let kind = if front.call { Took::Call } else { Took::App };
                         format!("; {}", self.took_words(kind, front.package.as_deref()))
                     });
+                let waited_ms = started.elapsed().as_millis() as u32;
+                let app = s.last.as_ref().and_then(|last| last.header.app.as_ref());
+                let crashed = match app.map(|app| app.id.clone()) {
+                    Some(app) => {
+                        let left = front.package.as_deref() != Some(app.as_str());
+                        self.crashed_in_wait(&app, left, started).await
+                    }
+                    None => None,
+                };
+                self.owed = crashed;
                 return Err(Error::Timeout {
-                    waited_ms: started.elapsed().as_millis() as u32,
+                    waited_ms,
                     condition: format!(
                         "{} to {}{}",
                         describe(target),

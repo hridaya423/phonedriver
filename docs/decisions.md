@@ -8803,6 +8803,94 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Reopen if.** The walk of the tree stops costing a round trip per attribute (the 36-element screen took about 45 messages and 0.4 to 0.6 s).
 
+## D782. An install the connection dropped out of is settled by the package list (2026-12-03)
+
+**Observed** (API 37 emulator). `adb -s <serial> reconnect` while `apps install` ran: 50 ms into `pm install` the command's stream ended with exit 255 and the app was replaced all the same. The reply was ``connection error: `pm install -r ...` ended without an exit code``, or `adb refused ... device not found`, with a `doctor` hint, for installs that had landed in 5 of 5 tries on the old binary. An `.apk` that does not parse answered ``said:`` with nothing after it: Android prints that reason to stderr. A drop after `pm` had answered, while D776 waited for the replaced app, asked the dead connection for 20 s and said the app was not back, while it was on the screen.
+
+**Choice.** The install reads `pm list packages -f` before and after; Android gives an apk a new path on every install. A stream that ends without `pm`'s answer is followed by reading the list every 500 ms: a changed path means it landed, and the reply is `ok` and says so; no change 10 s after the device answers is refused as not shown to have landed; no answer for 30 s is refused as not known. A failure before `pm install` began says nothing was installed. A refusal by `pm` gives its reason from stdout or stderr. None of these suggests `doctor`. After a drop the daemon connects again before it looks at the app in front, during D776's wait too.
+
+**Limits.** Another package installed or updated in the same seconds would be listed with it; the reply names what it found. An app large enough to still be installing 10 s after the device answers is reported as not shown, which the words say.
+
+**Proof.** `-p phonedriver-android --test all adb_fake_server::an_install_` (five tests), `-p phonedriver --test all daemon::an_install_the_connection_dropped`, `daemon::the_call_after_an_install_that_lost`, `daemon::a_connection_that_drops_while_the_replaced_app`. Live, API 37: with the reconnect 0.9 to 2.0 s into the call the new binary answered `ok installed` and the testbed took the next tap, `lastUpdateTime` changed, 4 of 4; at 0.25 s it answered that nothing was installed and the time had not changed.
+
+## D783. A crash is named by the action that caused it, once (2026-12-03, amends D58)
+
+**Observed** (API 37 emulator, crash push off, the default). The testbed's `ghost` tab, `tap Crash`: the reply was `the screen before the last one is back, unchanged` with no `crashed:`, and the `open` 2 s later, which worked, answered `crashed: ... stopped during this action: ... planted crash`. 2 of 2, then 2 of 3 in a second sitting. D58 reads the log after an action that ends on a new screen; a reply that says an earlier screen is back is a diff, so no read was made, and the next action's read reaches 2 s back.
+
+**Choice.** A screen that is back counts as a new one for the read. `LogReply` carries the crashed process's id where the log names it (Android), and a reply does not name a crash of a process an earlier reply of this device named. A dialog that closes is also a screen that is back, so it now costs the read (70 to 100 ms, D58).
+
+**Limits.** A crash after which the app shows the very same screen is still not read. The reply of a crash between two calls still says `during this action` when it was under 2 s before. A launch's own read at start is not filtered by process.
+
+**Proof.** `--test all daemon::a_tap_that_crashes_back_to_a_screen` and `daemon::a_crash_one_reply_has_named`, red then green; `-p phonedriver-android --lib logs::`. Live, emulator-5558, crash push off: the old binary named it on the tap 0 of 2 times it came back to a seen screen and claimed it on the next `open` both times; the new one named it on the tap 3 of 3 and on no `open`.
+
+## D784. A lane's taskbar is not said to be over the app (2026-12-03)
+
+**Observed** (API 37 emulator, lanes). 3 of 3 lane launches answered `ok restarted ... another app (the home screen) is over the screen`, and 4 of 5 in a sitting at guest load 5 to 7. The traced window list (D777) shows the launcher's `system` window along the bottom 50 to 56 pt, holding `id/back`, `id/home` and `id/recent_apps`: the taskbar Android 17 draws on a second display for a few seconds after a launch. 8 s later it was gone. A third instance of it held one node.
+
+**Choice.** A bar along the bottom that holds Back and Home, or nothing to read or act on, is not named as a cover. A tap aimed into it is still refused, as before: it would press the bar and not the app.
+
+**Limits.** API 37 emulator only. A tablet's taskbar is the same window and is no longer named either. A launcher window along the bottom with its own controls and no Back and Home is still named.
+
+**Proof.** `-p phonedriver-core --lib taken::tests::the_taskbar_a_second_display_gets`, red without the rule and green with it. Live, emulator-5558 with software rendering, lane `+a`, old and new binary in turn: the old one named the home screen on 3 of 3 launches and the tap after each, the new one on 0 of 3.
+
+## D827. A hidden display's taskbar gives no elements (2026-12-03, amends D784)
+
+**Observed** (API 37 emulators, lanes). A flow saved with `+a launch --restart` then `tap b3`, a button that changes nothing on screen, held `"changed":true` in 2 of 3 recordings: the reply's diff was `- @e1 @e2 @e3 @e4 @e5 @e6`, the taskbar going away (Back, Home, Recents, Apps list, Taskbar Divider, a pinned app). `replay` then failed `step 2 of 2 (tap "b3") failed: it changed nothing this time; when it was saved it changed the screen`, once in 3, and a two-lane scene failed the same way earlier in the sitting. It also moved every ref of the app by 6.
+
+**Choice.** A tree read from a hidden display (a lane, or `--display hidden`) loses the nodes of a taskbar as D784 knows it. The window stays in the tree, so a tap aimed into it is still refused. The phone's own display is untouched: a tablet's taskbar there is persistent and holds the person's apps.
+
+**Limits.** The apps pinned on a hidden display's taskbar cannot be named; `launch` opens them. A flow saved before this with a taskbar-only change fails `replay` every time instead of some of the time: save it again.
+
+**Proof.** `-p phonedriver-core --lib taken::tests::a_second_displays_taskbar_gives_no_elements`. Live, emulator-5558, old and new binary in turn at guest load 3.7 to 6.4: right after a lane launch the old one listed the taskbar's elements in 8 of 8, the new one in 0 of 8. The saved tap held `"changed":true` 2 of 3 times with the old binary and one of those flows failed `replay`; the new one saved `false` 3 of 3 and replayed 3 of 3. A tap at 205,895 under the bar was refused by both.
+
+## D828. A wait names a crash that took its app away (2026-12-03, amends D58)
+
+**Observed** (API 37 emulator, `am crash` 4 s into a wait on the testbed). `wait gone:Crash` answered `ok "Crash" is gone after 2 tree reads` and showed the home screen, with no `crashed:`, with crash push on and off, 2 of 2 each. `wait "never shown"` timed out saying `another app took the screen (the home screen)`. D58 reads the log after an action; a wait read nothing.
+
+**Choice.** A screen wait (`settled`, a text or ref to appear or to go) that ends outside the app the session was on reads that app's log, or takes what the device pushed of it (D682), and says the crash: in the reply's `crashed`, or, on a timeout, as a failed action does (D835), in `data.fault`, printed after the hint. The timeout's message is unchanged, since scripts and replay match it. A wait that ends in the same app reads nothing.
+
+**Limits.** A crash after which the same app is in front again is not read. A wait for a log line, a notification, a request, the VPN or a person reads no crash log.
+
+**Proof.** `--test all daemon::a_wait_the_app_crashes_out_of_names_the_crash` (red: `"Loading" is gone` with no `crashed`) and `daemon::a_wait_that_ends_in_the_app_it_began_in_reads_no_crash`. Live, emulator-5566, the testbed's Crash button pressed by `input tap` 4 s into a wait, old and new binary, crash push off and on: `wait gone:Crash` and a timing-out wait named the crash 0 of 4 times on the old binary and 4 of 4 on the new one; with Home pressed instead, neither named anything (4 of 4 new).
+
+## D829. An empty `PHONEDRIVER_SECRET` counts as not set (2026-12-03, amends D16)
+
+**Observed** (API 26 emulator, a script of mine that set the variable to nothing). `type --secret` with `PHONEDRIVER_SECRET=` and the secret on stdin refused: `the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is not set`. Stdin was never read.
+
+**Choice.** An empty variable is read past, and stdin gives the secret. The refusal says `empty or not set`.
+
+**Proof.** `--test all cli::an_empty_phonedriver_secret_leaves_stdin_to_give_the_secret`, red with that refusal and green after; `--test all -- cli:: secret` 91 passed.
+
+## D830. Android 8's connectivity dump is read (2026-12-03, amends D99)
+
+**Observed** (API 26 emulator). `network` answered `no network is up` while `dumpsys connectivity` listed Wi-Fi (the default) and cellular. Android 8 writes `ni{[type: WIFI[], state: CONNECTED/CONNECTED, ...]}` where later releases write `ni{WIFI CONNECTED extra: }`, and the parser took only the later form.
+
+**Choice.** Both forms count as connected. A VPN's owner is cut at the first comma, which the older form would run past.
+
+**Limits.** No VPN was run on API 26: its owner and user ids may be reported as not given.
+
+**Proof.** `-p phonedriver-android --lib network::tests::android_8s_dump`, red `no network`, with the emulator's own dump as the fixture. Live: the old binary `no network is up`, the new one `101 wifi (default) on wlan0` and `100 cellular on radio0`.
+
+## D831. Demo mode is refused where SystemUI does not say it is on (2026-12-03, amends D315)
+
+**Observed** (API 26 emulator). `demo on` answered `connection error: demo: the device said ` and `doctor` as the hint: Android 8's `cmd statusbar` has no `send-disable-flag`. `demo` then said dressing was left on by an earlier daemon, and `demo off` failed the same way. Its SystemUI also prints no `isInDemoMode=`, so `on` could never have been confirmed.
+
+**Choice.** `on` reads the bar first and refuses, with nothing changed and nothing written down, where SystemUI's dump has no `isInDemoMode=` line. The hint now says a newer Android (D315's said any Android device).
+
+**Limits.** Releases between API 26 and 37 were not tried; the rule goes by the line, not by the version.
+
+**Proof.** `-p phonedriver-android --lib demo::tests::a_system_ui_that_does_not_say`. Live, API 26: the new binary refused `demo on` and `env set demo=on`, `sysui_demo_allowed` stayed unset, and a screenshot showed the real status bar.
+
+## D832. A missing `cmd` service is a refusal (2026-12-03, amends D486 and D488)
+
+**Observed** (API 26 emulator). `cmd location` and `cmd connectivity airplane-mode` print `No shell command implementation.` and exit 0. `location 37.7749,-122.4194` first allowed the shell to mock locations, then failed saying the device does not show the place; `network offline` failed `the device did not turn airplane mode on`. Both hinted at `doctor`.
+
+**Choice.** `location` asks `cmd location help` before it changes anything and refuses as unsupported on that line. `network offline` refuses the same way when airplane mode did not change. `network clear` still answers where there is nothing to undo.
+
+**Limits.** `network offline` sets the console's speed to full before the airplane switch is refused. Which releases after 26 have the commands was not tried.
+
+**Proof.** `-p phonedriver-android --lib sensor::tests::a_service_with_no_shell_commands`. Live, API 26, old and new binary: both refusals are `sensor is not supported on this device` with the reason; after the new `location`, `appops` reads `default` (old: `allow` until `location clear`).
+
 ## D791. A saved `open` that names an app is listed with its address (2026-12-02)
 
 **Found** (round 15, iOS 26.5 Simulator). `save` listed `open putb://tab/taps?token=… --app dev.phonedriver.testbed` as `open dev.phonedriver.testbed`: the listing takes the first of `app`, `url`, `key` and `direction` a step has.

@@ -57,6 +57,15 @@ pub fn crash_of(log: &str, package: &str) -> Option<String> {
     exception_and_frame(block, package)
 }
 
+/// The process of that crash.
+pub fn crashed_process(log: &str, package: &str) -> Option<u32> {
+    let marker = format!("Process: {package}, PID:");
+    log.lines()
+        .filter_map(message)
+        .rev()
+        .find_map(|(_, text)| text.strip_prefix(&marker)?.trim().parse().ok())
+}
+
 /// The first line of a stack trace, then the first frame in the code of `package`, or the first frame when none is.
 pub fn exception_and_frame<'a>(
     mut block: impl Iterator<Item = &'a str>,
@@ -82,7 +91,7 @@ pub fn exception_and_frame<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{crashed_process, *};
 
     const ADB_CRASH: &str = "--------- beginning of crash
 E/AndroidRuntime( 8476): FATAL EXCEPTION: main
@@ -128,6 +137,11 @@ E/AndroidRuntime( 222): \tat com.example.Main.other(Main.kt:40)
 
     #[test]
     fn another_apps_crash_and_an_empty_buffer_are_no_crash() {
+        assert_eq!(
+            crashed_process(ADB_CRASH, "dev.phonedriver.testbed"),
+            Some(8476)
+        );
+        assert_eq!(crashed_process(APP_CRASH, "com.example.sibling"), None);
         assert_eq!(crash_of(APP_CRASH, "com.example.sibling"), None);
         assert_eq!(crash_of(ADB_CRASH, "com.example"), None);
         assert_eq!(
