@@ -28,7 +28,10 @@ pub async fn install(adb: &Adb, serial: &str, apk: &[u8]) -> Result<Installed> {
     let before = begun.await.map_err(|e| Error::Refused {
         detail: format!("{INSTALL_NOT_BEGUN}: {e}"),
     })?;
-    let ran = adb.shell(serial, &format!("pm install -r {REMOTE}")).await;
+    let ran = adb
+        .for_quiet_work()
+        .shell(serial, &format!("pm install -r {REMOTE}"))
+        .await;
     let cause = match &ran {
         Ok(out) if succeeded(out) => match packages(adb, serial).await {
             Ok(after) => {

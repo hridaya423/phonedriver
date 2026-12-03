@@ -8969,3 +8969,13 @@ On `Pixel_API_28` (held slot emulator-5570, restored to `Pixel_API_37_e` after),
 **D854, whole run on win-pc** (`v0.2.0` `defe1fcd` merged, `88a76f3f`). `cargo test --locked --no-fail-fast` of the four packages: 2747 passed, 20 failed, 110 ignored; each of the 20 failures was `os error 1450` (`Insufficient system resources`), and the same 20 run again passed 20 of 20. Clippy `-D warnings`, `cargo fmt --all --check` and `generate.mjs --check` clean; TypeScript SDK 59 of 59, Python 60. On `emulator-5554`: `agent_live` 27 of 27, and 8 of 8 replays of `text.steps --screens` with the merged binary.
 
 **win-pc.** At the time of the failures the `System` process held 16.7 million handles (nonpaged pool 2.6 GB, paged 4.0 GB, up since 2026-11-22): the likely source of the 1450s, and nothing a build or an agent can free. `emulator-5554` was found not running at 05:46 win-pc time (cause not looked for) and was restarted with `pdv2 emu restart` while held.
+
+## 2026-12-03, ci2: D855, a device that stops answering adb
+
+**Changed.** Every exchange with the adb server has a limit on silence: 60 s (`QUIET_LIMIT`), 300 s for `pm install` and unpacking an app's data. The error names the command and says the device may be stalled. Streams held open (the agent's, `track-devices`) have none.
+
+**Red** (win-pc, `cargo test -p phonedriver-android`, the limit not applied): 22 passed, 2 failed, `still waiting for adb after 5 s`. **Green:** the package's tests pass (223 unit; 27 passed, 40 ignored in `tests/all`), clippy `-D warnings` clean.
+
+**Live**, API 37 emulator, `system_server` stopped with `kill -STOP` and continued 90 s later: `apps stop` failed after 60 s, `emulator-5562 gave `am force-stop com.android.settings` no answer in 60 s, so phonedriver gave up on it: the device may be stalled`; a second `apps stop` sent 5 s in ended `ok stopped Settings · waited 55.0 s for the call before it on this device`; the next one passed. `system_server` kept its pid; System UI was ended once and the launcher was in front again, adbd unrooted. The emulator did not answer when first locked and was restarted with `pdv2 emu restart`.
+
+**Seen.** With the same stall, `launch --restart` ended on the agent's own limit before it reached adb (`the agent did not print `ready` within 10 s`, 41 s).

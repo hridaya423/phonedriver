@@ -1,5 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use phonedriver_android::adb::{Adb, DeviceState, ShellPacket};
 use phonedriver_android::install::install;
@@ -16,6 +17,8 @@ struct Recorded {
     pushes: Vec<(String, Vec<usize>, Vec<u8>)>,
     requests: Vec<String>,
     scripts: HashMap<String, VecDeque<Answer>>,
+    /// How long a command works before its scripted answer.
+    thinks: HashMap<String, Duration>,
 }
 
 struct FakeAdb {
@@ -103,6 +106,12 @@ async fn serve(
             .and_then(|cmd| recorded.lock().unwrap().answer(cmd));
         if let Some((exit, stdout, stderr)) = scripted {
             s.write_all(b"OKAY").await.unwrap();
+            let thinks = req
+                .strip_prefix("shell,v2,raw:")
+                .and_then(|cmd| recorded.lock().unwrap().thinks.get(cmd).copied());
+            if let Some(time) = thinks {
+                tokio::time::sleep(time).await;
+            }
             send_packet(&mut s, 1, stdout.as_bytes()).await;
             send_packet(&mut s, 2, stderr.as_bytes()).await;
             if let Some(code) = exit {
@@ -606,4 +615,152 @@ async fn an_install_that_could_not_begin_says_nothing_was_installed() {
             .iter()
             .any(|r| r.contains("pm install"))
     );
+}
+
+const LIMIT: Duration = Duration::from_millis(300);
+
+/// A server that accepts the first `heard` requests of each connection and then reads on without ever answering,
+/// except a shell command `answers` knows: that one is answered, a packet every 100 ms, and ended.
+async fn quiet_after(heard: usize, answers: &'static [(&'static str, usize)]) -> Adb {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                for _ in 0..heard {
+                    let Some(request) = read_request(&mut s).await else {
+                        return;
+                    };
+                    s.write_all(b"OKAY").await.unwrap();
+                    let known = answers
+                        .iter()
+                        .find(|(cmd, _)| request == format!("shell,v2,raw:{cmd}"));
+                    if let Some(&(_, packets)) = known {
+                        for _ in 0..packets {
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                            send_packet(&mut s, 1, b".").await;
+                        }
+                        send_packet(&mut s, 3, &[0]).await;
+                        return;
+                    }
+                }
+                let mut sink = [0u8; 4096];
+                while s.read(&mut sink).await.is_ok_and(|n| n > 0) {}
+            });
+        }
+    });
+    Adb::with_addr(&addr).answering_within(LIMIT)
+}
+
+async fn given_up<T: std::fmt::Debug>(
+    call: impl std::future::Future<Output = Result<T, Error>>,
+) -> String {
+    let ended = tokio::time::timeout(Duration::from_secs(5), call)
+        .await
+        .expect("still waiting for adb after 5 s");
+    let Err(Error::Transport { detail }) = ended else {
+        panic!("expected Transport, got {ended:?}");
+    };
+    detail
+}
+
+#[tokio::test]
+async fn a_command_a_device_never_answers_fails_naming_it_and_the_next_one_is_answered() {
+    let adb = quiet_after(2, &[("echo up", 0)]).await;
+    let detail =
+        given_up(adb.shell("emulator-5554", "am force-stop dev.phonedriver.testbed")).await;
+    for said in [
+        "`am force-stop dev.phonedriver.testbed`",
+        "emulator-5554",
+        "0.3 s",
+        "may be stalled",
+    ] {
+        assert!(detail.contains(said), "{said}: {detail}");
+    }
+    assert_eq!(
+        adb.shell("emulator-5554", "echo up")
+            .await
+            .unwrap()
+            .exit_code,
+        0
+    );
+}
+
+#[tokio::test]
+async fn every_exchange_with_an_adb_that_goes_quiet_ends() {
+    let silent = quiet_after(0, &[]).await;
+    let detail = given_up(silent.devices()).await;
+    assert!(detail.contains("`host:devices-l`"), "{detail}");
+    assert!(detail.contains(silent.addr()), "{detail}");
+    assert!(
+        given_up(async { silent.track_devices().await.map(|_| ()) })
+            .await
+            .contains("`host:track-devices-l`")
+    );
+    assert!(
+        given_up(silent.shell("e", "getprop a"))
+            .await
+            .contains("`getprop a`")
+    );
+
+    let paired = quiet_after(1, &[]).await;
+    let detail = given_up(paired.pair("10.0.0.2:4000", "493817")).await;
+    assert!(
+        detail.contains("10.0.0.2:4000") && !detail.contains("493817"),
+        "{detail}"
+    );
+
+    for heard in [1, 2] {
+        let adb = quiet_after(heard, &[]).await;
+        assert!(
+            given_up(adb.shell("e", "getprop a"))
+                .await
+                .contains("`getprop a`")
+        );
+        assert!(
+            given_up(adb.push("e", b"x", "/data/local/tmp/a", 0o644))
+                .await
+                .contains("/data/local/tmp/a")
+        );
+        assert!(
+            given_up(adb.pull("e", "/sdcard/b", 10))
+                .await
+                .contains("/sdcard/b")
+        );
+        assert!(
+            given_up(adb.reverse_ports("e"))
+                .await
+                .contains("reverse:list-forward")
+        );
+        assert!(given_up(adb.tcpip("e", 5555)).await.contains("tcpip:5555"));
+    }
+    let unopened = quiet_after(1, &[]).await;
+    assert!(
+        given_up(async { unopened.open_tcp("e", 80).await.map(|_| ()) })
+            .await
+            .contains("tcp:80")
+    );
+}
+
+#[tokio::test]
+async fn a_command_that_keeps_talking_is_not_cut_off() {
+    let adb = quiet_after(2, &[("tar -cf - .", 8)]).await;
+    let out = adb.shell("e", "tar -cf - .").await.unwrap();
+    assert_eq!(out.stdout, b"........");
+}
+
+#[tokio::test]
+async fn an_install_may_stay_quiet_longer_than_other_commands() {
+    let fake = FakeAdb::start().await;
+    fake.script(LIST, &[listing(OLD), listing(NEW)]);
+    fake.script(PM, &[(Some(0), "Success\n", "")]);
+    fake.script(RM, &[listing("")]);
+    fake.recorded
+        .lock()
+        .unwrap()
+        .thinks
+        .insert(PM.into(), LIMIT * 3);
+    let done = install(&fake.adb().answering_within(LIMIT), "emulator-5554", b"apk").await;
+    assert!(done.is_ok(), "{done:?}");
 }

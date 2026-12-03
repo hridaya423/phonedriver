@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A device that stops answering adb no longer hangs the daemon** (D855, Android): a `launch --restart` on a stalled emulator never ended, and later calls on the device waited behind it. An adb exchange that says nothing for 60 s (300 s for an install or an app's data unpacking) now fails, names the command and says the device may be stalled.
 - **A blinking text cursor no longer fails `replay --screens`** (D854, Android): the focused field's cursor is painted over in the picture that drew it, and the step's line says `caret`.
 - **`location` and `network offline` say they need a newer Android** (API 26, D832): they answered `connection error` with a hint to run `doctor`, one saying the phone may refuse mock locations, and `location` left the shell allowed to mock them.
 - **`demo on` is refused on Android 8, where it could not be checked or undone** (API 26, D831): it dressed the bar, failed with `connection error: demo: the device said`, and left a record that `demo off` could never clear.

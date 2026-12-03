@@ -5,7 +5,7 @@ use std::path::Path;
 
 use phonedriver_core::error::Error;
 
-use crate::adb::{Adb, ShellPacket};
+use crate::adb::{Adb, ShellPacket, quoted};
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -80,17 +80,19 @@ pub async fn restore(adb: &Adb, serial: &str, package: &str, from: &Path) -> Res
     } else {
         "; restorecon -R ."
     };
-    let command = format!("rm -rf ./* ./.[!.]*; tar -xf -{relabel}");
-    let mut stream = adb
-        .shell_stream(serial, &way.wrap(package, &command))
-        .await?;
+    let command = way.wrap(package, &format!("rm -rf ./* ./.[!.]*; tar -xf -{relabel}"));
+    let adb = adb.for_quiet_work();
+    let said_by = quoted(&command);
+    let mut stream = adb.shell_stream(serial, &command).await?;
     for chunk in tar.chunks(32 * 1024) {
-        stream.write_stdin(chunk).await?;
+        adb.device_answer(serial, &said_by, stream.write_stdin(chunk))
+            .await?;
     }
-    stream.close_stdin().await?;
+    adb.device_answer(serial, &said_by, stream.close_stdin())
+        .await?;
     let mut said = Vec::new();
     loop {
-        match stream.next().await? {
+        match adb.device_answer(serial, &said_by, stream.next()).await? {
             Some(ShellPacket::Stderr(d)) => said.extend(d),
             Some(ShellPacket::Exit(0)) => return Ok(()),
             Some(ShellPacket::Exit(code)) => {

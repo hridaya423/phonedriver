@@ -1,6 +1,7 @@
 //! A client for the adb server protocol (architecture 6.1). No `adb` process per call.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::future::Future;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use phonedriver_core::error::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -11,6 +12,12 @@ pub type Result<T> = std::result::Result<T, Error>;
 const SYNC_CHUNK: usize = 64 * 1024;
 /// adb's `MAX_PAYLOAD`: a shell v2 packet's length is read from the wire, and a longer one is not adb's.
 const MAX_SHELL_PACKET: usize = 1024 * 1024;
+/// How long adb, or the device behind it, may say nothing before an exchange is given up on. Observed on an API 37
+/// emulator (2026-12-03): a `launch --restart` never finished and three later calls each waited 200 s behind it, and
+/// a plain `adb shell am force-stop` there sat for over 10 minutes.
+const QUIET_LIMIT: Duration = Duration::from_secs(60);
+/// The limit for a command that says nothing until all of its work is done: `pm install`, an app's data unpacking.
+pub(crate) const WORKS_QUIETLY: Duration = Duration::from_secs(300);
 
 fn transport(detail: impl Into<String>) -> Error {
     Error::Transport {
@@ -39,6 +46,7 @@ enum Server {
 pub struct Adb {
     addr: String,
     server: Server,
+    quiet: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +111,7 @@ impl Adb {
         Adb {
             addr: addr.to_string(),
             server: Server::Remote,
+            quiet: QUIET_LIMIT,
         }
     }
 
@@ -117,7 +126,52 @@ impl Adb {
             server: Server::Local {
                 program: adb_program.to_string(),
             },
+            quiet: QUIET_LIMIT,
         }
+    }
+
+    /// The same server, for exchanges that give up after `quiet` without an answer. The default is 60 s.
+    pub fn answering_within(mut self, quiet: Duration) -> Adb {
+        self.quiet = quiet;
+        self
+    }
+
+    /// This client with at least the time a command that works in silence needs.
+    pub(crate) fn for_quiet_work(&self) -> Adb {
+        self.clone().answering_within(self.quiet.max(WORKS_QUIETLY))
+    }
+
+    /// `exchange` with the device, given up on when it outlasts the limit; `what` names it in the error.
+    pub(crate) async fn device_answer<T>(
+        &self,
+        serial: &str,
+        what: &str,
+        exchange: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        tokio::time::timeout(self.quiet, exchange)
+            .await
+            .unwrap_or_else(|_| {
+                Err(transport(format!(
+                    "{serial} gave {what} no answer in {} s, so phonedriver gave up on it: the device may be stalled",
+                    self.quiet.as_secs_f64()
+                )))
+            })
+    }
+
+    async fn server_answer<T>(
+        &self,
+        what: &str,
+        exchange: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        tokio::time::timeout(self.quiet, exchange)
+            .await
+            .unwrap_or_else(|_| {
+                Err(transport(format!(
+                    "the adb server at {} gave {what} no answer in {} s, so phonedriver gave up on it: it may be stalled (`adb kill-server` ends it)",
+                    self.addr,
+                    self.quiet.as_secs_f64()
+                )))
+            })
     }
 
     pub fn addr(&self) -> &str {
@@ -143,6 +197,7 @@ impl Adb {
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
+                    .kill_on_drop(true)
                     .status()
                     .await
                     .map_err(|e| transport(not_run(program, "start-server", &e)))?;
@@ -197,10 +252,13 @@ impl Adb {
     }
 
     async fn host_query(&self, query: &str) -> Result<String> {
-        let mut s = self.connect().await?;
-        self.request(&mut s, query).await?;
-        let body = self.read_hex_prefixed(&mut s).await?;
-        Ok(String::from_utf8_lossy(&body).into_owned())
+        self.server_answer(&quoted(query), async {
+            let mut s = self.connect().await?;
+            self.request(&mut s, query).await?;
+            let body = self.read_hex_prefixed(&mut s).await?;
+            Ok(String::from_utf8_lossy(&body).into_owned())
+        })
+        .await
     }
 
     pub async fn version(&self) -> Result<String> {
@@ -223,6 +281,11 @@ impl Adb {
 
     /// `adb pair`: the success line, or an error carrying the server's reason.
     pub async fn pair(&self, addr: &str, code: &str) -> Result<String> {
+        let what = format!("pairing with {addr}");
+        self.server_answer(&what, self.paired(addr, code)).await
+    }
+
+    async fn paired(&self, addr: &str, code: &str) -> Result<String> {
         let mut s = self.connect().await?;
         self.request(&mut s, &format!("host:pair:{code}:{addr}"))
             .await?;
@@ -256,13 +319,15 @@ impl Adb {
 
     /// `adb tcpip`: the device restarts adbd listening on `port`. The device's own answer is returned.
     pub async fn tcpip(&self, serial: &str, port: u16) -> Result<String> {
-        let mut s = self
-            .transport_stream(serial, &format!("tcpip:{port}"))
-            .await?;
+        let service = format!("tcpip:{port}");
+        let mut s = self.transport_stream(serial, &service).await?;
         let mut answer = Vec::new();
-        s.read_to_end(&mut answer)
-            .await
-            .map_err(|e| transport(format!("tcpip on {serial} failed: {e}")))?;
+        self.device_answer(serial, &quoted(&service), async {
+            s.read_to_end(&mut answer)
+                .await
+                .map_err(|e| transport(format!("tcpip on {serial} failed: {e}")))
+        })
+        .await?;
         Ok(String::from_utf8_lossy(&answer).into_owned())
     }
 
@@ -299,38 +364,53 @@ impl Adb {
             return Ok(false);
         };
         for arg in ["kill-server", "start-server"] {
-            tokio::process::Command::new(program)
-                .arg(arg)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .await
-                .map_err(|e| transport(not_run(program, arg, &e)))?;
+            self.server_answer(&format!("`adb {arg}`"), async {
+                tokio::process::Command::new(program)
+                    .arg(arg)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .kill_on_drop(true)
+                    .status()
+                    .await
+                    .map_err(|e| transport(not_run(program, arg, &e)))
+            })
+            .await?;
         }
         Ok(true)
     }
 
     pub async fn track_devices(&self) -> Result<DeviceTracker> {
-        let mut s = self.connect().await?;
-        self.request(&mut s, "host:track-devices-l").await?;
-        Ok(DeviceTracker { s })
+        const TRACK: &str = "host:track-devices-l";
+        self.server_answer(&quoted(TRACK), async {
+            let mut s = self.connect().await?;
+            self.request(&mut s, TRACK).await?;
+            Ok(DeviceTracker { s })
+        })
+        .await
     }
 
     async fn transport_stream(&self, serial: &str, service: &str) -> Result<TcpStream> {
-        let mut s = self.connect().await?;
-        self.request(&mut s, &format!("host:transport:{serial}"))
-            .await?;
-        self.request(&mut s, service).await?;
-        Ok(s)
+        self.opened(serial, service, &quoted(service)).await
     }
 
-    /// Runs a command to completion with shell v2 framing.
+    async fn opened(&self, serial: &str, service: &str, what: &str) -> Result<TcpStream> {
+        self.device_answer(serial, what, async {
+            let mut s = self.connect().await?;
+            self.request(&mut s, &format!("host:transport:{serial}"))
+                .await?;
+            self.request(&mut s, service).await?;
+            Ok(s)
+        })
+        .await
+    }
+
+    /// Runs a command to completion with shell v2 framing. It fails once the command stays quiet past the limit.
     pub async fn shell(&self, serial: &str, cmd: &str) -> Result<ShellOutput> {
         let mut sh = self.shell_stream(serial, cmd).await?;
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         loop {
-            match sh.next().await? {
+            match self.device_answer(serial, &quoted(cmd), sh.next()).await? {
                 Some(ShellPacket::Stdout(d)) => stdout.extend(d),
                 Some(ShellPacket::Stderr(d)) => stderr.extend(d),
                 Some(ShellPacket::Exit(exit_code)) => {
@@ -348,30 +428,36 @@ impl Adb {
     /// Starts a command whose input and output are the stream itself, unframed (`exec:`): for a command that is a
     /// connection, such as `nc`.
     pub async fn exec_stream(&self, serial: &str, cmd: &str) -> Result<TcpStream> {
-        self.transport_stream(serial, &format!("exec:{cmd}")).await
+        self.opened(serial, &format!("exec:{cmd}"), &quoted(cmd))
+            .await
     }
 
     /// Starts a command and keeps the stream open. Closing the stream kills the command on the device.
     pub async fn shell_stream(&self, serial: &str, cmd: &str) -> Result<ShellStream> {
         let s = self
-            .transport_stream(serial, &format!("shell,v2,raw:{cmd}"))
+            .opened(serial, &format!("shell,v2,raw:{cmd}"), &quoted(cmd))
             .await?;
         Ok(ShellStream { s })
     }
 
     pub async fn push(&self, serial: &str, bytes: &[u8], path: &str, mode: u32) -> Result<()> {
-        let mut s = self.transport_stream(serial, "sync:").await?;
+        let what = format!("the push of {path}");
+        let mut s = self.opened(serial, "sync:", &what).await?;
         let io = |e: std::io::Error| transport(format!("push to {path} failed: {e}"));
         let spec = format!("{path},{}", 0o100000 | mode);
         let mut head = b"SEND".to_vec();
         head.extend_from_slice(&(spec.len() as u32).to_le_bytes());
         head.extend_from_slice(spec.as_bytes());
-        s.write_all(&head).await.map_err(io)?;
+        self.device_answer(serial, &what, async {
+            s.write_all(&head).await.map_err(io)
+        })
+        .await?;
         for chunk in bytes.chunks(SYNC_CHUNK) {
             let mut m = b"DATA".to_vec();
             m.extend_from_slice(&(chunk.len() as u32).to_le_bytes());
             m.extend_from_slice(chunk);
-            s.write_all(&m).await.map_err(io)?;
+            self.device_answer(serial, &what, async { s.write_all(&m).await.map_err(io) })
+                .await?;
         }
         let mtime = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -379,13 +465,16 @@ impl Adb {
             .unwrap_or(0);
         let mut done = b"DONE".to_vec();
         done.extend_from_slice(&mtime.to_le_bytes());
-        s.write_all(&done).await.map_err(io)?;
         let mut reply = [0u8; 8];
-        s.read_exact(&mut reply).await.map_err(io)?;
+        self.device_answer(serial, &what, async {
+            s.write_all(&done).await.map_err(io)?;
+            s.read_exact(&mut reply).await.map_err(io)
+        })
+        .await?;
         if &reply[..4] != b"OKAY" {
             let n = u32::from_le_bytes(reply[4..8].try_into().unwrap_or([0; 4])) as usize;
             let mut msg = vec![0u8; n.min(4096)];
-            let _ = s.read_exact(&mut msg).await;
+            let _ = tokio::time::timeout(self.quiet, s.read_exact(&mut msg)).await;
             let said = String::from_utf8_lossy(&msg);
             if said.contains("No space left on device") {
                 return Err(Error::Refused {
@@ -403,16 +492,23 @@ impl Adb {
     /// The bytes of the file at `path`, over the sync service. A file that turns out larger than `limit` is given
     /// up on as soon as it is.
     pub async fn pull(&self, serial: &str, path: &str, limit: u64) -> Result<Vec<u8>> {
-        let mut s = self.transport_stream(serial, "sync:").await?;
+        let what = format!("the pull of {path}");
+        let mut s = self.opened(serial, "sync:", &what).await?;
         let io = |e: std::io::Error| transport(format!("pull of {path} failed: {e}"));
         let mut head = b"RECV".to_vec();
         head.extend_from_slice(&(path.len() as u32).to_le_bytes());
         head.extend_from_slice(path.as_bytes());
-        s.write_all(&head).await.map_err(io)?;
+        self.device_answer(serial, &what, async {
+            s.write_all(&head).await.map_err(io)
+        })
+        .await?;
         let mut bytes = Vec::new();
         loop {
             let mut packet = [0u8; 8];
-            s.read_exact(&mut packet).await.map_err(io)?;
+            self.device_answer(serial, &what, async {
+                s.read_exact(&mut packet).await.map_err(io)
+            })
+            .await?;
             let n = u32::from_le_bytes(packet[4..8].try_into().unwrap_or([0; 4])) as usize;
             match &packet[..4] {
                 b"DATA" if n <= SYNC_CHUNK => {
@@ -423,12 +519,15 @@ impl Adb {
                     }
                     let at = bytes.len();
                     bytes.resize(at + n, 0);
-                    s.read_exact(&mut bytes[at..]).await.map_err(io)?;
+                    self.device_answer(serial, &what, async {
+                        s.read_exact(&mut bytes[at..]).await.map_err(io)
+                    })
+                    .await?;
                 }
                 b"DONE" => break,
                 b"FAIL" => {
                     let mut msg = vec![0u8; n.min(4096)];
-                    let _ = s.read_exact(&mut msg).await;
+                    let _ = tokio::time::timeout(self.quiet, s.read_exact(&mut msg)).await;
                     return Err(Error::Refused {
                         detail: format!(
                             "{path} could not be read: {}",
@@ -456,10 +555,11 @@ impl Adb {
 
     /// The ports on this machine that the device's `adb reverse` maps device ports to.
     pub async fn reverse_ports(&self, serial: &str) -> Result<Vec<u16>> {
-        let mut s = self
-            .transport_stream(serial, "reverse:list-forward")
+        const LIST: &str = "reverse:list-forward";
+        let mut s = self.transport_stream(serial, LIST).await?;
+        let list = self
+            .device_answer(serial, &quoted(LIST), self.read_hex_prefixed(&mut s))
             .await?;
-        let list = self.read_hex_prefixed(&mut s).await?;
         Ok(parse_reverse(&String::from_utf8_lossy(&list)))
     }
 
@@ -467,6 +567,14 @@ impl Adb {
     pub async fn open_abstract(&self, serial: &str, name: &str) -> Result<TcpStream> {
         self.transport_stream(serial, &format!("localabstract:{name}"))
             .await
+    }
+}
+
+/// A command as an error names it: quoted, and cut where a long one would bury the rest.
+pub(crate) fn quoted(command: &str) -> String {
+    match command.char_indices().nth(120) {
+        Some((cut, _)) => format!("`{}…`", &command[..cut]),
+        None => format!("`{command}`"),
     }
 }
 
