@@ -8758,3 +8758,11 @@ Not run: any physical device, so no iPhone's value was measured.
 ## 2026-12-03: `ci2`, fingers an older agent left down (D853)
 
 - **Red, then green.** emulator-5562 (API 37, held). With the agent's two files removed after the kill, the next agent's tap was refused (`the system rejected an input event`); with the one-time `dumpsys input` read, that test and D743's passed 3 of 3, and no window held a finger after.
+
+## 2026-12-03: `ci2`, whole run and live proof of D744, D745 and D853
+
+- **Tree.** `40fc399b` (v0.2.0 `77363c6f` merged). Nothing under `crates/ios` differs from v0.2.0 by this batch, so nothing was run on the mini.
+- **Whole run, win-pc.** The four packages: 2704 passed, 0 failed, 108 ignored. `clippy --workspace --all-targets -D warnings` and `generate.mjs --check` exit 0; `npm test` 59 of 59, `pytest` 60 passed, no `fake-phonedriver` left; `cargo fmt --all --check` clean.
+- **Live, emulator-5562 (API 37, held).** `agent_li` 26 of 26. `text.steps` kept once, 20 of 20 exit 0 with 4 screens matched; `taps.steps` kept, 5 of 5; **no replay of the 25 noted a changed region**; `hello from CI` planted as `CJ` failed at step 3. Guest load rose from 1.8 to 7.1 over the run, so its times are not claimed.
+- **Banner, live.** A one-step `wait` run: kept without a banner, replayed under one 3 of 3 times, `screen compared without: notification`; kept under a banner, replayed without, the same. Both kept pictures were looked at.
+- **A slow emulator.** The first D744 diagnostic ran on emulator-5554, where screenshots took 3 to 11 s, acts up to 21 s (host CPU 79%) and 4 of 8 replays failed at step 3; the one failing pair read had keyboards masked on both. That run was stopped and its processes ended by PID; the cause was not found.
