@@ -8573,3 +8573,5 @@ Seen, not fixed, outside `beam`: `--json snapshot` of Safari's open field showed
 
 Not run: any physical device.
 
+**Merged v0.2.0 dbf16403** (38fc9881), only the changelog and this file in conflict. Whole runs on 38fc9881: win-pc (`phonedriver`, `-core`, `-android`, `-video`) 2664 passed, 0 failed, 104 ignored; Mac mini (`phonedriver`, `-ios`) 2308 passed, 0 failed, 123 ignored; clippy `-D warnings` clean on both; `cargo fmt --all --check` clean. `secret_property::` 4 passed, `--lib secrets` 6 passed, and `breaks.py B1-replies-are-not-masked` failed three of the four as it should (win-pc).
+
