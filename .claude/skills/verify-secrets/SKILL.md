@@ -264,7 +264,7 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 
 2026-12-03, `hunt-android` (D782): new refusals from `apps install` quote what adb or `pm` said, and the `ok` reply names packages found after a dropped connection. Both leave through `Daemon::call` and its mask; `install` takes a path and no secret text, and the property does not generate it. `--test all secret_property::` passed in the win-pc run of the three crates; no break was run for these lines.
 
-2026-12-03, `hunt-android` (D828): a screen wait can now carry `crashed`, and its timeout quotes the first line of the crash. Both come from the device's log or pushed faults and leave through `Daemon::call` as every reply and error does; no file is new. The property does not generate a wait over a crash.
+2026-12-03, `hunt-android` (D828): a screen wait can now carry `crashed`, and a wait that times out carries the crash as `data.fault` (D835). Both come from the device's log or pushed faults and leave through `Daemon::call` as every reply and error does; no file is new. The property does not generate a wait over a crash.
 
 2026-12-03, `hunt-android` (D829): `commands.rs` `read_secret` reads past an empty `PHONEDRIVER_SECRET` to stdin; nothing new is written or replied. `--test all -- cli:: secret` passed on win-pc.
 
