@@ -2019,6 +2019,9 @@ async fn execute(
     session: &str,
     g: &Globals,
 ) -> Result<String, Failure> {
+    if let Verb::WatchPhone { on, app, run, args } = verb {
+        return watch_phone(session, g, crate::watchphone::Args { on, app, run, args }).await;
+    }
     let mut client = Client::connect(session.to_string()).await?;
     let out = execute_with(&mut client, verb, secret, g).await?;
     if g.json {
@@ -2041,6 +2044,27 @@ async fn without_repeated_device_line(client: &mut Client, out: String) -> Strin
     out
 }
 
+/// `params` with the device, the sharing and the display the command line asked for.
+fn on_device(g: &Globals, mut params: Value) -> Value {
+    if let Some(d) = &g.device {
+        params["device"] = json!(d);
+    }
+    if g.share {
+        params["share"] = json!(true);
+    }
+    put_display(&mut params, g.display);
+    params
+}
+
+async fn watch_phone(
+    session: &str,
+    g: &Globals,
+    asked: crate::watchphone::Args,
+) -> Result<String, Failure> {
+    let hidden = g.display == DisplayMode::Hidden;
+    crate::watchphone::run(session, on_device(g, json!({})), asked, hidden, g.json).await
+}
+
 pub(crate) async fn execute_with(
     client: &mut Client,
     verb: Verb,
@@ -2061,16 +2085,7 @@ async fn execute_verb(
     secret: Option<String>,
     g: &Globals,
 ) -> Result<String, Failure> {
-    let with = |mut params: Value| {
-        if let Some(d) = &g.device {
-            params["device"] = json!(d);
-        }
-        if g.share {
-            params["share"] = json!(true);
-        }
-        put_display(&mut params, g.display);
-        params
-    };
+    let with = |params: Value| on_device(g, params);
     let approval = guard_override(&verb, g.approval, guard_env().as_deref());
     let act = |action: Value| {
         let mut p = json!({"action": action, "settle": !g.no_settle});
@@ -2851,9 +2866,12 @@ async fn execute_verb(
             }
         }
         Verb::WatchPhone { on, app, run, args } => {
-            let asked = crate::watchphone::Args { on, app, run, args };
-            let hidden = g.display == DisplayMode::Hidden;
-            crate::watchphone::run(client, with(json!({})), asked, hidden, g.json).await
+            watch_phone(
+                client.session(),
+                g,
+                crate::watchphone::Args { on, app, run, args },
+            )
+            .await
         }
         Verb::Beam { from, to, kind } => {
             let ends = crate::beam::Ends {

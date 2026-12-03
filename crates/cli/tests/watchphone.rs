@@ -1,5 +1,5 @@
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,6 +23,7 @@ const PHONE: &str = "fake:1";
 const IPHONE: &str = "ios:00008110-ABC";
 const HOOK_LOG: &str = "WATCHPHONE_HOOK_LOG";
 const HOOK_EXIT: &str = "WATCHPHONE_HOOK_EXIT";
+const HOOK_TAKES: &str = "WATCHPHONE_HOOK_TAKES_MS";
 
 /// The program the watch tests run on each firing, which writes down what it was given. Without the variable that
 /// names its file it does nothing.
@@ -38,11 +39,64 @@ fn hook() {
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(log)
+        .open(&log)
         .unwrap();
     writeln!(file, "{}", Value::Object(given)).unwrap();
+    if let Some(ms) = std::env::var(HOOK_TAKES).ok().and_then(|t| t.parse().ok()) {
+        std::thread::sleep(Duration::from_millis(ms));
+        std::fs::write(finished(Path::new(&log)), "").unwrap();
+    }
     if let Some(code) = std::env::var(HOOK_EXIT).ok().and_then(|c| c.parse().ok()) {
         std::process::exit(code);
+    }
+}
+
+/// The file a hook that was given time writes when it was left to finish.
+fn finished(log: &Path) -> PathBuf {
+    log.with_extension("finished")
+}
+
+/// A process group of its own on Windows, so that a Ctrl-Break can be sent to it and to nothing else.
+fn apart(c: &mut Command) {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(
+        c,
+        windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP,
+    );
+    let _ = c;
+}
+
+/// Asks the watch to stop, as a terminal or a service manager would.
+#[cfg_attr(windows, allow(unsafe_code))]
+fn ask_to_stop(child: &Child) {
+    #[cfg(unix)]
+    assert!(
+        Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
+        assert_ne!(
+            unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child.id()) },
+            0,
+            "{}",
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
+async fn exited(child: &mut Child, within: Duration) -> Option<i32> {
+    let began = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status.code();
+        }
+        assert!(began.elapsed() < within, "still running after {within:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
@@ -130,6 +184,7 @@ struct Watching {
     child: Child,
     printed: Arc<Mutex<Vec<String>>>,
     log: PathBuf,
+    out: Option<std::thread::JoinHandle<Vec<String>>>,
 }
 
 impl Drop for Watching {
@@ -182,6 +237,13 @@ impl Rig {
 
     /// Starts watching with `flags`, the test binary's `hook` as the program, and returns once it says it watches.
     async fn watch(&self, flags: &[&str], env: &[(&str, &str)]) -> Watching {
+        let watching = self.start(flags, env);
+        watching.line("watching").await;
+        watching
+    }
+
+    /// `watch` without waiting for it to have looked.
+    fn start(&self, flags: &[&str], env: &[(&str, &str)]) -> Watching {
         let log = self.home.path().join("hook.jsonl");
         let me = std::env::current_exe().unwrap();
         let mut args = vec!["watch-phone"];
@@ -194,30 +256,41 @@ impl Rig {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        apart(&mut c);
         let mut child = c.spawn().unwrap();
         let printed = Arc::new(Mutex::new(Vec::new()));
-        for pipe in [
-            Box::new(child.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>,
-            Box::new(child.stderr.take().unwrap()),
-        ] {
-            let into = printed.clone();
-            std::thread::spawn(move || {
-                for line in BufReader::new(pipe).lines().map_while(Result::ok) {
-                    into.lock().unwrap().push(line);
-                }
-            });
-        }
-        let watching = Watching {
+        let out = reading(child.stdout.take().unwrap(), &printed);
+        reading(child.stderr.take().unwrap(), &printed);
+        Watching {
             child,
             printed,
             log,
-        };
-        watching.line("watching ").await;
-        watching
+            out: Some(out),
+        }
     }
 }
 
+fn reading(
+    pipe: impl std::io::Read + Send + 'static,
+    into: &Arc<Mutex<Vec<String>>>,
+) -> std::thread::JoinHandle<Vec<String>> {
+    let into = into.clone();
+    std::thread::spawn(move || {
+        let mut own = Vec::new();
+        for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+            into.lock().unwrap().push(line.clone());
+            own.push(line);
+        }
+        own
+    })
+}
+
 impl Watching {
+    /// Every line of standard output, once the watch has exited and nothing else holds it.
+    fn stdout(&mut self) -> Vec<String> {
+        self.out.take().unwrap().join().unwrap()
+    }
+
     fn lines(&self) -> Vec<String> {
         self.printed.lock().unwrap().clone()
     }
@@ -515,42 +588,14 @@ async fn a_program_that_fails_is_said_and_the_watch_goes_on() {
 #[tokio::test(flavor = "multi_thread")]
 async fn json_prints_one_object_a_line() {
     let rig = rig(FakeDevice::new(vec![showing("com.launcher")])).await;
-    let watching = {
-        let log = rig.home.path().join("hook.jsonl");
-        let me = std::env::current_exe().unwrap();
-        let mut c = rig.command(&["watch-phone", "--json", "--on", "app:Maps", "--run"]);
-        c.arg(me)
-            .args([
-                "--",
-                "--exact",
-                "watchphone::hook",
-                "--test-threads",
-                "1",
-                "-q",
-            ])
-            .env(HOOK_LOG, &log)
-            .stdout(Stdio::piped());
-        let mut child = c.spawn().unwrap();
-        let printed = Arc::new(Mutex::new(Vec::new()));
-        let into = printed.clone();
-        let pipe = child.stdout.take().unwrap();
-        std::thread::spawn(move || {
-            for line in BufReader::new(pipe).lines().map_while(Result::ok) {
-                into.lock().unwrap().push(line);
-            }
-        });
-        Watching {
-            child,
-            printed,
-            log,
-        }
-    };
+    let mut watching = rig.start(&["--json", "--on", "app:Maps"], &[]);
     watching.line("\"watching\"").await;
     rig.fake.set_tree(showing("com.maps"));
     watching.line("\"fired\"").await;
     watching.ran(1).await;
     a_few_looks().await;
-    for line in watching.lines() {
+    watching.child.kill().unwrap();
+    for line in watching.stdout() {
         let v: Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("not JSON: {line}"));
         assert!(v["event"].is_string(), "{line}");
     }
@@ -627,6 +672,220 @@ async fn ctrl_c_ends_it_with_how_often_it_fired_and_drops_the_connection() {
             .unwrap();
         std::fs::remove_file(&watching.log).unwrap();
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_ends_it_while_the_first_look_waits_behind_another_call() {
+    let rig = rig(FakeDevice::new(vec![tree(&["Home"])])).await;
+    let d = rig.d.clone();
+    let holding = tokio::spawn(async move {
+        let wait = json!({"device": PHONE, "condition": {"appears": {"text": "Zzz"}}, "timeout_ms": 20_000});
+        d.call("agent", "wait", wait).await
+    });
+    a_few_looks().await;
+    for flags in [
+        &["--on", "text:Never"][..],
+        &["--json", "--on", "text:Never"],
+    ] {
+        let mut watching = rig.start(flags, &[]);
+        a_few_looks().await;
+        assert!(watching.lines().is_empty(), "{:?}", watching.lines());
+        ask_to_stop(&watching.child);
+        ask_to_stop(&watching.child);
+        assert_eq!(
+            exited(&mut watching.child, Duration::from_secs(5)).await,
+            Some(0)
+        );
+        let last = watching.stdout().pop().expect("a last line");
+        if flags[0] == "--json" {
+            let last: Value = serde_json::from_str(&last).unwrap();
+            assert_eq!(last["event"], "stopped", "{last}");
+            assert_eq!(last["fired"], 0);
+        } else {
+            assert!(last.starts_with("ok stopped watching"), "{last}");
+        }
+    }
+    assert!(
+        !holding.is_finished(),
+        "the other call still held the phone"
+    );
+    holding.abort();
+}
+
+/// Three notifications at once, a program that takes 4 s, and then a device that cannot be read.
+async fn fired_three_and_broke(rig: &Rig, flags: &[&str]) -> Watching {
+    rig.fake.answer_notifications(vec![up(Vec::new())]);
+    let watching = rig.watch(flags, &[(HOOK_TAKES, "4000")]).await;
+    rig.fake.answer_notifications(vec![up(vec![
+        notice("com.chat", "c", "three", 3),
+        notice("com.chat", "b", "two", 2),
+        notice("com.chat", "a", "one", 1),
+    ])]);
+    watching.ran(1).await;
+    rig.fake.answer_notifications(Vec::new());
+    watching
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_error_ends_it_saying_how_many_firings_never_ran() {
+    let rig = rig(FakeDevice::new(vec![tree(&["Home"])])).await;
+    let mut watching = fired_three_and_broke(&rig, &["--on", "notification"]).await;
+    assert_eq!(
+        exited(&mut watching.child, Duration::from_secs(10)).await,
+        Some(1)
+    );
+    watching.line("error: ").await;
+    let out = watching.line("stopped watching").await;
+    assert!(
+        out.contains("on an error · 3 firings")
+            && out.ends_with("the program did not run for 2 firings"),
+        "{out}"
+    );
+    assert!(
+        out.contains("the program of firing 1 is still running"),
+        "{out}"
+    );
+    assert_eq!(watching.runs().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_json_an_error_still_ends_in_stopped_with_the_error() {
+    let rig = rig(FakeDevice::new(vec![tree(&["Home"])])).await;
+    let mut watching = fired_three_and_broke(&rig, &["--json", "--on", "notification"]).await;
+    assert_eq!(
+        exited(&mut watching.child, Duration::from_secs(10)).await,
+        Some(1)
+    );
+    until("the hook's end", || {
+        finished(&watching.log).exists().then_some(())
+    })
+    .await;
+    let out = watching.stdout();
+    let last: Value = serde_json::from_str(out.last().unwrap()).unwrap();
+    assert_eq!(last["event"], "stopped", "{out:?}");
+    assert_eq!((&last["fired"], &last["not_run"]), (&json!(3), &json!(2)));
+    assert!(
+        last["error"].as_str().unwrap().contains("notifications"),
+        "{last}"
+    );
+    let (_, out, _) = rig
+        .cli(&[
+            "watch-phone",
+            "--json",
+            "--on",
+            "app:Nothing",
+            "--run",
+            std::env::current_exe().unwrap().to_str().unwrap(),
+        ])
+        .await;
+    let last: Value = serde_json::from_str(out.lines().last().expect("a stopped line")).unwrap();
+    assert_eq!(last["event"], "stopped", "{out}");
+    assert!(
+        last["error"].as_str().unwrap().contains("Nothing"),
+        "{last}"
+    );
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ctrl_break_to_the_watch_does_not_reach_the_program() {
+    let rig = rig(FakeDevice::new(vec![showing("com.launcher")])).await;
+    let mut watching = rig
+        .watch(&["--on", "app:Maps"], &[(HOOK_TAKES, "3000")])
+        .await;
+    rig.fake.set_tree(showing("com.maps"));
+    watching.ran(1).await;
+    ask_to_stop(&watching.child);
+    assert_eq!(
+        exited(&mut watching.child, Duration::from_secs(5)).await,
+        Some(0)
+    );
+    let last = watching.line("ok stopped watching").await;
+    assert!(
+        last.contains("the program of firing 1 is still running"),
+        "{last}"
+    );
+    until("the program's own end", || {
+        finished(&watching.log).exists().then_some(())
+    })
+    .await;
+}
+
+/// A real terminal: `^C` typed into it signals every process of the foreground group.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+#[tokio::test(flavor = "multi_thread")]
+async fn ctrl_c_typed_at_a_terminal_stops_the_watch_and_not_the_running_program() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::process::CommandExt;
+
+    let rig = rig(FakeDevice::new(vec![showing("com.launcher")])).await;
+    let (mut ours, mut theirs) = (-1, -1);
+    let opened = unsafe {
+        libc::openpty(
+            &mut ours,
+            &mut theirs,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(opened, 0, "{}", std::io::Error::last_os_error());
+    let (ours, theirs) = unsafe { (OwnedFd::from_raw_fd(ours), OwnedFd::from_raw_fd(theirs)) };
+    let log = rig.home.path().join("hook.jsonl");
+    let me = std::env::current_exe().unwrap();
+    let mut c = rig.command(&["watch-phone", "--on", "app:Maps", "--run"]);
+    c.arg(me)
+        .args([
+            "--",
+            "--exact",
+            "watchphone::hook",
+            "--test-threads",
+            "1",
+            "-q",
+        ])
+        .env(HOOK_LOG, &log)
+        .env(HOOK_TAKES, "3000")
+        .stdin(theirs.try_clone().unwrap())
+        .stdout(theirs.try_clone().unwrap())
+        .stderr(theirs.try_clone().unwrap());
+    let terminal = theirs.as_raw_fd();
+    unsafe {
+        c.pre_exec(move || {
+            if libc::setsid() < 0 || libc::ioctl(terminal, libc::TIOCSCTTY as _, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let child = c.spawn().unwrap();
+    drop((c, theirs));
+    let printed = Arc::new(Mutex::new(Vec::new()));
+    let mut keys = std::fs::File::from(ours.try_clone().unwrap());
+    let out = reading(std::fs::File::from(ours), &printed);
+    let mut watching = Watching {
+        child,
+        printed,
+        log,
+        out: Some(out),
+    };
+    watching.line("watching ").await;
+    rig.fake.set_tree(showing("com.maps"));
+    watching.ran(1).await;
+    keys.write_all(b"\x03").unwrap();
+    let last = watching.line("ok stopped watching").await;
+    assert!(
+        last.contains("the program of firing 1 is still running"),
+        "{last}"
+    );
+    assert_eq!(
+        exited(&mut watching.child, Duration::from_secs(5)).await,
+        Some(0)
+    );
+    until("the program's own end", || {
+        finished(&watching.log).exists().then_some(())
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
