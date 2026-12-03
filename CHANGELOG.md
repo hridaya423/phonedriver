@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A crash a tap had named is no longer claimed by the next `open`** (Android with `PHONEDRIVER_CRASH_PUSH=1`, D911): a link opened right after said that the app stopped during the `open`.
 - **Android 8 no longer reports another app over a locked screen** (D888): after `press volume-up`, `press lock` answered `another app (unknown) is over the screen`, and a `snapshot` of the dark screen said `secure content hidden`. With the screen off neither is claimed, and the `snapshot` says the screen is off.
 - **A refused `profile new` no longer leaves its lane held** (D890).
 - **`clear` no longer empties a different field** (D886): on a field under the keyboard it tapped a key and cleared whatever had focus. It now hides the keyboard first, and refuses when its tap did not move focus.

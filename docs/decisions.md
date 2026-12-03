@@ -9584,3 +9584,11 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Choice.** When `profile new` was the call that took a device and connected it, and it is refused, the daemon releases the device. Every other refused call keeps it, as before: an agent that is refused usually corrects and calls again, a new connection costs seconds, another session could take the device in between, and an idle lease ends by itself (a command line's yields after 30 s, an MCP server's ends with `release` or its connection). A refused `profile new` leaves nothing to go on with: the lane is for the account that was not made.
 
+
+## D911. A crash a reply has named is not claimed again by a log read the push answered (2026-12-03)
+
+**Found.** With `PHONEDRIVER_CRASH_PUSH=1` on an API 37 emulator, a tap crashed the testbed and named the crash, and the `open` sent right after said `stopped during this action` with the same crash: 4 of 4. With the push off, 0 of 4. A 3 s pause between the two hid it.
+
+**Cause.** A read of the log reaches 2 s back before its call. While the watch covers it, it is answered from what was pushed, and such an answer names no process, which is how one crash is told from the next.
+
+**Choice.** For an answer with no process, the newest crash pushed of that app in the same words is looked up. If a reply has said it, the read names nothing; else it is marked as said. A later crash in the same words is a newer push and is named.

@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::{Capabilities, LogReply};
+use phonedriver_core::device::{AppId, Capabilities, LogReply};
 use phonedriver_core::fault::Kind;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
@@ -707,4 +707,33 @@ async fn a_push_of_a_crash_the_steps_log_read_named_is_not_said_again() {
     )
     .await;
     assert!(r.get("crashed").is_none(), "{r}");
+}
+
+/// A read of the log answered from what was pushed names no process, so a link opened within the read's reach of a
+/// crash a tap had named said that the app stopped during the `open` (D911).
+#[tokio::test(start_paused = true)]
+async fn a_pushed_crash_the_tap_named_is_not_claimed_by_the_link_opened_next() {
+    let (d, fake, _home) = setup(screen("com.example", &["Send"]));
+    fake.set_foreground(Some(AppId("com.launcher".into())));
+    fake.set_url_handler(Some(AppId("com.example".into())));
+    call(&d, "snapshot", json!({})).await;
+    on_tap(
+        &fake,
+        vec![screen("com.launcher", &["Apps"])],
+        Some(("com.example", Kind::Crashed, BOOM)),
+    );
+    let r = tap(&d, "Send").await;
+    assert_eq!(r["crashed"]["what"], BOOM, "{r}");
+    fake.answer_logs(LogReply {
+        text: String::new(),
+        crash: Some(BOOM.into()),
+        pid: None,
+    });
+    let open = json!({"action": {"kind": "open", "url": "example://inbox"}});
+    let r = call(&d, "act", open.clone()).await;
+    assert!(r.get("crashed").is_none(), "{r}");
+
+    fake.fault("com.example", Kind::Crashed, BOOM);
+    let r = call(&d, "act", open).await;
+    assert_eq!(r["crashed"]["what"], BOOM, "the same words, again: {r}");
 }

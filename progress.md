@@ -9133,3 +9133,12 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 ## 2026-12-03: `hunt-android` round 6 (c), a refused `profile new` (D890)
 
 - Test `profiles::a_refused_profile_new_lets_go_of_the_lane_it_took`: red on the Mac mini with the release taken out (`device fake:1+a is leased by session one`), green with it (34 `profiles::` and `trace::` tests). Other refused calls keep the device (D890 says why).
+
+## 2026-12-03: `hunt-android` round 6 (b), crash push; (a) and (c) live
+
+- (a) live: on the API 26 emulator `press lock` after `press volume-up` claims nothing over the screen, and the `snapshot` of the dark screen says `hint: the screen is off`; the same on API 37. The slot was put back to its API 37 image.
+- (c) live (API 37): a `profile new` refused for want of a lane left the device free for another session at once.
+- **Not reproduced:** a crash unnamed after the daemon was killed and replaced (8 of 8 named).
+- **A crash claimed twice by `open`:** reproduced, 4 of 4 with the push, 0 of 4 without. Fixed (D911): test `faults::a_pushed_crash_the_tap_named_is_not_claimed_by_the_link_opened_next` red then green; live 4 of 4 clean with the push on and off.
+- **13 s on a link that crashes its app at start:** reproduced, 11 to 13 s with the push on and off. Fixed (D912): test `faults::a_link_whose_app_crashes_as_it_starts_is_not_waited_for_to_draw` red then green; live 3.0 s, 3 of 3 each way; a good link to a force-stopped app 1.7 to 2.4 s.
+- **31 s under `am monitor`:** reproduced (the tap answered `device disconnected` after 30.7 s). Not phonedriver's: the guest's watchdog logged `Blocked in monitor com.android.server.am.ActivityManagerService` for 66 s and restarted the system server, and with no phonedriver agent running, `am monitor` holding a crash left the window and activity dumps unanswered and the system server was restarted again. Nothing changed.
