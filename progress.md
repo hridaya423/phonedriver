@@ -8297,3 +8297,8 @@ Seen on the machines: emulator-5562 exited during this round's cleanup (its log 
 - **Live.** The same loop with the new agent: 40 of 40. The tap trials' 6 resets before the call all passed.
 - **A leak in the old conflict test.** `uiautomator events` outlives its adb stream: one from this test had run 11 minutes on the shared emulator, holding the bridge. Both tests now end holders and agents before and after.
 
+
+## 2026-12-03: `ci2`, a correction to the D740 and D742 tap counts
+
+- The D740 `Live, tap` line miscounted its own log. Of 11 trials, 5 exited 0 with 1 tap each: 1 with no reset and 4 with a reset 0, 40, 80 and 120 ms after the call began. 6 failed `interrupted`: the reset 200 ms in (the app counted 0) and 5 forced after the testbed logged the touch or the tap (the app counted 1 in each). Never 2.
+- So the D742 line's "6 resets before the call all passed" is 4 resets in the first 120 ms of the call.
