@@ -4,6 +4,13 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A Simulator you shut down stays shut down** (D797): with the daemon holding it, `simctl shutdown` was followed within 5 s by phonedriver booting it again for its XCTest runner.
+- **A Simulator just booted stays on the fast reads** (D795): its first read found no app in front yet, and the whole session moved to XCTest, about 15 s more before the first reply.
+- **A snapshot no longer prints an element id that holds a UUID** (D796): Safari held sideways spent 150 characters on each tab.
+- **`--device` takes a Simulator's name** (D793): `devices` printed it beside the id and `--device` answered `no device`.
+- **A `watch-phone` is no longer ended by a connection adb drops for a moment** (D794).
+- **`ghost --stop` with nothing watched says `nothing is being watched`** (D792), not `taught`.
+- **`save` lists the address of an `open --app` step** (D791): it showed the app alone.
 - **A stopped iOS runner is no longer reported as a shut-down Simulator** (D753): the first input after it died answered `disconnected` and said to `boot` the Simulator, which was on. It says the runner stopped, and the next call starts another.
 - **A Simulator survives its touch helper dying** (D752): after the `simio` process was gone, every tap and screenshot answered `simio: Broken pipe` until the daemon stopped. It is started again.
 - **A pulled recipe can no longer grant an app permissions** (D750): a `launch` step with `grant` ran, and gave photos, location and microphone on a Simulator. It is refused when the recipe is read.

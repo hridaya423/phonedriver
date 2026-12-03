@@ -8239,6 +8239,8 @@ A restarted app said so on both; a baseline of an app that was not running said 
 
 **Limits.** The files are Apple's own and were read on iOS 26.5 only; another release that stores them differently lists nothing or answers that a file cannot be read. A notification the person cleared is gone from the file.
 
+**Seen on iOS 27.0** (2026-12-03). `simctl push` to an app not allowed to notify fails there (`UNErrorDomain` 2003, `Source is not authorized`). Once the app was allowed, the files read as on 26.5: `notifications` listed both pushes and `watch-phone` fired for each.
+
 ## D732. What counts as new (2026-12-02, #62)
 
 **Choice.** A notification fires when it was not up at the look before: its identity is the platform's key, its post time, its title and its text, so the same tag posted again fires again. An ongoing notification (a download, a call) is identified by its key alone and fires once however often it rewrites itself. A text or an app fires when it appears: it must be missing from two looks in a row before it can fire again, and a look the device could not answer counts for nothing. What is already there at the first look never fires, and the first line says so.
@@ -8338,3 +8340,71 @@ A restarted app said so on both; a baseline of an app that was not running said 
 **Proof.** `device::tests::lost_runner::an_input_to_a_runner_that_stopped_says_so_and_the_next_goes_to_a_new_one`, red then green; live with the runner killed.
 
 **Limits.** An input sent to a runner that was already dead also fails once. A physical iPhone is as before.
+
+## D791. A saved `open` that names an app is listed with its address (2026-12-02)
+
+**Found** (round 15, iOS 26.5 Simulator). `save` listed `open putb://tab/taps?token=… --app dev.phonedriver.testbed` as `open dev.phonedriver.testbed`: the listing takes the first of `app`, `url`, `key` and `direction` a step has.
+
+**Choice.** A step with both is listed as the command that was typed, `open <url> --app <app>`.
+
+**Proof.** `commands::tests::an_open_that_names_an_app_is_described_with_its_address`, red then green.
+
+## D792. `ghost --stop` with nothing watched says so in its own words (2026-12-02, amends D645)
+
+**Found** (round 15). `ghost --stop` answered `nothing is being taught on sim:…`.
+
+**Choice.** `ghost --stop` tells the daemon it is a watch that is being ended, and the refusal reads `nothing is being watched on <device>`. A stop of a teaching or a watch that runs is as before.
+
+**Proof.** `ghost::stopping_a_watch_that_never_began_names_the_watch`, red then green.
+
+## D793. `--device` takes a Simulator's name (2026-12-02)
+
+**Found** (round 15). `devices` and the `no device` error print a Simulator's name beside its id, and `boot` and `fork` take it, but `--device pd-v3-demo` answered `no device`.
+
+**Choice.** A name that is no id, and is the name of one listed Simulator, in any case, means that Simulator. Two or more with the name are refused with their ids. Only Simulators: a Simulator's name is the person's own and listing it asks no device anything, while a phone's or emulator's model is shared by many and reading it from one the call is not about is what D696 and D747 stopped. A Simulator the device list hides is not found by its name either.
+
+**Proof.** `device_choice::a_booted_simulator_is_named_by_what_devices_calls_it` and `device_list::a_simulator_a_list_hides_is_not_reached_by_its_name`, red then green for the first.
+
+**Limits.** `doctor --device` and the commands that talk to a device without the daemon take ids as before.
+
+## D794. A look of `watch-phone` that adb drops is run once more (2026-12-02, amends D697, D736)
+
+**Found, from the code.** D697 runs a call that only reads once more when adb drops the connection under it. `sense`, the look `watch-phone` makes a few times a second for as long as it runs, came after and was not among them, so one drop ended a watch.
+
+**Choice.** `sense` is one of the reads that are run again.
+
+**Proof.** `daemon::dropped::a_look_of_a_watch_is_run_once_more`, red then green. Live (API 37 emulator, win-pc): a `text:` watch under 40 `adb -s <serial> reconnect`, one every 4 s. A build without this ended on the 26th with `device android:emulator-5558 disconnected`; this one ran through all 40 and its log held ``the connection to android:emulator-5558 dropped (…); running `sense` once more``.
+
+**Limits.** A device gone for longer than D697 waits ends the watch. So does a second drop while the screen stream is coming back: with a drop every 1.2 s both builds ended on the third with `the screen stream of android:emulator-5558 did not start: it closed before a picture came`.
+
+## D795. A Simulator read that finds no app in front yet is asked again (2026-12-03)
+
+**Found** (round 16, iPhone 17 Pro Simulators, iOS 26.5, Mac mini). A first `open` on a Simulator booted a moment before took 23.6 s with the runner already built, and 18.6 s after a second boot. In both, the read before the action got `simio: the Simulator reports no frontmost application` after simio's own 3 s, moved the whole session to XCTest, and paid a runner start of about 15 s inside that read. Asked directly, simio's next read after that error held SpringBoard, 0.4 to 1.5 s later (4 of 4 new Simulators, load average 160 to 200).
+
+**Choice.** That one answer is asked again for up to 10 s from the first read; after that the session moves to XCTest as before. A first version asked once more, and at load average 235 two answers in a row found no app.
+
+**The rest of a first beam's 38 s** (round 15) is not changed. On a new home, simio compiles (about 2 s) and the runner builds (about 9 s), once. `beam` and `open` go through the runner (D694), and XCTest takes about 15 s to start it on a Simulator still doing its first boot (load average 90 to 125); the same first `open` 120 s after the boot took 12.7 s. So a first beam gains nothing from this; a first `snapshot` or `tap` on such a Simulator does.
+
+**Proof.** `device::tests::a_first_read_that_finds_no_app_yet_is_made_again_on_simio` (macOS), red then green. Live, first `snapshot` on a new Simulator: without this, 24.2 and 27.9 s on the two where the answer came, both moved to XCTest; with it, three new Simulators stayed on simio (5.1, 11.2 and 7.1 s), the 11.2 s one after two such answers, and the next `snapshot` took 0.2 s.
+
+**Limits.** A read in flight while the Simulator shuts down asks for the same 10 s before it reports it. iOS 26.5 only.
+
+## D796. An element id that holds a UUID is not printed (2026-12-03, amends D245)
+
+**Found** (round 16, iOS 27.0 Simulator, Safari held sideways). Each tab without a label was named `#TabBarTab?isActive=false&UUID=…&isPinned=false&isDistractionControlOverlayUp=false`: about 150 characters a line, nine lines, on every snapshot of that screen.
+
+**Choice.** An id that holds a UUID (8-4-4-4-12 hexadecimal digits) names nothing on a snapshot line. The rest of the line stands, and the element is aimed at by its ref.
+
+**Proof.** `render::tests::an_identifier_that_holds_a_uuid_is_not_printed`, red then green.
+
+**Limits.** `#id` typed by hand still resolves, and a saved flow keeps an element's id as before.
+
+## D797. No runner is started on a Simulator that is shutting down (2026-12-03)
+
+**Found** (round 16, iPhone 17 Pro Simulator, iOS 26.5). One `snapshot`, then `xcrun simctl shutdown`: 5 s after it returned the Simulator was `Booted` again with phonedriver's `xcodebuild` on it, for about 20 s. The helper that follows the screen ends about 0.7 s after the state turns `Shutting Down` (measured twice), the settle poller then starts a runner, and the guard refused only `Shutdown`. A `watch-phone` whose Simulator was shut down did the same, and a second watch for notifications stayed up and listed the old ones.
+
+**Choice.** A runner start, and an error from an input, count `Shutting Down` as shut down.
+
+**Proof.** `simulator::tests::a_simulator_shutting_down_counts_as_shut_down`, red then green. Live: the same two steps left the Simulator `Shutdown` for the 40 s watched, with no `xcodebuild`; both watches ended `disconnected` with the `boot` line, and a new one was refused with `is off`.
+
+**Limits.** A shutdown that begins after the check, while `xcodebuild` is starting, is not caught.
