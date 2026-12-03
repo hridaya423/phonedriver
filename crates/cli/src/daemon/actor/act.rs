@@ -296,15 +296,26 @@ impl Actor {
             .map(|front| format!("{} is in front", front.0)))
     }
 
-    /// `act_through`. An action the connection dropped under is not sent again (a `type` is answered by what its
-    /// field shows, and the daemon repeats a launch that restarts), so its failure says it may have landed (D741).
+    /// `act_through`, with what was pushed of the action's apps that no reply has said: in the result, or on a
+    /// failure in `owed`. The caller whose reply holds it says so with [`Actor::said`] (decision D835). An action the
+    /// connection dropped under is not sent again (a `type` is answered by what its field shows, and the daemon
+    /// repeats a launch that restarts), so its failure says it may have landed (D741).
     pub(super) async fn act(
         &mut self,
         s: &mut Session,
         p: ActParams,
     ) -> Result<ActionResult, Error> {
+        let launches = matches!(&p.action, Action::Launch { .. });
+        let front = s.last.as_ref().and_then(|last| last.header.app.as_ref());
+        self.asked = front
+            .filter(|_| !launches)
+            .map(|app| app.id.clone())
+            .into_iter()
+            .collect();
+        self.owed = None;
+        let began = Instant::now();
         let action = p.action.clone();
-        match self.act_through(s, p).await {
+        let mut done = match Box::pin(self.act_through(s, p)).await {
             Err(lost) if self.can_come_back(&lost) && !repeats_after_a_drop(&action) => {
                 self.live = None;
                 let kind = serde_json::to_value(&action)
@@ -319,7 +330,22 @@ impl Actor {
                 })
             }
             other => other,
+        };
+        match &mut done {
+            Ok(r) => {
+                if let Some(app) = &r.observation.header.app {
+                    self.asked.push(app.id.clone());
+                }
+                if r.crashed.is_none() {
+                    r.crashed = self.unsaid_fault(&self.asked, began);
+                }
+            }
+            // No reply prints these as they are: a dropped connection may be tried again, and a held tap is asked
+            // about.
+            Err(e) if crate::daemon::dropped(e) || matches!(e, Error::NeedsApproval { .. }) => {}
+            Err(_) => self.owed = self.unsaid_fault(&self.asked, began),
         }
+        done
     }
 
     pub(super) fn can_come_back(&self, e: &Error) -> bool {
@@ -460,8 +486,8 @@ impl Actor {
                 }
             };
         }
-        if let Some(pushed) = self.unsaid_fault(front.as_deref().filter(|_| !launches), began) {
-            result.crashed = Some(pushed);
+        if result.crashed.is_none() {
+            result.crashed = self.unsaid_fault(&self.asked, began);
         }
         let stayed = s
             .last
@@ -558,6 +584,9 @@ impl Actor {
     }
 
     async fn act_once(&mut self, s: &mut Session, p: ActParams) -> Result<ActionResult, Error> {
+        if let Some(c) = &self.stuck {
+            return Err(faults::left_unread(c));
+        }
         self.aim_afresh();
         if let Action::Clear { target } = p.action.clone()
             && !self
@@ -979,6 +1008,7 @@ impl Actor {
                 let t = Instant::now();
                 let found = self.app_named(&*device, &app).await?;
                 self.lap("apps", t);
+                self.asked.push(found.id.0.clone());
                 let jump = match jump {
                     Some(_) if every_request(&p.expect) && device.watches_launches() => {
                         return Err(Error::Refused {
@@ -1199,6 +1229,9 @@ impl Actor {
                 let mut r = self
                     .finish(s, p.settle, cfg, started, summary, None, None)
                     .await?;
+                if unanswering(&r) {
+                    return Ok(r);
+                }
                 // Observed on the API 37 emulator: Clock crashed about 300 ms after its process appeared, after the
                 // check above had found it in front, and the reply said `launched Clock` over the launcher (D314).
                 let crash_shown = r.observation.header.alerts.iter().any(|a| {

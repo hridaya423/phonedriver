@@ -65,12 +65,14 @@ impl Actor {
         observed.unwrap_or_else(|(app, what)| {
             s.unsure = true;
             let mut result = delivered(s, said, via);
-            result.crashed = Some(Crashed {
+            let heard = Crashed {
                 app,
                 what,
                 not_responding: true,
                 earlier: false,
-            });
+            };
+            self.stuck = Some(heard.clone());
+            result.crashed = Some(heard);
             Ok(result)
         })
     }

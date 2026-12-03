@@ -212,7 +212,7 @@ Each decision records the choice, the alternatives it beat, and the evidence tha
 
 **Amended 2026-11-19 (#15, item 12).** Replies are traced as returned: a summary (`tapped @e6 "Busy"`) or an error (`no element matches "Pay €49.99"`) can name text from the screen without `--trace-full`. Only request params and observation text follow the flag. The docs said otherwise and now say this. Reopen if traces must be safe to share without reading them first; the shape would be to record an error's `code_name` instead of its message and drop quoted labels from summaries.
 
-## D17. Android support is a cargo feature of the CLI, on by default
+## D862. Android support is a cargo feature of the CLI, on by default (2026-11-06; numbered D17 until 2026-12-03, a duplicate of the batching D17)
 
 **Choice.** `phonedriver` has a feature `android` (default) that pulls in `phonedriver-android`, whose build script packs the on-device agent jar. `cargo build --release -p phonedriver --no-default-features` builds an iOS-only binary that needs no Android SDK, `d8` or JDK; it has no adb source and `phonedriver doctor` skips the Android checks. The default build is unchanged and still packs the jar. `android-agent/build.sh` checks its tools first and, in one message, names each one that is missing, what it found, and the four ways out (install, `ANDROID_HOME`/`ANDROID_BUILD_TOOLS`, `PHONEDRIVER_AGENT_JAR`, `--no-default-features`).
 
@@ -222,7 +222,7 @@ Each decision records the choice, the alternatives it beat, and the evidence tha
 
 **Reopen if.** Releases attach `phonedriver-agent.jar`, which would let a source build skip the SDK without losing Android.
 
-## D18. A device that cannot be driven yet is not the default; a missing signing team is a user action
+## D863. A device that cannot be driven yet is not the default; a missing signing team is a user action (2026-11-06; numbered D18 until 2026-12-03, a duplicate of the CLI-verbs D18)
 
 **Choice.** With several devices connected and none named, the daemon picks the one device that has no blocker. Only the physical iOS source reports a blocker: a Runner-tier iPhone or iPad while no signing team is found (`PHONEDRIVER_TEAM` unset and, since D49, no single team among this Mac's certificates). So a paired iPhone with no team no longer makes a booted Simulator "ambiguous", and a Simulator is chosen over it. With one device connected it is still the default, because the error that follows (`NeedsUser(SetSigningTeam)`, exit 3) is the useful answer. With two ready devices, or none ready, the answer stays `AmbiguousDevice`.
 
@@ -8331,6 +8331,8 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Rejected.** Refusing a replace on every device that empties a field with backspaces: on the runner it empties the whole field. Sending backspaces until the value stops being cut: the count rests on reads that cannot see the end of the field, and a refusal cannot delete more than was meant. Letting `--append` type as keys: it loses nothing, but the reply could not say whether it landed.
 
+**Live** (one iOS 26.5 Simulator, the build before and after). Safari's field with a 600-character address, `type --secret --append`: before, `ok` and the server was asked for 527; after, refused and asked for all 600. A web textarea of 2,000: `--append` added 8 and read `NOT verified` before, refused after with all 2,000 kept; tap then `type --mode paste` with no target left 2,008; a replace left `new` on the translator and the XCTest tiers.
+
 **Limits.** A field of exactly 512 units is flagged too and refused the same. A Command-A that an app does not take leaves the field as it was, and the reply is then `NOT verified` unless the new text begins with those 512 units.
 
 ## D859. Past 512 characters a Simulator types in one paste or not at all (2026-12-03, amends D626)
@@ -8341,6 +8343,8 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Rejected.** Going on past 512 on the check of the app in front alone, as text with a line end does: it types the whole text, but the refusal is what keeps text out of an app that comes up unseen, and D626 chose that. Making every `paste` one request: `paste` is the default.
 
+**Live.** 600 characters into the address field and into the textarea: before, both forms stopped at 528 and left a partial value; after, the default is refused with the field unchanged, and `--mode paste` replies neither way while a local server received the 600 sent.
+
 **Limits.** An app that comes up during the one paste can receive part of it. No route here reads a whole value, so nothing past 512 is checked.
 
 ## D860. One or two characters of a secret before an iOS cut are dropped where the screen is read (2026-12-03, amends D802)
@@ -8348,6 +8352,8 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Observed.** The mask for a cut text takes the start of a secret from 3 characters on, so that a text ending `…` does not lose its last letter to every secret. Before iOS's cut that left 1 or 2 characters, and any number of a card number the field showed in groups.
 
 **Choice.** Only a value flagged cut is known to end where iOS cut it, and the flag is gone from a finished reply, so the daemon drops that end as it reads the screen: the longest end of the value that begins a remembered secret, separators aside, unless the mask takes it as it is. No `•••` stands in its place.
+
+**Live.** A 20-character secret with its first 2 characters before the cut of a textarea: `--json snapshot` showed them before and not after, translator tier; not after on the XCTest tier. No file under the home held them after.
 
 **Limits.** A value that happens to end in a secret's first letter loses it. A secret under 4 characters is not remembered (D70). A text phonedriver itself shortens, such as a long label in a snapshot line, still masks from 3 characters only. A secret the app shows in another case is not matched.
 
@@ -8931,7 +8937,39 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Proof.** `--test all agent_live::a_finger_left_down_by_an_ended_agent_is_lifted_by_the_next_one` (one finger, then two; the agent killed mid-hold), red then green 3 of 3.
 
-**Limits.** API 37 only. Fingers left by an agent from an earlier version leave no file; restarting the device clears them. A key held down by an ended agent was not examined.
+**Limits.** API 37 only. Fingers left by an agent from an earlier version leave no file (see D853). A key held down by an ended agent was not examined.
+
+## D744. `replay --screens` waits out a tapped button's shading (2026-12-03, amends D89 and D510)
+
+**Observed** (API 37 emulator, `testbeds/android/runs/text.steps`, kept once). 13 of 14 replays noted `1 region changed, no text` at step 2. The pair differs only in the `Text` button just tapped: unshaded on the kept screen, shaded on the replay's. A `tap --no-settle` showed the shading in screenshots up to 0.9 s after the reply and gone from 1.0 s; a settled tap can answer before it is gone. A difference with no text returned at once, without a second look, and a screen was kept after two equal looks 250 ms apart, which the shading can also give.
+
+**Choice.** A difference with no text is looked at again as a difference in text is (D89's 3 s still or 5 s in all) and noted only if it stays. A screen is kept once it has stayed as the first look of the run for 1.5 s, or after 5 s. Nothing is masked.
+
+**Rejected.** A longer settle after every tap: it would slow every command for the sake of a picture. Masking the tapped element: a real change to it would go unseen.
+
+**Cost.** Keeping a screen takes about 1.25 s longer per step. A step whose pixels differ for good takes up to 5 s longer; one that matches costs nothing more.
+
+**Proof.** `--lib` `a_press_shading_that_clears_leaves_no_region_note`, `a_region_with_no_text_that_stays_changed_is_noted_once_it_has_been_still`, `a_screen_is_not_kept_while_a_press_shading_is_on_it`, red then green; live counts in `progress.md`.
+
+## D745. `replay --screens` leaves out a heads-up notification (2026-12-03, amends D739)
+
+**Observed** (API 37 emulator, the testbed posting a notification of high importance). The banner has no window of its own and no accessibility window names it. Android draws it inside the shade's window (`ty=NOTIFICATION_SHADE`, full screen), which is visible then and takes touches in `SkRegion((42,0,1038,363))`, the top down to the card's bottom. With no banner the same window is hidden, with a region that is the status bar's whole width; an open shade takes touches everywhere. The card's shadow was seen to 406 px, 43 px below the region, and to both edges.
+
+**Choice.** A visible shade window whose touch region has a rect from the top, narrower than the screen and ending in its upper half, is a heads-up notification. The band of the screen's width from the top to that rect's bottom plus 18 pt is left out, as a toast is, under the kind `notification`.
+
+**Limits.** API 37, portrait, one banner without a picture. A banner taller than half the screen, or a skin that draws banners in a window of its own, is not seen. Everything in the band goes uncompared while it is down. A replay step aimed under a banner still touches the banner.
+
+**Proof.** `-p phonedriver-android --lib overlays` (the shade's window as the emulator printed it, and six screens that are no banner), `--test all replay_with_screens_leaves_out`, red then green; live in `progress.md`.
+
+## D853. The first agent on a device asks Android for fingers nobody noted (2026-12-03, amends D743)
+
+**Question.** An agent from before D743 leaves no note, so a finger it left down stays until the device restarts.
+
+**Choice.** An agent that finds neither the note nor `/data/local/tmp/phonedriver-fingers-asked` runs `dumpsys input`, takes the pointers `DeviceId(-1)`, the device of injected touches, holds on display 0 in the first touch state it prints (a later one belongs to the last ANR), cancels them as it cancels noted ones, and writes the second file. So the dump, 33 to 44 ms (API 37), is read once per device and not at every start.
+
+**Limits.** Only the format API 37 prints was seen; where it prints another, nothing is found and nothing is cancelled. A device that went back to an older version after a newer one is not asked again. Another injector holding a finger at that one moment would have it cancelled.
+
+**Proof.** `--test all agent_live::a_finger_left_down_by_an_agent_that_kept_no_note_is_lifted_by_the_next_one` (the files removed after the kill), red then green 3 of 3, one finger and two.
 
 ## D788. Android's notifications are read as the notification service's objects (2026-12-03, #62, #52, amends D117, replaces D735)
 
@@ -8970,4 +9008,40 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Choice.** An error ends a watch as a stop does: the running program is given its second, the connection is dropped, and the last line of standard output says `stopped watching after N s on an error`, how many firings there were, and how many the program never ran for. The error and its exit code follow as before. With `--json` the last line of standard output is always `stopped`, with `error` when there was one, also when the watch never began.
 
 **Evidence.** Two tests on the fake device, red before (no such line; the last object was `fired`) and green after, on Windows and the Mac. Not broken on purpose on a live device.
+
+## D834. Nothing more of an unanswering app's screen is read for the rest of the call (2026-12-03, amends D682)
+
+**Found.** D682 ended the `act` that heard the ANR, but a `batch` that stopped there then read the screen to build its reply, and that read returns only when the app answers: 4.81 s after `am_anr` and 0.40 s after the app's own hang ended, on an API 37 emulator, where the plain tap replied in 0.03 s.
+
+**Choice.** The actor holds the app that was declared unanswering until the call ends. A batch or a `set` replies from the screens it already holds, a field after the hung one is not tried, and any further input or confirming read of that call is refused with the hang's own words. A `wait` that fails on a hang inside a batch ends the batch the same way.
+
+**Rejected.** A timeout on the closing read: Android's declaration has already said that the read will not return.
+
+**Measured.** API 37 emulator on a Windows host, push on: 5 batches and 3 `set`s on a button that blocks the main thread for 10 s replied 0.09 to 0.16 s after `am_anr`, 4.3 s before the app answered again.
+
+**Limits.** A hang declared while a call is still looking for its target, before it has sent anything, does not end that call: nothing is raced there, since dropping a half-sent input is worse than waiting. The call replies when the app answers or the read gives up.
+
+## D835. A pushed fault is said only by a reply that prints it (2026-12-03, amends D682)
+
+**Found.** Any action marked every pushed fault as said, whatever app it was of, before looking at which app was asked about; a launch asked about none; and a call that failed printed none. After `am crash`, the next `launch` named it in no reply (nor did a later `press home`), a tap that failed because the app was gone did not, and a crash of Settings in the background was used up by a tap on another app.
+
+**Choice.** The daemon keeps the faults a reply has held. An action asks about the app in front before it, the app it launches and the app in front after it, and takes the newest crash, else hang, that no reply has said, within 60 s. A failed action carries it as `data.fault` in its error, printed after the hint on the command line and in the MCP error text; a stopped `set` and a failed batch step do too. A call whose error is not printed as it is (a dropped connection that may be tried again, a tap held for approval) says nothing and uses nothing up. A `wait` that fails on a hang marks only that hang.
+
+**Rejected.** Naming it in `snapshot`: a read is not an action, and D682 promises the next action. Appending the lines to the error's message: scripts and replay match the message.
+
+**Limits.** An action that neither starts nor ends on the crashed app does not say it. A failed replay step that `--heal` finds again drops the first failure, and a crash it held.
+
+## D836. A batch step names its crash (2026-12-03)
+
+**Found.** A step's result had no `crashed`, so a crash during a batch was named by no reply, in text or `--json`, with push on or off. This is older than crash push.
+
+**Choice.** `steps[i].crashed` holds it, printed under the step. A push heard after its step had replied goes under the last step that had begun by then and asked about that app. A push of a crash that the step's log read already named is not said again.
+
+**Measured.** `batch 'tap "Send"' 'press back'` on the testbed's feedback form, API 37 emulator: the base build named the planted crash nowhere with push off; this build names it under step 1, in text and `--json`, with push on and off, and the `press home` after it does not repeat it.
+
+## D837. Two emulators died while crash push was on; neither death is explained (2026-12-03)
+
+**Seen.** A review's hang trials lost `emulator-5570` once, with no Windows event. This work lost `emulator-5562` once, during `am crash` trials: its log ends with host GL errors and `Failed to restore previous context: 1229`, and the PC's system drive was then full (1.6 GB free; the restart refused for lack of space). Both guests ran `-gpu host`. After space was freed, the full reproduction, 8 hang trials and 2 crash batches on the same emulator ended with it up and no watchdog.
+
+**Choice.** Recorded, and crash push stays opt-in (D685). Reopen if a guest dies with push on under `-gpu swangle`, or with the drive not full.
 

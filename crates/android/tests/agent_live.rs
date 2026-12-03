@@ -551,6 +551,19 @@ async fn a_shade_kick_cut_off_with_its_agent_is_closed_by_the_next_one() {
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn a_finger_left_down_by_an_ended_agent_is_lifted_by_the_next_one() {
+    fingers_left_down_are_lifted("true").await;
+}
+
+/// An agent from before the note left none of its files behind.
+#[tokio::test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
+async fn a_finger_left_down_by_an_agent_that_kept_no_note_is_lifted_by_the_next_one() {
+    fingers_left_down_are_lifted("rm -f /data/local/tmp/phonedriver-fingers*").await;
+}
+
+/// Kills the agent with one finger down and then with two, runs `then` on the device, and expects the next agent's tap
+/// to land.
+async fn fingers_left_down_are_lifted(then: &str) {
     let (mut raw, mut c, _g) = start().await;
     let (adb, serial) = (raw.adb.clone(), raw.serial.clone());
     for fingers in [1, 2] {
@@ -586,6 +599,7 @@ async fn a_finger_left_down_by_an_ended_agent_is_lifted_by_the_next_one() {
             .unwrap();
         drop((c, raw));
         tokio::time::sleep(Duration::from_millis(1500)).await;
+        adb.shell(&serial, then).await.unwrap();
 
         raw = agent::launch(&adb, &serial).await;
         c = raw.control().await;

@@ -305,6 +305,7 @@ async fn a_batch_sends_nothing_after_the_step_whose_app_stopped_answering() {
         None
     });
     let declared = stops_answering(&fake, Duration::from_secs(3));
+    let began = Instant::now();
     let r = call(
         &d,
         "batch",
@@ -315,6 +316,13 @@ async fn a_batch_sends_nothing_after_the_step_whose_app_stopped_answering() {
     )
     .await;
     declared.await.unwrap();
+    let took = began.elapsed();
+    assert!(took < Duration::from_millis(3100), "{took:?} {r}");
+    assert_eq!(
+        r["steps"][0]["crashed"],
+        json!({"app": "com.example", "what": WAITING, "not_responding": true}),
+        "{r}"
+    );
     assert_eq!(r["ok"], false, "{r}");
     assert_eq!(r["failed"]["step"], 2, "{r}");
     assert!(
@@ -337,4 +345,365 @@ async fn a_batch_sends_nothing_after_the_step_whose_app_stopped_answering() {
         .filter(|c| matches!(c, Call::Gesture(_)))
         .count();
     assert_eq!(taps, 1);
+}
+
+fn blocks_at_the_tap(fake: &Arc<FakeDevice>) {
+    let weak = Arc::downgrade(fake);
+    fake.on_gesture(move |_| {
+        if let Some(fake) = weak.upgrade() {
+            fake.stall_trees(Duration::from_secs(25));
+        }
+        None
+    });
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_set_whose_app_stopped_answering_reads_it_no_further() {
+    let (d, fake, _home) = setup(screen("com.example", &["Export now", "Cancel"]));
+    call(&d, "snapshot", json!({})).await;
+    blocks_at_the_tap(&fake);
+    let declared = stops_answering(&fake, Duration::from_secs(3));
+    let began = Instant::now();
+    let e = d
+        .call(
+            "default",
+            "act",
+            json!({"action": {"kind": "set", "fields": [
+                {"field": {"text": "Export now"}, "value": "on"},
+                {"field": {"text": "Cancel"}, "value": "on"},
+            ]}}),
+        )
+        .await
+        .expect_err("the set stops");
+    declared.await.unwrap();
+    let took = began.elapsed();
+    assert!(took < Duration::from_millis(3100), "{took:?} {e:?}");
+    assert!(e.message.contains("stopped answering"), "{e:?}");
+    assert_eq!(e.data["fault"]["not_responding"], true, "{e:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_in_a_batch_whose_app_stopped_answering_ends_the_batch_without_a_read() {
+    let (d, fake, _home) = setup(screen("com.example", &["Export now"]));
+    call(&d, "snapshot", json!({})).await;
+    fake.stall_trees(Duration::from_secs(25));
+    let declared = stops_answering(&fake, Duration::from_secs(2));
+    let began = Instant::now();
+    let r = call(
+        &d,
+        "batch",
+        json!({"steps": [{"kind": "wait", "condition": {"appears": {"text": "Done"}}, "timeout_ms": 20000}]}),
+    )
+    .await;
+    declared.await.unwrap();
+    let took = began.elapsed();
+    assert!(took < Duration::from_millis(2100), "{took:?} {r}");
+    let message = r["failed"]["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("stopped answering while this waited"),
+        "{r}"
+    );
+}
+
+async fn launch(d: &Daemon, app: &str) -> Value {
+    call(d, "act", json!({"action": {"kind": "launch", "app": app}})).await
+}
+
+fn earlier_crash(app: &str) -> Value {
+    json!({"app": app, "what": BOOM, "earlier": true})
+}
+
+/// The app crashes while no call is running, and the launcher is what is left.
+async fn crashes_between_calls(fake: &FakeDevice) {
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    fake.fault("com.example", Kind::Crashed, BOOM);
+    fake.set_trees(vec![screen("com.launcher", &["Apps"])]);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_crash_no_reply_has_said_is_said_by_the_launch_that_follows_it() {
+    let (d, fake, _home) = setup(screen("com.example", &["Send"]));
+    fake.install(&[("com.example", "Example")]);
+    call(&d, "snapshot", json!({})).await;
+    crashes_between_calls(&fake).await;
+    let r = launch(&d, "Example").await;
+    assert_eq!(r["crashed"], earlier_crash("com.example"), "{r}");
+    let r = call(
+        &d,
+        "act",
+        json!({"action": {"kind": "press", "key": "home"}}),
+    )
+    .await;
+    assert!(r.get("crashed").is_none(), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_does_not_use_up_a_crash() {
+    let (d, fake, _home) = setup(screen("com.example", &["Send"]));
+    fake.install(&[("com.example", "Example")]);
+    call(&d, "snapshot", json!({})).await;
+    crashes_between_calls(&fake).await;
+    call(&d, "snapshot", json!({})).await;
+    let r = launch(&d, "Example").await;
+    assert_eq!(r["crashed"], earlier_crash("com.example"), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_fails_after_a_crash_names_it_and_it_is_not_said_again() {
+    let (d, fake, _home) = setup(screen("com.example", &["Send"]));
+    call(&d, "snapshot", json!({})).await;
+    crashes_between_calls(&fake).await;
+    let e = d
+        .call(
+            "default",
+            "act",
+            json!({"action": {"kind": "tap", "target": {"text": "Send"}}}),
+        )
+        .await
+        .expect_err("the button went with the app");
+    assert_eq!(e.data["fault"], earlier_crash("com.example"), "{e:?}");
+    let r = call(
+        &d,
+        "act",
+        json!({"action": {"kind": "press", "key": "home"}}),
+    )
+    .await;
+    assert!(r.get("crashed").is_none(), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_apps_crash_waits_for_an_action_on_that_app() {
+    let (d, fake, _home) = setup(screen("com.example", &["Send"]));
+    call(&d, "snapshot", json!({})).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    fake.fault("com.other", Kind::Crashed, BOOM);
+    let r = tap(&d, "Send").await;
+    assert!(r.get("crashed").is_none(), "{r}");
+    fake.set_trees(vec![screen("com.other", &["Go"])]);
+    call(&d, "snapshot", json!({})).await;
+    let r = tap(&d, "Go").await;
+    assert_eq!(r["crashed"], earlier_crash("com.other"), "{r}");
+    let r = tap(&d, "Go").await;
+    assert!(r.get("crashed").is_none(), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_action_that_brings_a_crashed_app_forward_says_it() {
+    let (d, fake, _home) = setup(screen("com.example", &["Open"]));
+    call(&d, "snapshot", json!({})).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    fake.fault("com.other", Kind::Crashed, BOOM);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let weak = Arc::downgrade(&fake);
+    fake.on_gesture(move |_| {
+        if let Some(fake) = weak.upgrade() {
+            fake.watch_faults(true);
+        }
+        Some(vec![screen("com.other", &["Go"])])
+    });
+    let r = tap(&d, "Open").await;
+    assert_eq!(r["crashed"], earlier_crash("com.other"), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_that_says_an_app_stopped_answering_leaves_its_crash_to_be_said() {
+    let (d, fake, _home) = setup(screen("com.example", &["Send"]));
+    call(&d, "snapshot", json!({})).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    fake.fault("com.example", Kind::Crashed, BOOM);
+    let declared = stops_answering(&fake, Duration::from_secs(2));
+    d.call(
+        "default",
+        "wait",
+        json!({"condition": {"appears": {"text": "Done"}}, "timeout_ms": 20000}),
+    )
+    .await
+    .expect_err("the wait cannot be met");
+    declared.await.unwrap();
+    let r = tap(&d, "Send").await;
+    assert_eq!(r["crashed"], earlier_crash("com.example"), "{r}");
+}
+
+fn crashes_at_the_first_gesture(fake: &Arc<FakeDevice>) {
+    let weak = Arc::downgrade(fake);
+    let gestures = std::sync::atomic::AtomicUsize::new(0);
+    fake.on_gesture(move |_| {
+        if gestures.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
+            && let Some(fake) = weak.upgrade()
+        {
+            fake.fault("com.example", Kind::Crashed, BOOM);
+        }
+        Some(vec![screen("com.launcher", &["Apps"])])
+    });
+}
+
+async fn send_then_back(d: &Daemon) -> Value {
+    call(
+        d,
+        "batch",
+        json!({"steps": [
+            {"kind": "tap", "target": {"text": "Send"}},
+            {"kind": "press", "key": "back"},
+        ]}),
+    )
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_crash_during_a_batch_is_named_by_its_step_and_said_once() {
+    let (d, fake, _home) = setup(screen("com.example", &["Send"]));
+    call(&d, "snapshot", json!({})).await;
+    crashes_at_the_first_gesture(&fake);
+    let r = send_then_back(&d).await;
+    assert_eq!(
+        r["steps"][0]["crashed"],
+        json!({"app": "com.example", "what": BOOM}),
+        "{r}"
+    );
+    assert!(r["steps"][1].get("crashed").is_none(), "{r}");
+    fake.set_trees(vec![screen("com.example", &["Send"])]);
+    call(&d, "snapshot", json!({})).await;
+    let r = call(
+        &d,
+        "act",
+        json!({"action": {"kind": "press", "key": "home"}}),
+    )
+    .await;
+    assert!(r.get("crashed").is_none(), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_batch_names_a_crash_the_log_gave_where_nothing_is_pushed() {
+    let (d, fake, _home) = setup(screen("com.example", &["Send"]));
+    fake.watch_faults(false);
+    call(&d, "snapshot", json!({})).await;
+    on_tap(&fake, vec![screen("com.launcher", &["Apps"])], None);
+    let r = send_then_back(&d).await;
+    assert_eq!(
+        r["steps"][0]["crashed"]["what"], "a crash only the log names",
+        "{r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_crash_heard_after_its_step_replied_is_named_under_that_step() {
+    let (d, fake, _home) = setup(screen("com.example", &["Send"]));
+    call(&d, "snapshot", json!({})).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let weak = Arc::downgrade(&fake);
+    fake.on_gesture(move |_| {
+        if let Some(fake) = weak.upgrade() {
+            fake.watch_faults(true);
+        }
+        let weak = weak.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            if let Some(fake) = weak.upgrade() {
+                fake.fault("com.example", Kind::Crashed, BOOM);
+            }
+        });
+        Some(vec![screen("com.launcher", &["Apps"])])
+    });
+    let r = call(
+        &d,
+        "batch",
+        json!({"steps": [
+            {"kind": "tap", "target": {"text": "Send"}},
+            {"kind": "wait", "condition": {"appears": {"text": "Never"}}, "timeout_ms": 5000},
+        ]}),
+    )
+    .await;
+    assert_eq!(r["steps"][0]["crashed"]["what"], BOOM, "{}", r["steps"]);
+    assert!(
+        r["failed"]["error"]["data"].get("fault").is_none(),
+        "{}",
+        r["failed"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_batch_step_names_a_crash_no_reply_has_said() {
+    let (d, fake, _home) = setup(screen("com.example", &["Send"]));
+    call(&d, "snapshot", json!({})).await;
+    crashes_between_calls(&fake).await;
+    let r = call(
+        &d,
+        "batch",
+        json!({"steps": [{"kind": "tap", "target": {"text": "Send"}}]}),
+    )
+    .await;
+    assert_eq!(
+        r["failed"]["error"]["data"]["fault"],
+        earlier_crash("com.example"),
+        "{r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_crash_named_in_a_failure_has_secrets_taken_out() {
+    let (d, fake, _home) = setup(screen("com.example", &["Send"]));
+    call(&d, "snapshot", json!({})).await;
+    d.call(
+        "default",
+        "act",
+        json!({"action": {"kind": "type", "text": "hunter2-token", "secret": true}}),
+    )
+    .await
+    .ok();
+    fake.fault(
+        "com.example",
+        Kind::Crashed,
+        "boom: hunter2-token was refused",
+    );
+    fake.set_trees(vec![screen("com.launcher", &["Apps"])]);
+    let e = d
+        .call(
+            "default",
+            "act",
+            json!({"action": {"kind": "tap", "target": {"text": "Nowhere"}}}),
+        )
+        .await
+        .expect_err("no such button");
+    assert!(e.data["fault"].is_object(), "{e:?}");
+    assert!(!format!("{e:?}").contains("hunter2-token"), "{e:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_push_of_a_crash_the_steps_log_read_named_is_not_said_again() {
+    let (d, fake, _home) = setup(screen("com.example", &["Send"]));
+    call(&d, "snapshot", json!({})).await;
+    let weak = Arc::downgrade(&fake);
+    fake.on_gesture(move |_| {
+        let weak = weak.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            if let Some(fake) = weak.upgrade() {
+                fake.fault("com.example", Kind::Crashed, BOOM);
+            }
+        });
+        Some(vec![screen("com.launcher", &["Apps"])])
+    });
+    let r = call(
+        &d,
+        "batch",
+        json!({"steps": [
+            {"kind": "tap", "target": {"text": "Send"}},
+            {"kind": "wait", "condition": {"appears": {"text": "Never"}}, "timeout_ms": 5000},
+        ]}),
+    )
+    .await;
+    assert_eq!(
+        r["steps"][0]["crashed"]["what"], "a crash only the log names",
+        "{r}"
+    );
+    fake.set_trees(vec![screen("com.example", &["Send"])]);
+    call(&d, "snapshot", json!({})).await;
+    let r = call(
+        &d,
+        "act",
+        json!({"action": {"kind": "press", "key": "home"}}),
+    )
+    .await;
+    assert!(r.get("crashed").is_none(), "{r}");
 }

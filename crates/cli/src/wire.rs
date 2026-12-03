@@ -578,7 +578,7 @@ pub struct ScreenshotResult {
     /// as an iOS Simulator does its home indicator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_strip: Option<u32>,
-    /// The keyboard and the toasts in the picture, when the screenshot asked for `transient`.
+    /// The keyboard, the toasts and a heads-up notification in the picture, when the screenshot asked for `transient`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transient: Vec<Transient>,
     /// The screen point of the picture's top left pixel, when the picture is the part `within` asked for. A pixel
@@ -625,8 +625,8 @@ pub struct ScreenshotParams {
     /// The pictures are the parts of the screen with detail the snapshot has no text for.
     #[serde(default)]
     pub unexplained: bool,
-    /// Also name what comes and goes on the screen by itself, for a comparison to leave out: the on-screen keyboard
-    /// and Android's toasts. Of a whole screen only.
+    /// Also name what comes and goes on the screen by itself, for a comparison to leave out: the on-screen keyboard,
+    /// Android's toasts and a heads-up notification. Of a whole screen only.
     #[serde(default)]
     pub transient: bool,
 }
@@ -634,7 +634,7 @@ pub struct ScreenshotParams {
 /// A part of a picture that comes and goes by itself, in the picture's pixels.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Transient {
-    /// `keyboard` or `toast`.
+    /// `keyboard`, `toast` or `notification`.
     pub kind: String,
     pub x: f32,
     pub y: f32,
@@ -1357,6 +1357,9 @@ pub struct StepResult {
     pub verified: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub unverified: Option<crate::daemon::verify::Unverified>,
+    /// The app that crashed or stopped answering, as this step's reply says it (decision D836).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub crashed: Option<Crashed>,
 }
 
 /// The step that failed: its 1-based position and the error as `Error::to_rpc` builds it.
