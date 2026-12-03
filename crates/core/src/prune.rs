@@ -319,20 +319,26 @@ fn wrapper_id(tree: &RawTree, children: &[Vec<usize>], i: usize) -> Option<Strin
     None
 }
 
-/// A page's fixed bottom bar (Instagram's tab bar in Chrome): as wide as the web view at least `BAR_WIDTH` of it, no
-/// taller than `BAR_HEIGHT` of it, and flush with its bottom. Chrome lists it as ordinary nodes, with no draw order, so
-/// its bounds are the only record of what it covers.
+const BAR_EDGE: f32 = 1.0;
+
+/// A page's fixed bar (Instagram's tab bar in Chrome, a site's header): as wide as the web view at least `BAR_WIDTH` of
+/// it, no taller than `BAR_HEIGHT` of it, and flush with its bottom or its top. Chrome lists it as ordinary nodes, with
+/// no draw order, so its bounds are the only record of what it covers.
 pub fn page_bar(bar: Rect, web: Rect) -> bool {
     const BAR_WIDTH: f32 = 0.8;
     const BAR_HEIGHT: f32 = 0.5;
-    const BAR_EDGE: f32 = 1.0;
     bar.w >= web.w * BAR_WIDTH
         && bar.h <= web.h * BAR_HEIGHT
-        && (bar.y + bar.h - (web.y + web.h)).abs() <= BAR_EDGE
+        && ((bar.y + bar.h - (web.y + web.h)).abs() <= BAR_EDGE || page_head(bar, web))
+}
+
+/// Whether `bar` starts at the top of the web view `web`.
+pub fn page_head(bar: Rect, web: Rect) -> bool {
+    (bar.y - web.y).abs() <= BAR_EDGE
 }
 
 /// Whether node `i` is a page's fixed bar, kept for its bounds; it prints no line of its own. A block of the page that
-/// the bottom of the web view cuts off is flush with it too, but parts of it are off screen, while all of a fixed bar
+/// an edge of the web view cuts off is flush with it too, but parts of it are off screen, while all of a fixed bar
 /// shows (Wikipedia's main page in Chrome).
 fn fixed_bar(tree: &RawTree, children: &[Vec<usize>], clipped: &[Option<Rect>], i: usize) -> bool {
     let node = &tree.nodes[i];

@@ -9792,6 +9792,8 @@ struct Reel {
     strip: bool,
     stretch: f32,
     page: bool,
+    /// A fixed header over the top of the page.
+    header: bool,
     late: Mutex<Vec<(usize, f32)>>,
     drags: Mutex<usize>,
     at: Mutex<f32>,
@@ -9811,6 +9813,7 @@ impl Reel {
             strip: false,
             stretch: 0.0,
             page: false,
+            header: false,
             late: Mutex::new(Vec::new()),
             drags: Mutex::new(0),
             at: Mutex::new(at),
@@ -9827,6 +9830,7 @@ impl Reel {
             strip: false,
             stretch,
             page: false,
+            header: false,
             late: Mutex::new(Vec::new()),
             drags: Mutex::new(0),
             at: Mutex::new(0.0),
@@ -9842,6 +9846,7 @@ impl Reel {
             strip: true,
             stretch: 0.0,
             page: false,
+            header: false,
             late: Mutex::new(Vec::new()),
             drags: Mutex::new(0),
             at: Mutex::new(0.0),
@@ -9858,12 +9863,19 @@ impl Reel {
             strip: false,
             stretch: 0.0,
             page: true,
+            header: false,
             late: Mutex::new(Vec::new()),
             drags: Mutex::new(0),
             at: Mutex::new(0.0),
             pulled: Mutex::new(0.0),
             shortest: Mutex::new(f32::MAX),
         })
+    }
+
+    fn headed_page() -> Arc<Reel> {
+        let mut reel = Reel::page();
+        Arc::get_mut(&mut reel).unwrap().header = true;
+        reel
     }
 
     fn end(&self) -> f32 {
@@ -9921,6 +9933,17 @@ impl Reel {
                 nodes.push(format!(
                     r#"{{"p":{},"w":1,"n":"bar{i}","cls":"android.widget.Button","text":"{name}","b":[{},640,{},700],"f":"vVe","a":["tap"]}}"#,
                     bar + 1,
+                    180 * i,
+                    180 * (i + 1)
+                ));
+            }
+        }
+        if self.header {
+            let head = nodes.len();
+            nodes.push(r#"{"p":1,"w":1,"n":"head","cls":"android.view.View","b":[0,100,360,160],"f":"vVe"}"#.to_string());
+            for (i, name) in ["Menu", "Cart"].iter().enumerate() {
+                nodes.push(format!(
+                    r#"{{"p":{head},"w":1,"n":"head{i}","cls":"android.widget.Button","text":"{name}","b":[{},100,{},160],"f":"vVe","a":["tap"]}}"#,
                     180 * i,
                     180 * (i + 1)
                 ));
@@ -10138,6 +10161,23 @@ async fn a_way_back_that_falls_far_short_is_measured_against_the_screens_the_loo
 #[tokio::test(start_paused = true)]
 async fn a_look_does_not_take_a_pages_fixed_bar_for_rows_that_stayed_put() {
     let reel = Reel::page();
+    let (d, _fake, _home) = reel.daemon().await;
+    let e = err(&d, "default", "act", tap_text("Zebra")).await;
+    assert_eq!(e.data["code_name"], "not_found", "{e:?}");
+    let hint = e.data["hint"].as_str().unwrap();
+    assert!(reel.at() > 0.5, "{hint}");
+    assert!(
+        hint.starts_with(
+            "Scrolled down to the end without finding it. The screen is where that left it."
+        ),
+        "{hint}"
+    );
+}
+
+/// The same under a fixed header: its buttons stayed put too, and the page left at its end read as gone back.
+#[tokio::test(start_paused = true)]
+async fn a_look_does_not_take_a_pages_fixed_header_for_rows_that_stayed_put() {
+    let reel = Reel::headed_page();
     let (d, _fake, _home) = reel.daemon().await;
     let e = err(&d, "default", "act", tap_text("Zebra")).await;
     assert_eq!(e.data["code_name"], "not_found", "{e:?}");
