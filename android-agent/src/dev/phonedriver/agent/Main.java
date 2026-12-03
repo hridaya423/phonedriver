@@ -60,6 +60,9 @@ public final class Main {
         Accessibility.closeShadeLeftByAnEndedAgent();
         Monitor.start();
         Stop.start();
+        if (args.length > 2 && "crash_push".equals(args[2])) {
+            CrashWatch.start();
+        }
         LocalServerSocket server = new LocalServerSocket(socketName);
         System.out.println("ready");
         System.out.flush();

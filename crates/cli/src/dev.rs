@@ -849,6 +849,9 @@ fn ended(f: Failure) -> End {
     if let Some(what) = e.data["crashed"].as_str() {
         return End::Crashed(step, what.to_string());
     }
+    if let Some(what) = e.data["not_responding"].as_str() {
+        return End::NotResponding(step, what.to_string());
+    }
     let (head, screen) = e
         .message
         .split_once("\nscreen now:\n")

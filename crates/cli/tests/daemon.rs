@@ -3563,6 +3563,7 @@ async fn find_matches_the_text_a_snapshot_prints_from_an_elements_value() {
     ];
     let mut tree = RawTree::from_ios_json(&json!({ "nodes": nodes }).to_string()).unwrap();
     tree.windows.push(phonedriver_core::raw::RawWindow {
+        title: None,
         id: 0,
         kind: "application".into(),
         package: Some("com.example".into()),
@@ -6404,7 +6405,52 @@ fn screen(on: bool, locked: bool, secure: bool) -> phonedriver_core::device::Scr
         locked,
         secure,
         focused: true,
+        assumed: false,
     }
+}
+
+/// A lock screen Android reports while System UI restarts, on a device with no lock set (D778).
+fn assumed_lock() -> phonedriver_core::device::ScreenState {
+    phonedriver_core::device::ScreenState {
+        assumed: true,
+        ..screen(true, true, false)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_assumed_lock_screen_is_waited_out_and_nothing_is_swiped() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.set_screen(assumed_lock());
+    let (d, _home) = daemon(source);
+    let back = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        back.set_screen(screen(true, false, false));
+    });
+    let r = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
+    assert!(r.get("unlocked").is_none(), "{r}");
+    let gestures = fake
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Gesture(_)))
+        .count();
+    assert_eq!(gestures, 1, "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_assumed_lock_screen_that_stays_is_not_called_a_locked_device() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.set_screen(assumed_lock());
+    let (d, _home) = daemon(source);
+    let e = err(&d, "default", "act", tap_point(10.0, 10.0)).await;
+    assert!(
+        e.message
+            .contains("Android reports a lock screen though no PIN, pattern or password is set"),
+        "{}",
+        e.message
+    );
+    assert!(!e.message.contains("The device is locked"), "{}", e.message);
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
 }
 
 #[tokio::test(start_paused = true)]
@@ -8496,6 +8542,57 @@ async fn install_apk(d: &Daemon) -> Value {
     .await
 }
 
+fn replacing_the_front_app(returns: Option<usize>) -> (Arc<FakeSource>, Arc<FakeDevice>) {
+    let (source, fake) = physical();
+    fake.set_installs(&[]);
+    fake.set_foreground(Some(AppId("com.example".into())));
+    fake.set_home(Some(AppId("com.android.launcher".into())));
+    fake.set_replaces_front(returns);
+    (source, fake)
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_install_over_the_app_in_front_answers_once_it_is_back_and_says_it_was_started_again() {
+    let (source, fake) = replacing_the_front_app(Some(6));
+    let (d, _home) = daemon(source);
+    let r = install_apk(&d).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.ends_with("; it was the app in front (com.example): Android stopped it and started it again, without the extras or link it was opened with, and it is on screen again"),
+        "{summary}"
+    );
+    assert_eq!(
+        fake.foreground().await.unwrap(),
+        Some(AppId("com.example".into()))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_install_over_the_app_in_front_that_stays_closed_says_so() {
+    let (source, _fake) = replacing_the_front_app(None);
+    let (d, _home) = daemon(source);
+    let r = install_apk(&d).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.ends_with(
+            "; it was the app in front (com.example), and Android closed it: `launch` it to go on"
+        ),
+        "{summary}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_install_over_the_app_in_front_that_never_comes_back_says_so() {
+    let (source, _fake) = replacing_the_front_app(Some(100_000));
+    let (d, _home) = daemon(source);
+    let r = install_apk(&d).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.ends_with("; it was the app in front (com.example) and was not back after 20 s: `snapshot` shows the screen now"),
+        "{summary}"
+    );
+}
+
 #[tokio::test]
 async fn an_install_that_adds_several_packages_records_none_of_them_and_says_so() {
     let (source, fake) = physical();
@@ -9389,6 +9486,7 @@ fn form_showing(cells: &[(&str, f32)], wheel_row: Option<f32>, wheels: [&str; 3]
     }
     let mut tree = RawTree::from_ios_json(&json!({ "nodes": nodes }).to_string()).unwrap();
     tree.windows.push(phonedriver_core::raw::RawWindow {
+        title: None,
         id: 0,
         kind: "application".into(),
         package: Some("com.example".into()),
@@ -9835,6 +9933,7 @@ async fn a_screen_an_app_gave_no_elements_for_says_why_once_for_each_app() {
     use phonedriver_core::raw::{RawWindow, Unread};
     let unread = |package: &str, why: Unread| RawTree {
         windows: vec![RawWindow {
+            title: None,
             id: 0,
             kind: "application".into(),
             package: Some(package.into()),
@@ -10391,6 +10490,7 @@ fn ios_strip(labels: &[&str], actions: &[&str]) -> RawTree {
     }
     let mut tree = RawTree::from_ios_json(&json!({ "nodes": nodes }).to_string()).unwrap();
     tree.windows.push(phonedriver_core::raw::RawWindow {
+        title: None,
         id: 0,
         kind: "application".into(),
         package: Some("com.example".into()),

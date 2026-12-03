@@ -55,12 +55,14 @@ package com.genymobile.scrcpy;
 public final class BuildConfig { public static final boolean DEBUG = false; public static final String VERSION_NAME = "phonedriver"; }
 JAVA
 # aidl on Windows joins the import path with a backslash and rejects a source file whose directory has forward slashes.
-if [ -n "$WINDOWS" ]; then
-  AIDL_ROOT=$(cygpath -w "$PWD/aidl")
-  (cd aidl && "$BT/aidl" -o"../$OUT/gen" "-I$AIDL_ROOT" -p "$PLATFORM/framework.aidl" "$AIDL_ROOT\\android\\view\\IDisplayWindowListener.aidl")
-else
-  (cd aidl && "$BT/aidl" -o"../$OUT/gen" -I. -p "$PLATFORM/framework.aidl" android/view/IDisplayWindowListener.aidl)
-fi
+for name in android/view/IDisplayWindowListener android/app/IActivityController; do
+  if [ -n "$WINDOWS" ]; then
+    AIDL_ROOT=$(cygpath -w "$PWD/aidl")
+    (cd aidl && "$BT/aidl" -o"../$OUT/gen" "-I$AIDL_ROOT" -p "$PLATFORM/framework.aidl" "$AIDL_ROOT\\${name//\//\\}.aidl")
+  else
+    (cd aidl && "$BT/aidl" -o"../$OUT/gen" -I. -p "$PLATFORM/framework.aidl" "$name.aidl")
+  fi
+done
 javac -encoding UTF-8 -bootclasspath "$AJ" -cp "$BT/core-lambda-stubs.jar" -d "$OUT/classes" -source 1.8 -target 1.8 -Xlint:-options \
   -sourcepath "src$SEP$OUT/gen" src/dev/phonedriver/agent/*.java
 (cd "$OUT/classes" && "$D8" --min-api 26 --release --classpath "$AJ" --output ../agent.zip $(find . -name '*.class'))

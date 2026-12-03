@@ -256,6 +256,7 @@ async fn a_locked_phone_fails_needs_user_on_the_hidden_display_and_nothing_is_sw
         locked: true,
         secure: false,
         focused: true,
+        assumed: false,
     });
     let tap = json!({"display": "hidden", "action": {"kind": "tap", "target": {"point": {"x": 10.0, "y": 10.0}}}});
     let e = d.call("default", "act", tap).await.unwrap_err();

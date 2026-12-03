@@ -325,7 +325,7 @@ function secs(ms) {
   return ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + " s";
 }
 function trouble(c) {
-  if (c.crashed) return { head: (c.crashed.app || "The app") + " crashed", detail: c.crashed.what };
+  if (c.crashed) return { head: (c.crashed.app || "The app") + (c.crashed.not_responding ? " stopped answering" : " crashed"), detail: c.crashed.what };
   const alerts = (c.screen && c.screen.alerts) || [];
   const hung = alerts.find((t) => /isn't responding|keeps stopping|has stopped/.test(t));
   return hung ? { head: hung, detail: "a system dialog over the app" } : null;
@@ -398,7 +398,7 @@ calls.forEach((c, i) => {
     const m = document.createElement("span");
     m.className = "n" + (trouble(c) ? " bad" : "");
     m.style.left = (x(c.t0) + x(c.t1)) / 2 + "%";
-    m.textContent = trouble(c) ? (k + 1) + " " + (c.crashed ? "crash" : "not responding") : String(k + 1);
+    m.textContent = trouble(c) ? (k + 1) + " " + (c.crashed && !c.crashed.not_responding ? "crash" : "not responding") : String(k + 1);
     $("lane").appendChild(m);
   }
 });

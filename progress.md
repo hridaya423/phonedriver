@@ -8095,6 +8095,19 @@ On emulator-5570 `android.hardware.bluetooth-service.default` held 90 % of a CPU
 - **`runs` expanded in one place** (D708): `action/run_names.py` lists and names the runs for both steps. Red under the MacBook's `/bin/bash` 3.2 (the replay's list differed under `**`), 22 of 22 pass after. The testbed's runs list as `taps`, `text` and `no-such-button`, as before.
 - prvisuals fixes merged at 1ef679cd (3f714233): no Rust changed; action unittest all pass here, action.yml parses; privacy grep empty. Real PR run on pd-visuals-scratch: comment and pictures right, edited in place, branch deleted on close.
 
+## 2026-12-02: push (#4, branch v5/push): the 450 ms target is dropped (D680)
+
+- The numbers are the tree agent's measurement of #4 before building it: 30 taps through the MacBook-to-win-pc adb tunnel, whole `act` 1,690 ms p50, settle 1,456 ms; outside settle about 220 ms through the tunnel and 130 ms on win-pc. D680, `docs/architecture.md` section 12 and the plan's row #4 (local) say so. Not measured again for this entry.
+
+## 2026-12-02: push (#4): Android pushes crashes and hangs (D681, D682); soak and API 26 still to run
+
+- The agent holds `IActivityController`; `crashed:` needs no log read, and an app Android declares unanswering ends the `act` or `wait` waiting on it. Red on win-pc: with the daemon deaf to pushes (`Actor::faults` returning none) 9 of 12 `faults::` tests failed; with drops ignored `an_event_the_agent_dropped_ends_what_the_watch_had_covered` failed; before the controller-proof rule `another_apps_screen_with_no_word_from_the_controller_reads_the_log` failed. Green there: `-p phonedriver-core --lib fault` 6, `-p phonedriver-android --lib -- faults control` 10, `-p phonedriver --test all -- faults:: logs:: secret_property::` 22 (1 ignored survey), `--lib -- crash unanswering doctor::tests why secrets` 47, `guard_property::` 16. `verify-secrets` break B1 failed the property as it should (the property now draws pushed faults whose words repeat every secret).
+- API 37 emulator on win-pc, testbed with the planted ANR (`tab/hang`): a crash named in the tap's own reply 10 of 10, each beside `feedback_send` in the testbed's log and the planted line in the crash buffer, with no `crash_log` phase in the trace. ANR 10 of 10 with the tap in flight: replied 0.12 to 0.41 s after `am_anr` on the device clock, 3.2 to 3.5 s before the app answered again. A `wait` in flight 3 of 3 (0.13 to 0.16 s). Said by the next action between calls; a batch ran nothing after the hung step. `am monitor` started first was left alone and `doctor` said so; the controller was taken again 8 s after it ended.
+- Callbacks never block: a client that read nothing for about a minute while the agent was asked for 400 trees; 60 activity starts, 8 crashes and an ANR went on, the longest call held in the agent 0.56 ms, 87 events dropped and counted, no watchdog.
+- Agent death: `kill -9` of the registered agent 12 times: 12 launches and 12 crashes went on as usual, 11 ANRs declared (in the 12th round the tap never reached the app, behind the previous round's late dialog, so nothing was left unanswered), the dead controller gone after Android's first call to it, same `system_server` pid, no watchdog.
+- Found live and fixed: reading `dumpsys activity processes` every 5 s held system_server's locks for 250 to 870 ms a read on a loaded guest; an agent ended with its shell leaves a dead controller that the next agent took for another tool's; the callbacks took the agent's lane lock, which another thread holds while it releases a hidden display through system_server.
+- At 16:58 UTC Android's watchdog killed `system_server` on emulator-5558 during an ANR run. Both trace dumps of it end at `android.anim` holding the window manager lock in a SurfaceFlinger screen capture (`captureLayersSync`, a task snapshot) that did not return; none of the three dumps of that quarter hour holds an activity controller frame. Why SurfaceFlinger stalled is not known.
+
 ## 2026-12-02 v5/layout: `snapshot --layout` and `matrix --layout` (#39), recipes (#24), D585 to D591
 
 - **#39**: `core::contrast` (D587, merged early), `core::layout` (overlap, cut, offscreen, contrast under 3:1 with a fix line, frozen), `snapshot --layout`, `matrix --layout`, `matrix --size` (`default` is the device's own). MCP tool list unchanged. One planted bug of each kind in both testbeds: tab `drawn`.
@@ -8277,6 +8290,25 @@ Not run: `ghost` and `diff-builds` on a physical iPhone; `perf` over Wi-Fi.
 Whole runs: win-pc 2904 passed, 0 failed, 104 ignored; Mac mini 2949 passed, 0 failed, 153 ignored. Both then failed clippy on one needless `drop` in `meters.rs`; removed, clippy `-D warnings` clean on both, the iOS crate's tests again 330 and 337, `cargo fmt --all --check` clean.
 - deepsight2 iPhone batch merged at 85e5ca26: tree equals 492e3dab; agent whole runs win-pc 2904 passed 0 failed, mini 2949 passed 0 failed; clippy clean both after a needless drop removed (iOS crate 330/337 rerun); fmt clean; privacy grep empty.
 
+## 2026-12-02 v5/push: the crash push soaks, API 26, and its default (D685)
+
+- **API 37, `-gpu host`, crash push live (win-pc, 18:42 to 19:25): failed.** system_server killed by its watchdog at 19:11:13 (`android.ui`, 73 s, `RenderProxy::setStopped`) and 19:13:46 (`android.io`, 60 s, fs-verity). No `IActivityController` frame in dropbox or `/data/anr`. Windows' logs: `nvlddmkm` 153 at 19:11:08, NVIDIA TDR at 19:11:09.
+- **Control, base binary, same emulator and `-gpu host`.** Two runs of 18 and 22 minutes, each ended by the host's qemu dying. I first reported 0 watchdogs in both from the per-minute samples. `dumpsys dropbox` and `/data/anr` say otherwise: `system_server_pre_watchdog` 19:48:45 (`android.ui`, `RenderProxy::setStopped`, SurfaceFlinger 99% and the allocator 97% kernel) and, at 20:20:17, a watchdog trace for `android.io` blocked 60 s with an empty `system_server_watchdog` entry at 20:22:16.
+- **API 37, `-gpu swangle_indirect`, crash push live (21:26:22 to 22:27:41): passed.** 0 watchdog kills (`logcat -b system`, dropbox count unchanged), one system_server pid, testbed sha 40914ecb4e095a2f in all 50 samples, 351 lane open and release cycles with 0 failed launches, crash 72 of 100 named, ANR 44 of 50; every unnamed one a trial whose tap did not run (`no element matches`). Host CPU 77% mean, 7 of 63 minutes at 90% or more.
+- **API 26** (`Pixel_API_26` in 5570's place, 20:42:39 to 21:20:53): crash named in the tap's own reply 10 of 10 against the testbed log and crash buffer; ANR 9 of 9 named 0.08 to 0.25 s after `am_anr`, the tenth cut by the sitting's time cap. 20-minute soak, no lanes (hidden displays need API 33): 0 watchdog, one pid; crash 63 of 65 named (2 refused by a lease), ANR 29 of 32 (1 refused; 2 replied after 10.2 s naming nothing, and whether Android declared them was not kept). That AVD still holds this branch's testbed and a `phonedriver-controller` file.
+- **Default: opt-in** (`PHONEDRIVER_CRASH_PUSH=1`). No physical phone has run the controller, and a watchdog on a person's phone restarts its system.
+- **Not proven.** An hour with crash push on `-gpu host`; any physical phone; ten ANR trials on API 26; an earlier, confounded A/B saw a first launch after install take 21.6 and 25.9 s with crash push against 14.6 and 19.7 s without, never measured again.
+
+## 2026-12-02 v5/push: two saved round trips (D683 kept, D684 dropped)
+
+- **Found.** `gesture_zones` keyed its cache on the whole `navigation` reply, `id` and `now_us` included, so every drag and element tap ran `dumpsys window displays`.
+- **Red, then green** (win-pc): `zones::tests::the_key_is_the_navigation_state_and_not_the_replys_own_numbers`, `the_navigation_state_is_the_newest_a_tree_reply_carried`; for D684, `the_second_read_of_a_still_screen_is_asked_for_before_the_first_is_answered` (430 ms, then under 400), removed with it.
+- **Timing** through `ssh -L` from the MacBook to emulator-5570 (API 37), 30 taps on `Grow` a block, each reply's count against the testbed's log; every block began under guest load 5 and ended at 10 or under, back under 5 within 30 s. The guest's adbd was root in all three rounds (used just before to read traces), on both sides alike.
+  - Both savings, two rounds (old new new old, new old old new), 120 a side: tap p50 674 to 593 ms; settle p50 531 to 523 ms, p95 594 to 625; 0 stale of 240. D684 showed no median drop and was removed.
+  - The tip against the tip with D683 reversed, 60 a side: tap p50 675 to 604 ms, p95 787 to 693; `zones` p50 71.4 to 0.0 ms; settle p50 534 and 540; 0 stale of 120.
+- **Whole run.** Mac mini on efc31d51 (the branch's code with v0.2.0 at ba77a4b0), `phonedriver`, `-core`, `-android`, `-video`, `-ios`: 413, 1483 (89 ignored), 201, 21, 437, 7, 333, 6, 30, 34 passed, 0 failed; clippy `--workspace --all-targets -D warnings` exit 0. win-pc on 854e1357 (v0.2.0 at 90bf4c68 merged), the first four packages: 408, 1463 (69 ignored), 197, 17, 440, 7, 30, 33 passed, 0 failed; clippy exit 0. `cargo fmt --all --check` clean; packaging 20 of 20; the plugin's `SKILL.md` equals the root one.
+- **Guard and secrets** (win-pc, 854e1357): `guard_property::` at `PROPTEST_CASES=60` 16 passed; `secret_property::` passed, `a_secret_reaches` at 3000 cases, `--lib secrets` 6. With each skill's break B1 applied together: 16 of 20 property tests failed, both skills' among them.
+
 ## 2026-12-02 v5/layout: stock iOS controls' contrast findings are counted in one line (D746)
 
 - **What**: on iOS, `snapshot --layout` and `matrix --layout` list the app's own findings first and count the contrast findings on buttons, and in system bars, alerts and action sheets, in one line with the lowest ratio. `--all` lists them; `--json` holds them all, marked `stock_ratio`. A button inside a web view is the app's own.
@@ -8428,6 +8460,62 @@ Seen, not fixed:
 - Merged local v0.2.0 (a13cf4de) into `v5/ghost2`; kept this branch's reason for a hidden display and both sides' docs. Whole run on the merged tree, win-pc: 2613 passed, 0 failed, 104 ignored (14 binaries), clippy `-D warnings` and `cargo fmt --all --check` clean.
 - ghost2 decisions renumbered D738-D742 -> D807-D811 at merge (ci2 holds D738-D745).
 - 00:35 merge: ghost2 (2539e5c2; D807-D811, renumbered from D738-D742) into v0.2.0; whole runs win-pc and mini green (cli 1477/1502 passed, 0 failed), clippy, fmt, sdk.
+
+- **Whole run on the newest merge**, cdb689b0 (v0.2.0 073ef671 merged; one code conflict in `start_command`, resolved to the base's whole-jar check with `crash_push` appended), win-pc, `phonedriver`, `-core`, `-android`, `-video`: 414, 1476 (69 ignored), 206, 17, 441, 7, 30, 33 passed, 0 failed; clippy `--workspace --all-targets -D warnings` exit 0; packaging 20 of 20. The Mac mini has not run this merge.
+
+## 2026-12-03 v5/push: the first launch with crash push, and API 26's ten hang trials
+
+- **First launch** (win-pc, emulator-5562, API 37, tip eb1762ee; each trial: new daemon home, `adb install -r` of the testbed, 20 s, guest load under 5, then `launch --restart` timed). Wall ms with crash push / without, per round: 1: 3105,3065,2757,4953,5418 / 2925,3339,2998,2837,3015. 2: 2976,4156,4771,4362,5885 / 4176,3960,2976,4104,4318 (an adb drop between its last two trials). 3: 7270,7443,8685,3945,3222 / 10014,4391,8966,6907 (cut by its time cap). 4: 7688,7617,7342,7004,7235 / 6389,7280,6795,8163,11751. Within-round median differences +107, +258, -667, -45 ms. The second launch of each trial showed no difference in rounds 1 and 2.
+- After rounds 1 and 2 I said the slowdown was ours. Rounds 3 and 4 do not bear that out.
+- **A fix tried and dropped:** the watch's `dumpsys activity processes` (449 KB, 28 to 43 ms on an idle guest) written to a file before it is read. Rounds 3 and 4, medians: fixed 7304, current 7253, off 7280 ms.
+- **API 26** (`Pixel_API_26` on port 5562, `-gpu swangle_indirect -feature -Vulkan`, tip's binary): ANR with the tap in flight named 10 of 10, 0.067 to 0.085 s after `am_anr`, 2.25 to 2.32 s before the hang ended; 0 `WATCHDOG KILLING SYSTEM PROCESS`.
+- **Machines.** `Pixel_API_26` is stopped, holds emulator-5562's testbed (d3df411cbb832f0f) and no phonedriver file. emulator-5562 (`pdemu3`) is back, testbed d3df411cbb832f0f. The first restore of that testbed was lost to `emu kill` before it reached the disk; found after the restart, installed again and `sync`ed.
+- 01:03 merge: push (3d298b95; #4 crash/ANR push opt-in PHONEDRIVER_CRASH_PUSH=1, D683 tap p50 675->604 ms, D684 removed, D685) into v0.2.0; whole runs win-pc and mini green (cli 1489/1514 passed, 0 failed), clippy, fmt, sdk.
+
+## 2026-12-03: `watchphone` on the Honor X8, and two app-to-front faults (D785 to D787)
+
+**Fault 1, found on the Honor.** With `PHONEDRIVER_APP_SCOPE` set to the testbed, `--on app:` fired 0 of 10: the scope withholds the launcher's window, so the look counted as unread (D785). Red: the scoped test failed with `no run of the program`. Green after.
+
+**Fault 2, found on an emulator.** On the D785 code the emulator gate fired the app 1 of 10 (3 of 10 under a scope) on one guest, after 10 of 10 on two others. A log of every look showed the first read of the home screen taking 1.5 to 1.9 s, so a 2 s absence held one look (D786). Red: the unit test on one look a second later failed. Green after. On the same guest: 10 of 10 and 10 of 10.
+
+**Live, on the final code.** Honor X8, testbed only: notification 10/10 (median 0.826 s, worst 1.045), app to front 10/10 (0.574, 0.782), text 5/5 (0.367, 0.533), metacharacters intact, daemon to `127.0.0.1:5037` only, no other app's notification text or package in any file of the daemon's home or the run, permission revoked and the phone back on its launcher. API 37 emulator: notification 20/20 (0.650, 0.850), text 10/10, app 10/10, app under a scope 10/10, metacharacters intact. iOS 26.5 Simulator: notification 10/10 (0.363, 0.479), text 10/10, app 10/10. The emulator gate also ran whole on the merged tip 58645735 before D785: 20/20, 10/10, 10/10, sockets to `127.0.0.1:5037` only, and a watch with no scope left no notification text in the daemon's home.
+
+**Tests on the final code.** win-pc: `watchphone::`, `secret_property::`, `farm::every_command`, `app_scope::` 47 passed, lib `watchphone::` 6 passed, clippy `--workspace --all-targets -D warnings` clean. Mac mini: `watchphone::` 13 passed, lib 6 passed, clippy clean. No whole run after 58645735's.
+- 01:04 merge: watchphone (bab190c3, D785-D787: app-to-front arms under an app scope and re-arms on slow guests; Honor X8 gate met) into v0.2.0; whole runs taken together with the next merge (hunt-android r3).
+
+
+## 2026-12-02: `hunt-android` round 3, fix 5: request paths after a password field (D775)
+
+- **Reproduced** (win-pc, red): `--test all requests::` with the new test and the changed secret-URL test: `left: ["POST /api/cart 401 in 80 ms"]` where `(path left out)` was wanted; 17 passed, 2 failed.
+- **Changed**: `Actor::secret_seen` is set in `rendered` when a screen holds a password, code or card-code field; `paths_hidden(session)` makes `logs --net`, action `net` lines, `wait request:` and `assert net` show the method, status and time only; `logs --net --paths` (MCP `paths`) prints paths. `Request::line_as` in core.
+- **Evidence** (win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core` 406, 1454 (69 ignored), 437, 7 passed, 0 failed; after the last wording change, the same filtered to `requests secret mcp lean`: 35, 185 (3 ignored), 13 passed; `clippy -p phonedriver -p phonedriver-core --all-targets -- -D warnings` clean. Break: the mask skipping `requests` fails the secrets property (`step 1 (requests): the reply holds the secret`).
+- **Not done**: no device run; the lines are formed in the daemon from the same log on every platform.
+
+## 2026-12-02: `hunt-android` round 3, fix 1: `apps install` over the app in front (D776)
+
+- **Reproduced** (win-pc, emulator-5562, Pixel_API_37_c, load 0.7 to 2.9): launch the testbed, `apps install` its own APK, `tap b3` at once. With the binary of 8d510da9: `error: no element matches "b3"` in 2 of 3. Probe with adb (emulator-5554): focus was `PackageUpdateActivity` from the install's return to about 1.1 s, its window left the list between 2.0 and 2.5 s.
+- **Test first**: the three `daemon::an_install_over_the_app_in_front*` tests failed with the old summary.
+- **Changed**: `Device::updated_at` (Android: `lastUpdateTime`; fake; forwarded by `stop` and `scope`); `Actor::after_replacement` in `daemon/actor/ops.rs`.
+- **Evidence**: `--test all daemon::` 360 passed; `-p phonedriver-android --lib` 194 passed. Live, new binary: 3 of 3 `tapped @e11 "b3"` with the testbed's `"ev":"tap","id":"b3"` each time; install took 3.1 to 3.3 s (0.9 to 1.0 s before).
+- **Not exercised**: the closed and not-back replies (no emulator below API 37 in the shared set); iOS has no `updated_at` and is unchanged.
+
+## 2026-12-02/03: `hunt-android` round 3, fixes 2 and 4 (D777, D778)
+
+- **Fix 2, `another app (unknown) is over the screen`**: not reproduced in 30 loops of Clear all notifications, `press home`, `launch --restart` and `snapshot` on emulator-5570 at guest load 3 to 23 (the load is above the counting limit, so this is a hunt, not a count). Each claim now writes `over` to the trace with the window list, node counts, and a title for a window with no package. `--test all trace::a_claim_that_a_window` red then green; whole `-p phonedriver -p phonedriver-core -p phonedriver-android` 406, 1458 (69 ignored), 194, 17 (34 ignored), 437, 7 passed; clippy clean.
+- **Fix 4, false `The device is locked`**: reproduced with the 8d510da9 binary on emulator-5566, `locksettings get-disabled` true: `am crash com.android.systemui`, then `press home`, 9 of 9 `The device is locked`. After: 12 of 12 `ok pressed home` at load 0.3 to 3.3. Real locks on the same guest: swipe lock `swiped the lock screen away first`; PIN lock `The device is locked`, also while System UI restarts. Guest left with lock disabled and no PIN. `daemon::an_assumed_lock*` red (wait disabled) then green; whole run 406, 1460 (69 ignored), 194, 17, 437, 7 passed; clippy clean.
+- A note on my scripts: copies of the binary under `r3/` were not matched by the old stop filter; two such daemons on emulator-5566 (my lock) were stopped by path.
+- **Fix 3, false `secure content hidden`**: not reproduced (same 30 loops grep it). The claim now goes to the trace with the window list and the frame's number and age (D779). `--test all trace::a_claim_of_hidden` red then green; `-- trace:: why:: heatmap` 32 passed; `clippy -p phonedriver -p phonedriver-core` clean.
+
+## 2026-12-03: `hunt-android` round 3, free hunt on Android (merged b8d7461b, after ghost2)
+
+- **Dropped adb connection** (win-pc, emulator-5558, `adb -s <serial> reconnect` mid-call; build eb2b8910): `snapshot`, `screenshot`, `wait`, `launch --restart` came back by D697. `tap b3` answered `disconnected` with the tap in the testbed's log. `press home` and `launch --restart` 0.2 to 0.5 s in took 30 to 35 s. Probe build: `PROBE Tree 30006 answered=false`, 3 of 5. Fixed: D780, D781. After: `press home` fails in 553 to 743 ms, 6 of 6; both tap drops carry the new hint.
+- **`apps install` during a drop**: `adb refused ... device 'emulator-5558' not found` (nothing installed) or `pm install -r ... ended without an exit code` (unknown whether it installed), both with the `doctor` hint. Not changed.
+- **`perf`**: `perf 1 actions measured`; fixed, test red then green.
+- **`snapshot --layout`** (Settings, testbed taps tab): nothing flagged, nothing wrong seen. **`drain`**, **`drain --idle 5`**: answers as documented. **MCP** (rmcp 3.12): 21 tools, launch, tap, secret type, logs, batch, press; the secret in no file under the home.
+- **`ghost`** (testbed `ghost` tab, touches through the emulator console, load 1.6): jank, dead tap, duplicate request, unshown 422 and crash found; smooth, add to cart and the shown 422 not flagged; typed password in no file; paths and the crash message left out. Replay ran steps 1 to 10; step 11 needed a screen I had reached with `adb am start`, which is no touch.
+- **Gate** (e3b565f6, win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2,621 passed, 0 failed, 104 ignored; `clippy --locked --workspace --all-targets -- -D warnings` clean; `fmt --check` clean. No Linux run: nothing here depends on the host OS, and WSL was shut down at the owner's request.
+
+- 01:14 merge: hunt-android round 3 (3bb352a7, D775-D781) into v0.2.0 on top of the watchphone merge; whole runs win-pc and mini green for both (cli 1498/1523 passed, 0 failed), clippy, fmt, sdk.
 
 ## 2026-12-02: `ci2`, every SDK test ends its server (follow-up to D699)
 

@@ -85,6 +85,7 @@ async fn a_fingerprint_is_pressed_on_a_locked_screen_that_other_actions_are_refu
         locked: true,
         secure: true,
         focused: true,
+        assumed: false,
     });
     let e = d.call("default", "act", press("home")).await.unwrap_err();
     assert_eq!(e.data["code_name"], "needs_user", "{e:?}");

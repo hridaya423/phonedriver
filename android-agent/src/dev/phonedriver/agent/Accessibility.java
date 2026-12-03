@@ -406,6 +406,8 @@ final class Accessibility {
             Json.put(wj, "type", windowType(w.getType()));
             if (root != null && root.getPackageName() != null) {
                 Json.put(wj, "package", root.getPackageName().toString());
+            } else if (w.getTitle() != null) {
+                Json.put(wj, "title", w.getTitle().toString());
             }
             Json.put(wj, "layer", w.getLayer());
             Json.put(wj, "bounds", rect(b));
