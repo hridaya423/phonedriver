@@ -108,35 +108,53 @@ async fn a_guarded_button_that_a_tap_scrolled_to_is_held_before_it_is_tapped() {
 }
 
 /// A button that floats over a list: a tap by name on the row under it went to the middle of the row, on the button,
-/// and nothing was asked.
+/// and nothing was asked. The tap now goes beside the button, and is held only where the button leaves no room.
 #[tokio::test]
-async fn a_tap_by_name_under_a_guarded_button_that_lies_over_it_is_held() {
+async fn a_tap_by_name_under_a_guarded_button_that_lies_over_it_never_reaches_the_button_unasked() {
     let row = |name: &str, top: i32| {
         format!(
             r#"{{"p":1,"w":1,"cls":"android.widget.Button","text":"{name}","b":[0,{top},360,{}],"f":"vVe","a":["tap"]}}"#,
             top + 100
         )
     };
-    let json = format!(
-        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example.shop","bounds":[0,0,360,800]}}],"nodes":[
-        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
-        {{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,800],"f":"vVeS","a":["scroll_down"]}},
-        {},{},
-        {{"p":0,"w":1,"cls":"android.widget.Button","text":"{PLACE_ORDER}","b":[40,520,320,580],"f":"vVe","a":["tap"]}}]}}"#,
-        row("Pad thai", 100),
-        row("Green curry", 500),
-    );
-    let tree = phonedriver_core::raw::RawTree::from_android_json(
-        &json,
-        phonedriver_core::geometry::Scale { density: 1.0 },
-    )
-    .unwrap();
-    let rig = rig_showing(tree).await;
+    let over = |b: &str| {
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example.shop","bounds":[0,0,360,800]}}],"nodes":[
+            {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+            {{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,800],"f":"vVeS","a":["scroll_down"]}},
+            {},{},
+            {{"p":0,"w":1,"cls":"android.widget.Button","text":"{PLACE_ORDER}","b":{b},"f":"vVe","a":["tap"]}}]}}"#,
+            row("Pad thai", 100),
+            row("Green curry", 500),
+        );
+        phonedriver_core::raw::RawTree::from_android_json(
+            &json,
+            phonedriver_core::geometry::Scale { density: 1.0 },
+        )
+        .unwrap()
+    };
+    let rig = rig_showing(over("[0,490,360,610]")).await;
     let data = refused(rig.act(tap("Green curry"), None).await);
     assert_eq!(data["label"], PLACE_ORDER);
     assert_eq!(rig.gestures(), 0);
     rig.act(tap("Pad thai"), None).await.unwrap();
     assert_eq!(rig.gestures(), 1);
+
+    let rig = rig_showing(over("[40,520,320,580]")).await;
+    rig.act(tap("Green curry"), None).await.unwrap();
+    let at = rig
+        .fake
+        .calls()
+        .iter()
+        .find_map(|c| match c {
+            Call::Gesture(g) => Some(g.fingers[0][0].at),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        !((40.0..=320.0).contains(&at.x) && (520.0..=580.0).contains(&at.y)),
+        "{at:?} is on the order button"
+    );
 }
 
 #[tokio::test]

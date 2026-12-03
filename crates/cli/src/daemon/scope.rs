@@ -14,7 +14,7 @@ use phonedriver_core::device::{
 use phonedriver_core::element::Element;
 use phonedriver_core::error::Error;
 use phonedriver_core::files::Shelf;
-use phonedriver_core::geometry::{Rect, Size};
+use phonedriver_core::geometry::{Point, Rect, Size};
 use phonedriver_core::network::{LogWait, LogWaited, NetworkView};
 use phonedriver_core::notice::Notices;
 use phonedriver_core::raw::RawTree;
@@ -269,6 +269,9 @@ impl Device for ScopedDevice {
     }
     async fn overlays(&self) -> Vec<(&'static str, Rect)> {
         self.inner.overlays().await
+    }
+    async fn hit(&self, at: Point) -> Result<Option<Rect>> {
+        self.inner.hit(at).await
     }
     fn aim(&self, windows: Option<Vec<i32>>) {
         self.inner.aim(windows);

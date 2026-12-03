@@ -661,14 +661,7 @@ fn either(text: &str) -> Vec<&str> {
 /// Points of free height that hold a line of text.
 const MIN_BAND: f32 = 12.0;
 
-/// A control inside an element takes a tap at its own bounds, and so may a panel around it. The Play Store result card
-/// spans the whole result: an Install button, a row of ratings that scrolls, and an "Ask Play" panel whose text does
-/// not open the app. A card's own title is on top, so an element with controls inside is tapped in the middle of the
-/// first free band on its vertical center line. Failing that, the tap goes to the free point nearest the center, and
-/// with none free, to the center.
-fn free_point(now: &Rendered, i: usize) -> Point {
-    let b = now.elements[i].bounds;
-    let center = b.center();
+pub(super) fn inner_controls(now: &Rendered, i: usize) -> Vec<Rect> {
     let mut inner: Vec<Rect> = Vec::new();
     let mut stack = now.elements[i].children.clone();
     while let Some(c) = stack.pop() {
@@ -679,6 +672,18 @@ fn free_point(now: &Rendered, i: usize) -> Point {
             inner.push(child.bounds);
         }
     }
+    inner
+}
+
+/// A control inside an element takes a tap at its own bounds, and so may a panel around it. The Play Store result card
+/// spans the whole result: an Install button, a row of ratings that scrolls, and an "Ask Play" panel whose text does
+/// not open the app. A card's own title is on top, so an element with controls inside is tapped in the middle of the
+/// first free band on its vertical center line. Failing that, the tap goes to the free point nearest the center, and
+/// with none free, to the center.
+fn free_point(now: &Rendered, i: usize) -> Point {
+    let b = now.elements[i].bounds;
+    let center = b.center();
+    let inner = inner_controls(now, i);
     let free = |p: Point| {
         !inner
             .iter()

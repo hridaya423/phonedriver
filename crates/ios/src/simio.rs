@@ -332,6 +332,14 @@ impl SimIo {
         }
     }
 
+    /// The frame of the element the accessibility translator's hit test finds at the point, if it finds one.
+    pub async fn hit(&mut self, at: Point) -> Result<Option<Rect>> {
+        let r = self.ask(json!({"op": "hit", "x": at.x, "y": at.y})).await?;
+        Ok(serde_json::from_value::<[f32; 4]>(r["frame"].clone())
+            .ok()
+            .map(|[x, y, w, h]| Rect { x, y, w, h }))
+    }
+
     /// Where SpringBoard's status bar ends, in points from the top of the screen held upright, when the accessibility
     /// translator found any of its elements.
     pub async fn status_bar(&mut self) -> Result<Option<f32>> {

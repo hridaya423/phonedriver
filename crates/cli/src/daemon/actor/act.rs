@@ -8,7 +8,9 @@ use super::typing::{
 };
 use super::*;
 use crate::daemon::repeats_after_a_drop;
+use crate::daemon::session::inner_controls;
 use crate::daemon::verify::takes_keys_of;
+use phonedriver_core::aim::Aim;
 use phonedriver_core::device::{KEYS_ELSEWHERE, LONG_ERASE};
 use phonedriver_core::raw::IOS_VALUE_UNITS;
 
@@ -1040,7 +1042,8 @@ impl Actor {
                         let zones = self.zones().await?;
                         let at = gesture::tap_clear(e.bounds, at, &zones)
                             .ok_or_else(|| self.under_gesture_area(e, hid))?;
-                        gesture::below_top_bar(e.bounds, at, &device.system_bars())
+                        let at = gesture::below_top_bar(e.bounds, at, &device.system_bars());
+                        self.aim_past(s, e, at, hid).await?
                     }
                     None => at,
                 };
@@ -1748,8 +1751,8 @@ impl Actor {
                 )?;
                 let r = self.resolve_target(s, &target).await?;
                 let (r, hid) = self.uncovered(s, cfg, p.settle, r).await?;
+                let at = self.focus_point(s, r.element.as_ref(), r.at, hid).await?;
                 let hid = if hid { "hid the keyboard, then " } else { "" };
-                let at = self.focus_point(r.element.as_ref(), r.at).await?;
                 let meant = keys_meant_for(s, r.element.as_ref());
                 let secure = r.element.as_ref().is_some_and(is_secure);
                 let touched = self.aimed_sent;
@@ -1827,6 +1830,7 @@ impl Actor {
             } => {
                 let chosen = mode.is_some();
                 let mut brought = String::new();
+                let mut hid_keys = false;
                 let (field, tap_at): (Option<Element>, Option<Point>) = match &into {
                     Some(t) => {
                         let lookup = Instant::now();
@@ -1870,6 +1874,7 @@ impl Actor {
                         };
                         let (r, hid) = self.uncovered(s, cfg, p.settle, r).await?;
                         if hid {
+                            hid_keys = true;
                             brought = format!("hid the keyboard, then {brought}");
                         }
                         (r.element, Some(r.at))
@@ -1919,7 +1924,7 @@ impl Actor {
                 };
                 let meant = keys_meant_for(s, field.as_ref());
                 let tap_at = match tap_at {
-                    Some(at) => Some(self.focus_point(field.as_ref(), at).await?),
+                    Some(at) => Some(self.focus_point(s, field.as_ref(), at, hid_keys).await?),
                     None => None,
                 };
                 // A paste in hidden mode still raises the system's clipboard toast on the phone's own screen ("Settings
@@ -2809,17 +2814,84 @@ impl Actor {
     /// Where the tap goes that gives `e` focus for `type --into` and `clear`: out of a system gesture area and below a
     /// top system bar, as `tap` moves (decisions D264, D833 and D851). `at` is kept where nothing of `e` is out of a
     /// gesture area: an app may still get a touch there, and a field that does not take focus is refused.
-    async fn focus_point(&mut self, e: Option<&Element>, at: Point) -> Result<Point, Error> {
+    async fn focus_point(
+        &mut self,
+        s: &mut Session,
+        e: Option<&Element>,
+        at: Point,
+        hid_keyboard: bool,
+    ) -> Result<Point, Error> {
         let Some(e) = e else {
             return Ok(at);
         };
         let zones = self.zones().await?;
         let at = gesture::tap_clear(e.bounds, at, &zones).unwrap_or(at);
-        Ok(gesture::below_top_bar(
-            e.bounds,
-            at,
-            &self.device()?.system_bars(),
-        ))
+        let at = gesture::below_top_bar(e.bounds, at, &self.device()?.system_bars());
+        self.aim_past(s, e, at, hid_keyboard).await
+    }
+
+    /// Where a tap named for `e` and aimed at `at` goes: moved off another element that lies over it, or refused when
+    /// one lies over all of it (decision D951).
+    async fn aim_past(
+        &mut self,
+        s: &mut Session,
+        e: &Element,
+        at: Point,
+        hid_keyboard: bool,
+    ) -> Result<Point, Error> {
+        let zones = self.zones().await?;
+        let now = self.screen_for_guard(s).await?;
+        let device = self.device()?;
+        let Some(i) = now.index_of(e.r#ref) else {
+            return Ok(at);
+        };
+        let rivals = now.rivals(i);
+        let unplaced = {
+            let here: Vec<bool> = rivals
+                .iter()
+                .filter(|r| now.elements[r.at].bounds.contains_point(at))
+                .map(|r| r.front)
+                .collect();
+            !here.is_empty() && !here.contains(&true)
+        };
+        let screen = self.screen_size();
+        let hit = match unplaced && screen.w <= screen.h {
+            true => {
+                let t = Instant::now();
+                let hit = device.hit(at).await?;
+                self.lap("hit", t);
+                hit
+            }
+            false => None,
+        };
+        let kept_out: Vec<Rect> = zones
+            .into_iter()
+            .chain(device.system_bars())
+            .chain(now.header.keyboard)
+            .chain(inner_controls(&now, i))
+            .chain(now.covered_by(i).map(|(bar, _)| bar.bounds))
+            .collect();
+        match now.aim(i, at, &rivals, hit, &kept_out) {
+            Aim::Here => Ok(at),
+            Aim::There(p) => Ok(p),
+            Aim::Covered(j) => {
+                let over = &now.elements[j];
+                let name = match &over.label {
+                    Some(l) => format!("{} {}", short(l), over.role.name()),
+                    None => format!("{} @{}", over.role.name(), over.r#ref),
+                };
+                Err(Error::OffScreen {
+                    r#ref: e.r#ref,
+                    scroll_hint: match over.bounds.center().y >= screen.h / 2.0 {
+                        true => Direction::Down,
+                        false => Direction::Up,
+                    },
+                    behind_keyboard: false,
+                    covered_by: Some(name),
+                    hid_keyboard,
+                })
+            }
+        }
     }
 
     /// `area` less the system's gesture areas along `direction` (decision D264), so a drag phonedriver computes

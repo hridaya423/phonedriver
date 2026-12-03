@@ -198,6 +198,7 @@ mod tests {
                 children: Vec::new(),
             }],
             parents: vec![None],
+            drawn: vec![],
         }
     }
 
@@ -289,6 +290,7 @@ mod tests {
                 header: Header::default(),
                 elements: vec![],
                 parents: vec![],
+                drawn: vec![],
             },
             vec![
                 text_box("Second", rect(10.0, 200.0, 80.0, 20.0)),

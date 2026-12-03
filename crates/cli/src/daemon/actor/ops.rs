@@ -1632,7 +1632,9 @@ impl Actor {
         if header.secure_hidden {
             self.claim_hidden(tree);
         }
-        let built = Rendered::build(nodes, &refs, header);
+        let drawn = nodes.iter().map(|n| tree.drawn(n.raw)).collect();
+        let mut built = Rendered::build(nodes, &refs, header);
+        built.drawn = drawn;
         if built
             .elements
             .iter()

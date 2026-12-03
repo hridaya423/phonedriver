@@ -223,6 +223,25 @@ enum Platform {
 }
 
 impl RawTree {
+    /// Node `i`'s place in the drawing order; `None` where the platform reports none for it or one around it.
+    pub fn drawn(&self, i: usize) -> Option<crate::aim::Drawn> {
+        let window = self.nodes[i].window;
+        let layer = self
+            .windows
+            .iter()
+            .find(|w| w.id == window)
+            .map_or(i32::MIN, |w| w.layer);
+        let mut out = Vec::new();
+        let mut at = Some(i);
+        while let Some(j) = at {
+            out.push((i64::from(self.nodes[j].drawing?), j));
+            at = self.nodes[j].parent;
+        }
+        out.push((i64::from(layer), window as usize));
+        out.reverse();
+        Some(out)
+    }
+
     /// A progress indicator is visible, or a web view has no children yet.
     pub fn loading(&self) -> bool {
         self.web_view_pending()

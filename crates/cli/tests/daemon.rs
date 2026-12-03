@@ -12845,3 +12845,100 @@ async fn text_for_a_field_still_under_the_keyboard_is_not_typed_and_nothing_is_t
         "it tried to hide the keyboard, which stayed, and neither tapped nor typed"
     );
 }
+
+/// A list row with a button drawn over its middle, and a Save button, all with the drawing order Android reports.
+fn under_buttons(chat: [u32; 4]) -> RawTree {
+    let [x0, y0, x1, y1] = chat;
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"z":1,"cls":"android.widget.Button","text":"Order 12","b":[0,500,360,600],"f":"vVe","a":["tap"]}},
+        {{"p":0,"w":1,"z":2,"cls":"android.widget.EditText","hint":"Promo code","b":[40,640,320,690],"f":"vVeE","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"z":3,"cls":"android.widget.Button","text":"Chat","b":[{x0},{y0},{x1},{y1}],"f":"vVe","a":["tap"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_by_name_goes_to_the_part_of_a_row_that_a_button_drawn_over_it_leaves_clear() {
+    let (source, fake) = FakeSource::with(vec![under_buttons([100, 520, 260, 580])]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    ok(&d, "default", "act", tap_text("Order 12")).await;
+    let at = starts(&fake)[0];
+    assert!((500.0..600.0).contains(&at.y), "{at:?}");
+    assert!(
+        !((100.0..=260.0).contains(&at.x) && (520.0..=580.0).contains(&at.y)),
+        "{at:?} is on the button over the row"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_by_name_on_what_a_button_covers_whole_is_refused_and_names_the_button() {
+    let into = json!({"action": {"kind": "type", "text": "TEN", "into": {"text": "Promo code"}}});
+    let clear = json!({"action": {"kind": "clear", "target": {"text": "Promo code"}}});
+    for params in [tap_text("Promo code"), into, clear] {
+        let (source, fake) = FakeSource::with(vec![under_buttons([0, 620, 360, 720])]);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let e = err(&d, "default", "act", params).await;
+        assert_eq!(e.code, -32009, "{e:?}");
+        assert!(
+            e.message.ends_with("is under the Chat button"),
+            "{}",
+            e.message
+        );
+        assert_eq!(e.data["scroll_hint"], "down", "{e:?}");
+        assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+    }
+}
+
+/// An iOS tree has no drawing order, so the Simulator's hit test says which of two is on top.
+#[tokio::test(start_paused = true)]
+async fn with_no_drawing_order_a_hit_test_says_whether_a_view_over_a_button_gets_its_tap() {
+    let nodes = vec![
+        json!({"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"}),
+        json!({"p": 0, "cls": "XCUIElementTypeButton", "text": "Save", "b": [100, 400, 300, 460], "f": "vVe", "a": ["tap"]}),
+        json!({"p": 0, "cls": "XCUIElementTypeButton", "text": "Upgrade", "b": [0, 380, 402, 500], "f": "vVe", "a": ["tap"]}),
+    ];
+    let mut tree = RawTree::from_ios_json(&json!({ "nodes": nodes }).to_string()).unwrap();
+    tree.windows.push(phonedriver_core::raw::RawWindow {
+        title: None,
+        id: 0,
+        kind: "application".into(),
+        package: Some("com.example".into()),
+        layer: 0,
+        bounds: Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 402.0,
+            h: 874.0,
+        },
+    });
+    for (hit, covered) in [
+        ([0.0, 380.0, 402.0, 120.0], true),
+        ([100.0, 400.0, 200.0, 60.0], false),
+    ] {
+        let (source, fake) = FakeSource::with(vec![tree.clone()]);
+        let [x, y, w, h] = hit;
+        fake.set_hit(Rect { x, y, w, h });
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        match covered {
+            true => {
+                let e = err(&d, "default", "act", tap_text("Save")).await;
+                assert_eq!(e.code, -32009, "{e:?}");
+                assert!(
+                    e.message.ends_with("is under the Upgrade button"),
+                    "{}",
+                    e.message
+                );
+                assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+            }
+            false => {
+                ok(&d, "default", "act", tap_text("Save")).await;
+                assert_eq!(starts(&fake)[0].y, 430.0, "{:?}", fake.calls());
+            }
+        }
+    }
+}

@@ -228,12 +228,6 @@ pub fn not_responding(tree: &RawTree) -> Option<String> {
 /// frontmost there, by window layer and then by the drawing order the platform reports. `None` where the platform
 /// reports no drawing order.
 fn covered(tree: &RawTree, target: Rect, at: Point) -> Option<Rect> {
-    let layer = |w: i32| {
-        tree.windows
-            .iter()
-            .find(|x| x.id == w)
-            .map_or(i32::MIN, |x| x.layer)
-    };
     let takes = |i: usize| {
         let n = &tree.nodes[i];
         n.flags
@@ -243,11 +237,10 @@ fn covered(tree: &RawTree, target: Rect, at: Point) -> Option<Rect> {
     };
     let hit = (0..tree.nodes.len())
         .filter(|&i| takes(i))
-        .map(|i| Some((layer(tree.nodes[i].window), path(tree, i)?)))
+        .map(|i| tree.drawn(i))
         .collect::<Option<Vec<_>>>()?
         .into_iter()
         .max()?
-        .1
         .last()?
         .1;
     let line = |i: usize| std::iter::successors(Some(i), |&j| tree.nodes[j].parent);
@@ -261,16 +254,4 @@ fn covered(tree: &RawTree, target: Rect, at: Point) -> Option<Rect> {
         return None;
     }
     Some(tree.nodes[hit].bounds)
-}
-
-/// The drawing order and preorder index of each node from the root down to `i`; a later key is drawn in front.
-fn path(tree: &RawTree, i: usize) -> Option<Vec<(u32, usize)>> {
-    let mut out = Vec::new();
-    let mut at = Some(i);
-    while let Some(j) = at {
-        out.push((tree.nodes[j].drawing?, j));
-        at = tree.nodes[j].parent;
-    }
-    out.reverse();
-    Some(out)
 }
