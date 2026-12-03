@@ -153,6 +153,38 @@ impl Actor {
         Ok(r)
     }
 
+    /// The field `type --into` or `clear` is about to tap, uncovered, and whether the keyboard was hidden for it: a
+    /// touch under a bar presses the bar, and a bar on the keyboard (Safari's form bar) goes with it (decision D886).
+    async fn uncovered(
+        &mut self,
+        s: &mut Session,
+        cfg: Config,
+        settle: bool,
+        r: Resolved,
+    ) -> Result<(Resolved, bool), Error> {
+        let Some(e) = r.element.clone() else {
+            return Ok((r, false));
+        };
+        let keyboard = s.last.as_ref().is_some_and(|l| l.header.keyboard.is_some());
+        let barred = r.covered.is_some() && !r.beside_bar;
+        let (r, hid) = match r.under_keyboard || barred && keyboard && settle {
+            true => (
+                self.out_from_under_keyboard(s, cfg, settle, &e).await?,
+                true,
+            ),
+            false => (r, false),
+        };
+        match (&r.covered, &r.element, r.beside_bar) {
+            (Some((bar, toward)), Some(e), false) => Err(Error::OffScreen {
+                r#ref: e.r#ref,
+                scroll_hint: *toward,
+                behind_keyboard: false,
+                covered_by: Some(bar.clone()),
+            }),
+            _ => Ok((r, hid)),
+        }
+    }
+
     /// Waits for the tap at `at` to give `field` focus before `type --into` or `clear` sends anything, and gives the
     /// field a web page focused for it. An error when focus stayed on another field, whose text would be replaced.
     async fn focused_by_tap(
@@ -1563,13 +1595,8 @@ impl Actor {
                     "this device cannot set field values",
                 )?;
                 let r = self.resolve_target(s, &target).await?;
-                let (r, hid) = match &r.element {
-                    Some(e) if r.under_keyboard => {
-                        let r = self.out_from_under_keyboard(s, cfg, p.settle, e).await?;
-                        (r, "hid the keyboard, then ")
-                    }
-                    _ => (r, ""),
-                };
+                let (r, hid) = self.uncovered(s, cfg, p.settle, r).await?;
+                let hid = if hid { "hid the keyboard, then " } else { "" };
                 let at = self.focus_point(r.element.as_ref(), r.at).await?;
                 let secure = r.element.as_ref().is_some_and(is_secure);
                 let approved = self
@@ -1657,26 +1684,15 @@ impl Actor {
                                     .as_ref()
                                     .and_then(|now| text_entry_within(now, e.r#ref))
                             });
-                        let r = match inner {
-                            Some(f) => Resolved {
-                                at: f.bounds.center(),
-                                under_keyboard: s
-                                    .last
-                                    .as_ref()
-                                    .is_some_and(|now| now.under_keyboard(&f)),
-                                element: Some(f),
-                                ..r
-                            },
+                        let r = match inner.and_then(|f| s.resolved_ref(f.r#ref)) {
+                            Some(f) => Resolved { line: r.line, ..f },
                             None => r,
                         };
-                        match &r.element {
-                            Some(e) if r.under_keyboard => {
-                                let r = self.out_from_under_keyboard(s, cfg, p.settle, e).await?;
-                                brought = format!("hid the keyboard, then {brought}");
-                                (r.element, Some(r.at))
-                            }
-                            _ => (r.element, Some(r.at)),
+                        let (r, hid) = self.uncovered(s, cfg, p.settle, r).await?;
+                        if hid {
+                            brought = format!("hid the keyboard, then {brought}");
                         }
+                        (r.element, Some(r.at))
                     }
                     None => {
                         let focused = |r: &Rendered| {

@@ -11991,6 +11991,85 @@ async fn nothing_is_cleared_when_the_tap_left_focus_on_another_field() {
     );
 }
 
+/// A field in a list from `top` to `bottom`, under a bar that stands on the keyboard as Safari's form bar does: the
+/// bar covers y 445 to 490 and the keyboard starts at 500.
+fn notes_under_a_bar(keyboard: bool, [top, bottom]: [u32; 2]) -> RawTree {
+    let (window, node) = if keyboard {
+        (
+            r#",{"id":2,"type":"input_method","package":"com.google.ime","bounds":[0,500,360,800]}"#,
+            r#",{"p":-1,"w":2,"cls":"android.inputmethodservice.SoftInputWindow","b":[0,500,360,800],"f":"vVe"}"#,
+        )
+    } else {
+        ("", "")
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}{window}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,90,360,500],"f":"vVeS","a":["scroll_down"]}},
+        {{"p":1,"w":1,"cls":"android.widget.EditText","text":"old","desc":"Notes","b":[0,{top},360,{bottom}],"f":"vVeE","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"androidx.appcompat.widget.Toolbar","desc":"Toolbar","b":[0,445,360,500],"f":"vVe"}}{node}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+fn clear_notes() -> Value {
+    json!({"action": {"kind": "clear", "target": {"text": "Notes"}}})
+}
+
+/// On an iOS 27 Simulator `clear` of a field under Safari's form bar tapped the bar, which hid the keyboard, and
+/// nothing was cleared (decision D886).
+#[tokio::test(start_paused = true)]
+async fn a_field_under_the_keyboards_bar_is_reached_once_the_keyboard_is_hidden() {
+    // The second field's middle is under the keyboard, and the middle of what is above the keyboard is under the bar.
+    for (params, value, verb, field) in [
+        (type_into_notes(), "ring", "typed", [440, 490]),
+        (clear_notes(), "", "cleared", [440, 490]),
+        (type_into_notes(), "ring", "typed", [465, 540]),
+    ] {
+        let (source, fake) = FakeSource::with(vec![notes_under_a_bar(true, field)]);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let watch = fake.clone();
+        tokio::spawn(async move {
+            loop {
+                if watch
+                    .calls()
+                    .contains(&Call::Button(phonedriver_core::device::Button::Back))
+                {
+                    watch.set_tree(notes_without_a_keyboard("old", false));
+                    watch.push_frame(big_frame(1));
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        fake.on_gesture(|_| Some(vec![notes_without_a_keyboard("old", true)]));
+        fake.on_text(move |_| Some(vec![notes_without_a_keyboard(value, true)]));
+        let r = ok(&d, "default", "act", params).await;
+        let summary = r["summary"].as_str().unwrap();
+        assert!(
+            summary.starts_with(&format!("hid the keyboard, then {verb}")),
+            "{r}"
+        );
+        let starts = starts(&fake);
+        assert_eq!(starts.len(), 1, "{:?}", fake.calls());
+        assert_eq!(starts[0].y, 330.0, "{:?}", fake.calls());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_field_under_a_bar_that_floats_is_not_tapped_by_type_or_clear() {
+    for params in [type_into_notes(), clear_notes()] {
+        let (source, fake) = FakeSource::with(vec![notes_under_a_bar(false, [440, 490])]);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let e = err(&d, "default", "act", params).await;
+        assert_eq!(e.code, -32009, "{e:?}");
+        assert!(e.message.contains("under the Toolbar"), "{}", e.message);
+        assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn text_for_a_field_still_under_the_keyboard_is_not_typed_and_nothing_is_tapped() {
     let (source, fake) = FakeSource::with(vec![notes_under_the_keyboard("")]);
