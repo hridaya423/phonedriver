@@ -1394,6 +1394,7 @@ impl Actor {
                 };
                 let started = self.begin_action();
                 let t = Instant::now();
+                let opened_at = t;
                 let handler = device.open_url(&Url(url.clone()), target.as_ref()).await?;
                 self.lap("open_url", t);
                 self.opened = target.clone().or_else(|| handler.clone());
@@ -1410,7 +1411,8 @@ impl Actor {
                 // `LEAVE_WAIT`: Chrome drew 5 s after a link opened from Settings and the reply listed Settings (D511).
                 if let (Some(handler), Some(before)) = (&handler, &front)
                     && handler != before
-                    && !app_window_drawn(&*device, before, LAUNCH_DRAW_WAIT).await?
+                    && app_window_drawn(&*device, before, handler, opened_at).await?
+                        == Drawn::NotYet
                 {
                     summary = format!(
                         "{summary}, but {} has not drawn yet and {} is still shown: `snapshot` reads it once it has",
@@ -3256,13 +3258,19 @@ async fn app_content(
     Ok(false)
 }
 
-/// Whether an application window of another app than `before` has something visible to read or tap within `bound`.
+/// Waits up to `LAUNCH_DRAW_WAIT` for an application window of another app than `before` with something visible to
+/// read or tap, or for the log to say that `opening` crashed.
 async fn app_window_drawn(
     device: &dyn Device,
     before: &AppId,
-    bound: Duration,
-) -> Result<bool, Error> {
+    opening: &AppId,
+    opened_at: Instant,
+) -> Result<Drawn, Error> {
     let started = Instant::now();
+    // A Simulator's crash report is written seconds after the crash (D393), and a read of it is slow.
+    let id = &device.info().id;
+    let logs_name_it = !id.starts_with("sim:") && !id.starts_with("ios:");
+    let mut read_at: Option<Instant> = None;
     loop {
         let tree = device.tree().await?;
         let drawn = tree.nodes.iter().any(|n| {
@@ -3275,14 +3283,36 @@ async fn app_window_drawn(
                 })
         });
         if drawn {
-            return Ok(true);
+            return Ok(Drawn::Yes);
         }
-        if started.elapsed() >= bound {
-            return Ok(false);
+        if logs_name_it && read_at.is_none_or(|at| at.elapsed() >= CRASH_LOOK_EVERY) {
+            read_at = Some(Instant::now());
+            let asked = LogRequest {
+                app: opening.clone(),
+                since: opened_at.elapsed(),
+                crashes: true,
+            };
+            if device.logs(&asked).await.is_ok_and(|r| r.crash.is_some()) {
+                return Ok(Drawn::Crashed);
+            }
+        }
+        if started.elapsed() >= LAUNCH_DRAW_WAIT {
+            return Ok(Drawn::NotYet);
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
+
+/// What a wait for the app that took a link ended on.
+#[derive(PartialEq)]
+enum Drawn {
+    Yes,
+    Crashed,
+    NotYet,
+}
+
+/// How often the log is asked, while that app draws nothing, whether it crashed (decision D912).
+const CRASH_LOOK_EVERY: Duration = Duration::from_secs(1);
 
 /// Whether a difference lists the tapped control itself as changed or gone: the app took the touch, whatever the
 /// frames drew. A tap that was dropped leaves its control as it was (D530).

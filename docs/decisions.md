@@ -9592,3 +9592,11 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Cause.** A read of the log reaches 2 s back before its call. While the watch covers it, it is answered from what was pushed, and such an answer names no process, which is how one crash is told from the next.
 
 **Choice.** For an answer with no process, the newest crash pushed of that app in the same words is looked up. If a reply has said it, the read names nothing; else it is marked as said. A later crash in the same words is a newer push and is named.
+
+## D912. An `open` stops waiting for an app to draw once the log says it crashed (2026-12-03, amends D511)
+
+**Found.** On an API 37 emulator, a link that crashes its app at start answered in 11 to 13 s, with the crash push on or off: the `open` waited the 10 s the handling app has to draw, then read the log.
+
+**Choice.** While that app has drawn nothing, the log is asked once a second whether it crashed since the link was sent. A crash ends the wait, and the reply no longer says that the app has not drawn yet and that a `snapshot` will read it once it has. Not on a Simulator, whose crash report comes late (D393), or an iPhone.
+
+**Seen.** 3.0 s, 3 of 3 with the push on and 3 of 3 with it off; a good link to a force-stopped app, 1.7 to 2.4 s.

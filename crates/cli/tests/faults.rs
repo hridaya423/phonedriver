@@ -737,3 +737,26 @@ async fn a_pushed_crash_the_tap_named_is_not_claimed_by_the_link_opened_next() {
     let r = call(&d, "act", open).await;
     assert_eq!(r["crashed"]["what"], BOOM, "the same words, again: {r}");
 }
+
+/// The reply to a link whose app crashes as it starts waited the whole time that app is given to draw (D912).
+#[tokio::test(start_paused = true)]
+async fn a_link_whose_app_crashes_as_it_starts_is_not_waited_for_to_draw() {
+    let (d, fake, _home) = setup(screen("com.launcher", &["Apps"]));
+    fake.set_foreground(Some(AppId("com.launcher".into())));
+    fake.set_url_handler(Some(AppId("com.example".into())));
+    call(&d, "snapshot", json!({})).await;
+    fake.on_open(|_| Some(BOOM.to_string()));
+    let began = Instant::now();
+    let open = json!({"action": {"kind": "open", "url": "example://abc"}});
+    let r = call(&d, "act", open).await;
+    assert_eq!(r["crashed"]["what"], BOOM, "{r}");
+    assert!(
+        !r["summary"].as_str().unwrap().contains("once it has"),
+        "{r}"
+    );
+    assert!(
+        began.elapsed() < Duration::from_secs(6),
+        "{:?}",
+        began.elapsed()
+    );
+}
