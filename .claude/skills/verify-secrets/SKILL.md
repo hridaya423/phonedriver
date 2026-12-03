@@ -277,4 +277,4 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 
 2026-12-03, `hunt-android` (D886): the focus check after the `Type` arm's tap moved into `focused_by_tap`, which `clear` calls too; `clear` also hides a covering keyboard. Nothing new is typed or replied. `--test all secret_property::` passed on win-pc. No break run. The sync commit is not moved.
 
-2026-12-03, `hunt-ios` (D886, iOS): the `Clear` arm and the `Type` arm's `into` target go through `Actor::uncovered` before the tap, which hides the keyboard for a field under it or under a bar on it, or refuses with the bar's name; `Session::resolved_ref` is new. Neither carries text. The sync commit is not moved.
+2026-12-03, `hunt-ios` (D886, iOS): the `Clear` arm and the `Type` arm's `into` target go through `Actor::uncovered` before the tap, which hides the keyboard for a field under it or under a bar on it, or refuses with the bar's name; `Session::resolved_ref` is new. Neither carries text. `secret_property` passed in the Mac mini whole run. The sync commit is not moved.

@@ -9137,3 +9137,5 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 **D747's bounds** (orchestrator's item, `0a7cd534`). The test now counts that the silent device is asked once, and bounds the calls at 20 s. Red on the mini with the listing made to read it a second time (two asks in the log).
 
 **Whole run, win-pc** (tree f13a7cfb, `--test-threads=4`, packages `phonedriver`, `-core`, `-android`, `-video`, `-ios`, 08:00:57 to 08:10:51): 3,159 passed, 0 failed, 114 ignored; `clippy --workspace --all-targets -D warnings` clean. The D747 test ran 50 times in a loop beside it: 50 of 50 passed, plain `devices` 7.047 to 7.091 s with system handles at 16.7M.
+
+**Whole run, Mac mini** (head fbfaee30, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios`): 2,421 passed, 0 failed, 124 ignored, `secret_property` and `guard_property` among them; `clippy --workspace --all-targets -D warnings` clean; `e2e_ios::` on a Simulator 18 of 18. The two daemons and temporary homes the e2e run left were stopped and removed by PID and path.
