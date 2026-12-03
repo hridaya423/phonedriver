@@ -11933,6 +11933,64 @@ async fn text_for_a_field_under_the_keyboard_goes_in_once_the_keyboard_is_hidden
     assert_eq!(starts[0].y, 330.0, "{:?}", fake.calls());
 }
 
+/// `clear` of a field under the keyboard tapped a key and emptied the field that had focus (decision D886).
+#[tokio::test(start_paused = true)]
+async fn clearing_a_field_under_the_keyboard_hides_it_first() {
+    let (source, fake) = FakeSource::with(vec![notes_under_the_keyboard("ring")]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let watch = fake.clone();
+    tokio::spawn(async move {
+        loop {
+            if watch
+                .calls()
+                .contains(&Call::Button(phonedriver_core::device::Button::Back))
+            {
+                watch.set_tree(notes_without_a_keyboard("ring", false));
+                watch.push_frame(big_frame(1));
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    fake.on_gesture(|_| Some(vec![notes_without_a_keyboard("ring", true)]));
+    fake.on_text(|_| Some(vec![notes_without_a_keyboard("", true)]));
+    let params = json!({"action": {"kind": "clear", "target": {"text": "Notes"}}});
+    let r = ok(&d, "default", "act", params).await;
+    assert!(
+        r["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("hid the keyboard, then cleared"),
+        "{r}"
+    );
+    assert_eq!(r["verified"], true, "{r}");
+    let starts = starts(&fake);
+    assert_eq!(starts.len(), 1, "{:?}", fake.calls());
+    assert_eq!(starts[0].y, 330.0, "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_cleared_when_the_tap_left_focus_on_another_field() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("old", false)]).with_id("android:emulator-5554"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let params = json!({"action": {"kind": "clear", "target": {"text": "Email"}}});
+    let e = err(&d, "default", "act", params).await;
+    assert_eq!(e.data["code_name"], "refused", "{e:?}");
+    assert!(
+        e.message.contains("did not take focus") && e.message.contains("so nothing was cleared"),
+        "{e:?}"
+    );
+    let calls = fake.calls();
+    assert!(
+        !calls.iter().any(|c| matches!(c, Call::Text(_))),
+        "{calls:?}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn text_for_a_field_still_under_the_keyboard_is_not_typed_and_nothing_is_tapped() {
     let (source, fake) = FakeSource::with(vec![notes_under_the_keyboard("")]);

@@ -9472,3 +9472,13 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Proof.** `--test all ghost::what_follows_a_touch_that_could_not_be_placed_is_no_earlier_steps`, red then green.
 
+## D886. `clear` takes the same care to reach its field as `type --into` (2026-12-03, amends D851 and D852)
+
+**Observed** (API 37 emulator, v0.2.0 with D852). With the keyboard up and the middle field focused, `clear "Bottom field"`, which the keyboard covered, tapped a key and set the focused field to nothing: `NOT verified`, and the middle field's text was gone. `clear` did not hide the keyboard first, and, unlike `type --into`, did not wait to see that its tap had moved focus.
+
+**Choice.** `clear` hides the keyboard as `tap` and `type --into` do (D852) and says `hid the keyboard, then cleared`. After its tap it goes through the focus check of `type --into`, now `Actor::focused_by_tap` for both: a web page is followed to the field it focuses (D851), and where focus stayed on another field nothing is sent and the reply says `nothing was cleared`.
+
+**Proof.** `--test all daemon::clearing_a_field_under_the_keyboard_hides_it_first` and `daemon::nothing_is_cleared_when_the_tap_left_focus_on_another_field`, both red first. Live, API 37, gesture navigation, the app's own log: the covered field was cleared with a touch on it and the focused field's text stayed; a field above the keyboard and the focused field were cleared too.
+
+**Limits.** An iOS field that is not in a web page is not waited for, as with `type --into`. The web path of `clear` was not run live.
+

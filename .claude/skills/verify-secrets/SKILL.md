@@ -274,3 +274,5 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 
 
 2026-12-03, `hunt-android` (D833): the `Type` arm moves the point of its focus tap out of the gesture areas (`actor/act.rs`: `focus_point`); what is typed, withheld and refused is unchanged. `--test all secret_property::` passed on win-pc (the exposed-run property in a second run with `--test-threads=4`, the first meeting os error 1450). No break run. The sync commit is not moved.
+
+2026-12-03, `hunt-android` (D886): the focus check after the `Type` arm's tap moved into `focused_by_tap`, which `clear` calls too; `clear` also hides a covering keyboard. Nothing new is typed or replied. `--test all secret_property::` passed on win-pc. No break run. The sync commit is not moved.
