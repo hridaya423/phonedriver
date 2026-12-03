@@ -1,11 +1,14 @@
 //! A client for the adb server protocol (architecture 6.1). No `adb` process per call.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use phonedriver_core::error::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+
+use crate::identity::Tether;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -47,6 +50,7 @@ pub struct Adb {
     addr: String,
     server: Server,
     quiet: Duration,
+    tethered: Option<(String, Arc<Tether>)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,6 +116,7 @@ impl Adb {
             addr: addr.to_string(),
             server: Server::Remote,
             quiet: QUIET_LIMIT,
+            tethered: None,
         }
     }
 
@@ -127,10 +132,18 @@ impl Adb {
                 program: adb_program.to_string(),
             },
             quiet: QUIET_LIMIT,
+            tethered: None,
         }
     }
 
     /// The same server, for exchanges that give up after `quiet` without an answer. The default is 60 s.
+    /// This handle, opening nothing more on `connection` once `tether` has ended: whatever answers under that name
+    /// then has not been shown to be the same device.
+    pub fn while_tethered(mut self, connection: &str, tether: Arc<Tether>) -> Adb {
+        self.tethered = Some((connection.to_string(), tether));
+        self
+    }
+
     pub fn answering_within(mut self, quiet: Duration) -> Adb {
         self.quiet = quiet;
         self
@@ -395,6 +408,15 @@ impl Adb {
     }
 
     async fn opened(&self, serial: &str, service: &str, what: &str) -> Result<TcpStream> {
+        if self
+            .tethered
+            .as_ref()
+            .is_some_and(|(on, tether)| on == serial && tether.lost())
+        {
+            return Err(Error::DeviceGone {
+                id: format!("android:{serial}"),
+            });
+        }
         self.device_answer(serial, what, async {
             let mut s = self.connect().await?;
             self.request(&mut s, &format!("host:transport:{serial}"))
@@ -663,13 +685,35 @@ pub struct ShellStream {
     s: TcpStream,
 }
 
+/// A second handle on a shell stream, which writes to the command's input while its output is read.
+pub(crate) struct ShellInput(std::net::TcpStream);
+
+impl ShellInput {
+    /// Writes without waiting: a stream that takes nothing is an error.
+    pub(crate) fn write(&mut self, data: &[u8]) -> std::io::Result<()> {
+        std::io::Write::write_all(&mut self.0, &stdin_packet(0, data))
+    }
+}
+
+fn stdin_packet(id: u8, data: &[u8]) -> Vec<u8> {
+    let mut m = vec![id];
+    m.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    m.extend_from_slice(data);
+    m
+}
+
 impl ShellStream {
+    pub(crate) fn with_input(self) -> Result<(ShellStream, ShellInput)> {
+        let broke = |e: std::io::Error| transport(format!("shell stream: {e}"));
+        let s = self.s.into_std().map_err(broke)?;
+        let input = s.try_clone().map_err(broke)?;
+        let s = TcpStream::from_std(s).map_err(broke)?;
+        Ok((ShellStream { s }, ShellInput(input)))
+    }
+
     async fn send(&mut self, id: u8, data: &[u8]) -> Result<()> {
-        let mut m = vec![id];
-        m.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        m.extend_from_slice(data);
         self.s
-            .write_all(&m)
+            .write_all(&stdin_packet(id, data))
             .await
             .map_err(|e| transport(format!("shell stream write failed: {e}")))
     }

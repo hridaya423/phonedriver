@@ -266,6 +266,7 @@ impl Actor {
         self.device()?
             .snapshot_load(&checkpoints::snapshot_name(name))
             .await?;
+        self.forget_the_agent();
         self.live = None;
         self.awake = None;
         self.guard_view = None;

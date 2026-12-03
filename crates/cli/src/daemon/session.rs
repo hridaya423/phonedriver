@@ -43,6 +43,8 @@ pub struct Session {
     whole: bool,
     /// The last diff for a reply was of a screen the agent had left, back again: to the app, a new screen.
     pub came_back: bool,
+    /// The agent the person was last asked about, when a call of this session needed their answer (decision D929).
+    pub asked_of: Option<Option<String>>,
     /// The last snapshot merged text from pixels, so target resolution does too.
     pub ocr: bool,
     /// The categories of guarded tap the human allowed for the rest of this session; it ends with the daemon.

@@ -125,6 +125,8 @@ struct BatchArgs {
 struct Extras {
     autonomous: bool,
     expect: Vec<String>,
+    /// The call leaves the screen (`launch`), so what it was held at is tapped where it is instead of sending it again.
+    launches: bool,
 }
 
 impl From<bool> for Extras {
@@ -132,6 +134,7 @@ impl From<bool> for Extras {
         Extras {
             autonomous,
             expect: Vec::new(),
+            launches: false,
         }
     }
 }
@@ -174,6 +177,7 @@ enum Touch {
     Batch(BatchArgs),
     Set(SetArgs),
     Resume(DevicesArgs),
+    Launch(LaunchArgs),
 }
 
 impl Touch {
@@ -186,6 +190,7 @@ impl Touch {
             Touch::Scroll(a) => (&a.expect, a.keep),
             Touch::Press(a) => (&a.expect, a.keep),
             Touch::Batch(a) => (&a.expect, a.keep),
+            Touch::Launch(a) => (&a.expect, a.keep),
             Touch::Set(_) | Touch::Resume(_) => return (Vec::new(), false),
         };
         (expect.clone().unwrap_or_default(), keep.unwrap_or(false))
@@ -198,6 +203,7 @@ impl Touch {
             "swipe" => Touch::Swipe(serde_json::from_value(args)?),
             "scroll" => Touch::Scroll(serde_json::from_value(args)?),
             "press" => Touch::Press(serde_json::from_value(args)?),
+            "launch" => Touch::Launch(serde_json::from_value(args)?),
             "batch" => Touch::Batch(serde_json::from_value(args)?),
             "set" => Touch::Set(serde_json::from_value(args)?),
             "devices" => match serde_json::from_value::<DevicesArgs>(args)? {
@@ -534,7 +540,7 @@ struct PressArgs {
     keep: Option<bool>,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct LaunchArgs {
     device: Option<String>,
@@ -1044,7 +1050,18 @@ impl Mcp {
         secret: Option<String>,
         extras: Extras,
     ) -> Outcome {
-        let autonomous = extras.autonomous;
+        let (autonomous, launches) = (extras.autonomous, extras.launches);
+        let next = |approved: Option<&Approved>| match approved.filter(|_| launches) {
+            Some(a) => Verb::Tap {
+                target: a.label.clone(),
+                role: None,
+                count: None,
+                long: None,
+                select: None,
+                autonomous: false,
+            },
+            None => verb(),
+        };
         let mut globals = self.globals(device);
         globals.expect = extras.expect;
         if autonomous {
@@ -1077,7 +1094,8 @@ impl Mcp {
         }
         let first = self
             .with_client(async |client| {
-                execute_with(client, verb(), secret.clone(), &globals).await
+                let verb = next(globals.approved.as_ref());
+                execute_with(client, verb, secret.clone(), &globals).await
             })
             .await;
         let Some((label, app, category, details)) = first.as_ref().err().and_then(approval_needed)
@@ -1161,7 +1179,8 @@ impl Mcp {
                 globals.approved = Some(shown);
                 let second = self
                     .with_client(async |client| {
-                        execute_with(client, verb(), secret, &globals).await
+                        let verb = next(globals.approved.as_ref());
+                        execute_with(client, verb, secret, &globals).await
                     })
                     .await;
                 Outcome::Done(self.reply(&globals, second).await)
@@ -1474,8 +1493,26 @@ impl Mcp {
         let extras = |autonomous: Option<bool>| Extras {
             autonomous: autonomous.unwrap_or(false),
             expect: if keep { Vec::new() } else { expect.clone() },
+            launches: false,
         };
         match tool {
+            Touch::Launch(a) => {
+                let (device, mut extras) = (a.device.clone(), extras(None));
+                match a.verb() {
+                    // A path is many steps: sending it again would repeat them, and a tap would not finish it.
+                    Ok(verb @ Verb::Launch { path: Some(_), .. }) => {
+                        let mut globals = self.globals(device);
+                        globals.expect = extras.expect;
+                        Outcome::Done(self.run_with(globals, verb, None).await)
+                    }
+                    Ok(verb) => {
+                        extras.launches = true;
+                        self.guarded(channel, key, device, || verb.clone(), None, extras)
+                            .await
+                    }
+                    Err(why) => Outcome::Done(bad(why)),
+                }
+            }
             Touch::Batch(a) if a.steps.iter().any(is_pixels) => {
                 Outcome::Done(if a.steps.len() == 1 && expect.is_empty() {
                     self.pixels(a.device, a.steps).await
@@ -3080,16 +3117,14 @@ impl Mcp {
             open_world_hint = true
         )
     )]
-    async fn launch(&self, Parameters(a): Parameters<LaunchArgs>) -> CallToolResult {
-        let device = a.device.clone();
-        let (expect, keep) = (
-            a.expect.clone().unwrap_or_default(),
-            a.keep.unwrap_or(false),
-        );
-        match a.verb() {
-            Ok(verb) => self.run_with_orders(device, verb, expect, keep).await,
-            Err(why) => bad(why),
-        }
+    async fn launch(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(a): Parameters<LaunchArgs>,
+    ) -> CallToolResult {
+        self.touch(Channel::Peer(&peer), String::new(), Touch::Launch(a))
+            .await
+            .complete()
     }
 
     #[tool(
@@ -3262,7 +3297,7 @@ impl ServerHandler for Mcp {
             if mrtr
                 && (matches!(
                     request.name.as_ref(),
-                    "tap" | "type" | "batch" | "swipe" | "scroll" | "press" | "set"
+                    "tap" | "type" | "batch" | "swipe" | "scroll" | "press" | "set" | "launch"
                 ) || request.name == "devices" && resumes(&request))
             {
                 return self.call_guarded(request, &context).await;

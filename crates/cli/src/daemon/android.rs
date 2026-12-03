@@ -9,9 +9,10 @@ use async_trait::async_trait;
 use phonedriver_android::adb::{Adb, AdbDevice, DeviceState};
 use phonedriver_android::avd::{self, Avd};
 use phonedriver_android::device::AndroidDevice;
-use phonedriver_android::identity::{self, is_network};
+use phonedriver_android::identity::{self, Tether, is_network};
 use phonedriver_core::device::{Capabilities, Device, DisplayMode, lane_of};
 use phonedriver_core::error::{DeviceSummary, Error};
+use tokio::sync::watch;
 
 use super::progress::after_a_second;
 use super::transports::{Link, Phones, Proof};
@@ -48,9 +49,18 @@ const STALL_LOOK: Duration = Duration::from_secs(2);
 /// Seen on an API 37 emulator behind a proxy that stopped passing bytes: a snapshot waited 150 s and more with the
 /// emulator's own connection idle beside it.
 const SILENT_FOR: Duration = Duration::from_secs(3);
+/// How long a call that names a connection over the network, not yet shown to be any device's, waits for the others
+/// to say who they are. One that answers nothing is not waited for past this (decision D696).
+const TWIN_WAIT: Duration = Duration::from_secs(1);
 
 /// How long the adb server is waited for when it lists devices, `adb start-server` included.
 const SERVER_WAIT: Duration = Duration::from_secs(15);
+
+async fn over(mut reads: Vec<watch::Receiver<()>>) {
+    for read in &mut reads {
+        while read.changed().await.is_ok() {}
+    }
+}
 
 async fn answered<T>(
     who: &str,
@@ -73,11 +83,51 @@ enum Answer {
 
 /// What each connection's read gave, and from when a read that gave nothing is to be made again.
 #[derive(Default)]
-struct Reads(Mutex<HashMap<OsKey, (Answer, Instant)>>);
+struct Reads {
+    kept: Mutex<HashMap<OsKey, (Answer, Instant)>>,
+    under_way: Mutex<HashMap<OsKey, watch::Receiver<()>>>,
+}
 
 impl Reads {
     fn map(&self) -> MutexGuard<'_, HashMap<OsKey, (Answer, Instant)>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.kept.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Starts a read of `k` for `DEVICE_WAIT`, in a task that outlives the caller, unless its answer is kept or one
+    /// is under way. A device that answers nothing is marked in `also`. The result closes when the read is over.
+    fn start<F>(
+        self: &Arc<Self>,
+        k: OsKey,
+        ask: F,
+        also: &Arc<Reads>,
+    ) -> Option<watch::Receiver<()>>
+    where
+        F: Future<Output = Result<String, Error>> + Send + 'static,
+    {
+        if self.kept(&k).is_some() {
+            return None;
+        }
+        let mut under_way = self.under_way.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(over) = under_way.get(&k) {
+            return Some(over.clone());
+        }
+        let (done, over) = watch::channel(());
+        under_way.insert(k.clone(), over.clone());
+        let (reads, also) = (self.clone(), also.clone());
+        tokio::spawn(async move {
+            match tokio::time::timeout(DEVICE_WAIT, ask).await {
+                Ok(Ok(v)) => reads.keep(k.clone(), Answer::Said(v)),
+                Ok(Err(_)) => reads.keep(k.clone(), Answer::Failed),
+                Err(_) => {
+                    reads.keep(k.clone(), Answer::Silent);
+                    also.keep(k.clone(), Answer::Silent);
+                }
+            }
+            let mut under_way = reads.under_way.lock().unwrap_or_else(|e| e.into_inner());
+            under_way.remove(&k);
+            drop(done);
+        });
+        Some(over)
     }
 
     /// The kept answer, or `None` when the read is to be made: never made, or failed long enough ago.
@@ -129,6 +179,10 @@ impl Reads {
         silent
     }
 
+    fn forget(&self, serial: &str) {
+        self.map().retain(|k, _| k.0 != serial);
+    }
+
     fn get(&self, k: &OsKey) -> Option<String> {
         match self.map().get(k) {
             Some((Answer::Said(v), _)) => Some(v.clone()),
@@ -152,12 +206,34 @@ fn silence(serial: &str) -> String {
     )
 }
 
+/// The shell each connection that may share a device was asked who it is in, by its name.
+#[derive(Clone, Default)]
+struct Tethers(Arc<Mutex<HashMap<String, Arc<Tether>>>>);
+
+impl Tethers {
+    fn map(&self) -> MutexGuard<'_, HashMap<String, Arc<Tether>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn of(&self, connection: &str) -> Option<Arc<Tether>> {
+        self.map().get(connection).cloned()
+    }
+
+    async fn answers(&self, connection: &str) -> bool {
+        match self.of(connection) {
+            Some(tether) => tether.answers(SILENT_FOR).await,
+            None => false,
+        }
+    }
+}
+
 pub struct AdbSource {
     adb: Adb,
     tracked: Arc<Mutex<Tracked>>,
-    os: Reads,
+    os: Arc<Reads>,
     hardware: Reads,
-    identities: Reads,
+    identities: Arc<Reads>,
+    tethers: Tethers,
     phones: Phones,
     avd_names: Reads,
     avd_home: Option<std::path::PathBuf>,
@@ -172,9 +248,10 @@ impl AdbSource {
         AdbSource {
             adb,
             tracked: Arc::default(),
-            os: Reads::default(),
+            os: Arc::default(),
             hardware: Reads::default(),
-            identities: Reads::default(),
+            identities: Arc::default(),
+            tethers: Tethers::default(),
             phones: Phones::default(),
             avd_names: Reads::default(),
             avd_home: None,
@@ -224,6 +301,35 @@ fn android(serial: &str) -> String {
 }
 
 impl AdbSource {
+    /// Forgets what was learned over a connection: it is shown anew or not at all.
+    fn forget(&self, connection: &str) {
+        self.tethers.map().remove(connection);
+        for reads in [
+            &*self.identities,
+            &*self.os,
+            &self.hardware,
+            &self.avd_names,
+        ] {
+            reads.forget(connection);
+        }
+        self.phones.lost(connection);
+    }
+
+    /// Forgets every connection whose tether ended: it went, or adb took it up again, maybe under the same transport
+    /// id and reaching another device.
+    fn sweep(&self) {
+        let lost: Vec<String> = self
+            .tethers
+            .map()
+            .iter()
+            .filter(|(_, t)| t.lost())
+            .map(|(name, _)| name.clone())
+            .collect();
+        for connection in lost {
+            self.forget(&connection);
+        }
+    }
+
     /// A device `refused` says yes to is left out before anything is asked of it. Of the others, only those `asked`
     /// covers are asked their system (`os` is one `getprop` round trip per device the first time), and only for what
     /// `identify` covers are connections that may be one device asked who they are (decision D817). A device with
@@ -235,6 +341,7 @@ impl AdbSource {
         identify: Asked<'_>,
     ) -> Result<Vec<Listed>, Error> {
         let model = |d: &AdbDevice| d.model.clone().unwrap_or_else(|| "unknown".into());
+        self.sweep();
         let devices: Vec<AdbDevice> = self
             .devices()
             .await?
@@ -292,22 +399,41 @@ impl AdbSource {
             return;
         }
         let over_the_network = devices.iter().any(|d| meant(d) && is_network(&d.serial));
-        let asked = devices.iter().filter(|d| {
-            meant(d)
-                || self.phones.known(&d.serial)
-                || (several && (over_the_network || is_network(&d.serial)))
-        });
-        let adb = self.adb.clone();
-        let silent = self
-            .identities
-            .read(asked.map(link), |serial| {
-                let adb = adb.clone();
-                async move { adb.identity_text(&serial).await }
+        let unshown: Vec<&AdbDevice> = devices
+            .iter()
+            .filter(|d| meant(d) && self.phones.of(&link(d)).is_none())
+            .collect();
+        // The named connections are waited for. Another is waited for, briefly, only while it may be what a named one
+        // that is shown to be no device's yet goes by: a connection over the network, or a name already used.
+        let may_be_twins = |d: &AdbDevice| {
+            unshown.iter().any(|m| {
+                is_network(&m.serial) || (is_network(&d.serial) && self.phones.seen(&d.serial))
             })
-            .await;
-        for k in silent {
-            self.os.keep(k, Answer::Silent);
+        };
+        let (mut named_reads, mut twin_reads) = (Vec::new(), Vec::new());
+        for d in devices {
+            let ask = meant(d)
+                || self.phones.known(&d.serial)
+                || (several && (over_the_network || is_network(&d.serial)));
+            if !ask {
+                continue;
+            }
+            let (adb, tethers, serial) = (self.adb.clone(), self.tethers.clone(), d.serial.clone());
+            let read = async move {
+                let tether = adb.tether(&serial).await?;
+                let said = tether.said().to_string();
+                tethers.map().insert(serial, Arc::new(tether));
+                Ok(said)
+            };
+            let under_way = self.identities.start(link(d), read, &self.os);
+            if meant(d) {
+                named_reads.extend(under_way);
+            } else if may_be_twins(d) {
+                twin_reads.extend(under_way);
+            }
         }
+        over(named_reads).await;
+        let _ = tokio::time::timeout(TWIN_WAIT, over(twin_reads)).await;
         let live: Vec<_> = devices
             .iter()
             .map(|d| {
@@ -325,10 +451,16 @@ impl AdbSource {
             if !named.contains(&a.0.as_str()) && !named.contains(&b.0.as_str()) {
                 continue;
             }
-            let adb = self.adb.clone();
+            let (adb, tethers) = (self.adb.clone(), self.tethers.clone());
             witnesses.spawn(async move {
                 let proof = tokio::time::timeout(DEVICE_WAIT, adb.same_running(&a.0, &b.0)).await;
-                proof.ok()?.ok().map(|same| Proof { a, b, same })
+                let same = proof.ok()?.ok()?;
+                // What the witness showed is of what each said, only if neither connection was taken up in between.
+                (tethers.answers(&a.0).await && tethers.answers(&b.0).await).then_some(Proof {
+                    a,
+                    b,
+                    same,
+                })
             });
         }
         let mut proofs = Vec::new();
@@ -369,6 +501,13 @@ impl AdbSource {
         out
     }
 
+    /// Whether the server answers with a list that has `connection` in no state at all.
+    async fn left_the_list(&self, connection: &str) -> bool {
+        answered("the adb server", SERVER_WAIT, self.adb.devices())
+            .await
+            .is_ok_and(|listed| !listed.iter().any(|d| d.serial == connection))
+    }
+
     /// The names the server lists now, asked of it: the tracked list may not yet know of a connection that has just
     /// gone.
     async fn listed_by_the_server(&self) -> Vec<String> {
@@ -386,6 +525,7 @@ impl AdbSource {
     async fn silent_beside(&self, name: &str, way: &str) {
         loop {
             tokio::time::sleep(STALL_LOOK).await;
+            self.sweep();
             let mut others = self.phones.members(name);
             others.retain(|other| other != way);
             if others.is_empty() {
@@ -423,6 +563,7 @@ impl AdbSource {
     /// The connections the device named `name` can be opened on now, the one to try first first.
     async fn ways_now(&self, name: &str) -> Vec<String> {
         let listed = self.devices().await.unwrap_or_default();
+        self.sweep();
         let mut ways = self.phones.ways(name);
         ways.retain(|w| {
             listed
@@ -664,6 +805,7 @@ impl DeviceSource for AdbSource {
     }
 
     fn same_as(&self, requested: &str) -> Option<String> {
+        self.sweep();
         let aliases = self.phones.aliases();
         if aliases.iter().any(|(id, _)| names(&android(id), requested)) {
             return None;
@@ -679,15 +821,16 @@ impl DeviceSource for AdbSource {
     }
 
     async fn can_move(&self, id: &str) -> bool {
-        let members = self.phones.members(serial_of(id));
-        // A connection just back is listed before it is proven again, which the listing after this does.
-        self.phones.via(id).is_some()
-            && members.len() > 1
-            && self
-                .listed_by_the_server()
-                .await
-                .iter()
-                .any(|w| members.contains(w))
+        let name = serial_of(id);
+        self.sweep();
+        if self.phones.via(id).is_none() || self.phones.names(name).len() < 2 {
+            return false;
+        }
+        let members = self.phones.members(name);
+        self.listed_by_the_server()
+            .await
+            .iter()
+            .any(|w| w == name || members.contains(w))
     }
 
     async fn stalled(&self, id: &str) {
@@ -762,7 +905,7 @@ impl DeviceSource for AdbSource {
                 let mut failed = Error::DeviceGone { id: id.to_string() };
                 for way in &ways {
                     let connected = tokio::select! {
-                        connected = AndroidDevice::connect_as(&self.adb, way, name, display, lane) => connected,
+                        connected = self.open_over(way, name, display, lane) => connected,
                         () = self.silent_beside(name, way) => Err(Error::Transport {
                             detail: format!("{way} stopped answering"),
                         }),
@@ -774,7 +917,8 @@ impl DeviceSource for AdbSource {
                         }
                         Err(e)
                             if super::dropped(&e)
-                                || (ways.len() > 1 && matches!(e, Error::Transport { .. })) =>
+                                || (ways.len() > 1 && matches!(e, Error::Transport { .. }))
+                                || self.left_the_list(way).await =>
                         {
                             failed = e;
                         }
@@ -791,6 +935,7 @@ impl DeviceSource for AdbSource {
                     ));
                 }
                 tokio::time::sleep(super::BACK_ASK).await;
+                self.prove_again(id).await;
             }
         };
         let device = after_a_second(
@@ -803,6 +948,46 @@ impl DeviceSource for AdbSource {
         )
         .await?;
         Ok(Arc::new(device))
+    }
+}
+
+impl AdbSource {
+    /// Opens the device named `name` over `way`. A connection other than the one the device is named after is used
+    /// only while it still reaches the device it was shown to reach.
+    async fn open_over(
+        &self,
+        way: &str,
+        name: &str,
+        display: DisplayMode,
+        lane: Option<&str>,
+    ) -> Result<AndroidDevice, Error> {
+        let tether = self.tethers.of(way);
+        let boot = match &tether {
+            _ if way == name => None,
+            Some(t) if t.answers(SILENT_FOR).await => identity::parse(t.said()).map(|i| i.boot),
+            _ => {
+                self.forget(way);
+                return Err(Error::DeviceGone { id: android(way) });
+            }
+        };
+        let adb = match tether {
+            Some(tether) => self.adb.clone().while_tethered(way, tether),
+            None => self.adb.clone(),
+        };
+        AndroidDevice::connect_as(&adb, way, name, display, lane, boot.as_deref()).await
+    }
+
+    /// Asks the listed connections that have been the device `id`'s who they are, where that is not known now.
+    async fn prove_again(&self, id: &str) {
+        let name = serial_of(id);
+        let theirs = self.phones.names(name);
+        if theirs.len() < 2 {
+            return;
+        }
+        let strangers = |other: &str| !theirs.iter().any(|n| n == serial_of(other));
+        let _ = self
+            .listed(&strangers, Asked::Nothing, Asked::Named(id))
+            .await;
     }
 }
 

@@ -21,6 +21,11 @@ pub(crate) const JAR: &[u8] = include_bytes!(env!("PHONEDRIVER_AGENT_JAR"));
 const JAR_MISSING: i32 = 99;
 const SIGTERM: i32 = 143;
 const OWNED: i32 = 98;
+/// The start command's exit when the connection reaches a boot other than the one asked for.
+const ELSEWHERE: i32 = 97;
+const PROBE_LIMIT: Duration = Duration::from_secs(5);
+/// How long an agent that runs and does not answer is asked again before it is replaced.
+const UNANSWERING: Duration = Duration::from_secs(5);
 const OWNER_FILE: &str = "/data/local/tmp/phonedriver-owner";
 const OWNER_GRACE_TRIES: u32 = 4;
 const OWNER_GRACE_STEP: Duration = Duration::from_millis(500);
@@ -111,12 +116,22 @@ fn whole(jar: &str) -> String {
 /// is from a phonedriver that did not write one. The agent runs in a session of its own where the device has `setsid`,
 /// so a lost connection, which hangs up the shell's session, leaves it running (decision D820). A background command's
 /// input is `/dev/null` unless it is given another, and the agent reads its token from the shell's.
-fn start_command(jar: &str, owner_file: &str, name: &str, me: &str, crash_push: bool) -> String {
+fn start_command(
+    jar: &str,
+    owner_file: &str,
+    name: &str,
+    me: &str,
+    crash_push: bool,
+    boot: Option<&str>,
+) -> String {
+    let there = boot.map_or_else(String::new, |boot| {
+        format!("[ \"$(cat /proc/sys/kernel/random/boot_id)\" = '{boot}' ] || exit {ELSEWHERE}; ")
+    });
     let push = if crash_push { " crash_push" } else { "" };
     // `$M` keeps the class name out of this shell's own command line, which `pkill -f` would otherwise match.
     let whole = whole(jar);
     format!(
-        "{whole} || exit {JAR_MISSING}; o=$(cat {owner_file} 2>/dev/null); if [ -n \"$o\" ] && [ \"$o\" != '{me}' ] && pgrep -f 'dev.phonedriver.agent.[M]ain' >/dev/null; then echo \"owned $o\"; exit {OWNED}; fi; pkill -f 'dev.phonedriver.agent.[M]ain'; echo '{me}' > {owner_file}; M=Main; S=$(command -v setsid); exec 3<&0; CLASSPATH={jar} $S app_process / dev.phonedriver.agent.$M {VERSION} {name}{push} <&3 3<&- & exec 3<&-; wait $!"
+        "{there}{whole} || exit {JAR_MISSING}; o=$(cat {owner_file} 2>/dev/null); if [ -n \"$o\" ] && [ \"$o\" != '{me}' ] && pgrep -f 'dev.phonedriver.agent.[M]ain' >/dev/null; then echo \"owned $o\"; exit {OWNED}; fi; pkill -f 'dev.phonedriver.agent.[M]ain'; echo '{me}' > {owner_file}; M=Main; S=$(command -v setsid); exec 3<&0; CLASSPATH={jar} $S app_process / dev.phonedriver.agent.$M {VERSION} {name}{push} <&3 3<&- & exec 3<&-; wait $!"
     )
 }
 
@@ -131,8 +146,15 @@ fn crash_push_asked(variable: Option<&str>) -> bool {
     variable == Some("1")
 }
 
-async fn start(adb: &Adb, serial: &str, jar: &str, name: &str, token: &str) -> Result<ShellStream> {
-    let command = start_command(jar, OWNER_FILE, name, &owner(), crash_push());
+async fn start(
+    adb: &Adb,
+    serial: &str,
+    jar: &str,
+    name: &str,
+    token: &str,
+    boot: Option<&str>,
+) -> Result<ShellStream> {
+    let command = start_command(jar, OWNER_FILE, name, &owner(), crash_push(), boot);
     let mut shell = adb.shell_stream(serial, &command).await?;
     shell.write_stdin(format!("{token}\n").as_bytes()).await?;
     Ok(shell)
@@ -294,6 +316,11 @@ fn not_ready(
             host: owner_host(host),
         };
     }
+    if exit == Some(ELSEWHERE) {
+        return Error::DeviceGone {
+            id: format!("android:{serial}"),
+        };
+    }
     if exit == Some(4) || tail.contains("already registered") {
         return Error::AutomationConflict {
             holder: CONFLICT_HOLDER.to_string(),
@@ -334,10 +361,11 @@ async fn start_ready(
     name: &str,
     token: &str,
     log: &AgentLog,
+    boot: Option<&str>,
 ) -> Result<(ShellStream, bool)> {
     let mut tries = 0;
     loop {
-        let mut shell = start(adb, serial, jar, name, token).await?;
+        let mut shell = start(adb, serial, jar, name, token, boot).await?;
         match wait_ready(&mut shell, log, READY_TIMEOUT, serial).await {
             Err(Error::DeviceDriven { .. }) if tries < OWNER_GRACE_TRIES => {
                 tries += 1;
@@ -353,6 +381,8 @@ struct Slot {
     alive: Weak<Launched>,
     /// The name, token and log of the agent last started, which may outlive the connection it was started over.
     last: Option<(String, String, AgentLog)>,
+    /// Since when `last` has been running without answering.
+    unanswering: Option<std::time::Instant>,
 }
 
 type Running = Arc<tokio::sync::Mutex<Slot>>;
@@ -373,7 +403,12 @@ fn running(adb: &Adb, named: &str) -> Running {
 
 /// The device's agent over the connection `serial`: the one this daemon holds there, else the one it started before,
 /// which may still be running, else a new one. The `bool` says the agent was started by this call.
-async fn agent_for(adb: &Adb, serial: &str, named: &str) -> Result<(Arc<Launched>, bool)> {
+async fn agent_for(
+    adb: &Adb,
+    serial: &str,
+    named: &str,
+    boot: Option<&str>,
+) -> Result<(Arc<Launched>, bool)> {
     let slot = running(adb, named);
     let mut held = slot.lock().await;
     if let Some(alive) = held.alive.upgrade()
@@ -393,7 +428,7 @@ async fn agent_for(adb: &Adb, serial: &str, named: &str) -> Result<(Arc<Launched
         held.alive = Arc::downgrade(&found);
         return Ok((found, false));
     }
-    let launched = Arc::new(launch_new(adb, serial).await?);
+    let launched = Arc::new(launch_new(adb, serial, boot).await?);
     held.alive = Arc::downgrade(&launched);
     held.last = Some((
         launched.name.clone(),
@@ -412,23 +447,59 @@ async fn forget(adb: &Adb, named: &str, name: &str) {
     }
 }
 
+/// What became of an agent found again that did not answer.
+enum Found {
+    Ended,
+    Runs,
+    /// The connection did not say, or reaches another boot than `boot`.
+    Untold,
+}
+
+async fn became_of(adb: &Adb, serial: &str, name: &str, boot: Option<&str>) -> Found {
+    // The bracket keeps the looking shell's own command line from matching.
+    let rest = name.trim_start_matches("phonedriver-");
+    let ask =
+        format!("cat /proc/sys/kernel/random/boot_id; pgrep -f 'phonedrive[r]-{rest}' >/dev/null");
+    let Ok(Ok(out)) = tokio::time::timeout(PROBE_LIMIT, adb.shell(serial, &ask)).await else {
+        return Found::Untold;
+    };
+    if boot.is_some_and(|boot| out.stdout_text().trim() != boot) {
+        return Found::Untold;
+    }
+    match out.exit_code {
+        0 => Found::Runs,
+        1 => Found::Ended,
+        _ => Found::Untold,
+    }
+}
+
+/// Whether the agent named `name` has now run without answering for too long to be waited for.
+async fn unanswering_too_long(adb: &Adb, named: &str) -> bool {
+    let slot = running(adb, named);
+    let mut held = slot.lock().await;
+    held.unanswering
+        .get_or_insert_with(std::time::Instant::now)
+        .elapsed()
+        >= UNANSWERING
+}
+
 /// The device's running agent, or a new one when this daemon knows of none.
 pub async fn launch(adb: &Adb, serial: &str) -> Result<Arc<Launched>> {
-    Ok(agent_for(adb, serial, serial).await?.0)
+    Ok(agent_for(adb, serial, serial, None).await?.0)
 }
 
 /// Kills this daemon's own running agent, starts a new one and waits for it to listen. One adb shell does the existence check of the
 /// jar, the kill and the start, so a warm start costs one round trip to the device before the agent boots; the jar is
 /// pushed only when the shell reports it missing.
-async fn launch_new(adb: &Adb, serial: &str) -> Result<Launched> {
+async fn launch_new(adb: &Adb, serial: &str, boot: Option<&str>) -> Result<Launched> {
     let jar = jar_path();
     let name = format!("phonedriver-{VERSION}-{}", random_hex(4)?);
     let token = random_hex(32)?;
     let log = AgentLog::default();
-    let (mut shell, found) = start_ready(adb, serial, &jar, &name, &token, &log).await?;
+    let (mut shell, found) = start_ready(adb, serial, &jar, &name, &token, &log, boot).await?;
     if !found {
         deploy(adb, serial).await?;
-        let (again, found) = start_ready(adb, serial, &jar, &name, &token, &log).await?;
+        let (again, found) = start_ready(adb, serial, &jar, &name, &token, &log, boot).await?;
         shell = again;
         if !found {
             return Err(transport(format!(
@@ -645,32 +716,51 @@ impl Agent {
         display: DisplayMode,
         lane: Option<&str>,
     ) -> Result<Agent> {
-        Agent::start_as(adb, serial, serial, display, lane).await
+        Agent::start_as(adb, serial, serial, display, lane, None).await
     }
 
     /// `start` over the connection `serial` to the device named `named`, which may be another of its connections.
-    /// An agent this daemon already runs for `named` is used, whichever connection started it.
+    /// An agent this daemon already runs for `named` is used, whichever connection started it, and is replaced only
+    /// once it is seen to have ended. With `boot`, nothing is started on a device of another boot.
     pub async fn start_as(
         adb: &Adb,
         serial: &str,
         named: &str,
         display: DisplayMode,
         lane: Option<&str>,
+        boot: Option<&str>,
     ) -> Result<Agent> {
-        let (launched, started) = agent_for(adb, serial, named).await?;
+        let (launched, started) = agent_for(adb, serial, named, boot).await?;
         let name = launched.name.clone();
         match Agent::open(adb, serial, launched, display, lane).await {
-            Err(failed) if failed.unreachable => {
+            Err(failed) if failed.unreachable && started => {
                 forget(adb, named, &name).await;
-                if started {
-                    return Err(failed.error);
+                Err(failed.error)
+            }
+            Err(failed) if failed.unreachable => {
+                let replaceable = match became_of(adb, serial, &name, boot).await {
+                    Found::Ended => true,
+                    Found::Runs => unanswering_too_long(adb, named).await,
+                    Found::Untold => false,
+                };
+                if !replaceable {
+                    // A connection on its way out closes the agent's stream before adb drops it from its list.
+                    return Err(Error::DeviceGone {
+                        id: format!("android:{named}"),
+                    });
                 }
-                let (again, _) = agent_for(adb, serial, named).await?;
+                // Every connect after `release` comes here: the agent ended at its goodbye, and its name is still held.
+                forget(adb, named, &name).await;
+                let (again, _) = agent_for(adb, serial, named, boot).await?;
                 Agent::open(adb, serial, again, display, lane)
                     .await
                     .map_err(|f| f.error)
             }
-            done => done.map_err(|f| f.error),
+            Err(failed) => Err(failed.error),
+            Ok(agent) => {
+                running(adb, named).lock().await.unanswering = None;
+                Ok(agent)
+            }
         }
     }
 
@@ -744,9 +834,13 @@ impl Agent {
             first["fps"] = json!(fps);
             first["max_size"] = json!(max_size);
         }
+        let mut farewell = farewell;
         let video = open_stream(adb, serial, &launched, b'V', first)
             .await
-            .map_err(unreachable)?;
+            .map_err(|e| {
+                farewell.unsaid();
+                unreachable(e)
+            })?;
         let hello = serde_json::from_value(reply).map_err(|e| {
             Box::new(Failed {
                 unreachable: false,
@@ -860,6 +954,7 @@ mod tests {
             "phonedriver-0.1.0-ab",
             me,
             false,
+            None,
         );
         let out = std::process::Command::new("sh")
             .arg("-c")
@@ -941,7 +1036,7 @@ mod tests {
         assert!(!crash_push_asked(None));
         assert!(!crash_push_asked(Some("0")));
         assert!(crash_push_asked(Some("1")));
-        let command = |push| start_command("/j", "/o", "pd", "pid=1 host=x", push);
+        let command = |push| start_command("/j", "/o", "pd", "pid=1 host=x", push, None);
         assert!(command(false).contains(&format!("{VERSION} pd <&3 ")));
         assert!(command(true).contains(&format!("{VERSION} pd crash_push <&3 ")));
     }
