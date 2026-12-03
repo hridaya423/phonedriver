@@ -8225,3 +8225,13 @@ A restarted app said so on both; a baseline of an app that was not running said 
 **Choice.** Each such claim (an act's reply, a snapshot's hint, a touch given up on) writes the window list it was made on to the trace as `over`, in every trace, masked as remarks are: package, kind, layer, bounds, node count, and, for a window with no package, the title the Android agent now sends. The claim itself is unchanged until a trace names the window.
 
 **Proof.** `--test all trace::a_claim_that_a_window_is_over_the_screen_is_traced_with_the_window_list`, red then green.
+
+## D778. A lock screen Android only assumes is waited out (2026-12-02)
+
+**Observed** (API 37 emulator, lock disabled). After a System UI ANR restart, calls failed with `The device is locked`. `am crash com.android.systemui` reproduced it 9 of 9: while the new System UI has not answered, WindowManager reports the keyguard shown and secure (`dumpsys window policy` shows `showing=true` for about 2 s).
+
+**Choice.** When Android reports a secure keyguard, the agent asks the trust service (`ITrustManager.isDeviceSecure`, which reads the lock settings) whether a PIN, pattern or password is set. With none, the reply says `lock_assumed` and the host waits up to 20 s for it to go, swipes nothing, and only then fails, saying Android reports a lock screen though none is set. A touch refused mid call says System UI restarted. An agent that cannot ask answers as before.
+
+**Limits.** A SIM PIN with no screen lock reads the same way: it now waits 20 s and the error names it. A device with a PIN still reports locked while System UI restarts.
+
+**Proof.** `--test all daemon::an_assumed_lock`, two tests, red then green. Live, API 37: `am crash` then three `press home`, 12 of 12 ok; a swipe lock is still swiped away and a PIN lock still reports locked.

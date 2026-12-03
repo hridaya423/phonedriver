@@ -6405,7 +6405,52 @@ fn screen(on: bool, locked: bool, secure: bool) -> phonedriver_core::device::Scr
         locked,
         secure,
         focused: true,
+        assumed: false,
     }
+}
+
+/// A lock screen Android reports while System UI restarts, on a device with no lock set (D778).
+fn assumed_lock() -> phonedriver_core::device::ScreenState {
+    phonedriver_core::device::ScreenState {
+        assumed: true,
+        ..screen(true, true, false)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_assumed_lock_screen_is_waited_out_and_nothing_is_swiped() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.set_screen(assumed_lock());
+    let (d, _home) = daemon(source);
+    let back = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        back.set_screen(screen(true, false, false));
+    });
+    let r = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
+    assert!(r.get("unlocked").is_none(), "{r}");
+    let gestures = fake
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Gesture(_)))
+        .count();
+    assert_eq!(gestures, 1, "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_assumed_lock_screen_that_stays_is_not_called_a_locked_device() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.set_screen(assumed_lock());
+    let (d, _home) = daemon(source);
+    let e = err(&d, "default", "act", tap_point(10.0, 10.0)).await;
+    assert!(
+        e.message
+            .contains("Android reports a lock screen though no PIN, pattern or password is set"),
+        "{}",
+        e.message
+    );
+    assert!(!e.message.contains("The device is locked"), "{}", e.message);
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
 }
 
 #[tokio::test(start_paused = true)]

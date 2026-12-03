@@ -260,6 +260,7 @@ impl FakeDevice {
                 locked: false,
                 secure: false,
                 focused: true,
+                assumed: false,
             }),
             apps: Mutex::new(Vec::new()),
             shortcuts: Mutex::new(None),

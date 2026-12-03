@@ -406,6 +406,9 @@ pub struct ScreenState {
     pub locked: bool,
     /// The keyguard needs a PIN, pattern or password, not just a swipe.
     pub secure: bool,
+    /// `locked` is the system's guess: it reports a lock screen on a device with none set, as Android does while
+    /// System UI restarts (decision D778).
+    pub assumed: bool,
     /// A window has input focus; input sent before that is rejected right after a wake or an unlock.
     pub focused: bool,
 }
@@ -920,6 +923,7 @@ pub trait Device: Send + Sync {
             locked: false,
             secure: false,
             focused: true,
+            assumed: false,
         })
     }
     async fn wake(&self) -> Result<()> {

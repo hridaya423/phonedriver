@@ -1406,6 +1406,7 @@ impl Device for AndroidDevice {
             on: reply["screen_on"].as_bool().unwrap_or(true),
             locked: reply["locked"].as_bool().unwrap_or(false),
             secure: reply["secure_keyguard"].as_bool().unwrap_or(false),
+            assumed: reply["lock_assumed"].as_bool().unwrap_or(false),
             focused: reply["focused"].as_bool().unwrap_or(true),
         })
     }

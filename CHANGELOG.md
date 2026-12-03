@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A System UI restart no longer reads as a locked device** (Android, D778): with the lock disabled, calls in the seconds after System UI restarted said `The device is locked`. They now wait for it to come back.
 - **A trace names what a reply claims is over the screen** (D777): `another app (unknown) is over the screen` kept nothing about the window; each such claim now writes the window list to the trace, with a title for a window that has no package.
 - **`apps install` over the app in front answers once the app is back** (Android, D776): it said `ok installed` while Android 17 showed "Updating..." and restarted the app, and the next tap failed 2 of 3 times. The reply now waits, and says the app was started again without what it was opened with.
 - **A request's path is left out after a password or code field was on screen** (D775): `logs --net` could print a path holding what a person typed, which phonedriver never reads and so cannot mask. The method, status and time stay; `logs --net --paths` shows the paths.

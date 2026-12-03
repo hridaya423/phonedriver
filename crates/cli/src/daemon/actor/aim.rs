@@ -204,10 +204,12 @@ impl Actor {
         if std::mem::take(&mut self.power_heard) {
             let state = device.screen_state().await?;
             if !state.on || state.locked {
-                return Err(self.refusal(if state.on {
-                    "the screen locked".to_string()
-                } else {
+                return Err(self.refusal(if !state.on {
                     "the screen turned off".to_string()
+                } else if state.assumed {
+                    ASSUMED_LOCK.to_string()
+                } else {
+                    "the screen locked".to_string()
                 }));
             }
         }

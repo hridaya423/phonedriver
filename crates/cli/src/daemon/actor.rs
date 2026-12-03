@@ -103,6 +103,10 @@ const PAGE_CHARS: usize = 8000;
 /// A page puts a label and its value on separate lines: Wikipedia's "Born" is followed by the birth name, then the date.
 const GREP_LINES_AFTER: usize = 2;
 const KEYGUARD_WAIT: Duration = Duration::from_millis(1000);
+/// System UI was back in 2 s on a quiet emulator; one restarted for an ANR under load took longer.
+const ASSUMED_LOCK_WAIT: Duration = Duration::from_secs(20);
+const ASSUMED_LOCK: &str =
+    "System UI restarted, and Android reports a lock screen until it is back";
 const WAIT_DEBOUNCE: Duration = Duration::from_millis(100);
 /// Typed text is already in the field when the call returns (the paste waits for it), so unlike after a tap there is
 /// no effect still to come: the first-change wait and the quiet period after it are short.

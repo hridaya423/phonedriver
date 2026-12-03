@@ -8361,3 +8361,9 @@ Seen, not fixed:
 - **Evidence**: `--test all daemon::` 360 passed; `-p phonedriver-android --lib` 194 passed. Live, new binary: 3 of 3 `tapped @e11 "b3"` with the testbed's `"ev":"tap","id":"b3"` each time; install took 3.1 to 3.3 s (0.9 to 1.0 s before).
 - **Not exercised**: the closed and not-back replies (no emulator below API 37 in the shared set); iOS has no `updated_at` and is unchanged.
 
+## 2026-12-02/03: `hunt-android` round 3, fixes 2 and 4 (D777, D778)
+
+- **Fix 2, `another app (unknown) is over the screen`**: not reproduced in 30 loops of Clear all notifications, `press home`, `launch --restart` and `snapshot` on emulator-5570 at guest load 3 to 23 (the load is above the counting limit, so this is a hunt, not a count). Each claim now writes `over` to the trace with the window list, node counts, and a title for a window with no package. `--test all trace::a_claim_that_a_window` red then green; whole `-p phonedriver -p phonedriver-core -p phonedriver-android` 406, 1458 (69 ignored), 194, 17 (34 ignored), 437, 7 passed; clippy clean.
+- **Fix 4, false `The device is locked`**: reproduced with the 8d510da9 binary on emulator-5566, `locksettings get-disabled` true: `am crash com.android.systemui`, then `press home`, 9 of 9 `The device is locked`. After: 12 of 12 `ok pressed home` at load 0.3 to 3.3. Real locks on the same guest: swipe lock `swiped the lock screen away first`; PIN lock `The device is locked`, also while System UI restarts. Guest left with lock disabled and no PIN. `daemon::an_assumed_lock*` red (wait disabled) then green; whole run 406, 1460 (69 ignored), 194, 17, 437, 7 passed; clippy clean.
+- A note on my scripts: copies of the binary under `r3/` were not matched by the old stop filter; two such daemons on emulator-5566 (my lock) were stopped by path.
+

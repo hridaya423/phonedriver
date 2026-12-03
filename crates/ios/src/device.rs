@@ -76,6 +76,7 @@ fn lock_state(locked: bool, simulator: bool) -> ScreenState {
         locked,
         secure: locked && !simulator,
         focused: true,
+        assumed: false,
     }
 }
 
