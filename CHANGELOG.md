@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`tap "dismiss popup"` closes an iOS sheet or popover** (D953): the touch went to the middle of the screen, which lies on a half-height sheet or on a date popover, and it stayed open. The touch now goes to the far left edge, above or below what the popup lists. The hint for a covered target also says to close the cover where nothing scrolls.
 - **A standing order taps the button it names or nothing** (D952): an order whose button lay under `Place order` asked to approve `Place order`, and Allow pressed it. It now taps nothing there and says so in the summary.
 - **A tap by name no longer presses whatever lies over its target** (D951): `tap` on a row with a button floating over its middle pressed the button. The touch now goes to a clear part of the row, and when something covers all of it the call fails, names the cover (`@e12 is under the Upgrade button`) and sends nothing. The same holds for `type --into` and `clear`. On a physical iPhone and in web pages, something that covers the whole target is still not told apart from something behind it.
 - **`files` says why a name cannot be pulled, and counts the files a listing leaves out for their names** (Android, D938).

@@ -10312,3 +10312,17 @@ Before and after in one sitting, the build without this change against this one:
 **Choice.** The task is the first word after the component shaped `t<digits>`. A record with none has no task, so the move is refused.
 **Proof.** Red then green: `keys::tests::a_record_with_its_task_after_the_closing_brace_is_judged_by_that_task`, with the Honor's two records. On the Honor X8, judged by the testbed's log and the Settings screen, two rounds of paste, keys and `--submit` into `leave_away`: refused 6 of 6 with `focus moved to Settings; nothing more was sent`, and Settings' search stayed empty. The field that already had focus still took its text with no tap.
 
+## D953. A tap on the view that closes an iOS popup goes beside the popup (2026-12-03, extends D951; runs D952 live)
+
+**Found** (iOS 27.0 Simulator). An iOS sheet or popover is listed with `dismiss popup`, the whole screen, popup included. `tap "dismiss popup"` aimed at its middle: on a half-height sheet that is the sheet's blank space (`no change`, sheet still up), and on a date popover D951 moved it off the days to the popover's blank lower edge (still open). A hit test over the sheet's blank space answers with the dismiss view's own frame, and the sheet has no element, so nothing says where the popup ends.
+
+**Choice.** A tap that names an element which closes a popup goes 4 points from its left edge, at 20% of its height when that is above everything else listed, or at 80% when there is more room below. With room on neither side it goes where it did. This is the rule `set` already used to close a picker (D125), chosen by where the popup's elements are.
+
+**Rejected.** The middle of the space above the popup's elements: a sheet's blank space lies above them. The status bar: a tap there closed neither popup. 93% of the height: outside a date popover that tap closed it and pressed the testbed's tab bar behind. 10 points from the edge at that height pressed a tab too.
+
+**Proof.** Red then green: `daemon::a_tap_on_the_view_that_closes_a_popup_lands_beside_the_popup` (before: the touch at 201,437) and the hint assertion in `daemon::a_tap_by_name_on_what_a_button_covers_whole_is_refused_and_names_the_button`. iOS 27.0 Simulator, testbed `-tab sheets` and `-tab pickers`: both stayed open on the build before; closed 2 of 2 each on the fix, with nothing in the testbed's log but the touch. The same, 2 of 2 each, on an iOS 26.5 Simulator, and the four offer sheets once each there.
+
+**D952 on a live screen** (same Simulator, testbed `-tab offers`, orders `dismiss:"Not now"`). With "Not now" below a `Subscribe · $9.99` button, on a card that is that button, or half under it, only `Not now` was logged (2 of 2 for the last two). Wholly under it, nothing was logged and no approval was asked: `the order to tap "Not now" failed: @e80 is under the Subscribe · $9.99 button`.
+
+**Limits.** An iOS date popover lets a tap outside it reach the page: a full-width row or control at the left edge there would get the touch too. A sheet that fills the screen has no room beside it. Not run on a physical iPhone, an iPad or in landscape.
+

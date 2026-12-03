@@ -9536,3 +9536,11 @@ Whole runs on `c82aa21b` (D950 with local v0.2.0 `895a7bde` merged): win-pc `-p 
 - **Left on the Honor X8:** the updated testbed, the Settings search history entry named above, and probably test strings in the keyboard's clipboard suggestions. Daemon stopped, agent jar and its two marker files removed, home screen in front, upright.
 - **Gates for D939** (win-pc): `cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0; the same for `-p phonedriver --no-default-features` exit 0; `cargo test --locked -p phonedriver-android --lib` 244 passed, 0 failed, 1 ignored; `cargo fmt --all --check` clean. No whole run here.
 
+## hunt-ios round 23: popups close by name; D952 run live (D953, 2026-12-03, branch v7/hunt-ios)
+
+Done. (1) `tap "dismiss popup"` on an iOS sheet or popover goes to the far left edge, above or below what the popup lists (`core::aim::beside_popup`, D953); it aimed at the middle and the popup stayed. (2) The hint for a covered target says to close the cover where nothing scrolls. New testbed screen: iOS `-tab offers`.
+
+Evidence: red then green on win-pc, `daemon::a_tap_on_the_view_that_closes_a_popup_lands_beside_the_popup` and the hint assertion. iOS 27.0 Simulator (`pd-mb-1`): before, the half-height sheet and the date popover stayed open after `tap "dismiss popup"`; after, 2 of 2 closed each, testbed log holding only the touch. D952 on `-tab offers` with `dismiss:"Not now"`: only `Not now` logged on plain, card and clipped; hidden logged nothing and asked nothing. After an outside app switch, `type` (plain and `--secret --submit`), `type --into`, `--append`, `clear`, `press enter` and typing after the app was killed were refused; the secret was in no file under the home.
+- iOS 26.5 Simulator (the build before the merge): the same four popup closes at the same two points, and `-tab offers` once per kind with the same results.
+- Whole run on 0d162597 (local v0.2.0 e72e45c7 merged), win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2914 passed, 0 failed, 111 ignored; both clippys clean; SDK tools 4, TypeScript 59, Python 60. The Mac mini whole run was not done: 3.8 GB free there, under the 4 GB floor.
+
