@@ -9587,3 +9587,17 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Choice.** An unnamed element whose line comes from a Compose call gets `fix <file>:<line>: add Modifier.semantics { contentDescription = "<name>" } to the <Call>'s modifier`, the name taken from its test tag or id as for layouts. A Compose call that is too small gets none: whether a size modifier added to it takes effect depends on the modifiers already in the call (a `size` before it wins), which the line does not show.
 
 **Seen after.** On emulator-5554, testbed 9ae1dae1: `fix …/ComposeScreen.kt:73: add Modifier.semantics { contentDescription = "Compose switch" } to the Switch's modifier` for each switch (`Compose switch 2`, `3` from their tags), and `:86 … "Compose field" … BasicTextField's modifier`. The same edits made to a copy of the testbed, built and installed: the four "no name" findings were gone and the switches read `"Compose switch"`; the size findings that a named switch then shows (52x40pt) get no fix line. The original build was put back.
+
+## D889. The install and pairing tests that talk over loopback do not leave the clock paused (2026-12-03, amends D782 and the "left" of D887)
+
+**Observed.** GitHub's `test (macos-latest)` on main `8476381d` failed `an_install_the_connection_dropped_out_of_is_looked_up_and_found_installed` with `the device has not answered for 30 s`. On the Mac mini the three `adb_fake_server::an_install_the` tests together passed 54 of 200 runs, ten at a time. `wireless::tests::a_failing_adb_ends_the_wait_for_a_scan_with_its_own_error`, which pairs the same two things, passed 168 of 200.
+
+**Cause.** D855 gave every adb exchange a 60 s timer. A paused clock jumps to the next timer when the runtime is idle, and it is idle while loopback still holds a frame, so an exchange failed at once and the install saw its 30 s used up. Before D855 no timer was pending during an exchange, and the 600 runs D887 counted were on a tree without it.
+
+**Not a product fault.** On a real clock the limit is 60 real seconds of silence.
+
+**Choice.** The tests run on a real clock. The two that need 10 s and 30 s to pass have the fake adb pause the clock, advance it and resume it while the host waits for one listing (the third), by 11 s and 31 s, both under the 60 s limit, and they check that the listing was asked three times. The pairing test needs no time to pass.
+
+**Rejected.** A client with no limit for tests: a way to switch the limit off that only tests would use. Waiting the 10 s and 30 s out: 40 s on every run.
+
+**Proof.** Mac mini: each of the three install tests and the pairing test passed 200 of 200 alone and 200 of 200 ten at a time. `-p phonedriver-android` 260 passed, 0 failed, 40 ignored, and `-p phonedriver --lib wireless::` 11 passed (win-pc); workspace clippy is clean.
