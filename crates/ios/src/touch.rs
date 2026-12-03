@@ -160,7 +160,8 @@ pub fn char_usage(c: char) -> Option<(u16, bool)> {
 ///
 /// iOS attaches a new keyboard on its own time, and the first Shift it hears can stay down until another is let go
 /// ("HELLO World" for "Hello World"; 11 of 38 new daemons at a 300 ms wait, and now and then a later keyboard). So
-/// that first Shift is followed by one of its own: 0 of 20 new daemons then (iPhone 13 Pro Max, iOS 27.0.1).
+/// that first Shift is followed by one of its own: 0 of 20 new daemons then at 12 ms between keys, 2 of 20 at 25 ms
+/// (iPhone 13 Pro Max, iOS 27.0.1, D842).
 pub fn keystrokes(text: &str) -> Option<Vec<Vec<u16>>> {
     let (mut out, mut previous, mut shifted) = (Vec::new(), None, false);
     for c in text.chars() {

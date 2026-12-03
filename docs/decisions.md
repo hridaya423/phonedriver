@@ -8817,7 +8817,7 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Question.** idevice stamps the keyboard's and the touchscreen's reports with the wall clock in nanoseconds, and the tier sent keys 25 ms apart because 10 ms dropped the character after a Shift (spike I1). What unit does the device read?
 
-**Choice.** (The 800 ms wait is removed by D838.) Mach ticks of 24 MHz, counted from when the device was connected, in the 48 bits a report holds (`crates/ios/src/hid.rs`). Touch reports pass the stamp to `send_multitouch`; the keyboard's report is built here and sent to the surface that appeared when the keyboard was made, since idevice keeps that id to itself. Keys go 12 ms apart. Buttons go through Indigo, carry no stamp, and keep their 25 ms. A connection's first keyboard is given 800 ms to attach before its first report; every later one keeps D144's 300 ms.
+**Choice.** (The 800 ms wait is removed by D838, and keys go 25 ms apart again, D841.) Mach ticks of 24 MHz, counted from when the device was connected, in the 48 bits a report holds (`crates/ios/src/hid.rs`). Touch reports pass the stamp to `send_multitouch`; the keyboard's report is built here and sent to the surface that appeared when the keyboard was made, since idevice keeps that id to itself. Keys go 12 ms apart. Buttons go through Indigo, carry no stamp, and keep their 25 ms. A connection's first keyboard is given 800 ms to attach before its first report; every later one keeps D144's 300 ms.
 
 **Why.** Mach ticks are the unit the device counts in. DIYgod/pinky (Apache-2.0, `docs/notes/ios.md`, iPhone 13 mini, iOS 27): with nanoseconds every interval looked 41.7 times longer, a 12 ms key press opened the press-and-hold accent menu and swallowed the rest of the text; stamping in ticks fixed it.
 
@@ -9431,7 +9431,7 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Choice.** Three parts, none of which reads or changes a keyboard setting.
 - A Shift pressed and released on its own goes before each lower-case letter that does not follow a letter. With it the letter stays lower case at the start of a field and after `. `, `! ` and `? `; where nothing was to be capitalized it changes nothing; a capital typed after it stays a capital.
 - The first Shift a new keyboard hears is followed by one of its own (`touch::keystrokes`), which lets it go. D757's longer wait of 800 ms for a connection's first keyboard is removed: every keyboard waits 300 ms.
-- A keys text, not secret and not submitted, that the field on an iPhone shows with some characters as a held Shift types them is erased with as many backspaces and typed once more, and the reply says `(a Shift stayed down: typed again)`. A difference a Shift cannot make is reported, not typed again.
+- (Removed by D842.) A keys text, not secret and not submitted, that the field on an iPhone shows with some characters as a held Shift types them is erased with as many backspaces and typed once more, and the reply says `(a Shift stayed down: typed again)`. A difference a Shift cannot make is reported, not typed again.
 
 **Rejected.** Typing a spare letter first and deleting it with the arrow keys: it worked, and sends five keys where one Shift does, into fields that may act on each. Caps Lock around the letter: it did not stop the capital. A longer wait alone: it covers only the first keyboard, and costs every new daemon half a second.
 
@@ -9745,3 +9745,38 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Proof.** Live, iOS 27.0, three pages opened and turned both ways: 0.7 to 0.8 s each, where the same turns took 60.3 to 60.5 s; `type --into` on the turned page verified. On an iOS 26.5 Simulator the new `device_live::a_device_turns_without_waiting_for_a_page_safari_opened_to_go_idle` passed with the old runner too, so it did not reproduce the wait there; D78's `landscape_turns_an_app_that_can_turn_and_portrait_turns_it_back` and `a_tap_lands_in_an_upright_app_on_a_device_turned_on_its_side` pass with the new turn.
 
 **Limits.** Not run on a physical iPhone or iPad. Another call that XCTest makes wait for an idle app was not looked for.
+
+## D841. Keys on the no-install tier are 25 ms apart again (2026-12-03, reverses D757's 12 ms)
+
+**Found** by a review, on the testbed's `Caps` field (`-tab typing`), which uppercases its text on every change: `type "abc 12" --into Caps --mode keys` arrived whole 8 of 8 times on 09537c7c and 0 of 8 on 01fc35c3 (`AB 12`, `AC 12`).
+
+**Choice.** Every keyboard report is 25 ms after the one before, as before D757, backspaces and lone Shifts included. D757's stamps in the device's ticks stay. Its faster typing is given up: nothing known before typing tells a field the app rewrites from one it does not.
+
+**Rejected.** 25 ms for characters and 12 ms for backspaces and lone Shifts: after replacing 24 characters in `Caps`, `zz` arrived whole 1 of 8 times. Waiting for the field's value to change before the next key (one read is about 30 ms, 60 to 90 ms in `Caps`): 5 of 104 letters were still lost, and 4 of 104 with 30 ms more, since the field reacts again after its value has changed. A fixed gap long enough for a run of 26 letters: about 1 letter in 10 was lost at every spacing tried up to about 100 ms, and none of 104 with 150 ms added after each key, which is some 6 letters a second for every field.
+
+**Measured** on the test iPhone (13 Pro Max, iOS 27.0.1), this build and 09537c7c taking turns, read from each reply's `shows`:
+
+| Typed into `Caps` | This build | 09537c7c |
+|---|---|---|
+| `abc 12` whole | 8 of 8 | 3 of 8 |
+| `hello World 42!` whole, characters lost | 5 of 8, 3 of 120 | 1 of 8, 12 of 120 |
+| 26 letters whole, characters lost | 0 of 8, 24 of 208 | 0 of 8, 28 of 208 |
+| 24 characters, before a replace, whole | 8 of 8 | 3 of 8 |
+| `zz` over those 24 characters whole | 5 of 8 | 8 of 8 |
+
+In the ordinary field `Exact`, replacing 24 characters was exact 8 of 8 on both; erasing and typing took 3.54 s at the median against 3.32 s on 09537c7c (the lone Shifts of D838) and 2.14 s on v0.2.0 at 12 ms. Red then green: `coredevice::tests::keys_stay_as_far_apart_as_a_field_that_rewrites_itself_was_measured_with`.
+
+**Limits.** A field the app rewrites still loses characters from longer text, at this pacing as before D757; the reply shows what the field holds. The rate moves between sessions: 09537c7c's `abc 12` was whole 8 of 8, 1 of 8 and 3 of 8 in three. Why the second `z` is lost more often here was not shown; this build types the first one in lower case (D838), so the app rewrites right before the second, where 09537c7c let iOS capitalize it.
+
+## D842. A keys text that reads back different is reported, never typed again (2026-12-03, amends D838)
+
+**Found** by the same review: D838's retype fired on a field that uppercases itself, where `HELLO WORLD 42!` had arrived whole, and typing it again there left `HELLOWORD 42!`; 5 of 7 such retypes lost characters.
+
+**Choice.** The retype is removed. The reply says `NOT verified` with what the field holds, and the caller decides.
+
+**Rejected.** Leaving out only a value that is all upper case: a field that capitalizes words or groups digits can look like a held Shift too, and typing again into any field the app rewrites can arrive shorter than what it replaced. Checking that the erase took everything does not stop the second typing from losing characters.
+
+**Evidence.** Red then green: `daemon::keys_that_read_back_different_are_reported_and_never_typed_again`. On the test iPhone no reply in the runs of D841 said `typed again`.
+
+**Limits.** A stuck Shift (D838) is now only reported. At 25 ms, 18 of 20 first texts from a stopped daemon and 49 of 50 on a kept one were verified, and the other three read `HELLO World!` and said `NOT verified`. D838 measured 58 of 58 first texts at 12 ms; the lone Shifts were not measured at 12 ms between 25 ms characters.
+

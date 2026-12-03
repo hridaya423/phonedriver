@@ -9239,3 +9239,13 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 
 - **Whole run** on `5c98b1ad` (v0.2.0 `aaa59d22` merged): win-pc, the four packages with `--test-threads=4`: 2829 passed, 0 failed, 110 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0; `cargo fmt --all --check` clean. Linux not run: nothing changed here depends on the host.
 - **Looked at, left:** every command of `profile new` runs under D855's 60 s of silence. Not reproduced as a failure: on an idle API 37 emulator each took 1 to 11 s (`am wait-for-broadcast-idle` the 11), and with the guest at load 22 to 87 `profile new` took 148 s in all and succeeded. Nothing changed.
+
+
+## coredevice batch 3: the review's two keys faults (D841, D842, 2026-12-03, branch v5/coredevice-3)
+
+- **Dropped characters in a field the app rewrites (D841).** Every key is 25 ms from the next again. Red then green: `cargo test -p phonedriver-ios --lib keys_stay_as_far` (`left: 12ms`, `right: 25ms` on win-pc). On the test iPhone, taking turns with 09537c7c in `Caps`: `abc 12` whole 8 of 8 against 3 of 8, `hello World 42!` 3 of 120 characters lost against 12, 26 letters 24 of 208 lost against 28; `zz` over a 24-character text whole 5 of 8 against 8 of 8. In `Exact`, replacing 24 characters exact 8 of 8 on both; erase and typing 3.54 s against 3.32 s, and 2.14 s at v0.2.0's 12 ms, so D757's faster typing is not kept. Tried and dropped, with numbers in D841: 12 ms backspaces, waiting for the field's value between keys, longer gaps.
+- **The retype (D842).** Removed. Red then green: `cargo test -p phonedriver --test all daemon::keys_` (the fake iPhone's field was typed into twice first).
+- **Stuck Shift at 25 ms.** 18 of 20 first texts from a stopped daemon and 49 of 50 on a kept one verified; the rest read `NOT verified`.
+- **Incidents on the lent phone.** A phone call arrived during a comparison, and the loop, which ignored errors, relaunched the testbed about 20 times in 20 s before it was stopped. The loops then stopped at the first error and checked the front app before each relaunch. Later another app came to the front as a typing began; that text may have gone into it, and phone work ended there.
+- **Owed on the phone.** The stuck-Shift rate with lone Shifts back at 12 ms (or a longer attach wait), over 60 first texts; nothing else for D841 and D842.
+
