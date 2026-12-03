@@ -157,11 +157,6 @@ pub fn reply_error(op: Op, error: &str) -> Error {
             reason: "keystroke mode has no key for this character; use paste mode",
         };
     }
-    if error.contains("no focused input field") {
-        return Error::Refused {
-            detail: "no field has input focus, so no text was set; tap the field, then type".into(),
-        };
-    }
     if error.contains("the hidden display has no power button") {
         return Error::Unsupported {
             op,
@@ -263,21 +258,6 @@ mod tests {
         let said = e.to_string();
         assert!(
             said.contains("too large") && said.contains("TransactionTooLargeException"),
-            "{said}"
-        );
-        assert!(!e.hint().contains("doctor"), "{}", e.hint());
-    }
-
-    #[test]
-    fn text_set_with_no_field_in_focus_is_said_in_words_and_not_as_a_lost_connection() {
-        let e = reply_error(
-            Op::Text,
-            "java.lang.IllegalStateException: no focused input field",
-        );
-        assert!(matches!(e, Error::Refused { .. }), "{e:?}");
-        let said = e.to_string();
-        assert!(
-            said.contains("no field has input focus") && !said.contains("java"),
             "{said}"
         );
         assert!(!e.hint().contains("doctor"), "{}", e.hint());
