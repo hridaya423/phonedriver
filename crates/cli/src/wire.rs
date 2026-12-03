@@ -716,6 +716,9 @@ pub struct TeachParams {
     /// Watch for silent bugs beside the teaching, and answer with them too (decision D645).
     #[serde(default)]
     pub ghost: bool,
+    /// Only say whether such a watching could begin: nothing is watched and nothing is sent.
+    #[serde(default)]
+    pub check: bool,
     /// The steps already in the file before the ones taught, so that step numbers are the file's lines.
     #[serde(default)]
     pub from: usize,

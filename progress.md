@@ -8195,3 +8195,14 @@ At the last check the testbed was running again. Android logs a start from recen
 - Live, API 37 emulator (win-pc): `type --secret --into password` -> `ok typed into @e9 · verified`; testbed `"field":"password","len":14`; reply, daemon home and logcat hold the secret 0 times; plain `type` into the field refused.
 
 - Same audit: Android had also claimed `LIVE_TREE` (D257 gives it to the CoreDevice tier only). Left out (D738). Red: the pinned list failed with `LIVE_TREE`; green: 187 passed. API 37, `tap "Smooth total"`, 30 each in turn: 787 ms median without, 752 ms with; 30/30 replies correct both ways.
+
+## 2026-12-02: Ghost review findings (`v5/ghost2`, D739 to D742)
+
+- Jank between steps (D739): a touch that finds no window open drops the frames drawn since the last one, beside the screen read.
+- Keyboard action key (D740): on Gboard, `key_pos_ime_action` becomes `type … --submit` or `press enter`, in `teach` and `ghost`; other keyboards get a `not watched` line.
+- While a ghost watches, calls that act are refused (D741); `ghost --app`/`teach --app` check first; `--stop` ends only its own kind; `--json` progress on stderr; `--out`/`--steps` checked at the start and steps saved though the findings file fails.
+- Touch read at 0,0 (D742): reachable on any slotted touchscreen, since the kernel lists 0 for per-slot positions. Such a touch is now reported as not saved.
+- Red then green: `--test all ghost::`, `-p phonedriver-android --lib touches::`. Live, API 37 emulators on win-pc, old build against new: see each decision.
+- Whole run on win-pc: 2548 passed, 0 failed, 100 ignored (13 binaries), clippy `-D warnings` and `cargo fmt --all --check` clean.
+- Seen on old and new build alike, not fixed: on two emulators a letter tapped 4 s after a field took focus was listed `a touch at …, where the screen showed nothing; not saved` (the keyboard was not yet in the screen teach had read); the typed text was still saved.
+- Lesson: stopping a local `pdv2 win run` left the remote test tree and its build lock; kill the tree by its `ghost.run.<n>.sh` and remove the lock only if its owner is yours.
