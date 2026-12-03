@@ -107,10 +107,33 @@ async fn settled<T: PartialEq>(
 /// Files by their path in the folder, with their stamps.
 type Sources = BTreeMap<String, Option<Stamp>>;
 
-/// Every file git lists in `folder`, tracked or not, with what `.gitignore` leaves out left out, and its stamp. Outside
-/// a git work tree, or without git, the files a bounded walk of `folder` finds.
-fn sources(folder: &Path) -> Result<Sources, String> {
-    let listed = std::process::Command::new("git")
+/// How a session lists the folder: by git when the folder is in a work tree and git runs when the session starts,
+/// else by walking it. A listing that fails later is no listing, not a change of how to list.
+#[derive(Clone, Copy)]
+enum Lister {
+    Git,
+    Walk,
+}
+
+impl Lister {
+    fn of(folder: &Path) -> Lister {
+        match git_listed(folder) {
+            Ok(_) => Lister::Git,
+            Err(_) => Lister::Walk,
+        }
+    }
+}
+
+fn sources(folder: &Path, by: Lister) -> Result<Sources, String> {
+    match by {
+        Lister::Git => git_listed(folder),
+        Lister::Walk => walked(folder),
+    }
+}
+
+/// Every file git lists in `folder`, tracked or not, with what `.gitignore` leaves out left out, and its stamp.
+fn git_listed(folder: &Path) -> Result<Sources, String> {
+    let out = std::process::Command::new("git")
         .args([
             "ls-files",
             "-z",
@@ -120,12 +143,11 @@ fn sources(folder: &Path) -> Result<Sources, String> {
         ])
         .current_dir(folder)
         .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output();
-    let out = match listed {
-        Ok(out) if out.status.success() => out,
-        _ => return walked(folder),
-    };
+        .output()
+        .map_err(|e| format!("cannot run git: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
     Ok(out
         .stdout
         .split(|b| *b == 0)
@@ -496,9 +518,13 @@ impl Dev {
         let artifact = std::path::absolute(&self.artifact).map_err(|e| {
             Failure::Local(format!("cannot resolve {}: {e}", self.artifact.display()))
         })?;
+        let by = match self.build.is_empty() {
+            true => Lister::Walk,
+            false => Lister::of(&folder),
+        };
         let baseline = match self.build.is_empty() {
             true => None,
-            false => Some(sources(&folder).map_err(|why| {
+            false => Some(sources(&folder, by).map_err(|why| {
                 Failure::Local(format!(
                     "with a build command, dev watches the files in this folder: {why}"
                 ))
@@ -531,7 +557,7 @@ impl Dev {
         if self.once {
             let round = match self.build.is_empty() {
                 true => on.round(None).await?,
-                false => on.built(&self.build, &folder, false).await?.0,
+                false => on.built(&self.build, &folder, None).await?.0,
             };
             say(&round);
             return Ok(if round.arrived() {
@@ -570,11 +596,11 @@ impl Dev {
             }
             let (mut wrote, mut in_a_row) = (BTreeSet::new(), 0);
             loop {
-                let (round, built) = on.built(&self.build, &folder, true).await?;
+                let (round, built) = on.built(&self.build, &folder, Some(by)).await?;
                 let built = built.unwrap_or_else(|| before.clone());
                 // Observed on Windows under load (2026-11-30, 3 of 11 runs): with the round printed first, a file
                 // saved on seeing it was read into the listing after the round and never built.
-                let ended = sources(&folder).unwrap_or_else(|_| built.clone());
+                let ended = sources(&folder, by).unwrap_or_else(|_| built.clone());
                 say(&round);
                 let during = changed(&before, &built);
                 let since = changed(&built, &ended);
@@ -612,7 +638,7 @@ impl Dev {
                     }
                 }
                 in_a_row = 0;
-                let now = settled(SOURCES_POLL, Some(&before), || sources(&folder).ok()).await;
+                let now = settled(SOURCES_POLL, Some(&before), || sources(&folder, by).ok()).await;
                 let edited = changed(&before, &now);
                 own.retain(|f| !edited.contains(f));
                 before = now;
@@ -658,18 +684,18 @@ impl Loop<'_> {
     }
 
     /// Builds, and when the build works, goes on as `round` does; with `list`, also the folder's listing as the
-    /// build left it.
+    /// build left it, made that way.
     async fn built(
         &mut self,
         command: &[String],
         folder: &Path,
-        list: bool,
+        list: Option<Lister>,
     ) -> Result<(Round, Option<Sources>), Failure> {
         let at = chrono::Local::now().format("%H:%M:%S").to_string();
         let started = Instant::now();
         let built = build(command, folder).await;
         let took = started.elapsed();
-        let listed = list.then(|| sources(folder).ok()).flatten();
+        let listed = list.and_then(|by| sources(folder, by).ok());
         let round = match built {
             Ok(()) => self.round(Some(took)).await?,
             Err((code, lines)) => Round {
@@ -938,7 +964,7 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, f).unwrap();
         }
-        let listed = sources(root).unwrap();
+        let listed = sources(root, Lister::of(root)).unwrap();
         assert_eq!(
             listed.keys().map(String::as_str).collect::<Vec<_>>(),
             ["lib/main.dart", "lib/screens/home.dart", "pubspec.yaml"]
@@ -950,7 +976,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            changed(&listed, &sources(root).unwrap()),
+            changed(&listed, &sources(root, Lister::Walk).unwrap()),
             BTreeSet::from(["lib/main.dart".to_string()])
         );
     }
