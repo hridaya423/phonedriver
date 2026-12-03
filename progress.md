@@ -9253,3 +9253,13 @@ Branch `v5/roaming-fix` from `20418e12` (the tree of the published `d471139e`). 
 - **Live, the reviewer's s9** (two lanes, the second connection dropped as the first reconnect opens the agent), an API 37 emulator on win-pc behind two TCP proxies, final build, twice: the agent's PID was the same after the double drop (4725, 4990), one lane still showed the app's checkout and the other Settings, both reattached in about 2 s.
 - **Live, the reviewer's s11** (emulator restart with a direct and a proxied name), final build: after the restart one device row `also connected as 127.0.0.1:5571`, one session leased it, the other was refused by name, the agent PID held at 2197 over four alternating calls. A first attempt on the same build restarted the emulator while the first session still held the lease (a stale log ended the wait early): one row, one lease and one PID (2182) there too, and `the agent on emulator-5570 was replaced` was said.
 - **Not run: the reviewer's s4** (a payment tap with the second proxy repointed to another device) needs two emulators, and one agent may hold one. The fake-server test for it is the second one named above.
+
+## 2026-12-03: `roaming-fix`, gates
+
+All on win-pc at `c3eba1c5`.
+
+- `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -- --test-threads=4`: 2846 passed, 0 failed, 110 ignored. `-p phonedriver-ios`: 356 passed, 0 failed, 4 ignored.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo clippy --locked -p phonedriver --no-default-features --all-targets -- -D warnings`: exit 0. `cargo fmt --all --check` clean.
+- verify-approval-guard: `PROPTEST_CASES=60 --test all guard_property::` 17 passed (648 s); break B1 failed 5 of 17, B12 failed 1 of 17.
+- verify-secrets: `--test all secret_property::` 4 passed, `--lib secrets` 7 passed; breaks B1 and B3 failed the property.
+- The Mac mini and Linux were not run on this tree.
