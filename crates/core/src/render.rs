@@ -81,6 +81,8 @@ pub struct Rendered {
     pub elements: Vec<Element>,
     /// Index of each element's parent in `elements`.
     pub parents: Vec<Option<usize>>,
+    /// Each element's place in the drawing order, by index; empty or `None` where the platform reports none.
+    pub drawn: Vec<Option<crate::aim::Drawn>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -158,6 +160,7 @@ impl Rendered {
             header,
             elements,
             parents,
+            drawn: Vec::new(),
         };
         // Safari on iOS: with no field being typed into, WebKit calls every field on the page focused.
         let claims: Vec<usize> = (0..rendered.elements.len())

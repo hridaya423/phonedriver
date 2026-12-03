@@ -534,6 +534,7 @@ pub fn spawn(
         stuck: None,
         once_spent: false,
         guarded_out: false,
+        obeying: false,
         crashes_said: Default::default(),
         apps: Arc::default(),
         reshaped: None,
@@ -822,6 +823,8 @@ struct Actor {
     once_spent: bool,
     /// The guard or an order under `autonomous` let a held input of this call through: the call is not run again.
     guarded_out: bool,
+    /// The tap being sent is a standing order's own (decision D952).
+    obeying: bool,
     /// The crashes read from the log that a reply has named, by app and process.
     crashes_said: HashSet<(String, u32)>,
     /// The apps this connection's device listed, kept for names it holds exactly (`app_named`). The list read at

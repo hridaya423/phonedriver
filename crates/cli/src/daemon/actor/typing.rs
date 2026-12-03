@@ -56,6 +56,15 @@ impl Typing {
         }
     }
 
+    /// The text goes into `field` instead, which a window the tap brought up holds (decision D950).
+    pub fn now_into(&mut self, field: &Element) {
+        self.was = field.value.clone().unwrap_or_default();
+        if let Expect::Appended { before, .. } = &mut self.verify.expect {
+            before.clone_from(&self.was);
+        }
+        self.verify.secure |= is_secure(field);
+    }
+
     fn wants(&self) -> String {
         match &self.verify.expect {
             Expect::Exactly(t) => t.clone(),
