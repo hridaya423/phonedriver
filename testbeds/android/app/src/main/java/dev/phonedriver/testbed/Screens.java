@@ -176,6 +176,47 @@ final class Screens {
         return root;
     }
 
+    /** A focused field with a dialog over it: `behind_ask` raises a dialog with a button alone, `behind_name` one
+     * whose own field takes focus. `beside_ask` and `beside_name` raise the same two at the foot of the screen,
+     * without taking the touches outside them, so the field behind stays in the accessibility tree. Each field logs
+     * its text, and the dialogs log {"ev":"behind_dialog"} as they show and close. */
+    static View behind(Activity a) {
+        LinearLayout root = column(a);
+        EditText field = editor(a, "behind_field", android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        root.addView(field);
+        for (String name : new String[] {"behind_ask", "behind_name", "beside_ask", "beside_name"}) {
+            android.widget.Button open = new android.widget.Button(a);
+            open.setText(name);
+            open.setAllCaps(false);
+            open.setOnClickListener(v -> {
+                android.app.AlertDialog.Builder asked = new android.app.AlertDialog.Builder(a)
+                        .setMessage(name).setPositiveButton("OK", null);
+                EditText own = name.endsWith("_name")
+                        ? editor(a, "dialog_field", android.view.inputmethod.EditorInfo.IME_ACTION_DONE)
+                        : null;
+                if (own != null) {
+                    asked.setView(own);
+                }
+                android.app.AlertDialog dialog = asked.create();
+                if (name.startsWith("beside")) {
+                    android.view.Window window = dialog.getWindow();
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                    window.setGravity(android.view.Gravity.BOTTOM);
+                }
+                dialog.setOnDismissListener(d -> Events.emit(Events.put(Events.event("behind_dialog"), "shown", false)));
+                dialog.show();
+                Events.emit(Events.put(Events.event("behind_dialog"), "shown", true));
+                if (own != null) {
+                    own.post(own::requestFocus);
+                }
+            });
+            root.addView(open);
+        }
+        field.post(field::requestFocus);
+        return root;
+    }
+
     /** Fields whose tap opens Settings' search in a task of its own, as another app coming up under a tap does
      * (decision D924): `leave_away` never gets focus from it, `leave_held` had focus before it. Logs
      * {"ev":"leaving"} and each field's text. */
@@ -195,6 +236,58 @@ final class Screens {
             root.addView(field);
         }
         held.post(held::requestFocus);
+        return root;
+    }
+
+    /** Fields whose tap brings up another window with a field of its own, which takes focus: `open_screen` an
+     * activity (field `screen_field`), `open_sheet` a dialog at the foot (`sheet_field`), `open_picker` a dialog in
+     * the middle (`picker_field`), and `open_popup` one that lets touches through, so the tapped field stays in the
+     * accessibility tree (`popup_field`). `dead_field` holds text, and a tap on it brings up nothing and gives no
+     * field focus. */
+    static View opens(Activity a) {
+        LinearLayout root = column(a);
+        for (String kind : new String[] {"screen", "sheet", "picker", "popup"}) {
+            EditText open = editor(a, "open_" + kind, android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+            open.setFocusable(false);
+            open.setOnClickListener(v -> {
+                if (kind.equals("screen")) {
+                    a.startActivity(new android.content.Intent(a, SecondActivity.class).putExtra("field", "screen_field"));
+                    return;
+                }
+                android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(a).setMessage(kind).create();
+                EditText own = editor(a, kind + "_field", android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+                dialog.setView(own);
+                android.view.Window window = dialog.getWindow();
+                if (!kind.equals("picker")) {
+                    window.setGravity(android.view.Gravity.BOTTOM);
+                }
+                if (kind.equals("popup")) {
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                }
+                dialog.show();
+                own.post(own::requestFocus);
+            });
+            root.addView(open);
+        }
+        EditText dead = editor(a, "dead_field", android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        dead.setText("held");
+        dead.setFocusable(false);
+        root.addView(dead);
+        return root;
+    }
+
+    /** A screen with a field, which takes focus, over two buttons. */
+    static View opened(Activity a, String name) {
+        LinearLayout root = column(a);
+        EditText field = editor(a, name, android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        root.addView(field);
+        for (String label : new String[] {"Recent", "Nearby"}) {
+            android.widget.Button button = new android.widget.Button(a);
+            button.setText(label);
+            root.addView(button);
+        }
+        field.post(field::requestFocus);
         return root;
     }
 

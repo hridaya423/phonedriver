@@ -4,8 +4,8 @@ import org.json.JSONObject;
 
 final class Ops {
     private static final java.util.Set<String> ACTS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "gesture", "key", "text", "clipboard_set", "launch", "start_shortcut", "open_url", "notifications", "shell",
-            "wake"));
+            "gesture", "key", "text", "caret_end", "clipboard_set", "launch", "start_shortcut", "open_url", "notifications",
+            "shell", "wake"));
 
     private static JSONObject keyed(JSONObject r) throws org.json.JSONException {
         long ms = Input.slowestKeyMs();
@@ -50,9 +50,9 @@ final class Ops {
                 return r;
             case "key": {
                 try {
-                    TextInput.meantFor(app(q), q.has("app") ? Accessibility.focusedInput() : null);
+                    TextInput.meantFor(q, q.has("app") ? Accessibility.focusedInput() : null);
                 } catch (TextInput.Elsewhere e) {
-                    return r.put("focus_moved", e.app);
+                    return e.put(r);
                 }
                 Input.startKeys();
                 Input.key(q.getInt("keycode"), q.optString("action", "press"));
@@ -61,11 +61,15 @@ final class Ops {
             case "text":
                 Input.startKeys();
                 try {
-                    TextInput.run(q.getString("mode"), q.getString("text"), q.optBoolean("sensitive"), app(q));
+                    TextInput.run(q.getString("mode"), q.getString("text"), q.optBoolean("sensitive"), q);
                 } catch (TextInput.Elsewhere e) {
-                    return r.put("focus_moved", e.app);
+                    return e.put(r);
+                } catch (TextInput.NoFocus e) {
+                    return r.put("no_focus", true);
                 }
                 return keyed(r);
+            case "caret_end":
+                return r.put("moved", TextInput.caretToEnd(app(q)));
             case "clipboard_get":
                 CharSequence text = TextInput.clipboardText();
                 return Json.put(r, "text", text == null ? JSONObject.NULL : text.toString());
