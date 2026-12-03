@@ -9443,3 +9443,5 @@ Evidence, all this session, API 37 emulators on win-pc, judged by the testbed's 
 - Fields that open a window (new `-tab opens`): 16/16 landed in the new window's field with the check on and off; Settings' search bar 3/3. `dead_field`: both refusals in D949's words, nothing logged.
 - Ordinary fields (plain, multiline, web view, Compose, search, Settings) and the modal dialog cases answered as before.
 - Nothing was run on the test iPhone (no cable).
+
+Whole runs on `2477bd07` (local v0.2.0 `314cfcf6` merged): win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` 3254 passed, 0 failed, 115 ignored; SDK tools 4, TypeScript 59, Python 60; Mac mini without `-p phonedriver-android` 3046 passed, 0 failed, 124 ignored; workspace and `--no-default-features` clippy with `-D warnings` clean on both; `cargo fmt --all --check` clean; packaging 20 passed. On the same binary on `emulator-5554`: 10/10 covered-field sends refused with nothing written, 16/16 window-opening fields, both `dead_field` refusals. verify-secrets: breaks B1 and B10 failed as they should, then `secret_property::` 4 and `--lib secrets` 7 passed.
