@@ -50,7 +50,8 @@ impl Actor {
     }
 
     /// The app's source read and what `work` makes of it, within `SIGHT_LIMIT` of `before.began` in all. `work` runs
-    /// off the actor's thread, so a reply that is slow to match cannot hold the daemon (decision D899).
+    /// off the actor's thread, so a reply that is slow to match cannot hold the daemon, and it is given the deadline,
+    /// so it stops there instead of keeping a core busy after the reply (decision D899).
     ///
     /// A Compose reader tells what it counted as it read the screen. When the count before the screen was read is
     /// not the same, the app recomposed or its layout moved in between, and no Compose call gets a line (decision
@@ -59,9 +60,17 @@ impl Actor {
         &self,
         rendered: &Rendered,
         before: Before,
-        work: impl FnOnce(sight::Sight) -> T + Send + 'static,
+        work: impl FnOnce(sight::Sight, std::time::Instant) -> Option<T> + Send + 'static,
     ) -> Result<T, String> {
         let app = front(rendered).ok_or("no app is in front")?;
+        let until = before.began + SIGHT_LIMIT;
+        let late = || {
+            format!(
+                "{} did not give its source lines within {} s",
+                app.0,
+                SIGHT_LIMIT.as_secs()
+            )
+        };
         let device = self.device().map_err(|e| why(&e))?;
         let job = async {
             let mut sight = device.sight(&app).await.map_err(|e| why(&e))?;
@@ -83,19 +92,15 @@ impl Actor {
                 }
                 sight.note = Some(note);
             }
-            tokio::task::spawn_blocking(move || work(sight))
+            let done = until.into_std();
+            tokio::task::spawn_blocking(move || work(sight, done))
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?
+                .ok_or_else(late)
         };
-        tokio::time::timeout_at(before.began + SIGHT_LIMIT, job)
+        tokio::time::timeout_at(until, job)
             .await
-            .unwrap_or_else(|_| {
-                Err(format!(
-                    "{} did not give its source lines within {} s",
-                    app.0,
-                    SIGHT_LIMIT.as_secs()
-                ))
-            })
+            .unwrap_or_else(|_| Err(late()))
     }
 
     /// A snapshot's text with each placed element's location and one closing line, or with one line saying why
@@ -112,9 +117,12 @@ impl Actor {
             rendered.clone(),
             folder.map(Path::to_path_buf),
         );
-        let work = move |sight: sight::Sight| {
+        let work = move |sight: sight::Sight, until| {
             let sight = sight.placed(from.as_deref());
-            (sight::annotate(&shown, &on, &sight, from.as_deref()), sight)
+            Some((
+                sight::annotate(&shown, &on, &sight, from.as_deref(), until)?,
+                sight,
+            ))
         };
         match self.sight_then(rendered, before, work).await {
             Ok((text, sight)) => (text, Some(sight)),
@@ -139,9 +147,9 @@ impl Actor {
             detail: format!("no source line for {line}: {why}"),
         };
         let (target, from) = (e.clone(), p.folder.clone());
-        let work = move |sight: sight::Sight| {
+        let work = move |sight: sight::Sight, _| {
             let sight = sight.placed(from.as_deref());
-            (sight.spot(&target, from.as_deref()), sight.note)
+            Some((sight.spot(&target, from.as_deref()), sight.note))
         };
         let (spot, note) = self.sight_then(&now, before, work).await.map_err(|why| {
             let id =

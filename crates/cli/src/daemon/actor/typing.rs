@@ -27,10 +27,11 @@ pub(super) enum Enter {
 }
 
 impl Typing {
-    /// For `text` typed into `field`, `replace`-ing what it holds or after it.
+    /// For `text` typed into `field`, `replace`-ing what it holds, appended to it (`append`), or at its cursor.
     pub fn new(
         field: Option<&Element>,
         replace: bool,
+        append: bool,
         text: &str,
         verify: Verify,
         spent_before_enter: bool,
@@ -42,6 +43,7 @@ impl Typing {
             Expect::Appended {
                 before: was.clone(),
                 text: text.to_string(),
+                at_end: append,
             }
         };
         Typing {
@@ -56,7 +58,8 @@ impl Typing {
         }
     }
 
-    /// The text goes into `field` instead, which a window the tap brought up holds (decision D950).
+    /// The text goes into `field` as it reads after the tap for it: another one where a window the tap brought up
+    /// holds it (decision D950) or where the tap swapped it (D959).
     pub fn now_into(&mut self, field: &Element) {
         self.was = field.value.clone().unwrap_or_default();
         if let Expect::Appended { before, .. } = &mut self.verify.expect {
@@ -68,7 +71,7 @@ impl Typing {
     fn wants(&self) -> String {
         match &self.verify.expect {
             Expect::Exactly(t) => t.clone(),
-            Expect::Appended { before, text } => format!("{before}{text}"),
+            Expect::Appended { before, text, .. } => format!("{before}{text}"),
         }
     }
 }
@@ -118,6 +121,15 @@ pub(super) fn no_adding(field: Ref, whole: bool) -> Error {
     Error::Refused {
         detail: format!(
             "nothing was typed: iOS reads back only the first 512 characters of @{field}, which holds that many or more, and {why}. {instead}"
+        ),
+    }
+}
+
+/// An addition whose tap changed what the field holds, where the whole value cannot be written (decision D959).
+pub(super) fn may_replace(field: Ref) -> Error {
+    Error::Refused {
+        detail: format!(
+            "nothing was typed: the tap for it changed what @{field} holds, as Safari's closed address bar does, so all of it may be selected and the text would take its place, and its value cannot be set here. Give the whole text with `type --into` without `--append`"
         ),
     }
 }

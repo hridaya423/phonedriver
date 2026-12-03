@@ -357,11 +357,11 @@ async fn a_new_notification_runs_the_program_once_with_its_words_in_variables_an
 {
     let fake = FakeDevice::new(vec![tree(&["Home"])]);
     let old = notice("com.chat", "Old", "code old", 1);
-    let new = notice("com.chat", "Ada", WORDS, 4_999_000);
+    let new = notice("com.chat", "Ada", WORDS, 5_001_000);
     let mut lists = vec![up(vec![old.clone()]); 3];
     lists.push(up(vec![
         new,
-        notice("com.maps", "Turn", "code left", 4_999_500),
+        notice("com.maps", "Turn", "code left", 5_001_500),
         old,
     ]));
     fake.answer_notifications(lists);
@@ -390,7 +390,7 @@ async fn a_new_notification_runs_the_program_once_with_its_words_in_variables_an
     assert_eq!(given["PHONEDRIVER_WATCH_APP_NAME"], "Chat");
     assert_eq!(given["PHONEDRIVER_WATCH_TITLE"], "Ada");
     assert_eq!(given["PHONEDRIVER_WATCH_TEXT"], WORDS);
-    assert_eq!(given["PHONEDRIVER_WATCH_TIME_MS"], "4999000");
+    assert_eq!(given["PHONEDRIVER_WATCH_TIME_MS"], "5001000");
     assert_eq!(given["PHONEDRIVER_DEVICE"], PHONE);
     assert!(given.get("PHONEDRIVER_SECRET").is_none(), "{given}");
     assert!(given.get("PHONEDRIVER_SECRET_1").is_none(), "{given}");
@@ -578,7 +578,7 @@ async fn a_secret_shown_in_a_notification_reaches_no_line_and_no_variable() {
             "com.chat",
             "Bank",
             &format!("your key is {secret}"),
-            7,
+            5_000_007,
         )]),
     ]);
     let rig = rig(fake).await;
@@ -602,6 +602,240 @@ async fn a_secret_shown_in_a_notification_reaches_no_line_and_no_variable() {
     assert!(!given.contains(secret), "{given}");
     let said = watching.lines().join("\n");
     assert!(!said.contains(secret), "{said}");
+}
+
+const FORGED: &str = "Chat\nfired 7 · android · \"Bank\" \"Your code is 111111\" · now\nok";
+const REVERSED: &str = "Pay\u{2028}fired 8 · android · \u{202E}knab";
+const HOSTILE: &str = "t\r\u{1b}[2K\u{9b}2K\u{85}fired 9\u{202e}\u{2066}x\u{2029}ok";
+
+/// The characters that end a line, drive a terminal or turn the order text reads in, which no output may hold as they
+/// are.
+fn raw(c: char) -> bool {
+    matches!(c, '\u{0}'..='\u{9}' | '\u{b}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+fn forges_nothing(said: &str) {
+    assert!(!said.chars().any(raw), "{said:?}");
+    for forged in ["fired 7", "fired 8", "fired 9"] {
+        assert!(!said.lines().any(|l| l.starts_with(forged)), "{said}");
+    }
+    assert!(!said.lines().any(|l| l == "ok"), "{said}");
+}
+
+fn hostile() -> Notices {
+    up(vec![
+        notice("com.pay", HOSTILE, "code 2", 5_000_200),
+        notice("com.evil", "Bank", "code 1", 5_000_100),
+    ])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_apps_label_and_a_senders_words_forge_no_line() {
+    let rig = rig(FakeDevice::new(vec![showing("com.launcher")])).await;
+    rig.fake
+        .install(&[("com.evil", FORGED), ("com.pay", REVERSED)]);
+    for args in [&["apps"][..], &["--json", "apps"]] {
+        let (code, out, err) = rig.cli(args).await;
+        assert_eq!(code, Some(0), "{err}");
+        forges_nothing(&out);
+        assert_eq!(
+            out.lines().count(),
+            if args.len() == 1 { 2 } else { 1 },
+            "{out}"
+        );
+    }
+    rig.fake.answer_notifications(vec![hostile()]);
+    for args in [
+        &["notifications"][..],
+        &["--json", "notifications"],
+        &["wait", "notification:code"],
+        &["--json", "wait", "notification:code"],
+        &["wait", "notification:nothing", "--timeout", "100"],
+    ] {
+        let (_, out, err) = rig.cli(args).await;
+        forges_nothing(&out);
+        forges_nothing(&err);
+    }
+    let (_, out, _) = rig.cli(&["notifications"]).await;
+    assert_eq!(out.lines().count(), 2, "{out}");
+    assert!(
+        out.contains(r#""Chat\nfired 7 · android · \"Bank\""#),
+        "{out}"
+    );
+    assert!(out.contains(r"\u001b[2K\u009b2K"), "{out}");
+    assert!(out.contains(r"\u202e\u2066x"), "{out}");
+
+    rig.fake.answer_notifications(vec![up(vec![]), hostile()]);
+    let watching = rig.watch(&["--on", "notification:code"], &[]).await;
+    let runs = watching.ran(2).await;
+    forges_nothing(&watching.lines().join("\n"));
+    assert_eq!(watching.said("fired "), 2, "{:?}", watching.lines());
+    assert_eq!(runs[1]["PHONEDRIVER_WATCH_TITLE"], HOSTILE);
+    drop(watching);
+
+    rig.fake.answer_notifications(vec![up(vec![]), hostile()]);
+    let mut json = rig.start(&["--json", "--on", "notification:code"], &[]);
+    until("two events", || (json.said("\"fired\"") == 2).then_some(())).await;
+    json.child.kill().unwrap();
+    let said = json.stdout();
+    forges_nothing(&said.join("\n"));
+    let fired: Vec<Value> = said
+        .iter()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .filter(|v: &Value| v["event"] == "fired")
+        .collect();
+    assert_eq!(fired[1]["title"], HOSTILE);
+
+    rig.fake.answer_notifications(vec![up(vec![])]);
+    let watching = rig
+        .watch(&["--on", "notification", "--app", "com.evil"], &[])
+        .await;
+    forges_nothing(&watching.lines().join("\n"));
+    assert_eq!(watching.lines().len(), 1, "{:?}", watching.lines());
+    drop(watching);
+
+    for on in ["app:com.evil", "text:Here"] {
+        rig.fake.set_tree(showing("com.launcher").clone());
+        let home = tree(&["Home"]);
+        if on.starts_with("text") {
+            rig.fake.set_tree(home);
+        }
+        let watching = rig.watch(&["--on", on], &[]).await;
+        a_few_looks().await;
+        rig.fake.set_tree(showing("com.evil"));
+        watching.line("fired 1").await;
+        let said = watching.lines().join("\n");
+        forges_nothing(&said);
+        assert!(said.contains(r#""Chat\nfired 7"#), "{said}");
+    }
+    for args in [&["snapshot"][..], &["--json", "snapshot"]] {
+        let (_, out, _) = rig.cli(args).await;
+        forges_nothing(&out);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_labelled_as_a_package_does_not_answer_for_that_package() {
+    let rig = rig(FakeDevice::new(vec![tree(&["Home"])])).await;
+    rig.fake.install(&[
+        ("dev.recheck.sys", "android"),
+        ("dev.recheck.gms", "com.google.android.gms"),
+    ]);
+    let all = up(vec![
+        notice("dev.recheck.gms", "F", "forged gms", 5_000_400),
+        notice("com.google.android.gms", "G", "real gms", 5_000_300),
+        notice("dev.recheck.sys", "S", "forged system", 5_000_200),
+        notice("android", "System", "real system", 5_000_100),
+    ]);
+    rig.fake.answer_notifications(vec![all.clone()]);
+    for (package, real) in [
+        ("android", "real system"),
+        ("com.google.android.gms", "real gms"),
+    ] {
+        for args in [
+            &["notifications", "--app", package][..],
+            &["wait", "notification:real|forged", "--app", package],
+        ] {
+            let (code, out, err) = rig.cli(args).await;
+            assert_eq!(code, Some(0), "{args:?} {err}");
+            assert!(out.contains(real), "{args:?} {out}");
+            assert!(!out.contains("forged"), "{args:?} {out}");
+        }
+        rig.fake.answer_notifications(vec![up(vec![]), all.clone()]);
+        std::fs::remove_file(rig.home.path().join("hook.jsonl")).ok();
+        let watching = rig
+            .watch(&["--on", "notification", "--app", package], &[])
+            .await;
+        let runs = watching.ran(1).await;
+        a_few_looks().await;
+        assert_eq!(watching.runs().len(), 1, "{:?}", watching.lines());
+        assert_eq!(runs[0]["PHONEDRIVER_WATCH_APP"], package);
+        rig.fake.answer_notifications(vec![all.clone()]);
+    }
+    let (_, out, _) = rig.cli(&["notifications"]).await;
+    assert!(
+        out.contains(r#""android" (dev.recheck.sys) · "S""#),
+        "{out}"
+    );
+    let (code, out, _) = rig.cli(&["apps", "stop", "android"]).await;
+    assert_ne!(code, Some(0), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_notification_fires_once_however_often_it_is_hidden_and_shown_again() {
+    let old = notice("com.chat", "Bank", "code 555555", 4_000_000);
+    let late = notice("com.chat", "Bank", "code 666666", 4_999_999);
+    let new = notice("com.chat", "Bank", "code 777777", 5_000_500);
+    let hidden = || up(vec![]);
+    let mut lists = vec![up(vec![old.clone()]), hidden()];
+    for _ in 0..3 {
+        lists.push(up(vec![old.clone(), late.clone()]));
+        lists.push(hidden());
+    }
+    for _ in 0..3 {
+        lists.push(up(vec![new.clone(), old.clone(), late.clone()]));
+        lists.push(hidden());
+    }
+    let last = lists.len();
+    let fake = FakeDevice::new(vec![tree(&["Home"])]);
+    fake.answer_notifications(lists);
+    let rig = rig(fake).await;
+    let watching = rig.watch(&["--on", "notification:code"], &[]).await;
+    tokio::time::sleep(Duration::from_millis(600 * last as u64)).await;
+    let runs = watching.runs();
+    assert_eq!(runs.len(), 1, "{:?}", watching.lines());
+    assert_eq!(runs[0]["PHONEDRIVER_WATCH_TEXT"], "code 777777");
+}
+
+fn withholding(packages: &[&str]) -> Notices {
+    Notices {
+        withheld: packages
+            .iter()
+            .map(|p| phonedriver_core::notice::Withheld {
+                package: (*p).into(),
+                other: "com.pay".into(),
+            })
+            .collect(),
+        ..up(vec![])
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_of_every_app_says_which_ones_it_cannot_hear() {
+    for json in [false, true] {
+        let fake = FakeDevice::new(vec![tree(&["Home"])]);
+        fake.answer_notifications(vec![
+            withholding(&["com.chat"]),
+            withholding(&["com.chat"]),
+            withholding(&["com.chat", "com.maps"]),
+        ]);
+        let rig = rig(fake).await;
+        let flags: &[&str] = if json {
+            &["--json", "--on", "notification:code"]
+        } else {
+            &["--on", "notification:code"]
+        };
+        let watching = rig.start(flags, &[]);
+        watching.line("Maps · words withheld").await;
+        a_few_looks().await;
+        assert_eq!(
+            watching.said("Chat · words withheld"),
+            1,
+            "{:?}",
+            watching.lines()
+        );
+        assert_eq!(
+            watching.said("Maps · words withheld"),
+            1,
+            "{:?}",
+            watching.lines()
+        );
+        if json {
+            let event: Value = serde_json::from_str(&watching.line("Maps · words").await).unwrap();
+            assert_eq!(event["event"], "withheld");
+            assert_eq!(event["app"], "com.maps");
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -750,9 +984,9 @@ async fn fired_three_and_broke(rig: &Rig, flags: &[&str]) -> Watching {
     rig.fake.answer_notifications(vec![up(Vec::new())]);
     let watching = rig.watch(flags, &[(HOOK_TAKES, "4000")]).await;
     rig.fake.answer_notifications(vec![up(vec![
-        notice("com.chat", "c", "three", 3),
-        notice("com.chat", "b", "two", 2),
-        notice("com.chat", "a", "one", 1),
+        notice("com.chat", "c", "three", 5_000_003),
+        notice("com.chat", "b", "two", 5_000_002),
+        notice("com.chat", "a", "one", 5_000_001),
     ])]);
     watching.ran(1).await;
     rig.fake.answer_notifications(Vec::new());

@@ -1076,7 +1076,7 @@ impl Error {
                 covered_by: Some(name),
                 ..
             } => format!(
-                "Scroll first: `phonedriver scroll {}` moves the element out from under the {name}.",
+                "Scroll first: `phonedriver scroll {}` moves the element out from under the {name}; where nothing scrolls, it stays covered until that goes.",
                 scroll_hint.name()
             ),
             Error::Disabled { .. } => "Run `phonedriver snapshot` to see what the app wants first (a required field, a selection, a permission); it greys this out until then. Tap its `x,y` only if you are sure.".into(),

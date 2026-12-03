@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::render::quote;
+use crate::render::{one_line, quote};
 use crate::text::fold;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,7 +12,7 @@ pub struct Notice {
     pub package: String,
     pub title: Option<String>,
     pub text: Option<String>,
-    /// When it was posted, in milliseconds of the device's clock.
+    /// When it was posted, in milliseconds of the device's clock; 0 when the platform's record of it cannot be trusted.
     pub posted_ms: u64,
     /// The app keeps it up (a call, a download, playback) and the user cannot swipe it away.
     pub ongoing: bool,
@@ -45,13 +45,11 @@ impl Notices {
 impl Withheld {
     /// Why nothing of `app`, the name to show for the package, is listed.
     pub fn why(&self, app: &str) -> String {
-        let app: String = app
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect();
         format!(
-            "{app} · words withheld: this Android's dump files records of {} under {}, where one app's words could pass as the other's",
-            self.other, self.package
+            "{} · words withheld: this Android's dump files records of {} under {}, where one app's words could pass as the other's",
+            one_line(app),
+            one_line(&self.other),
+            one_line(&self.package)
         )
     }
 }
@@ -60,11 +58,7 @@ impl Notice {
     /// `Messages · "Ada" "See you at 6" · 2m ago`, with `app` as the name to show for its package. The texts are
     /// the sender's, so one that reads as an instruction is marked as a snapshot line marks it.
     pub fn line(&self, app: &str, now_ms: u64) -> String {
-        let app: String = app
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect();
-        let mut line = app;
+        let mut line = one_line(app).into_owned();
         let mut shown = [&self.title, &self.text].into_iter().flatten().peekable();
         if shown.peek().is_some() {
             line.push_str(" ·");
@@ -74,7 +68,10 @@ impl Notice {
             line.push_str(&quote(part));
         }
         line.push_str(" · ");
-        line.push_str(&age(now_ms.saturating_sub(self.posted_ms)));
+        match self.posted_ms {
+            0 => line.push_str("time unknown"),
+            at => line.push_str(&age(now_ms.saturating_sub(at))),
+        }
         if self.ongoing {
             line.push_str(" · ongoing");
         }
@@ -168,6 +165,19 @@ mod tests {
         let line = n.line("Evil\nApp", 1_000_000);
         assert!(line.ends_with("(ai-instruction)"), "{line}");
         assert_eq!(line.lines().count(), 1, "{line}");
+    }
+
+    #[test]
+    fn no_name_title_or_text_ends_a_line_or_turns_it_round() {
+        let turned = "a\u{2028}b\u{202e}c\u{9b}d\r";
+        let n = notice(turned, turned);
+        let withheld = Withheld {
+            package: turned.into(),
+            other: turned.into(),
+        };
+        for line in [n.line(turned, 1_000_000), withheld.why(turned)] {
+            assert!(!line.chars().any(crate::render::unprintable), "{line:?}");
+        }
     }
 
     #[test]
