@@ -2,7 +2,7 @@
 
 <h3 align="center">给你的 AI 智能体一部手机。</h3>
 
-<p align="center"><b>同样的任务，mobile-mcp 的 token 用量是它的 6.9 倍。</b></p>
+<p align="center"><b>同样的任务，mobile-mcp 的 token 用量是它的 6.9 倍（在 0.1.0 上测得）。</b></p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-6b675e?style=flat-square&labelColor=161512"></a>
@@ -18,7 +18,7 @@
 
 > 本文档由机器翻译，内容以[英文 README](README.md) 为准。如有翻译错误，欢迎提 issue 或 PR。
 
-phonedriver 让 Claude Code、Codex、Cursor 或任何 MCP 客户端都能使用 Android 手机或 iPhone。它把屏幕读成文本，并且在点击 Pay 之前先问你。6.9 倍是[九个手机任务](#更少的-token)的 token 总量之比。
+phonedriver 让 Claude Code、Codex、Cursor 或任何 MCP 客户端都能使用 Android 手机或 iPhone。它把屏幕读成文本，并且在点击 Pay 之前先问你。6.9 倍是[九个手机任务](#更少的-token)的 token 总量之比，于 2026 年 11 月 10 日用一个 phonedriver 0.1.0 构建测得。
 
 <p align="center">
   <img alt="视频开头是 phonedriver 拦住了对 Buy with GPay 的点击并询问用户，随后从头回放整个过程。Claude Code 通过 phonedriver 在真实的 dominos.co.uk 网站上操作一部 Android 手机。任务是从离 Leicester Square 最近的 Domino's 点一份大号意式香肠披萨，它找到门店，填好购物车和访客结账信息，然后点击 Buy with GPay。phonedriver 拦住这次点击，并在 Claude Code 中询问用户。用户拒绝，没有下单。" src=".github/assets/demo.gif" width="100%">
@@ -113,7 +113,7 @@ ok tapped @e24 "Dark theme"
   <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg"><img alt="在 Android 模拟器上对比 phonedriver 和 adb，取 50 次运行的中位数。读取屏幕：13 ms 对 2,164 ms，快 170 倍。截图：9 ms 对 291 ms，快 32 倍。输入 100 个字符：158 ms 对 3,638 ms，快 23 倍。点击并查看发生了什么变化：514 ms 对 2,477 ms，快 4.8 倍。" src=".github/assets/hero-light.svg" width="100%"></picture>
 </p>
 
-测量于 2026 年 11 月 11 日，使用 phonedriver 0.1.1，在 Android 17 模拟器上取 50 次运行的中位数，对比 `adb shell uiautomator dump`、`screencap` 和 `input`。差距来自 phonedriver 在手机上启动的一个小型辅助进程。它一直保持无障碍连接，而 adb 每次都要启动新进程并写出 XML。在一部 HONOR X8 手机（Android 13）上，读取屏幕用了 78.5 ms，对比 2,507 ms；截图用了 16 ms，对比 1,006 ms。[方法和原始数据。](docs/bench/speed.md)
+测量于 2026 年 11 月 11 日，使用 phonedriver 0.1.1（未针对 0.2.0 重新测量），在 Android 17 模拟器上取 50 次运行的中位数，对比 `adb shell uiautomator dump`、`screencap` 和 `input`。差距来自 phonedriver 在手机上启动的一个小型辅助进程。它一直保持无障碍连接，而 adb 每次都要启动新进程并写出 XML。在一部 HONOR X8 手机（Android 13）上，读取屏幕用了 78.5 ms，对比 2,507 ms；截图用了 16 ms，对比 1,006 ms。[方法和原始数据。](docs/bench/speed.md)
 
 ## 付款前先询问
 
@@ -148,8 +148,8 @@ MCP 服务器有 14 个工具：`devices`、`apps`、`snapshot`、`screenshot`�
 
 ## 限制
 
-- 已在 Android 模拟器（API 26 和 37）、一部 HONOR X8（Android 13）、iOS 模拟器、一部 iPhone 13 Pro Max、一部 iPhone 14 Plus 和一台 iPad Pro 上测试。其他 Android 手机走的是同一条路径。欢迎提交它们的 bug 报告。
-- 单独一次点击在 Android 模拟器上耗时 29 到 39 ms，在真实 iPhone 上耗时 450 到 530 ms。“速度”图表中的 514 ms 包括一次点击、等待屏幕停止变化，以及列出发生了什么变化。
+- 0.2.0 已在 Android 模拟器（API 26 和 37）、一部 HONOR X8（Android 13）、iOS 模拟器和一部 iPhone 13 Pro Max 上运行过；更早的版本还在一部 iPhone 14 Plus 和一台 iPad Pro 上运行过。其他 Android 手机走的是同一条路径。欢迎提交它们的 bug 报告。
+- 在 0.1.0 的测量中，单独一次点击在 Android 模拟器上耗时 29 到 39 ms，在真实 iPhone 上耗时 450 到 530 ms；0.2.0 没有重新测量。“速度”图表中的 514 ms 包括一次点击、等待屏幕停止变化，以及列出发生了什么变化。
 - 凡是你能用手指在手机上做的事，模型都能做。对于无人值守的运行，请使用模拟器或备用手机。
 - phonedriver 从不输入锁屏密码，也无法通过 Face ID 或指纹验证。手机锁定时，命令会停止并提示设备已锁定。从 0.1.4 起，phonedriver 会在智能体使用 iPhone 时让它保持唤醒。禁止截图的界面（部分银行应用就是这样）在截图中是黑的，不过其中的文字仍然可以读取。
 
@@ -177,7 +177,7 @@ code --add-mcp '{"name":"phonedriver","command":"npx","args":["-y","phonedriver"
 
 在 Android 上，phonedriver 通过 adb 在手机上启动一个小型 Java 辅助程序。它通过 UiAutomation 读取无障碍树，并把屏幕作为 H.264 视频流发送出来，phonedriver 正是靠这个知道屏幕何时停止变化。在 iOS 上，由一个 XCTest runner 完成同样的工作。你电脑上的守护进程保持连接打开，并记住每个 `@e` 编号对应哪个元素，所以即使列表滚动过，点击仍能落在正确的位置。MCP 服务器和 CLI 都是这个守护进程的轻量客户端。
 
-phonedriver 不发送任何遥测数据。首次从 GitHub 下载之后，它只连接你的设备，并且有一项测试会在沙盒中运行整个工具，沙盒会阻断其他所有连接。设计说明：[architecture](docs/architecture.md)、[protocol](docs/protocol.md)、[decisions](docs/decisions.md)。
+phonedriver 不发送任何遥测数据。首次从 GitHub 下载之后，它只连接：你的设备；为真实 iPhone 连接 Apple（Xcode 给 runner 签名，挂载开发者磁盘映像时由 Apple 给该映像签名）；当你用 `ios setup --download-ddi` 提出要求时，为该映像连接一次 GitHub；当没有安装 adb 且你同意时，为获取 adb 连接一次 Google；通过 `ssh` 连接你在 `phonedriver.toml` 中列出的设备农场主机；通过 `git` 连接你交给 `recipe pull` 的地址。你交给它运行的命令（`bisect` 或 `dev` 的构建、`watch-phone` 的程序）会自行建立连接。一项 macOS 测试在阻断远程连接的沙盒中，针对一个替身 adb 服务器运行 `devices`、`snapshot`、`apps`、`doctor`、`version` 和 MCP 服务器的 `devices` 调用。设计说明：[architecture](docs/architecture.md)、[protocol](docs/protocol.md)、[decisions](docs/decisions.md)。
 
 ## 常见问题
 
