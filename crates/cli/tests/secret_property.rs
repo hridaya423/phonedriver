@@ -12,6 +12,7 @@ use phonedriver_core::device::{
     WebPage,
 };
 use phonedriver_core::error::Error;
+use phonedriver_core::fault::Kind;
 use phonedriver_core::geometry::{Point, Scale};
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::requests::Outcome;
@@ -213,6 +214,11 @@ enum Step {
     /// The device learns something that repeats every earlier secret, which the daemon keeps in the trace and
     /// `why` (decision D641).
     Remark,
+    /// The device pushes a crash, or that the app stopped answering, in words that repeat every earlier secret:
+    /// before a tap, during a wait and before a batch (decision D682).
+    Fault {
+        hangs: bool,
+    },
     /// A person takes the phone over on the live page, types a password into the password field and hands it
     /// back (decision D172). The daemon is not told it is secret.
     Takeover,
@@ -287,6 +293,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => any::<bool>().prop_map(|echoes| Step::Handoff { echoes }),
         1 => Just(Step::Takeover),
         1 => Just(Step::Remark),
+        1 => any::<bool>().prop_map(|hangs| Step::Fault { hangs }),
         1 => any::<bool>().prop_map(|all| Step::Requests { all }),
         1 => any::<bool>().prop_map(|ghost| Step::Teach { ghost }),
         3 => any::<(bool, bool, bool, bool)>().prop_map(
@@ -378,6 +385,7 @@ struct Seen {
     flagged: Vec<String>,
     wipes: (usize, usize),
     placed: usize,
+    faults: usize,
     leaks: Vec<String>,
 }
 
@@ -403,7 +411,8 @@ async fn session(
         } else {
             Capabilities::FRAMES
         })
-        .with_requests();
+        .with_requests()
+        .telling_faults();
     if sim {
         fake = fake.with_id("sim:FAKE-UDID").setting_fields();
     }
@@ -649,6 +658,49 @@ async fn session(
             Step::Remark => {
                 fake.remark(&format!("the screen of {} changed", secrets.join(" ")));
                 ("a remark", call("s", "snapshot", json!({})).await)
+            }
+            Step::Fault { hangs } => {
+                let what = format!(
+                    "java.lang.IllegalStateException: {} refused",
+                    secrets.join(" ")
+                );
+                let kind = if *hangs {
+                    Kind::NotResponding
+                } else {
+                    Kind::Crashed
+                };
+                let point = json!({"kind": "tap", "target": {"point": {"x": 180, "y": 600}}});
+                // Time is paused: a fault heard at the instant the last one was said would be taken for said.
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                fake.fault("com.example", kind, &what);
+                let (tapped, mut said) = call("s", "act", json!({"action": point})).await;
+                seen.faults += usize::from(said.contains("\"crashed\""));
+                let (late, words) = (fake.clone(), what.clone());
+                let pushed = tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    late.fault("com.example", Kind::NotResponding, &words);
+                });
+                let waited = call(
+                    "s",
+                    "wait",
+                    json!({"condition": {"appears": {"text": "Nowhere"}}, "timeout_ms": 500}),
+                )
+                .await
+                .1;
+                pushed.await.unwrap();
+                seen.faults += usize::from(waited.contains("stopped answering"));
+                said.push(' ');
+                said.push_str(&waited);
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                fake.fault("com.example", kind, &what);
+                for (method, params) in [
+                    ("batch", json!({"steps": [point, point]})),
+                    ("logs", json!({"app": "com.example"})),
+                ] {
+                    said.push(' ');
+                    said.push_str(&call("s", method, params).await.1);
+                }
+                ("a fault", (tapped, said))
             }
             Step::Requests { all } => {
                 *sent.lock().unwrap() = secrets
@@ -1314,6 +1366,8 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         Step::Teach { ghost: false },
         Step::Teach { ghost: true },
         Step::Remark,
+        Step::Fault { hangs: false },
+        Step::Fault { hangs: true },
         Step::Snapshot,
         Step::Journal,
     ];
@@ -1328,6 +1382,10 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         simulator.path(),
     ));
     assert!(set.leaks.is_empty(), "{}", set.leaks.join("\n"));
+    assert_eq!(
+        set.faults, 4,
+        "each pushed fault reaches a tap's reply and a wait's error"
+    );
     assert_eq!(
         (set.typed_ok, set.typed_refused, set.placed),
         (2, 1, 2),

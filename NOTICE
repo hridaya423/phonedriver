@@ -40,6 +40,10 @@ scrcpy's video/SurfaceEncoder.java; the gesture player and control server are ne
 The OpenGL relay (android-agent/src/dev/phonedriver/agent/GlRelay.java) is adapted from
 scrcpy's opengl/OpenGLRunner.java and opengl/AffineOpenGLFilter.java.
 
+android-agent/aidl/android/app/IActivityController.aidl is the file of the Android
+Open Source Project (platform/frameworks/base, core/java/android/app/IActivityController.aidl),
+Copyright 2009, The Android Open Source Project, under the Apache License, Version 2.0.
+
 phonedriver includes material derived from the following projects.
 
 ------------------------------------------------------------------------------

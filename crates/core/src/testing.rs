@@ -181,6 +181,7 @@ pub struct FakeDevice {
     files: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     file_times: Mutex<std::collections::BTreeMap<String, u64>>,
     logs: Mutex<Option<LogReply>>,
+    faults: Option<watch::Sender<crate::fault::Faults>>,
     exit: Mutex<Option<AppExit>>,
     log_lines: Mutex<Option<Vec<String>>>,
     log_wait_takes: Mutex<Duration>,
@@ -323,6 +324,7 @@ impl FakeDevice {
             files: Mutex::default(),
             file_times: Mutex::default(),
             logs: Mutex::new(None),
+            faults: None,
             exit: Mutex::new(None),
             log_lines: Mutex::new(None),
             log_wait_takes: Mutex::new(Duration::ZERO),
@@ -751,6 +753,28 @@ impl FakeDevice {
     pub fn lose_recording(&self) {
         if let Some(running) = lock(&self.recorder).as_mut() {
             *running = None;
+        }
+    }
+
+    /// The same device, which tells of crashes and unanswering apps from the start, as an Android device whose
+    /// crash watch registered.
+    pub fn telling_faults(mut self) -> FakeDevice {
+        let mut faults = crate::fault::Faults::default();
+        faults.watch(true);
+        self.faults = Some(watch::channel(faults).0);
+        self
+    }
+
+    /// The device stops or starts telling of faults.
+    pub fn watch_faults(&self, on: bool) {
+        if let Some(f) = &self.faults {
+            f.send_modify(|f| f.watch(on));
+        }
+    }
+
+    pub fn fault(&self, app: &str, kind: crate::fault::Kind, what: &str) {
+        if let Some(f) = &self.faults {
+            f.send_modify(|f| f.hear(AppId(app.into()), kind, what.into()));
         }
     }
 
@@ -1692,6 +1716,10 @@ impl Device for FakeDevice {
             ms: 1500,
             early: None,
         }))
+    }
+
+    fn faults(&self) -> Option<watch::Receiver<crate::fault::Faults>> {
+        self.faults.as_ref().map(watch::Sender::subscribe)
     }
 
     fn crash_report_delay(&self) -> std::time::Duration {

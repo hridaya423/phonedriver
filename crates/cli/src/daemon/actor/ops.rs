@@ -1047,9 +1047,19 @@ impl Actor {
                 }
             }
         };
+        let crash_watch = match device.faults() {
+            None => None,
+            // The agent says after reading `dumpsys`, which a call right after the connection is ahead of.
+            Some(mut faults) => {
+                tokio::time::timeout(CRASH_WATCH_WAIT, faults.wait_for(|f| f.answered()))
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok().map(|f| f.watching()))
+            }
+        };
         let info = device.info();
         Ok(
-            json!({"id": info.id, "model": info.model, "os": info.os, "frames_ms": frames_ms, "hidden_display": device.hidden_display()}),
+            json!({"id": info.id, "model": info.model, "os": info.os, "frames_ms": frames_ms, "hidden_display": device.hidden_display(), "crash_watch": crash_watch}),
         )
     }
 

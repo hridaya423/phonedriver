@@ -70,6 +70,7 @@ const SETTING_LINES: usize = 12;
 const AUDIT_LINES: usize = 20;
 const LOGS_SINCE_S: u64 = 60;
 const VPN_POLL: Duration = Duration::from_secs(1);
+const CRASH_WATCH_WAIT: Duration = Duration::from_secs(5);
 const NOTICE_POLL: Duration = Duration::from_secs(1);
 const NOTICES_LISTED: u32 = 20;
 /// How far before a wait began a notification may have been posted and still be the answer to the session's last
@@ -471,6 +472,8 @@ pub fn spawn(
         windows_heard: 0,
         window_heard_at: Vec::new(),
         power_heard: false,
+        working_on: None,
+        faults_said: None,
         apps: Arc::default(),
         reshaped: None,
         leaving: None,
@@ -725,6 +728,10 @@ struct Actor {
     window_heard_at: Vec<u64>,
     /// The screen's power or lock state changed since the call in hand began.
     power_heard: bool,
+    /// The app the action in hand is on, whose ANR ends the wait for its reply.
+    working_on: Option<String>,
+    /// Up to when the pushed crashes and ANRs have been said in a reply (decision D682).
+    faults_said: Option<Instant>,
     /// The apps this connection's device listed, kept for names it holds exactly (`app_named`). The list read at
     /// connect for the header's app names fills it.
     apps: Arc<std::sync::Mutex<Option<Vec<App>>>>,
@@ -773,6 +780,7 @@ mod beam;
 mod checkpoint;
 pub mod demo;
 pub mod env;
+mod faults;
 mod ghost;
 mod jumps;
 mod layout;
