@@ -4,6 +4,10 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **An emoji in a long iOS field no longer makes its screen unreadable** (D845): where iOS cut the field's text at 512 characters through the middle of an emoji, every read through XCTest answered `disconnected` until the field closed.
+- **A read of a Simulator that is shutting down answers `disconnected` at once** (D844): it asked for the app in front for 10 s first.
+- **A Simulator shut down while the runner is being built stays shut down** (D846): the build was followed by a test run that booted it again.
+- **A `watch-phone` rides out adb drops that come close together** (D843): two 1.2 s apart ended it.
 - **A finger an older version left down is lifted too** (D853, Android): the first new agent on a device asks Android once which fingers injected touches still hold.
 - **A heads-up notification no longer fails `replay --screens`** (D745, Android): its band at the top is left out of the comparison and the step's line says `notification`.
 - **A tapped button's shading no longer shows up as a changed region in `replay --screens`** (D744): a difference with no text is looked at again like any other, and a screen is kept only once it has stayed the same for 1.5 s. A step whose pixels really differ takes up to 5 s longer.
