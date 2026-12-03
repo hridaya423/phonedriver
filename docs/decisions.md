@@ -9797,3 +9797,13 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Limits.** Seen on an API 37 emulator only. A target never seen by the session is not waited for. A field that stays hidden is reported after 3 s.
 
 **Proof.** `-p phonedriver --test all daemon::clear_waits_for_a_field` red then green, and `daemon::a_field_that_left_the_screen_or_stays_hidden`. Live, emulator-5558 with six busy loops in the guest, old and new build in turn in two sittings: the old one failed 6 of 31, the new one 0 of 23, each success shown empty in the testbed's log.
+
+## D918. A keyboard sliding in does not stretch the screen the navigation bar is judged by (2026-12-03, amends D913)
+
+**Observed** (API 37 emulator, three-button navigation, a guest load of 15). Snapshots taken while the keyboard slid in listed `Back`, `Home` and `Recents` again: 5 of 30 reads, with the bar holding nothing but the three buttons.
+
+**Cause.** The screen's size was taken from the windows of the read, and the keyboard's window, still on its way, reached below the screen, so the bar was no longer along the bottom.
+
+**Choice.** The keyboard's window does not count towards that size.
+
+**Proof.** `-p phonedriver-core --lib taken::tests::a_keyboard_still_below_the_screen`, red then green. Live, emulator-5558 with six busy loops in the guest, the two builds in turn: the old one listed the buttons in 5 of 30 reads, the new one in 0 of 30.
