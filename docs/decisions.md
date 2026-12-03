@@ -9931,6 +9931,8 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Proof.** `-p phonedriver-core --lib taken::tests::on_its_side`, red then green, and `a_system_window_along_part_of_the_top_is_kept_without_a_bar_down_a_side`. Live, emulator-5558 in landscape: the snapshot listed the app's five elements, `wait "Home"` timed out, a tap by point on the bar was refused, and taps and `type --into` on the fields and buttons at the top and bottom reached the app by its own log. Gesture navigation in landscape listed the same five.
 
+**Then seen (2026-12-03, Honor X8, Android 13, landscape).** Its side bar was listed as the app's: MagicOS labels a second node inside Home, `:id/home_button`, which is not one of the three ids. Every reply also said `another app (gesture) is over the screen`: one of its empty edge-gesture windows starts a few points inside the screen, past the camera cutout. Taps and `type --into` still reached the app by the testbed's log. Not changed.
+
 ## D917. A target the tree briefly marks as not visible is waited for (2026-12-03, amends D374)
 
 **Observed** (API 37 emulator at a guest load of 11 to 19, three-button navigation). `tap "Bottom field" --no-settle` and then `clear "Bottom field"` answered `no element matches "Bottom field"` for a field on screen, once in 15, 2 in 22 and 2 in 6 in separate sittings. The failing read held every node of the app, with the field and the button beside it marked as not visible to the user, and no keyboard window yet; the read before it, a second earlier, had both visible. The keyboard was sliding in.
