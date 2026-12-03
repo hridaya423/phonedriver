@@ -107,9 +107,10 @@ async fn settled<T: PartialEq>(
 /// Files by their path in the folder, with their stamps.
 type Sources = BTreeMap<String, Option<Stamp>>;
 
-/// Every file git lists in `folder`, tracked or not, with what `.gitignore` leaves out left out, and its stamp.
+/// Every file git lists in `folder`, tracked or not, with what `.gitignore` leaves out left out, and its stamp. Outside
+/// a git work tree, or without git, the files a bounded walk of `folder` finds.
 fn sources(folder: &Path) -> Result<Sources, String> {
-    let out = std::process::Command::new("git")
+    let listed = std::process::Command::new("git")
         .args([
             "ls-files",
             "-z",
@@ -119,11 +120,12 @@ fn sources(folder: &Path) -> Result<Sources, String> {
         ])
         .current_dir(folder)
         .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("cannot run git: {e}"))?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
+        .stderr(std::process::Stdio::null())
+        .output();
+    let out = match listed {
+        Ok(out) if out.status.success() => out,
+        _ => return walked(folder),
+    };
     Ok(out
         .stdout
         .split(|b| *b == 0)
@@ -134,6 +136,52 @@ fn sources(folder: &Path) -> Result<Sources, String> {
             (name, at)
         })
         .collect())
+}
+
+const WALK_LIMIT: usize = 20_000;
+
+const NOT_SOURCES: &[&str] = &["target", "node_modules", "build", "DerivedData", "dist"];
+
+/// The files under `folder` in name order, up to `WALK_LIMIT`, leaving out hidden entries and build output.
+fn walked(folder: &Path) -> Result<Sources, String> {
+    let mut found = Sources::new();
+    let mut folders = vec![PathBuf::new()];
+    while let Some(sub) = folders.pop() {
+        let at = folder.join(&sub);
+        let mut entries = std::fs::read_dir(&at)
+            .map_err(|e| format!("cannot list {}: {e}", at.display()))?
+            .filter_map(Result::ok)
+            .collect::<Vec<_>>();
+        entries.sort_by_key(|e| std::cmp::Reverse(e.file_name()));
+        for entry in entries {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name.starts_with('.') {
+                continue;
+            }
+            let path = sub.join(name);
+            match entry.file_type() {
+                Ok(t) if t.is_dir() => {
+                    if !NOT_SOURCES.contains(&name) {
+                        folders.push(path);
+                    }
+                }
+                Ok(t) if t.is_file() => {
+                    if found.len() == WALK_LIMIT {
+                        return Ok(found);
+                    }
+                    let key = path
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    found.insert(key, stamp(&folder.join(&path)));
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// Up to five of `files`, and how many more.
@@ -452,7 +500,7 @@ impl Dev {
             true => None,
             false => Some(sources(&folder).map_err(|why| {
                 Failure::Local(format!(
-                    "with a build command, dev watches the files git lists in this folder: {why}"
+                    "with a build command, dev watches the files in this folder: {why}"
                 ))
             })?),
         };
@@ -866,6 +914,46 @@ fn ended(f: Failure) -> End {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outside_git_the_sources_are_the_files_a_walk_finds_without_hidden_or_build_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for f in [
+            "pubspec.yaml",
+            "lib/main.dart",
+            "lib/screens/home.dart",
+            ".env",
+            ".git/HEAD",
+            ".dart_tool/cache",
+            ".gradle/x",
+            ".next/x",
+            "build/app.apk",
+            "target/debug/x",
+            "node_modules/a/index.js",
+            "ios/DerivedData/x",
+            "dist/x",
+        ] {
+            let path = root.join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, f).unwrap();
+        }
+        let listed = sources(root).unwrap();
+        assert_eq!(
+            listed.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["lib/main.dart", "lib/screens/home.dart", "pubspec.yaml"]
+        );
+        assert!(listed.values().all(Option::is_some));
+        std::fs::write(
+            root.join("lib/main.dart"),
+            "changed, and longer than before",
+        )
+        .unwrap();
+        assert_eq!(
+            changed(&listed, &sources(root).unwrap()),
+            BTreeSet::from(["lib/main.dart".to_string()])
+        );
+    }
 
     #[test]
     fn a_diff_line_loses_its_refs_and_a_removal_names_what_was_there() {
