@@ -8,7 +8,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use phonedriver_core::error::Error;
+use phonedriver_core::error::{Error, Op};
 use phonedriver_core::sensor::Fix;
 
 use crate::adb::{Adb, Result};
@@ -37,6 +37,16 @@ async fn run(adb: &Adb, serial: &str, command: &str) -> Result<String> {
     }
 }
 
+/// Android 8 answers this, with exit code 0, for any `cmd location` or `cmd connectivity` command.
+const NO_COMMAND: &str = "No shell command implementation";
+
+fn without_command(said: &str, reason: &'static str) -> Option<Error> {
+    said.contains(NO_COMMAND).then_some(Error::Unsupported {
+        op: Op::Sensor,
+        reason,
+    })
+}
+
 fn each(verb: &str, tail: &str) -> String {
     PROVIDERS
         .iter()
@@ -46,6 +56,13 @@ fn each(verb: &str, tail: &str) -> String {
 }
 
 async fn start(adb: &Adb, serial: &str) -> Result<()> {
+    let help = run(adb, serial, "cmd location help").await?;
+    if let Some(refusal) = without_command(
+        &help,
+        "this Android has no shell command that sets a test location (seen on Android 8)",
+    ) {
+        return Err(refusal);
+    }
     run(
         adb,
         serial,
@@ -107,13 +124,20 @@ const AIRPLANE: &str = "settings get global airplane_mode_on";
 
 pub(crate) async fn airplane(adb: &Adb, serial: &str, on: bool) -> Result<()> {
     let verb = if on { "enable" } else { "disable" };
-    run(
+    let said = run(
         adb,
         serial,
         &format!("cmd connectivity airplane-mode {verb}"),
     )
     .await?;
     let want = if on { "1" } else { "0" };
+    if let Some(refusal) = without_command(
+        &said,
+        "this Android has no shell command that switches airplane mode (seen on Android 8), so `offline` is not offered",
+    ) && run(adb, serial, AIRPLANE).await?.trim() != want
+    {
+        return Err(refusal);
+    }
     for _ in 0..10 {
         if run(adb, serial, AIRPLANE).await?.trim() == want {
             return Ok(());
@@ -126,4 +150,21 @@ pub(crate) async fn airplane(adb: &Adb, serial: &str, on: bool) -> Result<()> {
             if on { "on" } else { "off" }
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_service_with_no_shell_commands_is_unsupported_and_a_silent_success_is_not() {
+        assert!(matches!(
+            without_command("No shell command implementation.\n", "why"),
+            Some(Error::Unsupported {
+                op: Op::Sensor,
+                reason: "why"
+            })
+        ));
+        assert!(without_command("", "why").is_none());
+    }
 }

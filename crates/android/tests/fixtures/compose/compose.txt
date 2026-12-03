@@ -1,0 +1,1642 @@
+compose density=2.625
+V 0 0
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,2146,1080,2253
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,2039,1080,2146
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,1932,1080,2039
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,755,1080,862
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,2253,1080,2360
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,0,1080,2361
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,1397,1080,1504
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,969,1080,1076
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,1718,1080,1825
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,1290,1080,1397
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,648,1080,755
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,1076,1080,1183
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,1825,1080,1932
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	
+4	CC(remember):Wrapper.android.kt#9igjgp
+4	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+4	CC(remember):Wrapper.android.kt#9igjgp
+4	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+4	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+5	CC(remember):ComposableLambda.kt#9igjgp
+4	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+5	
+6	
+7	C139@6175L47:Wrapper.android.kt#itgzvw
+8	C(ProvideAndroidCompositionLocals)P(1)104@4528L75,106@4645L37,108@4705L39,115@4981L102,118@5111L49,118@5088L72,120@5187L184,128@5400L46,129@5473L30,131@5575L7,143@6248L105,132@5620L733:AndroidCompositionLocals.android.kt#itgzvw
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+10	CC(remember):Effects.kt#9igjgp
+9	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+9	C(obtainImageVectorCache)P(1)181@7395L31,182@7473L88,185@7582L628,203@8250L169,203@8215L204:AndroidCompositionLocals.android.kt#itgzvw
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+11	CC(remember):Effects.kt#9igjgp
+9	C(obtainResourceIdCache)151@6474L30,152@6525L469,168@7033L169,168@6999L203:AndroidCompositionLocals.android.kt#itgzvw
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	CC(remember):AndroidCompositionLocals.android.kt#9igjgp
+10	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+11	CC(remember):Effects.kt#9igjgp
+9	CC(<get-current>):CompositionLocal.kt#9igjgp
+9	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+10	CC(remember):ComposableLambda.kt#9igjgp
+9	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+10	
+11	
+11	
+12	C144@6258L89:AndroidCompositionLocals.android.kt#itgzvw
+13	C(ProvideCommonCompositionLocals)P(1,2)215@9101L1367:CompositionLocals.kt#itgzvw
+14	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+15	
+16	
+16	
+17	C249@11156L9:ComposeView.android.kt#itgzvw
+18	C(Content):ComposeView.android.kt#itgzvw
+19	430@18067L8
+20	C62@2611L31,63@2695L31,63@2655L2069:ComposeScreen.kt#puuhs2
+21	CC(remember):ComposeScreen.kt#9igjgp
+21	CC(remember):ComposeScreen.kt#9igjgp
+21	CC(Column)N(modifier,verticalArrangement,horizontalAlignment,content)87@4443L61,88@4509L134:Column.kt#2w3rfo
+22	C(columnMeasurePolicy)N(verticalArrangement,horizontalAlignment):Column.kt#2w3rfo
+23	
+22	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+23	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+23	
+23	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+24		0,268,1080,2361
+25	C89@4557L9:Column.kt#2w3rfo
+26	C64@2787L13,64@2746L55,66@2856L82,65@2818L233,69@3068L743,87@3914L208,85@3828L408,95@4312L398,95@4253L457:ComposeScreen.kt#puuhs2
+27	CC(remember):ComposeScreen.kt#9igjgp
+27	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+28	119@6296L7
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+28	
+29	*122@6392L7
+30	CC(<get-current>):CompositionLocal.kt#9igjgp
+28	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+30	CC(<get-current>):CompositionLocal.kt#9igjgp
+30	
+29	
+29	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+30	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+30	
+30	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+31		0,268,225,311
+27	CC(remember):ComposeScreen.kt#9igjgp
+27	C(Button)N(onClick,modifier,enabled,shape,colors,elevation,border,contentPadding,interactionSource,content)129@6472L22,137@6736L590,127@6398L928:Button.kt#uh7d8r
+28	114@5728L5,115@5777L14,116@5842L17
+29	C(<get-shape>)550@26128L5:Button.kt#uh7d8r
+30	C(<get-value>)358@15672L6:Shapes.kt#uh7d8r
+31	C(<get-shapes>)137@5906L7:MaterialTheme.kt#uh7d8r
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	C(buttonColors)572@26919L11:Button.kt#uh7d8r
+30	C(<get-colorScheme>)121@5354L7:MaterialTheme.kt#uh7d8r
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	C(buttonElevation)N(defaultElevation:c#ui.unit.Dp,pressedElevation:c#ui.unit.Dp,focusedElevation:c#ui.unit.Dp,hoveredElevation:c#ui.unit.Dp,disabledElevation:c#ui.unit.Dp):Button.kt#uh7d8r
+28	123@6150L39
+29	CC(remember):Button.kt#9igjgp
+28	126@6335L43
+29	C(shadowElevation)N(enabled,interactionSource)940@43977L74:Button.kt#uh7d8r
+30	C(animateElevation)N(enabled,interactionSource)948@44227L46,949@44316L1077,949@44282L1111,991@45890L51,993@45974L864,993@45951L887:Button.kt#uh7d8r
+31	CC(remember):Button.kt#9igjgp
+31	CC(remember):Button.kt#9igjgp
+31	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+32	CC(remember):Effects.kt#9igjgp
+31	CC(remember):Button.kt#9igjgp
+31	CC(remember):Button.kt#9igjgp
+31	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+32	CC(remember):Effects.kt#9igjgp
+28	CC(remember):Button.kt#9igjgp
+28	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+29	CC(remember):ComposableLambda.kt#9igjgp
+28	C(Surface)N(onClick,modifier,enabled,shape,color:c#ui.graphics.Color,contentColor:c#ui.graphics.Color,tonalElevation:c#ui.unit.Dp,shadowElevation:c#ui.unit.Dp,border,interactionSource,content)200@10898L11,201@10945L22,210@11341L7,214@11515L870,211@11370L1015:Surface.kt#uh7d8r
+29	
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+30	CC(remember):ComposableLambda.kt#9igjgp
+29	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+30	
+31	
+31	
+32	C222@11772L69,224@11944L7,215@11525L854:Surface.kt#uh7d8r
+33	C(surfaceColorAtElevation)N(color:c#ui.graphics.Color,elevation:c#ui.unit.Dp)478@24926L11,478@24938L37:Surface.kt#uh7d8r
+34	C(<get-colorScheme>)121@5354L7:MaterialTheme.kt#uh7d8r
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+34	C(applyTonalElevation)N(backgroundColor:c#ui.graphics.Color,elevation:c#ui.unit.Dp)1540@70581L7:ColorScheme.kt#uh7d8r
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+33	CC(Box)P(2,1,3)71@3423L130:Box.kt#2w3rfo
+34	CC(Layout)P(!1,2)79@3206L23,82@3357L359:Layout.kt#80mrfh
+35	C(<get-currentCompositeKeyHash>):Composables.kt#9igjgp
+35	
+35	CC(ReusableComposeNode)P(1,2)355@14017L9:Composables.kt#9igjgp
+36		0,311,396,437
+37	C72@3468L9:Box.kt#2w3rfo
+38	C235@12360L9:Surface.kt#uh7d8r
+39	C140@6855L10,141@6888L432,138@6746L574:Button.kt#uh7d8r
+40	C(<get-typography>)129@5640L7:MaterialTheme.kt#uh7d8r
+41	CC(<get-current>):CompositionLocal.kt#9igjgp
+40	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+41	CC(remember):ComposableLambda.kt#9igjgp
+40	C(ProvideContentColorTextStyle)N(contentColor:c#ui.graphics.Color,textStyle,content)39@1424L7,40@1453L152:ProvideContentColorTextStyle.kt#mqatfk
+41	CC(<get-current>):CompositionLocal.kt#9igjgp
+41	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+42	
+43	
+43	
+44	C142@6902L408:Button.kt#uh7d8r
+45	CC(Row)P(2,1,3)99@5124L58,100@5187L130:Row.kt#2w3rfo
+46	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+47	121@5901L224
+48	CC(remember):Row.kt#9igjgp
+46	CC(Layout)P(!1,2)79@3206L23,82@3357L359:Layout.kt#80mrfh
+47	C(<get-currentCompositeKeyHash>):Composables.kt#9igjgp
+47	
+47	CC(ReusableComposeNode)P(1,2)355@14017L9:Composables.kt#9igjgp
+48		0,322,396,427
+49	C101@5232L9:Row.kt#2w3rfo
+50	C68@3027L22:ComposeScreen.kt#puuhs2
+51	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+52	119@6296L7
+53	CC(<get-current>):CompositionLocal.kt#9igjgp
+52	
+53	*122@6392L7
+54	CC(<get-current>):CompositionLocal.kt#9igjgp
+52	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+53	CC(<get-current>):CompositionLocal.kt#9igjgp
+53	
+53	CC(<get-current>):CompositionLocal.kt#9igjgp
+53	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+54	CC(<get-current>):CompositionLocal.kt#9igjgp
+54	
+53	
+53	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+54	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+54	
+54	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+55		63,348,333,401
+27	CC(Row)N(modifier,horizontalArrangement,verticalAlignment,content)99@5125L58,100@5188L131:Row.kt#2w3rfo
+28	C(rowMeasurePolicy)N(horizontalArrangement,verticalAlignment):Row.kt#2w3rfo
+29	
+28	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+29	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+29	
+29	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+30		0,437,411,563
+31	C101@5233L9:Row.kt#2w3rfo
+32	C:ComposeScreen.kt#puuhs2
+33	*71@3215L34,74@3375L307,72@3274L497
+34	CC(remember):ComposeScreen.kt#9igjgp
+34	CC(remember):ComposeScreen.kt#9igjgp
+34	C(Switch)N(checked,onCheckedChange,modifier,thumbContent,enabled,colors,interactionSource)128@5642L5,118@5267L424:Switch.kt#uh7d8r
+35	96@4536L8
+36	C(colors)306@11856L11:Switch.kt#uh7d8r
+37	C(<get-colorScheme>)121@5354L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	100@4688L39
+36	CC(remember):Switch.kt#9igjgp
+35	C(<get-value>)358@15672L6:Shapes.kt#uh7d8r
+36	C(<get-shapes>)137@5906L7:MaterialTheme.kt#uh7d8r
+37	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(SwitchImpl)N(modifier,checked,enabled,colors,thumbContent,interactionSource,thumbShape)146@6188L5,148@6199L1341:Switch.kt#uh7d8r
+36	C(<get-value>)358@15672L6:Shapes.kt#uh7d8r
+37	C(<get-shapes>)137@5906L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+36	CC(Box)P(2,1,3)71@3423L130:Box.kt#2w3rfo
+37	CC(Layout)P(!1,2)79@3206L23,82@3357L359:Layout.kt#80mrfh
+38	C(<get-currentCompositeKeyHash>):Composables.kt#9igjgp
+38	
+38	CC(ReusableComposeNode)P(1,2)355@14017L9:Composables.kt#9igjgp
+39		0,437,137,563
+40	C72@3468L9:Box.kt#2w3rfo
+41	C161@6809L7,153@6374L1160:Switch.kt#uh7d8r
+42	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+43	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+44	CC(<get-current>):CompositionLocal.kt#9igjgp
+42	CC(Box)P(2,1,3)71@3423L130:Box.kt#2w3rfo
+43	CC(Layout)P(!1,2)79@3206L23,82@3357L359:Layout.kt#80mrfh
+44	C(<get-currentCompositeKeyHash>):Composables.kt#9igjgp
+44	
+44	CC(ReusableComposeNode)P(1,2)355@14017L9:Composables.kt#9igjgp
+45		0,479,63,521
+46	C72@3468L9:Box.kt#2w3rfo
+47	C:Switch.kt#uh7d8r
+48	
+34	CC(remember):ComposeScreen.kt#9igjgp
+34	CC(remember):ComposeScreen.kt#9igjgp
+34	C(Switch)N(checked,onCheckedChange,modifier,thumbContent,enabled,colors,interactionSource)128@5642L5,118@5267L424:Switch.kt#uh7d8r
+35	96@4536L8
+36	C(colors)306@11856L11:Switch.kt#uh7d8r
+37	C(<get-colorScheme>)121@5354L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	100@4688L39
+36	CC(remember):Switch.kt#9igjgp
+35	C(<get-value>)358@15672L6:Shapes.kt#uh7d8r
+36	C(<get-shapes>)137@5906L7:MaterialTheme.kt#uh7d8r
+37	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(SwitchImpl)N(modifier,checked,enabled,colors,thumbContent,interactionSource,thumbShape)146@6188L5,148@6199L1341:Switch.kt#uh7d8r
+36	C(<get-value>)358@15672L6:Shapes.kt#uh7d8r
+37	C(<get-shapes>)137@5906L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+36	CC(Box)P(2,1,3)71@3423L130:Box.kt#2w3rfo
+37	CC(Layout)P(!1,2)79@3206L23,82@3357L359:Layout.kt#80mrfh
+38	C(<get-currentCompositeKeyHash>):Composables.kt#9igjgp
+38	
+38	CC(ReusableComposeNode)P(1,2)355@14017L9:Composables.kt#9igjgp
+39		137,437,274,563
+40	C72@3468L9:Box.kt#2w3rfo
+41	C161@6809L7,153@6374L1160:Switch.kt#uh7d8r
+42	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+43	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+44	CC(<get-current>):CompositionLocal.kt#9igjgp
+42	CC(Box)P(2,1,3)71@3423L130:Box.kt#2w3rfo
+43	CC(Layout)P(!1,2)79@3206L23,82@3357L359:Layout.kt#80mrfh
+44	C(<get-currentCompositeKeyHash>):Composables.kt#9igjgp
+44	
+44	CC(ReusableComposeNode)P(1,2)355@14017L9:Composables.kt#9igjgp
+45		137,479,200,521
+46	C72@3468L9:Box.kt#2w3rfo
+47	C:Switch.kt#uh7d8r
+48	
+34	CC(remember):ComposeScreen.kt#9igjgp
+34	CC(remember):ComposeScreen.kt#9igjgp
+34	C(Switch)N(checked,onCheckedChange,modifier,thumbContent,enabled,colors,interactionSource)128@5642L5,118@5267L424:Switch.kt#uh7d8r
+35	96@4536L8
+36	C(colors)306@11856L11:Switch.kt#uh7d8r
+37	C(<get-colorScheme>)121@5354L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	100@4688L39
+36	CC(remember):Switch.kt#9igjgp
+35	C(<get-value>)358@15672L6:Shapes.kt#uh7d8r
+36	C(<get-shapes>)137@5906L7:MaterialTheme.kt#uh7d8r
+37	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	C(SwitchImpl)N(modifier,checked,enabled,colors,thumbContent,interactionSource,thumbShape)146@6188L5,148@6199L1341:Switch.kt#uh7d8r
+36	C(<get-value>)358@15672L6:Shapes.kt#uh7d8r
+37	C(<get-shapes>)137@5906L7:MaterialTheme.kt#uh7d8r
+38	CC(<get-current>):CompositionLocal.kt#9igjgp
+36	CC(Box)P(2,1,3)71@3423L130:Box.kt#2w3rfo
+37	CC(Layout)P(!1,2)79@3206L23,82@3357L359:Layout.kt#80mrfh
+38	C(<get-currentCompositeKeyHash>):Composables.kt#9igjgp
+38	
+38	CC(ReusableComposeNode)P(1,2)355@14017L9:Composables.kt#9igjgp
+39		274,437,411,563
+40	C72@3468L9:Box.kt#2w3rfo
+41	C161@6809L7,153@6374L1160:Switch.kt#uh7d8r
+42	C(value)288@11440L12:MotionScheme.kt#uh7d8r
+43	C(<get-motionScheme>)141@6119L7:MaterialTheme.kt#uh7d8r
+44	CC(<get-current>):CompositionLocal.kt#9igjgp
+42	CC(Box)P(2,1,3)71@3423L130:Box.kt#2w3rfo
+43	CC(Layout)P(!1,2)79@3206L23,82@3357L359:Layout.kt#80mrfh
+44	C(<get-currentCompositeKeyHash>):Composables.kt#9igjgp
+44	
+44	CC(ReusableComposeNode)P(1,2)355@14017L9:Composables.kt#9igjgp
+45		274,479,337,521
+46	C72@3468L9:Box.kt#2w3rfo
+47	C:Switch.kt#uh7d8r
+48	
+27	CC(remember):ComposeScreen.kt#9igjgp
+27	C(BasicTextField)N(value,onValueChange,modifier,enabled,readOnly,textStyle,keyboardOptions,keyboardActions,singleLine,maxLines,minLines,visualTransformation,onTextLayout,interactionSource,cursorBrush,decorationBox)740@38542L57,746@38895L242,746@38884L253,757@39458L41,761@39576L373,759@39505L1033:BasicTextField.kt#423gt5
+28	732@38127L2
+29	CC(remember):BasicTextField.kt#9igjgp
+28	CC(remember):BasicTextField.kt#9igjgp
+28	CC(remember):BasicTextField.kt#9igjgp
+28	C(SideEffect)N(effect):Effects.kt#9igjgp
+28	CC(remember):BasicTextField.kt#9igjgp
+28	CC(remember):BasicTextField.kt#9igjgp
+28	C(CoreTextField)N(value,onValueChange,modifier,textStyle,visualTransformation,onTextLayout,interactionSource,cursorBrush,softWrap,maxLines,minLines,imeOptions,keyboardActions,enabled,readOnly,decorationBox,textScrollerPosition)212@12013L29,213@12083L58,214@12187L72,219@12317L7,220@12378L7,221@12446L7,222@12511L7,223@12556L7,224@12625L7,245@13467L277,257@14049L21,259@14095L453,288@14948L26,291@15041L24,292@15099L37,294@15156L51,300@15445L7,302@15540L7,303@15597L7,319@16182L1514,354@17803L42,355@17871L971,355@17850L992,381@18912L28,382@19008L992,411@20291L577,429@20939L1606,482@23157L48,482@23131L74,484@23240L503,484@23211L532,516@24417L987,533@25467L7,535@25536L151,567@26896L5409,567@26843L5462:CoreTextField.kt#423gt5
+29	197@11338L2
+29	CC(remember):CoreTextField.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	231@12956L70,231@12885L141
+30	CC(remember):CoreTextField.kt#9igjgp
+30	C(rememberSaveable)N(inputs,saver,init)182@8584L65:RememberSaveable.kt#r2ddri
+31	C(rememberSaveable)N(inputs,saver,key,init)80@3807L27,90@4177L7,92@4203L293,100@4582L59,100@4571L70:RememberSaveable.kt#r2ddri
+32	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32	CC(remember):RememberSaveable.kt#9igjgp
+32	CC(remember):RememberSaveable.kt#9igjgp
+32	C(SideEffect)N(effect):Effects.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	C(<get-currentRecomposeScope>):Composables.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	CC(rememberCoroutineScope)N(getContext)608@27648L68:Effects.kt#9igjgp
+30	CC(remember):Effects.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	310@15872L87
+30	C(rememberPlatformSelectionBehaviors)N(selectedTextType,localeList)99@4555L7,100@4626L7,101@4645L172:PlatformSelectionBehaviors.android.kt#eksfi3
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(remember):PlatformSelectionBehaviors.android.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+30	CC(remember):SnapshotState.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	C(LaunchedEffect)N(key1,block)343@15463L58:Effects.kt#9igjgp
+30	CC(remember):Effects.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+30	CC(remember):Effects.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+30	CC(remember):Effects.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	CC(remember):CoreTextField.kt#9igjgp
+29	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+30	CC(remember):ComposableLambda.kt#9igjgp
+29	C(CoreTextFieldRootBox)N(modifier,manager,content)682@32464L83:CoreTextField.kt#423gt5
+30	CC(Box)N(modifier,contentAlignment,propagateMinConstraints,content)71@3424L131:Box.kt#2w3rfo
+31	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+32	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+32	
+33	
+34	C255@11924L41,256@11988L30,271@12524L18:TextFieldKeyInput.kt#423gt5
+35	CC(remember):TextFieldKeyInput.kt#9igjgp
+35	CC(remember):TextFieldKeyInput.kt#9igjgp
+35	CC(remember):TextFieldKeyInput.kt#9igjgp
+34	C71@3041L7,73@3218L464,73@3194L488,88@3858L452:TextFieldScroll.kt#423gt5
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	CC(remember):TextFieldScroll.kt#9igjgp
+35	C(rememberScrollableState)N(consumeScrollDelta)160@7609L40,161@7661L61:ScrollableState.kt#8bwon0
+36	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+37	CC(remember):SnapshotState.kt#9igjgp
+36	CC(remember):ScrollableState.kt#9igjgp
+35	CC(remember):TextFieldScroll.kt#9igjgp
+34	C40@1628L24,41@1690L58,42@1778L27,43@1854L343,43@1818L379,52@2251L1562:TextFieldPressGestureFilter.kt#423gt5
+35	CC(rememberCoroutineScope)N(getContext)608@27648L68:Effects.kt#9igjgp
+36	CC(remember):Effects.kt#9igjgp
+35	CC(remember):TextFieldPressGestureFilter.kt#9igjgp
+35	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+36	CC(remember):SnapshotState.kt#9igjgp
+35	CC(remember):TextFieldPressGestureFilter.kt#9igjgp
+35	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+36	CC(remember):Effects.kt#9igjgp
+35	CC(remember):TextFieldPressGestureFilter.kt#9igjgp
+32	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+33		0,563,1080,648
+34	C72@3469L9:Box.kt#2w3rfo
+35	C682@32512L33:CoreTextField.kt#423gt5
+36	C(ContextMenuArea)N(manager,content):ContextMenu.android.kt#423gt5
+37	54@2576L88
+38	C(ProvideDefaultPlatformTextContextMenuProviders)N(modifier,content)38@1665L7,39@1742L7:PlatformDefaultTextContextMenuProviders.android.kt#18dpbw
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+39	CC(<get-current>):CompositionLocal.kt#9igjgp
+39	52@2336L46
+40	C(ProvideBothDefaultProviders)N(modifier,content)59@2603L270,65@2933L72,69@3034L32,70@3093L62,75@3335L254,72@3161L428:PlatformDefaultTextContextMenuProviders.android.kt#18dpbw
+41	CC(remember):PlatformDefaultTextContextMenuProviders.android.kt#9igjgp
+41	CC(remember):PlatformDefaultTextContextMenuProviders.android.kt#9igjgp
+41	C(defaultTextContextMenuDropdown)98@4610L158:DefaultTextContextMenuDropdownProvider.android.kt#18dpbw
+42	C(basicTextContextMenuProvider)N(contextMenu)107@4360L67,108@4459L35,108@4432L62:BasicTextContextMenuProvider.kt#qzx0zs
+43	CC(remember):BasicTextContextMenuProvider.kt#9igjgp
+43	CC(remember):BasicTextContextMenuProvider.kt#9igjgp
+43	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+44	CC(remember):Effects.kt#9igjgp
+41	C(platformTextContextMenuToolbarProvider)N(coordinatesProvider,callbackInjector)111@4729L7,113@4764L121,117@4918L73,117@4891L100:AndroidTextContextMenuToolbarProvider.android.kt#18dpbw
+42	CC(<get-current>):CompositionLocal.kt#9igjgp
+42	CC(remember):AndroidTextContextMenuToolbarProvider.android.kt#9igjgp
+42	CC(remember):AndroidTextContextMenuToolbarProvider.android.kt#9igjgp
+42	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+43	CC(remember):Effects.kt#9igjgp
+41	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+42	CC(remember):ComposableLambda.kt#9igjgp
+41	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+42	
+43	
+43	
+44	C78@3447L26,76@3345L238:PlatformDefaultTextContextMenuProviders.android.kt#18dpbw
+45	CC(remember):PlatformDefaultTextContextMenuProviders.android.kt#9igjgp
+45	CC(Box)N(modifier,contentAlignment,propagateMinConstraints,content)71@3424L131:Box.kt#2w3rfo
+46	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+47	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+47	
+47	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+48		21,584,1059,627
+49	C72@3469L9:Box.kt#2w3rfo
+50	C80@3499L9,81@3538L35:PlatformDefaultTextContextMenuProviders.android.kt#18dpbw
+51	C568@26920L5379,568@26906L5393:CoreTextField.kt#423gt5
+52	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+53	CC(remember):ComposableLambda.kt#9igjgp
+52	CN(innerTextField)736@38360L16:BasicTextField.kt#423gt5
+53	C582@27771L22,591@28158L4131,591@28122L4167:CoreTextField.kt#423gt5
+54	CC(remember):CoreTextField.kt#9igjgp
+54	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+55	CC(remember):ComposableLambda.kt#9igjgp
+54	C(SimpleLayout)N(modifier,content)31@1175L460,31@1128L507:SimpleLayout.kt#eksfi3
+55	CC(remember):SimpleLayout.kt#9igjgp
+55	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+56	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+56	
+57	
+58	C65@2532L7,66@2597L7,67@2656L7,72@2851L84,74@2972L369,84@3385L430,96@3863L500:HeightInLinesModifier.kt#423gt5
+58	C46@1735L7,47@1777L63,54@2290L7:TextFieldCursor.kt#423gt5
+59	CC(<get-current>):CompositionLocal.kt#9igjgp
+59	CC(remember):TextFieldCursor.kt#9igjgp
+59	CC(<get-current>):CompositionLocal.kt#9igjgp
+59	
+58	C37@1534L7,38@1595L7,39@1650L7,41@1683L76,43@1788L341,52@2154L101,58@2373L488:TextFieldSize.kt#423gt5
+59	CC(<get-current>):CompositionLocal.kt#9igjgp
+59	CC(<get-current>):CompositionLocal.kt#9igjgp
+59	CC(<get-current>):CompositionLocal.kt#9igjgp
+59	CC(remember):TextFieldSize.kt#9igjgp
+59	CC(remember):TextFieldSize.kt#9igjgp
+59	CC(remember):TextFieldSize.kt#9igjgp
+59	CC(remember):TextFieldSize.kt#9igjgp
+56	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+57		21,584,1059,627
+58	C592@28176L3502,657@31696L359:CoreTextField.kt#423gt5
+59	CC(Layout)P(!1,2)80@3267L27,83@3433L360:Layout.kt#80mrfh
+60	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+60	
+60	CC(ReusableComposeNode)N(factory,update,content)399@15590L9:Composables.kt#9igjgp
+61		21,584,1059,627
+62	C:CoreTextField.kt#423gt5
+59	C(SelectionToolbarAndHandles)N(manager,show):CoreTextField.kt#423gt5
+60	
+59	
+51	C(ContextMenu)N(anchorLayoutCoordinates)139@5440L72:BasicTextContextMenuProvider.kt#qzx0zs
+27	CC(remember):ComposeScreen.kt#9igjgp
+27	C(LazyColumn)N(modifier,state,contentPadding,reverseLayout,verticalArrangement,horizontalAlignment,flingBehavior,userScrollEnabled,overscrollEffect,content)400@20806L434:LazyDsl.kt#428nma
+28	389@20279L23,395@20633L15,397@20731L26
+29	C(rememberLazyListState)N(initialFirstVisibleItemIndex,initialFirstVisibleItemScrollOffset)78@3732L96,78@3686L142:LazyListState.kt#428nma
+30	CC(remember):LazyListState.kt#9igjgp
+30	C(rememberSaveable)N(inputs,saver,init)182@8584L65:RememberSaveable.kt#r2ddri
+31	C(rememberSaveable)N(inputs,saver,key,init)80@3807L27,90@4177L7,92@4203L293,100@4582L59,100@4571L70:RememberSaveable.kt#r2ddri
+32	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+32	CC(<get-current>):CompositionLocal.kt#9igjgp
+32	CC(remember):RememberSaveable.kt#9igjgp
+32	CC(remember):RememberSaveable.kt#9igjgp
+32	C(SideEffect)N(effect):Effects.kt#9igjgp
+29	C(flingBehavior)547@22025L33,548@22074L55:Scrollable.kt#8bwon0
+30	C(rememberSplineBasedDecay)43@1760L7,44@1779L114:SplineBasedFloatDecayAnimationSpec.android.kt#xbi5r1
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(remember):SplineBasedFloatDecayAnimationSpec.android.kt#9igjgp
+30	CC(remember):Scrollable.kt#9igjgp
+29	C(rememberOverscrollEffect)344@15316L7,345@15350L74:Overscroll.kt#71ulvw
+30	CC(<get-current>):CompositionLocal.kt#9igjgp
+30	CC(remember):Overscroll.kt#9igjgp
+28	C(LazyList)N(modifier,state,contentPadding,reverseLayout,isVertical,flingBehavior,userScrollEnabled,overscrollEffect,beyondBoundsItemCount,horizontalAlignment,verticalArrangement,verticalAlignment,horizontalArrangement,content)86@4193L50,88@4269L48,89@4343L24,90@4415L7,91@4484L7,94@4525L484,133@5813L302,128@5644L1176:LazyList.kt#428nma
+29	74@3490L38
+30	C(defaultLazyListBeyondBoundsItemCount):LazyList.android.kt#428nma
+29	C(rememberLazyListItemProviderLambda)N(state,content)42@1692L29,43@1733L748:LazyListItemProvider.kt#428nma
+30	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+31	CC(remember):SnapshotState.kt#9igjgp
+30	CC(remember):LazyListItemProvider.kt#9igjgp
+29	C(rememberLazyListSemanticState)N(state,isVertical)27@962L107:LazyListSemantics.kt#428nma
+30	CC(remember):LazyListSemantics.kt#9igjgp
+29	CC(rememberCoroutineScope)N(getContext)608@27648L68:Effects.kt#9igjgp
+30	CC(remember):Effects.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	CC(<get-current>):CompositionLocal.kt#9igjgp
+29	C(rememberLazyListMeasurePolicy)N(itemProviderLambda,state,contentPadding,reverseLayout,isVertical,beyondBoundsItemCount,horizontalAlignment,verticalAlignment,horizontalArrangement,verticalArrangement,coroutineScope,graphicsContext,stickyItemsPlacement)188@8087L9831:LazyList.kt#428nma
+30	CC(remember):LazyList.kt#9igjgp
+29	116@5260L166
+30	C(rememberLazyListBeyondBoundsState)N(state,beyondBoundsItemCount)28@1057L110:LazyListBeyondBoundsModifier.kt#428nma
+31	CC(remember):LazyListBeyondBoundsModifier.kt#9igjgp
+29	C(lazyLayoutSemantics)N(itemProviderLambda,state,orientation,userScrollEnabled,reverseScrolling):LazyLayoutSemantics.kt#wow0x6
+29	C(LazyLayout)N(itemProvider,modifier,prefetchState,measurePolicy)112@5805L34,114@5877L1376,114@5845L1408:LazyLayout.kt#wow0x6
+30	C(rememberUpdatedState)N(newValue)335@11760L37:SnapshotState.kt#9igjgp
+31	CC(remember):SnapshotState.kt#9igjgp
+30	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+31	CC(remember):ComposableLambda.kt#9igjgp
+30	C(LazySaveableStateHolderProvider)N(content)40@2007L7,41@2039L29,46@2234L91,43@2094L231,49@2399L19,49@2330L88:LazySaveableStateHolder.kt#wow0x6
+31	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	C(rememberSaveableStateHolder)57@2611L29,57@2555L85:SaveableStateHolder.kt#r2ddri
+32	*58@2715L7
+33	CC(remember):SaveableStateHolder.kt#9igjgp
+33	C(rememberSaveable)N(inputs,saver,init)182@8584L65:RememberSaveable.kt#r2ddri
+34	C(rememberSaveable)N(inputs,saver,key,init)80@3807L27,90@4177L7,92@4203L293,100@4582L59,100@4571L70:RememberSaveable.kt#r2ddri
+35	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+35	CC(<get-current>):CompositionLocal.kt#9igjgp
+35	CC(remember):RememberSaveable.kt#9igjgp
+35	CC(remember):RememberSaveable.kt#9igjgp
+35	C(SideEffect)N(effect):Effects.kt#9igjgp
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+31	CC(remember):LazySaveableStateHolder.kt#9igjgp
+31	C(rememberSaveable)N(inputs,saver,init)182@8584L65:RememberSaveable.kt#r2ddri
+32	C(rememberSaveable)N(inputs,saver,key,init)80@3807L27,90@4177L7,92@4203L293,100@4582L59,100@4571L70:RememberSaveable.kt#r2ddri
+33	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+33	CC(<get-current>):CompositionLocal.kt#9igjgp
+33	CC(remember):RememberSaveable.kt#9igjgp
+33	CC(remember):RememberSaveable.kt#9igjgp
+33	C(SideEffect)N(effect):Effects.kt#9igjgp
+31	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+32	CC(remember):ComposableLambda.kt#9igjgp
+31	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+32	
+33	
+34	C49@2401L15:LazySaveableStateHolder.kt#wow0x6
+35	CN(saveableStateHolder)115@5935L114,118@6086L101,137@6970L266,134@6843L404:LazyLayout.kt#wow0x6
+36	CC(remember):LazyLayout.kt#9igjgp
+36	CC(remember):LazyLayout.kt#9igjgp
+36	123@6419L404,123@6334L489
+37	122@6287L34
+38	C(rememberDefaultPrefetchScheduler):PrefetchScheduler.android.kt#wow0x6
+39	40@1441L7,41@1457L377
+40	CC(<get-current>):CompositionLocal.kt#9igjgp
+40	CC(remember):PrefetchScheduler.android.kt#9igjgp
+37	CC(remember):LazyLayout.kt#9igjgp
+37	C(DisposableEffect)N(keys,effect)265@12316L48:Effects.kt#9igjgp
+38	CC(remember)N(keys,calculation):Composables.kt#9igjgp
+36	CC(remember):LazyLayout.kt#9igjgp
+36	C(SubcomposeLayout)P(2,1)126@6106L27,127@6174L28,130@6330L436:SubcomposeLayout.kt#80mrfh
+37	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+37	C(rememberCompositionContext):Composables.kt#9igjgp
+38	
+37	
+37	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+38		0,648,1080,2361
+37	142@6823L34,142@6812L45
+38	CC(remember):SubcomposeLayout.kt#9igjgp
+38	C(SideEffect)N(effect):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,862,1080,969
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,1611,1080,1718
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,1504,1080,1611
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp
+0	
+1	
+2	
+3	C101@3940L244,101@3918L266:LazyLayoutItemContentFactory.kt#wow0x6
+4	94@3678L205
+5	C(SkippableItem)N(itemProvider,saveableStateHolder:c#foundation.lazy.layout.StableValue,index,key:c#foundation.lazy.layout.StableValue)125@4709L51,125@4676L84:LazyLayoutItemContentFactory.kt#wow0x6
+6	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+7	CC(remember):ComposableLambda.kt#9igjgp
+6	C(SaveableStateProvider)N(key,content)75@3305L35,76@3371L109,76@3349L131:LazySaveableStateHolder.kt#wow0x6
+7	C(SaveableStateProvider)N(key,content)71@3248L1083:SaveableStateHolder.kt#r2ddri
+8	CC(ReusableContent)N(key,content)143@5486L9:Composables.kt#9igjgp
+9	
+10	C72@3298L408,81@3719L200,86@3955L366,86@3932L389:SaveableStateHolder.kt#r2ddri
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(CompositionLocalProvider)N(values,content)369@16828L9:CompositionLocal.kt#9igjgp
+12	
+13	
+13	
+14	C126@4732L22:LazyLayoutItemContentFactory.kt#wow0x6
+15	C(Item)N(index,key)77@2960L150,77@2906L204:LazyListItemProvider.kt#428nma
+16	C(rememberComposableLambda)N(key,tracked,block)1371@35313L54:ComposableLambda.kt#9drcc
+17	CC(remember):ComposableLambda.kt#9igjgp
+16	C(LazyLayoutPinnableItem)N(key,index,pinnedItemList,content)51@2044L77,53@2219L7,54@2262L43,54@2231L74,55@2310L89:LazyLayoutPinnableItem.kt#wow0x6
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	CC(<get-current>):CompositionLocal.kt#9igjgp
+17	CC(remember):LazyLayoutPinnableItem.kt#9igjgp
+17	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+18	CC(remember):Effects.kt#9igjgp
+17	C(CompositionLocalProvider)N(value,content)389@17569L9:CompositionLocal.kt#9igjgp
+18	
+19	
+20	C*79@3059L27:LazyListItemProvider.kt#428nma
+21	CN(it)178@8834L22:LazyDsl.kt#428nma
+22	CN(n)*99@4518L125,97@4396L274:ComposeScreen.kt#puuhs2
+23	CC(remember):ComposeScreen.kt#9igjgp
+23	C(Text)N(text,modifier,color:c#ui.graphics.Color,autoSize,fontSize:c#ui.unit.TextUnit,fontStyle:c#ui.text.font.FontStyle,fontWeight,fontFamily,letterSpacing:c#ui.unit.TextUnit,textDecoration,textAlign:c#ui.text.style.TextAlign,lineHeight:c#ui.unit.TextUnit,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,onTextLayout,style)124@6409L698:Text.kt#uh7d8r
+24	119@6296L7
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	
+25	*122@6392L7
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+24	C(BasicText)N(text,modifier,style,onTextLayout,overflow:c#ui.text.style.TextOverflow,softWrap,maxLines,minLines,color,autoSize)104@5458L7,119@6129L7,121@6142L94,154@7432L41:BasicText.kt#423gt5
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	
+25	CC(<get-current>):CompositionLocal.kt#9igjgp
+25	C(BackgroundTextMeasurement)N(text,style,fontFamilyResolver)69@3215L7:BasicText.android.kt#423gt5
+26	CC(<get-current>):CompositionLocal.kt#9igjgp
+26	
+25	
+25	CC(Layout)P(1)122@4875L27,125@5041L333:Layout.kt#80mrfh
+26	C(<get-currentCompositeKeyHashCode>):Composables.kt#9igjgp
+26	
+26	CC(ReusableComposeNode)N(factory,update):Composables.kt#9igjgp
+27		0,1183,1080,1290
+11	CC(remember):SaveableStateHolder.kt#9igjgp
+11	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+12	CC(remember):Effects.kt#9igjgp
+7	CC(remember):LazySaveableStateHolder.kt#9igjgp
+7	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+8	CC(remember):Effects.kt#9igjgp
+4	CC(remember):LazyLayoutItemContentFactory.kt#9igjgp
+4	C(DisposableEffect)N(key1,effect)154@6616L47:Effects.kt#9igjgp
+5	CC(remember):Effects.kt#9igjgp

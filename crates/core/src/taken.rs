@@ -159,10 +159,56 @@ pub fn covering(
     .map(|w| cover(tree, w))
 }
 
-/// The first window over the front application window that is not the keyboard, an alert, a bar or the app's own.
+/// The first window over the front application window that is not the keyboard, an alert, a bar or the app's own,
+/// and that is worth saying to be over the screen.
 pub fn over_front(tree: &RawTree, screen: Size) -> Option<Cover> {
     let front = front_window(tree, screen)?;
-    over(tree, screen, front.id, |_| true).map(|w| cover(tree, w))
+    over(tree, screen, front.id, |w| !is_taskbar(tree, w, screen)).map(|w| cover(tree, w))
+}
+
+/// Takes the taskbar's elements out of a tree read from a display other than the phone's own, as a phone's own
+/// bars are left out. The window stays, so a tap into it is still not the app's. Android 17 draws that taskbar
+/// for a few seconds after a launch, and a saved flow read its going as the change a tap had made.
+pub fn leave_out_taskbar(tree: &mut RawTree) {
+    let screen = tree
+        .windows
+        .iter()
+        .fold(Size { w: 0.0, h: 0.0 }, |s, w| Size {
+            w: s.w.max(w.bounds.x + w.bounds.w),
+            h: s.h.max(w.bounds.y + w.bounds.h),
+        });
+    let bars: Vec<i32> = tree
+        .windows
+        .iter()
+        .filter(|w| is_taskbar(tree, w, screen))
+        .map(|w| w.id)
+        .collect();
+    if bars.is_empty() {
+        return;
+    }
+    let mut moved = vec![None; tree.nodes.len()];
+    let mut kept = Vec::with_capacity(tree.nodes.len());
+    for (i, mut node) in std::mem::take(&mut tree.nodes).into_iter().enumerate() {
+        if !bars.contains(&node.window) {
+            node.parent = node.parent.and_then(|p| moved[p]);
+            moved[i] = Some(kept.len());
+            kept.push(node);
+        }
+    }
+    tree.nodes = kept;
+}
+
+/// A bar along the bottom that holds Back and Home, or nothing to read or act on yet. Android 17 draws its
+/// launcher's taskbar so on a display other than the phone's own for a few seconds after a launch (API 37). It is
+/// that display's navigation bar, so no reply calls it a cover; a tap into it is still not the app's.
+fn is_taskbar(tree: &RawTree, w: &RawWindow, screen: Size) -> bool {
+    if !(w.kind == "system" && scope::is_bottom_bar(w, screen)) {
+        return false;
+    }
+    let own = || tree.nodes.iter().filter(|n| n.window == w.id);
+    let holds = |id: &str| own().any(|n| n.resource_id.as_deref().is_some_and(|r| r.ends_with(id)));
+    (holds(":id/back") && holds(":id/home"))
+        || !own().any(|n| n.label.is_some() || !n.actions.is_empty())
 }
 
 /// The first system window over the front application window, as `over_front` judges one, and where it lies.
@@ -316,6 +362,76 @@ mod tests {
 
     fn here(x: f32, y: f32) -> Vec<Point> {
         vec![Point { x, y }]
+    }
+
+    /// An app on a lane's display, with `launcher` as the nodes of the launcher's window along its bottom.
+    fn lane_under(launcher: &str) -> RawTree {
+        android(&format!(
+            r#"{{"windows":[{{"id":9,"type":"system","package":"com.google.android.apps.nexuslauncher","layer":2,"bounds":[0,867,411,923]}},
+                {{"id":1,"type":"application","package":"com.example","layer":0,"bounds":[0,0,411,923]}}],
+                "nodes":[{{"p":-1,"w":1,"cls":"android.widget.TextView","text":"Row","b":[0,100,360,150],"f":"vVe"}},{launcher}]}}"#
+        ))
+    }
+
+    #[test]
+    fn the_taskbar_a_second_display_gets_after_a_launch_is_not_said_to_be_over_the_app() {
+        let screen = Size { w: 411.0, h: 923.0 };
+        let button = |id: &str, x: u32| {
+            format!(
+                r#"{{"p":-1,"w":9,"cls":"android.widget.ImageView","id":"com.google.android.apps.nexuslauncher:id/{id}","b":[{x},873,{},917],"f":"vVe","a":["tap"]}}"#,
+                x + 44
+            )
+        };
+        let bar = lane_under(&format!("{},{}", button("back", 183), button("home", 251)));
+        assert_eq!(over_front(&bar, screen), None);
+        assert!(
+            covering(&bar, screen, &here(200.0, 890.0), None).is_some(),
+            "a tap there presses Back"
+        );
+        let filling = lane_under(
+            r#"{"p":-1,"w":9,"cls":"android.widget.FrameLayout","b":[0,867,411,923],"f":"vVe"}"#,
+        );
+        assert_eq!(over_front(&filling, screen), None);
+        let banner = lane_under(
+            r#"{"p":-1,"w":9,"cls":"android.widget.Button","text":"Set as default","b":[0,867,411,923],"f":"vVe","a":["tap"]}"#,
+        );
+        assert!(over_front(&banner, screen).is_some());
+    }
+
+    #[test]
+    fn a_second_displays_taskbar_gives_no_elements_and_a_tap_into_it_is_still_covered() {
+        let item = |id: &str, desc: &str, x: u32| {
+            format!(
+                r#"{{"p":0,"w":9,"cls":"android.widget.ImageView",{id}"desc":"{desc}","b":[{x},873,{},917],"f":"vVe","a":["tap"]}}"#,
+                x + 44
+            )
+        };
+        let nav =
+            |name: &str| format!(r#""id":"com.google.android.apps.nexuslauncher:id/{name}","#);
+        let mut tree = RawTree::from_android_json(
+            &format!(
+                r#"{{"windows":[{{"id":1,"type":"application","package":"com.app","layer":1,"bounds":[0,0,411,923]}},{{"id":9,"type":"system","package":"com.google.android.apps.nexuslauncher","layer":2,"bounds":[0,867,411,923]}}],
+                "nodes":[{{"p":-1,"w":9,"cls":"android.widget.FrameLayout","b":[0,867,411,923],"f":"vVe"}},{},{},{},
+                {{"p":-1,"w":1,"cls":"android.widget.ScrollView","b":[0,100,411,800],"f":"vVeS"}},
+                {{"p":4,"w":1,"cls":"android.widget.TextView","text":"Row","b":[0,100,360,150],"f":"vVe"}}]}}"#,
+                item(&nav("back"), "Back", 183),
+                item(&nav("home"), "Home", 251),
+                item("", "Phone", 127),
+            ),
+            Scale { density: 1.0 },
+        )
+        .unwrap();
+        leave_out_taskbar(&mut tree);
+        let labels: Vec<_> = tree.nodes.iter().filter_map(|n| n.label.clone()).collect();
+        assert_eq!(labels, ["Row"]);
+        assert_eq!(
+            tree.nodes[1].parent,
+            Some(0),
+            "the app's nodes keep their parents"
+        );
+        let screen = Size { w: 411.0, h: 923.0 };
+        assert_eq!(over_front(&tree, screen), None);
+        assert!(covering(&tree, screen, &here(200.0, 890.0), None).is_some());
     }
 
     #[test]

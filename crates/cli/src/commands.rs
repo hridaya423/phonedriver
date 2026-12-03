@@ -483,6 +483,10 @@ pub(crate) enum Verb {
         /// A value for a blank of the path, as `replay --var`.
         #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var, requires = "path")]
         vars: Vec<(String, String)>,
+        /// Start a debuggable Jetpack Compose app again with phonedriver's reader in it, so `snapshot --source` and
+        /// `where` name each Compose element's file and line (Android 10 or later).
+        #[arg(long, conflicts_with_all = ["jump", "path"])]
+        source: bool,
     },
     /// Open a web link or deep link in the app that handles it.
     Open {
@@ -1963,8 +1967,8 @@ fn secret_text(verb: &Verb) -> Result<Option<String>, String> {
 
 fn read_secret() -> Result<String, String> {
     let text = match std::env::var("PHONEDRIVER_SECRET") {
-        Ok(t) => t,
-        Err(_) => {
+        Ok(t) if !t.is_empty() => t,
+        _ => {
             let mut buf = String::new();
             std::io::stdin()
                 .read_to_string(&mut buf)
@@ -1981,7 +1985,7 @@ fn secret_of(text: &str) -> Result<String, String> {
         .or_else(|| text.strip_suffix('\n'))
         .unwrap_or(text);
     if secret.is_empty() {
-        return Err("the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is not set; nothing was typed\nexample: echo -n \"$PW\" | phonedriver type --secret --into @e3".into());
+        return Err("the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is empty or not set; nothing was typed\nexample: echo -n \"$PW\" | phonedriver type --secret --into @e3".into());
     }
     Ok(secret.to_string())
 }
@@ -2126,6 +2130,7 @@ async fn execute_verb(
             path: Some(name),
             vars,
             jump: _,
+            source: _,
         } => {
             let folder = g.folder.as_deref().unwrap_or(".".as_ref());
             let found = client.call("build", with(json!({"app": app}))).await?;
@@ -4339,11 +4344,15 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             grant,
             restart,
             jump,
+            source,
             ..
         } => {
             let mut a = json!({"kind": "launch", "app": app, "grant": grant, "restart": restart});
             if let Some(name) = jump {
                 a["jump"] = json!(name);
+            }
+            if *source {
+                a["source"] = json!(true);
             }
             a
         }

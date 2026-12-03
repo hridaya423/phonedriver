@@ -45,6 +45,28 @@ fn refused(detail: String) -> Error {
     Error::Refused { detail }
 }
 
+/// The app processes (`serial app pid`) whose log named no Dart VM service and no React Native library and that no
+/// Metro listed: their next source read goes straight to the APK and the Compose reader, skipping the Metro probe,
+/// which cost about 300 ms on win-pc (decision D873). A Flutter engine an app starts later still shows in its log.
+fn plain() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static PLAIN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    PLAIN.get_or_init(Default::default)
+}
+
+/// Keeps `process` (`serial app pid`) in place of the app's earlier process on that device.
+fn keep(plain: &mut std::collections::HashSet<String>, process: String) {
+    if let Some((app, _)) = process.rsplit_once(' ') {
+        plain.retain(|p| p.rsplit_once(' ').is_none_or(|(a, _)| a != app));
+    }
+    plain.insert(process);
+}
+
+fn pid_of(log: &str) -> Option<&str> {
+    let pid = log.lines().next()?.strip_prefix("pid ")?.trim();
+    (!pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())).then_some(pid)
+}
+
 fn no_inspector(app: &str) -> Error {
     refused(format!(
         "{app} gives no source lines: its Dart VM service has no widget inspector, as in a profile or release build. A debug build gives them (`flutter run --debug`)"
@@ -67,7 +89,7 @@ pub async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
         .shell(
             serial,
             &format!(
-                "p=$(pidof {name}); [ -n \"$p\" ] && logcat -d -v raw --pid=${{p%% *}} -s flutter:I nativeloader:D"
+                "p=$(pidof {name}); echo \"pid ${{p%% *}}\"; [ -n \"$p\" ] && logcat -d -v raw --pid=${{p%% *}} -s flutter:I nativeloader:D"
             ),
         )
         .await?
@@ -76,10 +98,20 @@ pub async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
         // Seen on the API 37 emulator: the platform logs `nativeloader: Load …/libreactnative.so` at a React Native
         // app's start, bundled or dev.
         let known = log.contains("/libreactnative.so");
-        return match crate::react_native::sight(adb, serial, app, known).await? {
-            Some(sight) => Ok(sight),
-            None => crate::native::sight(adb, serial, app).await,
-        };
+        let process = pid_of(&log).map(|pid| format!("{serial} {name} {pid}"));
+        let seen = !known
+            && process
+                .as_ref()
+                .is_some_and(|p| plain().lock().is_ok_and(|k| k.contains(p)));
+        if !seen {
+            if let Some(sight) = crate::react_native::sight(adb, serial, app, known).await? {
+                return Ok(sight);
+            }
+            if let (Some(process), Ok(mut k)) = (process, plain().lock()) {
+                keep(&mut k, process);
+            }
+        }
+        return crate::native::sight(adb, serial, app).await;
     };
     let mut s = adb
         .open_tcp(serial, service.port)
@@ -343,6 +375,28 @@ pub(crate) mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
     const CODE: &str = "s3cr3tC0de=";
+
+    #[test]
+    fn a_plain_app_s_process_is_kept_until_the_app_runs_as_another() {
+        assert_eq!(pid_of("pid 4242\nI flutter: x"), Some("4242"));
+        assert_eq!(pid_of("pid \n"), None);
+        assert_eq!(pid_of("4242"), None);
+        let mut plain = std::collections::HashSet::new();
+        keep(&mut plain, "emulator-5554 dev.x 4242".into());
+        keep(&mut plain, "emulator-5554 dev.y 77".into());
+        keep(&mut plain, "emulator-5556 dev.x 4242".into());
+        keep(&mut plain, "emulator-5554 dev.x 5151".into());
+        let mut left: Vec<&str> = plain.iter().map(String::as_str).collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "emulator-5554 dev.x 5151",
+                "emulator-5554 dev.y 77",
+                "emulator-5556 dev.x 4242"
+            ]
+        );
+    }
 
     #[test]
     fn the_service_is_the_last_line_the_app_logged_and_a_line_that_is_not_one_is_none() {

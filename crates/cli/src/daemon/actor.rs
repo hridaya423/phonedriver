@@ -10,8 +10,8 @@ use std::time::Duration;
 use base64::Engine;
 use phonedriver_core::device::{
     App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent,
-    DisplayMode, FrameRef, Gesture, Key, LogRequest, Quality, ScreenState, ShellRequest, TextInput,
-    TimedPoint, Url, lane_of,
+    DisplayMode, FrameRef, Gesture, Key, LogReply, LogRequest, Quality, ScreenState, ShellRequest,
+    TextInput, TimedPoint, Url, lane_of,
 };
 use phonedriver_core::diff::{Change, DiffOrFull, Field, diff, drop_echo, drop_set};
 use phonedriver_core::element::{Actions, Element, ElementState, Ref, Role, Source};
@@ -498,6 +498,7 @@ pub fn spawn(
         asked: Vec::new(),
         owed: None,
         stuck: None,
+        crashes_said: Default::default(),
         apps: Arc::default(),
         reshaped: None,
         leaving: None,
@@ -770,6 +771,8 @@ struct Actor {
     owed: Option<Crashed>,
     /// The app of this call that was declared unanswering: nothing more of its screen is read (decision D834).
     stuck: Option<Crashed>,
+    /// The crashes read from the log that a reply has named, by app and process.
+    crashes_said: HashSet<(String, u32)>,
     /// The apps this connection's device listed, kept for names it holds exactly (`app_named`). The list read at
     /// connect for the header's app names fills it.
     apps: Arc<std::sync::Mutex<Option<Vec<App>>>>,
@@ -1779,7 +1782,23 @@ impl Actor {
                 self.perf_end(s, perf, reply).await
             }
             Call::Wait(p) => {
-                let mut done = self.wait(s, p).await?;
+                let began = Instant::now();
+                self.owed = None;
+                let mut done = match self.wait(s, p).await {
+                    Ok(done) => {
+                        if let Some(c) = &done.crashed {
+                            self.said(c, began);
+                        }
+                        done
+                    }
+                    Err(e) => {
+                        if let Some(c) = self.owed.take() {
+                            self.said(&c, began);
+                            self.settles.push(json!({"fault": c}));
+                        }
+                        return Err(e);
+                    }
+                };
                 done.observation.empty = nothing_to_act_on(s);
                 to_value(done)
             }

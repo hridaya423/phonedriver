@@ -87,7 +87,8 @@ fn after_transport_info(line: &str) -> &str {
 fn link(line: &str, missing: &mut Vec<String>) -> Option<NetworkLink> {
     let id: u32 = between(line, "network{", '}')?.parse().ok()?;
     let info = between(line, "ni{", '}')?;
-    if info.split_whitespace().nth(1) != Some("CONNECTED") {
+    // Android 8 prints `ni{[type: WIFI[], state: CONNECTED/CONNECTED, ...]}`, newer releases `ni{WIFI CONNECTED ...}`.
+    if info.split_whitespace().nth(1) != Some("CONNECTED") && !info.contains("state: CONNECTED/") {
         return None;
     }
     let mut link = NetworkLink {
@@ -113,7 +114,7 @@ fn link(line: &str, missing: &mut Vec<String>) -> Option<NetworkLink> {
     if link.is_vpn() {
         match info.split_once("extra: VPN:") {
             Some((_, owner)) if !owner.trim().is_empty() => {
-                link.owner = Some(owner.trim().to_string());
+                link.owner = owner.split(',').next().map(|o| o.trim().to_string());
             }
             _ => missing.push(format!("owner of VPN network {id}")),
         }
@@ -161,6 +162,18 @@ mod tests {
         assert_eq!(wifi.dns, ["10.0.2.3"]);
         assert!(!view.vpn_up());
         assert_eq!(view.brief(), "cellular, wifi (default)");
+    }
+
+    #[test]
+    fn android_8s_dump_lists_its_connected_networks() {
+        let view = parse(&output(
+            include_str!("../tests/fixtures/dumpsys_connectivity_api26.txt"),
+            NULLS,
+        ));
+        assert_eq!(view.brief(), "wifi (default), cellular");
+        let wifi = &view.networks[0];
+        assert_eq!(wifi.interface.as_deref(), Some("wlan0"));
+        assert_eq!(wifi.dns, ["10.0.2.3"]);
     }
 
     #[test]
