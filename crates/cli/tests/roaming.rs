@@ -689,7 +689,7 @@ async fn a_silent_unrelated_device_never_delays_a_named_call() {
     quickly(&source, "emulator-5558").await;
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn an_agent_stream_closed_by_a_dying_connection_is_waited_for_like_a_drop() {
     let fake = Fake::new().await;
     let one = fake.android(EMULATOR, "boot-a");

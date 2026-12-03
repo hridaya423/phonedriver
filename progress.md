@@ -9361,3 +9361,9 @@ All on win-pc at `c3eba1c5`.
 - verify-approval-guard: `PROPTEST_CASES=60 --test all guard_property::` 17 passed (648 s); break B1 failed 5 of 17, B12 failed 1 of 17.
 - verify-secrets: `--test all secret_property::` 4 passed, `--lib secrets` 7 passed; breaks B1 and B3 failed the property.
 - The Mac mini and Linux were not run on this tree.
+
+## 2026-12-03: `roaming-fix`, v0.2.0 merged, and the reviewer's s4 live
+
+- Merged local `v0.2.0` twice, `3a58b04c` and then `d4c25452` (it moved meanwhile). The code merged without conflicts; D915's run-again clock and D934's batch steps are both in `actor.rs` and `actor/wait.rs`.
+- **s4 live**, on `f8ca1de0` before the merges, `emulator-5554` as the device behind both proxies and `emulator-5570` as the other one, both held for one sitting of 10 min with the orchestrator's yes: 6 runs, each with the allow answered after the second proxy was repointed, the idle `snapshot --device` variant and the new-transport variant. Orders per guest were 0 and 0 in all 18; the tap and each snapshot were refused with `no device`. Control with nothing repointed: 1 order.
+- **Mac mini, whole run on `aee61f8e`**: 2489 passed, 1 failed, 124 ignored. `roaming::an_agent_stream_closed_by_a_dying_connection_is_waited_for_like_a_drop` ran over real sockets on a paused clock, which jumped to adb's 60 s limit while a reply was still in flight. It now runs on the real clock.
