@@ -23,7 +23,7 @@ fn fixture(name: &str, source: &str) -> Value {
 }
 
 fn rendered(wire: &Value) -> (String, Vec<String>, bool) {
-    let tree = map::raw_tree(wire, SCREEN).unwrap();
+    let tree = map::raw_tree(wire.clone(), SCREEN).unwrap();
     let nodes = prune(&tree);
     let refs = RefTable::default().assign(&tree, &nodes);
     let windows = tree.windows.iter().map(|w| w.kind.clone()).collect();
@@ -78,7 +78,7 @@ fn the_testbeds_text_tab_with_the_keyboards_suggestions_renders_the_same_lines_t
 {
     same("keyboard");
     let top = |wire: &Value| {
-        let tree = map::raw_tree(wire, SCREEN).unwrap();
+        let tree = map::raw_tree(wire.clone(), SCREEN).unwrap();
         let keyboard = tree.windows.iter().find(|w| w.kind == "input_method");
         keyboard.unwrap().bounds.y
     };

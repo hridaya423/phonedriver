@@ -378,6 +378,12 @@ impl RawTree {
         Self::from_wire(wire, Scale { density: 1.0 }, Platform::Ios)
     }
 
+    /// [`RawTree::from_ios_json`] for a reply already parsed, whose strings move into the tree.
+    pub fn from_ios_value(value: serde_json::Value) -> Result<RawTree, ParseError> {
+        let wire = WireTree::deserialize(value)?;
+        Self::from_wire(wire, Scale { density: 1.0 }, Platform::Ios)
+    }
+
     fn from_wire(wire: WireTree, scale: Scale, platform: Platform) -> Result<RawTree, ParseError> {
         let windows = wire
             .windows
@@ -1092,5 +1098,30 @@ mod tests {
             }
         );
         assert_eq!(t.nodes[1].source_id, None);
+    }
+
+    #[test]
+    fn an_ios_tree_read_from_a_parsed_value_is_the_tree_read_from_its_text() {
+        let fixtures = [
+            include_str!("../tests/fixtures/ios/safari_form.json"),
+            include_str!("../tests/fixtures/ios/safari_hn.json"),
+            include_str!("../tests/fixtures/ios/settings_autolock_ios27.json"),
+            include_str!("../tests/fixtures/ios/testbed_form.json"),
+            include_str!("../tests/fixtures/ios/testbed_main.json"),
+            r#"{"nodes":[{"p":-1,"cls":"XCUIElementTypeButton","text":"x","b":[0.1,20.333,44.5,10.75],"f":"vVe"}]}"#,
+        ];
+        for json in fixtures {
+            let value: serde_json::Value = serde_json::from_str(json).unwrap();
+            assert_eq!(
+                RawTree::from_ios_value(value).unwrap(),
+                RawTree::from_ios_json(json).unwrap()
+            );
+        }
+        let bad = serde_json::json!({"nodes": [{"p": 3, "b": [0, 0, 1, 1]}]});
+        assert!(matches!(
+            RawTree::from_ios_value(bad),
+            Err(ParseError::BadParent { .. })
+        ));
+        assert!(RawTree::from_ios_value(serde_json::json!({"nodes": 7})).is_err());
     }
 }

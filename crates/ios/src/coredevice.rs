@@ -1156,7 +1156,7 @@ impl Device for CoreDevice {
     async fn tree(&self) -> Result<RawTree> {
         let screen = self.look_at_display(Duration::ZERO).await?.screen();
         let unread = match self.read_elements(screen).await {
-            Ok(reply) => match map::raw_tree(&reply, screen) {
+            Ok(reply) => match map::raw_tree(reply, screen) {
                 Ok(tree) => return Ok(tree),
                 Err(_) => None,
             },

@@ -154,7 +154,7 @@ mod tests {
     }
 
     fn labels(reply: &Value) -> Vec<String> {
-        let tree = crate::map::raw_tree(reply, Size { w: 402.0, h: 874.0 }).unwrap();
+        let tree = crate::map::raw_tree(reply.clone(), Size { w: 402.0, h: 874.0 }).unwrap();
         phonedriver_core::prune::prune(&tree)
             .into_iter()
             .filter_map(|n| n.label)

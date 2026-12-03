@@ -23,6 +23,8 @@
 //                                                          "unlisted": a hit test found what the walk left out}
 //                                                          A bar the walk finds empty holds what hit tests across
 //                                                          its middle find in it.
+//   {"op":"front"}                                         {"app":{"bundle_id","pid"}}: the frontmost app alone,
+//                                                          one attribute read where a tree reads every element
 //   {"op":"banner","x":200,"y":70}                         {"covered","frame":[x,y,w,h]}: whether a notification
 //                                                          banner covers the point, and its card
 //   {"op":"hit","x":200,"y":400}                           {"frame":[x,y,w,h]?}: the element a hit test finds there
@@ -269,19 +271,23 @@ static NSString *PUSetupTranslator(void)
     return nil;
 }
 
-static NSDictionary *PUAXAttributes(id translation, NSString *token)
+static NSDictionary *PUAXAttributesOf(id translation, NSString *token, NSArray *attributes)
 {
     [translation setValue:token forKey:@"bridgeDelegateToken"];
     id request = ((id (*)(id, SEL, id))objc_msgSend)(NSClassFromString(@"AXPTranslatorRequest"),
                                                       sel_registerName("requestWithTranslation:"), translation);
     ((void (*)(id, SEL, unsigned long long))objc_msgSend)(request, sel_registerName("setRequestType:"), 5);
-    // 61 element type, 33 label, 53 value, 25 identifier, 21 frame, 27 enabled, 30 selected, 28 focused,
-    // 42 placeholder, 8 children, 6 bundle ID, 45 role, 1 activation point, 77 traits, 12 window number.
-    [request setValue:@{@"attributes": @[@61, @33, @53, @25, @21, @27, @30, @28, @42, @8, @6, @45, @1, @77, @12]}
-               forKey:@"parameters"];
+    [request setValue:@{@"attributes": attributes} forKey:@"parameters"];
     id response = PUAskDevice(request);
     id data = response ? PUSend(response, "resultData") : nil;
     return [data isKindOfClass:NSDictionary.class] ? data : nil;
+}
+
+static NSDictionary *PUAXAttributes(id translation, NSString *token)
+{
+    // 61 element type, 33 label, 53 value, 25 identifier, 21 frame, 27 enabled, 30 selected, 28 focused,
+    // 42 placeholder, 8 children, 6 bundle ID, 45 role, 1 activation point, 77 traits, 12 window number.
+    return PUAXAttributesOf(translation, token, @[@61, @33, @53, @25, @21, @27, @30, @28, @42, @8, @6, @45, @1, @77, @12]);
 }
 
 static NSString *PUText(id value)
@@ -376,11 +382,9 @@ static void PUFillBar(NSUInteger bar, NSString *token, NSMutableArray *nodes, NS
     }
 }
 
-// The frontmost app's tree. The first read after the Simulator booted can find no application yet.
-static NSDictionary *PUTree(void)
+// The frontmost application. The first read after the Simulator booted can find none yet.
+static id PUFrontApp(NSString *token)
 {
-    if (!PUTranslator) return @{@"ok": @NO, @"error": @"the accessibility translator is not available"};
-    NSString *token = [NSUUID UUID].UUIDString;
     id app = nil;
     uint64_t deadline = PUNowMs() + 3000;
     while (!app && PUNowMs() < deadline) {
@@ -388,6 +392,28 @@ static NSDictionary *PUTree(void)
             PUTranslator, sel_registerName("frontmostApplicationWithDisplayId:bridgeDelegateToken:"), 0, token);
         if (!app) usleep(50000);
     }
+    return app;
+}
+
+// Which app is in front, from its application element alone: a tree read walks every element to say the same.
+static NSDictionary *PUFront(void)
+{
+    if (!PUTranslator) return @{@"ok": @NO, @"error": @"the accessibility translator is not available"};
+    NSString *token = [NSUUID UUID].UUIDString;
+    id app = PUFrontApp(token);
+    if (!app) return @{@"ok": @NO, @"error": @"the Simulator reports no frontmost application"};
+    NSDictionary *a = PUAXAttributesOf(app, token, @[@6]);
+    if (!a) return @{@"ok": @NO, @"error": @"the frontmost application answered no attributes"};
+    int pid = ((int (*)(id, SEL))objc_msgSend)(app, sel_registerName("pid"));
+    return @{@"ok": @YES, @"app": @{@"bundle_id": PUText(a[@6]) ?: @"", @"pid": @(pid)}};
+}
+
+// The frontmost app's tree.
+static NSDictionary *PUTree(void)
+{
+    if (!PUTranslator) return @{@"ok": @NO, @"error": @"the accessibility translator is not available"};
+    NSString *token = [NSUUID UUID].UUIDString;
+    id app = PUFrontApp(token);
     if (!app) return @{@"ok": @NO, @"error": @"the Simulator reports no frontmost application"};
     NSMutableArray *nodes = [NSMutableArray array];
     NSString *bundle = nil;
@@ -765,6 +791,8 @@ int main(int argc, const char *argv[])
                     answer = PUPressButton(request[@"name"]);
                 } else if ([request[@"op"] isEqual:@"tree"]) {
                     answer = PUTree();
+                } else if ([request[@"op"] isEqual:@"front"]) {
+                    answer = PUFront();
                 } else if ([request[@"op"] isEqual:@"set_value"]) {
                     answer = PUSetValue(request);
                 } else if ([request[@"op"] isEqual:@"banner"]) {

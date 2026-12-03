@@ -876,7 +876,7 @@ mod tests {
                 "{wire}"
             );
             let tree = crate::map::raw_tree(
-                &t.wire,
+                t.wire,
                 phonedriver_core::geometry::Size { w: 400.0, h: 800.0 },
             )
             .unwrap();
@@ -927,7 +927,7 @@ mod tests {
         ];
         let t = translate(&read("dev.phonedriver.testbed", with_keys(nodes))).unwrap();
         let tree = crate::map::raw_tree(
-            &t.wire,
+            t.wire,
             phonedriver_core::geometry::Size { w: 400.0, h: 800.0 },
         )
         .unwrap();
