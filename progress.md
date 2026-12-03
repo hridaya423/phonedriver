@@ -8459,3 +8459,9 @@ Seen, not fixed:
 - Also passed with nothing installed: `type --mode paste` into Settings' search (`ok typed into @e10 · verified`, results in the tree, clipboard empty afterwards; checklist 6), which failed in November.
 - Found, not fixed: on the runner tier `launch --restart` of the test iPhone replies `ok restarted` and the testbed logs no new process, only background and foreground.
 - Not run: Wi-Fi (checklist 13). usbmuxd lists the phone on USB only, and `ios wifi on` is a setting that needs a yes first.
+
+## coredevice: v0.2.0 (c0da817f) merged, whole run and the phone again, 2026-12-03
+
+- Whole run on bcafd7d7. win-pc, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios`: 413, 1477, 197, 17, 438, 7, 344, 6, 30, 33 passed, 0 failed; workspace clippy `-D warnings` clean; SDK `generate.mjs --check` exit 0, tools 4, TypeScript 58, Python 59 passed. Mac mini, `-p phonedriver -p phonedriver-ios -p phonedriver-video -p phonedriver-core`: 419, 1502, 438, 7, 353, 6, 34, 34 passed, 0 failed; clippy clean. Packaging 20/20, `cargo fmt --all --check` clean.
+- On the test iPhone with that build, nothing installed: tap by ref 20/20; `press home` 10/10; `launch --restart` 10/10; alert 3/3; keyboard; scroll to Row 60 3/3 (13.7 s); paste, auto and `--append --submit` verified; `--mode keys` capitalised `ok` after `! ` as before; secret verified, in no file of the home, not on the clipboard; first typing of 10 new daemons 10/10 exact; `press landscape` and `portrait`; the busy tab's screenshot clean.
+- Seen once, cause not found: one `tap` about 40 s into a daemon, after rotation steps, answered `device ... disconnected` as its touch was sent; the next call worked. 1 of 1101 acts in this session's traces; 0 in 18 more rounds of that sequence and variants of it. The reply and `daemon.log` do not keep the transport's own error.

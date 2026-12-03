@@ -8506,14 +8506,14 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Question.** Should an iOS 27 device be driven with nothing installed by default? The bar: the jobs the runner tier passes also pass with nothing installed, and where both pass, the reply of a tap, a `snapshot`, typing and `press home` are at least as fast.
 
-**Measured.** One build (2af37559), one phone (iPhone 13 Pro Max, iOS 27.0.1, cable), the same afternoon's screens, `PHONEDRIVER_IOS_TIER=coredevice` against `runner`. Wall time of the command, medians.
+**Measured.** One phone (iPhone 13 Pro Max, iOS 27.0.1, cable), the build at 2af37559 and again at bcafd7d7 with v0.2.0 at c0da817f merged, `PHONEDRIVER_IOS_TIER=coredevice` against `runner`. Wall time of the command, medians.
 
 | job | nothing installed | runner |
 |---|---|---|
-| `tap @ref`, 20 buttons, each logged once by the testbed | 20/20, 1.65 s | 20/20, 1.37 s and 1.48 s (two runs) |
-| `snapshot`, testbed buttons, 20 | 36 elements, 0.73 s | 35 elements, 0.22 s and 0.27 s |
-| `snapshot`, Settings' first page, 10 | 11 elements, 0.37 s | 18 elements, 0.26 s and 0.33 s |
-| `press home`, 10 | 10/10, 2.76 s | 10/10, 2.17 s |
+| `tap @ref`, 20 buttons, each logged once by the testbed | 20/20 in each of 3 runs, 1.65, 1.41 and 1.65 s | 20/20 in each of 3 runs, 1.37, 1.48 and 1.35 s |
+| `snapshot`, testbed buttons, 20 | 36 elements, 0.73 and 0.72 s | 35 elements, 0.22, 0.27 and 0.24 s |
+| `snapshot`, Settings' first page, 10 | 11 elements, 0.37 s (twice) | 18 elements, 0.26, 0.33 and 0.28 s |
+| `press home`, 10 | 10/10, 2.76 and 2.77 s | 10/10, 2.17 and 2.14 s |
 | `type` (its default mode), non-ASCII into a field | verified, 2.2 s | verified, 2.2 s |
 | `type --mode paste` | verified, 1.6 s | verified, 2.3 s and 2.7 s |
 | `type --mode keys` of text with a lower-case letter that starts a sentence | `NOT verified`: iOS capitalised it, as it does for a hardware keyboard | verified |
@@ -8526,7 +8526,7 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Choice.** No change to D145: the runner when it can be had, nothing installed when it cannot.
 
-**Why.** Four of the bar's items fail: the tap's reply, `snapshot` and `press home` are slower, and `--mode keys` does not keep lower case at the start of a sentence. The tree of Settings also lacks the scrolling list's own element and the page title.
+**Why.** `snapshot` takes two to three times as long, `press home` 0.6 s longer, and `--mode keys` does not keep lower case at the start of a sentence. The tap's reply is slower too, though one of its three runs fell inside the runner's range. The tree of Settings also lacks the scrolling list's own element and the page title.
 
 **Rejected.** Making it the default for what it does better (no 7-day signing expiry, paste, a real restart): an agent pays for the slower read after every action.
 
