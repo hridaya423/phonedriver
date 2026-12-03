@@ -8694,6 +8694,8 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Measured** on 2026-12-03 before the last two: a tap's settle ran 30.4 s after the connection it used was gone, and a `wait` with a 30 s limit took 60.4 s to move.
 
+**Live** after the merge with D740 and D741 (API 37 emulator, two connections): 8 taps cut while they ran each failed `interrupted` naming the move, with one tap in the app's log; 10 `type`s cut while they ran each answered `ok` from the field, with the text in the log once.
+
 ## D822. The reply that follows a move names it (2026-12-03, #11)
 
 **Choice.** The first reply after a device or lane was opened over another connection ends its summary with `moved from emulator-5558 to 127.0.0.1:5559` (`--json`: `moved`), once. If the hidden screen it had is not the one it has now, the line says the agent did not outlive the move and the screen is new and empty, so a lane that lost its apps never looks as if it kept them.

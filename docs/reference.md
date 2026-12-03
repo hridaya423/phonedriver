@@ -540,7 +540,14 @@ android:emulator-5566 is also connected as 127.0.0.1:5567
 When the connection in use goes and another is there, the session carries on over it: refs, the lease and a lane's hidden screen with the apps on it are as they were, and the first reply afterwards ends with `moved from emulator-5566 to 127.0.0.1:5567` (`--json`: `moved`). A call that only looks, or that had sent the device nothing yet, is carried out over the other connection. One that may have reached the device is not sent twice: a `type` is answered by its field, as in [A connection adb drops](#a-connection-adb-drops), and anything else fails `interrupted` (exit code 4) and says so:
 
 ```
-error: the connection to android:emulator-5570 dropped during this tap (device android:emulator-5570 disconnected): it may or may not have landed, and it is not sent again; moved from 127.0.0.1:5571 to emulator-5570
+error: the connection to android:emulator-5558 dropped during this tap (device android:emulator-5558 disconnected): it may or may not have landed, and it is not sent again; moved from 127.0.0.1:5559 to emulator-5558
+hint: Run `phonedriver snapshot` to see what landed, and run the call again only if it did not.
+```
+
+A `type` cut the same way answered:
+
+```
+ok typed into @e32 · the connection dropped, and the field already held the text · moved from emulator-5558 to 127.0.0.1:5559 · verified
 ```
 
 A connection that stalls without closing, as Wi-Fi does when a phone walks away, is given up after about 5 s of a call waiting on it, when another connection of the phone still answers. The move waits for the new connection's first picture: on API 37 emulators on a Windows PC it took about 0.15 s on a quiet one and 1 to 2 s, once 9 s, with the guest load between 5 and 10. If the agent did not survive (more than 10 s with no connection), the line adds that the hidden screen is new and empty. With one connection nothing changes: a drop is retried as before.
