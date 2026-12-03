@@ -9745,3 +9745,43 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Proof.** Live, iOS 27.0, three pages opened and turned both ways: 0.7 to 0.8 s each, where the same turns took 60.3 to 60.5 s; `type --into` on the turned page verified. On an iOS 26.5 Simulator the new `device_live::a_device_turns_without_waiting_for_a_page_safari_opened_to_go_idle` passed with the old runner too, so it did not reproduce the wait there; D78's `landscape_turns_an_app_that_can_turn_and_portrait_turns_it_back` and `a_tap_lands_in_an_upright_app_on_a_device_turned_on_its_side` pass with the new turn.
 
 **Limits.** Not run on a physical iPhone or iPad. Another call that XCTest makes wait for an idle app was not looked for.
+
+## D913. A launcher's three-button navigation bar is left out of the phone's own display (2026-12-03, amends D784 and D827)
+
+**Observed** (API 37 emulator, three-button navigation). Android 17 draws the navigation bar in the launcher's window, which the agent does not know as a system bar. Every snapshot of every app began `@e1 image "Back"`, `@e2 image "Home"`, `@e3 image "Recents"`; `wait "Home"` and `wait "Back"` answered `ok "Home" appeared` on an app with neither, so an app's own Home tab or Back button could not be named without the bar's; and every missed target said `a the home screen window covers part of the screen, so the element may be under it: wait or dismiss it`.
+
+**Choice.** A tree of the phone's own display loses the nodes of a bar along the bottom that holds Back and Home and nothing else to read or act on but Recents, as the system's own navigation bar gives none. The window stays, so a touch aimed into it by point is still refused. A missed target blames no taskbar (D784's rule), and a cover whose name starts with `the` is said as `the home screen's window`.
+
+**Rejected.** Dropping only the three buttons from every taskbar: a tablet's taskbar would then hold apps and no Back, and `over_front` would name the home screen over every app on a tablet.
+
+**Limits.** API 37 emulator only. A taskbar with apps or an `All apps` button on it, or with a keyboard switcher or another button beside the three, keeps all of its elements, Back and Home with them. `press back`, `press home` and `press recents` are how the buttons are pressed.
+
+**Proof.** `-p phonedriver-core --lib taken::tests::a_launchers_navigation_bar` and `error::tests::a_cover_whose_name`, red then green. Live, emulator-5558, three-button navigation, old and new build on the testbed's `edgebars` screen: the old one listed the three buttons, answered `ok "Home" appeared` and blamed the home screen for a missed target; the new one listed the app's five elements, timed the wait out and said only that nothing matches. With the new one, a tap, `type --into` and `clear` on the field and the button half under the bar reached the app by its own log, with the keyboard up and down.
+
+## D914. `devices` finds a phone by the name of any of its connections (2026-12-03, #11, amends D817)
+
+**Observed** (API 37 emulator also reached as `127.0.0.1:5559`). `snapshot --device 127.0.0.1:5559` read the phone, and `devices --device 127.0.0.1:5559` said `device 127.0.0.1:5559 is not connected`, while the reference says `--device` takes either name.
+
+**Choice.** `devices` counts a listed phone's other connections, and the one it is driven over, among its names.
+
+**Proof.** `-p phonedriver --lib commands::tests::devices_asked_by_the_name_of_another_connection`, red then green. Live, the same command listed the phone and ended `default device: 127.0.0.1:5559`.
+
+## D915. A wait run again after a lost connection ends when it was asked to (2026-12-03, #11, amends D697 and D821)
+
+**Observed** (API 37 emulator, two connections). `wait "never there" --timeout 15000` with the connection in use cut 5 s in answered `timed out after 15013 ms` 20.4 s after it began: the run over the other connection started the clock again. A wait run again over the same connection (D697) did the same.
+
+**Choice.** The run again waits for what is left of the time asked for, or of the default, and at least a second so it looks over the new connection. Its timeout counts both runs.
+
+**Proof.** `-p phonedriver --test all roaming::a_wait_run_again`, two tests (another connection, the same one), red at 16 s of a 10 s wait, then green. Live, emulator-5558: a 15 s wait cut 6 s in answered `timed out after 15020 ms` at 15.1 s, twice, and once after `adb reconnect` with one connection.
+
+**Limits.** A `wait` inside a `batch` that is run again because nothing had been sent starts its own clock again.
+
+## D916. On a phone on its side, three-button navigation and the status bar beside it are bars too (2026-12-03, amends D913)
+
+**Observed** (API 37 emulator, three-button navigation, landscape). The navigation bar goes down the right side and the status bar stops short of it, so neither had the shape of a bar: every snapshot listed the three buttons, the clock, the battery and the notification icons as the app's, `wait "Home"` answered at once, a missed target blamed the home screen, and every action said `another app (the home screen) is over the screen`.
+
+**Choice.** A window down one side that holds only Back, Home and Recents is a navigation bar as in D913. Beside one, the system's status bar gives no elements and counts as a bar across the whole top. Both windows stay in the tree: leaving the status bar's window out made the agent hold back every touch (`a window appeared over the touch`, D517), as live taps showed before this form.
+
+**Limits.** API 37 emulator only; an older Android's own side bar has the same button ids and was not run.
+
+**Proof.** `-p phonedriver-core --lib taken::tests::on_its_side`, red then green, and `a_system_window_along_part_of_the_top_is_kept_without_a_bar_down_a_side`. Live, emulator-5558 in landscape: the snapshot listed the app's five elements, `wait "Home"` timed out, a tap by point on the bar was refused, and taps and `type --into` on the fields and buttons at the top and bottom reached the app by its own log. Gesture navigation in landscape listed the same five.

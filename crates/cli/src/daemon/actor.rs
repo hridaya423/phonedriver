@@ -853,6 +853,7 @@ mod sight;
 mod teach;
 mod typing;
 mod wait;
+pub(crate) use wait::waited_before;
 
 async fn next_signal(live: &mut Option<Live>) -> Signal {
     let Some(l) = live else {
@@ -1371,6 +1372,7 @@ impl Actor {
         display: DisplayMode,
     ) -> Result<Value, Error> {
         let spare = self.source.can_move(&self.id).await.then(|| call.clone());
+        let began = tokio::time::Instant::now();
         let sent = self.inputs.load(Ordering::SeqCst);
         let result = self.watched(s, call).await;
         let (Err(e), Some(again)) = (&result, spare) else {
@@ -1390,7 +1392,10 @@ impl Actor {
                 (self.once_spent, self.guarded_out) = (false, false);
             }
             self.reopen(display).await?;
-            return self.watched(s, again).await;
+            let mut again = again;
+            let earlier = again.resume_wait(began.elapsed());
+            let result = self.watched(s, again).await;
+            return result.map_err(|e| waited_before(earlier, e));
         }
         self.follow().await;
         if self.live.is_none() {
