@@ -9063,7 +9063,7 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Rejected.** Refusing a package whose name is contained in another installed package's: it misses `opPkg`, which was the way through, and it refuses `android` on every phone (93 of 100 packages on the emulator contain the word) whether or not any of them has a notification up.
 
-**Limits.** An app's words can still write the fields of its own notifications, its other ones included, since nothing in the text dump tells where one of its values ends. An app can make another's notifications unreadable, by posting with that app's `opPkg` or, for a package whose name it contains, simply by having a notification up: `android`'s are withheld whenever an app with `android` in its name has one. A sender whose own words copy the first line of another app's record, or the end of the list, hides its own app's notifications.
+**Limits.** An app's words can still write the fields of its own notifications, its other ones included, since nothing in the text dump tells where one of its values ends. An app can make another's notifications unreadable, by posting with that app's `opPkg` or, for a package whose name it contains, simply by having a notification up: `android`'s are withheld whenever an app with `android` in its name has one. A sender whose own words copy the first line of another app's record, or the end of the list, hides its own app's notifications. Posting under another's `opPkg` is within an ordinary app's reach on 9: one that targets API 27 or lower makes the call by reflection with no setting changed (D883).
 
 **Evidence.** Recorded dumps of the emulator are the unit fixtures: the forged one is withheld. A property test builds 20,000 dumps whose titles, texts and tags copy the dump's lines: no notification of another package or of an unnamed key, and exact words wherever none copies a record's first line or the list's end. Live on API 26 (`on_android_8_and_9_no_words_of_a_sender_make_a_record_of_another_app`), seeds 788, 1 and 20261203: 40 notifications read word for word in each, the 5 hostile rounds of each withheld with the system's two notifications unchanged, and the testbed posting a forged system record with `android` as `opPkg` withheld `android`, naming the testbed.
 
@@ -9152,4 +9152,12 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Choice.** API 27 takes the same route and was not run: there is no `google_apis` x86_64 image for it (only `x86`), and no emulator of it on the build machines.
 
 **Why it should hold.** In AOSP `android-8.1.0_r1` the protobuf writer, its schema, the `--package` match on package or `opPkg`, the unchecked `opPkg` and the check of a toast's package are as in 8.0. The record's first line drops `channel=` and the record gains `flags=`, `mColorized=` and `mAdjustments=` lines; the reader uses none of the changed ones. 8.0 and 9, on either side of it, were both run.
+
+## D883. On Android 9 an app that targets an older SDK can post under another's `opPkg` (2026-12-03, #62, #52, amends D857 and D874)
+
+**Asked** whether D857's forged `opPkg` is an attack an ordinary app can make on 9, since D874 had opened the hidden API policy for the testbed.
+
+**Run** on `Pixel_API_28` with `hidden_api_policy_p_apps`, `hidden_api_policy_pre_p_apps` and `hidden_api_blacklist_exemptions` unset, read before and after. The testbed as built (`targetSdk` 37) asked for `INotificationManager.enqueueNotificationWithTag` by reflection: Android logged it as `dark greylist` and threw `NoSuchMethodException`. The same sources built with `targetSdk = 27`: the same log line, and the call went through. Its post with `android` as `opPkg` had `notifications` answer `android · words withheld`, naming the testbed. The whole live test then passed with that build, seed 788: 40 notifications read word for word, 5 hostile rounds withheld, the forged system record withheld.
+
+**Answer.** Yes. Any app that targets API 27 or lower, which Android 9 installs, can do it without a permission or a setting. D857's rule covers it, so nothing changes in the code. An app that targets 28 or later was refused through plain reflection; other ways round the hidden API list were not tried, and the rule does not rest on them failing.
 
