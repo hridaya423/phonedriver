@@ -33,6 +33,7 @@ NS_ASSUME_NONNULL_BEGIN
 @protocol XCTMessagingChannel_RunnerToDaemon <NSObject>
 - (void)_XCT_openDefaultApplicationForURL:(NSURL *)url
                                completion:(void (^)(BOOL success, NSError *_Nullable error))completion;
+- (void)_XCT_updateDeviceOrientation:(long long)orientation completion:(void (^)(NSError *_Nullable error))completion;
 @end
 
 @interface XCTRunnerDaemonSession : NSObject

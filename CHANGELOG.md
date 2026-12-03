@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **Turning an iOS device no longer takes 60 s in Safari** (D881): after Safari had opened a page, `press landscape` and `press portrait` each waited out XCTest's limit for the app to go idle, and the reply said `still animating`. The same turns take under 1 s.
 - **The first touch near the top of an iOS Simulator screen no longer waits for XCTest** (D879): to look for a notification banner it started the runner, and the tap answered after about 6 s with `still animating`. The Simulator helper looks instead, and the same tap answers in 0.63 s (median of 10).
 - **`type --into` and `clear` no longer press a bar on the keyboard** (D886, iOS 27 Safari): `clear` of a field under the suggestions took a suggestion, which was typed into the focused field, and a field under the form bar was tapped on the bar. The keyboard is hidden first, and a field under a bar that stays is refused.
 - **`replay --screens` leaves out an iOS Simulator's notification banner** (D880): a banner that came by stopped the replay.

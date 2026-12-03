@@ -9601,3 +9601,15 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Rejected.** A client with no limit for tests: a way to switch the limit off that only tests would use. Waiting the 10 s and 30 s out: 40 s on every run.
 
 **Proof.** Mac mini: each of the three install tests and the pairing test passed 200 of 200 alone and 200 of 200 ten at a time. `-p phonedriver-android` 260 passed, 0 failed, 40 ignored, and `-p phonedriver --lib wireless::` 11 passed (win-pc); workspace clippy is clean.
+
+## D881. The runner turns the device without waiting for the app to go idle (2026-12-03, amends D78)
+
+**Found** (iOS 27.0 Simulator, Safari after `phonedriver open` of a page). `press landscape` and `press portrait` each took 60.4 s and answered `still animating after 60089ms`; the runner's log said `Wait for com.apple.mobilesafari to idle`. The release this round started from did the same. Settings, the testbed and a Safari just restarted turned in 1 to 2 s.
+
+**Choice.** The runner calls the daemon proxy's `_XCT_updateDeviceOrientation:completion:`, under `XCUIDevice`'s setter, and waits up to 10 s for its answer. The host's settle already waits for the screen.
+
+**Rejected.** Replacing XCTest's idle wait for every call, as WebDriverAgent does: it reaches far past the turn.
+
+**Proof.** Live, iOS 27.0, three pages opened and turned both ways: 0.7 to 0.8 s each, where the same turns took 60.3 to 60.5 s; `type --into` on the turned page verified. On an iOS 26.5 Simulator the new `device_live::a_device_turns_without_waiting_for_a_page_safari_opened_to_go_idle` passed with the old runner too, so it did not reproduce the wait there; D78's `landscape_turns_an_app_that_can_turn_and_portrait_turns_it_back` and `a_tap_lands_in_an_upright_app_on_a_device_turned_on_its_side` pass with the new turn.
+
+**Limits.** Not run on a physical iPhone or iPad. Another call that XCTest makes wait for an idle app was not looked for.
