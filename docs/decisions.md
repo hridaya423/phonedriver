@@ -9643,3 +9643,15 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Proof.** `device::tests::an_app_slow_to_answer_once_accessibility_is_on_is_still_read_by_simio`, red then green. Live, the same setup: 6 of 6 first snapshots from the translator, 2.34 to 2.61 s, median 2.45 s.
 
 **Limits.** A screen whose app never gets a frame now hands over 1.5 s or more later than before, once in a session. Not measured on iOS 26.5, where the app answered about a second after the notice (D318).
+
+## D894. The keyboard's word suggestions are left to simio's reads (2026-12-03, amends D322)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, MacBook, the testbed's Text tab). A tap that raised the keyboard handed the session to XCTest by D322's rule, since the suggestions end on the keyboard's top edge, and the runner started inside the tap: 7.59 s median (7.42 to 7.81, 10 fresh sessions). The translator gives each suggestion trait bit `0x20000000` (`0x220000001` on iOS 27.0, `0x220000000` on iOS 26.5, D322's dumps), which no other of 336 elements in earlier dumps had; AutoFill's `Passwords` there has the traits of an app's button.
+
+**Choice.** `simtree::translate` takes a bar on the keyboard's top edge for suggestions when every node ending there has that bit, no identifier and no child. It leaves them out, as the runner does, and adds the `inputView` that `map` reads, from their top down, so a touch under them counts as under the keyboard (D886). Anything else on the edge hands over as before. A button with `UIAccessibilityTraitKeyboardKey` that reaches below the keys is the keyboard's: on iOS 27.0 Emoji and Dictate began 5 points higher over the last keys than the rule allowed and were listed as the app's.
+
+**Rejected.** Starting the runner ahead of a tap on a text field: a Simulator session that never reads such a screen would pay for it, and the AutoFill bar is the only common case left. Telling AutoFill's bar apart by its label: it is localized, and an app's button can carry it.
+
+**Proof.** `simtree::tests::the_keyboards_word_suggestions_are_left_out_and_the_keyboard_reaches_over_them`, `a_button_with_the_keyboard_key_trait_under_the_keys_is_the_keyboards` and `axp_parity::the_testbeds_text_tab_with_the_keyboards_suggestions_renders_the_same_lines_through_either_tree` (the recorded iOS 26.5 pair: same lines, windows and keyboard top), red then green. Live, iOS 27.0, `tap` that raises the keyboard, 10 fresh sessions each in turn: 7.59 s before, 1.35 s after (1.32 to 1.41), no hand-over; the next `snapshot` 0.06 s. The default route's snapshot and tap reply were the runner's, line for line, on the Text tab's plain field and on the testbed's composer, where `tap Send` after `type` reached the app with its text 3 of 3.
+
+**Limits.** The Text tab's multiline and password fields show AutoFill's bar and still start the runner in the tap, as does a bar above an app's `inputAccessoryView` (an older rule). The trait bit is not in Apple's public headers; an app element that carried it and ended on the keyboard's top edge would be left out. Not seen on an iPad, in landscape or with another keyboard.
