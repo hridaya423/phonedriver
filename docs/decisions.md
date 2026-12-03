@@ -8742,7 +8742,7 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Evidence.** `cargo test --locked -p phonedriver-video` on the Mac mini: `vt::tests` compares every plane of the 95 pictures with a hash of ffmpeg's, compares VideoToolbox with `openh264` on the agent stream, and checks that a picture before its parameter sets and a broken slice are errors the next keyframe recovers from. The first run of the comparison failed on the third picture of the iOS capture with VideoToolbox's right. Decoding the capture eight times over on a MacBook (Apple Silicon, load 2 to 7), 760 pictures of 2736 by 2064: `openh264` 3.1 ms a picture at the median, 2.4 s of CPU, 126 MB at most resident; VideoToolbox 3.3 ms, 1.4 s, 36 to 39 MB. The first picture of a VideoToolbox session cost 74 ms.
 
-**Limits.** Off a Mac the pictures of the no-install tier (remote pairing, D103) are decoded by `openh264` and drift from the third picture after a keyframe wherever the screen changes: screenshots, OCR and settle there read those pictures. This was seen with the iPad's capture on a Mac; it was not run on Linux or Windows, whose `openh264` is the same code. Decoding at a load of 20 was not measured.
+**Limits.** (Fixed by D840.) Off a Mac the pictures of the no-install tier (remote pairing, D103) are decoded by `openh264` and drift from the third picture after a keyframe wherever the screen changes: screenshots, OCR and settle there read those pictures. This was seen with the iPad's capture on a Mac; it was not run on Linux or Windows, whose `openh264` is the same code. Decoding at a load of 20 was not measured.
 
 
 ## D759. The element tree the device pushes is not used (2026-12-03)
@@ -9130,3 +9130,15 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Not changed.** Waiting before the first ask needs a measure of how old a boot is and a safe age under load; one quiet MacBook does not give it.
 
 **Reopen if** a signal that the translator is ready is found, or the age is measured under load.
+
+## D840. Off a Mac, `openh264` is told the iOS stream is profile 66, and then decodes it right (2026-12-03, amends D758)
+
+**Found.** The stream is High profile with CABAC, and every picture marks itself a long-term reference; two thirds reorder the reference list by long-term number. For a non-66 profile with CABAC, `openh264` 2.6 (`InitRefPicList`) reorders with `WelsReorderRefList2`, which looks a long-term picture up by `uiLongTermPicNum`. A picture that marks itself long-term (memory management operation 6) never has that number set, so the search fails or finds another picture. The third picture of the capture is the first that reorders, and the first that differs. `openh264-sys2` 0.9.10, the newest, carries the same upstream commit.
+
+**Choice.** The decoder of the display stream (`h264::DisplayStream`) rewrites each High profile sequence parameter set to profile 66 before `openh264` reads it, dropping the four fields only the higher profile has (`crates/video/src/sps.rs`). Profile 66 takes `openh264`'s other reorder path, which matches long-term pictures by `LongTermFrameIdx`, as the standard has it for frames. A set that uses anything profile 66 cannot say (another chroma format or bit depth, a scaling matrix) is left alone. The slices, the picture parameter set with its 8x8 transform, and CABAC are untouched, and `openh264` reads them whatever the profile says. Only the display stream goes through it: Android's stream is Baseline already, and a Mac decodes with VideoToolbox.
+
+**Rejected.** A patched copy of `openh264`'s source in the repository (6.4 MB) or a fork of the sys crate, for a one-line fix a parameter set reaches. Rewriting every slice header to use short-term references: much more of the stream rewritten. Refusing the stream off a Mac: it decodes correctly now.
+
+**Evidence.** `cargo test --locked -p phonedriver-video --lib -- pictures_ffmpeg` before the change: `openh264` gave 95 pictures whose hash was not ffmpeg's (the Mac mini). After it, on win-pc and the Mac mini, `h264::tests::openh264_gives_the_pictures_ffmpeg_gives_on_a_capture_of_the_ios_stream` passes: all three planes of all 95 pictures of the iPad capture.
+
+**Limits.** Proven on one iPad capture. Not run on Linux; its `openh264` is the same source.

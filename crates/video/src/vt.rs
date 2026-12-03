@@ -302,26 +302,9 @@ fn copy(image: &CVImageBuffer) -> Result<Frame, DecodeError> {
 mod tests {
     use super::*;
     use crate::h264::{Decoder, WirePacket, read_header, read_packet};
-    use crate::rtp::{Depacketizer, Event};
+    use crate::ipad::{gives_ffmpegs_pictures, units};
 
-    const IPAD: &[u8] = include_bytes!("../tests/fixtures/ipad_testbed_h264.rtp");
     const AGENT: &[u8] = include_bytes!("../tests/fixtures/settings_scroll.h264");
-
-    pub(crate) fn ipad_units() -> Vec<Vec<u8>> {
-        let mut depacketizer = Depacketizer::new();
-        let mut rest = IPAD;
-        let mut units = Vec::new();
-        while rest.len() >= 4 {
-            let n = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
-            for event in depacketizer.push(&rest[4..4 + n]) {
-                if let Event::Unit(unit) = event {
-                    units.push(unit.data);
-                }
-            }
-            rest = &rest[4 + n..];
-        }
-        units
-    }
 
     async fn agent_units() -> Vec<Vec<u8>> {
         let mut rest = AGENT;
@@ -356,32 +339,10 @@ mod tests {
         pictures
     }
 
-    /// FNV-1a over the 64-bit little-endian words of every plane of the 95 pictures ffmpeg 8 decodes from the
-    /// capture. openh264 gives other pictures from the third on (decision D758).
-    const IPAD_PICTURES: u64 = 0x2428_cc61_db65_05e3;
-
-    fn fnv(mut hash: u64, bytes: &[u8]) -> u64 {
-        for &word in bytes.as_chunks::<8>().0 {
-            let word = u64::from_le_bytes(word);
-            hash = (hash ^ word).wrapping_mul(0x100_0000_01b3);
-        }
-        hash
-    }
-
     #[test]
     fn video_toolbox_gives_the_pictures_ffmpeg_gives_on_a_capture_of_the_ios_stream() {
         let mut hardware = VideoToolbox::new().unwrap();
-        let (mut planes, mut pictures) = (Vec::new(), 0);
-        for unit in ipad_units() {
-            if let Some(frame) = hardware.decode(&unit).unwrap() {
-                pictures += 1;
-                planes.extend_from_slice(&frame.y);
-                planes.extend_from_slice(&frame.u);
-                planes.extend_from_slice(&frame.v);
-            }
-        }
-        assert_eq!(pictures, 95);
-        assert_eq!(fnv(0xcbf2_9ce4_8422_2325, &planes), IPAD_PICTURES);
+        gives_ffmpegs_pictures(|unit| hardware.decode(unit).unwrap());
     }
 
     #[tokio::test]
@@ -391,7 +352,7 @@ mod tests {
 
     #[test]
     fn a_picture_before_any_parameter_sets_is_an_error_and_the_stream_recovers() {
-        let units = ipad_units();
+        let units = units();
         let mut hardware = VideoToolbox::new().unwrap();
         let inter = [0, 0, 0, 1, 0x41, 0x9a, 0x00];
         assert!(hardware.decode(&inter).is_err());
@@ -400,7 +361,7 @@ mod tests {
 
     #[test]
     fn a_broken_picture_is_an_error_and_the_next_keyframe_decodes() {
-        let units = ipad_units();
+        let units = units();
         let mut hardware = VideoToolbox::new().unwrap();
         hardware.decode(&units[0]).unwrap();
         let mut broken = vec![0, 0, 0, 1, 0x41];
