@@ -11,8 +11,8 @@ use phonedriver_core::render::Rendered;
 use crate::daemon::session::Session;
 use crate::wire::Approval;
 use labels::{
-    ACCOUNT, ACCOUNT_CJK, AMOUNT_VERBS, DELETE, DELETE_CJK, EXACT, INSTALL, INSTALL_CJK,
-    ORDER_VERBS, PAYMENT_CJK, PREFIX, SEND, SEND_CJK,
+    ACCOUNT, ACCOUNT_CJK, AMOUNT_VERBS, DELETE, DELETE_CJK, EXACT, HARMLESS_TO_REMOVE, INSTALL,
+    INSTALL_CJK, LEAD_INS, ORDER_VERBS, PAYMENT_CJK, PREFIX, RECORD_NOUNS, SEND, SEND_CJK,
 };
 
 /// What to do with a tap that the classifier guards.
@@ -69,7 +69,10 @@ pub fn app_name(now: &Rendered) -> Option<String> {
         .map(|a| a.name.clone().unwrap_or_else(|| a.id.clone()))
 }
 
-const MAX_WORDS: usize = 9;
+/// A longer label is prose and is never guarded.
+const MAX_WORDS: usize = 16;
+/// A label longer than this is a payment only when a money verb starts it and the amount is within this many words.
+const SHORT_WORDS: usize = 9;
 
 pub(crate) fn tokens(text: &str) -> Vec<String> {
     let lower: String = phonedriver_core::text::fold(text)
@@ -155,11 +158,14 @@ fn role_can_commit(role: Role) -> bool {
 /// an amount or nothing.
 fn classify_cjk(label: &str) -> Option<Category> {
     let run: String = label.split_whitespace().collect();
-    if run.chars().count() > 40 || run.contains('#') {
+    if run.chars().count() > 40 {
         return None;
     }
     let head: String = run.chars().take_while(|c| is_cjk(*c)).collect();
     let tail = &run[head.len()..];
+    if tail.starts_with('#') {
+        return None;
+    }
     let plain = tail.chars().all(|c| !c.is_alphanumeric())
         || tail.chars().any(|c| c.is_numeric() || SYMBOLS.contains(&c));
     if !plain {
@@ -192,16 +198,41 @@ fn is_payment(words: &[String], phrase: &str) -> bool {
     {
         return true;
     }
+    pays_an_amount(words)
+}
+
+/// A money verb at the start of a label that holds an amount. `Order #4821` and `Purchase #4821` name a record.
+fn pays_an_amount(words: &[String]) -> bool {
     if words.len() == 1 || !has_amount(words) {
         return false;
     }
     let verb = words[0].as_str();
+    let follows = |at: usize| {
+        words
+            .get(at)
+            .is_some_and(|w| has_digit(w) || w.contains(SYMBOLS) || w == "now" || w == "for")
+    };
+    if words[1].starts_with('#') && (ORDER_VERBS.contains(&verb) || RECORD_NOUNS.contains(&verb)) {
+        return false;
+    }
     if ORDER_VERBS.contains(&verb) {
-        return words
-            .get(1)
-            .is_some_and(|w| has_digit(w) || w.contains(SYMBOLS) || w == "now" || w == "for");
+        return follows(1);
+    }
+    if verb == "check" && words[1] == "out" {
+        return follows(2);
     }
     AMOUNT_VERBS.contains(&verb)
+}
+
+/// The label without a `Tap here to` before it, when what follows names an amount: `Tap to Pay` alone is a feature.
+fn asked_for(words: &[String]) -> &[String] {
+    LEAD_INS
+        .iter()
+        .find_map(|lead| {
+            let rest = words.get(lead.len()..)?;
+            (words.iter().zip(*lead).all(|(w, l)| w == l) && has_amount(rest)).then_some(rest)
+        })
+        .unwrap_or(words)
 }
 
 pub fn classify(role: Role, label: &str) -> Option<Category> {
@@ -212,12 +243,16 @@ pub fn classify(role: Role, label: &str) -> Option<Category> {
     if label.trim_start().starts_with(is_cjk) {
         return classify_cjk(label);
     }
-    let words = tokens(label);
-    if words.is_empty() || words.len() > MAX_WORDS || words.iter().any(|w| w.starts_with('#')) {
+    let all = tokens(label);
+    if all.is_empty() || all.len() > MAX_WORDS {
         return None;
     }
+    let words = asked_for(&all);
+    if words.len() > SHORT_WORDS {
+        return pays_an_amount(&words[..SHORT_WORDS]).then_some(Category::Payment);
+    }
     let phrase = words.join(" ");
-    if is_payment(&words, &phrase) {
+    if is_payment(words, &phrase) {
         return Some(Category::Payment);
     }
     let delete_account = ["delete account", "delete my account", "delete your account"];
@@ -233,15 +268,20 @@ pub fn classify(role: Role, label: &str) -> Option<Category> {
         .iter()
         .find(|(_, exact, _)| exact.contains(&phrase.as_str()))
         .map(|(c, _, _)| *c)
-        .or_else(|| deletes_a_thing(&words, &phrase).then_some(Category::Delete))
+        .or_else(|| deletes_a_thing(words, &phrase).then_some(Category::Delete))
 }
 
 /// A delete verb and the one or two words that name what goes: `Delete Contact`, `Remove from List` (decision D960).
-/// `Delete key` is the keyboard's erase key.
+/// `Delete key` is the keyboard's erase key, `Remove #travel` takes a tag off, and so does `Remove filter`.
 fn deletes_a_thing(words: &[String], phrase: &str) -> bool {
     (2..=3).contains(&words.len())
         && matches!(words[0].as_str(), "delete" | "remove" | "erase")
         && phrase != "delete key"
+        && !words[1].starts_with('#')
+        && (words[0] == "delete"
+            || !words[1..]
+                .iter()
+                .any(|w| HARMLESS_TO_REMOVE.contains(&w.as_str())))
 }
 
 fn text_of(e: &Element) -> Option<&str> {
@@ -414,7 +454,8 @@ pub fn guarded(e: &Element, ask: &[Category]) -> Option<Category> {
 }
 
 /// The guarded button that enter would send: the focused element itself when it is such a button, else the focused
-/// field's form (`submit_button`). With nothing focused and the keyboard up, the whole screen counts.
+/// field's form (`form_button`). With nothing focused and the keyboard up, the whole screen counts. A disabled
+/// button takes no enter.
 pub fn entered<'a>(now: &'a Rendered, ask: &[Category]) -> Option<&'a Element> {
     let focused = now
         .elements
@@ -422,41 +463,75 @@ pub fn entered<'a>(now: &'a Rendered, ask: &[Category]) -> Option<&'a Element> {
         .find(|e| e.state.contains(ElementState::FOCUSED));
     match focused {
         Some(f) if !f.role.is_text_entry() => receiver(now, f, ask),
-        Some(f) => submit_button(now, Some(f), ask),
-        None if now.header.keyboard.is_some() => submit_button(now, None, ask),
+        Some(f) => form_button(now, Some(f), ask, guarded),
+        None if now.header.keyboard.is_some() => form_button(now, None, ask, guarded),
         None => None,
     }
 }
 
-/// A guarded button in the field's own form: within three ancestors of the field, never past a list. A field with no
-/// ancestor left (the pruned tree keeps no plain containers), or no known field, shares the screen's top level with
-/// the button. A disabled button counts: a form can enable its Pay button only once the field is filled, between
-/// this read and the enter. When the form holds several, the one that matters most (payments first) is returned.
+/// Whether the screen holds a button the guard would hold once it is enabled.
+pub fn waiting(now: &Rendered, ask: &[Category]) -> bool {
+    now.elements
+        .iter()
+        .any(|e| !e.state.contains(ElementState::ENABLED) && category(e, ask).is_some())
+}
+
+/// The guarded button in the form of a field that text is about to go into. A disabled button counts: a form can
+/// enable its Pay button only once the field is filled, between this read and the enter.
 pub fn submit_button<'a>(
     now: &'a Rendered,
     field: Option<&Element>,
     ask: &[Category],
 ) -> Option<&'a Element> {
+    form_button(now, field, ask, category)
+}
+
+/// A field whose enter runs a search.
+fn searches(field: &Element) -> bool {
+    field.role == Role::SearchField
+        || [&field.label, &field.hint, &field.id]
+            .into_iter()
+            .flatten()
+            .any(|t| tokens(t).iter().any(|w| w == "search"))
+}
+
+/// The button `held` names in the field's own form: within three ancestors of the field, never past a list. A field
+/// with no ancestor left (the pruned tree keeps no plain containers), or no known field, shares the screen's top level
+/// with every button; there a search field's enter commits none of them. The nearest ancestor with a guarded button is
+/// the form. When it holds several, the one that matters most (payments first) is returned.
+fn form_button<'a>(
+    now: &'a Rendered,
+    field: Option<&Element>,
+    ask: &[Category],
+    held: fn(&Element, &[Category]) -> Option<Category>,
+) -> Option<&'a Element> {
     let search = |starts: Vec<usize>| {
         let mut stack = starts;
+        let mut form = false;
         let mut found: Option<(&Element, Category)> = None;
         while let Some(i) = stack.pop() {
-            if let Some(c) = category(&now.elements[i], ask)
+            let e = &now.elements[i];
+            form |= category(e, ask).is_some();
+            if let Some(c) = held(e, ask)
                 && found.is_none_or(|(_, best)| c < best)
             {
-                found = Some((&now.elements[i], c));
+                found = Some((e, c));
             }
-            stack.extend(now.elements[i].children.iter().copied());
+            stack.extend(e.children.iter().copied());
         }
-        found.map(|(e, _)| e)
+        form.then(|| found.map(|(e, _)| e))
     };
-    let roots = || {
-        (0..now.elements.len())
+    let screen = || {
+        if field.is_some_and(searches) {
+            return None;
+        }
+        let roots = (0..now.elements.len())
             .filter(|&i| now.parents[i].is_none())
-            .collect()
+            .collect();
+        search(roots).flatten()
     };
     let Some(mut at) = field.and_then(|f| now.index_of(f.r#ref)) else {
-        return search(roots());
+        return screen();
     };
     for _ in 0..3 {
         match now.parents[at] {
@@ -465,11 +540,11 @@ pub fn submit_button<'a>(
                 if now.elements[at].role == Role::List {
                     return None;
                 }
-                if let found @ Some(_) = search(vec![at]) {
+                if let Some(found) = search(vec![at]) {
                     return found;
                 }
             }
-            None => return search(roots()),
+            None => return screen(),
         }
     }
     None
@@ -1288,6 +1363,159 @@ mod tests {
         );
     }
 
+    fn held_as(want: Option<Category>, labels: &[&str]) -> Vec<String> {
+        labels
+            .iter()
+            .filter_map(|l| {
+                let got = classify(Role::Button, l);
+                (got != want).then(|| format!("{l}: {got:?}, wanted {want:?}"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_order_number_in_a_checkout_label_does_not_hide_the_payment() {
+        let mut wrong = held_as(
+            Some(Category::Payment),
+            &[
+                "Pay $12.00 for Order #123",
+                "Pay #4821 · $34.10",
+                "Place order #4821 · $34.10",
+                "Place order #4821",
+                "Confirm and pay order #77 $5.00",
+                "立即支付 ¥99 订单#123",
+            ],
+        );
+        wrong.extend(held_as(
+            None,
+            &[
+                "Order #4821",
+                "Order #4821 · $34.10",
+                "Order # 4821 · $34.10",
+                "Purchase #4821 · $34.10",
+                "Transfer #12 · $5.00",
+                "Pedido #4821 · 34,10 €",
+                "Commander #12 · 34,10 €",
+                "购买#4821 ¥99",
+                "Delete #4821",
+                "Remove #travel",
+            ],
+        ));
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn a_long_checkout_label_is_held_and_a_paragraph_is_not() {
+        let mut wrong = held_as(
+            Some(Category::Payment),
+            &[
+                "Tap here to confirm and pay $49.99 for your subscription now",
+                "Click to place your order and pay $20.00 today",
+                "Pay $49.99 now and get your annual premium subscription started today",
+                "Confirm and pay the total of $49.99 for your yearly plan",
+                "Tap to pay $5.00",
+            ],
+        );
+        wrong.extend(held_as(
+            None,
+            &[
+                "Tap to Pay on iPhone",
+                "Tap here to see your order history and past payments from this year",
+                "Send us a message about your order and we will refund you up to $50",
+                "Buy now, pay later with Klarna on all orders over $50",
+                "Pay $5 less when you invite a friend and they place a first order with us before the end of the month",
+                "Our prices are shown with tax and you only pay $5 for delivery today",
+            ],
+        ));
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn more_checkout_verbs_are_held_with_an_amount_or_what_they_commit_to() {
+        let mut wrong = held_as(
+            Some(Category::Payment),
+            &[
+                "Check out · $34.10",
+                "Checkout $12.00",
+                "Charge $20.00",
+                "Charge card",
+                "Charge my card",
+                "Authorize $50.00",
+                "Authorise €12,00",
+                "Authorize payment",
+                "Renew for $9.99",
+                "Renew · $9.99/year",
+                "Renew subscription",
+                "Renew my subscription",
+                "Submit order",
+                "Submit your order",
+                "Submit order · $12.00",
+                "Complete purchase",
+                "Confirm purchase",
+                "Upgrade for $4.99",
+                "Upgrade now for $4.99",
+                "Upgrade to Pro for $4.99/month",
+                "Tip $5.00",
+            ],
+        );
+        wrong.extend(held_as(
+            None,
+            &[
+                "Check out",
+                "Check out our new arrivals",
+                "Check out our $5 deals",
+                "Checkout",
+                "Charge",
+                "Charging",
+                "Charge to 80%",
+                "Authorize",
+                "Authorize app access",
+                "Renew",
+                "Renew passport",
+                "Upgrade",
+                "Upgrade to Pro",
+                "Upgrade now",
+                "Tip",
+                "Tips",
+                "Tip: save more with $5 coupons",
+                "Submit",
+                "Submit review",
+            ],
+        ));
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn removing_a_filter_or_erasing_a_drawing_is_not_held_as_delete() {
+        let mut wrong = held_as(
+            Some(Category::Delete),
+            &[
+                "Delete Contact",
+                "Delete Note",
+                "Delete Event",
+                "Delete Order #123",
+                "Delete filter",
+                "Remove card",
+                "Remove AirTag",
+                "Erase all",
+            ],
+        );
+        wrong.extend(held_as(
+            None,
+            &[
+                "Remove filter",
+                "Remove filters",
+                "Remove all filters",
+                "Remove tag",
+                "Remove coupon",
+                "Remove promo code",
+                "Erase drawing",
+            ],
+        ));
+        wrong.extend(held_as(Some(Category::Account), &["Delete Account"]));
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     #[test]
     fn money_and_accounts_win_over_the_opt_in_words() {
         let table = [
@@ -1480,17 +1708,16 @@ mod tests {
     }
 
     #[test]
-    fn enter_sends_the_focused_fields_form_even_while_its_pay_button_is_disabled() {
-        let form = |focus: &str| {
+    fn a_submit_counts_a_pay_button_the_text_may_enable_and_enter_does_not_click_a_disabled_one() {
+        let form = |focus: &str, pay: &str| {
             screen(
                 &format!(
-                    r#"{ROOT},{{"p":0,"w":1,"cls":"android.widget.EditText","text":"","b":[0,300,360,350],"f":"vVe{focus}","a":["tap","set_text"]}},{{"p":0,"w":1,"cls":"android.widget.Button","text":"Pay €250.00","b":[0,400,360,450],"f":"vV","a":["tap"]}}"#
+                    r#"{ROOT},{{"p":0,"w":1,"cls":"android.widget.EditText","text":"","b":[0,300,360,350],"f":"vVe{focus}","a":["tap","set_text"]}},{{"p":0,"w":1,"cls":"android.widget.Button","text":"Pay €250.00","b":[0,400,360,450],"f":"{pay}","a":["tap"]}}"#
                 ),
                 !focus.is_empty(),
             )
         };
-        let typing = form("EF");
-        assert_eq!(label(entered(&typing, &[])).as_deref(), Some("Pay €250.00"));
+        let typing = form("EF", "vV");
         let field = typing
             .elements
             .iter()
@@ -1504,11 +1731,80 @@ mod tests {
             label(submit_button(&typing, None, &[])).as_deref(),
             Some("Pay €250.00")
         );
+        assert_eq!(entered(&typing, &[]), None);
+        assert!(waiting(&typing, &[]));
+        let ready = form("EF", "vVe");
+        assert_eq!(label(entered(&ready, &[])).as_deref(), Some("Pay €250.00"));
+        assert!(!waiting(&ready, &[]));
         assert_eq!(
-            entered(&form(""), &[]),
+            entered(&form("", "vVe"), &[]),
             None,
             "enter with nothing focused and no keyboard sends nothing"
         );
+    }
+
+    #[test]
+    fn enter_passes_a_disabled_button_for_the_enabled_one_beside_it() {
+        let now = screen(
+            &format!(
+                r#"{ROOT},{{"p":0,"w":1,"cls":"android.widget.EditText","text":"","b":[0,300,360,350],"f":"vVeEF","a":["tap","set_text"]}},{{"p":0,"w":1,"cls":"android.widget.Button","text":"Pay €250.00","b":[0,400,360,450],"f":"vV","a":["tap"]}},{{"p":0,"w":1,"cls":"android.widget.Button","text":"Delete account","b":[0,500,360,550],"f":"vVe","a":["tap"]}}"#
+            ),
+            true,
+        );
+        assert_eq!(label(entered(&now, &[])).as_deref(), Some("Delete account"));
+    }
+
+    #[test]
+    fn enter_in_a_search_field_of_a_flat_screen_does_not_buy_what_else_is_on_it() {
+        let flat = |field: &str| {
+            screen(
+                &format!(
+                    r#"{ROOT},{{"p":0,"w":1,"cls":"android.widget.EditText",{field},"b":[0,100,360,150],"f":"vVeEF","a":["tap","set_text"]}},{{"p":0,"w":1,"cls":"android.widget.Button","text":"Buy now","b":[0,400,360,450],"f":"vVe","a":["tap"]}}"#
+                ),
+                true,
+            )
+        };
+        let field_of = |now: &Rendered| {
+            now.elements
+                .iter()
+                .find(|e| e.role.is_text_entry())
+                .cloned()
+                .unwrap()
+        };
+        for field in [
+            r#""text":"","desc":"Search""#,
+            r#""text":"","hint":"Search products""#,
+            r#""text":"","id":"com.example.shop:id/search_src_text""#,
+        ] {
+            let now = flat(field);
+            assert_eq!(entered(&now, &[]), None, "{field}");
+            let own = field_of(&now);
+            assert_eq!(submit_button(&now, Some(&own), &[]), None, "{field}");
+        }
+        let mut by_role = flat(r#""text":"","desc":"Find""#);
+        for e in &mut by_role.elements {
+            if e.role.is_text_entry() {
+                e.role = Role::SearchField;
+            }
+        }
+        assert_eq!(entered(&by_role, &[]), None);
+        for field in [
+            r#""text":"","desc":"Research budget""#,
+            r#""text":"","desc":"Card number""#,
+        ] {
+            assert_eq!(
+                label(entered(&flat(field), &[])).as_deref(),
+                Some("Buy now"),
+                "{field}"
+            );
+        }
+        let in_a_form = screen(
+            &format!(
+                r#"{ROOT},{{"p":0,"w":1,"cls":"android.widget.LinearLayout","desc":"Gift card","b":[0,80,360,500],"f":"vVe"}},{{"p":1,"w":1,"cls":"android.widget.EditText","text":"","desc":"Search recipient","b":[0,100,360,150],"f":"vVeEF","a":["tap","set_text"]}},{{"p":1,"w":1,"cls":"android.widget.Button","text":"Buy now","b":[0,400,360,450],"f":"vVe","a":["tap"]}}"#
+            ),
+            true,
+        );
+        assert_eq!(label(entered(&in_a_form, &[])).as_deref(), Some("Buy now"));
     }
 
     #[test]

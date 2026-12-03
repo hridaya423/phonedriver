@@ -6,6 +6,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 Released 3 December 2026.
 
+- **An order number or a long label no longer hides a payment from the approval guard** (D1010): `Pay $12.00 for Order #123` and `Tap here to confirm and pay $49.99 for your subscription now` were tapped without a question. `Check out · $34.10`, `Submit order`, `Charge card`, `Renew subscription` and `Authorize`, `Renew`, `Upgrade`, `Charge` or `Tip` with an amount are now asked about.
+- **`press enter` is no longer held for a disabled button**, or in a search field for a `Buy now` elsewhere on a screen with no form (D1011). `type --submit` still counts a button that the text may enable.
+- **With `delete` asked for, `Remove filter`, `Remove tag`, `Remove coupon` and `Erase drawing` are not held** (D1012).
 - **A web checkbox near a side edge is no longer answered with a scroll that cannot help** (Android, gesture navigation, D976): following the hint pulled Chrome to refresh and emptied the form. The refusal names the `tap x,y` that works, and no search drags on.
 - **`type --into` aimed at a line that is no field sends nothing** (Android, D977): the text could be added to whichever field had focus. A button whose tap leaves focus where it was is no longer typed past.
 - **`set` and `check` read a web dropdown and date field by what they hold** (D980): `set "Size=Medium"` failed after it had chosen it, a date read as its name, and a held date was typed again.

@@ -176,7 +176,8 @@ impl Actor {
         self.guard_button(s, c, button).await
     }
 
-    /// `press enter` sends what has focus: a focused guarded button, or the focused field's form.
+    /// `press enter` sends what has focus: a focused guarded button, or the focused field's form. A button that was
+    /// disabled on the session's last screen may be enabled by now, so that screen is read again.
     pub(super) async fn guard_enter(
         &mut self,
         s: &mut Session,
@@ -185,7 +186,8 @@ impl Actor {
         if c.approval == Some(Approval::Autonomous) {
             return Ok(None);
         }
-        let now = match s.last.clone().filter(|_| !s.unsure) {
+        let sure = |last: &Rendered| !s.unsure && !guard::waiting(last, &c.ask);
+        let now = match s.last.clone().filter(sure) {
             Some(last) => last,
             None => self.fresh(s).await?,
         };

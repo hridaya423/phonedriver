@@ -10573,3 +10573,31 @@ A phone held by an MCP session says its agent releases it with `devices` `releas
 ## D989. A failed `assert` is a stop that `diff-builds` reports (2026-12-03, amends D607)
 
 A failed `assert` (exit 6) ended `diff-builds` with `step 4 of 6 failed` and no report. It now ends that build's run, as any failed step does, and is the report's `flow` difference. The reply says the new build is left installed.
+
+## D1010. An order number or a long label does not hide a payment, and the guard reads more checkout verbs (2026-12-03, amends D27 and D31)
+
+**Found** (review of 0.2.0). `classify` refused every label with a word starting `#` and every label over nine words, so `Pay $12.00 for Order #123` and `Tap here to confirm and pay $49.99 for your subscription now` were tapped without a question. D27's reason for `#` was a row of order history, `Order #4821 · $34.10`.
+
+**Choice.** `#` is read where it names a record: after a verb that is also a noun (`Order`, `Purchase`, `Transfer`, `compra`, `Charge`, `Tip` and the other `ORDER_VERBS`), the label is not a payment; after `Delete`, `Remove` or `Erase` it is not a delete; in a CJK label it ends the match only when it follows the verb directly. Anywhere else it is an ordinary word. A `Tap here to`, `Click here to`, `Tap to` or `Click to` before an amount is passed over; `Tap to Pay` with no amount is a feature's name and stays as it was. A label may be 16 words. Past nine, it is a payment only when a money verb starts it and the amount is within the first nine, so `Buy now, pay later with Klarna on all orders over $50` and longer prose are not held. Added: `submit order` (and `your`, `my`, `payment`), `authorize payment`, `charge card`, `renew subscription` as phrases; `authorize`, `renew` and `upgrade` with an amount; `charge`, `tip` and `check out` when the amount follows directly (`Charge to 80%` and `Check out our $5 deals` are not held). A bare `Checkout`, `Renew`, `Upgrade` or `Charge` is still not held.
+
+**Proof.** Red then green: `guard::tests::an_order_number_in_a_checkout_label_does_not_hide_the_payment`, `a_long_checkout_label_is_held_and_a_paragraph_is_not`, `more_checkout_verbs_are_held_with_an_amount_or_what_they_commit_to`; the older label tables pass unchanged.
+
+**Limits.** The new verbs and lead-ins are English. A history row that starts with `Pay` or `Send` and a `#` number is asked about. A label of more than 16 words, or whose amount comes after the ninth word of a long one, is not held.
+
+## D1011. Enter presses no disabled button, and a search field's enter commits nothing on a flat screen (2026-12-03, amends D104)
+
+**Found.** `press enter` was held for a button that could not be pressed, and enter in a search field was held for a `Buy now` anywhere on a screen whose pruned tree keeps no container around either.
+
+**Choice.** `press enter` takes only an enabled button. When the session's last screen holds a guarded button that is disabled, the screen is read again before enter is sent, so a form that enabled it since is still asked about. `type --submit` keeps counting a disabled button (D104 (5)): the text is not in yet, and it may be what enables the button. Where nothing narrower than the whole screen is the form, enter in a search field (the search role, or the word `search` in its label, hint or id) is not held; inside a container that holds the button it is. The nearest ancestor with a guarded button, enabled or not, is still the form.
+
+**Rejected.** Passing disabled buttons on `type --submit` too: that is the bypass of GHSA-25p2-p3fx-5hmm that D104 closed. Reading the screen again before every enter: only a screen with a disabled guarded button can change the answer.
+
+**Proof.** Red then green: `guard::tests::a_submit_counts_a_pay_button_the_text_may_enable_and_enter_does_not_click_a_disabled_one`, `enter_passes_a_disabled_button_for_the_enabled_one_beside_it`, `enter_in_a_search_field_of_a_flat_screen_does_not_buy_what_else_is_on_it`, `--test all guard::press_enter_reads_again_before_it_passes_a_disabled_pay_button`. `submitting_a_form_whose_pay_button_waits_for_the_text_is_held_before_anything_is_typed` passes unchanged.
+
+**Limits.** The word `search` is English; an Android search field named in another language, with no such id, is judged as any field. An app that submits from its keyboard action while its own button is disabled is not asked about.
+
+## D1012. `Remove filter` and `Erase drawing` are not held as delete (2026-12-03, amends D960)
+
+**Choice.** `Remove` or `Erase` followed by `filter(s)`, `tag(s)`, `coupon(s)`, `promo` or `drawing`, or either verb directly before a `#` word, is not held. `Delete` before the same words still is. D960 rejected a list of the nouns that are held; this is a short list of exceptions, and a noun not on it is held as before.
+
+**Proof.** Red then green: `guard::tests::removing_a_filter_or_erasing_a_drawing_is_not_held_as_delete`.
