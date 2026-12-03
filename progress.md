@@ -9501,6 +9501,8 @@ Evidence, all this session:
 
 Not done: a physical iPhone, an iPad, landscape. D952 was not run on a device. On a physical iPhone and in web pages something that covers the whole target is still tapped (a payment or delete button there is asked about). Swipes and drags that start on an element are not moved. A blank part of a dialog over its barrier is not seen.
 
+**2026-12-03, hunt-ios round 22 merged** (D951, D952). `bash .context/v2/farm-test.sh hios22`: win-pc 2,910 passed, 0 failed (both clippys clean, SDK tools 4/0, sdk-ts 59/0, sdk-py 60); mini 2,516 passed, 0 failed, clippy clean; packaging 20/0; fmt clean. CHANGELOG D944 line narrowed to what D951 leaves (a physical iPhone and web pages).
+
 ## coredevice batch 8: a window the tap brought up (D950, 2026-12-03, branch v5/coredevice-8)
 
 Done. On Android the text, its check and its second send follow the field into a window the tap opened; no second send while another field reads as focused.
