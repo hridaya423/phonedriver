@@ -1375,8 +1375,8 @@ impl Actor {
         })
     }
 
-    /// The toasts and the keyboard on the screen `image` shows, in its pixels. The toasts are asked for first: they
-    /// are gone soonest.
+    /// The keyboard and what the system draws over the app for a moment on the screen `image` shows, in its pixels.
+    /// The latter are asked for first: they are gone soonest.
     async fn transient(
         &self,
         image: &phonedriver_core::device::Image,
@@ -1385,7 +1385,7 @@ impl Actor {
             return Ok(Vec::new());
         };
         let device = self.device()?;
-        let toasts = device.toasts().await;
+        let overlays = device.overlays().await;
         let tree = device.tree().await?;
         let keyboard = tree
             .windows
@@ -1397,7 +1397,7 @@ impl Actor {
             image.height as f32 / screen.h,
         );
         Ok(keyboard
-            .chain(toasts.into_iter().map(|r| ("toast", r)))
+            .chain(overlays)
             .map(|(kind, r)| Transient {
                 kind: kind.into(),
                 x: (r.x * x).floor(),

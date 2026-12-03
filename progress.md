@@ -8591,3 +8591,8 @@ Seen, not fixed:
 
 - **Seen.** emulator-5562 (API 37, held): `text.steps` kept once, then 14 replays; 13 noted `1 region changed, no text` at step 2. Both pictures were looked at: the `Text` button is shaded on the replay's and not on the kept one (crop mean difference 8.6 grey levels). `tap --no-settle`, screenshots after it: differing at 376 to 875 ms, the same as the final screen from 1003 ms, 3 trials of 3.
 - **Red, then green.** win-pc, `--lib`: the three D744 tests failed against the old looking (the keep test against the old rule of two equal looks), then passed with D89's two tests; `--test all replay` 101 passed.
+
+## 2026-12-03: `ci2`, a heads-up notification in `replay --screens` (D745)
+
+- **Seen.** emulator-5562 (API 37, held), the testbed posting with `headsup`: `screencap` showed the card, and `dumpsys window windows` the shade window visible with `touchable region=SkRegion((42,0,1038,363))`, hidden again 3 s later. `dumpsys accessibility` listed only the status bar and the app.
+- **Red, then green.** win-pc: `overlays` unit test of the banner and the replay test's banner step failed (`screen compared without: keyboard`), then passed; `generate.mjs --check` exit 0.

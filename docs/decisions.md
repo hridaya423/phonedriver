@@ -8660,3 +8660,13 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Proof.** `--lib` `a_press_shading_that_clears_leaves_no_region_note`, `a_region_with_no_text_that_stays_changed_is_noted_once_it_has_been_still`, `a_screen_is_not_kept_while_a_press_shading_is_on_it`, red then green; live counts in `progress.md`.
 
+## D745. `replay --screens` leaves out a heads-up notification (2026-12-03, amends D739)
+
+**Observed** (API 37 emulator, the testbed posting a notification of high importance). The banner has no window of its own and no accessibility window names it. Android draws it inside the shade's window (`ty=NOTIFICATION_SHADE`, full screen), which is visible then and takes touches in `SkRegion((42,0,1038,363))`, the top down to the card's bottom. With no banner the same window is hidden, with a region that is the status bar's whole width; an open shade takes touches everywhere. The card's shadow was seen to 406 px, 43 px below the region, and to both edges.
+
+**Choice.** A visible shade window whose touch region has a rect from the top, narrower than the screen and ending in its upper half, is a heads-up notification. The band of the screen's width from the top to that rect's bottom plus 18 pt is left out, as a toast is, under the kind `notification`.
+
+**Limits.** API 37, portrait, one banner without a picture. A banner taller than half the screen, or a skin that draws banners in a window of its own, is not seen. Everything in the band goes uncompared while it is down. A replay step aimed under a banner still touches the banner.
+
+**Proof.** `-p phonedriver-android --lib overlays` (the shade's window as the emulator printed it, and six screens that are no banner), `--test all replay_with_screens_leaves_out`, red then green; live in `progress.md`.
+

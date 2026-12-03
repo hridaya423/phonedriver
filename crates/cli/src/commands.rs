@@ -6673,7 +6673,8 @@ const LOOK_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 const KEEP_STILL: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// Compares the screen after step `n` with the screenshot `dir` keeps for it, or keeps it there when there is none.
-/// The keyboard and the toasts either of the two shows are left out of both (decision D739). A failure comes with the
+/// The keyboard, the toasts and a heads-up notification either of the two shows are left out of both (decisions D739
+/// and D745). A failure comes with the
 /// hint for it.
 async fn screen(
     client: &mut Client,
@@ -6797,8 +6798,10 @@ fn named(kept: &[Transient], now: &[Transient]) -> Vec<String> {
         (false, true) => out.push("keyboard (only on this screen)".to_string()),
         (false, false) => {}
     }
-    if has(kept, "toast") || has(now, "toast") {
-        out.push("toast".to_string());
+    for kind in ["toast", "notification"] {
+        if has(kept, kind) || has(now, kind) {
+            out.push(kind.to_string());
+        }
     }
     out
 }
