@@ -9765,3 +9765,13 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Choice.** `devices` counts a listed phone's other connections, and the one it is driven over, among its names.
 
 **Proof.** `-p phonedriver --lib commands::tests::devices_asked_by_the_name_of_another_connection`, red then green. Live, the same command listed the phone and ended `default device: 127.0.0.1:5559`.
+
+## D915. A wait run again after a lost connection ends when it was asked to (2026-12-03, #11, amends D697 and D821)
+
+**Observed** (API 37 emulator, two connections). `wait "never there" --timeout 15000` with the connection in use cut 5 s in answered `timed out after 15013 ms` 20.4 s after it began: the run over the other connection started the clock again. A wait run again over the same connection (D697) did the same.
+
+**Choice.** The run again waits for what is left of the time asked for, or of the default, and at least a second so it looks over the new connection. Its timeout counts both runs.
+
+**Proof.** `-p phonedriver --test all roaming::a_wait_run_again`, two tests (another connection, the same one), red at 16 s of a 10 s wait, then green. Live, emulator-5558: a 15 s wait cut 6 s in answered `timed out after 15020 ms` at 15.1 s, twice, and once after `adb reconnect` with one connection.
+
+**Limits.** A `wait` inside a `batch` that is run again because nothing had been sent starts its own clock again.
