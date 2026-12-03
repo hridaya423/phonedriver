@@ -13656,7 +13656,10 @@ async fn a_tap_by_name_on_what_a_button_covers_whole_is_refused_and_names_the_bu
         );
         assert_eq!(e.data["scroll_hint"], "down", "{e:?}");
         let hint = e.data["hint"].as_str().unwrap_or_default();
-        assert!(hint.ends_with("where nothing scrolls, close it."), "{hint}");
+        assert!(
+            hint.ends_with("where nothing scrolls, it stays covered until that goes."),
+            "{hint}"
+        );
         assert!(fake.calls().is_empty(), "{:?}", fake.calls());
     }
 }
