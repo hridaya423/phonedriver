@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Booted, Config, Daemon, DeviceSource, Listed, named};
 use phonedriver_core::device::{
-    AppId, Capabilities, Device, DeviceEvent, FrameRef, Key, TextInput, Url, WebPage,
+    AppId, Capabilities, Device, DeviceEvent, FieldWindow, FrameRef, Key, TextInput, Url, WebPage,
 };
 use phonedriver_core::error::{DeviceSummary, Error};
 use phonedriver_core::geometry::{Point, Rect, Scale};
@@ -1317,6 +1317,132 @@ fn two_fields_tree(email: &str, email_focused: bool) -> RawTree {
         {{"p":0,"w":1,"cls":"android.widget.EditText","text":"x","desc":"Confirm","b":[0,200,360,260],"f":"{confirm_flags}","a":["tap","set_text"]}}]}}"#
     );
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// The app's window, number 1, with its fields, and over its foot a window of the same app, number `over`, with a
+/// title and a field of its own that reads as focused too.
+fn field_and_dialog_tree(over: Option<i32>) -> RawTree {
+    let (window, nodes) = match over {
+        Some(id) => (
+            format!(
+                r#",{{"id":{id},"type":"application","package":"com.example","layer":2,"bounds":[0,500,360,800]}}"#
+            ),
+            format!(
+                r#",{{"p":-1,"w":{id},"cls":"android.widget.TextView","text":"Rename","b":[0,510,360,560],"f":"vVe"}},
+                {{"p":-1,"w":{id},"cls":"android.widget.EditText","text":"y","desc":"Own","b":[0,600,360,660],"f":"vVeEF","a":["tap","set_text"]}}"#
+            ),
+        ),
+        None => Default::default(),
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","layer":1,"bounds":[0,0,360,800]}}{window}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,400],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"old","desc":"Email","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}}{nodes}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// A field whose window cannot take input focus, because another window of the app that was already up keeps it, gets
+/// nothing, and neither does that window: the call names it (decision D948).
+#[tokio::test(start_paused = true)]
+async fn an_android_send_is_refused_while_another_window_of_the_app_keeps_input_focus() {
+    for action in [
+        json!({"kind": "type", "text": "mine", "into": {"text": "Email"}}),
+        json!({"kind": "type", "text": "mine", "into": {"text": "Email"}, "append": true}),
+        json!({"kind": "type", "text": "mine", "into": {"text": "Email"}, "mode": "keys", "submit": true}),
+        json!({"kind": "clear", "target": {"text": "Email"}}),
+    ] {
+        let (source, fake) = FakeSource::of(
+            FakeDevice::new(vec![field_and_dialog_tree(Some(2))])
+                .with_id("android:emulator-5554")
+                .moving_the_caret(),
+        );
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        fake.keys_stay_in_window(2);
+        let e = err(&d, "default", "act", json!({"action": action})).await;
+        assert!(
+            e.message.contains(
+                "input focus is in another window of com.example, the one showing \"Rename\""
+            ) && e.message.contains("nothing more was sent"),
+            "{action}: {e:?}"
+        );
+        assert!(
+            !fake
+                .calls()
+                .iter()
+                .any(|c| matches!(c, Call::Text(_) | Call::Key(_))),
+            "{action}: {:?}",
+            fake.calls()
+        );
+        assert_eq!(
+            fake.keys_windows().first(),
+            Some(&Some(FieldWindow {
+                id: 1,
+                beside: vec![2]
+            })),
+            "{action}"
+        );
+    }
+}
+
+/// A window the tap for a field brought up was not beside the field when the call aimed at it, so the keys may go
+/// there, as to a search screen or a sheet; and a `type` with no target aims at no window.
+#[tokio::test(start_paused = true)]
+async fn an_android_field_is_not_held_to_a_window_its_own_tap_brought_up() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("old", false)]).with_id("android:emulator-5554"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.on_gesture(|_| Some(vec![field_and_dialog_tree(Some(3))]));
+    fake.keys_stay_in_window(3);
+    ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "type", "text": "mine", "into": {"text": "Email"}}}),
+    )
+    .await;
+    assert_eq!(
+        fake.keys_windows().first(),
+        Some(&Some(FieldWindow {
+            id: 1,
+            beside: vec![]
+        }))
+    );
+    let before = fake.keys_windows().len();
+    ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "type", "text": "free"}}),
+    )
+    .await;
+    let untargeted = fake.keys_windows().split_off(before);
+    assert!(!untargeted.is_empty() && untargeted.iter().all(Option::is_none));
+}
+
+/// An agent that finds no field to put text into says so, not that the connection failed (decision D949).
+#[tokio::test(start_paused = true)]
+async fn android_text_with_no_field_in_focus_is_refused_in_plain_words() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("old", true)]).with_id("android:emulator-5554"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.lose_input_focus();
+    let e = err(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "type", "text": "mine", "into": {"text": "Email"}}}),
+    )
+    .await;
+    assert!(
+        e.message.contains("no field has input focus, so the text had nowhere to go; tap the field, then type; nothing was sent"),
+        "{e:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]

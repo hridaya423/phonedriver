@@ -9,6 +9,8 @@ import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import com.genymobile.scrcpy.wrappers.ClipboardManager;
 import com.genymobile.scrcpy.wrappers.ServiceManager;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 final class TextInput {
     private static final long RESTORE_WAIT_MS = 1000;
@@ -55,32 +57,53 @@ final class TextInput {
         clipboard().setClip(clip(text, sensitive));
     }
 
-    /** Nothing was sent: {@code app} would have got the keys instead of the app they were meant for. */
+    /**
+     * Nothing was sent: another app than the one the keys were meant for would have got them, or a window beside the
+     * field's holds input focus.
+     */
     static final class Elsewhere extends Exception {
-        final String app;
+        private final String key;
+        private final Object value;
 
-        Elsewhere(String app) {
-            this.app = app;
+        private Elsewhere(String key, Object value) {
+            this.key = key;
+            this.value = value;
+        }
+
+        JSONObject put(JSONObject reply) throws JSONException {
+            return reply.put(key, value);
         }
     }
 
-    static void meantFor(String app, AccessibilityNodeInfo focus) throws Elsewhere {
-        String other = app == null ? null : Accessibility.keysElsewhere(app, focus);
+    /** There was text to put into the focused field and no field has input focus. */
+    static final class NoFocus extends Exception {}
+
+    /** {@code meant} is the request: the {@code app} the keys are for, and the {@code window} of the field. */
+    static void meantFor(JSONObject meant, AccessibilityNodeInfo focus) throws Exception {
+        if (meant.isNull("app")) {
+            return;
+        }
+        String other = Accessibility.keysElsewhere(meant.getString("app"), focus);
         if (other != null) {
-            throw new Elsewhere(other);
+            throw new Elsewhere("focus_moved", other);
+        }
+        JSONObject window = meant.optJSONObject("window");
+        int held = window == null ? -1 : Accessibility.heldBeside(window, focus);
+        if (held >= 0) {
+            throw new Elsewhere("window_focus", held);
         }
     }
 
-    static void run(String mode, String text, boolean sensitive, String app) throws Exception {
+    static void run(String mode, String text, boolean sensitive, JSONObject meant) throws Exception {
         switch (mode) {
             case "paste":
-                paste(text, sensitive, app);
+                paste(text, sensitive, meant);
                 break;
             case "set":
-                set(text, sensitive, app);
+                set(text, sensitive, meant);
                 break;
             case "keys":
-                meantFor(app, Accessibility.focusedInput());
+                meantFor(meant, Accessibility.focusedInput());
                 Input.keys(text);
                 break;
             default:
@@ -173,22 +196,22 @@ final class TextInput {
         return n;
     }
 
-    private static void paste(String text, boolean sensitive, String app) throws Exception {
+    private static void paste(String text, boolean sensitive, JSONObject meant) throws Exception {
         AccessibilityNodeInfo focus = awaitFocusedInput();
         AccessibilityNodeInfo field = focus == null ? null : focusedEditableIn(focus);
         String before = textOf(field != null ? field : focus);
         AccessibilityNodeInfo target = field != null ? field : focus != null && focus.isEditable() ? focus : null;
-        pasteThrough(clipboard(), text, sensitive, field, before, target, app);
+        pasteThrough(clipboard(), text, sensitive, field, before, target, meant);
     }
 
     // The clipboard is one for the whole phone, so one paste at a time: two lanes pasting at once would paste each
     // other's text.
     private static synchronized void pasteThrough(ClipboardManager cm, String text, boolean sensitive,
-            AccessibilityNodeInfo field, String before, AccessibilityNodeInfo target, String app) throws Exception {
+            AccessibilityNodeInfo field, String before, AccessibilityNodeInfo target, JSONObject meant) throws Exception {
         ClipData saved = cm.getClip();
         cm.setClip(clip(text, sensitive));
         try {
-            meantFor(app, Accessibility.focusedInput());
+            meantFor(meant, Accessibility.focusedInput());
             // Decision D319: the field's paste action does not pass through the keyboard, so it cannot be handled
             // twice; the paste key stays where a field offers no such action. A TextView offers it only while the
             // clipboard holds a clip (on an emulator whose clipboard was empty the first paste went as a key), so
@@ -221,11 +244,11 @@ final class TextInput {
         }
     }
 
-    private static void set(String text, boolean sensitive, String app) throws Exception {
+    private static void set(String text, boolean sensitive, JSONObject meant) throws Exception {
         AccessibilityNodeInfo n = awaitFocusedInput();
-        meantFor(app, n);
+        meantFor(meant, n);
         if (n == null) {
-            throw new IllegalStateException("no focused input field");
+            throw new NoFocus();
         }
         Bundle args = new Bundle();
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
@@ -234,12 +257,12 @@ final class TextInput {
         }
         // Input focus in a web page is reported on the WebView itself, which has no set_text, and Contacts' phone field
         // (prefilled "+1") refuses it, so the field is selected with Ctrl+A and then deleted or pasted over.
-        meantFor(app, Accessibility.focusedInput());
+        meantFor(meant, Accessibility.focusedInput());
         Input.selectAll();
         if (text.isEmpty()) {
             Input.key(KeyEvent.KEYCODE_DEL, "press");
         } else {
-            paste(text, sensitive, app);
+            paste(text, sensitive, meant);
         }
     }
 

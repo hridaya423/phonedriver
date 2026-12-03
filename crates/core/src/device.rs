@@ -381,6 +381,21 @@ pub const AIM_CHANGED: &str = "a window appeared over the touch";
 /// the keys; the other app's id follows, and nothing was sent (decision D924).
 pub const KEYS_ELSEWHERE: &str = "the keys would have gone to ";
 
+/// The window of the field the keys are for, and the other windows that were up when the call aimed at it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldWindow {
+    pub id: i32,
+    pub beside: Vec<i32>,
+}
+
+/// How a device's refusal begins when input focus is in one of the windows that were beside the field's
+/// (`FieldWindow`) while the field's window is still up; that window's id follows, and nothing was sent (decision D948).
+pub const KEYS_IN_WINDOW: &str = "input focus is in window ";
+
+/// What a device refuses with when it had text to put into the focused field and no field had input focus (decision
+/// D949).
+pub const NO_INPUT_FOCUS: &str = "no field has input focus";
+
 /// Whether the daemon was started with `PHONEDRIVER_HOST_SHELL=1`.
 pub fn host_shell() -> bool {
     std::env::var_os(HOST_SHELL).is_some_and(|v| v == "1")
@@ -624,10 +639,11 @@ pub trait Device: Send + Sync {
     /// windows just before it touches sends nothing and refuses with `AIM_CHANGED` when a window outside them (not the
     /// keyboard, a bar or an overlay of the accessibility service) has appeared since. `None` forgets it.
     fn aim(&self, _windows: Option<Vec<i32>>) {}
-    /// Names the app the next `text` or Enter key is meant for. A device that can ask which app would get the keys
-    /// right before it sends them sends nothing and refuses with `KEYS_ELSEWHERE` when it is another one. The name is
-    /// for that one send.
-    fn keys_for(&self, _app: Option<String>) {}
+    /// Names the app the next `text` or Enter key is meant for, and the window of the field when it is aimed at one.
+    /// A device that can ask which app and window would get the keys right before it sends them sends nothing, and
+    /// refuses with `KEYS_ELSEWHERE` for another app and with `KEYS_IN_WINDOW` for a window that was beside the
+    /// field's. Both are for that one send.
+    fn keys_for(&self, _app: Option<String>, _window: Option<FieldWindow>) {}
     /// Puts the caret of the focused field of `app` after its last character without a touch. `false` when the device
     /// cannot, and the caller taps there instead.
     async fn caret_to_end(&self, _app: Option<&str>) -> Result<bool> {

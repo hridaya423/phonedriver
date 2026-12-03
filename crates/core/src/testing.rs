@@ -148,6 +148,10 @@ pub struct FakeDevice {
     moves_the_caret: bool,
     carets_moved: Mutex<Vec<Option<String>>>,
     keys_go_to: Mutex<Option<String>>,
+    keys_window: Mutex<Option<crate::device::FieldWindow>>,
+    keys_windows_seen: Mutex<Vec<Option<crate::device::FieldWindow>>>,
+    keys_stay_in: Mutex<Option<i32>>,
+    no_input_focus: std::sync::atomic::AtomicBool,
     keys_meant_seen: Mutex<Vec<Option<String>>>,
     frames: watch::Sender<FrameRef>,
     held: Mutex<Option<Vec<FrameRef>>>,
@@ -311,6 +315,10 @@ impl FakeDevice {
             aims_refused: Mutex::new(0),
             aims_seen: Mutex::new(Vec::new()),
             keys_meant: Mutex::new(None),
+            keys_window: Mutex::new(None),
+            keys_windows_seen: Mutex::new(Vec::new()),
+            keys_stay_in: Mutex::new(None),
+            no_input_focus: Default::default(),
             moves_the_caret: false,
             carets_moved: Mutex::new(Vec::new()),
             keys_go_to: Mutex::new(None),
@@ -1045,6 +1053,22 @@ impl FakeDevice {
         *lock(&self.keys_go_to) = Some(app.to_string());
     }
 
+    /// Keeps input focus in the window `id` from now on: keys meant for a field in a window it was beside are refused.
+    pub fn keys_stay_in_window(&self, id: i32) {
+        *lock(&self.keys_stay_in) = Some(id);
+    }
+
+    /// Leaves no field with input focus from now on.
+    pub fn lose_input_focus(&self) {
+        self.no_input_focus
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The field window of each `text` and Enter key, in the order they were asked for.
+    pub fn keys_windows(&self) -> Vec<Option<crate::device::FieldWindow>> {
+        lock(&self.keys_windows_seen).clone()
+    }
+
     /// The app each `text` and Enter key was meant for (`Device::keys_for`), in the order they were asked for.
     pub fn keys_meant(&self) -> Vec<Option<String>> {
         lock(&self.keys_meant_seen).clone()
@@ -1053,6 +1077,23 @@ impl FakeDevice {
     fn keys_refusal(&self) -> Result<()> {
         let meant = lock(&self.keys_meant).take();
         lock(&self.keys_meant_seen).push(meant.clone());
+        let window = lock(&self.keys_window).take();
+        lock(&self.keys_windows_seen).push(window.clone());
+        if let Some(held) = *lock(&self.keys_stay_in)
+            && window.is_some_and(|w| w.beside.contains(&held))
+        {
+            return Err(Error::Refused {
+                detail: format!("{}{held}", crate::device::KEYS_IN_WINDOW),
+            });
+        }
+        if self
+            .no_input_focus
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(Error::Refused {
+                detail: crate::device::NO_INPUT_FOCUS.into(),
+            });
+        }
         match (meant, lock(&self.keys_go_to).clone()) {
             (Some(meant), Some(to)) if meant != to => Err(Error::Refused {
                 detail: format!("{}{to}", crate::device::KEYS_ELSEWHERE),
@@ -1513,7 +1554,8 @@ impl Device for FakeDevice {
         self.follows || self.info.capabilities.contains(Capabilities::FRAMES)
     }
 
-    fn keys_for(&self, app: Option<String>) {
+    fn keys_for(&self, app: Option<String>, window: Option<crate::device::FieldWindow>) {
+        *lock(&self.keys_window) = window;
         *lock(&self.keys_meant) = app;
     }
 

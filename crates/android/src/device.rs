@@ -4,9 +4,9 @@ use async_trait::async_trait;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
-    DisplayMode, FrameRef, Gesture, Image, ImageFormat, Installed, Key, LogReply, LogRequest,
-    Profile, Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest, Shortcut, TextInput,
-    Touch, Url, WebPage,
+    DisplayMode, FieldWindow, FrameRef, Gesture, Image, ImageFormat, Installed, Key, LogReply,
+    LogRequest, Profile, Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest,
+    Shortcut, TextInput, Touch, Url, WebPage,
 };
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::files::Shelf;
@@ -93,7 +93,7 @@ pub struct AndroidDevice {
     late_key: std::sync::atomic::AtomicBool,
     placed: std::sync::atomic::AtomicBool,
     aim: std::sync::Mutex<Option<(Vec<i32>, std::time::Instant)>>,
-    keys_for: std::sync::Mutex<Option<(String, std::time::Instant)>>,
+    keys_for: std::sync::Mutex<Option<KeysFor>>,
     lane: Option<String>,
     profile: std::sync::Mutex<Option<Profile>>,
 }
@@ -110,6 +110,9 @@ impl Drop for AndroidDevice {
 
 /// How long what a touch was aimed at holds: an aim older than this belongs to a call that sent nothing.
 const AIM_LIFE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// What `keys_for` named for the next send, and when.
+type KeysFor = (String, Option<FieldWindow>, std::time::Instant);
 
 fn key_press(keycode: i32) -> Value {
     json!({"op": "key", "keycode": keycode, "action": "press"})
@@ -524,19 +527,23 @@ impl AndroidDevice {
         Ok(())
     }
 
-    /// Sends a request that types, for the app `keys_for` named: the agent sends nothing when another app would get
-    /// the keys, and answers with that app (decision D924).
+    /// Sends a request that types, for the app and window `keys_for` named: the agent sends nothing when another app
+    /// would get the keys, and answers with that app (decision D924), or when a window beside the field's keeps input
+    /// focus, and answers with that window (D948).
     async fn send_keys(&self, op: Op, mut request: Value) -> Result<()> {
         let meant = self
             .keys_for
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take()
-            .filter(|(_, at)| at.elapsed() < AIM_LIFE)
-            .map(|(app, _)| app);
-        if let Some(app) = &meant {
+            .filter(|(_, _, at)| at.elapsed() < AIM_LIFE);
+        if let Some((app, window, _)) = &meant {
             request["app"] = app.as_str().into();
+            if let Some(w) = window {
+                request["window"] = json!({"id": w.id, "beside": w.beside});
+            }
         }
+        let meant = meant.map(|(app, _, _)| app);
         let mut reply = self.simple(op, request.clone()).await?;
         if let (Some(meant), Some(moved)) = (&meant, reply["focus_moved"].as_str()) {
             let activities = self
@@ -552,6 +559,16 @@ impl AndroidDevice {
         if let Some(moved) = reply["focus_moved"].as_str() {
             return Err(Error::Refused {
                 detail: format!("{}{moved}", phonedriver_core::device::KEYS_ELSEWHERE),
+            });
+        }
+        if let Some(window) = reply["window_focus"].as_i64() {
+            return Err(Error::Refused {
+                detail: format!("{}{window}", phonedriver_core::device::KEYS_IN_WINDOW),
+            });
+        }
+        if reply["no_focus"].as_bool() == Some(true) {
+            return Err(Error::Refused {
+                detail: phonedriver_core::device::NO_INPUT_FOCUS.into(),
             });
         }
         self.keyed(&reply);
@@ -863,9 +880,9 @@ impl Device for AndroidDevice {
         self.play(g, true).await
     }
 
-    fn keys_for(&self, app: Option<String>) {
+    fn keys_for(&self, app: Option<String>, window: Option<FieldWindow>) {
         *self.keys_for.lock().unwrap_or_else(|e| e.into_inner()) =
-            app.map(|a| (a, std::time::Instant::now()));
+            app.map(|a| (a, window, std::time::Instant::now()));
     }
 
     async fn caret_to_end(&self, app: Option<&str>) -> Result<bool> {

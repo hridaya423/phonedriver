@@ -1,6 +1,7 @@
 //! A touch lands on the screen it was aimed at (decision D362): before each touch the front application window and
 //! the windows over it are read from the newest tree, and a touch that would land on something else is not sent.
 
+use phonedriver_core::device::FieldWindow;
 use phonedriver_core::error::Banner;
 use phonedriver_core::raw::NodeFlags;
 use phonedriver_core::taken::{self, Aimed, Front, Took};
@@ -465,6 +466,50 @@ impl Actor {
         })
     }
 
+    /// The window of `field` and the others up with it, as the newest tree read has them (decision D948). `None` for
+    /// a target that is not a field, whose tap may well put the keys in another window.
+    pub(super) fn field_window(&self, s: &Session, field: &Element) -> Option<FieldWindow> {
+        let id = s
+            .refs
+            .window_of(field.r#ref)
+            .filter(|_| field.role.is_text_entry())?;
+        let seen = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+        let beside = seen.as_ref()?.tree.windows.iter().map(|w| w.id);
+        Some(FieldWindow {
+            id,
+            beside: beside.filter(|&w| w != id).collect(),
+        })
+    }
+
+    /// Input focus stayed in a window beside the field's, which is named by the first text in it or by its title.
+    pub(super) fn window_holds_focus(&self, window: &str) -> Error {
+        let (package, shows) = {
+            let seen = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+            let tree = seen.as_ref().map(|s| &s.tree);
+            let held = window
+                .parse::<i32>()
+                .ok()
+                .and_then(|id| tree?.windows.iter().find(|w| w.id == id));
+            let text = held.and_then(|held| {
+                tree?
+                    .nodes
+                    .iter()
+                    .filter(|n| n.window == held.id && !n.role.is_text_entry())
+                    .find_map(|n| n.label.as_deref())
+                    .or(held.title.as_deref())
+            });
+            (
+                held.and_then(|w| w.package.clone()),
+                text.map(|t| t.chars().take(WINDOW_NAME_CHARS).collect::<String>()),
+            )
+        };
+        let app = package.map_or_else(|| "the app".to_string(), |p| self.app_called(&p));
+        let shows = shows.map_or_else(String::new, |t| format!(", the one showing \"{t}\""));
+        self.refusal(format!(
+            "input focus is in another window of {app}{shows}, so the field cannot get the keys; close that window or type into a field in it"
+        ))
+    }
+
     pub(super) fn focus_moved(&self, to: &str) -> Error {
         self.refusal(format!("focus moved to {}", self.app_called(to)))
     }
@@ -508,6 +553,8 @@ impl Actor {
         }
     }
 }
+
+const WINDOW_NAME_CHARS: usize = 40;
 
 pub(super) fn path_of(g: &Gesture) -> Vec<Point> {
     const STEPS: u32 = 16;

@@ -29,6 +29,7 @@ struct Seen {
     key: StructuralKey,
     center: Point,
     bounds: Rect,
+    window: i32,
     package: Option<String>,
 }
 
@@ -85,6 +86,11 @@ impl RefTable {
             .iter()
             .find(|s| s.r == r)
             .and_then(|s| s.package.as_deref())
+    }
+
+    /// The id of the window the element `r` names was in on the last read.
+    pub fn window_of(&self, r: Ref) -> Option<i32> {
+        self.last.iter().find(|s| s.r == r).map(|s| s.window)
     }
 
     /// Whether this table has handed out `r`.
@@ -310,6 +316,7 @@ impl RefTable {
                 key,
                 center: n.bounds.center(),
                 bounds: n.bounds,
+                window: tree.nodes[n.raw].window,
                 package,
             })
             .collect();

@@ -50,9 +50,9 @@ final class Ops {
                 return r;
             case "key": {
                 try {
-                    TextInput.meantFor(app(q), q.has("app") ? Accessibility.focusedInput() : null);
+                    TextInput.meantFor(q, q.has("app") ? Accessibility.focusedInput() : null);
                 } catch (TextInput.Elsewhere e) {
-                    return r.put("focus_moved", e.app);
+                    return e.put(r);
                 }
                 Input.startKeys();
                 Input.key(q.getInt("keycode"), q.optString("action", "press"));
@@ -61,9 +61,11 @@ final class Ops {
             case "text":
                 Input.startKeys();
                 try {
-                    TextInput.run(q.getString("mode"), q.getString("text"), q.optBoolean("sensitive"), app(q));
+                    TextInput.run(q.getString("mode"), q.getString("text"), q.optBoolean("sensitive"), q);
                 } catch (TextInput.Elsewhere e) {
-                    return r.put("focus_moved", e.app);
+                    return e.put(r);
+                } catch (TextInput.NoFocus e) {
+                    return r.put("no_focus", true);
                 }
                 return keyed(r);
             case "caret_end":
