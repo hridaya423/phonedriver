@@ -9745,3 +9745,11 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Proof.** Live, iOS 27.0, three pages opened and turned both ways: 0.7 to 0.8 s each, where the same turns took 60.3 to 60.5 s; `type --into` on the turned page verified. On an iOS 26.5 Simulator the new `device_live::a_device_turns_without_waiting_for_a_page_safari_opened_to_go_idle` passed with the old runner too, so it did not reproduce the wait there; D78's `landscape_turns_an_app_that_can_turn_and_portrait_turns_it_back` and `a_tap_lands_in_an_upright_app_on_a_device_turned_on_its_side` pass with the new turn.
 
 **Limits.** Not run on a physical iPhone or iPad. Another call that XCTest makes wait for an idle app was not looked for.
+
+## D926. A `launch` over MCP whose standing order needs approval asks the person, and the allow taps that button only (2026-12-03, amends D151)
+
+**Found.** An MCP `launch` with `expect` naming a button that spends money returned `needs the human's approval` with the hint to use `--autonomous`, and the person was never asked. It is as old as D151: `launch` was not one of the tools that ask, which `tap`, `batch` and the rest are.
+
+**Choice.** `launch` (and `launch` with `url`) asks as they do, on both protocols. After an allow it is not sent again: the app is up, and launching a running app neither shows its first page to the orders (D176) nor leaves an opened link unrepeated. The one thing the person was asked about is tapped, as `tap` would, with that approval (D560, D825) and the same orders for what comes after. A decline taps nothing.
+
+**Limits.** `launch` with `path` does not ask, as `replay` does not: sending it again would repeat the path's steps, and one tap would not finish it. Its reply keeps the refusal and its hint.

@@ -1112,7 +1112,7 @@ $ phonedriver launch Chrome --expect 'dismiss:"No thanks"' --expect 'dismiss:"St
 ok launched Chrome · dismissed "Stay signed out", "No thanks" (standing orders) · new screen
 ```
 
-An order is `dismiss:"<label>"` (tap the control with exactly that label) or `alerts:allow`, `alerts:deny` or `alerts:stop` (answer a system permission alert, or leave it alone, which is the default). `--expect` is repeatable and belongs to one call; `phonedriver expect 'dismiss:"No thanks"' alerts:deny` keeps orders for the session, `phonedriver expect` lists them and `phonedriver expect --clear` removes them. In MCP, `expect` is a list on `launch` and `batch`, and `keep: true` makes it the session's.
+An order is `dismiss:"<label>"` (tap the control with exactly that label) or `alerts:allow`, `alerts:deny` or `alerts:stop` (answer a system permission alert, or leave it alone, which is the default). `--expect` is repeatable and belongs to one call; `phonedriver expect 'dismiss:"No thanks"' alerts:deny` keeps orders for the session, `phonedriver expect` lists them and `phonedriver expect --clear` removes them. In MCP, `expect` is a list on `launch` and `batch`, and `keep: true` makes it the session's. A `launch` whose order meets a button that needs approval asks the person; on allow that button is tapped where it is, and the app is not launched again. A `launch` with `path` does not ask (D926).
 
 An order is tapped only when the screen is an interruption the action did not ask for, and the control is in it:
 
