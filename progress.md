@@ -9519,3 +9519,5 @@ Done. On Android the text, its check and its second send follow the field into a
 - Owed: the current build's retype time in an interleaved sitting, the D925 proof (branch v5/coredevice-d925, rebased to `bb9def53`), the stuck-Shift count.
 
 Whole runs on `c82aa21b` (D950 with local v0.2.0 `895a7bde` merged): win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` 3276 passed, 0 failed, 115 ignored; SDK tools 4, TypeScript 59, Python 60. Mac mini, the same without `-p phonedriver-android`: 3065 passed, 0 failed, 124 ignored. Workspace and no-android clippy `-D warnings` clean on both; `cargo fmt --all --check` clean; packaging tests 20 passed.
+
+**2026-12-03, coredevice-8 merged** (D950). Agent whole runs on the merged tree c82aa21b: win-pc 3,276 passed, 0 failed; mini 3,065 passed, 0 failed; both clippys clean; secrets property 4/4 with B1 and B10 failing as they should. iPhone (iOS 27.0.1, cable): the focus-moved refusal sent nothing 8 of 8.
