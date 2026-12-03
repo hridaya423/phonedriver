@@ -8778,3 +8778,14 @@ The testbed logged the 20 taps of each block in the order sent.
 **Limits.** API 37 emulator only. A tablet's taskbar is the same window and is no longer named either. A launcher window along the bottom with its own controls and no Back and Home is still named.
 
 **Proof.** `-p phonedriver-core --lib taken::tests::the_taskbar_a_second_display_gets`, red without the rule and green with it. Live, emulator-5558 with software rendering, lane `+a`, old and new binary in turn: the old one named the home screen on 3 of 3 launches and the tap after each, the new one on 0 of 3.
+
+## D827. A hidden display's taskbar gives no elements (2026-12-03, amends D784)
+
+**Observed** (API 37 emulators, lanes). A flow saved with `+a launch --restart` then `tap b3`, a button that changes nothing on screen, held `"changed":true` in 2 of 3 recordings: the reply's diff was `- @e1 @e2 @e3 @e4 @e5 @e6`, the taskbar going away (Back, Home, Recents, Apps list, Taskbar Divider, a pinned app). `replay` then failed `step 2 of 2 (tap "b3") failed: it changed nothing this time; when it was saved it changed the screen`, once in 3, and a two-lane scene failed the same way earlier in the sitting. It also moved every ref of the app by 6.
+
+**Choice.** A tree read from a hidden display (a lane, or `--display hidden`) loses the nodes of a taskbar as D784 knows it. The window stays in the tree, so a tap aimed into it is still refused. The phone's own display is untouched: a tablet's taskbar there is persistent and holds the person's apps.
+
+**Limits.** The apps pinned on a hidden display's taskbar cannot be named; `launch` opens them. A flow saved before this with a taskbar-only change fails `replay` every time instead of some of the time: save it again.
+
+**Proof.** `-p phonedriver-core --lib taken::tests::a_second_displays_taskbar_gives_no_elements`. Live, emulator-5558, old and new binary in turn at guest load 3.7 to 6.4: right after a lane launch the old one listed the taskbar's elements in 8 of 8, the new one in 0 of 8. The saved tap held `"changed":true` 2 of 3 times with the old binary and one of those flows failed `replay`; the new one saved `false` 3 of 3 and replayed 3 of 3. A tap at 205,895 under the bar was refused by both.
+

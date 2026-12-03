@@ -596,7 +596,10 @@ impl Device for AndroidDevice {
         let request = self.trees.request(held.as_deref());
         let reply = self.simple(Op::Tree, request).await?;
         self.zones.hear(&reply);
-        let tree = self.trees.accept(held, &reply, self.density)?;
+        let mut tree = self.trees.accept(held, &reply, self.density)?;
+        if self.hidden_display.is_some() {
+            phonedriver_core::taken::leave_out_taskbar(&mut tree);
+        }
         crate::treecache::report(&self.trees, &self.info.id, &reply, &tree, self.density);
         if let Some(app) = web_view_app(&tree) {
             self.net.saw(&self.adb, &self.serial, &app);

@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A saved flow on a lane no longer fails on the taskbar** (Android 17, D827): the taskbar the system draws on a second display for a few seconds after a launch was part of the screen, so its going was saved as the change a tap made, and `replay` then failed with `it changed nothing this time`. Its elements are now left out, as the phone's own bars are.
 - **A lane no longer reports the home screen over the app after a launch** (Android 17, D784): the taskbar the system draws on a second display for a few seconds was named as another app over the screen.
 - **A tap that crashes the app says so, and the next action does not** (Android, D783): when the crash left the phone on a screen the agent had seen, the reply said only that the screen was back, and the following action, which worked, was told it crashed.
 - **`apps install` says whether it installed when the connection drops** (Android, D782): an install that had landed answered `ended without an exit code` and suggested `doctor`. The package list is read once the device is back, and the reply says what it shows. A file the device cannot parse now gives its reason, where the reply ended at `said:`.

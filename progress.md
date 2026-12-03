@@ -8634,3 +8634,11 @@ Not run: any physical device.
 - **Three accounts** (emulator-5558 restarted with `-gpu swangle_indirect -feature -Vulkan`, guest load 17 to 36): `+b profile new` (clone, user 10) 25.5 s, `+c profile new` (work, user 11) 38.9 s; a fourth on `+d` and on `+a` refused in 0.6 to 2.2 s, naming both lanes and their removals. All three took launches and taps. `+b profile rm` while `+b wait` ran waited its turn (26 s) and removed the user; `+c profile rm` while `+a wait` ran removed it in 0.25 s and the wait ran its time.
 - **One command of mine ran without `PHONEDRIVER_HOME`:** `+d profile new` started a daemon under the account's default home, which was refused the device. Stopped by path; no file in that home was newer than the sitting.
 - **D784:** old and new binary in turn, `+a launch --restart` then `tap b3`: old named `another app (the home screen)` in 3 of 3 launches and taps, new in 0 of 3. `--lib taken::` red (13 passed 1 failed) without the rule; `-p phonedriver-core --lib` 442 passed with it.
+
+## 2026-12-03: `hunt-android` round 4, a lane's taskbar broke saved flows (D827)
+
+- **Found** by running a two-lane scene again after killing `replay --profile`: it failed `it changed nothing this time` on a tap whose saved change was the taskbar going away.
+- **A first design was wrong:** dropping only a taskbar that holds nothing but navigation. The real one also holds an `Apps list` button and a pinned app, read from a saved lane snapshot. The rule now goes by the display: the Android host drops a taskbar's nodes on a hidden display and keeps the window.
+- **Red/green:** with the call disabled in the first design the element test failed `["Row", "Back", "Home", "Recents"]`; `-p phonedriver-core --lib taken::` 15 passed with the final one.
+- **Live** (emulator-5558, testbed as tb-new, old `m3` and new `m4` in turn): taskbar elements after a launch 8/8 old, 0/8 new, load 3.7 to 6.4. One-lane flow: old saved `changed:true` 2 of 3 and failed one replay; new saved `false` 3 of 3, replayed 3 of 3, load 4.2 to 8.6. emulator-5554 never drew the taskbar's elements (0 of 6 launches, 6 more with a profile), so its runs prove nothing and are not counted.
+
