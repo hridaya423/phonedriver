@@ -109,6 +109,11 @@ impl Rendered {
             .map(|r| r.at)
     }
 
+    /// Whether a hit test's answer, the frame of what a touch reaches, is element `i` or a part of it.
+    pub fn hit_is(&self, i: usize, frame: Rect) -> bool {
+        self.elements[i].bounds.contains(frame) && self.reached(i, frame, &self.rivals(i)).is_none()
+    }
+
     /// Where a tap aimed at `at` on element `i` should go. `hit` is the frame of what a hit test says a touch at `at`
     /// reaches, and `kept_out` the parts of the screen the tap may not move to.
     pub fn aim(

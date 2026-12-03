@@ -48,6 +48,9 @@ fn keys_meant_for(s: &Session, field: Option<&Element>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// How much of a cover's label a refusal quotes.
+const COVER_NAME: usize = 40;
+
 fn focused_field(screen: &Rendered) -> Option<Ref> {
     screen
         .elements
@@ -2877,7 +2880,12 @@ impl Actor {
             Aim::Covered(j) => {
                 let over = &now.elements[j];
                 let name = match &over.label {
-                    Some(l) => format!("{} {}", short(l), over.role.name()),
+                    Some(l) if l.chars().count() > COVER_NAME => format!(
+                        "{}… {}",
+                        l.chars().take(COVER_NAME).collect::<String>(),
+                        over.role.name()
+                    ),
+                    Some(l) => format!("{l} {}", over.role.name()),
                     None => format!("{} @{}", over.role.name(), over.r#ref),
                 };
                 Err(Error::OffScreen {

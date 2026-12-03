@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A standing order taps the button it names or nothing** (D952): an order whose button lay under `Place order` asked to approve `Place order`, and Allow pressed it. It now taps nothing there and says so in the summary.
 - **A tap by name no longer presses whatever lies over its target** (D951): `tap` on a row with a button floating over its middle pressed the button. The touch now goes to a clear part of the row, and when something covers all of it the call fails, names the cover (`@e12 is under the Upgrade button`) and sends nothing. The same holds for `type --into` and `clear`. On a physical iPhone and in web pages, something that covers the whole target is still not told apart from something behind it.
 - **A second connection that came back reaching another device is no longer taken for the first** (Android, D928): an allowed payment could land on another device, and after an emulator restart one device showed as two, with two leases. A connection now has to show again which device it reaches after any drop.
 - **An approval is refused when the agent it was asked on has been replaced** (D929).

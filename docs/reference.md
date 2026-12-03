@@ -1141,7 +1141,7 @@ The label must equal the control's exactly (case, curly quotes and look-alike ch
 
 `phonedriver save` writes the orders in force (the session's, and its own `--expect`) onto each step of the file, so `replay` and `launch --path` meet the same interruptions the same way; a replay may also be given `--expect`. The dismissals themselves are not steps. Decision D152.
 
-Every tap an order makes is in the summary line, marked `(standing orders)`, and with `--json` in `dismissed`. It goes through the approval guard like any tap: a button that spends money or deletes is never tapped by an order, and the call returns the same question as a tap on it. Decisions D150 and D151.
+Every tap an order makes is in the summary line, marked `(standing orders)`, and with `--json` in `dismissed`. It goes through the approval guard like any tap: a button that spends money or deletes is never tapped by an order, and the call returns the same question as a tap on it. Where such a button may only lie over the order's own and which is on top cannot be told, the order taps nothing and asks nothing, and the summary says so (D952). Decisions D150 and D151.
 
 ### The request behind a tap
 
