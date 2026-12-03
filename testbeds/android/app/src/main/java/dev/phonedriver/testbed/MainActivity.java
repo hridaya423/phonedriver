@@ -261,6 +261,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "biometric": screen = Screens.biometric(this); break;
             case "web": screen = Screens.web(this); break;
             case "webopaque": screen = Screens.web(this, false); break;
+            case "webbars": screen = Screens.webBars(this); break;
             case "settle": screen = Screens.settle(this); break;
             case "wait": screen = Screens.waiting(this); break;
             case "checkout": screen = Screens.checkout(this); break;
