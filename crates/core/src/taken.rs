@@ -178,32 +178,57 @@ pub fn leave_out_taskbar(tree: &mut RawTree) {
 
 /// Takes a launcher's navigation bar out of a tree of the phone's own display, as the system's is left out:
 /// Android 17 draws three-button navigation in its launcher's window, and its Back, Home and Recents would answer
-/// for an app's own. A bar that holds anything else, such as a tablet's taskbar with apps on it, is kept.
+/// for an app's own. A bar that holds anything else, such as a tablet's taskbar with apps on it, is kept. On a
+/// phone on its side the bar is down one side, and the status bar, which then stops short of it, gives no elements
+/// either and counts as a bar across the whole top.
 pub fn leave_out_navigation_bar(tree: &mut RawTree) {
-    leave_out(tree, |tree, w, screen| {
-        is_taskbar(tree, w, screen)
-            && tree
-                .nodes
-                .iter()
-                .filter(|n| n.window == w.id && (n.label.is_some() || !n.actions.is_empty()))
-                .all(|n| {
-                    n.resource_id.as_deref().is_some_and(|r| {
-                        [":id/back", ":id/home", ":id/recent_apps"]
-                            .iter()
-                            .any(|button| r.ends_with(button))
-                    })
-                })
-    });
+    let screen = extent(tree);
+    let side = tree
+        .windows
+        .iter()
+        .find(|w| scope::is_side_bar(w, screen) && is_navigation_bar(tree, w, screen))
+        .map(|w| w.bounds.w);
+    leave_out(tree, is_navigation_bar);
+    if let Some(side) = side {
+        // The window stays: the agent holds a touch back from any window it was not shown (D517).
+        let mut beside = Vec::new();
+        for w in &mut tree.windows {
+            if scope::is_status_bar_beside(w, screen, side) {
+                tree.status_bar.get_or_insert(w.bounds.h);
+                (w.bounds.x, w.bounds.w) = (0.0, screen.w);
+                beside.push(w.id);
+            }
+        }
+        leave_out(tree, |_, w, _| beside.contains(&w.id));
+    }
 }
 
-fn leave_out(tree: &mut RawTree, unwanted: impl Fn(&RawTree, &RawWindow, Size) -> bool) {
-    let screen = tree
-        .windows
+fn is_navigation_bar(tree: &RawTree, w: &RawWindow, screen: Size) -> bool {
+    is_taskbar(tree, w, screen)
+        && tree
+            .nodes
+            .iter()
+            .filter(|n| n.window == w.id && (n.label.is_some() || !n.actions.is_empty()))
+            .all(|n| {
+                n.resource_id.as_deref().is_some_and(|r| {
+                    [":id/back", ":id/home", ":id/recent_apps"]
+                        .iter()
+                        .any(|button| r.ends_with(button))
+                })
+            })
+}
+
+fn extent(tree: &RawTree) -> Size {
+    tree.windows
         .iter()
         .fold(Size { w: 0.0, h: 0.0 }, |s, w| Size {
             w: s.w.max(w.bounds.x + w.bounds.w),
             h: s.h.max(w.bounds.y + w.bounds.h),
-        });
+        })
+}
+
+fn leave_out(tree: &mut RawTree, unwanted: impl Fn(&RawTree, &RawWindow, Size) -> bool) {
+    let screen = extent(tree);
     let bars: Vec<i32> = tree
         .windows
         .iter()
@@ -225,11 +250,12 @@ fn leave_out(tree: &mut RawTree, unwanted: impl Fn(&RawTree, &RawWindow, Size) -
     tree.nodes = kept;
 }
 
-/// A bar along the bottom that holds Back and Home, or nothing to read or act on yet. Android 17 draws its
+/// A bar along the bottom or down a side that holds Back and Home, or nothing to read or act on yet. Android 17 draws its
 /// launcher's taskbar so on a display other than the phone's own for a few seconds after a launch (API 37). It is
 /// that display's navigation bar, so no reply calls it a cover; a tap into it is still not the app's.
 fn is_taskbar(tree: &RawTree, w: &RawWindow, screen: Size) -> bool {
-    if !(w.kind == "system" && scope::is_bottom_bar(w, screen)) {
+    let shaped = scope::is_bottom_bar(w, screen) || scope::is_side_bar(w, screen);
+    if !(w.kind == "system" && shaped) {
         return false;
     }
     let own = || tree.nodes.iter().filter(|n| n.window == w.id);
@@ -508,6 +534,59 @@ mod tests {
             covering(&tree, screen, &here(200.0, 899.0), None).is_some(),
             "a tap there presses Home"
         );
+    }
+
+    /// Three-button navigation on a phone on its side (API 37): the launcher's bar down the right, and the system's
+    /// status bar over the rest of the top.
+    fn three_buttons_on_the_side() -> RawTree {
+        let button = |id: &str, desc: &str, y: u32| {
+            format!(
+                r#"{{"p":-1,"w":9,"cls":"android.widget.ImageView","id":"com.google.android.apps.nexuslauncher:id/{id}","desc":"{desc}","b":[877,{y},921,{}],"f":"vVe","a":["tap"]}}"#,
+                y + 79
+            )
+        };
+        android(&format!(
+            r#"{{"windows":[{{"id":9,"type":"system","package":"com.google.android.apps.nexuslauncher","layer":2,"bounds":[875,0,923,411]}},
+                {{"id":5,"type":"system","package":"com.android.systemui","layer":1,"bounds":[0,0,875,52]}},
+                {{"id":1,"type":"application","package":"com.example","layer":0,"bounds":[0,0,923,411]}}],
+                "nodes":[{},{},{},
+                {{"p":-1,"w":5,"cls":"android.widget.TextView","text":"10:11","b":[58,15,110,37],"f":"vVe"}},
+                {{"p":-1,"w":1,"cls":"android.widget.TextView","text":"Row","b":[0,100,360,150],"f":"vVe"}}]}}"#,
+            button("recent_apps", "Recents", 48),
+            button("home", "Home", 165),
+            button("back", "Back", 284),
+        ))
+    }
+
+    #[test]
+    fn on_its_side_the_navigation_and_status_bars_give_no_elements_and_cover_nothing() {
+        let screen = Size { w: 923.0, h: 411.0 };
+        let mut tree = three_buttons_on_the_side();
+        leave_out_navigation_bar(&mut tree);
+        assert_eq!(labels(&tree), ["Row"]);
+        assert_eq!(over_front(&tree, screen), None);
+        assert_eq!(system_over_front(&tree, screen), None);
+        assert_eq!(tree.status_bar, Some(52.0));
+        let ids: Vec<_> = tree.windows.iter().map(|w| w.id).collect();
+        assert_eq!(ids, [9, 5, 1], "the agent is shown every window it has");
+        assert_eq!(covering(&tree, screen, &here(100.0, 20.0), None), None);
+        assert!(
+            covering(&tree, screen, &here(899.0, 205.0), None).is_some(),
+            "a tap there presses Home"
+        );
+    }
+
+    #[test]
+    fn a_system_window_along_part_of_the_top_is_kept_without_a_bar_down_a_side() {
+        let mut tree = android(
+            r#"{"windows":[{"id":5,"type":"system","package":"com.android.systemui","layer":1,"bounds":[0,0,350,52]},
+                {"id":1,"type":"application","package":"com.example","layer":0,"bounds":[0,0,411,923]}],
+                "nodes":[{"p":-1,"w":5,"cls":"android.widget.TextView","text":"Recording","b":[0,0,350,52],"f":"vVe"},
+                {"p":-1,"w":1,"cls":"android.widget.TextView","text":"Row","b":[0,100,360,150],"f":"vVe"}]}"#,
+        );
+        leave_out_navigation_bar(&mut tree);
+        assert_eq!(labels(&tree), ["Recording", "Row"]);
+        assert_eq!(tree.windows.len(), 2);
     }
 
     #[test]

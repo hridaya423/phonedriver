@@ -9775,3 +9775,13 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Proof.** `-p phonedriver --test all roaming::a_wait_run_again`, two tests (another connection, the same one), red at 16 s of a 10 s wait, then green. Live, emulator-5558: a 15 s wait cut 6 s in answered `timed out after 15020 ms` at 15.1 s, twice, and once after `adb reconnect` with one connection.
 
 **Limits.** A `wait` inside a `batch` that is run again because nothing had been sent starts its own clock again.
+
+## D916. On a phone on its side, three-button navigation and the status bar beside it are bars too (2026-12-03, amends D913)
+
+**Observed** (API 37 emulator, three-button navigation, landscape). The navigation bar goes down the right side and the status bar stops short of it, so neither had the shape of a bar: every snapshot listed the three buttons, the clock, the battery and the notification icons as the app's, `wait "Home"` answered at once, a missed target blamed the home screen, and every action said `another app (the home screen) is over the screen`.
+
+**Choice.** A window down one side that holds only Back, Home and Recents is a navigation bar as in D913. Beside one, the system's status bar gives no elements and counts as a bar across the whole top. Both windows stay in the tree: leaving the status bar's window out made the agent hold back every touch (`a window appeared over the touch`, D517), as live taps showed before this form.
+
+**Limits.** API 37 emulator only; an older Android's own side bar has the same button ids and was not run.
+
+**Proof.** `-p phonedriver-core --lib taken::tests::on_its_side`, red then green, and `a_system_window_along_part_of_the_top_is_kept_without_a_bar_down_a_side`. Live, emulator-5558 in landscape: the snapshot listed the app's five elements, `wait "Home"` timed out, a tap by point on the bar was refused, and taps and `type --into` on the fields and buttons at the top and bottom reached the app by its own log. Gesture navigation in landscape listed the same five.
