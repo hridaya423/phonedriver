@@ -9480,6 +9480,8 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Rejected.** Asking the XCTest runner, which sees the banner too: it takes about 10 s to start, and a session that never needed it would.
 
+**Proof.** `device::tests::banner` (the band, no banner, no answer, a sideways screen), red then green. Live, iOS 27.0: `replay --screens` of three testbed steps with a banner pushed during it stopped the build this round started from and matched with this one (`screen compared without: notification`); two steps in Safari held sideways matched with a banner up (`keyboard, notification`).
+
 **Limits.** An iPhone or iPad itself is not asked. A banner away from the middle of the screen at 70 pt down (an iPad's, one dragged taller) was not measured, nor the other landscape side, which `press landscape` does not turn to. A banner leaving when the picture is taken can be gone to the hit test and still drawn; the replay looks again until the screen holds still (D854).
 
 ## D884. A refused `profile new` says Android's reason without the Java exception (2026-12-03)
@@ -9513,6 +9515,8 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Limits.** An iOS field that is not in a web page is not waited for, as with `type --into`. The web path of `clear` was not run live.
 
 **iOS (2026-12-03).** An iOS device has no `TEXT_SET`, so `clear` there is a `type` of nothing into the field, which hid the keyboard since D852. On an iOS 27.0 Simulator in Safari two bars on the keyboard still took its tap. The bar of suggestions on the keys (y 546 to 590, keys from 590) lay mostly outside the keyboard's rect, which started at 572: `clear` of a field under it, with another field focused, took a suggestion, which was typed into the focused field (`keeptop` became `keep Topping `), and answered that focus had not moved. The keyboard window now starts at the top of the keyboard's `inputView`, which holds that bar (539 over keys from 583 on iOS 26.5, 546 over 590 on iOS 27.0; without a bar, 566 over 583, as the glass was). The bar's own identifier is not used: it read `SystemInputAssistantView` in one dump and `inputAssistantView` in the next, and a first version keyed to it missed the bar in 3 of 5 live calls. Safari's form bar (y 488 to 536) refused a `tap` but not `type --into` or `clear`, which tapped it. Both now go through `Actor::uncovered`, Android's `clear` too: the keyboard is hidden for a field it or a bar on it covers (`hid the keyboard, then cleared`), and a bar that stays is the `tap` error with nothing sent. A bar over the part above the keyboard counts also when the field's middle is under the keyboard.
+
+**Live (iOS 27.0).** Safari, another field focused, sixteen `type --into` and `clear` calls on fields under the form bar, under the suggestions, half under both, below the keyboard and in the open: each changed only the field named (the page's own input events).
 
 **Proof (iOS).** `map::tests::the_keyboard_window_reaches_up_over_its_bar_of_suggestions` (the iOS 27.0 reads' shape), `--test all daemon::a_field_under_the_keyboards_bar_is_reached_once_the_keyboard_is_hidden` and `daemon::a_field_under_a_bar_that_floats_is_not_tapped_by_type_or_clear`, each red first.
 
