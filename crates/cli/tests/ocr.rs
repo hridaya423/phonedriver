@@ -71,6 +71,26 @@ fn windows_reads_the_words_of_the_taps_tab_and_most_of_its_short_labels() {
     }
 }
 
+/// Observed on GitHub's Linux runner (2026-12-03, run 47042220975): a replay failed on a changed block with no text,
+/// because a grayscale PNG was answered "Tesseract could not read this screenshot" without Tesseract being run.
+#[test]
+fn a_grayscale_screenshot_is_read_like_any_other() {
+    if no_engine() {
+        return;
+    }
+    let picture =
+        phonedriver::compare::decode(&read(&format!("{ANDROID}testbed_taps.png"))).unwrap();
+    let mut gray = Vec::new();
+    let mut encoder = png::Encoder::new(&mut gray, picture.width as u32, picture.height as u32);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&picture.luma)
+        .unwrap();
+    assert_finds(&texts(&gray, 411.0, 923.0), &["Taps", "Dark theme"]);
+}
+
 /// The same picture with every colour inverted: a dark theme.
 #[cfg(not(any(target_os = "macos", windows)))]
 fn inverted(png: &[u8]) -> Vec<u8> {
