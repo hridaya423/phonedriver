@@ -4,6 +4,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`PHONEDRIVER_TRACE_FULL=1` times the runner's requests on an iPhone or iPad** (D771): `daemon.log` gets one line per request with how long it took and how long of that it waited for the one before.
+- **Reads on an iOS 27 Simulator no longer write a setting each time** (D772): every tree read ran `simctl spawn … defaults write` first, because that Simulator stores the value as a number. A `snapshot --no-settle` there went from 404 to 56 ms at the median, a settled tap from 1316 to 324 ms.
 - **A stopped iOS runner is no longer reported as a shut-down Simulator** (D753): the first input after it died answered `disconnected` and said to `boot` the Simulator, which was on. It says the runner stopped, and the next call starts another.
 - **A Simulator survives its touch helper dying** (D752): after the `simio` process was gone, every tap and screenshot answered `simio: Broken pipe` until the daemon stopped. It is started again.
 - **A pulled recipe can no longer grant an app permissions** (D750): a `launch` step with `grant` ran, and gave photos, location and microphone on a Simulator. It is refused when the recipe is read.
