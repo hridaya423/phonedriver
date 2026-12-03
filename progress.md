@@ -8848,3 +8848,15 @@ Whole runs on 8540f597 (v0.2.0 025cfe38 merged, which took break number B20, so 
 - **Whole run** on df5ef0fb, win-pc. The first, at default test threads, failed: 1150 passed, 18 failed, and the CLI `all` binary died with `0xc0000409`; the errors read were Windows `os error 1450` (insufficient system resources) and socket error 10055. The System process then held 16.71 million handles, close to the per-process ceiling of 16,777,216, and `netsimd` 4446 TCP sockets; that either one caused the failures is inference. The second, with `--test-threads=4`: 2722 passed, 0 failed, 108 ignored (13 binaries), no 1450 or 10055, clippy `--workspace --all-targets -D warnings` clean. `cargo fmt --all --check` clean, packaging tests 20 of 20, `SKILL.md` copies the same. The machine was not rebooted: other agents' emulators were running.
 - **Left behind:** my `target`, binaries, APKs, jars and daemon homes on win-pc removed (31 GB free on C:); no process from my folder; no emulator lock held. Logs and scripts stay in `C:\pd-v2\push`.
 - 04:25 merge: push D861 (cfec5ff7) into v0.2.0 on top of hunt-ios round 17; whole runs win-pc and mini green for both (cli 1562/1587 passed, 0 failed), clippy, fmt, sdk.
+
+## 2026-12-03: `watchphone`, Android 9 run (D874, D875)
+
+**Emulator.** Image `system-images;android-28;google_apis;x86_64` installed under `D:\Android\Sdk` (license already accepted), AVD `Pixel_API_28` at `D:\avd\Pixel_API_28.avd` (2.8 GB), started on a held slot and stopped after; emulator-5570 is back on `Pixel_API_37_e`. The testbed stays installed on it, its setup wizard disabled; car mode and the hidden API settings were put back.
+
+**Live, binary of `53eb7d57`** (the tree merged as `26d8e0f4` but for one progress line). `--test all notifications_live --ignored`, seeds 788, 1, 20261203: `40 read exactly, 5 rounds withheld`, 2 passed each. Command line: listed, `--app`, `wait` met after 4.5 s, `watch-phone` ran once, a post with `android` as `opPkg` refused for `notifications`, `--app android`, `wait` and `watch-phone`.
+
+**Three starts that failed, and why.** The first run: `android` withheld by the new guest's setup wizard (as D857). After setup: no notification of the system's to imitate. Then the forged post crashed the testbed on the hidden call (`NoSuchMethodException`) and `am start -W` hung; the test passed with the policy open.
+
+**win-pc.** Before the sitting Git Bash forks and `schtasks` failed and emulator-5570 hung; the cause was pdv2's old ssh master (the orchestrator retired it). 5570 was restarted with `emu restart` and booted in 48 s.
+
+- 04:29 merge: watchphone (97e4c4d0, D874-D875: Android 9 proven on Pixel_API_28, 8.1 reasoned from source) into v0.2.0; docs and one ignored live test's message only; the Android 9 live test passed 3 seeds.

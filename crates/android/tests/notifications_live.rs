@@ -214,7 +214,7 @@ fn not_the_testbeds(seen: &Notices) -> Vec<(String, Option<String>, Option<Strin
 }
 
 #[tokio::test]
-#[ignore = "posts and then clears the testbed's notifications on PHONEDRIVER_TEST_DEVICE, an emulator of Android 8 or 9"]
+#[ignore = "posts and then clears the testbed's notifications on PHONEDRIVER_TEST_DEVICE, an emulator of Android 8 or 9 with a notification of the system's up; on 9 also with the hidden API policy open (decision D874)"]
 async fn on_android_8_and_9_no_words_of_a_sender_make_a_record_of_another_app() {
     let _guard = support::agent::exclusive().await;
     let (adb, serial) = (support::adb(), support::serial());
