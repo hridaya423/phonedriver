@@ -1081,7 +1081,7 @@ A `tap`, `type --into` or `clear` that names an element does not press what lies
 ```
 $ phonedriver tap "Save"
 error: @e12 is under the Upgrade button
-hint: Scroll first: `phonedriver scroll down` moves the element out from under the Upgrade button; where nothing scrolls, close it.
+hint: Scroll first: `phonedriver scroll down` moves the element out from under the Upgrade button; where nothing scrolls, it stays covered until that goes.
 ```
 
 Which of two elements is on top comes from Android's drawing order, or on an iOS Simulator from a hit test. A physical iPhone and a web page report neither: there the touch still moves off something that covers part of the target, and something that covers all of it is not told apart from something behind it. A tap at an `x,y` goes exactly there. Decision D951.
