@@ -7062,6 +7062,46 @@ async fn clear_taps_the_field_sets_its_value_to_nothing_and_verifies_it_is_empty
     );
 }
 
+/// `field_tree` as an API 37 emulator reads it while the keyboard slides in: the field is there, marked as not visible
+/// to the user, and the keyboard has no window yet.
+fn hidden_field_tree() -> RawTree {
+    let mut tree = field_tree("hello", false);
+    tree.nodes[1]
+        .flags
+        .remove(phonedriver_core::raw::NodeFlags::VISIBLE_TO_USER);
+    tree
+}
+
+#[tokio::test(start_paused = true)]
+async fn clear_waits_for_a_field_the_arriving_keyboard_hid_for_a_moment() {
+    for target in [json!({"text": "Field"}), json!({"ref": "e1"})] {
+        let mut trees = vec![field_tree("hello", false)];
+        trees.extend(std::iter::repeat_with(hidden_field_tree).take(8));
+        trees.extend([field_tree("hello", false), field_tree("", false)]);
+        let (source, _fake) = FakeSource::with(trees);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let clear = json!({"action": {"kind": "clear", "target": target}});
+        let r = ok(&d, "default", "act", clear).await;
+        assert_eq!(r["verified"], true, "{r}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_field_that_left_the_screen_or_stays_hidden_is_not_waited_for_for_long() {
+    for (after, most) in [(tree(&["Other"]), 1), (hidden_field_tree(), 5)] {
+        let (source, fake) = FakeSource::with(vec![field_tree("hello", false), after]);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let began = tokio::time::Instant::now();
+        let clear = json!({"action": {"kind": "clear", "target": {"text": "Field"}}});
+        let e = err(&d, "default", "act", clear).await;
+        assert_eq!(e.data["code_name"], "not_found", "{e:?}");
+        assert!(began.elapsed().as_secs() < most, "{:?}", began.elapsed());
+        assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn clear_on_a_device_that_cannot_set_values_taps_the_field_and_backspaces_what_it_holds() {
     let (source, fake) = FakeSource::of(

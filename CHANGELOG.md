@@ -4,6 +4,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **Back, Home and Recents no longer reappear while the keyboard slides in** (Android 17, three-button navigation, D918).
+- **A field under an arriving keyboard is no longer reported missing** (Android, D917): on a slow phone, `clear`, `type --into` or `tap` sent while the keyboard slid in could answer `no element matches` for a field on screen.
 - **A button under the keyboard at the screen's right edge is listed** (Android, D895): rounding put it a hair outside the keyboard, and it vanished from the snapshot.
 - **A `tap` that finds nothing no longer says a web page went back when it did not** (D896): on a page with a fixed bottom bar and no named rows, the page was left at its end and the reply said `and back`. It now says the screen is where the search left it.
 - **A tap that brings up the keyboard on an iOS Simulator no longer waits for XCTest** (D894): with word suggestions on the keys, the read went to XCTest and the tap answered after 7.65 s (median of 10). The Simulator's own reader tells the suggestions apart and the same tap answers in 1.35 s, with the lines XCTest gives. A password field's AutoFill bar (`Passwords`) still goes to XCTest. On iOS 27 the keyboard's Emoji and Dictate were listed as the app's buttons; they are the keyboard's.

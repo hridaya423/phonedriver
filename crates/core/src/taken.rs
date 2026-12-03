@@ -218,9 +218,11 @@ fn is_navigation_bar(tree: &RawTree, w: &RawWindow, screen: Size) -> bool {
             })
 }
 
+/// The screen, as the windows other than the keyboard cover it: a keyboard sliding in reaches below it.
 fn extent(tree: &RawTree) -> Size {
     tree.windows
         .iter()
+        .filter(|w| w.kind != "input_method")
         .fold(Size { w: 0.0, h: 0.0 }, |s, w| Size {
             w: s.w.max(w.bounds.x + w.bounds.w),
             h: s.h.max(w.bounds.y + w.bounds.h),
@@ -587,6 +589,22 @@ mod tests {
         leave_out_navigation_bar(&mut tree);
         assert_eq!(labels(&tree), ["Recording", "Row"]);
         assert_eq!(tree.windows.len(), 2);
+    }
+
+    #[test]
+    fn a_keyboard_still_below_the_screen_leaves_the_navigation_bar_a_bar() {
+        let mut tree = three_buttons("");
+        let mut keyboard = tree.windows[1].clone();
+        (keyboard.id, keyboard.kind, keyboard.layer) = (7, "input_method".into(), 1);
+        keyboard.bounds = Rect {
+            x: 0.0,
+            y: 700.0,
+            w: 411.0,
+            h: 350.0,
+        };
+        tree.windows.push(keyboard);
+        leave_out_navigation_bar(&mut tree);
+        assert_eq!(labels(&tree), ["Row"]);
     }
 
     #[test]
