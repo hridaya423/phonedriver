@@ -14,6 +14,7 @@ final class TextInput {
     private static final long RESTORE_WAIT_MS = 1000;
     private static final long POLL_MS = 10;
     private static final long FOCUS_WAIT_MS = 1500;
+    private static final long CARET_WAIT_MS = 500;
     private static final int FIELD_SEARCH_NODES = 3000;
 
     private static ClipboardManager clipboard() {
@@ -85,6 +86,35 @@ final class TextInput {
             default:
                 throw new IllegalArgumentException("unknown text mode " + mode);
         }
+    }
+
+    /** Puts the caret of the focused field of {@code app} after its last character; false when that did not happen. */
+    static boolean caretToEnd(String app) throws Exception {
+        AccessibilityNodeInfo focus = Accessibility.focusedInput();
+        if (focus == null || app != null && Accessibility.keysElsewhere(app, focus) != null) {
+            return false;
+        }
+        AccessibilityNodeInfo field = focus.isEditable() ? focus : focusedEditableIn(focus);
+        if (field == null) {
+            return false;
+        }
+        int end = field.isShowingHintText() ? 0 : textOf(field).length();
+        Bundle args = new Bundle();
+        args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, end);
+        args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, end);
+        // A TextView answers false when the caret is there already, so the field's selection is what is judged.
+        field.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args);
+        long deadline = SystemClock.uptimeMillis() + CARET_WAIT_MS;
+        while (field.refresh()) {
+            if (field.getTextSelectionStart() == end && field.getTextSelectionEnd() == end) {
+                return true;
+            }
+            if (SystemClock.uptimeMillis() >= deadline) {
+                break;
+            }
+            SystemClock.sleep(POLL_MS);
+        }
+        return false;
     }
 
     private static String current(AccessibilityNodeInfo field) throws Exception {

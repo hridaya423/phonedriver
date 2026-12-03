@@ -628,6 +628,11 @@ pub trait Device: Send + Sync {
     /// right before it sends them sends nothing and refuses with `KEYS_ELSEWHERE` when it is another one. The name is
     /// for that one send.
     fn keys_for(&self, _app: Option<String>) {}
+    /// Puts the caret of the focused field of `app` after its last character without a touch. `false` when the device
+    /// cannot, and the caller taps there instead.
+    async fn caret_to_end(&self, _app: Option<&str>) -> Result<bool> {
+        Ok(false)
+    }
     /// A scroll: a drag after which the list rests where the finger held still before the lift. A device whose
     /// `gesture` already stops it there plays it as a gesture.
     async fn scroll(&self, g: Gesture) -> Result<()> {

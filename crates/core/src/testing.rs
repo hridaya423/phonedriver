@@ -145,6 +145,8 @@ pub struct FakeDevice {
     aims_refused: Mutex<usize>,
     aims_seen: Mutex<Vec<Option<Vec<i32>>>>,
     keys_meant: Mutex<Option<String>>,
+    moves_the_caret: bool,
+    carets_moved: Mutex<Vec<Option<String>>>,
     keys_go_to: Mutex<Option<String>>,
     keys_meant_seen: Mutex<Vec<Option<String>>>,
     frames: watch::Sender<FrameRef>,
@@ -308,6 +310,8 @@ impl FakeDevice {
             aims_refused: Mutex::new(0),
             aims_seen: Mutex::new(Vec::new()),
             keys_meant: Mutex::new(None),
+            moves_the_caret: false,
+            carets_moved: Mutex::new(Vec::new()),
             keys_go_to: Mutex::new(None),
             keys_meant_seen: Mutex::new(Vec::new()),
             frames: watch::channel(FrameRef::default()).0,
@@ -1018,6 +1022,17 @@ impl FakeDevice {
         lock(&self.aims_seen).clone()
     }
 
+    /// A device whose focused field takes the caret to its end without a touch (`Device::caret_to_end`).
+    pub fn moving_the_caret(mut self) -> FakeDevice {
+        self.moves_the_caret = true;
+        self
+    }
+
+    /// The app of each `caret_to_end` asked for.
+    pub fn carets_moved(&self) -> Vec<Option<String>> {
+        lock(&self.carets_moved).clone()
+    }
+
     /// Makes `app` the one that gets the keys from now on, whatever the trees say.
     pub fn keys_go_to(&self, app: &str) {
         *lock(&self.keys_go_to) = Some(app.to_string());
@@ -1493,6 +1508,11 @@ impl Device for FakeDevice {
 
     fn keys_for(&self, app: Option<String>) {
         *lock(&self.keys_meant) = app;
+    }
+
+    async fn caret_to_end(&self, app: Option<&str>) -> Result<bool> {
+        lock(&self.carets_moved).push(app.map(str::to_string));
+        Ok(self.moves_the_caret)
     }
 
     fn aim(&self, windows: Option<Vec<i32>>) {

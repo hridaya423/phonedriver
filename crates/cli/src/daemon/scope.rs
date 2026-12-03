@@ -276,6 +276,10 @@ impl Device for ScopedDevice {
     fn keys_for(&self, app: Option<String>) {
         self.inner.keys_for(app);
     }
+    async fn caret_to_end(&self, app: Option<&str>) -> Result<bool> {
+        self.clear("a caret move").await?;
+        self.inner.caret_to_end(app).await
+    }
     async fn gesture(&self, g: Gesture) -> Result<()> {
         self.clear("a touch").await?;
         self.inner.gesture(g).await

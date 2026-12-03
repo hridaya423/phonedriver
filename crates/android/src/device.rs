@@ -868,6 +868,12 @@ impl Device for AndroidDevice {
             app.map(|a| (a, std::time::Instant::now()));
     }
 
+    async fn caret_to_end(&self, app: Option<&str>) -> Result<bool> {
+        let request = json!({"op": "caret_end", "app": app});
+        let reply = self.simple(Op::Text, request).await?;
+        Ok(reply["moved"].as_bool().unwrap_or(false))
+    }
+
     async fn key(&self, k: Key) -> Result<()> {
         if k == Key::Enter {
             return self.send_keys(Op::Key, key_press(map::keycode(k))).await;

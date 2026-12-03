@@ -2046,15 +2046,16 @@ impl Actor {
                 let mut zoomed = false;
                 let had_focus = field_with_focus(s);
                 let mut untapped = false;
-                // Only a caret at the end needs the tap on a field that has focus: for an addition, and for an
-                // erase on a device that can neither set the value nor select all.
+                // Only a caret at the end needs the tap on a field that has focus: for an addition, where the device
+                // cannot put it there itself (decision D947), and for an erase on a device that can neither set the
+                // value nor select all.
                 let needs_caret = |held: &Option<String>| {
                     mode != TypeMode::Set
                         && held.is_some()
                         && (append || !(can_set || device.long_erase_empties()))
                 };
                 if tap_at.is_some()
-                    && !needs_caret(&held)
+                    && (!needs_caret(&held) || (append && !self.asks_front_each_touch()))
                     && let Some(f) = field.as_ref().map(|f| f.r#ref)
                     && had_focus == Some(f)
                     && self.skips_the_tap_on_a_focused_field()
@@ -2066,7 +2067,8 @@ impl Actor {
                             .filter(|v| !v.is_empty())
                             .map(str::to_string);
                         wipe = replace && held.is_some() && mode != TypeMode::Set;
-                        untapped = !needs_caret(&held);
+                        untapped = !needs_caret(&held)
+                            || (append && device.caret_to_end(meant.as_deref()).await?);
                         if untapped {
                             self.aimed_sent = touched;
                         }

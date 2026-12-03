@@ -4,8 +4,8 @@ import org.json.JSONObject;
 
 final class Ops {
     private static final java.util.Set<String> ACTS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "gesture", "key", "text", "clipboard_set", "launch", "start_shortcut", "open_url", "notifications", "shell",
-            "wake"));
+            "gesture", "key", "text", "caret_end", "clipboard_set", "launch", "start_shortcut", "open_url", "notifications",
+            "shell", "wake"));
 
     private static JSONObject keyed(JSONObject r) throws org.json.JSONException {
         long ms = Input.slowestKeyMs();
@@ -66,6 +66,8 @@ final class Ops {
                     return r.put("focus_moved", e.app);
                 }
                 return keyed(r);
+            case "caret_end":
+                return r.put("moved", TextInput.caretToEnd(app(q)));
             case "clipboard_get":
                 CharSequence text = TextInput.clipboardText();
                 return Json.put(r, "text", text == null ? JSONObject.NULL : text.toString());

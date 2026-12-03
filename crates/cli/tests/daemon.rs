@@ -1944,6 +1944,40 @@ async fn an_android_field_that_may_not_get_the_keys_without_a_tap_is_tapped_firs
     }
 }
 
+/// An addition to a field that has focus moves the caret to its end instead of tapping there, and taps where the
+/// device cannot (decision D947).
+#[tokio::test(start_paused = true)]
+async fn an_android_addition_to_a_focused_field_moves_the_caret_instead_of_tapping() {
+    for moves in [true, false] {
+        let fake =
+            FakeDevice::new(vec![two_fields_tree("old", true)]).with_id("android:emulator-5554");
+        let fake = match moves {
+            true => fake.moving_the_caret(),
+            false => fake,
+        };
+        let (source, fake) = FakeSource::of(fake);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        fake.on_gesture(|_| Some(vec![two_fields_tree("old", true)]));
+        fake.on_text(|_| Some(vec![two_fields_tree("old!", true)]));
+        let params = json!({"action": {"kind": "type", "text": "!", "append": true,
+            "into": {"text": "Email"}}});
+        let r = ok(&d, "default", "act", params).await;
+        assert_eq!(r["verified"], true, "{moves}: {r}");
+        assert_eq!(
+            fake.carets_moved(),
+            [Some("com.example".to_string())],
+            "{moves}"
+        );
+        assert_eq!(
+            fake.calls().iter().any(|c| matches!(c, Call::Gesture(_))),
+            !moves,
+            "{:?}",
+            fake.calls()
+        );
+    }
+}
+
 /// With no tap there was nothing sent before the keys, and the refusal says so.
 #[tokio::test(start_paused = true)]
 async fn an_android_refusal_for_a_field_typed_without_a_tap_says_nothing_was_sent() {
