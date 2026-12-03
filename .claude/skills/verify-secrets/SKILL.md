@@ -149,6 +149,7 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-03, D851 and D852: the `Type` arm changed where the field is aimed and focused (a touch below the status bar, the keyboard hidden first through `out_from_under_keyboard`, a web page that kept focus elsewhere refused). No new reply field or file holds typed text; the new refusal names two refs. The `secret_field` refusal and `withhold` are unchanged and run after the new steps. `secret_property::` passed in the whole runs on the Mac mini and win-pc. The fake phone has no status bar or keyboard, so the property does not generate these paths, and no break was run. The sync commit is not moved.
 
+2026-12-03, D942 and D943: `off_screen` gained `hid_keyboard`, a flag, and `not_found` gained `held`, the rendered line of a text field whose value is the missed text; it leaves through `Daemon::call` and its mask like `similar`. A password field is never matched (`daemon::a_miss_on_text_a_field_holds_names_the_field`). The property's taps by label reach a note field's text, so a held line can repeat it; `--test all secret_property::` ran in the whole run on both machines. The sync commit is not moved.
 
 ## Run
 

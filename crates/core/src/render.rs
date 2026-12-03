@@ -240,8 +240,8 @@ impl Rendered {
         })
     }
 
-    /// Whether element `j` is a bar that stays where it is while the page under it scrolls: a "Toolbar", or the fixed
-    /// bottom bar of the web view `web`, which has no name.
+    /// Whether element `j` is a bar that stays where it is while the page under it scrolls: a "Toolbar", or a fixed bar
+    /// at the head or the foot of the web view `web`, which has no name.
     pub fn is_bar(&self, j: usize, web: Option<usize>) -> bool {
         let b = &self.elements[j];
         b.role == Role::Other
@@ -253,6 +253,28 @@ impl Rendered {
                         self.ancestors(j).any(|a| a == w)
                             && crate::prune::page_bar(b.bounds, self.elements[w].bounds)
                     })))
+    }
+
+    /// Whether element `j` is a page bar at the head of the web view `web`.
+    fn heads(&self, j: usize, web: Option<usize>) -> bool {
+        web.is_some_and(|w| {
+            self.elements[j].label.is_none()
+                && self.is_bar(j, web)
+                && crate::prune::page_head(self.elements[j].bounds, self.elements[w].bounds)
+        })
+    }
+
+    /// Whether the head block `j` can be over element `i`. A page at its top has a hero there as often as a header,
+    /// with the site's links drawn over it, so a head block covers only on a page that has scrolled, and never what
+    /// is in a head block of its own (decision D941).
+    fn head_covers(&self, j: usize, i: usize, web: Option<usize>) -> bool {
+        web.is_some_and(|w| {
+            self.elements[w]
+                .actions
+                .contains(crate::element::Actions::SCROLL_UP)
+        }) && !std::iter::once(i)
+            .chain(self.ancestors(i))
+            .any(|a| a != j && self.heads(a, web))
     }
 
     /// A progress indicator is visible, or a web view has not shown its page yet (it has no children).
@@ -284,6 +306,7 @@ impl Rendered {
         let bar = self.elements.iter().enumerate().find(|(j, b)| {
             *j != i
                 && self.is_bar(*j, web)
+                && (!self.heads(*j, web) || self.head_covers(*j, i, web))
                 && !b.bounds.contains(list)
                 && (b.bounds.x..=b.bounds.x + b.bounds.w).contains(&c.x)
                 && (b.bounds.y..=b.bounds.y + b.bounds.h).contains(&c.y)
@@ -1226,6 +1249,42 @@ mod tests {
 
     fn settings_main() -> Rendered {
         captured(include_str!("../tests/fixtures/android/settings_main.json"))
+    }
+
+    /// A page's header stays at the top while the page scrolls under it. At the top of a page a block there is as
+    /// likely a hero with the site's links drawn over it, so it covers only what a scrolled page has slid under it.
+    #[test]
+    fn a_pages_fixed_header_covers_what_a_scrolled_page_slid_under_it() {
+        let page = |actions: &str| {
+            one(&format!(
+                r#"{{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,400,800],"f":"vVe"}},
+                {{"p":0,"w":1,"cls":"android.webkit.WebView","b":[0,100,400,800],"f":"vVeS","a":[{actions}]}},
+                {{"p":1,"w":1,"cls":"android.widget.EditText","hint":"Search","b":[16,110,300,150],"f":"vVeE","a":["tap","set_text"]}},
+                {{"p":1,"w":1,"cls":"android.widget.EditText","hint":"Name","b":[16,400,300,440],"f":"vVeE","a":["tap","set_text"]}},
+                {{"p":1,"w":1,"cls":"android.view.View","b":[0,100,400,370],"f":"vVe"}},
+                {{"p":4,"w":1,"cls":"android.widget.Button","text":"Read more","b":[16,300,200,340],"f":"vVe","a":["tap"]}},
+                {{"p":4,"w":1,"cls":"android.widget.Button","text":"Share","b":[220,300,380,340],"f":"vVe","a":["tap"]}},
+                {{"p":1,"w":1,"cls":"android.view.View","b":[0,100,400,170],"f":"vVe"}},
+                {{"p":7,"w":1,"cls":"android.widget.Button","text":"Menu","b":[0,100,200,170],"f":"vVe","a":["tap"]}},
+                {{"p":7,"w":1,"cls":"android.widget.Button","text":"Account","b":[200,100,400,170],"f":"vVe","a":["tap"]}}"#
+            ))
+        };
+        let at = |r: &Rendered, name: &str| {
+            r.elements
+                .iter()
+                .position(|e| e.label.as_deref() == Some(name) || e.hint.as_deref() == Some(name))
+                .unwrap()
+        };
+        let scrolled = page(r#""scroll_up","scroll_down""#);
+        let (_, toward) = scrolled.covered_by(at(&scrolled, "Search")).unwrap();
+        assert_eq!(toward, Direction::Up);
+        assert!(scrolled.covered_by(at(&scrolled, "Name")).is_none());
+        assert!(
+            scrolled.covered_by(at(&scrolled, "Menu")).is_none(),
+            "a link of the bar drawn over another block at the top is not under that block"
+        );
+        let top = page(r#""scroll_down""#);
+        assert!(top.covered_by(at(&top, "Search")).is_none());
     }
 
     #[test]

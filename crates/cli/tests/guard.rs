@@ -107,6 +107,38 @@ async fn a_guarded_button_that_a_tap_scrolled_to_is_held_before_it_is_tapped() {
     assert_eq!(touches(&rig), [true, false], "the tap, with no more drags");
 }
 
+/// A button that floats over a list: a tap by name on the row under it went to the middle of the row, on the button,
+/// and nothing was asked.
+#[tokio::test]
+async fn a_tap_by_name_under_a_guarded_button_that_lies_over_it_is_held() {
+    let row = |name: &str, top: i32| {
+        format!(
+            r#"{{"p":1,"w":1,"cls":"android.widget.Button","text":"{name}","b":[0,{top},360,{}],"f":"vVe","a":["tap"]}}"#,
+            top + 100
+        )
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example.shop","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,800],"f":"vVeS","a":["scroll_down"]}},
+        {},{},
+        {{"p":0,"w":1,"cls":"android.widget.Button","text":"{PLACE_ORDER}","b":[40,520,320,580],"f":"vVe","a":["tap"]}}]}}"#,
+        row("Pad thai", 100),
+        row("Green curry", 500),
+    );
+    let tree = phonedriver_core::raw::RawTree::from_android_json(
+        &json,
+        phonedriver_core::geometry::Scale { density: 1.0 },
+    )
+    .unwrap();
+    let rig = rig_showing(tree).await;
+    let data = refused(rig.act(tap("Green curry"), None).await);
+    assert_eq!(data["label"], PLACE_ORDER);
+    assert_eq!(rig.gestures(), 0);
+    rig.act(tap("Pad thai"), None).await.unwrap();
+    assert_eq!(rig.gestures(), 1);
+}
+
 #[tokio::test]
 async fn an_unguarded_tap_is_not_asked_about() {
     let rig = rig().await;

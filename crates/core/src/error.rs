@@ -466,8 +466,9 @@ pub enum Error {
     },
     #[error("{}", not_found(query, covered.as_deref()))]
     NotFound {
-        query: String,
-        similar: Vec<ElementLine>,
+        /// Boxed slices here and in `similar` for the same limit as `looked`.
+        query: Box<str>,
+        similar: Box<[ElementLine]>,
         /// Ways the screen can still scroll, as `scroll` arguments: `down`, `right --within @e1`.
         #[serde(default)]
         scrolls: Vec<String>,
@@ -490,6 +491,10 @@ pub enum Error {
         /// for the same limit as `looked`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         covered: Option<Box<Banner>>,
+        /// A text field whose typed value is what was looked for, as its line: a text target names an element, not
+        /// what is typed in it (decision D943). Never a password field. Boxed for the same limit as `looked`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held: Option<Box<str>>,
         /// As `StaleRef::screen`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen: Option<Box<str>>,
@@ -528,7 +533,12 @@ pub enum Error {
         query: String,
         matches: Vec<ElementLine>,
     },
-    #[error("@{} is {}", r#ref, covered(*behind_keyboard, covered_by.as_deref()))]
+    #[error(
+        "{}@{} is {}",
+        if *hid_keyboard { "hid the keyboard, but " } else { "" },
+        r#ref,
+        covered(*behind_keyboard, covered_by.as_deref())
+    )]
     OffScreen {
         #[serde(rename = "ref")]
         r#ref: Ref,
@@ -537,6 +547,10 @@ pub enum Error {
         behind_keyboard: bool,
         /// The element is on screen but this one (a floating `Toolbar`) covers its center.
         covered_by: Option<String>,
+        /// The call hid the keyboard to reach the element before it refused, so the screen has changed
+        /// (decision D942).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hid_keyboard: bool,
     },
     #[error("@{} is disabled", r#ref)]
     Disabled {
@@ -815,6 +829,23 @@ impl Error {
                 "A dialog is in front: what is behind it cannot be tapped until it is answered. {}",
                 self.hint_of()
             ),
+            Error::NotFound {
+                held: Some(line),
+                similar,
+                scrolls,
+                looked,
+                ..
+            } => {
+                let field = line.split(' ').next().unwrap_or_default();
+                let held = format!(
+                    "A field holds that text: {line}. A text target names an element, not what is typed in it: use its ref, e.g. `type --into {field}`."
+                );
+                if similar.is_empty() && scrolls.is_empty() && looked.is_empty() {
+                    held
+                } else {
+                    format!("{held} {}", self.hint_of())
+                }
+            }
             _ => self.hint_of(),
         }
     }
@@ -1309,12 +1340,13 @@ mod tests {
             },
             Error::NotFound {
                 query: "Wifi".into(),
-                similar: vec!["@e4 button \"Wi‑Fi\"".into()],
+                similar: ["@e4 button \"Wi‑Fi\"".into()].into(),
                 scrolls: vec![],
                 looked: Box::default(),
                 stayed: false,
                 dialog: false,
                 covered: None,
+                held: None,
                 above: false,
                 screen: None,
             },
@@ -1330,18 +1362,21 @@ mod tests {
                 scroll_hint: Direction::Down,
                 behind_keyboard: false,
                 covered_by: None,
+                hid_keyboard: false,
             },
             Error::OffScreen {
                 r#ref: Ref(32),
                 scroll_hint: Direction::Down,
                 behind_keyboard: false,
                 covered_by: Some("Toolbar".into()),
+                hid_keyboard: false,
             },
             Error::OffScreen {
                 r#ref: Ref(31),
                 scroll_hint: Direction::Down,
                 behind_keyboard: true,
                 covered_by: None,
+                hid_keyboard: false,
             },
             Error::Disabled { r#ref: Ref(5) },
             Error::Unsupported {
