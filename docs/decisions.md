@@ -9185,6 +9185,16 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Limits.** Not measured on a physical iPhone or iOS 26.5. A check made while the banner is already leaving the tree finds no banner and does not wait.
 
+## D878. A taller tile whose top lines up stays in its row (2026-12-03)
+
+**Found** (iOS 26.5 Simulator, Maps held sideways, Map Modes). `Public Transport`, whose label takes two lines, is 107 pt tall beside tiles of 88 pt, so its center lay 9 pt below the row's first: it listed after `Satellite`, which stands to its right.
+
+**Choice.** A sibling joins the row also when its top is within 8 pt of the first item's top and neither is 1.5 times as tall as the other.
+
+**Rejected.** Rows by overlapping heights: a tall panel beside a column of small items would pull them into one row. A wider band: rows of a dense list are not much more than 8 pt apart.
+
+**Proof.** `prune::tests::a_tile_made_taller_by_a_second_line_still_reads_in_its_row` with the observed bounds, red then green; every `phonedriver-core` test passes unchanged otherwise.
+
 ## D861. A replay keeps the crash of a reply it turns into a failure or sends again (2026-12-03, corrects D835)
 
 **Found.** D835's limits said that a failed step `--heal` finds again drops its crash. That was not so: `--heal` asks about the saved control before the step runs, which is a read, and the step runs once. The loss was elsewhere. A step saved as changing the screen whose successful reply changed nothing became the failure `it changed nothing this time`, and the reply's `crashed`, which the daemon counts as said, went with it. A replay that stops at crashes (`bisect`, `dev`) then took it for a failed step. A tap sent again to a Simulator that had dropped it replaced the first reply the same way.
