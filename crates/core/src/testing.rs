@@ -115,6 +115,8 @@ pub struct FakeDevice {
     home: Mutex<Option<AppId>>,
     url_handler: Mutex<Option<AppId>>,
     running: Mutex<Vec<AppId>>,
+    agent: Mutex<Option<String>>,
+    files_take: Mutex<std::time::Duration>,
     quits_at_launch: std::sync::atomic::AtomicBool,
     slow_launch: Mutex<Option<(usize, AppId)>>,
     drops_after_install: Mutex<bool>,
@@ -279,6 +281,8 @@ impl FakeDevice {
             home: Mutex::new(None),
             url_handler: Mutex::new(None),
             running: Mutex::new(Vec::new()),
+            agent: Mutex::default(),
+            files_take: Mutex::default(),
             quits_at_launch: Default::default(),
             slow_launch: Mutex::new(None),
             drops_after_install: Mutex::new(false),
@@ -636,6 +640,15 @@ impl FakeDevice {
     }
 
     /// The apps that `running` says have a process; every other app starts cold.
+    /// Each push and pull from now on takes this long, whatever becomes of the connection.
+    pub fn stall_files(&self, takes: std::time::Duration) {
+        *lock(&self.files_take) = takes;
+    }
+
+    pub fn set_agent(&self, name: &str) {
+        *lock(&self.agent) = Some(name.to_string());
+    }
+
     pub fn set_running(&self, apps: &[&str]) {
         *lock(&self.running) = apps.iter().map(|a| AppId(a.to_string())).collect();
     }
@@ -1301,6 +1314,10 @@ impl Device for FakeDevice {
         self.zone_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         lock(&self.zones).clone()
+    }
+
+    fn agent(&self) -> Option<String> {
+        lock(&self.agent).clone()
     }
 
     fn hidden_display(&self) -> Option<u32> {
@@ -2052,6 +2069,10 @@ impl Device for FakeDevice {
     }
 
     async fn file_push(&self, to: Shelf, name: &str, bytes: &[u8]) -> Result<String> {
+        let takes = *lock(&self.files_take);
+        if !takes.is_zero() {
+            tokio::time::sleep(takes).await;
+        }
         let path = format!("/sdcard/{}/{name}", to.folder());
         let mut files = lock(&self.files);
         if files.contains_key(&path) {

@@ -285,9 +285,13 @@ impl Stoppable {
         }
     }
 
+    fn sent(&self) {
+        self.inputs.fetch_add(1, Ordering::SeqCst);
+    }
+
     fn gate(&self) -> Result<()> {
         self.stops.check(&self.id)?;
-        self.inputs.fetch_add(1, Ordering::SeqCst);
+        self.sent();
         Ok(())
     }
 }
@@ -299,6 +303,9 @@ impl Device for Stoppable {
     }
     fn sever(&self) {
         self.inner.sever()
+    }
+    fn agent(&self) -> Option<String> {
+        self.inner.agent()
     }
     fn hidden_display(&self) -> Option<u32> {
         self.inner.hidden_display()
@@ -314,6 +321,7 @@ impl Device for Stoppable {
         self.inner.profile_new(apps).await
     }
     async fn profile_remove(&self) -> Result<Option<phonedriver_core::device::Profile>> {
+        self.sent();
         self.inner.profile_remove().await
     }
     fn notice(&self) -> Option<&'static str> {
@@ -502,18 +510,22 @@ impl Device for Stoppable {
         &self,
         step: &phonedriver_core::demo::DemoStep,
     ) -> Result<Vec<phonedriver_core::demo::Before>> {
+        self.sent();
         self.inner.demo(step).await
     }
     async fn env(
         &self,
         step: &phonedriver_core::env::EnvStep,
     ) -> Result<phonedriver_core::env::Values> {
+        self.sent();
         self.inner.env(step).await
     }
     async fn record_start(&self, path: &Path) -> Result<()> {
+        self.sent();
         self.inner.record_start(path).await
     }
     async fn record_stop(&self) -> Result<Option<Recorded>> {
+        self.sent();
         self.inner.record_stop().await
     }
     fn crash_report_delay(&self) -> std::time::Duration {
@@ -588,6 +600,9 @@ impl Device for Stoppable {
         self.inner.memory_kb(app).await
     }
     async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
+        if reset {
+            self.sent();
+        }
         self.inner.perf(app, reset).await
     }
     async fn hardware_serial(&self) -> Result<Option<String>> {
@@ -598,6 +613,7 @@ impl Device for Stoppable {
         self.inner.app_op(op, app).await
     }
     async fn snapshot_save(&self, name: &str) -> Result<Option<u64>> {
+        self.sent();
         self.inner.snapshot_save(name).await
     }
     async fn snapshot_load(&self, name: &str) -> Result<()> {
@@ -605,9 +621,11 @@ impl Device for Stoppable {
         self.inner.snapshot_load(name).await
     }
     async fn snapshot_delete(&self, name: &str) -> Result<()> {
+        self.sent();
         self.inner.snapshot_delete(name).await
     }
     async fn app_data_save(&self, app: &AppId, dest: &Path) -> Result<u64> {
+        self.sent();
         self.inner.app_data_save(app, dest).await
     }
     async fn app_data_restore(&self, app: &AppId, from: &Path) -> Result<()> {
@@ -672,6 +690,67 @@ mod tests {
                 Some(name[..name.find(['(', '<'])?].to_string())
             })
             .collect()
+    }
+
+    /// Calls that change nothing on the device, or change the same thing again when sent twice.
+    const MAY_BE_SENT_AGAIN: &[&str] = &[
+        "tree",
+        "stream_current",
+        "touches",
+        "landed",
+        "read_what_scrolls",
+        "screenshot",
+        "screenshot_pixels",
+        "gesture_zones",
+        "overlays",
+        "apps",
+        "shortcuts",
+        "watching",
+        "foreground",
+        "home_app",
+        "running",
+        "logs",
+        "app_exit",
+        "log_wait",
+        "network",
+        "file_pull",
+        "file_list",
+        "calendar_names",
+        "page",
+        "sight",
+        "compose_changes",
+        "installed_at",
+        "updated_at",
+        "app_build",
+        "routes",
+        "drain",
+        "storage",
+        "memory_kb",
+        "hardware_serial",
+        "screen_state",
+        "capture_tree",
+        "resume",
+    ];
+
+    #[test]
+    fn every_call_that_may_change_the_device_is_counted_so_that_a_cut_one_is_not_sent_again() {
+        let source = include_str!("stop.rs");
+        let body = &source[source.find("impl Device for Stoppable").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let mut seen = 0;
+        let uncounted: Vec<&str> = body
+            .split("\n    async fn ")
+            .skip(1)
+            .filter_map(|f| {
+                seen += 1;
+                let name = &f[..f.find(['(', '<']).unwrap()];
+                let own = &f[..f.find("\n    }").unwrap()];
+                let counted = own.contains("self.gate()") || own.contains("self.sent()");
+                (!counted && !MAY_BE_SENT_AGAIN.contains(&name)).then_some(name)
+            })
+            .collect();
+        assert!(seen > 50, "{seen}");
+        assert!(uncounted.is_empty(), "{uncounted:?}");
     }
 
     #[test]

@@ -9381,6 +9381,45 @@ Evidence, all this session:
 Not done: the header refusal was not seen live: the testbed's WebView goes on saying it can only scroll down after it scrolled, and Chrome on the emulator stood at its terms screen. An iPad, landscape, a third-party keyboard and a physical iPhone were not tried.
 - hunt-ios round 21 merged (D897, D898, D941-D945): farm-test win 2869 passed 0 failed, both clippys, SDKs; mini 2484 passed 0 failed, clippy clean.
 
+## 2026-12-03: `roaming-fix`, a reviewer's three blockers on roaming (D926 to D934)
+
+Branch `v5/roaming-fix` from `20418e12` (the tree of the published `d471139e`). Tests that use the fake adb server are in `crates/cli/tests/roaming.rs`.
+
+- **Same root for blockers 1 and 2** (an identity was kept for as long as a connection's name and transport id): each connection now holds a shell open, which adb ends on any drop or reconnect, and is proven again when it has (D928, D929). `a_connection_taken_up_again_under_its_transport_id_is_proven_again`, `after_a_restart_a_device_with_two_connections_is_still_one`, `a_device_is_not_moved_to_a_connection_that_came_back_reaching_another`: red, then green. An answer holds only on the agent that was asked (D929): `an_answer_given_for_one_agent_is_not_acted_on_by_another`.
+- **Blocker 3** (D930): `a_second_drop_during_a_reattach_leaves_the_agent_to_come_back_to` red, then green. Live, the first fixed build still lost both lanes' screens once: the reconnect read `adb refused localabstract:...: closed` while adb still listed the connection. `an_agent_stream_closed_by_a_dying_connection_is_waited_for_like_a_drop` red with that error, then green.
+- **A named call waits for no other device** (D931): `a_silent_unrelated_device_never_delays_a_named_call` red, then green under 700 ms.
+- **MCP `launch` with a standing order asks the person** (D926, predates roaming: D151): `guard::` launch tests red 4 of 4, then green on both protocols.
+- **A cut record, demo, env, snapshot, app data or profile call is not sent again** (D927): `every_call_that_may_change_the_device_is_counted_so_that_a_cut_one_is_not_sent_again` red, then green.
+- **A stalled `files` call, the check a cut call names, a cut batch** (D932 to D934): `a_push_over_a_connection_that_stops_answering_fails_at_once_and_says_what_to_look_at`, `a_batch_whose_connection_goes_says_which_steps_ran`: red, then green.
+- **Live, the reviewer's s9** (two lanes, the second connection dropped as the first reconnect opens the agent), an API 37 emulator on win-pc behind two TCP proxies, final build, twice: the agent's PID was the same after the double drop (4725, 4990), one lane still showed the app's checkout and the other Settings, both reattached in about 2 s.
+- **Live, the reviewer's s11** (emulator restart with a direct and a proxied name), final build: after the restart one device row `also connected as 127.0.0.1:5571`, one session leased it, the other was refused by name, the agent PID held at 2197 over four alternating calls. A first attempt on the same build restarted the emulator while the first session still held the lease (a stale log ended the wait early): one row, one lease and one PID (2182) there too, and `the agent on emulator-5570 was replaced` was said.
+- **Not run: the reviewer's s4** (a payment tap with the second proxy repointed to another device) needs two emulators, and one agent may hold one. The fake-server test for it is the second one named above.
+
+## 2026-12-03: `roaming-fix`, gates
+
+All on win-pc at `c3eba1c5`.
+
+- `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -- --test-threads=4`: 2846 passed, 0 failed, 110 ignored. `-p phonedriver-ios`: 356 passed, 0 failed, 4 ignored.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo clippy --locked -p phonedriver --no-default-features --all-targets -- -D warnings`: exit 0. `cargo fmt --all --check` clean.
+- verify-approval-guard: `PROPTEST_CASES=60 --test all guard_property::` 17 passed (648 s); break B1 failed 5 of 17, B12 failed 1 of 17.
+- verify-secrets: `--test all secret_property::` 4 passed, `--lib secrets` 7 passed; breaks B1 and B3 failed the property.
+- The Mac mini and Linux were not run on this tree.
+
+## 2026-12-03: `roaming-fix`, v0.2.0 merged, and the reviewer's s4 live
+
+- Merged local `v0.2.0` twice, `3a58b04c` and then `d4c25452` (it moved meanwhile). The code merged without conflicts; D915's run-again clock and D934's batch steps are both in `actor.rs` and `actor/wait.rs`.
+- **s4 live**, on `f8ca1de0` before the merges, `emulator-5554` as the device behind both proxies and `emulator-5570` as the other one, both held for one sitting of 10 min with the orchestrator's yes: 6 runs, each with the allow answered after the second proxy was repointed, the idle `snapshot --device` variant and the new-transport variant. Orders per guest were 0 and 0 in all 18; the tap and each snapshot were refused with `no device`. Control with nothing repointed: 1 order.
+- **Mac mini, whole run on `aee61f8e`**: 2489 passed, 1 failed, 124 ignored. `roaming::an_agent_stream_closed_by_a_dying_connection_is_waited_for_like_a_drop` ran over real sockets on a paused clock, which jumped to adb's 60 s limit while a reply was still in flight. It now runs on the real clock.
+- **Whole runs on `1078ca03`.** win-pc: the four packages with `--test-threads=4` 2874 passed, 0 failed, 110 ignored; `-p phonedriver-ios` 359 passed, 0 failed, 4 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` and `-p phonedriver --no-default-features` exit 0. Mac mini: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios` 2490 passed, 0 failed, 124 ignored; `roaming::` 20 more times, 20 passed. `cargo fmt --all --check` clean. Linux not run.
+
+## 2026-12-03: `roaming-fix`, v0.2.0 `0123f74d` merged, gates
+
+- Conflicts only in `CHANGELOG.md`, `docs/decisions.md` and `progress.md`. The first Mac mini run on the merge (`e8ad0dd0`) failed `every_call_that_may_change_the_device_is_counted_so_that_a_cut_one_is_not_sent_again`: D908's `compose_changes` was on neither list. It only reads, so it is listed as one that may be sent again (`35a68a3b`).
+- All on `35a68a3b`. win-pc: the four packages with `--test-threads=4` 2886 passed, 0 failed, 111 ignored; `-p phonedriver-ios` 363 passed, 0 failed, 4 ignored; clippy `--workspace --all-targets` and `-p phonedriver --no-default-features --all-targets` with `-D warnings` exit 0. Mac mini: `-p phonedriver -p phonedriver-ios` 2501 passed, 0 failed, 124 ignored.
+- verify-approval-guard: `PROPTEST_CASES=60 --test all guard_property::` 17 passed (667 s); breaks B1, B11, B12 and D944's each failed their tests.
+- verify-secrets: `secret_property::` 4 passed, `--lib secrets` 7 passed; breaks B1, B3, B9, B11 failed the check.
+- After the breaks were taken back, `--test all -- guard:: roaming::` 138 passed. Linux not run.
+
 ## coredevice batch 6: search wait, append without a tap, the dialog cases (2026-12-03, branch v5/coredevice-6)
 
 Done. D946: a retype into a search field that already held a search is answered by one changed row. D947: on Android an `--append` into a field that has focus moves the caret to its end (`caret_end`) instead of tapping. D921's two fake-only cases ran on an emulator (testbed tab `behind`, new); D921's entry has the result and one limit, not fixed: behind a dialog that lets touches through, a `type` aimed at the covered field writes into the dialog's field and answers `verified: false`.

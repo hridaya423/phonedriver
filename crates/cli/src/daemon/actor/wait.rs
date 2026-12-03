@@ -1,5 +1,7 @@
 //! `batch` and `wait`.
 
+use std::sync::atomic::Ordering;
+
 use super::*;
 use crate::wire::{HANDOFF_TIMEOUT_MS, HumanCondition, Until};
 use phonedriver_core::error::STOPPED_ANSWERING;
@@ -60,6 +62,68 @@ impl Actor {
         result
     }
 
+    /// The error of a batch whose connection went. With nothing sent the batch may simply run again; otherwise it
+    /// says which steps ran and where it was cut. Only a step's kind is named, never what it was given.
+    fn cut(
+        &self,
+        sent: u64,
+        steps: &[serde_json::Value],
+        done: &[StepResult],
+        failed: Option<&StepFailure>,
+        why: Error,
+    ) -> Error {
+        if self.inputs.load(Ordering::SeqCst) == sent {
+            return why;
+        }
+        let step = |n: usize| {
+            let kind = steps.get(n - 1).and_then(|s| s["kind"].as_str());
+            format!("step {n} ({})", kind.unwrap_or("step"))
+        };
+        let (at, mut said) = match failed {
+            Some(f) => (
+                f.step,
+                format!(
+                    "{} failed ({}), and the connection to {} was lost",
+                    step(f.step),
+                    f.error["message"].as_str().unwrap_or_default(),
+                    self.id
+                ),
+            ),
+            None if done.len() < steps.len() => {
+                let at = done.len() + 1;
+                (
+                    at,
+                    format!(
+                        "the connection to {} was lost during {} ({why}), which may or may not have landed",
+                        self.id,
+                        step(at)
+                    ),
+                )
+            }
+            None => (
+                steps.len(),
+                format!(
+                    "the connection to {} was lost after the last step ({why})",
+                    self.id
+                ),
+            ),
+        };
+        let ran: Vec<String> = done
+            .iter()
+            .enumerate()
+            .map(|(i, d)| format!("{}. {}", i + 1, d.summary))
+            .collect();
+        match ran.is_empty() {
+            true => said.push_str("; no step before it ran"),
+            false => said.push_str(&format!("; ran: {}", ran.join("; "))),
+        }
+        if at < steps.len() {
+            said.push_str(&format!("; not run: from step {} on", at + 1));
+        }
+        said.push_str("; `snapshot` before going on");
+        Error::Interrupted { detail: said }
+    }
+
     async fn batch_steps(&mut self, s: &mut Session, p: BatchParams) -> Result<BatchResult, Error> {
         let baseline = s.last.clone();
         let mut done = Vec::new();
@@ -72,6 +136,7 @@ impl Actor {
         let mut left = false;
         let began = Instant::now();
         let mut asked: Vec<(Vec<String>, Instant)> = Vec::new();
+        let sent = self.inputs.load(Ordering::SeqCst);
         for (i, raw) in p.steps.iter().enumerate() {
             let step = Step::parse(raw).map_err(|_| unreachable_state())?;
             let said = self.settles.len();
@@ -236,8 +301,13 @@ impl Actor {
                         break;
                     }
                 }
-                Err(e @ Error::DeviceGone { .. }) => return Err(e),
+                Err(e) if crate::daemon::dropped(&e) => {
+                    return Err(self.cut(sent, &p.steps, &done, None, e));
+                }
                 Err(e) => {
+                    if matches!(e, Error::NeedsApproval { .. }) {
+                        s.asked_of = Some(self.agent());
+                    }
                     unseen_ref = matches!(e, Error::StaleRef { unseen: true, .. });
                     let mut error = e.to_rpc();
                     if let Some(c) = self.owed.take() {
@@ -253,7 +323,7 @@ impl Actor {
                 }
             }
         }
-        let result = self
+        let closed = self
             .closing(
                 s,
                 baseline,
@@ -262,7 +332,13 @@ impl Actor {
                 &set_refs,
                 unseen_ref,
             )
-            .await?;
+            .await;
+        let result = match closed {
+            Err(e) if crate::daemon::dropped(&e) => {
+                return Err(self.cut(sent, &p.steps, &done, failed.as_ref(), e));
+            }
+            closed => closed?,
+        };
         let simulator = self.on_a_simulator();
         for (i, late) in self.heard_late(&asked, began) {
             let named = match done.get_mut(i) {
