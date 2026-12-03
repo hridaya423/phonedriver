@@ -9005,3 +9005,4 @@ On `Pixel_API_28` (held slot emulator-5570, restored to `Pixel_API_37_e` after),
 
 **win-pc.** At the time of the failures the `System` process held 16.7 million handles (nonpaged pool 2.6 GB, paged 4.0 GB, up since 2026-11-22): the likely source of the 1450s, and nothing a build or an agent can free. `emulator-5554` was found not running at 05:46 win-pc time (cause not looked for) and was restarted with `pdv2 emu restart` while held.
 - 06:05 merge: ci2 (d73ebbf6, D854: a text caret is painted over at its own place in both pictures, so its blink never fails replay --screens) into v0.2.0; whole runs win-pc and mini green (cli 1576/1601 passed, 0 failed), clippy, fmt, sdk.
+- 06:07 fix(cli): doctor's tests name serde_json::Value where they use it, so clippy without the android feature (GitHub CI's Linux lint) has no unused import; win-pc: clippy -p phonedriver --no-default-features --all-targets -D warnings clean, workspace clippy clean.
