@@ -9313,6 +9313,10 @@ Evidence, on aabf4855:
 - `cargo fmt --all --check` clean; packaging tests 20 passed.
 
 Not done: nothing was run on the test iPhone. It answered `devicectl` over the local network only, with no cable, and phonedriver did not list it; the Wi-Fi switch is a setting and was not turned on. Waiting for it: installing the updated testbed (built, not installed), provoking D891's refusal 8 times on `-tab leaving`, timing a retype before D891, with D891 and now, and the proof of D925 (on branch v5/coredevice-d925: the no-install tier's long erase selects all, so a filled field that had focus needs no tap either).
+- coredevice-3 merged (D841, D842, D891, D921-D924): farm-test win 2847 passed 0 failed, both clippys, SDKs 4/59/60; mini 2461 passed 0 failed, clippy clean.
+
+**After merging v0.2.0 `d619d0bf`** (`hunt-android` round 7; the changelog, decisions and progress conflicted), `6f3a5390`: win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android`, `--test-threads=4`: 2,772 passed, 0 failed, 110 ignored; workspace clippy `-D warnings` clean. The Mac mini was not run again on this tree.
+- hunt-ios round 20 merged (D882, D893-D896): farm-test win 2850 passed 0 failed, both clippys, SDKs; mini 2467 passed 0 failed, clippy clean.
 
 ## coredevice batch 5: D921 on Android (2026-12-03, branch v5/coredevice-4)
 
@@ -9323,8 +9327,3 @@ Evidence, all this session:
 - win-pc emulators 5562 and 5554 (API 37), f6c9155e against this build, judged by the testbed's `PUTB` log and the daemon's trace (an `input` phase means a tap). `leave_held`: before, 4/4 pastes lost, 4/4 keys split between the testbed and Settings' search, 4/4 `--submit` refused; now 12/12 and a clear in the testbed, no tap. Fields plain, multiline, web view, Compose, `search_field`, Settings' search: 74 of 77 replies `verified True` (73 before); the other 3 are `--submit` replies (two unjudged, the multiline one `NOT verified` for the newline its Enter adds); tapped 11 times (first typings and appends) against 71 before. Medians in D921.
 - Compose retypes that appended: before 6/30, 6/30, 8/30; no-tap without the wait 12/30; now 0/30, 0/30.
 - Not run on an emulator: a dialog over a focused field, two fields that read as focused (fake only).
-
-- coredevice-3 merged (D841, D842, D891, D921-D924): farm-test win 2847 passed 0 failed, both clippys, SDKs 4/59/60; mini 2461 passed 0 failed, clippy clean.
-
-**After merging v0.2.0 `d619d0bf`** (`hunt-android` round 7; the changelog, decisions and progress conflicted), `6f3a5390`: win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android`, `--test-threads=4`: 2,772 passed, 0 failed, 110 ignored; workspace clippy `-D warnings` clean. The Mac mini was not run again on this tree.
-- hunt-ios round 20 merged (D882, D893-D896): farm-test win 2850 passed 0 failed, both clippys, SDKs; mini 2467 passed 0 failed, clippy clean.
