@@ -1065,3 +1065,56 @@ async fn a_link_that_drops_under_a_read_does_not_say_the_action_may_have_happene
         assert_eq!(said.contains("may or may not"), touched, "{method}: {said}");
     }
 }
+
+#[tokio::test]
+async fn a_binary_screen_of_a_host_device_arrives_as_raw_frames() {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    let f = farm(
+        ("fake:local", "Local phone"),
+        &[("winbox", "android:emu-1", "Pixel")],
+    )
+    .await;
+    let mut agent = Client::connect_to(&f.local.socket, "agent").await.unwrap();
+    agent
+        .call("snapshot", json!({"device": "winbox/android:emu-1"}))
+        .await
+        .unwrap();
+    let stream = phonedriver::daemon::socket::connect(&f.local.socket)
+        .await
+        .unwrap();
+    let (read, mut write) = tokio::io::split(stream);
+    let mut read = BufReader::new(read);
+    let mut reply = String::new();
+    for line in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {"version": env!("CARGO_PKG_VERSION"), "client": "live"}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "video", "params": {"device": "winbox/android:emu-1", "binary": true}}),
+    ] {
+        write
+            .write_all(format!("{line}\n").as_bytes())
+            .await
+            .unwrap();
+        reply.clear();
+        tokio::time::timeout(Duration::from_secs(10), read.read_line(&mut reply))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+    assert_eq!(reply["result"]["binary"], true, "{reply}");
+    assert_eq!(reply["result"]["device"], "winbox/android:emu-1", "{reply}");
+    for _ in 0..2 {
+        let (flags, png) = tokio::time::timeout(Duration::from_secs(5), async {
+            let len = read.read_u32().await.unwrap() as usize;
+            assert!((9..1 << 20).contains(&len), "a frame of {len} bytes");
+            let flags = read.read_u8().await.unwrap();
+            read.read_u64().await.unwrap();
+            let mut data = vec![0; len - 9];
+            read.read_exact(&mut data).await.unwrap();
+            (flags, data)
+        })
+        .await
+        .expect("a raw frame within 5 s");
+        assert!(flags == 8 || flags == 16, "{flags}");
+        assert!(!png.is_empty());
+    }
+}

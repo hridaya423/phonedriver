@@ -319,6 +319,11 @@ impl Client {
         }
     }
 
+    /// What the daemon sends after the reply to a `video` call that asked for `binary`: frames, not lines.
+    pub(crate) fn raw(&mut self) -> &mut BufReader<ReadHalf<Stream>> {
+        &mut self.read
+    }
+
     /// The next notification the daemon pushed: its method and params.
     pub async fn notification(&mut self) -> Result<(String, Value), Failure> {
         loop {

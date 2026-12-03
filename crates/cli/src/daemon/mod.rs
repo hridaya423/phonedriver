@@ -1712,7 +1712,7 @@ impl Daemon {
         let mut sessions: Vec<String> = Vec::new();
         let mut greeted = false;
         let mut watching: Option<watch::Watching> = None;
-        let mut video: Option<(mpsc::Receiver<Value>, AbortOnDrop)> = None;
+        let mut video: Option<(mpsc::Receiver<video::Note>, AbortOnDrop)> = None;
         let mut took: Vec<(String, String)> = Vec::new();
         let mut pinned: Vec<(String, String)> = Vec::new();
         let mut profiles: Vec<(String, String)> = Vec::new();
@@ -1735,8 +1735,7 @@ impl Daemon {
                 }
                 note = async { video.as_mut().unwrap().0.recv().await }, if video.is_some() => {
                     let Some(note) = note else { video = None; continue };
-                    let note = json!({"jsonrpc": "2.0", "method": "video", "params": note});
-                    if write.write_all(format!("{note}\n").as_bytes()).await.is_err() { break }
+                    if write.write_all(note.line().as_bytes()).await.is_err() { break }
                     continue;
                 }
                 events = async { watching.as_mut().unwrap().next(|| self.watch_devices()).await }, if watching.is_some() => {
@@ -1754,6 +1753,7 @@ impl Daemon {
             };
             let subscribed =
                 (req_is_watch(&line) && watching.is_none()).then(|| self.watchers.subscribe());
+            let mut frames = None;
             let (id, result) = match rpc::parse(&line) {
                 Ok(mut req) => {
                     let session = req.params["session"]
@@ -1794,6 +1794,9 @@ impl Daemon {
                     }
                     let (sink, mut said) = tokio::sync::mpsc::unbounded_channel();
                     let attach = req.params["attach"] == true;
+                    let binary = req.method == "video"
+                        && req.params.as_object_mut().and_then(|p| p.remove("binary"))
+                            == Some(Value::Bool(true));
                     let env_call = (req.method == "env").then(|| {
                         (
                             req.params["action"] == "restore",
@@ -1879,10 +1882,21 @@ impl Daemon {
                             }
                         }
                     };
-                    for note in legs.take_notes() {
-                        let _ = write.write_all(format!("{note}\n").as_bytes()).await;
-                    }
                     let mut result = result;
+                    let early = legs.take_notes();
+                    if binary && let Ok(started) = &mut result {
+                        started["binary"] = json!(true);
+                        let local = (!remote)
+                            .then(|| started["device"].as_str())
+                            .flatten()
+                            .map(|device| (device.to_string(), session.clone(), attach));
+                        video = None;
+                        frames = Some((local, early));
+                    } else {
+                        for note in early {
+                            let _ = write.write_all(format!("{note}\n").as_bytes()).await;
+                        }
+                    }
                     if req.method == "watch" && !remote && self.farm.is_up() {
                         self.merge_watch(&mut legs, &session, &mut result).await;
                     }
@@ -1900,6 +1914,7 @@ impl Daemon {
                         }
                     }
                     if req.method == "video"
+                        && !binary
                         && !remote
                         && video.is_none()
                         && let Ok(started) = &result
@@ -1959,6 +1974,11 @@ impl Daemon {
             };
             let out = format!("{}\n", rpc::reply(&id, result));
             if write.write_all(out.as_bytes()).await.is_err() {
+                break;
+            }
+            if let Some((local, early)) = frames {
+                self.binary_video(&mut lines, &mut write, local, &mut legs, early)
+                    .await;
                 break;
             }
         }

@@ -10573,3 +10573,15 @@ A phone held by an MCP session says its agent releases it with `devices` `releas
 ## D989. A failed `assert` is a stop that `diff-builds` reports (2026-12-03, amends D607)
 
 A failed `assert` (exit 6) ended `diff-builds` with `step 4 of 6 failed` and no report. It now ends that build's run, as any failed step does, and is the report's `flow` difference. The reply says the new build is left installed.
+
+## D1040. `live` takes a screen from the daemon as binary frames (2026-12-03, amends D169)
+
+Each video unit was base64-encoded into a JSON line on the daemon's socket, then parsed and decoded again by `live`, only to be sent to the page as bytes. `video` with `binary: true` now turns its connection into length-prefixed frames after the JSON reply, and `live` reads each unit straight into the WebSocket message it sends. `binary` is stripped before the call is relayed, so farm host links stay JSON and a host of another build needs no change. The JSON stream stays the default for other callers.
+
+## D1041. The live page's sessions, memory and reconnects are bounded (2026-12-03, amends D168)
+
+- `live` keeps at most 64 page sessions; a new one drops the one used longest ago. They were kept for the life of the process.
+- A WebSocket control frame split into pieces or longer than 125 bytes closes the page's connection with 1002, as RFC 6455 5.5 requires. It was answered.
+- The page remembers the last 2000 ended calls, not all of them.
+- The page reconnects after 0.5, 1, 2, then 5 s, starting over once a connection opens; it retried every second.
+- Naming a taught flow is a dialog on the page, not `window.prompt`, which stopped the page's rendering while it was open. A question for the person closes it, so the answer is never blocked, and keys typed in it never reach the phone.

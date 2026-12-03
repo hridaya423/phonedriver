@@ -318,7 +318,7 @@ impl Legs {
         self.notes.drain(..).collect()
     }
 
-    /// The next line a host pushed while no call waited on it.
+    /// The next line a host pushed while no call waited on it; `None` once the last link has closed.
     pub async fn pushed(&mut self) -> Option<String> {
         loop {
             let (host, incoming) = self.rx.recv().await?;
@@ -326,6 +326,9 @@ impl Legs {
                 Incoming::Data(..) | Incoming::Stored(_) => {}
                 Incoming::Closed(_) => {
                     self.chans.remove(&host);
+                    if self.chans.is_empty() {
+                        return None;
+                    }
                 }
                 Incoming::Line(line) => {
                     if let Ok(v) = serde_json::from_str::<Value>(&line)

@@ -6,7 +6,7 @@
 
 mod ws;
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -19,6 +19,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::client::Client;
+use crate::daemon::video;
 
 const PAGE: &str = include_str!("page.html");
 const HEAD_MAX: usize = 8 * 1024;
@@ -28,13 +29,16 @@ const HEAD_WAIT: Duration = Duration::from_secs(10);
 /// burst of change and put the screen 426 ms (median) to 2 s behind the phone on the emulator (2026-11-29); events go
 /// first among what is ready instead.
 const SCREEN_QUEUE: usize = 32;
+/// Sessions of the page let in at once. Each load of the page makes one.
+const TOKENS_KEPT: usize = 64;
 
 struct State {
     key: String,
     host: String,
     origin: String,
     socket: PathBuf,
-    tokens: Mutex<HashSet<String>>,
+    /// The one used last is at the back.
+    tokens: Mutex<VecDeque<String>>,
     /// Where a flow taught on the page is saved: the folder `live` was started in.
     folder: PathBuf,
 }
@@ -292,11 +296,13 @@ fn session(state: &State, request: &Request) -> Vec<u8> {
         return refuse(401, "the key is missing or wrong");
     }
     let token = random_hex();
-    state
-        .tokens
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(token.clone());
+    {
+        let mut tokens = state.tokens.lock().unwrap_or_else(|e| e.into_inner());
+        if tokens.len() >= TOKENS_KEPT {
+            tokens.pop_front();
+        }
+        tokens.push_back(token.clone());
+    }
     respond(
         200,
         "application/json",
@@ -309,12 +315,12 @@ fn upgrade(state: &State, request: &Request) -> Result<Vec<u8>, Vec<u8>> {
         return Err(refuse(403, "this request did not come from the page"));
     }
     let known = request.param("t").is_some_and(|t| {
-        state
-            .tokens
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .any(|k| same(k, t))
+        let mut tokens = state.tokens.lock().unwrap_or_else(|e| e.into_inner());
+        let held = tokens.iter().position(|k| same(k, t));
+        if let Some(token) = held.and_then(|at| tokens.remove(at)) {
+            tokens.push_back(token);
+        }
+        held.is_some()
     });
     if !known {
         return Err(refuse(401, "the session is missing or unknown"));
@@ -361,11 +367,13 @@ async fn watch(state: &State, stream: TcpStream) {
         }
         let _ = events.send(json!({"kind": "daemon_gone"})).await;
     });
-    let (frames, mut from_page) = tokio::sync::mpsc::channel::<ws::Frame>(8);
+    let (frames, mut from_page) = tokio::sync::mpsc::channel::<io::Result<ws::Frame>>(8);
     tokio::spawn(async move {
         let mut joined = None;
-        while let Ok(frame) = ws::read(&mut read, &mut joined).await {
-            if frames.send(frame).await.is_err() {
+        loop {
+            let frame = ws::read(&mut read, &mut joined).await;
+            let broken = frame.is_err();
+            if frames.send(frame).await.is_err() || broken {
                 return;
             }
         }
@@ -414,10 +422,10 @@ async fn watch(state: &State, stream: TcpStream) {
                 if write.write_all(&bytes).await.is_err() { break }
             }
             frame = from_page.recv() => match frame {
-                Some(ws::Frame::Ping(data)) => {
+                Some(Ok(ws::Frame::Ping(data))) => {
                     if write.write_all(&ws::pong(&data)).await.is_err() { break }
                 }
-                Some(ws::Frame::Text(text)) => {
+                Some(Ok(ws::Frame::Text(text))) => {
                     let Ok(ask) = serde_json::from_str::<Value>(&text) else { continue };
                     if matches!(ask["op"].as_str(), Some("answer" | "take" | "input" | "teach" | "stop" | "resume")) {
                         if person.try_send(ask).is_err() {
@@ -443,11 +451,15 @@ async fn watch(state: &State, stream: TcpStream) {
                         );
                     }
                 }
-                Some(ws::Frame::Close) | None => {
+                Some(Err(e)) if e.kind() == io::ErrorKind::InvalidData => {
+                    let _ = write.write_all(&ws::protocol_error()).await;
+                    break;
+                }
+                Some(Ok(ws::Frame::Close) | Err(_)) | None => {
                     let _ = write.write_all(&ws::close()).await;
                     break;
                 }
-                Some(_) => {}
+                Some(Ok(_)) => {}
             }
         }
     }
@@ -636,14 +648,16 @@ async fn view(
     no: u8,
     out: tokio::sync::mpsc::Sender<Vec<u8>>,
 ) {
-    use base64::Engine;
     let say = |state: &str, message: &str| {
         ws::text(&json!({"kind": "screen", "device": device, "no": no, "state": state, "message": message}).to_string())
     };
     let started = async {
         let mut daemon = Client::connect_to_as(&socket, &format!("{session}-{no}"), "live").await?;
         daemon
-            .call("video", json!({"device": device, "attach": attach}))
+            .call(
+                "video",
+                json!({"device": device, "attach": attach, "binary": true}),
+            )
             .await?;
         Ok::<_, crate::client::Failure>(daemon)
     }
@@ -658,23 +672,16 @@ async fn view(
     if out.send(say("streaming", "")).await.is_err() {
         return;
     }
-    while let Ok((method, p)) = daemon.notification().await {
-        if method != "video" {
-            continue;
+    let frames = daemon.raw();
+    while let Ok(Some((flags, rest))) = video::read_frame_head(frames).await {
+        let mut message = ws::binary_head(2 + rest);
+        message.extend_from_slice(&[flags, no]);
+        let at = message.len();
+        message.resize(at + rest, 0);
+        if frames.read_exact(&mut message[at..]).await.is_err() {
+            break;
         }
-        let Some(data) = p["data"]
-            .as_str()
-            .and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok())
-        else {
-            continue;
-        };
-        let flags = p["flags"].as_u64().unwrap_or(0) as u8;
-        let mut frame = Vec::with_capacity(10 + data.len());
-        frame.push(flags);
-        frame.push(no);
-        frame.extend_from_slice(&p["pts"].as_u64().unwrap_or(0).to_be_bytes());
-        frame.extend_from_slice(&data);
-        if out.send(ws::binary(&frame)).await.is_err() {
+        if out.send(message).await.is_err() {
             return;
         }
     }

@@ -592,6 +592,20 @@ body[data-asking="true"][data-view="wall"] #ask { left: 0; width: auto; align-it
 .card[data-answer="decline"] .done { background: var(--well); color: var(--ink); }
 .card[data-answer="closed"] .done { background: var(--well); color: var(--ink-2); font-weight: 400; }
 
+/* naming a flow */
+#namer { width: min(420px, calc(100vw - 2 * var(--s4))); max-width: none; padding: var(--s5); border: 1px solid var(--line-2); border-radius: 18px; background: var(--panel-solid); color: var(--ink); box-shadow: 0 24px 60px var(--cast); }
+#namer[open] { animation: lift var(--mid) var(--ease); }
+#namer::backdrop { background: var(--veil-edge); }
+#namer h2 { margin: 0 0 var(--s4); font: 650 var(--t-title)/1.2 var(--display); letter-spacing: -0.015em; }
+#namer input { width: 100%; height: 44px; padding: 0 var(--s3); border: 1px solid var(--line-2); border-radius: 10px; background: var(--well); color: var(--ink); font: var(--t-lead) var(--mono); }
+#namer input[aria-invalid="true"] { border-color: var(--negative); }
+#namer input[aria-invalid="true"] + p { color: var(--negative); }
+#namer p { margin: var(--s2) 0 0; color: var(--ink-3); font-size: var(--t-small); }
+#namer .answers { gap: var(--s3); margin-top: var(--s5); }
+#namer .answers button { height: 44px; font-size: var(--t-body); }
+#namer .answers .no { background: transparent; }
+#namer .answers .yes { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+
 /* empty and keyless */
 .empty { height: 100%; display: grid; place-items: center; padding: var(--s6); }
 .empty[hidden] { display: none; }
@@ -740,6 +754,17 @@ live at 127.0.0.1:<span>port</span>/#k=<span>key</span></pre>
   </section>
 </main>
 <div id="say" class="sr" aria-live="polite"></div>
+<dialog id="namer" aria-labelledby="namer-h">
+  <form id="namer-form" novalidate>
+    <h2 id="namer-h">Save the flow as</h2>
+    <input id="namer-name" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" aria-labelledby="namer-h" aria-describedby="namer-note">
+    <p id="namer-note">Letters, digits, <code>-</code> <code>_</code> and <code>.</code>, not starting with a dot.</p>
+    <div class="answers">
+      <button type="button" class="no" id="namer-cancel">Cancel</button>
+      <button type="submit" class="yes">Start teaching</button>
+    </div>
+  </form>
+</dialog>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -1130,11 +1155,15 @@ function tally(p) {
   p.tally.textContent = p.count + (p.count === 1 ? " call" : " calls") + (p.failed ? " · " + p.failed + " failed" : "");
 }
 
+const ENDED_KEPT = 2000;
 const ended = new Set();
 function action(e) {
   if (!e.device) return;
   if (e.phase === "end" && ended.has(e.n)) return;
-  if (e.phase === "end") ended.add(e.n);
+  if (e.phase === "end") {
+    ended.add(e.n);
+    if (ended.size > ENDED_KEPT) ended.delete(ended.values().next().value);
+  }
   if (e.phase === "start" && (ended.has(e.n) || calls.has(e.n))) return;
   const p = phone(e.device);
   if (e.phase === "start") {
@@ -1356,15 +1385,29 @@ async function copy(text) {
 }
 
 /* teach: what the person does from here is saved as a flow that replays with no model (D231) */
+const namer = $("namer");
+const namerName = $("namer-name");
+const FLOW_NAME = /^(?!\.)[\p{L}\p{N}._-]+$/u;
+let naming = null;
 function teach(p) {
   if (p.teaching) { send({ op: "teach", device: p.id, on: false }); return; }
-  const name = (prompt("Save the flow as", "flow") || "").trim();
-  if (!name) return;
-  p.teaching = name;
-  send({ op: "teach", device: p.id, on: true, name });
-  paintTools(p);
-  say("Teaching: each tap you make is saved as a step");
+  naming = p;
+  namerName.value = "flow";
+  namerName.removeAttribute("aria-invalid");
+  namer.showModal();
+  namerName.select();
 }
+$("namer-cancel").onclick = () => namer.close();
+$("namer-form").onsubmit = (ev) => {
+  ev.preventDefault();
+  const name = namerName.value.trim();
+  if (!FLOW_NAME.test(name)) { namerName.setAttribute("aria-invalid", "true"); namerName.focus(); return; }
+  namer.close();
+  naming.teaching = name;
+  send({ op: "teach", device: naming.id, on: true, name });
+  paintTools(naming);
+  say("Teaching: each tap you make is saved as a step");
+};
 function taught(e) {
   const p = phone(e.device || "");
   const r = row(p, Date.now());
@@ -1483,6 +1526,7 @@ function ask(e) {
   document.body.dataset.asking = "true";
   showTarget(p, e.label);
   activity(p);
+  if (namer.open) namer.close();
   card.focus({ preventScroll: true });
   say("Your agent is asking you: tap " + e.label + (e.app ? " in " + e.app : "") + "? Press A to allow or D to decline.");
 }
@@ -1704,6 +1748,7 @@ function onBinary(buffer) {
 
 /* keys */
 document.addEventListener("keydown", (ev) => {
+  if (namer.open) return;
   const p = focused && document.body.dataset.view === "focus" ? phones.get(focused) : null;
   if (question && !question.answered) {
     if (ev.key === "a" || ev.key === "A") { ev.preventDefault(); question.answer(true); }
@@ -1733,12 +1778,14 @@ document.addEventListener("keydown", (ev) => {
 $("back").onclick = () => { focused = null; layout(); };
 
 /* connection */
+const RETRY_MS = [500, 1000, 2000, 5000];
+let retries = 0;
 function open(token) {
   const ws = new WebSocket("ws://" + location.host + "/ws?t=" + token);
   ws.binaryType = "arraybuffer";
   socket = ws;
   for (const p of phones.values()) p.viewing = false;
-  ws.onopen = () => { opened = true; setStatus("live", "Connected"); };
+  ws.onopen = () => { opened = true; retries = 0; setStatus("live", "Connected"); };
   ws.onmessage = (m) => (typeof m.data === "string" ? onEvent(JSON.parse(m.data)) : onBinary(m.data));
   ws.onclose = () => {
     if (!opened) {
@@ -1749,7 +1796,7 @@ function open(token) {
       return;
     }
     setStatus("lost", "Reconnecting");
-    setTimeout(() => open(token), 1000);
+    setTimeout(() => open(token), RETRY_MS[Math.min(retries++, RETRY_MS.length - 1)]);
   };
 }
 async function start() {
