@@ -795,13 +795,17 @@ impl Device for AndroidDevice {
     }
 
     async fn overlays(&self) -> Vec<(&'static str, Rect)> {
-        if self.hidden_display.is_some() {
-            return Vec::new();
+        let mut found = match &self.hidden_display {
+            Some(_) => Vec::new(),
+            None => match self.adb.shell(&self.serial, "dumpsys window windows").await {
+                Ok(out) => crate::overlays::parse(&out.stdout_text(), self.density),
+                Err(_) => Vec::new(),
+            },
+        };
+        if let Ok(reply) = self.simple(Op::Foreground, json!({"op": "caret"})).await {
+            found.extend(crate::overlays::caret(&reply, self.density));
         }
-        match self.adb.shell(&self.serial, "dumpsys window windows").await {
-            Ok(out) => crate::overlays::parse(&out.stdout_text(), self.density),
-            Err(_) => Vec::new(),
-        }
+        found
     }
 
     fn aim(&self, windows: Option<Vec<i32>>) {
@@ -2199,7 +2203,7 @@ mod app_list_tests {
     use crate::agent::{read_frame, write_frame};
     use crate::control::Control;
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn a_phone_still_starting_is_given_time_to_list_its_apps() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let host = TcpStream::connect(listener.local_addr().unwrap())
@@ -2208,18 +2212,22 @@ mod app_list_tests {
         let (mut agent, _) = listener.accept().await.unwrap();
         let (events, _) = broadcast::channel(4);
         let control = Control::new("android:x".into(), host, 2.0, events);
-        let _agent = tokio::spawn(async move {
-            let asked = read_frame(&mut agent).await.unwrap();
-            tokio::time::sleep(Duration::from_secs(45)).await;
-            write_frame(
-                &mut agent,
-                &json!({"id": asked["id"], "ok": true, "apps": []}),
-            )
-            .await
-            .unwrap();
-            agent
-        });
-        app_list(&control).await.unwrap();
+        let listed = tokio::spawn(async move { app_list(&control).await });
+        let asked = read_frame(&mut agent).await.unwrap();
+        // A paused clock runs ahead while loopback still holds a frame, as macOS's does, up to the request's own
+        // limit. It is paused here only while no frame is on its way.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(45)).await;
+        tokio::time::resume();
+        tokio::task::yield_now().await;
+        assert!(!listed.is_finished(), "given up on within 45 s");
+        write_frame(
+            &mut agent,
+            &json!({"id": asked["id"], "ok": true, "apps": []}),
+        )
+        .await
+        .unwrap();
+        listed.await.unwrap().unwrap();
     }
 }
 

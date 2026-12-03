@@ -152,8 +152,10 @@ def test_a_missing_binary_is_a_server_error_that_says_what_to_do() -> None:
         connect(bin="phonedriver-that-is-not-here")
 
 
-def test_a_start_slower_than_the_call_timeout_still_connects() -> None:
-    connect(bin=FAKE, call_timeout=0.2, env={"FAKE_START_MS": "600"}).close()
+def test_a_start_slower_than_the_call_timeout_connects_and_only_the_hung_call_times_out() -> None:
+    with with_phone(bin=FAKE, call_timeout=0.3, env={"FAKE_START_MS": "1000"}) as phone:
+        with pytest.raises(ServerError, match="tools/call got no answer in 0.3 s"):
+            phone.call("hang")
 
 
 def test_a_connect_that_fails_leaves_no_server_running(monkeypatch: pytest.MonkeyPatch) -> None:

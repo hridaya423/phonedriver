@@ -402,6 +402,9 @@ impl Actor {
     fn unmapped(&mut self, why: String) {
         if let Some(t) = &mut self.teaching {
             t.unmapped += 1;
+            if let Some(watch) = &mut t.ghost {
+                watch.lost_a_touch();
+            }
         }
         self.tell(format!("  ? {why}; not saved"));
     }

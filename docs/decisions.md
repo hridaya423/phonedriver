@@ -1344,6 +1344,8 @@ D85 rejected two of these cuts, because each took away something an agent uses. 
 
 Evidence, a debug build on the Mac mini, 2026-11-17. API 37 emulator: after the change, one pass kept three screens and ten passes against them all matched (7.4 to 14.1 s each); `compare` of a kept screenshot and the same with `VPN 5G` drawn into its status bar reports `+ "VPN 5G" at 160,24`, while a replay against that kept file matched all three screens; a kept file with `Planted` drawn just below the status bar stopped the replay with `- "Planted" at 249,70` after 9 s. iPhone 17 Simulator: `compare` reports `+ "LTE42%" at 192,30` for `LTE 42%` drawn into the status bar, a replay against it matched, and `Planted` just below it stopped the replay with `- "Planted" at 191,70`. Unit tests: `what_changed_inside_the_status_bar_is_left_out_and_what_reaches_below_it_is_not`, `a_picture_is_still_when_nothing_below_the_status_bar_moved`, `the_status_bar_the_agent_left_out_is_kept_as_its_bottom_edge_in_points`, `the_status_bar_springboard_reported_is_kept_with_the_tree`. Limits: a screenshot taken before any screen was read has no status bar to leave out; the Android hidden display has no status bar, so nothing is left out there; a change that moves for longer than 5 s is reported as it was at the end.
 
+**Amended 2026-12-03: a host that reads no text.** On a Linux host without Tesseract, or any host whose engine refuses a picture, screens that match pixel for pixel still pass, and a screen whose pixels stay different after the same wait (D744) stops the replay: a changed total and a pressed row are both just changed pixels there, and passing them would turn a run green on a wrong screen. The reply gives the reason, which names the package to install, and its hint now says that any change of pixels stops the replay there, since the hint to put the new picture in place of the kept one does not cure it. Rejected: passing such a screen with a note, and refusing `--screens` on such a host, which would lose the runs whose screens match. Separately, GitHub's Linux runner (run 47042220975 and 47048181084) failed two tests with `Tesseract could not read this screenshot` although it has Tesseract: the Linux reader took only 8-bit RGB and RGBA PNGs, so a grayscale or palette picture, such as a kept screen run through an optimizer, was refused before Tesseract saw it. It now reads every PNG the comparison reads. Evidence, on the Mac mini with the Linux reader compiled in and Tesseract 5.5.5: before, `ocr::a_grayscale_screenshot_is_read_like_any_other`, `cli::replay_with_screens_leaves_out_the_keyboard_and_toasts_and_says_so` and `…_does_not_fail_on_the_blink_of_a_text_caret` failed, the CI test with the runner's own words; after, they pass with Tesseract on the `PATH` and without it, where the two replay tests assert the stop and its reason. `replay_with_screens_without_tesseract_stops_at_changed_pixels_and_says_what_to_install` runs on every Linux host with an empty `PATH`. Not run: a real Linux host.
+
 ## D90. `snapshot --audit` lists accessibility problems from the element list
 
 **Choice.** `snapshot --audit` (MCP: `snapshot` with `audit: true`, hidden from the lean schema and named in the tool's description) appends `audit: N findings` and a line for each problem, at most 20 (`crates/core/src/audit.rs`). Two checks. A control, meaning an element that can be tapped or typed into or has a control's role (button, switch, checkbox, radio, slider, field, tab, menu item), with no label, no hint and no text inside it: `@e1 button: no name a screen reader can say`. A tap target under 44 by 44 points on iOS (Apple's Human Interface Guidelines) or 48 by 48 on Android (the Material and Android accessibility guidelines): `@e3 button "Close": 24x24pt, under 48x48pt`; a target that touches the screen's edge or the edge of a scrollable element around it is not measured, since only part of it may be on screen, and neither is a link. With no problem the line is `audit: no unnamed controls or small tap targets`.
@@ -9275,13 +9277,77 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Proof.** `map::tests::a_read_of_an_app_that_starts_or_crashed_is_told_apart_from_a_lost_runner` with the observed text, red then green. The live race did not come back.
 
-## D849. iOS 27 Simulators: a translator read right after a boot leaves it with no front app (seen 2026-12-03, not changed)
+## D849. iOS 27 Simulators: a translator read right after a boot leaves it with no front app (seen 2026-12-03, fixed by D850)
 
 **Found** (`xcrun simctl boot` then `bootstatus`, iPhone 17 Pro, iOS 27.0, MacBook, load 3 to 13). Asked as soon as `bootstatus` returned, the accessibility translator (D156) answered `no frontmost application` then and for as long as asked: 91 s in 3 of 3 boots with one `simio`, 60 s with a new process for each ask, and at 40 and 60 s after one early ask in 2 of 2. With the first ask at 10 s or 20 s after `bootstatus` it answered, 4 of 4. Nothing tried afterwards repaired it: the accessibility notification, each of the three accessibility keys off and on, launching Settings. So a first `snapshot` there takes about 25 s (D795's 10 s, then the runner) and the session stays on XCTest, which reads normally. D795 does not help on iOS 27; D797, D844 and D846 held there.
 
-**Not changed.** Waiting before the first ask needs a measure of how old a boot is and a safe age under load; one quiet MacBook does not give it.
+**Not changed** then; D850 repairs it.
 
-**Reopen if** a signal that the translator is ready is found, or the age is measured under load.
+## D850. A Simulator translator that names no app in front is restarted (2026-12-03, fixes D849, amends D795)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, MacBook). The translator's questions are answered inside the Simulator by `CoreSimulatorBridge`. Asked before SpringBoard's accessibility server is up, it makes its system element with pid 0 (its log: `_resetSystemWideElement: successfully created systemApp with pid: 0`) and keeps it: every later question, from any process, finds no app in front until the bridge restarts. `simctl spawn <udid> launchctl stop com.apple.CoreSimulator.bridge` restarts it, and the next question is answered in under 1 s. `bootstatus` returns about 2 s after `boot`; at load average 10 to 13 a restarted bridge answered only from about 12 to 15 s after that, 6 boots of 6.
+
+**Choice.** When the translator names no app in front on a Simulator that is not going down, the bridge is restarted and the read asks again, for up to 25 s in all (was 10, D795). A Simulator whose `bootstatus` does not answer within 3 s has not finished booting and is left alone: a restart during a boot left `bootstatus` at `Waiting on System App` for 5 minutes, until a reboot.
+
+**Rejected.** Waiting before the first question: nothing read from outside says when SpringBoard's accessibility server is up, a fixed wait would slow every first read and miss under load, and another tool can have asked early already. The repairs D849 tried: none worked.
+
+**What a restart leaves.** The app in front, SpringBoard's process, the pasteboard and a simulated location stay. Status bar overrides stay on screen and `status_bar clear` removes them; `status_bar list` no longer shows the ones made before.
+
+**Proof.** `device::tests::a_translator_that_names_no_front_app_is_restarted_before_it_is_asked_again` and `a_translator_ready_only_after_three_slow_restarts_is_still_read`, red then green on the Mac mini. Live, `snapshot` as soon as `bootstatus` returned: before, 2 of 2 boots answered through XCTest in 25 to 30 s and the translator stayed without an app; after, 6 of 6 answered from the translator, five in 9.3 to 10.2 s with one restart and one in 20.2 s with three. A Simulator another process had broken 30 s earlier was read in 5.1 s.
+
+**Limits.** A translator not ready within 25 s still hands the session to XCTest; the next session restarts it again. Not seen on iOS 26.5, where the translator recovered by itself (D795); the restart command works there too.
+
+## D851. A tap below the status bar, and no text when a web field did not take focus (2026-12-03, amends D264)
+
+**Found** (iOS 27.0 Simulator, Safari, a page scrolled so that a text area lay half under the status bar, its middle at y 42). `tap` on it answered `ok` and nothing changed: the status bar took the touch. `type --into` it with another field focused tapped the same way, then replaced that other field's text and answered `ok … verified`: a web field's check (the follow after a tap, built for pages that swap fields) took whatever field had focus.
+
+**Choice.** A tap, a `type --into` and a `clear` on an element whose point lies in a system bar along the top go to the middle of the part below the bar; an element wholly inside the bar, such as a back link there, keeps its point. In a web view, a tap that leaves focus on the field that had it, while the field asked for stays unfocused for the wait native fields get, refuses with nothing typed, in the same words.
+
+**Rejected.** Listing the iOS status bar as a gesture area (D264): that refuses an element wholly inside it. Tapping a web field a second time, as a native Android field is: no tap was seen to be lost that way.
+
+**Limits.** The bar is the one a Simulator held upright reports (D283); a physical iPhone, a Simulator held sideways and Android report none here. A point given as `x,y` is not moved.
+
+**Proof.** `daemon::a_tap_on_a_field_half_under_the_status_bar_goes_below_the_bar` and `text_is_not_typed_when_a_web_page_kept_focus_on_another_field`, red then green. Live (iOS 27.0 Simulator): before, the text replaced the other field's, `ok … verified`; after, it landed in the field asked for. A text area whose page cancels the focus on a tap: refused, nothing typed.
+
+## D852. `type --into` a field under the keyboard hides the keyboard first (2026-12-03)
+
+**Found** (iOS 27.0 Simulator, Safari). `type --into` a field the keyboard covered tapped its middle, on a key: a `P` went into the field that had focus. A `tap` on such an element already hid the keyboard first; `type` did not.
+
+**Choice.** `type --into` a covered field does what `tap` does: hides the keyboard, reads the field again, and goes on, saying `hid the keyboard, then typed`; a field still covered, or `--no-settle`, answers `off_screen` with nothing tapped.
+
+**Proof.** `daemon::text_for_a_field_under_the_keyboard_goes_in_once_the_keyboard_is_hidden` and `text_for_a_field_still_under_the_keyboard_is_not_typed_and_nothing_is_tapped`, red then green. Live (iOS 27.0 Simulator): after, `ok hid the keyboard, then typed into @e11 · verified`.
+
+## D876. Safari's Done is found on iOS 27's taller bar (2026-12-03)
+
+**Found** (iOS 27.0 Simulator, Safari, read through XCTest). `press hide-keyboard` failed with `this screen kept the keyboard`: the bar's Done ends 59 pt above the keys there, past the 48 pt a Done on the keyboard's bar may end, so the keyboard was dragged instead, which Safari keeps.
+
+**Choice.** A Done button that ends up to 64 pt above the keys counts (was 48).
+
+**Proof.** `map::tests::hiding_the_keyboard_taps_done_on_the_taller_bar_of_ios_27` with the observed bounds, red then green; live, `press hide-keyboard` closed it.
+
+## D877. The runner waits a moment after a banner leaves the tree (2026-12-03, amends D357)
+
+**Found** (iOS 27.0 Simulator, the testbed, a pushed banner over a text field at y 123). The runner waits for a banner over a touch to leave, and takes it as gone when its element is. The touch it then made was neither delivered to the app nor did it open the banner: `type --into` the field answered `NOT verified: shows no text` in 4 of 5 tries. Raw touches opened the banner up to 7.1 s after it appeared and reached the app from 7.7 s, with the banner seen blurred and leaving there.
+
+**Choice.** After a banner it waited for is gone from the tree, the runner waits 0.8 s more before it touches.
+
+**Rejected.** Reading the pixels under the banner until they hold still: the app under it may move. Tapping again when the field did not take focus: a tap that opened the banner would be made twice.
+
+**Cost.** 0.8 s on a touch that waited for a banner, nothing otherwise.
+
+**Proof.** Live, with the runner before and after: `type --into` pushed 1, 3 and 5 s after the banner: before, 2 of 3 lost the touch; after, 5 of 5 (1, 3, 5, 6 and 7 s) put the text in the field.
+
+**Limits.** Not measured on a physical iPhone or iOS 26.5. A check made while the banner is already leaving the tree finds no banner and does not wait.
+
+## D878. A taller tile whose top lines up stays in its row (2026-12-03)
+
+**Found** (iOS 26.5 Simulator, Maps held sideways, Map Modes). `Public Transport`, whose label takes two lines, is 107 pt tall beside tiles of 88 pt, so its center lay 9 pt below the row's first: it listed after `Satellite`, which stands to its right.
+
+**Choice.** A sibling joins the row also when its top is within 8 pt of the first item's top and neither is 1.5 times as tall as the other.
+
+**Rejected.** Rows by overlapping heights: a tall panel beside a column of small items would pull them into one row. A wider band: rows of a dense list are not much more than 8 pt apart.
+
+**Proof.** `prune::tests::a_tile_made_taller_by_a_second_line_still_reads_in_its_row` with the observed bounds, red then green; every `phonedriver-core` test passes unchanged otherwise.
 
 ## D861. A replay keeps the crash of a reply it turns into a failure or sends again (2026-12-03, corrects D835)
 
@@ -9430,3 +9496,81 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Seen.** Same screen and app process on emulator-5566 (testbed with its reader, compose tab), the old and new builds in turn, 10 reads each after one that fills the cache, guest load 0.32 to 1.79: `snapshot --source` medians 688 and 543 ms before, 264 and 238 ms after, the same `23 of 30 elements` each time; plain `snapshot` 52 to 60 ms in both. The 280 to 420 ms saved is the Metro probe's 300 ms connection wait on win-pc, where nothing listens on 8081.
 
+## D854. A text caret is painted over where it is, so its blink does not stop `replay --screens` (2026-12-03, amends D89 and D739)
+
+**Choice.** A `screenshot` with `transient` on Android also names the focused field's caret. The agent's `caret` op asks the field for the place of the character beside the caret (`EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY`) and the host names a strip 3 pt wide there, `caret`. A field with nothing in it has no character to ask about, so its bounds are named, `empty field`. Before two pictures are compared, each is painted over at its own caret, row by row with the pixel beside the strip, and a picture that noted none is painted at the other's. In an empty field, what differs inside it is taken for the caret when it is one upright mark at most 8 pixels wide. The step's line says `caret`.
+
+**Why.** On a loaded API 37 emulator three of six replays of `text.steps` stopped with `~ "hello from Cll" → "hello from Cl"`: the kept screen had the caret drawn, the replay's had not, and text recognition read the bar as a letter. The repeated looks of D744 did not come upon the matching half of the blink.
+
+**Rejected.** Leaving both carets out of both pictures, as the keyboard and toasts are: a narrow letter typed where the kept screen's caret stood lies under that strip and would pass. Looking longer until one look matches: it depends on how fast the looks come, and they come slowest where the failure was seen.
+
+**Limits.** Android only: an iOS caret is not named. A field that gives no places for its characters is not painted; web page and Flutter fields were not tried, nor a right-to-left field. A difference narrower than the strip and lying wholly under it is hidden. In an empty field any single upright mark up to 8 pixels wide counts as the caret. A screen kept by an earlier version records no caret and is painted at the replay's.
+
+## D833. The tap that focuses a field for `type --into` and `clear` keeps out of the gesture areas (2026-12-03, amends D264)
+
+**Asked** (after D851 on iOS): does a field half under the status bar or the navigation bar get the text meant for it, and can a reply say `verified` when it went elsewhere?
+
+**Observed** (API 37 emulator, 1080x2424 at 2.625; the testbed's `tab/edgebars` screen, edge to edge, a field and a button 48 dp tall with 30 dp under each bar). `tap` landed on every field and button, since D264 moves its point. `type --into` and `clear` tapped the element's middle. Gesture navigation, top field: refused, `did not take focus`, and the app got no touch. Three-button navigation: the same for the top field, and for the bottom one `another app took the screen (the home screen); nothing was sent`, the point being on the navigation bar's window. No text went to another field, and no reply said `verified` when it had. The iOS fault is not on Android: Android reports no system bars to the daemon, and a touch a bar takes reaches no view of the app.
+
+**Choice.** `Actor::focus_point` puts the point of both taps through `gesture::tap_clear`, as `tap` does, before the approval guard sees it. Where nothing of the element is outside an area, the point is kept and not refused as `tap` refuses it: in gesture navigation an app still gets a tap in the bottom area (the bottom field took its tap there before this change), and a field that does not take focus is already refused with nothing typed.
+
+**Limits.** `tap x,y` goes where it was told. A field wholly under the status bar is still refused as not taking focus, without saying that the bar covers it. iOS reports no gesture areas, so nothing changes there; D851 is its fix.
+
+**Proof.** `--test all daemon::text_and_clear_tap_a_field_half_under_a_system_bar_where_a_tap_would`, red first (`Point { x: 180.0, y: 30.0 }`). Live, gesture and three-button navigation, the build before and after on the same screen, judged by the app's own log of touches and of each field's text: the new build typed into and cleared the top and bottom fields (touch at y 182, and 2319 or 2274 px), `verified`; the old one refused the top field in both modes and the bottom field and its `clear` in three-button navigation. The old refusals repeated in a second pass. Guest load in the passes was 6 to 13; each result was the same below 8 and above 10.
+
+## D884. A refused `profile new` says Android's reason without the Java exception (2026-12-03)
+
+**Observed** (API 37 emulator, a profile slot held by something else, and both held by phonedriver's). Both refusals quoted `pm create-user` whole: `Error: android.os.ServiceSpecificException: Cannot add more users of type …`.
+
+**Choice.** `profile::why_not` drops everything through `Exception: ` from the line the refusal quotes. Android's reason and its `(code 6)` stay.
+
+**Not changed.** The refused lane stays leased to the session, with its hidden display, until `release` or the lease lapses, as after any other refused call on a lane.
+
+**Proof.** `-p phonedriver-android --lib profile::` with the fake saying what API 37 says, 2 red, then 8 passed. Live, API 37, the build before and after: the clone refusal and the both-slots refusal read `… profile: Cannot add more …`.
+
+## D885. A ghost says it did not watch what a lost touch led to (2026-12-03, amends D811 and D230)
+
+**Observed** (API 37 emulator, round 4). A touch on Crash at the console's last pixel was not saved (D811), the app crashed, and `ghost --stop` said `0 findings` with nothing about the gap but the `not saved` line among the steps.
+
+**Choice.** Any touch a ghost cannot save adds `not watched: what a touch that was not saved led to, a crash included` to its result.
+
+**Rejected.** A finding with no step for a crash read at the end: a finding names the step that led to it, and D811 holds that what follows a lost touch is no earlier step's.
+
+**Proof.** `--test all ghost::what_follows_a_touch_that_could_not_be_placed_is_no_earlier_steps`, red then green.
+
+## D886. `clear` takes the same care to reach its field as `type --into` (2026-12-03, amends D851 and D852)
+
+**Observed** (API 37 emulator, v0.2.0 with D852). With the keyboard up and the middle field focused, `clear "Bottom field"`, which the keyboard covered, tapped a key and set the focused field to nothing: `NOT verified`, and the middle field's text was gone. `clear` did not hide the keyboard first, and, unlike `type --into`, did not wait to see that its tap had moved focus.
+
+**Choice.** `clear` hides the keyboard as `tap` and `type --into` do (D852) and says `hid the keyboard, then cleared`. After its tap it goes through the focus check of `type --into`, now `Actor::focused_by_tap` for both: a web page is followed to the field it focuses (D851), and where focus stayed on another field nothing is sent and the reply says `nothing was cleared`.
+
+**Proof.** `--test all daemon::clearing_a_field_under_the_keyboard_hides_it_first` and `daemon::nothing_is_cleared_when_the_tap_left_focus_on_another_field`, both red first. Live, API 37, gesture navigation, the app's own log: the covered field was cleared with a touch on it and the focused field's text stayed; a field above the keyboard and the focused field were cleared too.
+
+**Limits.** An iOS field that is not in a web page is not waited for, as with `type --into`. The web path of `clear` was not run live.
+
+## D887. The startup app-list test runs on a real clock while a frame is on its way (2026-12-03, amends the test of D583)
+
+**Observed.** GitHub's `test (macos-latest)` on main `943a1b66` (run 47052061032) failed `a_phone_still_starting_is_given_time_to_list_its_apps` 0.07 s after it started, on `DeviceGone`. On the Mac mini it failed 3 of 200 runs alone and 17 of 200 ten at a time.
+
+**Cause.** The test paused tokio's clock and talked over real loopback TCP. A paused clock jumps to the next timer whenever the runtime is idle, and the runtime is idle while the kernel still holds a frame. With the failing runs instrumented, each ended at exactly 120 s on tokio's clock, the request's own limit (90 s and the 30 s reply margin), after under 1 ms of real time: some with the request not yet read by the agent, some with the reply not yet read by the host.
+
+**Not a product fault.** On a real clock the limit is 120 real seconds from the write, and no other path called the device gone: the stream had not ended.
+
+**Choice.** The test reads the request on a real clock, pauses it, advances 45 s, resumes, checks that the request is still waiting, and only then writes the reply.
+
+**Proof.** Mac mini: 200 of 200 alone and 200 of 200 ten at a time. With `APPS_RUNS_FOR` set to zero, 0 of 400 pass (`given up on within 45 s`). `-p phonedriver-android` 265 passed, 0 failed, 40 ignored; its clippy is clean.
+
+**Looked at, left.** The three `adb_fake_server::an_install_*` tests also pair a paused clock with real TCP: 0 failures in 600 runs, 200 each ten at a time.
+
+
+## D855. An adb exchange that goes quiet is given up on after 60 s (2026-12-03)
+
+**Found.** On a loaded API 37 emulator a `launch --restart` never finished and three later calls on the device each waited 200 s behind it; a plain `adb shell am force-stop` there sat for over 10 minutes. `Adb::shell` and the other exchanges with the adb server had no limit, so the device's actor waited for ever.
+
+**Choice.** Each exchange has a limit on silence: 60 s without an answer from the server or the device ends it with `connection error: <serial> gave `<command>` no answer in 60 s, so phonedriver gave up on it: the device may be stalled`. Each packet starts the limit again. `pm install` and the unpacking of an app's data say nothing until they are done, so they get 300 s. The reads of the agent's streams and of `track-devices`, which are held open for as long as they are used, have no limit. The failed call is not sent again, and a pairing code is not in the message.
+
+**Rejected.** A limit on a whole exchange: it would cut off a large `pull` or a long command that keeps printing. A limit handed down from each call's own budget: no call into `Adb` carries one, and the callers that have a shorter one keep their own timeout around it. Restarting the adb server on a stall: other devices are on it.
+
+**Evidence.** Red then green with fake adb servers that stop answering (`crates/android/tests/adb_fake_server.rs`): with the limit not applied, `a_command_a_device_never_answers_fails_naming_it_and_the_next_one_is_answered` and `every_exchange_with_an_adb_that_goes_quiet_ends` failed `still waiting for adb after 5 s`; after, the package's tests pass (win-pc). Live on an API 37 emulator with `system_server` stopped by `kill -STOP` and continued 90 s later: `apps stop` failed after 60 s naming `am force-stop com.android.settings`; a second `apps stop`, sent 5 s in, waited 55 s behind it and answered `ok stopped Settings` once the device ran again; the next call on the same daemon passed.
+
+**Limits.** A command phonedriver gave up on may still finish on the device. One that keeps printing keeps its call. Calls that need the agent already ended on the agent's own limits on the stalled emulator (`the agent did not print `ready` within 10 s`).

@@ -55,6 +55,9 @@ Support code: `crates/cli/tests/support/guard_rig.rs` (screens `checkout()` and 
 
 2026-12-03, `roaming` (D819 to D823, `actor.rs`, `daemon/mod.rs`, `daemon/stop.rs`, `core/device.rs`): a call whose connection went is run once more over another connection of the phone only when no request that can reach input was let through since it began (`Stoppable`'s count), or when running it twice ends the same (the set D697 already repeats). So a held step that is rerun had not been sent. On win-pc, tree 27a3bf39: `PROPTEST_CASES=60 --test all guard_property::` 16 passed (642 s), and break B1 failed 12 of 16 there. The property drops no connection. The sync commit is not moved.
 
+2026-12-03, D851 and D852: a tap or `type --into` may now aim below the status bar (inside the same element) and may hide the keyboard and resolve the same ref on a fresh screen. Both happen before `guard_tap` and `guard_submit`, which read the element and the screen found after them; hiding the keyboard is the `press hide-keyboard` input. `--test guard` and `guard_property` passed in the whole runs on the Mac mini and win-pc. The property's screens have no keyboard or bar, and no break was run. The sync commit is not moved.
+
+
 When you finish a change, run:
 
 ```
@@ -144,3 +147,7 @@ Limit: the key binds the answer to the call's arguments, not to what the screen 
 
 
 2026-12-02, crash push and the gesture areas (D681 to D683): `actor.rs`, `actor/act.rs`, `actor/wait.rs`, `actor/observe.rs` and `commands.rs` changed: a crash or hang the device pushed goes into a call's `crashed`, a declared hang ends an `act` or `wait` still reading and a `batch` runs no step after it. All of that is after a touch was sent; what is held and what an answer covers are unchanged. On win-pc at 854e1357: whole run with `guard_property::` 0 failed, `PROPTEST_CASES=60` 16 passed (585 s), and break B1 failed the properties as it should. The property pushes no fault. The sync commit is not moved.
+
+2026-12-03, D833: `type --into` and `clear` move their focus tap out of the gesture areas before `guard_tap` sees it, as `tap` already did (D264); what is held is unchanged. The 16 `guard_property` tests passed in the win-pc whole run.
+
+2026-12-03, D886: `clear` hides a covering keyboard before `guard_tap` and checks focus after its tap (`focused_by_tap`, shared with `type --into`); the guard is asked with the field's point after the keyboard is gone. `--test all guard` passed on win-pc.

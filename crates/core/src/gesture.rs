@@ -272,6 +272,19 @@ pub fn pinch(center: Point, screen: Rect, out: bool, distance: f32) -> Gesture {
     }
 }
 
+/// Where a tap on an element whose point `at` lies in a system bar along the top goes instead (decision D851): the
+/// middle of the part of `bounds` below the bar, since the bar takes a touch in it. `at` is kept when nothing of the
+/// element lies below, such as a back link in the status bar.
+pub fn below_top_bar(bounds: Rect, at: Point, bars: &[Rect]) -> Point {
+    let end = bounds.y + bounds.h;
+    bars.iter()
+        .find(|b| b.y <= 0.0 && b.contains_point(at) && end > b.y + b.h)
+        .map_or(at, |b| Point {
+            x: at.x,
+            y: (b.y + b.h + end) / 2.0,
+        })
+}
+
 /// A drag that ends moving fast enough to fling the list, for crossing long distances.
 pub fn fling(area: Rect, direction: Direction) -> Gesture {
     swipe(area, direction.opposite(), FLING_DISTANCE, true)

@@ -236,12 +236,8 @@ pub fn without_clock(mut report: Report, height: f32) -> Report {
 /// clock, notification icons and battery change on their own between two screenshots of one app screen.
 /// Paints `area` of a picture black, so that two pictures cannot differ in it.
 fn flatten(picture: &mut Picture, area: Rect) {
-    let clamp = |v: f32, most: usize| (v.max(0.0) as usize).min(most);
-    let (left, right) = (
-        clamp(area.x, picture.width),
-        clamp(area.x + area.w, picture.width),
-    );
-    for row in clamp(area.y, picture.height)..clamp(area.y + area.h, picture.height) {
+    let (left, right, top, bottom) = pixels_of(area, picture.width, picture.height);
+    for row in top..bottom {
         let at = row * picture.width;
         picture.luma[at + left..at + right].fill(0);
     }
@@ -366,6 +362,136 @@ fn crc32(bytes: &[u8]) -> u32 {
             (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg())
         })
     })
+}
+
+/// The transient kind of a caret whose place the device gave.
+pub const CARET: &str = "caret";
+/// The transient kind of a focused field with nothing in it, whose caret's place is not known.
+pub const EMPTY_FIELD: &str = "empty field";
+
+/// A caret is no wider than this in a screenshot's pixels, with the edges the video encoder leaves beside it.
+const CARET_WIDE: usize = 8;
+
+/// The two pictures with their carets painted over, each at its own place, so that a letter standing where the other
+/// picture's caret is stays a difference. A picture that noted none (one kept before carets were noted, or a field
+/// that gave no place) is painted at the other's. In a focused field with nothing in it, the caret is what differs
+/// there when that is one thin upright bar.
+pub fn without_carets(
+    before: &[u8],
+    noted: &[Transient],
+    after: &[u8],
+    now: &[Transient],
+) -> (Vec<u8>, Vec<u8>) {
+    let carets = |areas: &[Transient]| -> Vec<Rect> { areas_of(areas, CARET) };
+    let (mut first, mut second) = (carets(noted), carets(now));
+    if first.is_empty() {
+        first.clone_from(&second);
+    }
+    if second.is_empty() {
+        second.clone_from(&first);
+    }
+    if first.is_empty()
+        && let (Some(&field), Ok(b), Ok(a)) = (
+            areas_of(now, EMPTY_FIELD).first(),
+            decode(before),
+            decode(after),
+        )
+    {
+        let bar = bar_in(&b, &a, field);
+        first.extend(bar);
+        second.extend(bar);
+    }
+    (painted(before, &first), painted(after, &second))
+}
+
+fn areas_of(areas: &[Transient], kind: &str) -> Vec<Rect> {
+    areas
+        .iter()
+        .filter(|t| t.kind == kind)
+        .map(|t| Rect {
+            x: t.x,
+            y: t.y,
+            w: t.w,
+            h: t.h,
+        })
+        .collect()
+}
+
+/// The strip of `field` that holds every column in which several of its pixels differ strongly, when it is thin.
+fn bar_in(before: &Picture, after: &Picture, field: Rect) -> Option<Rect> {
+    if (before.width, before.height) != (after.width, after.height) {
+        return None;
+    }
+    let (left, right, top, bottom) = pixels_of(field, before.width, before.height);
+    let strong = |x: usize| {
+        (top..bottom)
+            .filter(|y| {
+                let at = y * before.width + x;
+                before.luma[at].abs_diff(after.luma[at]) > 48
+            })
+            .count()
+            >= 6
+    };
+    let mut columns = (left..right).filter(|&x| strong(x));
+    let lo = columns.next()?;
+    let hi = columns.next_back().unwrap_or(lo);
+    (hi - lo < CARET_WIDE).then(|| Rect {
+        x: lo.saturating_sub(1) as f32,
+        y: top as f32,
+        w: (hi - lo + 3) as f32,
+        h: (bottom - top) as f32,
+    })
+}
+
+/// `area` in a picture's own columns and rows: left, right, top, bottom.
+fn pixels_of(area: Rect, width: usize, height: usize) -> (usize, usize, usize, usize) {
+    let clamp = |v: f32, most: usize| (v.max(0.0) as usize).min(most);
+    (
+        clamp(area.x, width),
+        clamp(area.x + area.w, width),
+        clamp(area.y, height),
+        clamp(area.y + area.h, height),
+    )
+}
+
+/// The picture with each of `areas` filled, row by row, with the pixel just right of it (left of it at the picture's
+/// edge). A picture that cannot be read comes back as it is, for the comparison to say so.
+fn painted(png: &[u8], areas: &[Rect]) -> Vec<u8> {
+    if areas.is_empty() {
+        return png.to_vec();
+    }
+    let paint = || -> Option<Vec<u8>> {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+        decoder.set_transformations(png::Transformations::normalize_to_color8());
+        let mut reader = decoder.read_info().ok()?;
+        let mut buf = vec![0; reader.output_buffer_size()?];
+        let info = reader.next_frame(&mut buf).ok()?;
+        buf.truncate(info.buffer_size());
+        let (width, height) = (info.width as usize, info.height as usize);
+        let size = info.color_type.samples();
+        for &area in areas {
+            let (left, right, top, bottom) = pixels_of(area, width, height);
+            let from = if right < width {
+                right
+            } else {
+                left.checked_sub(1)?
+            };
+            for y in top..bottom {
+                let row = &mut buf[y * width * size..(y + 1) * width * size];
+                for x in left..right {
+                    row.copy_within(from * size..(from + 1) * size, x * size);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, info.width, info.height);
+        encoder.set_color(info.color_type);
+        encoder.set_depth(info.bit_depth);
+        encoder.set_compression(png::Compression::Fast);
+        encoder.write_header().ok()?.write_image_data(&buf).ok()?;
+        Some(out)
+    };
+    paint().unwrap_or_else(|| png.to_vec())
 }
 
 /// Compares two PNG screenshots of one size. Text is read from both only when pixels differ.

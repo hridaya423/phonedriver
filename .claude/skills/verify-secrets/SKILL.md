@@ -147,6 +147,8 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-03, one or two characters before an iOS cut (D860): the mask for a cut text starts at 3 characters, so `Step::Cut` now draws 1 to 15 characters before the cut, with a fixed session at 1 and 2, and the oracle searches them with the padding in front (`---C`), since one or two characters alone are in any reply. Before the change the property failed (`the reply holds the secret ---C`); B21 fails it again. The new refusals (D803, D859) send nothing and reply fixed sentences and a ref. On win-pc: `secret_property::` 4 passed.
 
+2026-12-03, D851 and D852: the `Type` arm changed where the field is aimed and focused (a touch below the status bar, the keyboard hidden first through `out_from_under_keyboard`, a web page that kept focus elsewhere refused). No new reply field or file holds typed text; the new refusal names two refs. The `secret_field` refusal and `withhold` are unchanged and run after the new steps. `secret_property::` passed in the whole runs on the Mac mini and win-pc. The fake phone has no status bar or keyboard, so the property does not generate these paths, and no break was run. The sync commit is not moved.
+
 
 ## Run
 
@@ -260,6 +262,8 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 
 2026-12-02, `ci2` (D696, D697): two new reply fields, `devices`' `not_answering` (an id and a fixed sentence) and `hidden`'s `unanswered` (a count), and new progress lines for a dropped connection, which quote adb's refusal (a serial) or a method name and go through the progress sink like any line. A call run again after a drop is a read or a `launch` with `restart`, rebuilt from the same params inside the same `Daemon::call`, so its mask and secrets are the first run's; no action that types is repeated. Whole run on win-pc with `--test all` (`secret_property::`, `guard_property::`) and `--lib secrets` on 0271e001: 0 failed. The property drops no connection. Sync commit not moved.
 
+2026-12-03, `ci2` (D854): `screenshot` with `transient` names one more area on Android, the text caret, from the agent's new `caret` op. The op reads the focused field's text (a password field's bullets too) only to find the character beside the caret, and returns numbers alone: the caret's place, or an empty field's bounds. Nothing new carries text. The property does not generate it; the whole run holds the existing checks.
+
 2026-12-02, crash push (D681, D682): a new source of reply text, the exception and annotation Android pushes, which can repeat anything the app was given. It leaves in `crashed` through `Daemon::call`'s mask; the host cuts Android's annotation before its first `(` or `{`. The property draws pushed faults whose words repeat every earlier secret (`Step::Fault`). On win-pc at 854e1357: `secret_property::` 4 passed (1 ignored survey), `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed (187 s), `--lib secrets` 6 passed, and break B1 failed the property as it should. The agent's own jar holds no daemon secret and is not under the property. The sync commit is not moved.
 
 2026-12-02, `watch-phone` (D730): a new method, `sense`, replies with the matching notifications or the text on screen through `Daemon::call`; only a failed look is traced, and `trace::sanitize` keeps the length of the words it looked for. The property generates it (`Step::Sense`: a notification that repeats every earlier secret and a text look for the last one). `watch-phone` passes the reply on to a program's environment and removes `PHONEDRIVER_SECRET` and `PHONEDRIVER_SECRET_*` from what it inherits; that is the command line's, outside the property (`--test all watchphone::a_secret_shown`). On win-pc: `secret_property::` passed, and break B1 failed as it should (`step 0 (type): the reply holds the secret`). The sync commit is not moved.
@@ -270,3 +274,7 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 
 2026-12-03, `hunt-android` (D829): `commands.rs` `read_secret` reads past an empty `PHONEDRIVER_SECRET` to stdin; nothing new is written or replied. `--test all -- cli:: secret` passed on win-pc.
 
+
+2026-12-03, `hunt-android` (D833): the `Type` arm moves the point of its focus tap out of the gesture areas (`actor/act.rs`: `focus_point`); what is typed, withheld and refused is unchanged. `--test all secret_property::` passed on win-pc (the exposed-run property in a second run with `--test-threads=4`, the first meeting os error 1450). No break run. The sync commit is not moved.
+
+2026-12-03, `hunt-android` (D886): the focus check after the `Type` arm's tap moved into `focused_by_tap`, which `clear` calls too; `clear` also hides a covering keyboard. Nothing new is typed or replied. `--test all secret_property::` passed on win-pc. No break run. The sync commit is not moved.

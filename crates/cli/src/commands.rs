@@ -6785,8 +6785,7 @@ const KEEP_STILL: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// Compares the screen after step `n` with the screenshot `dir` keeps for it, or keeps it there when there is none.
 /// The keyboard, the toasts and a heads-up notification either of the two shows are left out of both (decisions D739
-/// and D745). A failure comes with the
-/// hint for it.
+/// and D745), and each caret is painted over where it is (D854). A failure comes with the hint for it.
 async fn screen(
     client: &mut Client,
     with: &(dyn Fn(Value) -> Value + Sync),
@@ -6808,13 +6807,17 @@ async fn screen(
     let (bar, strip) = (first.bar, first.strip);
     let still = |a: &Shot, b: &Shot| {
         let skip = left_out(&a.transient, &b.transient, strip);
-        crate::compare::still_without(&a.png, &b.png, bar, &skip)
+        let (first, second) =
+            crate::compare::without_carets(&a.png, &a.transient, &b.png, &b.transient);
+        crate::compare::still_without(&first, &second, bar, &skip)
             .map_err(|e| local(format!("its screen cannot be compared with itself: {e}")))
     };
     let Some(kept) = kept else {
         let (before, first) = at_rest(first, &mut Phone { client, with }, still).await?;
         // A toast on both of two equal pictures was up when the first one's areas were asked for.
-        let areas = both(&before.transient, &first.transient);
+        let mut passing = before.transient;
+        passing.retain(|t| !a_caret(t));
+        let areas = both(&passing, &first.transient);
         std::fs::create_dir_all(dir)
             .and_then(|()| {
                 std::fs::write(&path, crate::compare::with_transient(&first.png, &areas))
@@ -6824,7 +6827,8 @@ async fn screen(
     };
     let compare = |now: &Shot| {
         let skip = left_out(&recorded, &now.transient, strip);
-        crate::compare::compare_without(&kept, &now.png, bar, &skip).map_err(|e| {
+        let (was, is) = crate::compare::without_carets(&kept, &recorded, &now.png, &now.transient);
+        crate::compare::compare_without(&was, &is, bar, &skip).map_err(|e| {
             local(format!(
                 "its screen cannot be compared with {}: {e}",
                 path.display()
@@ -6853,6 +6857,10 @@ async fn screen(
         }
     };
     let without = named(&recorded, &now.transient);
+    let blind = match report.unread {
+        Some(_) => "Where text cannot be read, any change of pixels stops the replay. ",
+        None => "",
+    };
     let hint = match std::fs::write(
         &shown,
         crate::compare::with_transient(&now.png, &now.transient),
@@ -6874,7 +6882,7 @@ async fn screen(
             compared_without(&without),
             crate::compare::render(&report)
         )),
-        Some(hint),
+        Some(format!("{blind}{hint}")),
     ))
 }
 
@@ -6887,9 +6895,15 @@ fn left_out(
     let rect = |x, y, w, h| phonedriver_core::geometry::Rect { x, y, w, h };
     a.iter()
         .chain(b)
+        .filter(|t| !a_caret(t))
         .map(|t| rect(t.x, t.y, t.w, t.h))
         .chain(strip.map(|end| rect(0.0, end as f32, f32::MAX, f32::MAX)))
         .collect()
+}
+
+/// A caret is painted over in the picture that has it ([`crate::compare::without_carets`]), not left out of both.
+fn a_caret(t: &Transient) -> bool {
+    [crate::compare::CARET, crate::compare::EMPTY_FIELD].contains(&t.kind.as_str())
 }
 
 fn both(a: &[Transient], b: &[Transient]) -> Vec<Transient> {
@@ -6913,6 +6927,9 @@ fn named(kept: &[Transient], now: &[Transient]) -> Vec<String> {
         if has(kept, kind) || has(now, kind) {
             out.push(kind.to_string());
         }
+    }
+    if kept.iter().chain(now).any(a_caret) {
+        out.push("caret".to_string());
     }
     out
 }
@@ -8136,7 +8153,8 @@ mod tests {
     }
 
     /// The tab button just tapped, as an API 37 emulator drew it: shaded for about a second after the tap, then not.
-    async fn shaded_for(ms: u64) -> super::Looked<Vec<u8>> {
+    /// `unread` is why a host with no OCR did not compare the text.
+    async fn shaded_for(ms: u64, unread: Option<&str>) -> super::Looked<Vec<u8>> {
         let button = phonedriver_core::geometry::Rect {
             x: 88.0,
             y: 56.0,
@@ -8150,6 +8168,7 @@ mod tests {
                 crate::compare::Report {
                     regions: vec![button],
                     share: 0.009,
+                    unread: unread.map(String::from),
                     ..Default::default()
                 }
             })
@@ -8170,13 +8189,29 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_press_shading_that_clears_leaves_no_region_note() {
-        assert!(matches!(shaded_for(1200).await, super::Looked::Same(_)));
+        assert!(matches!(
+            shaded_for(1200, None).await,
+            super::Looked::Same(_)
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn where_text_cannot_be_read_a_shading_that_clears_matches_and_one_that_stays_stops() {
+        let why = Some("no engine");
+        assert!(matches!(
+            shaded_for(1200, why).await,
+            super::Looked::Same(_)
+        ));
+        assert!(matches!(
+            shaded_for(60_000, why).await,
+            super::Looked::Different(..)
+        ));
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_region_with_no_text_that_stays_changed_is_noted_once_it_has_been_still() {
         let began = tokio::time::Instant::now();
-        let super::Looked::Silent(now, regions) = shaded_for(60_000).await else {
+        let super::Looked::Silent(now, regions) = shaded_for(60_000, None).await else {
             panic!("a region that stayed changed was not noted");
         };
         assert_eq!((now, regions), (b"halfway".to_vec(), 1));

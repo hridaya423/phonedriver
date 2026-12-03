@@ -20,6 +20,27 @@ const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 /// log had no touch, the reply said `no change after 1255 ms`), and 0 of 12 with 300 ms or more between them.
 const MODAL_PRESENTS: Duration = Duration::from_millis(400);
 
+fn focus_not_taken(field: Ref, kept: Ref, clearing: bool) -> Error {
+    let (done, then) = match clearing {
+        true => ("cleared", "clear"),
+        false => ("typed", "type"),
+    };
+    Error::Refused {
+        detail: format!(
+            "@{field} did not take focus after the tap: focus is still on @{kept}, so nothing was {done}; tap @{field} again, then {then}"
+        ),
+    }
+}
+
+fn field_with_focus(s: &Session) -> Option<Ref> {
+    s.last.as_ref().and_then(|l| {
+        l.elements
+            .iter()
+            .find(|e| e.state.contains(ElementState::FOCUSED) && e.role.is_text_entry())
+            .map(|e| e.r#ref)
+    })
+}
+
 /// ` as Android user N` on a lane that has a profile, so the reply says which account's app it was.
 fn as_the_profile(device: &dyn Device) -> String {
     device
@@ -95,6 +116,87 @@ impl Actor {
         };
         self.aimed_on = Some(now);
         resolved
+    }
+
+    /// The element `e`, which the keyboard covers, as it reads once the keyboard is hidden; an error when it is still
+    /// behind it. A touch there presses a key, which types into the field that has focus (decision D852).
+    async fn out_from_under_keyboard(
+        &mut self,
+        s: &mut Session,
+        cfg: Config,
+        settle: bool,
+        e: &Element,
+    ) -> Result<Resolved, Error> {
+        let behind = Error::OffScreen {
+            r#ref: e.r#ref,
+            scroll_hint: Direction::Down,
+            behind_keyboard: true,
+            covered_by: None,
+        };
+        if !settle {
+            return Err(behind);
+        }
+        // Agents answered "under the keyboard" with a hide-keyboard call and the same tap, two calls for one intent
+        // (iOS Contacts, run i2c). The tap does both and finds the element again, since the form moves when the
+        // keyboard goes.
+        let started = self.begin_action();
+        self.device()?.hide_keyboard().await?;
+        self.settle_probing(cfg, started, false, None).await;
+        let now = self.fresh(s).await?;
+        let r = s.resolve(&Target::Ref { r#ref: e.r#ref }, &now)?;
+        if r.under_keyboard
+            || now.header.keyboard.is_some()
+                && r.at.y >= now.header.keyboard.map_or(f32::MAX, |k| k.y)
+        {
+            return Err(behind);
+        }
+        Ok(r)
+    }
+
+    /// Waits for the tap at `at` to give `field` focus before `type --into` or `clear` sends anything, and gives the
+    /// field a web page focused for it. An error when focus stayed on another field, whose text would be replaced.
+    async fn focused_by_tap(
+        &mut self,
+        s: &mut Session,
+        field: Option<&Element>,
+        had_focus: Option<Ref>,
+        at: Point,
+        clearing: bool,
+    ) -> Result<Option<Element>, Error> {
+        let device = self.device()?;
+        let in_page =
+            field.is_some_and(|f| s.last.as_ref().is_some_and(|l| l.in_web_view(f.r#ref)));
+        let mut followed = match in_page {
+            true => self.follow_focus(s, field).await?,
+            false => None,
+        };
+        // A tap the page did not get leaves focus where it was (decision D851).
+        if let Some(target) = field.map(|t| t.r#ref)
+            && followed
+                .as_ref()
+                .is_some_and(|f| f.r#ref != target && had_focus == Some(f.r#ref))
+        {
+            if let Some(kept) = self.await_focus(s, target, had_focus).await? {
+                return Err(focus_not_taken(target, kept, clearing));
+            }
+            followed = self.follow_focus(s, field).await?;
+        }
+        if !in_page
+            && device.info().id.starts_with("android:")
+            && let Some(f) = field.filter(|f| !f.state.contains(ElementState::FOCUSED))
+        {
+            let mut kept = self.await_focus(s, f.r#ref, had_focus).await?;
+            if kept.is_some() {
+                // Contacts' new contact form, `set` of three fields, once: the tap on the second field
+                // left focus on the first, and the text overwrote it.
+                device.gesture(gesture::tap(at, 1, None)).await?;
+                kept = self.await_focus(s, f.r#ref, had_focus).await?;
+            }
+            if let Some(kept) = kept {
+                return Err(focus_not_taken(f.r#ref, kept, clearing));
+            }
+        }
+        Ok(followed)
     }
 
     /// Wakes a dark screen, swipes a swipe-only lock screen away, and refuses a PIN lock (architecture 6.3).
@@ -731,30 +833,7 @@ impl Actor {
                 let mut hid = false;
                 let (at, element, found, covered, beside_bar) = match (under_keyboard, &found) {
                     (true, Some(e)) => {
-                        let behind = Error::OffScreen {
-                            r#ref: e.r#ref,
-                            scroll_hint: Direction::Down,
-                            behind_keyboard: true,
-                            covered_by: None,
-                        };
-                        if !p.settle {
-                            return Err(behind);
-                        }
-                        // Agents answered "under the keyboard" with a hide-keyboard call and the same tap, two calls
-                        // for one intent (iOS Contacts, run i2c). The tap does both and finds the element again,
-                        // since the form moves when the keyboard goes.
-                        let wanted = e.r#ref;
-                        let started = self.begin_action();
-                        device.hide_keyboard().await?;
-                        self.settle_probing(cfg, started, false, None).await;
-                        let now = self.fresh(s).await?;
-                        let r = s.resolve(&Target::Ref { r#ref: wanted }, &now)?;
-                        if r.under_keyboard
-                            || now.header.keyboard.is_some()
-                                && r.at.y >= now.header.keyboard.map_or(f32::MAX, |k| k.y)
-                        {
-                            return Err(behind);
-                        }
+                        let r = self.out_from_under_keyboard(s, cfg, p.settle, e).await?;
                         hid = true;
                         (r.at, r.line, r.element, r.covered, r.beside_bar)
                     }
@@ -771,8 +850,9 @@ impl Actor {
                 let at = match &found {
                     Some(e) => {
                         let zones = self.zones().await?;
-                        gesture::tap_clear(e.bounds, at, &zones)
-                            .ok_or_else(|| self.under_gesture_area(e))?
+                        let at = gesture::tap_clear(e.bounds, at, &zones)
+                            .ok_or_else(|| self.under_gesture_area(e))?;
+                        gesture::below_top_bar(e.bounds, at, &device.system_bars())
                     }
                     None => at,
                 };
@@ -1477,12 +1557,24 @@ impl Actor {
                     "this device cannot set field values",
                 )?;
                 let r = self.resolve_target(s, &target).await?;
+                let (r, hid) = match &r.element {
+                    Some(e) if r.under_keyboard => {
+                        let r = self.out_from_under_keyboard(s, cfg, p.settle, e).await?;
+                        (r, "hid the keyboard, then ")
+                    }
+                    _ => (r, ""),
+                };
+                let at = self.focus_point(r.element.as_ref(), r.at).await?;
                 let secure = r.element.as_ref().is_some_and(is_secure);
                 let approved = self
-                    .guard_tap(s, &consent, &target, r.element.as_ref(), r.at)
+                    .guard_tap(s, &consent, &target, r.element.as_ref(), at)
                     .await?;
                 let started = self.begin_action();
-                device.gesture(gesture::tap(r.at, 1, None)).await?;
+                let had_focus = field_with_focus(s);
+                device.gesture(gesture::tap(at, 1, None)).await?;
+                let followed = self
+                    .focused_by_tap(s, r.element.as_ref(), had_focus, at, true)
+                    .await?;
                 device
                     .text(TextInput::SetValue(String::new()))
                     .await
@@ -1493,7 +1585,7 @@ impl Actor {
                     .map(|l| format!(" {}", short(l)))
                     .unwrap_or_default();
                 let verify = Verify {
-                    field: r.element.map(|e| e.r#ref),
+                    field: followed.or(r.element).map(|e| e.r#ref),
                     expect: Expect::Exactly(String::new()),
                     secure,
                     mode: Some("set"),
@@ -1505,7 +1597,7 @@ impl Actor {
                     p.settle,
                     cfg,
                     started,
-                    approved_summary(format!("cleared{label}"), approved),
+                    approved_summary(format!("{hid}cleared{label}"), approved),
                     Some("set"),
                     Some(verify),
                 )
@@ -1559,12 +1651,25 @@ impl Actor {
                                     .as_ref()
                                     .and_then(|now| text_entry_within(now, e.r#ref))
                             });
-                        match inner {
-                            Some(f) => {
-                                let at = f.bounds.center();
-                                (Some(f), Some(at))
+                        let r = match inner {
+                            Some(f) => Resolved {
+                                at: f.bounds.center(),
+                                under_keyboard: s
+                                    .last
+                                    .as_ref()
+                                    .is_some_and(|now| now.under_keyboard(&f)),
+                                element: Some(f),
+                                ..r
+                            },
+                            None => r,
+                        };
+                        match &r.element {
+                            Some(e) if r.under_keyboard => {
+                                let r = self.out_from_under_keyboard(s, cfg, p.settle, e).await?;
+                                brought = format!("hid the keyboard, then {brought}");
+                                (r.element, Some(r.at))
                             }
-                            None => (r.element, Some(r.at)),
+                            _ => (r.element, Some(r.at)),
                         }
                     }
                     None => {
@@ -1598,6 +1703,10 @@ impl Actor {
                             (focused(&now), None)
                         }
                     }
+                };
+                let tap_at = match tap_at {
+                    Some(at) => Some(self.focus_point(field.as_ref(), at).await?),
+                    None => None,
                 };
                 // A paste in hidden mode still raises the system's clipboard toast on the phone's own screen ("Settings
                 // is accessing the clipboard", HONOR X8, Android 13), so a native field there is set instead. A web
@@ -1746,23 +1855,16 @@ impl Actor {
                         },
                         _ => at,
                     };
-                    let had_focus = s.last.as_ref().and_then(|l| {
-                        l.elements
-                            .iter()
-                            .find(|e| {
-                                e.state.contains(ElementState::FOCUSED) && e.role.is_text_entry()
-                            })
-                            .map(|e| e.r#ref)
-                    });
+                    let had_focus = field_with_focus(s);
                     let t = Instant::now();
                     let tapped = device.gesture(gesture::tap(at, 1, None)).await;
                     self.lap("input", t);
                     tapped?;
                     let focus = Instant::now();
-                    let in_page = field
-                        .as_ref()
-                        .is_some_and(|f| s.last.as_ref().is_some_and(|l| l.in_web_view(f.r#ref)));
-                    if in_page && let Some(f) = self.follow_focus(s, field.as_ref()).await? {
+                    if let Some(f) = self
+                        .focused_by_tap(s, field.as_ref(), had_focus, at, false)
+                        .await?
+                    {
                         // Chrome on Android zooms too, but reports where elements are and zooms back in on the
                         // field while the keyboard is up, so a pinch there cost about half a second and did not hold.
                         let android = device.info().id.starts_with("android:");
@@ -1774,27 +1876,6 @@ impl Actor {
                         held = f.value_read().filter(|v| !v.is_empty()).map(str::to_string);
                         wipe = replace && held.is_some() && mode != TypeMode::Set;
                         field = Some(f);
-                    } else if !in_page
-                        && device.info().id.starts_with("android:")
-                        && let Some(f) = field
-                            .as_ref()
-                            .filter(|f| !f.state.contains(ElementState::FOCUSED))
-                    {
-                        let mut kept = self.await_focus(s, f.r#ref, had_focus).await?;
-                        if kept.is_some() {
-                            // Contacts' new contact form, `set` of three fields, once: the tap on the second field
-                            // left focus on the first, and the text overwrote it.
-                            device.gesture(gesture::tap(at, 1, None)).await?;
-                            kept = self.await_focus(s, f.r#ref, had_focus).await?;
-                        }
-                        if let Some(kept) = kept {
-                            return Err(Error::Refused {
-                                detail: format!(
-                                    "@{} did not take focus after the tap: focus is still on @{kept}, so nothing was typed; tap @{} again, then type",
-                                    f.r#ref, f.r#ref
-                                ),
-                            });
-                        }
                     }
                     self.lap("focus", focus);
                 }
@@ -2438,8 +2519,6 @@ impl Actor {
             .map_or(Size { w: 0.0, h: 0.0 }, Live::screen)
     }
 
-    /// The system's gesture areas, read at the call's first drag or tap and kept for the rest of it (D264): the
-    /// navigation state cannot usefully change within one call, and reading it costs 14 to 22 ms on an emulator.
     /// The refusal for an element the system's gesture area covers whole: a tap there can be taken as Home, Back or
     /// the notification shade, so it says where the element is and which way to scroll it clear.
     fn under_gesture_area(&self, e: &Element) -> Error {
@@ -2455,6 +2534,8 @@ impl Actor {
         }
     }
 
+    /// The system's gesture areas, read at the call's first drag or tap and kept for the rest of it (D264): the
+    /// navigation state cannot usefully change within one call, and reading it costs 14 to 22 ms on an emulator.
     pub(super) async fn zones(&mut self) -> Result<Vec<Rect>, Error> {
         if let Some(zones) = &self.zones {
             return Ok(zones.clone());
@@ -2464,6 +2545,22 @@ impl Actor {
         self.lap("zones", t);
         self.zones = Some(zones.clone());
         Ok(zones)
+    }
+
+    /// Where the tap goes that gives `e` focus for `type --into` and `clear`: out of a system gesture area and below a
+    /// top system bar, as `tap` moves (decisions D264, D833 and D851). `at` is kept where nothing of `e` is out of a
+    /// gesture area: an app may still get a touch there, and a field that does not take focus is refused.
+    async fn focus_point(&mut self, e: Option<&Element>, at: Point) -> Result<Point, Error> {
+        let Some(e) = e else {
+            return Ok(at);
+        };
+        let zones = self.zones().await?;
+        let at = gesture::tap_clear(e.bounds, at, &zones).unwrap_or(at);
+        Ok(gesture::below_top_bar(
+            e.bounds,
+            at,
+            &self.device()?.system_bars(),
+        ))
     }
 
     /// `area` less the system's gesture areas along `direction` (decision D264), so a drag phonedriver computes

@@ -8982,6 +8982,17 @@ On `Pixel_API_28` (held slot emulator-5570, restored to `Pixel_API_37_e` after),
 - **Seen, not changed:** on API 26 `press lock` answers `another app (unknown) is over the screen` and later snapshots say `secure content hidden`. With crash push on in this round: 3 crashes unnamed among about 25 after a daemon was killed and a new one started (17 aimed pairs later all named); once a crash already named was claimed again by the next `open`; `drain` does not say the app crashed in its window; a link that crashes the app at start takes about 13 s to answer; under `am monitor` a tap that crashes answers `device disconnected` after 31 s. A refused fourth `profile new` leaves that lane leased with a hidden display, and its message holds the raw Java `ServiceSpecificException`.
 
 - 05:22 merge: hunt-android round 4 (310bfdbd, D782-D784, D827-D832) into v0.2.0; whole runs win-pc and mini green (cli 1573/1598 passed, 0 failed), clippy, fmt, sdk.
+
+## 2026-12-03: hunt-ios round 18 (D850 to D852, D876 to D878)
+
+- **iOS 27 boot read (D850, fixes D849).** A tree asked before SpringBoard's accessibility server was up left `CoreSimulatorBridge` naming no app in front until the next boot. A read that gets that answer now restarts the bridge once `bootstatus` says the boot is over, and keeps asking for 25 s. Red then green on the mini (`cargo test --locked -p phonedriver-ios --lib`, 7 passed after). Live on the MacBook's iOS 27.0 Simulator: before, 2 of 2 fresh boots read through XCTest in 25 to 30 s; after, 6 of 6 from the translator (five in 9.3 to 10.2 s, one in 20.2 s with 3 restarts). A restart during boot wedged `bootstatus`, which is why it is gated.
+- **Typing into the wrong field (D851, D852).** Live on iOS 27: `type --into` a textarea half under the status bar replaced the focused field's text and answered `ok ... verified`; a tap on a field under the keyboard typed into the focused field. Now the touch goes below the bar, a web page that kept focus elsewhere gets nothing typed, and the keyboard is hidden first. Red then green on win-pc (`cargo test --locked -p phonedriver --test all daemon::`: 2 failed then 5 passed; 2 failed then 8 passed); live on iOS 27 after.
+- **Safari's Done on iOS 27 (D876).** `press hide-keyboard` said it did not close: the bar sits 59 pt above the keys. Red then green (`-p phonedriver-ios --lib map::`, 1 failed then 5 passed); live `ok hid the keyboard via done`.
+- **Leaving banner (D877).** The runner touched as soon as the banner left the tree and iOS 27 still took the touch. Live: old runner lost the touch in 2 of 3, new runner delivered 5 of 5 (touches 1 to 7 s after the push). Not measured on iOS 26.5 or an iPhone.
+- **Reading order (D878).** Maps' Map Modes: `Public Transport`, two label lines, listed after `Satellite`. Red then green (`-p phonedriver-core`).
+- **Hunted, held up on iOS 27:** the cut-field refusals and masking (D803, D859, D860); `replay --screens` with the keyboard up, 3 of 3 passes; `watch-phone` on a notification, an app and a text, and `disconnected` in 3 to 4 s on shutdown.
+- **Seen, not changed:** an iOS banner is not left out of `replay --screens` (the reference now says so); the first touch in the top 200 pt of a session starts the XCTest runner for the banner check and that `type` took 10.2 s and said `still animating`; Android reports no top bar, so D851's lower aim does not apply there. Calendar's landscape `still animating` did not reproduce at load 13 to 17 (6 of 6 clean).
+
 ## 2026-12-03: Compose source lines (#33, #40; D864 to D870)
 
 **Spike** (`docs/spikes/compose-source.md`, API 37 emulator): a JVMTI agent loads a reader into a debuggable app. Every call on the testbed's two Compose screens read at its own line; the main thread was held a median of 9 to 12 ms a read (35 ms at most), a read took 18 to 44 ms at the median, 303 reads all answered, the app's memory did not grow. Compose 1.9.4 keeps lines only for what it composes after the inspector flag is set, so the reader has to be in the app before its first frame: `launch --source`.
@@ -9040,3 +9051,111 @@ Every tap and typed string is in the testbed's `PUTB` log exactly once. The lane
 
 
 **Stall again on the merged binary** (the stall watcher changed in the merge), through the same proxy. emulator-5562: idle snapshot 5.68 s; tap stalled 0.3 s in 5.34 s, `interrupted` naming the move, one tap logged; a stalled `wait` 21.9 to 33.9 s. That last number is this emulator: on it the pre-merge binary (3da2d46e) took 30.7 s (reopen 10.2 s) and the merged one 33.9 s (10.3 s) in one sitting, the guest load rising from 5 to 13 with `android.hardware.sensors-service.multihal` at 105% CPU. On emulator-5558 in one sitting, old and merged in turn, loads 0.6 to 2.8: `wait` 7.16, 7.36 s old and 7.14, 8.17 s merged, reopen 0.68 to 0.95 s, the same agent pid throughout, the stall given up at 6.1 s from the call's start (4.6 s after the bytes stopped).
+
+
+## 2026-12-03: `ci2`, the SDK start bound asked for again (D699)
+
+- The fix was already in v0.2.0 (D699: `initialize` waits 30 s or the call limit if longer). The D699 test now starts the fake 1 s late with a 0.3 s call limit and expects only the hung call to time out.
+- **Red against the transport before D699**, win-pc: both SDKs failed it with `initialize got no answer`, and that old `npm test` was still running when `timeout` ended it at 60 s. Green against the current one.
+- **Twenty times each beside a build.** win-pc, four clean builds of the four packages running back to back in another slot: `pytest` 20 of 20 (60 passed each, 11 to 21 s), `npm test` 20 of 20 (59 of 59, 9 to 14 s); no fake server left.
+
+## 2026-12-03, ci2: D854, a blinking text cursor and `replay --screens`
+
+**Reproduced** (old binary, `emulator-5554`, host loaded with clean builds and SDK suite loops): 3 of 6 replays of `testbeds/android/runs/text.steps --screens` failed with `step 3 of 4 (type "hello from CI" into "plain") failed: its screen is not the one in …\03.png` and `~ "hello from Cll" → "hello from Cl" at 55,124`. Looked at the pair: the kept picture has the caret drawn, the replay's has not, and text recognition reads the bar as `l`.
+
+**Changed.** A new Android agent op `caret` gives the place of the character beside the focused field's caret, or the bounds of a focused field with nothing in it. `screenshot` with `transient` names it (`caret`, `empty field`). `replay --screens` paints each picture over at its own caret, row by row with the pixel beside the strip, before the pixels are compared and the text is read; in an empty field, one upright mark at most 8 px wide that differs is the caret.
+
+**Red.** `cargo test -p phonedriver --test all replay_with_screens` on win-pc: `replay_with_screens_does_not_fail_on_the_blink_of_a_text_caret … FAILED` (the step line named no caret). Green after: 3 of 3.
+
+**Live, API 37 emulator, new binary.** 30 of 30 replays of `text.steps --screens` under the same kind of load (four clean builds on the host, four busy loops on the guest, guest load 8.6 to 18.3), each with `caret` on steps 3 and 4 and no changed region noted. An earlier block with the same binary had 16 of 16 pass and then four calls that never ran (below). A tap into the empty `plain` field, kept and replayed: 10 of 10 and 16 of 16; 7 of the first 10 and 0 of the 16 noted regions with no text. Planted: `hello from CIl`, `hello from CJ` and `hello from C` against the kept `hello from CI` failed 9 of 9; the one letter `i` typed into the field kept empty failed. Looked at the kept pictures: the strip (columns 105 to 108) is the caret, clear of the `I`; the `CIl` picture shows the added letter. `agent_live::the_caret_of_the_focused_field_is_placed_where_its_text_ends` 16 of 16 once it tapped until the field had focus (before that, 1 of 14 failed with no focused node).
+
+**Not done.** An iOS caret is not named. Web page, Flutter and right-to-left fields were not tried.
+
+**Seen on the way, not changed.**
+- After r16 of the first block, three `replay` calls and then a fourth each ran 200 s and printed nothing. The daemon's trace ends at their `hello` and `device`: the first `launch` with restart never finished, the testbed was not restarted, and the agent's thread dump showed every lane idle. `Adb::shell` has no time limit, and a plain `adb shell "cmd statusbar collapse; am force-stop …"` of the test script had hung on the same emulator for over 10 minutes earlier, so a stuck `am force-stop` is the likely cause; not proved. It did not come back in 30 replays with prints around every adb call.
+- At 03:54 win-pc refused to start the test binary with `Insufficient system resources exist to complete the requested service. (os error 1450)`; `emulator-5554` then stopped answering `adb shell`. Restarted with `pdv2 emu restart` while holding it (booted in 48 s).
+- On the same emulator the notification shade stayed open after an agent start that followed `install -r` on a stalled System UI, with no `phonedriver-shade-kick` mark left; the likely cause is `kick()` collapsing before the shade was seen open.
+
+**D854, whole run on win-pc** (`v0.2.0` `defe1fcd` merged, `88a76f3f`). `cargo test --locked --no-fail-fast` of the four packages: 2747 passed, 20 failed, 110 ignored; each of the 20 failures was `os error 1450` (`Insufficient system resources`), and the same 20 run again passed 20 of 20. Clippy `-D warnings`, `cargo fmt --all --check` and `generate.mjs --check` clean; TypeScript SDK 59 of 59, Python 60. On `emulator-5554`: `agent_live` 27 of 27, and 8 of 8 replays of `text.steps --screens` with the merged binary.
+
+**win-pc.** At the time of the failures the `System` process held 16.7 million handles (nonpaged pool 2.6 GB, paged 4.0 GB, up since 2026-11-22): the likely source of the 1450s, and nothing a build or an agent can free. `emulator-5554` was found not running at 05:46 win-pc time (cause not looked for) and was restarted with `pdv2 emu restart` while held.
+- 06:05 merge: ci2 (d73ebbf6, D854: a text caret is painted over at its own place in both pictures, so its blink never fails replay --screens) into v0.2.0; whole runs win-pc and mini green (cli 1576/1601 passed, 0 failed), clippy, fmt, sdk.
+- 06:07 fix(cli): doctor's tests name serde_json::Value where they use it, so clippy without the android feature (GitHub CI's Linux lint) has no unused import; win-pc: clippy -p phonedriver --no-default-features --all-targets -D warnings clean, workspace clippy clean.
+
+## 2026-12-03: hunt-ios, two D747 tests that failed on the macOS CI runner
+
+`adb_source::a_name_no_device_has_asks_none` (under 5 s) took 5.1 and 8.7 s, and `devices_naming_one_device_asks_no_other_and_unnamed_marks_the_silent_one` 12.7, 13.6 and 14.2 s (runs 46999280128, 47004638951, 47021129570), with right output. The calls also timed the daemon's start and the runner's Xcode tools. The two tests now start the daemon in an untimed call and give it a `DEVELOPER_DIR` that is not there, so `xcrun` fails at once; the bound on the call that waits for the silent device is 9 s, from 12.
+
+On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` that sleeps 9 s: the old tests failed 2 of 2 (19.3 s and 18.2 s), the new ones passed 2 of 2. With the silent device waited for 10 s the new `devices` test failed (10.0 s against 9). Nothing forced: `cargo test --locked -p phonedriver --test all adb_source::` 15 passed, and the two tests 5 more times in 5.2 s each run.
+
+**Whole runs** (`545815ab`, v0.2.0 `defe1fcd` merged). Mac mini: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios` 2,402 passed, 0 failed, 123 ignored; iOS end-to-end 18 of 18; clippy `--workspace --all-targets -D warnings` clean. win-pc, the five packages: 3,125 passed, 0 failed, 113 ignored, counting the `all` target from a second run with `--test-threads=4` (1,577 of 1,577); the first run of it failed 63 tests with `os error 1450` and its clippy with `0xc0000142` while the `System` process held 16.7 million handles; clippy default and stable clean on the rerun. `cargo fmt --all --check` clean, packaging 20 of 20. `secret_property` and `guard_property` ran in both whole runs.
+
+**On the later v0.2.0** (`9ab8a441`: compose-source, D854 and the macOS CI fix merged), Mac mini: clippy clean, `cargo test -p phonedriver --test all` 1,605 passed, 0 failed, 89 ignored. The conflicts were in `CHANGELOG.md`, `docs/reference.md` and this file.
+- hunt-ios round 18 merged (4541451e): win-pc whole run on the merged tree all passed, 0 failed, clippy clean; mini runs by the agent.
+
+
+## 2026-12-03, ci2: `replay --screens` on Linux CI and on a host that reads no text
+
+**Cause** (GitHub runs 47042220975 and 47048181084, `test (ubuntu-latest)`). The runner has Tesseract; the Linux reader refused the tests' grayscale pictures before running it, so a change with no text counted as unread and the replay stopped.
+
+**Changed.** The Linux reader decodes pictures with the comparison's own decoder, so it takes any PNG. A host that reads no text stops at a lasting change of pixels, as before, and the hint says so (D89, amended).
+
+**Proof**, on the Mac mini with the Linux reader compiled in by a scratch edit of the `cfg` lines, Tesseract 5.5.5 installed for the run. Red: the new grayscale test and the two replay tests failed, `text not compared: ocr is not supported on this device: Tesseract could not read this screenshot`; later, the new no-Tesseract test failed on the missing hint. Green on that path: the 8 `ocr::` and `cli::replay_with_screens` tests picked pass with Tesseract on the `PATH` and again without it, the 5 loop tests in `commands.rs` pass, clippy `-D warnings` is clean (allowing the lint on the scratch `cfg(all())`). On the unedited tree: macOS 11 `ocr::`, replay-screens tests and 16 lib tests pass, Windows the same counts, clippy clean on both.
+
+**Not run.** No real Linux host: WSL on win-pc is stopped and nothing was pushed.
+
+## 2026-12-03: `hunt-android` round 5, fields half under a system bar (D833)
+
+- **Red.** `--test all daemon::text_and_clear_tap_a_field_half_under_a_system_bar_where_a_tap_would`: `Point { x: 180.0, y: 30.0 }`, in the gesture area. Green after; `--test all daemon::` 380 passed.
+- **Live, the build before and after** (testbed `tab/edgebars`, new; API 37, 1080x2424), judged by the app's `PUTB` log of touches and field text, screenshots looked at. Gesture navigation: before, `type --into "Top field"` refused `did not take focus`, no touch in the app; after, `ok typed into @e1 · verified`, touch at y 182, the app's field reads the text; `clear` the same; bottom field verified by both, at y 2361 before and 2319 after. Three-button navigation: before, top field refused, bottom field and `clear "Bottom field"` `another app took the screen (the home screen); nothing was sent`; after, all verified in the app's log (y 182 and 2274). `tap` landed on both fields and both buttons in both modes before and after. No text reached another field. Guest load 6 to 13; every result was the same below 8 and above 10. Navigation mode and testbed put back.
+- **Gates** (v0.2.0 `defe1fcd` plus `9c5accd2`, the tree run as merge `833908da`). win-pc whole run of the four packages: 2750 passed, 16 failed, each os error 1450 (win-pc's System handles near the cap); `--test all watchphone:: secret_property:: -- --test-threads=4`: 21 passed, 0 failed, 1 ignored. `clippy --locked --workspace --all-targets -- -D warnings` exit 0, `cargo fmt --all --check` clean. Nothing OS-dependent changed.
+- **emulator-5558** restarted for the orchestrator. The first `pdv2 emu restart` failed: `emu-restart.sh` met `fork: Resource temporarily unavailable` (0xC0000142) and qemu sat 11 minutes at 131 MB with `adb shell` hanging. The second booted in 40 s; the testbed launched, screenshot looked at.
+- **openh264 (D840) and Android: untouched, by reading.** `video/src/stream.rs`, Android's decode, is unchanged since `dbf16403` and uses `h264::Decoder`; the profile rewrite is in `DisplayStream`, which only `receive::decode_stream` uses, and only `ios/src/coredevice.rs` calls that.
+
+## 2026-12-03: `hunt-android` round 5, the refused `profile new` (D884)
+
+- **Red, then green.** win-pc, `-p phonedriver-android --lib profile::`: 6 passed, 2 failed with the fake saying API 37's words; 8 passed after.
+- **Live** (emulator-5558, API 37, guest load 0.2 to 3.2): a clone profile made by `pm create-user`, then `profile new` on `+b`; then clone and work slots filled as `phonedriver-y` and `phonedriver-z`, then `+b` again. Before: both quoted `Error: android.os.ServiceSpecificException:`. After: neither does. Users removed, user 0 only.
+
+## 2026-12-03: `hunt-android` round 5, `replay --screens` and the text cursor (D854)
+
+- **Cause of ci2's step 3 failures.** OCR reads the focused field's text cursor as a letter: `hello from CI` with the cursor reads `Cll`, without it `Cl`. A screen kept with the cursor drawn fails a replay whose looks all find it off, and the reverse.
+- **Reproduced** (emulator-5558, API 37, 4 cores, 8 busy shells in the guest, load 9 to 18): `text.steps` kept, then 6 replays; run 3 exit 1, `step 3 of 4 … ~ "hello from Cll" → "hello from Cl" at 55,124`. Both pictures cropped and looked at: they differ in the cursor alone. ci2 saw 4 of 8 on a loaded host.
+- **On a quiet guest too** (load 4 to 5): the same field, 12 single `compare`s with the kept picture: 4 report `"hello from Cll" → "hello from Cl"`. `replay` hides it there by looking again every 250 ms until the cursor comes round; where a screenshot takes seconds, `STILL_FOR` and `LOOK_FOR` leave two or three looks, and they can all fall in the same half of the blink.
+- **Fixed meanwhile by `ci2` (D854), checked here** on v0.2.0 `fd21c6c1` merged (`344f3636`), same emulator and 8 busy shells, load 6 to 16: 3 of 3 replays against the screens kept above by the build without D854 (cursor drawn in `03.png`) and 4 of 4 against newly kept ones passed, steps 3 and 4 saying `screen compared without: … caret`. Testbed put back.
+
+## 2026-12-03: `hunt-android` round 5, a ghost's unnamed gap (D885)
+
+- **Red, then green.** win-pc, `--test all ghost::`: 26 passed, 1 failed (the new line missing); `ghost:: secret_property::` after: 31 passed, 0 failed, 1 ignored.
+- **Live** (emulator-5562, API 37, guest load under 2): one console pixel pressed before the watch and twice in it. `ghost --stop`'s shell printed both touches `not saved`, `0 touched steps · 0 findings` and `not watched: what a touch that was not saved led to, a crash included`.
+- **The rest of round 4's seen list, not changed.** The refused lane's lease after a refused `profile new` is any refused call's. `drain` naming no crash is D682's rule: the next action on the app says it. The unnamed crashes after a replaced daemon, the crash claimed twice by `open`, the 13 s answer on a link that crashes at start and the 31 s under `am monitor` were all seen with `PHONEDRIVER_CRASH_PUSH=1`, which is off unless asked for; none was reproduced again here. API 26 `press lock` saying `another app (unknown) is over the screen` needs the API 26 image in a shared slot, which was not swapped in while win-pc could not fork reliably.
+
+## 2026-12-03: `hunt-android` round 5, `clear` emptied the wrong field (D886)
+
+- **Found** testing D852 on Android after it landed (v0.2.0 `d2e40da7` merged, `ee34aa27`). `type --into` a field under the keyboard: `hid the keyboard, then typed`, verified in the app's log. `clear` of the same field with `keepme` in the focused one: `NOT verified`, and the app logged the focused field's text becoming empty.
+- **Red, then green.** win-pc: the two new `daemon::` tests failed; `--test all daemon:: guard secret_property:: -- --test-threads=4` after: 516 passed, 0 failed, 1 ignored.
+- **Live, the build after** (emulator-5554, API 37, guest load 0.5 to 3.6, testbed `tab/edgebars`): `clear "Bottom field"` under the keyboard, empty and with `deep` in it, `hid the keyboard, then cleared`, a touch at 223,2319, the middle field still `keepme`; `clear "Top field"` with the keyboard up and `clear "Middle field"` while focused, verified. Testbed put back.
+
+## 2026-12-03: `hunt-android`, the macOS CI failure in the startup app-list test (D887)
+
+- **Reproduced** (Mac mini, v0.2.0 `a2d82d55`): `device::app_list_tests::a_phone_still_starting_is_given_time_to_list_its_apps`, 197 of 200 alone and 183 of 200 ten at a time, the failures `DeviceGone` as on CI.
+- **Fixed, a test fault.** 200 of 200 alone, 200 of 200 ten at a time; with `APPS_RUNS_FOR` zero all 400 fail; `cargo test --locked -p phonedriver-android` 238 + 27 passed, 40 ignored; `clippy --locked -p phonedriver-android --all-targets -- -D warnings` clean.
+
+## 2026-12-03, ci2: D855, a device that stops answering adb
+
+**Changed.** Every exchange with the adb server has a limit on silence: 60 s (`QUIET_LIMIT`), 300 s for `pm install` and unpacking an app's data. The error names the command and says the device may be stalled. Streams held open (the agent's, `track-devices`) have none.
+
+**Red** (win-pc, `cargo test -p phonedriver-android`, the limit not applied): 22 passed, 2 failed, `still waiting for adb after 5 s`. **Green:** the package's tests pass (223 unit; 27 passed, 40 ignored in `tests/all`), clippy `-D warnings` clean.
+
+**Live**, API 37 emulator, `system_server` stopped with `kill -STOP` and continued 90 s later: `apps stop` failed after 60 s, `emulator-5562 gave `am force-stop com.android.settings` no answer in 60 s, so phonedriver gave up on it: the device may be stalled`; a second `apps stop` sent 5 s in ended `ok stopped Settings · waited 55.0 s for the call before it on this device`; the next one passed. `system_server` kept its pid; System UI was ended once and the launcher was in front again, adbd unrooted. The emulator did not answer when first locked and was restarted with `pdv2 emu restart`.
+
+**Seen.** With the same stall, `launch --restart` ended on the agent's own limit before it reached adb (`the agent did not print `ready` within 10 s`, 41 s).
+
+**D855, whole run on win-pc** (`v0.2.0` `a2d82d55` merged, `9e62041e`). `cargo test --locked --no-fail-fast` of the four packages: 2791 passed, 0 failed, 110 ignored; clippy `-D warnings`, `cargo fmt --all --check` and `generate.mjs --check` clean; TypeScript SDK 59 of 59, Python 60 passed; the testbed APK built. Live on `emulator-5558`: `apps install` of the testbed, `checkpoint --app` (275 KB, 0.8 s) and `rewind` (3.4 s) passed; the ignored tests of `adb_live`, `agent_live`, `agent_lifecycle_live`, `device_live` and `testbed_live`, with `PHONEDRIVER_TESTBED_APK` set (Windows cannot start `gradlew`): 36 passed, 2 failed (`device_live::text_clipboard_keys_buttons_apps_and_events`, `…the_testbed_on_the_hidden_display_gets_the_taps_and_is_a_task_of_that_display`), and both passed when run again alone.
+- Then `v0.2.0` `d6b2af57` (D887, a test change in `device.rs`) merged: `cargo test -p phonedriver-android` on win-pc 233 and 27 passed, 40 ignored; workspace clippy `-D warnings` clean.
+
+## 2026-12-03: `hunt-android` round 5, gates
+
+- **Whole run** on `50082162` (v0.2.0 `a2d82d55` merged): win-pc, the four packages with `--test-threads=4`: 2790 passed, 0 failed, 110 ignored; `clippy --locked --workspace --all-targets -D warnings` exit 0; `cargo fmt --all --check` clean.
+- **After merging v0.2.0 `7e678052`** (D855, D887; conflicts in the changelog and docs alone), `f70a0125`: clippy of the workspace exit 0, fmt clean, `-p phonedriver-android` 260 passed, 0 failed, 40 ignored, `--test all daemon:: ghost:: faults::` 442 passed, 0 failed. The whole run was not repeated on this tree.
+- **Linux** not run: nothing changed here depends on the host.

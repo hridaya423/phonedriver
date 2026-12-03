@@ -370,12 +370,23 @@ impl Cli {
         }
     }
 
+    /// Starts the daemon in a call that is not timed. It names the device that answers, so the silent one is not asked.
+    fn started(addr: &str) -> Cli {
+        let cli = Cli::new(addr);
+        let (out, _) = cli.run(&["devices", "--device", "emulator-5554"]);
+        assert!(out.status.success(), "{out:?}");
+        cli
+    }
+
     fn run(&self, args: &[&str]) -> (std::process::Output, Duration) {
         let mut c = assert_cmd::Command::cargo_bin("phonedriver").unwrap();
         c.env("PHONEDRIVER_HOME", self.home.path())
             .env("PHONEDRIVER_SOCKET", &self.socket)
             .env("ADB_SERVER_SOCKET", format!("tcp:{}", self.addr))
             .env("USBMUXD_SOCKET_ADDRESS", "127.0.0.1:1")
+            // On a macOS CI runner Xcode's tools took up to 9 s of a call (runs 46999280128, 47004638951 and
+            // 47021129570), more than the bounds below. With no developer folder `xcrun` fails at once.
+            .env("DEVELOPER_DIR", self.home.path().join("no-xcode"))
             .env_remove("PHONEDRIVER_DEVICE")
             .env_remove("PHONEDRIVER_ALLOW_DEVICES")
             .env_remove("PHONEDRIVER_DENY_DEVICES")
@@ -396,8 +407,7 @@ impl Drop for Cli {
 async fn devices_naming_one_device_asks_no_other_and_unnamed_marks_the_silent_one() {
     let (addr, requests) = silent_server().await;
     tokio::task::spawn_blocking(move || {
-        let cli = Cli::new(&addr);
-        cli.run(&["daemon", "stop"]);
+        let cli = Cli::started(&addr);
         let (out, took) = cli.run(&["devices", "--device", "emulator-5554"]);
         let said = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(out.status.success(), "{out:?}");
@@ -407,7 +417,7 @@ async fn devices_naming_one_device_asks_no_other_and_unnamed_marks_the_silent_on
         let (out, took) = cli.run(&["devices"]);
         let said = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(out.status.success(), "{out:?}");
-        assert!(took < Duration::from_secs(12), "{took:?}: {said}");
+        assert!(took < Duration::from_secs(9), "{took:?}: {said}");
         assert!(
             said.contains("android:emulator-5566 is not answering"),
             "{said}"
@@ -425,7 +435,7 @@ async fn devices_naming_one_device_asks_no_other_and_unnamed_marks_the_silent_on
 async fn a_name_no_device_has_asks_none() {
     let (addr, requests) = silent_server().await;
     tokio::task::spawn_blocking(move || {
-        let cli = Cli::new(&addr);
+        let cli = Cli::started(&addr);
         let (out, took) = cli.run(&["snapshot", "--device", "nope"]);
         assert_eq!(out.status.code(), Some(4), "{out:?}");
         assert!(took < Duration::from_secs(5), "{took:?}");

@@ -890,6 +890,12 @@ async fn what_follows_a_touch_that_could_not_be_placed_is_no_earlier_steps() {
     g.request("b", "POST", "/api/order", 200);
     let (done, ..) = g.stop().await;
     assert_eq!(lines(&done), Vec::<String>::new());
+    assert!(
+        done["missing"]
+            .to_string()
+            .contains("what a touch that was not saved led to, a crash included"),
+        "{done}"
+    );
 }
 
 #[tokio::test]
