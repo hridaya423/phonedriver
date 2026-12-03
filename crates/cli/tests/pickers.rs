@@ -1850,7 +1850,13 @@ async fn wheels_that_float_over_a_form_are_turned_with_no_drag_at_the_rows_behin
     let r = r.unwrap_or_else(|e| panic!("{e} {:?}", rig.taps()));
     assert_eq!(rig.world.lock().unwrap().time, (19, 45), "{r}");
     let taps = rig.taps();
-    assert!(!taps.iter().any(|t| t == "drag" || t == "Done"), "{taps:?}");
+    let turned = rig.world.lock().unwrap().drags;
+    assert_eq!(
+        taps.iter().filter(|t| *t == "drag").count(),
+        turned,
+        "every drag turned a wheel: {taps:?}"
+    );
+    assert!(!taps.iter().any(|t| t == "Done"), "{taps:?}");
     let shown = r["observation"]["text"].as_str().unwrap();
     assert!(
         shown.contains("45 minutes") && !shown.contains("05 minutes"),

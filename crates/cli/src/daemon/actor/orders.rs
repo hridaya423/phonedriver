@@ -264,6 +264,12 @@ impl Actor {
                 }
                 Err(e @ (Error::NeedsApproval { .. } | Error::DeviceGone { .. })) => return Err(e),
                 Err(e) => {
+                    if let Some((a, _, answer)) = unclosed.take()
+                        && !self.read_for_orders(s).await?.2.header.alerts.contains(&a)
+                    {
+                        done.push(answer);
+                        continue;
+                    }
                     failed = Some(format!(
                         "the order to tap {} failed: {e}",
                         quote(&pick.label)

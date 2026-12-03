@@ -241,6 +241,10 @@ async fn a_label_on_an_ordinary_screen_after_a_tap_is_never_tapped() {
 }
 
 fn asked(question: Option<&str>) -> RawTree {
+    alert_with(question, "Allow")
+}
+
+fn alert_with(question: Option<&str>, other: &str) -> RawTree {
     let app = r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#;
     let (windows, nodes) = match question {
         Some(q) => (
@@ -249,7 +253,7 @@ fn asked(question: Option<&str>) -> RawTree {
                 r#"{{"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[40,260,320,480],"f":"vVe"}},
                 {{"p":0,"w":2,"cls":"android.widget.TextView","text":"{q}","b":[60,280,300,360],"f":"vVe"}},
                 {{"p":0,"w":2,"cls":"android.widget.Button","text":"Don’t Allow","b":[60,400,170,460],"f":"vVe","a":["tap"]}},
-                {{"p":0,"w":2,"cls":"android.widget.Button","text":"Allow","b":[190,400,300,460],"f":"vVe","a":["tap"]}},
+                {{"p":0,"w":2,"cls":"android.widget.Button","text":"{other}","b":[190,400,300,460],"f":"vVe","a":["tap"]}},
                 {app}"#
             ),
         ),
@@ -294,14 +298,15 @@ async fn denied(questions: &'static [&'static str], takes: usize) -> (String, us
 
 #[tokio::test(start_paused = true)]
 async fn a_denial_whose_alert_closes_a_few_reads_late_is_still_counted() {
-    for reads in 1..=12 {
+    for reads in 1..=30 {
         let question = Some("Use your location?");
         let fake = Arc::new(FakeDevice::new(vec![asked(question)]));
         let tapped = Mutex::new(false);
         fake.on_gesture(move |_| {
             let first = !std::mem::replace(&mut *tapped.lock().unwrap(), true);
             first.then(|| {
-                std::iter::repeat_n(asked(question), reads)
+                let pressed = alert_with(question, "Allowing");
+                std::iter::repeat_n(pressed, reads)
                     .chain([asked(None)])
                     .collect()
             })
