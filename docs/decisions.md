@@ -9617,3 +9617,29 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Proof.** Live, iOS 27.0, three pages opened and turned both ways: 0.7 to 0.8 s each, where the same turns took 60.3 to 60.5 s; `type --into` on the turned page verified. On an iOS 26.5 Simulator the new `device_live::a_device_turns_without_waiting_for_a_page_safari_opened_to_go_idle` passed with the old runner too, so it did not reproduce the wait there; D78's `landscape_turns_an_app_that_can_turn_and_portrait_turns_it_back` and `a_tap_lands_in_an_upright_app_on_a_device_turned_on_its_side` pass with the new turn.
 
 **Limits.** Not run on a physical iPhone or iPad. Another call that XCTest makes wait for an idle app was not looked for.
+
+## D882. A touch near the top of an iOS Simulator looks twice for a banner, and the settle starts at the touch (2026-12-03, amends D879)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, MacBook; a banner pushed to the testbed, its place read from the Simulator's frames and from hit tests). A banner stays about 7.55 s. Its exit starts with the hit test: the translator stops finding it at once, 23 to 56 ms before the first frame that shows it moving, and the card is gone about 0.2 s later. iOS swallows a touch under the card for up to 0.11 s after the hit test lost it (at y 61 and 65; 0.1 s at y 100, 0.05 s at y 120): the app gets nothing and the banner does not open. So D879's one look, made in that time, touched into it, and `tap` answered `ok` with the banner's own pixels as the change. Coming, the banner is found about 0.14 s after it starts to move.
+
+**Choice.** A first look that finds nothing is made again 150 ms later (`BANNER_AGAIN`), and the touch follows the second. A banner found by either is waited out as before.
+
+**The settle.** The reply waited for the app from before the gesture, so a held touch had spent that time before it was made: after a wait for a banner the trace read `settle 0.1 ms`, the banner's own frames counting as the change, and the tree was read right after the touch. A device says when it made a gesture it held back (`Device::gesture_held_until`, passed through both wrappers), and `Actor::settle_probing` starts there and drops what the stream showed before.
+
+**Rejected.** Reading the banner's motion from the frames instead of waiting: the frames start after the hit test has lost the banner, so a wait of 60 to 80 ms would still be needed, and any animation near the top would hold touches. A longer single wait after a look: a coming banner would be touched, and so opened.
+
+**Proof.** `device::tests::banner` (the second look, red then green) and `daemon::a_tap_the_device_held_back_is_settled_from_when_it_was_made`, red with `+ @e7 button "Sliding"`. Live, `tap 201,100` at timed ages of a banner: before, 5 of 6 taps made 7.52 to 7.60 s after the push reached nobody; after, 6 of 6 at the same ages, 6 more at 7.35 to 7.70 s, and 20 of 20 from 6.00 to 8.85 s in steps of 0.15 s reached the app and none opened the banner.
+
+**Cost.** A tap near the top lands 0.21 s after the call instead of 0.05 s. A tap that changes nothing answers about 0.17 s later; one that changes the screen answers on the change, as before.
+
+**Limits.** Measured on iOS 27.0 only. A banner that starts to move between the two looks and reaches the point before the touch, some tens of milliseconds, is still touched. A swipe or drag near the top pays the same 150 ms.
+
+## D893. The Simulator's translator gets 3 s from when accessibility is on (2026-12-03, amends D318)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, MacBook). With the two accessibility preferences false, as after every XCTest session, an app that is launched answers nothing until they are true and `com.apple.accessibility.cache.ax` is posted; the writes took 0.95 s and the app's tree had a frame 2.68 to 2.71 s after they began, 4 of 4. The read allowed 1.5 s from its own start (D318, measured on iOS 26.5), so a fresh session's first `snapshot` went to XCTest, took 8.49 to 8.70 s (4 of 4) and the session stayed there.
+
+**Choice.** `AX_TURNED_ON_WAIT` is 3 s and is counted from when the writes and the notice are done.
+
+**Proof.** `device::tests::an_app_slow_to_answer_once_accessibility_is_on_is_still_read_by_simio`, red then green. Live, the same setup: 6 of 6 first snapshots from the translator, 2.34 to 2.61 s, median 2.45 s.
+
+**Limits.** A screen whose app never gets a frame now hands over 1.5 s or more later than before, once in a session. Not measured on iOS 26.5, where the app answered about a second after the notice (D318).

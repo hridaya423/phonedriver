@@ -214,9 +214,10 @@ where
 /// The translator answers with the application alone, no frame and no children, while `AccessibilityEnabled` is 0
 /// in the Simulator, as it is on one booted a minute before and again after an XCTest session ends. phonedriver
 /// writes both preferences when it connects: an app started after that answers at once (36 nodes, 0 s to 3 s after
-/// the write, 2026-11-28), one that was running answers about a second later, and one that started while they were
-/// 0 does not answer until it is started again (`docs/spikes/ios.md` P4) or told with `AX_CHANGED` (decision D318).
-const AX_TURNED_ON_WAIT: Duration = Duration::from_millis(1500);
+/// the write, 2026-11-28), and one that was running, or started while they were 0, answers once it takes up
+/// `AX_CHANGED` (decision D318): about a second later on iOS 26.5, 1.75 s on iOS 27.0. This is how long it gets
+/// once the writes and the notice are done, which take about 0.95 s (decision D893).
+const AX_TURNED_ON_WAIT: Duration = Duration::from_secs(3);
 /// Characters per second for paste mode. A synthesized Cmd+V does not paste text another app put on the
 /// pasteboard (observed on the iOS 26.5 Simulator), so paste types through the runner's text input at a speed
 /// that still entered 102 mixed characters exactly in 267 ms; keys mode types at the runner's default 60. Not through
@@ -1128,7 +1129,7 @@ impl IosDevice {
             return Ok(None);
         };
         let began = Instant::now();
-        let deadline = began + self.reads.ready_wait;
+        let mut deadline = began + self.reads.ready_wait;
         let mut turned_on = false;
         loop {
             let asked = simio.lock().await.tree().await;
@@ -1174,6 +1175,7 @@ impl IosDevice {
                                     .await
                             }
                         }
+                        deadline = Instant::now() + self.reads.ready_wait;
                     }
                     continue;
                 }
@@ -3291,6 +3293,62 @@ done
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(read["nodes"][1]["text"], "Settings");
+    }
+
+    /// On an iOS 27.0 Simulator an app that was running while accessibility was off answered 2.7 s after it was
+    /// turned on, the writes taking the first 0.95 s (decision D893).
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn an_app_slow_to_answer_once_accessibility_is_on_is_still_read_by_simio() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  if [ -e "$0.on" ]; then
+    echo "{\"id\":$id,\"ok\":true,\"app\":{\"bundle_id\":\"com.apple.springboard\",\"pid\":1},\"nodes\":[{\"p\":-1,\"t\":1,\"l\":\" \",\"b\":[0,0,402,874],\"e\":1},{\"p\":0,\"t\":9,\"l\":\"Settings\",\"b\":[171,407,60,60],\"e\":1}]}"
+  else
+    echo "{\"id\":$id,\"ok\":true,\"app\":{\"bundle_id\":\"com.apple.springboard\",\"pid\":1},\"nodes\":[{\"p\":-1,\"t\":1,\"b\":[0,0,0,0],\"e\":1}]}"
+  fi
+done
+"#,
+        );
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-LATE".into(),
+            udid: "U-LATE".into(),
+            model: "iPhone".into(),
+            os: "iOS 27.0".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-LATE", home.path()),
+            simio: Some(SimIo::start(home.path(), "U-LATE").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        let simio = std::fs::read_dir(home.path().join("simio"))
+            .unwrap()
+            .map(|dir| dir.unwrap().path().join("simio"))
+            .next()
+            .unwrap();
+        let on = PathBuf::from(format!("{}.on", simio.display()));
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(2700)).await;
+            std::fs::write(on, "").unwrap();
+        });
+        let read = device
+            .simio_snapshot(|| async { false }, || async {})
+            .await
+            .unwrap()
+            .expect("read by simio, not handed to XCTest");
         assert_eq!(read["nodes"][1]["text"], "Settings");
     }
 
