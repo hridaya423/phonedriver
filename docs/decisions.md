@@ -8266,3 +8266,13 @@ A restarted app said so on both; a baseline of an app that was not running said 
 **Not proven.** A physical Android phone and a physical iPhone: no phone was used. A farm host's device.
 
 **Evidence.** The sockets of phonedriver's processes, listed while notifications fired the program. Windows, `netstat -ano`, 259 samples over 25 s and 22 firings: one remote address, the daemon's connection to the adb server at `127.0.0.1:5037`; no listening or UDP socket; the watching process had none. Mac mini, `lsof -i` over the watch, the daemon and its helpers, 133 samples over 25 s and 13 firings: no internet socket in any sample. This lists sockets; packets were not captured.
+
+## D785. Under an app scope, another app in front is a read, not a blank (2026-12-02, #62, amends D734)
+
+**Seen** on an Honor X8 with `PHONEDRIVER_APP_SCOPE` set to the testbed: `watch-phone --on app:` fired 0 times in 10, while notifications and text fired every time. The emulator runs before it had no app scope.
+
+**Why.** The scope withholds the windows of other apps (D102) and lists them apart. With the launcher in front the tree had no application window, which D734 counts as unread, so the first look that could be read was the one with the testbed already in front, and that is the start of a watch, not a firing.
+
+**Choice.** A tree with no front window counts as unread only when the scope withheld no window of a named app. With one withheld, something else is in front.
+
+**Evidence.** The test with a scoped daemon and an app outside the scope in front failed with `no run of the program`, and passes.

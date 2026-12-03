@@ -102,7 +102,7 @@ impl Actor {
                 // 1.3 s after a launch and for most of a 2 s stay on the home screen. The tree's front window, which
                 // every reply's header names, was there.
                 let front = taken::front(&tree, self.screen_size()).package;
-                sensed.unread = front.is_none();
+                sensed.unread = front.is_none() && tree.outside.iter().all(|o| o.package.is_none());
                 if front.as_deref() == Some(app.id.0.as_str()) {
                     sensed.seen.push(Sighting {
                         app: app.id.0.clone(),

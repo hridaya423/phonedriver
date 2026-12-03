@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`watch-phone --on app:` fires under an app scope** (D785): with `PHONEDRIVER_APP_SCOPE` set and an app outside it in front, it never fired.
 - **`perf` and `drain` work on iOS, for memory and CPU time** (D719 to D722): on a Simulator, an iPhone or an iPad an action under `--expect perf` is flagged when the app's memory grew by 20 MB, and `drain` gives the CPU time the app used in the window. Both say what they do not read there: frame times, wake locks and power.
 - **A swipe that closes what is under it no longer reads as a lost connection** (Android 8, D584): scrolling with a crash dialog in front answered `connection error … the system rejected an input event` and `Run phonedriver doctor`; it now says the window closed on the way and to take a `snapshot`. The agent also stops writing a stack trace to logcat for every touch and key there.
 - **A phone that has just started is no longer reported disconnected** (Android, D583): on an emulator minutes after its boot, listing the installed apps took half a minute and held back every request behind it, so the first command failed with `device … disconnected`.
