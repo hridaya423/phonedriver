@@ -174,6 +174,54 @@ async fn a_typed_secret_is_a_step_with_its_text_left_out() {
     assert_eq!(action["into"]["text"], "Field", "{step}");
 }
 
+/// Kept with the mask in the secret's place, the step replayed as written: the Simulator's testbed was opened with a
+/// link that read `token=•••`, and the replay said it worked (decision D749).
+#[tokio::test(start_paused = true)]
+async fn a_step_that_carried_a_secret_outside_what_was_typed_is_left_to_a_person() {
+    let (d, _fake, _home) = setup(vec![field(""), field(""), field("hunter2")]);
+    ok(&d, "snapshot", json!({})).await;
+    ok(
+        &d,
+        "act",
+        json!({"action": {"kind": "type", "text": "hunter2", "into": {"ref": "e1"}, "secret": true}}),
+    )
+    .await;
+    ok(
+        &d,
+        "act",
+        json!({"action": {"kind": "open", "url": "https://example.com/?token=hunter2"}}),
+    )
+    .await;
+    ok(&d, "shell", json!({"command": "echo hunter2"})).await;
+    ok(
+        &d,
+        "act",
+        json!({"action": {"kind": "open", "url": "https://example.com/"}}),
+    )
+    .await;
+    let kept = ok(&d, "why", json!({})).await;
+    let saved = ok(&d, "journal", json!({})).await;
+    for steps in [
+        saved["steps"].as_array().unwrap().clone(),
+        kept["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| k["step"].clone())
+            .collect(),
+    ] {
+        let steps: Vec<&Value> = steps.iter().filter(|s| s["method"] != "snapshot").collect();
+        assert_eq!(steps.len(), 4, "{steps:?}");
+        for left in &steps[1..3] {
+            let what = left["manual"].as_str().unwrap_or_else(|| panic!("{left}"));
+            assert!(what.contains("--secret") && what.contains("•••"), "{what}");
+            assert!(left["params"].is_null(), "{left}");
+        }
+        assert_eq!(steps[3]["params"]["action"]["url"], "https://example.com/");
+        assert!(!json!(steps).to_string().contains("hunter2"), "{steps:?}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn typed_text_a_wait_and_a_shell_command_are_steps_too() {
     let (d, _fake, _home) = setup(vec![field(""), field(""), field("hello")]);
@@ -2675,6 +2723,54 @@ async fn a_replay_that_is_killed_mid_run_leaves_nothing_pinned_and_a_persons_pin
         Some("dark"),
         "a person's pin outlives the command that made it"
     );
+}
+
+/// A steps file may come from someone else, and `store-shots` names its pictures after the `shot` steps (D751).
+#[tokio::test(flavor = "multi_thread")]
+async fn store_shots_writes_no_picture_outside_the_folder_it_was_given() {
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 36, 80);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&[9u8; 36 * 80 * 3])
+        .unwrap();
+    let picture = Image {
+        width: 36,
+        height: 80,
+        format: ImageFormat::Png,
+        bytes: png,
+    };
+    let fake = Arc::new(
+        FakeDevice::new(vec![tree(&["One"])])
+            .lacking(Capabilities::FRAMES)
+            .with_screenshot(picture),
+    );
+    fake.with_env(&[("locale", Some("en-US")), ("theme", Some("light"))]);
+    fake.with_demo(&[("global/sysui_demo_allowed", Some("0"))]);
+    let (home, socket) = served(fake).await;
+    let file = home.path().join("run.steps");
+    let name = home.path().join("escaped");
+    let step = json!({"method": "shot", "params": {"name": name.to_str().unwrap()}});
+    std::fs::write(&file, format!("{step}\n")).unwrap();
+    let out = home.path().join("out");
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "store-shots",
+            file.to_str().unwrap(),
+            "--sizes",
+            "iphone-6.3",
+            "--out",
+            out.to_str().unwrap(),
+        ],
+    )
+    .await;
+    assert!(!home.path().join("escaped.png").exists(), "{said}");
+    assert!(!ok && said.contains("not a name for a shot"), "{said}");
 }
 
 /// `matrix` and `store-shots` are what a CI job runs: a run that failed makes them exit 1 with the report as the

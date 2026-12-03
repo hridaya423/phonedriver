@@ -230,6 +230,24 @@ pub fn hide_value(value: &mut Value, secrets: &[String]) {
     }
 }
 
+/// Makes each saved step that would send one of `secrets` a step a person does: kept with the mask in its place, a
+/// replay sent the mask (decision D749). A typed secret is no such step: it is kept without its text.
+pub fn left_to_a_person(steps: &mut Value, secrets: &[String]) {
+    for step in steps.as_array_mut().into_iter().flatten() {
+        let mut shown = step["params"].clone();
+        hide_value(&mut shown, secrets);
+        if shown != step["params"] {
+            let did = match step["summary"].as_str() {
+                Some(summary) => summary.to_string(),
+                None => format!("{} {shown}", step["method"].as_str().unwrap_or("a step")),
+            };
+            *step = super::journal::manual(&format!(
+                "{did}: this held text given with `--secret`, which no file keeps; do it again"
+            ));
+        }
+    }
+}
+
 /// Masks `secrets` in every string of a reply or an error. A screenshot's pixels (`data_b64`) are left as they are.
 pub fn hide(result: &mut Result<Value, RpcError>, secrets: &[String]) {
     if secrets.is_empty() {

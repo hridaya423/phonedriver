@@ -11,7 +11,7 @@ base64 = "0.23"
 flate2 = "1.1.10"
 getrandom = "0.4.3"
 hmac = "0.13.0"
-idevice = { version = "=0.1.68", git = "https://github.com/hridaya423/idevice", rev = "f580a6f69e45e10e98fe6315e477697b75312332", default-features = false, features = ["ring", "usbmuxd", "tcp", "mdns", "pair", "amfi", "mobile_image_mounter", "core_device", "display_stream", "xctest", "tss", "tunnel_tcp_stack", "remote_pairing", "heartbeat", "pcapd"] }
+idevice = { version = "=0.1.68", git = "https://github.com/hridaya423/idevice", rev = "f580a6f69e45e10e98fe6315e477697b75312332", default-features = false, features = ["ring", "usbmuxd", "tcp", "mdns", "pair", "amfi", "mobile_image_mounter", "core_device", "display_stream", "xctest", "tss", "tunnel_tcp_stack", "remote_pairing", "heartbeat", "pcapd", "device_info"] }
 plist = "1.10.3"
 phonedriver-core = { version = "0.1.8", path = "../core" }
 phonedriver-video = { version = "0.1.8", path = "../video" }

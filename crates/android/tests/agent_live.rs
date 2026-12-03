@@ -148,6 +148,28 @@ async fn a_newer_hello_with_the_token_takes_the_lane_and_a_hello_with_another_to
 
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
+async fn listing_the_apps_does_not_hold_back_the_request_after_it() {
+    let (_raw, mut c, _g) = start().await;
+    agent::write_frame(
+        &mut c.stream,
+        &json!({"id": 901, "op": "apps", "all": true}),
+    )
+    .await;
+    agent::write_frame(&mut c.stream, &json!({"id": 902, "op": "state"})).await;
+    let first = loop {
+        let reply = agent::read_frame(&mut c.stream).await.unwrap();
+        if reply["id"].as_u64().is_some_and(|id| id > 900) {
+            break reply;
+        }
+    };
+    assert_eq!(
+        first["id"], 902,
+        "the listing was answered before the state asked after it"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn accessibility_tree_of_the_taps_tab_has_24_buttons() {
     let (raw, mut c, _g) = start().await;
     testbed::open_tab(&raw.adb, &raw.serial, "taps").await;

@@ -37,55 +37,38 @@ final class Accessibility {
     private static Method sourceNodeId;
     private static boolean kicked;
     private static boolean afterWake;
+    private static volatile boolean sawWindows;
     private static final java.util.Set<String> waitedWebViews = new java.util.HashSet<>();
     private static final int WEBVIEW_WAIT_MS = 2500;
-    private static final int BRIDGE_WAIT_MS = 2000;
-    private static final int BRIDGE_ASK_MS = 100;
+    private static final int REGISTER_WAIT_MS = 3000;
+    private static final int REGISTER_STEP_MS = 100;
 
-
-    // The system lets go of an ended agent's bridge a moment after the agent is gone: right after an `adb reconnect`
-    // the next one was told "already registered", or got no service info (API 37, 2 of 5 taps and 1 of 30 reads).
     static void connect() throws Exception {
-        long until = SystemClock.uptimeMillis() + BRIDGE_WAIT_MS;
-        while (true) {
-            try {
-                register();
-                return;
-            } catch (IllegalStateException e) {
-                if (SystemClock.uptimeMillis() >= until) {
-                    throw e;
-                }
-                SystemClock.sleep(BRIDGE_ASK_MS);
-            }
-        }
-    }
-
-    private static void register() throws Exception {
         HandlerThread thread = new HandlerThread("uiautomation");
         thread.start();
-        Object connection = Class.forName("android.app.UiAutomationConnection")
-                .getDeclaredConstructor().newInstance();
-        automation = UiAutomation.class
-                .getDeclaredConstructor(Looper.class, Class.forName("android.app.IUiAutomationConnection"))
-                .newInstance(thread.getLooper(), connection);
-        Method connect = UiAutomation.class.getDeclaredMethod("connect", int.class);
-        connect.setAccessible(true);
-        try {
-            connect.invoke(automation, UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
-        } catch (java.lang.reflect.InvocationTargetException e) {
-            thread.quit();
-            if (e.getCause() instanceof IllegalStateException) {
-                throw (IllegalStateException) e.getCause();
+        // The start command kills the agent before this one just before running it, and Android hears of that death a
+        // little later (458 ms in one API 37 logcat). Until then it refuses a second registration, and the end of its
+        // clean-up can drop one it has just taken, which then has no service info (D581).
+        long until = SystemClock.uptimeMillis() + REGISTER_WAIT_MS;
+        AccessibilityServiceInfo info;
+        while (true) {
+            boolean last = SystemClock.uptimeMillis() >= until;
+            try {
+                automation = register(thread.getLooper());
+                info = automation.getServiceInfo();
+                if (info != null) {
+                    break;
+                }
+                if (last) {
+                    throw new IllegalStateException("every UiAutomation registration was dropped");
+                }
+                System.err.println("accessibility: the registration was dropped as it was taken");
+            } catch (IllegalStateException e) {
+                if (last || !String.valueOf(e.getMessage()).contains("already registered")) {
+                    throw e;
+                }
             }
-            throw e;
-        }
-        AccessibilityServiceInfo info = automation.getServiceInfo();
-        if (info == null) {
-            Method disconnect = UiAutomation.class.getDeclaredMethod("disconnect");
-            disconnect.setAccessible(true);
-            disconnect.invoke(automation);
-            thread.quit();
-            throw new IllegalStateException("UiAutomation connected and gave no service info");
+            SystemClock.sleep(REGISTER_STEP_MS);
         }
         info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
                 | AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
@@ -99,6 +82,25 @@ final class Accessibility {
         } catch (NoSuchMethodException e) {
             System.err.println("getSourceNodeId unavailable, refs will not survive recycling");
         }
+    }
+
+    private static UiAutomation register(Looper looper) throws Exception {
+        Object connection = Class.forName("android.app.UiAutomationConnection")
+                .getDeclaredConstructor().newInstance();
+        UiAutomation registering = UiAutomation.class
+                .getDeclaredConstructor(Looper.class, Class.forName("android.app.IUiAutomationConnection"))
+                .newInstance(looper, connection);
+        Method connect = UiAutomation.class.getDeclaredMethod("connect", int.class);
+        connect.setAccessible(true);
+        try {
+            connect.invoke(registering, UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if (e.getCause() instanceof IllegalStateException) {
+                throw (IllegalStateException) e.getCause();
+            }
+            throw e;
+        }
+        return registering;
     }
 
     // AccessibilityEvent.getDisplayId() is API 34. Before it an event cannot be told from another lane's, so every
@@ -157,12 +159,25 @@ final class Accessibility {
         perConnection.invoke(client, id.getInt(automation));
     }
 
+    /** The phone's own screen is off or dozing, whichever display this lane draws on. */
+    private static boolean dark() {
+        return !ServiceManager.getPowerManager().isScreenOn(0);
+    }
+
     private static List<AccessibilityWindowInfo> displayWindows() {
-        if (!Hidden.active()) {
-            return automation.getWindows();
+        // A connection made while the screen is off is given no window, and each request for them waits 5 s in
+        // Android before it says so (API 37): `state`'s eleven outlasted the host's 30 s limit (D580).
+        if (!sawWindows && dark()) {
+            return java.util.Collections.emptyList();
         }
-        List<AccessibilityWindowInfo> windows = automation.getWindowsOnAllDisplays().get(Hidden.displayId());
-        return windows == null ? java.util.Collections.emptyList() : windows;
+        List<AccessibilityWindowInfo> windows = Hidden.active()
+                ? automation.getWindowsOnAllDisplays().get(Hidden.displayId())
+                : automation.getWindows();
+        if (windows == null) {
+            return java.util.Collections.emptyList();
+        }
+        sawWindows |= !windows.isEmpty();
+        return windows;
     }
 
     /**
@@ -237,6 +252,9 @@ final class Accessibility {
         lane.screenW = di.getSize().getWidth();
         lane.screenH = di.getSize().getHeight();
         JSONObject tree = read();
+        if (dark()) {
+            return tree;
+        }
         for (int i = 0; hollow(tree, afterWake) && i < EMPTY_TREE_RETRIES; i++) {
             SystemClock.sleep(20);
             tree = read();

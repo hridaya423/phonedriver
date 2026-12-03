@@ -55,6 +55,8 @@ impl Teaching {
 #[derive(Clone)]
 struct Screen {
     now: Rendered,
+    /// Where the keyboard's action key is (Go, Search, Send, Done, Next), on a keyboard that names it.
+    action_key: Option<Rect>,
     /// A sum of what each password, code or card-code field held: their text is compared and never kept.
     sums: HashMap<Ref, u64>,
 }
@@ -125,9 +127,14 @@ impl Actor {
         asked: &TeachParams,
     ) -> Result<Value, Error> {
         if let Some(t) = &self.teaching {
+            let (already, verb) = if t.ghost.is_some() {
+                ("a ghost already watches this device", "ghost")
+            } else {
+                ("this device is already being taught", "teach")
+            };
             return Err(Error::Refused {
                 detail: format!(
-                    "this device is already being taught (session {}); `phonedriver teach --stop` ends that first",
+                    "{already} (session {}); `phonedriver {verb} --stop` ends that first",
                     t.session
                 ),
             });
@@ -136,17 +143,24 @@ impl Actor {
         let touches = match device.touches().await {
             Ok(rx) => Some(rx),
             Err(_) if asked.page => None,
-            Err(Error::Unsupported { op, .. }) if asked.ghost => {
+            Err(Error::Unsupported { .. }) if asked.ghost => {
                 return Err(Error::Unsupported {
-                    op,
-                    reason: "ghost watches the phone's own touches and frame times: an Android device gives both, an iOS Simulator or iPhone neither",
+                    op: Op::Ghost,
+                    reason: if device.hidden_display().is_some() {
+                        "a hidden display has no glass to touch; ghost watches the device's own screen"
+                    } else {
+                        "ghost watches the phone's own touches and frame times: an Android device gives both, an iOS Simulator or iPhone neither"
+                    },
                 });
             }
             Err(e) => return Err(e),
         };
+        if asked.check {
+            return Ok(json!({}));
+        }
         let tree = device.tree().await?;
         let now = self.build(s, &tree, None);
-        let screen = self.screen_of(now);
+        let screen = self.screen_of(&tree, now);
         let ghost = if asked.ghost {
             let app = screen.now.header.app.as_ref();
             let mut watch = self.watch_start(app.map(|a| AppId(a.id.clone()))).await?;
@@ -177,6 +191,23 @@ impl Actor {
         Ok(json!({}))
     }
 
+    /// `teach --stop` and `ghost --stop`: each ends only what it names.
+    pub(super) async fn teach_stop(&mut self, asked: &TeachParams) -> Result<Value, Error> {
+        let detail = match &self.teaching {
+            None if asked.ghost => format!("nothing is being watched on {}", self.id),
+            Some(t) if t.ghost.is_some() && !asked.ghost => format!(
+                "a ghost watches {} (session {}), nothing is being taught there: `phonedriver ghost --stop` ends the watching",
+                self.id, t.session
+            ),
+            Some(t) if t.ghost.is_none() && asked.ghost => format!(
+                "{} is being taught (session {}), no ghost watches it: `phonedriver teach --stop` ends the teaching",
+                self.id, t.session
+            ),
+            _ => return self.teach_end(asked.discard, None).await,
+        };
+        Err(Error::Refused { detail })
+    }
+
     /// Ends the teaching: reads the screen a last time and answers the call that began it with the steps, or with
     /// nothing when `discard`. `why` says why it ended when no one asked.
     pub(super) async fn teach_end(
@@ -191,7 +222,7 @@ impl Actor {
         }
         if !discard {
             self.teach_read().await;
-            self.flush_typing();
+            self.flush_typing(None);
             let due = self
                 .teaching
                 .as_ref()
@@ -241,7 +272,12 @@ impl Actor {
                 if let Some(t) = &mut self.teaching {
                     t.touches = None;
                 }
-                self.tell("the device stopped sending its touches; `phonedriver teach --stop` keeps what was taught".into());
+                let ghost = self.teaching.as_ref().is_some_and(|t| t.ghost.is_some());
+                self.tell(if ghost {
+                    "the device stopped sending its touches; `phonedriver ghost --stop` keeps what was seen".into()
+                } else {
+                    "the device stopped sending its touches; `phonedriver teach --stop` keeps what was taught".into()
+                });
             }
             Event::Quiet => self.teach_read().await,
             Event::Idle => {
@@ -271,7 +307,11 @@ impl Actor {
                 ms,
                 fingers,
             } => self.teach_up(from, to, ms, fingers),
-            Touch::Unplaced { why } => self.unmapped(why.to_string()),
+            Touch::Unplaced { why } => {
+                self.watch_seal(false, arrived);
+                self.unmapped(why.to_string());
+                self.watch_read_out().await;
+            }
         }
     }
 
@@ -320,7 +360,7 @@ impl Actor {
         self.teach_up(at(first), at(last), ms, 1);
     }
 
-    fn screen_of(&self, now: Rendered) -> Screen {
+    fn screen_of(&self, tree: &RawTree, now: Rendered) -> Screen {
         let sums = now
             .elements
             .iter()
@@ -331,7 +371,11 @@ impl Actor {
                 (e.r#ref, h.finish())
             })
             .collect();
-        Screen { now, sums }
+        Screen {
+            now,
+            action_key: action_key(tree),
+            sums,
+        }
     }
 
     /// Sends a line to the call that began the teaching. A step can quote a label that shows a secret, and these
@@ -352,14 +396,24 @@ impl Actor {
     async fn teach_down(&mut self, at: Point, touched: Instant) {
         let Some(t) = &mut self.teaching else { return };
         t.last_touch = touched;
-        if t.stale.is_some() || t.seen.is_none() {
-            self.teach_read().await;
+        let unread = t.stale.is_some() || t.seen.is_none();
+        let idle = self.watch_idle_frames();
+        let (restarted, ()) = tokio::join!(idle, async {
+            if unread {
+                self.teach_read().await;
+            }
+        });
+        if !restarted {
+            self.watch_distrust_frames();
         }
-        let typing_on = self
-            .teaching
-            .as_ref()
-            .and_then(Teaching::screen)
-            .is_some_and(|seen| on_keyboard(seen, at));
+        let seen = self.teaching.as_ref().and_then(|t| t.seen.as_ref());
+        let sends = seen.is_some_and(|seen| seen.action_key.is_some_and(|k| holds(&k, at)));
+        let on_keys = seen.is_some_and(|seen| on_keyboard(&seen.now, at));
+        let unnamed = on_keys && seen.is_some_and(|seen| seen.action_key.is_none());
+        let typing_on = on_keys && !sends;
+        if unnamed && let Some(watch) = self.teaching.as_mut().and_then(|t| t.ghost.as_mut()) {
+            watch.keys_unnamed();
+        }
         if !typing_on {
             self.watch_seal(false, touched);
         }
@@ -379,7 +433,7 @@ impl Actor {
             _ => false,
         };
         if leaves_field {
-            self.flush_typing();
+            self.flush_typing(None);
         }
     }
 
@@ -400,6 +454,14 @@ impl Actor {
             ));
             return;
         }
+        if ms < LONG_MS
+            && down
+                .action_key
+                .is_some_and(|k| holds(&k, from) && holds(&k, to))
+        {
+            self.send_off(down.now);
+            return;
+        }
         let session = t.session.clone();
         let mut s = self.sessions.remove(&session).unwrap_or_default();
         let reading = read(&s, &down.now, screen, from, to, ms);
@@ -416,17 +478,45 @@ impl Actor {
                 self.sessions.insert(session, s);
                 let tap = matches!(action, Action::Tap { .. }).then_some(from);
                 self.push(step, line.clone(), Some(down.now.clone()));
-                if let Some(t) = &mut self.teaching {
-                    let n = t.from + t.steps.len();
-                    if let Some(watch) = &mut t.ghost {
-                        watch.step(n, line, tap, &down.now);
-                        t.stale = Some(Instant::now());
-                    }
-                }
+                self.watch_step(line, tap, &down.now);
                 return;
             }
         }
         self.sessions.insert(session, s);
+    }
+
+    /// The step just saved was done on `on`: a ghost watches what follows it.
+    fn watch_step(&mut self, line: String, tap: Option<Point>, on: &Rendered) {
+        if let Some(t) = &mut self.teaching {
+            let n = t.from + t.steps.len();
+            if let Some(watch) = &mut t.ghost {
+                watch.step(n, line, tap, on);
+                t.stale = Some(Instant::now());
+            }
+        }
+    }
+
+    /// The keyboard's action key was tapped. What was typed and not yet saved becomes one `type --submit` step;
+    /// otherwise the step is the key itself.
+    fn send_off(&mut self, on: Rendered) {
+        let line = match self.flush_typing(Some(&on)) {
+            Some(line) => line,
+            None => {
+                let Some(t) = &self.teaching else { return };
+                let session = t.session.clone();
+                let mut s = self.sessions.remove(&session).unwrap_or_default();
+                s.set_last(Some(on.clone()));
+                let line = "press enter".to_string();
+                let key = Action::Press {
+                    key: "enter".into(),
+                };
+                let step = Kept::of(&key, &s).done(&line, None);
+                self.sessions.insert(session, s);
+                self.push(step, line.clone(), Some(on.clone()));
+                line
+            }
+        };
+        self.watch_step(line, None, &on);
     }
 
     fn push(&mut self, step: Value, line: String, on: Option<Rendered>) {
@@ -465,7 +555,7 @@ impl Actor {
         if let Some(watch) = self.teaching.as_mut().and_then(|t| t.ghost.as_mut()) {
             watch.read(&tree, &now);
         }
-        let screen = self.screen_of(now);
+        let screen = self.screen_of(&tree, now);
         let typed = self
             .teaching
             .as_ref()
@@ -483,7 +573,7 @@ impl Actor {
                     t.value = typing.value;
                 }
             } else {
-                self.flush_typing();
+                self.flush_typing(None);
                 if let Some(t) = &mut self.teaching {
                     t.typing = Some(typing);
                 }
@@ -495,7 +585,7 @@ impl Actor {
                 .is_some_and(|typing| screen.now.index_of(typing.field).is_none())
         });
         if gone {
-            self.flush_typing();
+            self.flush_typing(None);
         }
         let mut screen = screen;
         self.secrets
@@ -512,12 +602,13 @@ impl Actor {
     }
 
     /// Saves the text a person typed into a field as a step: a blank with what they typed as its example, or, in a
-    /// password, code or card-code field, a secret a replay asks for.
-    fn flush_typing(&mut self) {
-        let Some(t) = &mut self.teaching else { return };
-        let Some(typing) = t.typing.take() else {
-            return;
-        };
+    /// password, code or card-code field, a secret a replay asks for. `sent` is the screen the keyboard's action key
+    /// was tapped on right after it: the step then submits, and its line is given.
+    fn flush_typing(&mut self, sent: Option<&Rendered>) -> Option<String> {
+        let t = self.teaching.as_mut()?;
+        let typing = t.typing.take()?;
+        let submit = sent.is_some() && (typing.secret || !typing.value.is_empty());
+        let flag = if submit { " --submit" } else { "" };
         let (action, line) = if typing.secret {
             (
                 Action::Type {
@@ -525,10 +616,10 @@ impl Actor {
                     into: Some(typing.into.clone()),
                     mode: None,
                     secret: true,
-                    submit: false,
+                    submit,
                     append: false,
                 },
-                format!("type secret --into{}", shown(&typing.into)),
+                format!("type secret --into{}{flag}", shown(&typing.into)),
             )
         } else if typing.value.is_empty() {
             (
@@ -544,14 +635,14 @@ impl Actor {
             } else {
                 format!("{{{{{name}:{}}}}}", typing.value)
             };
-            let line = format!("type {text} --into{}", shown(&typing.into));
+            let line = format!("type {text} --into{}{flag}", shown(&typing.into));
             (
                 Action::Type {
                     text,
                     into: Some(typing.into.clone()),
                     mode: None,
                     secret: false,
-                    submit: false,
+                    submit,
                     append: false,
                 },
                 line,
@@ -562,7 +653,8 @@ impl Actor {
         s.set_last(Some(typing.on));
         let step = Kept::of(&action, &s).done(&line, None);
         self.sessions.insert(session, s);
-        self.push(step, line, None);
+        self.push(step, line.clone(), sent.filter(|_| submit).cloned());
+        submit.then_some(line)
     }
 }
 
@@ -694,6 +786,23 @@ fn read(s: &Session, now: &Rendered, screen: Size, from: Point, to: Point, ms: u
         },
         line,
     )
+}
+
+/// Gboard names the key that is Go, Search, Send, Done or Next, on the API 37 emulator. A keyboard that names no such
+/// key is not told apart from one being typed on.
+fn action_key(tree: &RawTree) -> Option<Rect> {
+    tree.nodes
+        .iter()
+        .find(|n| {
+            n.resource_id
+                .as_deref()
+                .is_some_and(|id| id.ends_with(":id/key_pos_ime_action"))
+                && tree
+                    .windows
+                    .iter()
+                    .any(|w| w.id == n.window && w.kind == "input_method")
+        })
+        .map(|n| n.bounds)
 }
 
 fn holds(r: &Rect, at: Point) -> bool {

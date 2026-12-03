@@ -34,6 +34,22 @@ async fn wait_until_gone(adb: &Adb, serial: &str, within: Duration) -> Duration 
     );
 }
 
+/// `uiautomator events`, seen to be registered: one started while a killed agent is still being forgotten dies instead.
+async fn hold_ui_automation(adb: &Adb, serial: &str) -> ShellStream {
+    for _ in 0..10 {
+        let holder = adb
+            .shell_stream(serial, "uiautomator events")
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let dump = adb.shell(serial, "dumpsys accessibility").await.unwrap();
+        if dump.stdout_text().contains("Ui Automation[") {
+            return holder;
+        }
+    }
+    panic!("`uiautomator events` never registered");
+}
+
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn deploy_pushes_once_with_mode_0444() {
@@ -72,6 +88,30 @@ async fn deploy_pushes_once_with_mode_0444() {
     let again = agent::deploy(&adb, &serial).await.unwrap();
     assert!(!again.pushed, "{again:?}");
     assert_eq!(again.path, pushed.path);
+}
+
+#[tokio::test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
+async fn a_jar_that_lost_its_bytes_is_pushed_again() {
+    let _g = raw::exclusive().await;
+    let (adb, serial) = (support::adb(), support::serial());
+    let jar = agent::deploy(&adb, &serial).await.unwrap().path;
+    for broken in ["touch", "echo half >"] {
+        // What a killed emulator leaves of a file it had not written out yet.
+        adb.shell(&serial, &format!("rm -f {jar} && {broken} {jar}"))
+            .await
+            .unwrap();
+        let conn = Agent::start(
+            &adb,
+            &serial,
+            phonedriver_core::device::DisplayMode::Main,
+            None,
+        )
+        .await
+        .unwrap();
+        drop(conn);
+        wait_until_gone(&adb, &serial, Duration::from_millis(2500)).await;
+    }
 }
 
 #[tokio::test]
@@ -205,47 +245,29 @@ async fn a_connection_that_never_says_hello_is_dropped_after_five_seconds() {
     drop(launched);
 }
 
-/// `uiautomator events` holds the bridge until it is killed: closing its adb stream leaves it running.
-const END_HOLDER: &str = "pkill -x uiautomator";
-
-/// A `uiautomator events` that holds the bridge: an agent or a holder an earlier test left would keep it from it.
-async fn holder(adb: &Adb, serial: &str) -> ShellStream {
-    for end in [END_HOLDER, "pkill -f 'dev.phonedriver.agent.[M]ain'"] {
-        adb.shell(serial, end).await.unwrap();
-    }
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let stream = adb
-        .shell_stream(serial, "uiautomator events")
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(1800)).await;
-    stream
-}
-
-/// Right after an `adb reconnect` the next agent found the bridge still registered to the one the reset ended.
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn an_agent_waits_for_a_bridge_its_holder_is_letting_go_of() {
+async fn a_start_outlives_a_registration_that_ends_a_moment_later() {
     let _g = raw::exclusive().await;
     let (adb, serial) = (support::adb(), support::serial());
-    let holder = holder(&adb, &serial).await;
-    let (later, on) = (adb.clone(), serial.clone());
-    let ended = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(1200)).await;
-        later.shell(&on, END_HOLDER).await.unwrap().exit_code
-    });
-    let started = Agent::start(
-        &adb,
-        &serial,
-        phonedriver_core::device::DisplayMode::Main,
-        None,
-    )
-    .await;
-    assert_eq!(ended.await.unwrap(), 0, "no holder was running");
-    drop(holder);
-    if let Err(e) = &started {
-        panic!("the holder was ended and the agent did not connect: {e:?}");
-    }
+    agent::deploy(&adb, &serial).await.unwrap();
+    let mut holder = hold_ui_automation(&adb, &serial).await;
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        drop(holder.close_stdin().await);
+        drop(holder);
+    };
+    let (started, ()) = tokio::join!(
+        Agent::start(
+            &adb,
+            &serial,
+            phonedriver_core::device::DisplayMode::Main,
+            None,
+        ),
+        release
+    );
+    drop(started.unwrap());
+    wait_until_gone(&adb, &serial, Duration::from_millis(2500)).await;
 }
 
 #[tokio::test]
@@ -253,7 +275,7 @@ async fn an_agent_waits_for_a_bridge_its_holder_is_letting_go_of() {
 async fn another_ui_automation_client_is_reported_as_a_conflict() {
     let _g = raw::exclusive().await;
     let (adb, serial) = (support::adb(), support::serial());
-    let holder = holder(&adb, &serial).await;
+    let mut holder = hold_ui_automation(&adb, &serial).await;
     let result = Agent::start(
         &adb,
         &serial,
@@ -261,8 +283,8 @@ async fn another_ui_automation_client_is_reported_as_a_conflict() {
         None,
     )
     .await;
+    drop(holder.close_stdin().await);
     drop(holder);
-    adb.shell(&serial, END_HOLDER).await.unwrap();
     match result {
         Err(Error::AutomationConflict { .. }) => {}
         Err(e) => panic!("expected AutomationConflict, got {e:?}"),
