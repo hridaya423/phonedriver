@@ -9907,6 +9907,14 @@ In the ordinary field `Exact`, replacing 24 characters was exact 8 of 8 on both;
 
 **Limits.** A web page's field still waits the second (2.4 s for a retype on the Simulator). A banner that arrives after the read and is opened by the person before the keys is caught only by the look at the app in front.
 
+**Android too (2026-12-03).** A field that had focus is typed into and cleared without a tap there as well, a web page's field included. The tree does not say which window has input focus, so the field must be the only text field that reads as focused, in the application window on top; behind a dialog, or beside another that reads as focused, it is tapped as before. This closes D924's first limit for those sends: on the testbed's `leave_held` the build before lost 4 of 4 pastes and split 4 of 4 keys texts between the testbed and the app its tap opened; now 12 of 12 sends (paste, keys, `--submit`) and a clear landed in the testbed with no tap.
+
+A text that replaces what a field holds is now sent once the field reads empty. A Compose `TextField` shows a value it was set to only once it recomposes, and a paste before that went in after the old text: on the build before, 6, 6 and 8 of 30 retypes appended; without the tap but without this wait, 12 of 30; with it, 0 of 30 twice.
+
+Red then green: `daemon::an_android_field_that_has_focus_is_typed_into_without_a_tap`, `daemon::an_android_refusal_for_a_field_typed_without_a_tap_says_nothing_was_sent`, `daemon::text_that_replaces_a_set_value_is_sent_once_the_field_reads_empty`; that the other cases are still tapped: `daemon::an_android_field_that_may_not_get_the_keys_without_a_tap_is_tapped_first`.
+
+Median of a retype into a focused field on an API 37 emulator, build before and this one in one sitting: a web view field 1.75 to 0.74 s (keys 1.44 to 0.66 s, clear 1.41 to 0.76 s); plain 0.38 to 0.36 s; multiline 0.37 to 0.27 s; Compose 0.40 to 0.38 s; a search action field 1.97 to 1.80 s; Settings' search box 2.09 to 2.21 s.
+
 ## D922. `type` without `--into` checks the app and the focus right before its keys (2026-12-03, amends D891)
 
 **Why.** A `type` with no field taps nothing, so it had only the quick look at the app in front, which still named the app being left in D891's runs. It also took the app from whatever was in front by then, not from what the agent had seen.
@@ -9933,7 +9941,7 @@ In the ordinary field `Exact`, replacing 24 characters was exact 8 of 8 on both;
 
 **Evidence.** Red then green: `daemon::android_text_is_not_sent_to_an_app_that_has_taken_the_keys`, `daemon::android_text_and_enter_are_meant_for_the_app_that_holds_the_field`, `keys::tests::keys_follow_a_screen_of_another_package_only_within_the_apps_task`. On the emulator: the field without focus 9 of 9 refused (paste, keys, `--submit`) with the text in neither app; the focused field with `--submit` 3 of 3 refused; Settings' search opened after the snapshot, then `type` with no `--into`, 6 of 6 refused. `type --into "Search Settings"` still typed into the search screen, 3 of 3 verified, and the home screen's search bar answered as before. The testbed's plain, multiline, web view and Compose fields and its send and search fields answered no worse than on the build before.
 
-**Limits.** A field that had focus before its tap, when that tap itself brings another app up, can pass the check before focus has moved: of 6 such sends on the emulator, the 3 in keys mode landed in the other app, of the 3 pastes 1 reached the testbed and 2 nowhere. Android has no wait after the tap like D891's; D517 already refuses a tap that a new window has got under. The check is made once for each send, so focus that moves in the middle of a long keys text is not seen. `press enter` names no app. A permission dialog the app raises is in its task and counts as the app.
+**Limits.** A field that had focus before its tap, when that tap itself brings another app up, can pass the check before focus has moved: of 6 such sends on the emulator, the 3 in keys mode landed in the other app, of the 3 pastes 1 reached the testbed and 2 nowhere. D921 now types such a field without the tap; an addition still taps it, as does a field that is not the only one that reads as focused. D517 already refuses a tap that a new window has got under. The check is made once for each send, so focus that moves in the middle of a long keys text is not seen. `press enter` names no app. A permission dialog the app raises is in its task and counts as the app.
 
 ## D897. The keyboard's bar is told from the app's controls by the window each element is in (2026-12-03, replaces D894's trait rule)
 
