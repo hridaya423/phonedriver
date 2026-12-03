@@ -9550,3 +9550,11 @@ Done: documents corrected only (D954): a standing order does not run on an iOS s
 
 Evidence, one binary from local v0.2.0 ae5cc65e, iOS 27.0 (`pd-mb-1`) and 26.5 Simulators: orders on `tall`, `tall-hidden` and `cover` tapped nothing, the `plain` control fired; `tap "Not now"` logged `Not now` on `tall` and `cover` and was refused on `tall-hidden` with nothing logged. D946 on iOS 27.0: four retypes into Settings' search (1.0 to 1.3 s each) and four into Contacts' (about 0.7 s) answered with the screen a read 2.5 s later showed. No build or whole run on this docs change. D939, D947 to D950 change Android paths only (read in the diff).
 
+## coredevice batch 8: D925 and the retype times on the test iPhone (2026-12-03, branch v5/coredevice-d925)
+
+On the test iPhone (13 Pro Max, iOS 27.0.1, cable, nothing installed but the testbed).
+
+- Retype into a focused field, 10 each, four builds taking turns in two rounds of opposite order, every reply `verified`: before D891 (`20418e12`) median 2.40 s (2.15 to 3.96); D891 (`35855691`) 6.54 s (5.94 to 12.62, 2 unsettled); v0.2.0 (`e72e45c7`) 6.38 s (5.67 to 9.33); with D925 5.65 s (4.11 to 7.75). Phases from the traces: `focus` about 3 s on D891 and v0.2.0, 1.3 s with D925.
+- D925 against `e72e45c7`, judged by the testbed's log: D925 20 of 20 steps exactly right, v0.2.0 14 of 14; focused filled replace or `clear` tapped 0 of 10 against 8 of 8, median 3.22 s against 7.08 s. The sitting ended on v0.2.0's `clear` in the second round: `focus moved to the home screen; nothing more was sent`, and the phone showed "Face Not Recognised"; nothing was touched after it.
+- The phone had no free storage: the testbed would not reinstall (1.4 MB free of the 2.7 MB needed). A Release build of it (668 KB) did, with its log also written to stdout for this sitting (not committed) and read through `devicectl ... launch --console`, because copying the log file from the phone timed out. The testbed's earlier log went with the reinstall.
+- Not done: the stuck-Shift count on the Simulator.
