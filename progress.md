@@ -9027,3 +9027,23 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 **Whole runs** (`545815ab`, v0.2.0 `defe1fcd` merged). Mac mini: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios` 2,402 passed, 0 failed, 123 ignored; iOS end-to-end 18 of 18; clippy `--workspace --all-targets -D warnings` clean. win-pc, the five packages: 3,125 passed, 0 failed, 113 ignored, counting the `all` target from a second run with `--test-threads=4` (1,577 of 1,577); the first run of it failed 63 tests with `os error 1450` and its clippy with `0xc0000142` while the `System` process held 16.7 million handles; clippy default and stable clean on the rerun. `cargo fmt --all --check` clean, packaging 20 of 20. `secret_property` and `guard_property` ran in both whole runs.
 
 **On the later v0.2.0** (`9ab8a441`: compose-source, D854 and the macOS CI fix merged), Mac mini: clippy clean, `cargo test -p phonedriver --test all` 1,605 passed, 0 failed, 89 ignored. The conflicts were in `CHANGELOG.md`, `docs/reference.md` and this file.
+
+## 2026-12-03: Compose source, the review's faults (D899-D903), branch v5/compose-fix from v0.2.0 4541451e
+
+**Blocker (D899).** `Sight::placed` dropped library layout entries without remapping `parent`, so Compose calls became their own parents and `descends` spun. Red: the core test left `("Button", Some("Button"))`; the daemon test with a reply at 4.9 s and 30,000 equal boxes took 11.9 s. Green: parents kept (`keep`), walks only go back, innermost found in one pass, and the read plus `placed` plus matching share the 5 s limit with the matching on a blocking thread: 13 sight tests in 5.2 s. Live: the review app's cond screen from its own folder answered every time (22/22, 25/25, 27/27), no wedge.
+
+**Wrong lines (D900).** Compose's `GroupSourceInformation.addGroupAfter` lists an inserted group before the entry holding its predecessor, and in the nearest real group's list (outside inline lambdas). The reader now sends each real group's slot (`#N`, gap buffer; `#?` link buffer is refused); `compose::repair` puts misplaced groups back and gives no line at an edge. Red with the repair off: `[29, 30, 33, 39 … 64, 62 …]`. Green: emulator-5554, cond screen from an empty folder and from `reviewapp`, all 74 lines right against Cond.kt and Price.kt before and after two taps of "Add one" (Early head :62, tail :64; :31, :32, :36/:37, :40, :45, :47).
+
+**Padding (D901).** The reader sends the node's own box too; a call matches by the better overlap. Red with it ignored: `NotMade` for the list header. List screen 36/36 (was 17/36), 30/31 after a scroll (a checkbox cut to 15 px by the list's edge).
+
+**Plain app (D902).** `launch dev.review.plain --source` → `… has no Jetpack Compose in its code, so there is no Compose reader to start in it and nothing was copied or restarted; …`, exit 1, pid 14000 unchanged, `code_cache` empty; `snapshot --source` → `source: Android layouts, 1 of 1 elements`. Red by mutation of `composed`.
+
+**Fix lines (D903).** `snapshot --audit --source` on the testbed's compose tab: `fix …/ComposeScreen.kt:73: add Modifier.semantics { contentDescription = "Compose switch" } to the Switch's modifier` (three switches) and `:86 … BasicTextField's modifier`. Those edits made to a copy of the testbed, built and installed: the four "no name" findings gone. Red: the core test gave `[None, None]`.
+
+**Docs.** reference.md:1261 now quotes the binary's line (read live: `…; Compose lines need the app started with \`phonedriver launch dev.phonedriver.testbed --source\`, …`); the Compose and fix paragraphs and the changelog name D899 to D903.
+
+**Gates.** Testbed 9ae1dae1, 11 of 11 `where` right (65, 66, 73 ×3, 86, 96, 98 ×2, 127, 128). Plain `snapshot`, v0.2.0 4541451e and this branch in turn, 20 a side, guest load 0.06 to 0.07: medians 55 ms base, 53 ms new. Testbed 9ae1dae1 reinstalled on emulator-5554 (sha256 `9ae1dae1c17489d2` on the guest).
+
+**Whole run** on 8b1f9c18, win-pc, `--test-threads=4`: `phonedriver`, `-core`, `-android`, `-video` 2,792 passed, 0 failed, 110 ignored; clippy `--workspace --all-targets -D warnings` clean; `cargo fmt --all --check` clean; SDK generate `--check` and tools test (4 of 4) pass.
+
+**Not proven.** Compose 1.12.1 live (the slot index API was read from its jar, where the gap buffer is the default; the review app was built on 1.9.4); a branch added after the last call of an inline lambda gets no line (D900's limit); a physical phone.
