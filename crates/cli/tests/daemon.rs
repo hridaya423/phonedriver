@@ -13283,7 +13283,47 @@ async fn a_tap_by_name_on_what_a_button_covers_whole_is_refused_and_names_the_bu
             e.message
         );
         assert_eq!(e.data["scroll_hint"], "down", "{e:?}");
+        let hint = e.data["hint"].as_str().unwrap_or_default();
+        assert!(hint.ends_with("where nothing scrolls, close it."), "{hint}");
         assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+    }
+}
+
+/// The region that closes an iOS sheet or popover covers the screen, the popup included: its middle lies on the
+/// popup (a half-height sheet's blank space, a date popover's days).
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_the_view_that_closes_a_popup_lands_beside_the_popup() {
+    for (popup, above) in [
+        ([158.0, 593.0, 244.0, 655.0], true),
+        ([60.0, 90.0, 340.0, 420.0], false),
+    ] {
+        let nodes = vec![
+            json!({"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"}),
+            json!({"p": 0, "cls": "XCUIElementTypeOther", "id": "PopoverDismissRegion", "text": "dismiss popup", "b": [0, 0, 402, 874], "f": "vVe", "a": ["tap"]}),
+            json!({"p": 0, "cls": "XCUIElementTypeButton", "text": "Close sheet", "b": popup, "f": "vVe", "a": ["tap"]}),
+        ];
+        let mut tree = RawTree::from_ios_json(&json!({ "nodes": nodes }).to_string()).unwrap();
+        tree.windows.push(phonedriver_core::raw::RawWindow {
+            title: None,
+            id: 0,
+            kind: "application".into(),
+            package: Some("com.example".into()),
+            layer: 0,
+            bounds: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 402.0,
+                h: 874.0,
+            },
+        });
+        let (source, fake) = FakeSource::with(vec![tree]);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        ok(&d, "default", "act", tap_text("dismiss popup")).await;
+        let at = starts(&fake)[0];
+        assert!(at.x <= 5.0 && (150.0..=720.0).contains(&at.y), "{at:?}");
+        assert_eq!(at.y < popup[1], above, "{at:?}");
+        assert_eq!(at.y > popup[3], !above, "{at:?}");
     }
 }
 

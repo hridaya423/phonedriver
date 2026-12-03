@@ -371,6 +371,8 @@ Before a touch, phonedriver checks what it would land on. It sends nothing, and 
 
 On an iPhone or Simulator, `type --into` and `clear` also look after their tap that the field has focus in the app they were aimed at, and send nothing otherwise: `focus moved to <app>; nothing more was sent` (a notification banner that arrived under the tap opens its app), or `@e4 did not take focus after the tap, so nothing was typed; look at the screen, then type again`. The refusal for another app is proven on Simulators and, with nothing installed, on a physical iPhone (13 Pro Max, iOS 27.0.1). A field that already had focus is typed into or cleared without that tap, after one read that shows it still focused; a field in a web page, an addition and, with nothing installed on the iPhone, a field that holds text are tapped, and wait a second. Android types into such a field without a tap too, web pages included, when it is the only field that reads as focused and in the window on top; for an addition the agent first puts the caret after the last character. A field beside a dialog that lets touches through cannot take keys while the dialog is up: nothing is sent, and the refusal names that window (`input focus is in another window of …`). A window that came up after the call aimed at the field takes the keys. When the tap for the field brought it up with a field of its own focused, as a search screen, a sheet or a popup does, that field is the one typed into: a replace empties it, `--append` adds after what it holds, the reply's `verified` is about it, and plain text stays out of it if it takes a password. On Android a text that did not land is not sent a second time while another field reads as focused. `type` with no `--into` reads the same way right before its keys and sends nothing when another app is in front or no field has focus. On Android the agent itself checks, right before each send of text and of `type`'s own Enter, that the app it is meant for still holds input focus, and sends nothing otherwise (`focus moved to <app>`; `press enter` is not checked, and focus that moves during a long keys text is not seen); a screen of another package in the app's own task, as Settings' search is, counts as the app.
 
+On Android, each send of text or Enter names the app it is meant for, and the agent sends nothing when another app would get the keys: `focus moved to <app>; nothing was sent` (`nothing more` after a tap). A screen of another app inside the same task goes through, as Settings' search does. Proven on an API 37 emulator and an Honor X8 (Android 13). Two limits seen on the Honor X8: for a few seconds after a tap on a field that holds text, `snapshot` says `a dialog is in front`, because the caret's handle is a small window of the app; and where the keyboard lies over a button of a dialog that lets touches through while the dialog holds input focus, the Back that `tap` presses to hide the keyboard closes the dialog, and the reply says the button is no longer on screen. On its side, the Honor X8 still lists its three navigation buttons as the app's, and replies say `another app (gesture) is over the screen`; taps and typing reach the app.
+
 ## A screen that comes back
 
 A reply after an action prints only what changed. When the screen is a new one, but is one you were shown 2 to 8 calls ago, it says so instead of printing it again:
@@ -963,7 +965,7 @@ Over MCP it is a `batch` step: `{"tool":"check","target":"Total","equals":"€24
 
 On iOS an element's value is handed over as its first 512 characters (UTF-16 units), with nothing to say that there was more, while a label comes whole. A value of that length therefore ends with `…` wherever it is shown, `--json` included, and text typed with `--secret` that the cut split is masked up to the `…`; one or two of its characters can still show. `--equals`, `type`'s own check and `set` compare what iOS handed over, without the `…`. `teach` keeps such a typed value as a blank with no example. One or two characters of a secret just before the cut, or a number cut while the field shows it in groups, are dropped from the value. A value that is exactly 512 characters long reads with the `…` too. Decisions D802 and D860.
 
-`type --append` reads the field again after the tap that focuses it, since the tap can bring up another field (Safari's closed address bar opens one that holds the whole address, all of it selected), puts the caret after the text, and answers `verified` only when the field then reads what it held followed by what was typed. A reply that says the typing took the place of the text means the field did not take the caret move (D959).
+`type --append` reads the field again after the tap that focuses it, since the tap can bring up another field (Safari's closed address bar opens one that holds the whole address, all of it selected), and answers `verified` only when the field then reads what it held followed by what was typed. On a Simulator, with no `--mode`, it sets the two on a native field as one value, so a selection does not matter. On an iPhone or iPad, a web page's field, a view of several lines or with a `--mode`, a field whose tap changed what it holds gets nothing; one that was already selected is typed over, and the reply says `NOT verified` (D959).
 
 Typing into such a field, or past that length, is limited:
 
@@ -1081,10 +1083,14 @@ A `tap`, `type --into` or `clear` that names an element does not press what lies
 ```
 $ phonedriver tap "Save"
 error: @e12 is under the Upgrade button
-hint: Scroll first: `phonedriver scroll down` moves the element out from under the Upgrade button.
+hint: Scroll first: `phonedriver scroll down` moves the element out from under the Upgrade button; where nothing scrolls, close it.
 ```
 
 Which of two elements is on top comes from Android's drawing order, or on an iOS Simulator from a hit test. A physical iPhone and a web page report neither: there the touch still moves off something that covers part of the target, and something that covers all of it is not told apart from something behind it. A tap at an `x,y` goes exactly there. Decision D951.
+
+### Closing an iOS sheet or popover
+
+An iOS sheet or popover is listed with a `dismiss popup` element that covers the screen, the popup included. `tap "dismiss popup"` closes it: the touch goes to the far left edge at 20% of the height, or at 80% when the popup lists something higher up. On a sheet that fills the screen, or where the popup leaves no room above or below what it lists, the reply says nothing changed; use its own close button or `press back`. On an iOS Simulator a tap outside a date picker's popover also reaches what lies under it there. Decision D953.
 
 ### When a tap finds nothing
 
