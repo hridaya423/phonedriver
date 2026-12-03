@@ -543,7 +543,7 @@ When the connection in use goes and another is there, the session carries on ove
 
 ```
 error: the connection to android:emulator-5558 dropped during this tap (device android:emulator-5558 disconnected): it may or may not have landed, and it is not sent again; moved from 127.0.0.1:5559 to emulator-5558
-hint: Run `phonedriver snapshot` to see what landed, and run the call again only if it did not.
+hint: Check with the command the message names, `phonedriver snapshot` where it names none, and send only what did not land: running the whole call again can repeat what did.
 ```
 
 A `type` cut the same way answered:
@@ -554,9 +554,9 @@ ok typed into @e32 · the connection dropped, and the field already held the tex
 
 A connection that stalls without closing, as Wi-Fi does when a phone walks away, is given up after about 5 s of a call waiting on it, when another connection of the phone still answers. The move waits for the new connection's first picture: on API 37 emulators on a Windows PC it took about 0.15 s on a quiet one and 1 to 2 s, once 9 s, with the guest load between 5 and 10. If the agent did not survive (more than 10 s with no connection), the line adds that the hidden screen is new and empty; when the agent is replaced over the same connection, a reply says `the agent on <connection> was replaced` (D930). With one connection nothing changes: a drop is retried as before.
 
-A cut call says which command shows whether it landed (`files list` for a push), and a cut `batch` which steps ran (D933, D934). A `files` transfer on a stalled connection is given up like any call (D932). An answer to an approval question is not acted on when the agent was replaced since it was asked (D929).
+A cut call says which command shows whether it landed (`files list` for a push), and a cut `batch` which steps ran (D933, D934). A push is written beside the file's name and moved there once whole, so a cut one leaves nothing under the name; a hidden `.phonedriver-part-…` file can stay in the folder (D935). A `files` transfer on a stalled connection is given up like any call (D932). An answer to an approval question is not acted on when the agent was replaced since it was asked (D929).
 
-Connections are folded only on proof: the same serial number, the same boot id, and a shell started over one found over the other. Emulators of one version share a serial number, and copies of one saved state share the boot id too, so the third is what tells two devices apart. Anything that cannot be asked stays a line of its own. Both connections have to be listed together once, by any command, before one can stand in for the other, and again after either of them dropped, since adb can take an address up again reaching another device (D928); the device list hides a connection it does not allow, so an allow list needs each name or the hardware serial. Android only, seen on emulators with two connections; with a phone's cable and Wi-Fi it is not proven. Decisions D817 to D824, D928 to D934.
+Connections are folded only on proof: the same serial number, the same boot id, and a shell started over one found over the other. Emulators of one version share a serial number, and copies of one saved state share the boot id too, so the third is what tells two devices apart. Anything that cannot be asked stays a line of its own. Both connections have to be listed together once, by any command, before one can stand in for the other, and again after either of them dropped, since adb can take an address up again reaching another device (D928). While a device is held that happens by itself a few seconds after the connection is back; if the other one goes before then, the lanes on it are lost. Each connection is also asked which running device it reaches every time it is opened, the one the device is named after too, and nothing is started on another (D935); the device list hides a connection it does not allow, so an allow list needs each name or the hardware serial. Android only, seen on emulators with two connections; with a phone's cable and Wi-Fi it is not proven. Decisions D817 to D824, D928 to D935.
 
 ### Settings by key
 

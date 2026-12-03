@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A connection that came to reach another device in the middle of a connect is no longer opened** (Android, D935): an allowed payment could land on that device. Every connection is asked which running device it reaches as it is opened. A second connection that drops while the device is held is also taken back within seconds, a cut `files push` leaves nothing under the file's name, and the `interrupted` hint no longer says to run the whole call again.
 - **`files` says why a name cannot be pulled, and counts the files a listing leaves out for their names** (Android, D938).
 - **`press landscape` on a lane no longer turns the phone's own screen** (Android, D936): it also left auto-rotate off there while saying nothing had turned. It is refused.
 - **A tap on a lane no longer lands in the lane's status bar** (Android, D920): a button or field half under it answered `ok` or failed to take text, and the app got nothing.

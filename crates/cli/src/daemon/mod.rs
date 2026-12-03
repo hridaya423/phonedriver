@@ -180,6 +180,16 @@ pub trait DeviceSource: Send + Sync {
         }
     }
 
+    /// `connect_on` for a device that was open and whose connection went: it is the same running device, or the
+    /// connect fails (decision D935).
+    async fn connect_again(
+        &self,
+        id: &str,
+        display: DisplayMode,
+    ) -> Result<Arc<dyn Device>, Error> {
+        self.connect_on(id, display).await
+    }
+
     /// `list` without the devices `refused` says yes to, which are asked nothing, and with only the devices `asked`
     /// covers asked about themselves.
     async fn list_asking(
@@ -267,6 +277,12 @@ pub trait DeviceSource: Send + Sync {
         let mut list = self.list_for(requested).await?;
         list.retain(|l| !refused(&l.id));
         Ok(list)
+    }
+
+    /// Keeps the held device `id`'s connections shown while nothing calls it. Does not return; it ends when dropped.
+    async fn tend(&self, id: &str) {
+        let _ = id;
+        std::future::pending().await
     }
 
     /// The connection the device `id` was last opened on, for a device that has been seen with several.

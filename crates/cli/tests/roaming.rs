@@ -18,7 +18,8 @@ use phonedriver_core::testing::{Call, FakeDevice};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
 
 #[derive(Default)]
 struct Kernel {
@@ -41,6 +42,14 @@ struct World {
     cut_on_agent_open: Option<String>,
     /// The next stream to the agent over it is closed and its shells go unanswered, while it stays listed.
     dies_on_agent_open: Option<String>,
+    /// The next stream to the agent over it says it was reached, waits to be let go, and closes.
+    held_on_agent_open: Option<(String, oneshot::Sender<()>, oneshot::Receiver<()>)>,
+    /// Agents that run and close every stream to them.
+    deaf: HashSet<String>,
+    /// Shells that said who they reach and answer nothing after.
+    muted: HashSet<String>,
+    /// The connection is taken up again, reaching this kernel, once a witness has been looked for over it.
+    taken_up_after_witness: Option<(String, usize)>,
 }
 
 #[derive(Clone)]
@@ -100,6 +109,13 @@ impl Fake {
             *w.taken_up.entry(name.into()).or_default() += 1;
         }
         self.changed.send_modify(|n| *n += 1);
+    }
+
+    fn hold_agent_open(&self, name: &str) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (reached, at) = oneshot::channel();
+        let (go, wait) = oneshot::channel();
+        self.world.lock().unwrap().held_on_agent_open = Some((name.into(), reached, wait));
+        (at, go)
     }
 
     fn started(&self) -> Vec<String> {
@@ -220,6 +236,17 @@ impl Fake {
 
     /// A stream to the agent: it answers `hello` on a control stream and stays open as long as the connection does.
     async fn agent(&self, mut s: TcpStream, name: &str, agent: &str) {
+        let held = self
+            .world
+            .lock()
+            .unwrap()
+            .held_on_agent_open
+            .take_if(|h| h.0 == name);
+        if let Some((_, reached, go)) = held {
+            let _ = reached.send(());
+            let _ = go.await;
+            return;
+        }
         let cut = self
             .world
             .lock()
@@ -244,7 +271,7 @@ impl Fake {
         let runs = {
             let w = self.world.lock().unwrap();
             let kernel = w.connections[name].0;
-            w.kernels[kernel].agent.as_deref() == Some(agent)
+            w.kernels[kernel].agent.as_deref() == Some(agent) && !w.deaf.contains(agent)
         };
         if !runs {
             let _ = s.write_all(b"FAIL0006closed").await;
@@ -265,10 +292,26 @@ impl Fake {
             let _ = s.write_u32(hello.len() as u32).await;
             let _ = s.write_all(hello.as_bytes()).await;
         }
-        let mut nowhere = tokio::io::sink();
+        let control = kind == b'C';
+        let rest = async move {
+            if !control {
+                let _ = tokio::io::copy(&mut s, &mut tokio::io::sink()).await;
+                return;
+            }
+            while let Ok(n) = s.read_u32().await {
+                let mut body = vec![0u8; n as usize];
+                if s.read_exact(&mut body).await.is_err() {
+                    return;
+                }
+                let asked: Value = serde_json::from_slice(&body).unwrap_or_default();
+                let reply = json!({"id": asked["id"], "ok": true, "screen_on": false}).to_string();
+                let _ = s.write_u32(reply.len() as u32).await;
+                let _ = s.write_all(reply.as_bytes()).await;
+            }
+        };
         tokio::select! {
             () = self.ended(name, then) => {}
-            _ = tokio::io::copy(&mut s, &mut nowhere) => {}
+            () = rest => {}
         }
     }
 
@@ -292,7 +335,8 @@ impl Fake {
         if command.contains("app_process") {
             let wanted = command.split("boot_id)\" = '").nth(1);
             if wanted.is_some_and(|w| !w.starts_with(&format!("{boot}'"))) {
-                packet(&mut s, 3, &[43]).await;
+                packet(&mut s, 3, &[97]).await;
+                let _ = tokio::io::copy(&mut s, &mut tokio::io::sink()).await;
                 return;
             }
             let agent = command
@@ -334,7 +378,9 @@ impl Fake {
                     if from.read_exact(&mut body).await.is_err() {
                         return;
                     }
-                    packet(&mut to, 1, b"here\n").await;
+                    if !self.world.lock().unwrap().muted.contains(name) {
+                        packet(&mut to, 1, b"here\n").await;
+                    }
                 }
             };
             tokio::select! {
@@ -367,6 +413,15 @@ impl Fake {
                     .iter()
                     .any(|mark| command.contains(mark.as_str()))
             };
+            let after = self
+                .world
+                .lock()
+                .unwrap()
+                .taken_up_after_witness
+                .take_if(|t| t.0 == name);
+            if let Some((name, kernel)) = after {
+                self.take_up_again(&name, kernel);
+            }
             packet(&mut s, 3, &[u8::from(!found)]).await;
             return;
         }
@@ -551,6 +606,17 @@ struct Ways {
     over: Option<usize>,
     opened: Vec<usize>,
     quiet: bool,
+    /// What its connections reach now is not shown to be the running device that was open.
+    another: bool,
+    tending: usize,
+}
+
+struct Tending<'a>(&'a Mutex<Ways>);
+
+impl Drop for Tending<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().tending -= 1;
+    }
 }
 
 /// A device with two connections, each a fake of its own so that what went over which can be told.
@@ -627,6 +693,268 @@ async fn a_device_is_not_moved_to_a_connection_that_came_back_reaching_another()
     let why = connected.map(|_| ()).unwrap_err().to_string();
     assert!(why.contains(A1), "{why}");
     assert_eq!(fake.started(), Vec::<String>::new(), "nothing went to {A2}");
+}
+
+/// Two connections of one device, and a connect to it stopped at its first stream to the agent over the first one.
+async fn a_connect_held_over_the_first_of_two() -> (
+    Fake,
+    Arc<AdbSource>,
+    usize,
+    usize,
+    JoinHandle<Result<(), String>>,
+    oneshot::Sender<()>,
+) {
+    let fake = Fake::new().await;
+    let one = fake.android(EMULATOR, "boot-a");
+    let other = fake.android(EMULATOR, "boot-b");
+    fake.connect(A1, one);
+    fake.connect(A2, one);
+    let source = Arc::new(fake.source());
+    assert_eq!(ids(&*source).await, [format!("android:{A1}")]);
+    let (reached, go) = fake.hold_agent_open(A1);
+    let connecting = {
+        let source = source.clone();
+        tokio::spawn(async move {
+            let id = format!("android:{A1}");
+            let connected = source.connect_on(&id, DisplayMode::Main).await;
+            connected.map(|_| ()).map_err(|e| e.to_string())
+        })
+    };
+    reached.await.unwrap();
+    (fake, source, one, other, connecting, go)
+}
+
+async fn gave(connecting: JoinHandle<Result<(), String>>) -> Result<(), String> {
+    let limit = std::time::Duration::from_secs(30);
+    let over = tokio::time::timeout(limit, connecting).await;
+    over.expect("the connect gave an answer").unwrap()
+}
+
+async fn another_call_names_the_device(source: &AdbSource) {
+    heard().await;
+    source
+        .list_for(Some(&format!("android:{A1}")))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_connection_that_comes_to_reach_another_device_during_a_connect_is_not_opened() {
+    let (fake, source, _, other, connecting, go) = a_connect_held_over_the_first_of_two().await;
+    fake.take_up_again(A2, other);
+    another_call_names_the_device(&source).await;
+    fake.disconnect(A1);
+    drop(go);
+    let why = gave(connecting).await.unwrap_err();
+    assert_eq!(fake.started(), [A1], "nothing went to {A2}: {why}");
+}
+
+#[tokio::test]
+async fn the_connect_goes_back_to_the_device_it_began_on_when_its_connection_returns() {
+    let (fake, source, one, other, connecting, go) = a_connect_held_over_the_first_of_two().await;
+    fake.take_up_again(A2, other);
+    another_call_names_the_device(&source).await;
+    fake.disconnect(A1);
+    drop(go);
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    fake.connect(A1, one);
+    gave(connecting).await.unwrap();
+    assert_eq!(source.over(&format!("android:{A1}")).as_deref(), Some(A1));
+    assert!(
+        !fake.started().contains(&A2.to_string()),
+        "{:?}",
+        fake.started()
+    );
+}
+
+#[tokio::test]
+async fn the_name_a_device_goes_by_is_not_opened_once_it_reaches_another_during_a_connect() {
+    let (fake, source, _, other, connecting, go) = a_connect_held_over_the_first_of_two().await;
+    fake.take_up_again(A1, other);
+    another_call_names_the_device(&source).await;
+    drop(go);
+    let why = gave(connecting).await.unwrap_err();
+    assert_eq!(
+        fake.started(),
+        [A1],
+        "one start, before the name changed: {why}"
+    );
+}
+
+#[tokio::test]
+async fn a_device_opened_again_for_the_same_call_is_the_one_it_was() {
+    let fake = Fake::new().await;
+    let one = fake.android(EMULATOR, "boot-a");
+    let other = fake.android(EMULATOR, "boot-b");
+    fake.connect(A1, one);
+    fake.connect(A2, one);
+    let source = fake.source();
+    assert_eq!(ids(&source).await, [format!("android:{A1}")]);
+    let id = format!("android:{A1}");
+    drop(source.connect_on(&id, DisplayMode::Main).await.unwrap());
+    fake.take_up_again(A1, other);
+    another_call_names_the_device(&source).await;
+    let before = fake.started();
+    let again = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        source.connect_again(&id, DisplayMode::Main),
+    );
+    assert!(again.await.expect("an answer").is_err());
+    assert_eq!(
+        fake.started(),
+        before,
+        "nothing was started on the other device"
+    );
+}
+
+#[tokio::test]
+async fn a_second_connection_taken_up_again_is_proven_again_while_nothing_asks() {
+    let fake = Fake::new().await;
+    let one = fake.android(EMULATOR, "boot-a");
+    fake.connect(A1, one);
+    fake.connect(A2, one);
+    let source = Arc::new(fake.source());
+    let id = format!("android:{A1}");
+    assert_eq!(ids(&*source).await, [id.clone()]);
+    fake.take_up_again(A2, one);
+    heard().await;
+    assert_eq!(source.same_as(A1), None);
+    assert_eq!(source.also(&id), Vec::<String>::new());
+    let tending = {
+        let (source, id) = (source.clone(), id.clone());
+        tokio::spawn(async move { source.tend(&id).await })
+    };
+    let proven = async {
+        while source.also(&id) != [A2] {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(20), proven)
+        .await
+        .expect("the connection that came back was proven again");
+    tending.abort();
+}
+
+#[tokio::test]
+async fn an_agent_that_runs_and_never_answers_is_replaced_once_it_has_been_waited_for() {
+    let fake = Fake::new().await;
+    let one = fake.android(EMULATOR, "boot-a");
+    fake.connect(A1, one);
+    let source = fake.source();
+    let id = format!("android:{A1}");
+    drop(source.connect_on(&id, DisplayMode::Main).await.map(|_| ()));
+    {
+        let mut w = fake.world.lock().unwrap();
+        let running = w.kernels[one].agent.clone().expect("an agent was started");
+        w.deaf.insert(running);
+    }
+    let began = std::time::Instant::now();
+    let again = source.connect_on(&id, DisplayMode::Main).await;
+    again.map(|_| ()).expect("the silent agent was replaced");
+    assert!(began.elapsed().as_secs() >= 5, "{:?}", began.elapsed());
+    assert_eq!(fake.started(), [A1, A1]);
+}
+
+#[tokio::test]
+async fn an_agent_is_started_only_on_the_boot_it_is_asked_for() {
+    let fake = Fake::new().await;
+    let one = fake.android(EMULATOR, "boot-b");
+    fake.connect(A1, one);
+    let adb = Adb::from_socket_spec(Some(&fake.addr));
+    let main = DisplayMode::Main;
+    let started = Agent::start_as(&adb, A1, A1, main, None, Some("boot-a")).await;
+    let why = started.map(|_| ()).unwrap_err();
+    assert!(matches!(why, Error::DeviceGone { .. }), "{why}");
+    assert_eq!(fake.started(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_witness_seen_just_before_a_connection_was_taken_up_proves_nothing() {
+    let fake = Fake::new().await;
+    let one = fake.android(EMULATOR, "boot-a");
+    let other = fake.android(EMULATOR, "boot-b");
+    fake.connect(A1, one);
+    fake.connect(A2, one);
+    fake.world.lock().unwrap().taken_up_after_witness = Some((A2.into(), other));
+    let source = fake.source();
+    assert_eq!(
+        ids(&source).await,
+        [format!("android:{A1}"), format!("android:{A2}")]
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_opened_over_a_connection_whose_shell_ended() {
+    let fake = Fake::new().await;
+    let one = fake.android(EMULATOR, "boot-a");
+    let other = fake.android(EMULATOR, "boot-b");
+    fake.connect(A1, one);
+    let adb = Adb::from_socket_spec(Some(&fake.addr));
+    let tether = Arc::new(adb.tether(A1).await.unwrap());
+    let adb = adb.while_tethered(A1, tether.clone());
+    fake.take_up_again(A1, other);
+    while !tether.lost() {
+        heard().await;
+    }
+    let ran = adb.shell(A1, "true").await.map(|_| ());
+    assert!(matches!(ran, Err(Error::DeviceGone { .. })), "{ran:?}");
+}
+
+#[tokio::test]
+async fn connections_that_come_back_during_a_connect_are_proven_and_one_is_opened() {
+    const A3: &str = "127.0.0.1:15623";
+    let fake = Fake::new().await;
+    let one = fake.android(EMULATOR, "boot-a");
+    for name in [A1, A2, A3] {
+        fake.connect(name, one);
+    }
+    let source = Arc::new(fake.source());
+    let listed = ids(&*source).await;
+    let [id] = &listed[..] else {
+        panic!("one device: {listed:?}")
+    };
+    let (id, back): (String, Vec<_>) = (
+        id.clone(),
+        [A1, A2, A3]
+            .into_iter()
+            .filter(|name| !id.ends_with(name))
+            .collect(),
+    );
+    for name in [A1, A2, A3] {
+        fake.disconnect(name);
+    }
+    heard().await;
+    let connecting = {
+        let source = source.clone();
+        tokio::spawn(async move {
+            let connected = source.connect_on(&id, DisplayMode::Main).await;
+            connected.map(|_| ()).map_err(|e| e.to_string())
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    for name in back {
+        fake.connect(name, one);
+    }
+    gave(connecting)
+        .await
+        .expect("a connection that came back was opened");
+}
+
+#[tokio::test]
+async fn a_second_connection_whose_shell_stopped_answering_is_not_opened() {
+    let fake = Fake::new().await;
+    let one = fake.android(EMULATOR, "boot-a");
+    fake.connect(A1, one);
+    fake.connect(A2, one);
+    let source = fake.source();
+    let id = format!("android:{A1}");
+    assert_eq!(ids(&source).await, [id.clone()]);
+    fake.world.lock().unwrap().muted.insert(A2.into());
+    fake.disconnect(A1);
+    heard().await;
+    let connected = source.connect_on(&id, DisplayMode::Main).await.map(|_| ());
+    connected.unwrap_err();
+    assert_eq!(fake.started(), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -783,6 +1111,23 @@ impl DeviceSource for TwoWays {
         ways.over = Some(way);
         ways.opened.push(way);
         Ok(self.fakes[way].clone())
+    }
+
+    async fn connect_again(
+        &self,
+        id: &str,
+        _display: DisplayMode,
+    ) -> Result<Arc<dyn Device>, Error> {
+        if self.ways.lock().unwrap().another {
+            return Err(dropped());
+        }
+        self.connect(id).await
+    }
+
+    async fn tend(&self, _id: &str) {
+        self.ways.lock().unwrap().tending += 1;
+        let _tending = Tending(&self.ways);
+        std::future::pending().await
     }
 
     fn over(&self, _id: &str) -> Option<String> {
@@ -1085,6 +1430,66 @@ async fn a_push_over_a_connection_that_stops_answering_fails_at_once_and_says_wh
     assert!(began.elapsed().as_secs() < 10, "{:?}", began.elapsed());
     assert!(cut.message.contains(MOVED), "{cut:?}");
     assert!(cut.message.contains("`files list` before"), "{cut:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_is_not_carried_to_what_is_not_shown_to_be_the_running_device_it_was_on() {
+    let source = TwoWays::new();
+    let (d, _home) = daemon(source.clone());
+    ok(&d, "snapshot", json!({})).await;
+    source.ways.lock().unwrap().another = true;
+    source.lose(0);
+    source.fakes[0].fail_trees(vec![dropped()]);
+    d.call("s", "act", tap_one()).await.unwrap_err();
+    assert_eq!((source.touches(0), source.touches(1)), (0, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_is_tended_while_it_is_held() {
+    let source = TwoWays::new();
+    let (d, _home) = daemon(source.clone());
+    let tending = || source.ways.lock().unwrap().tending;
+    ok(&d, "snapshot", json!({})).await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(tending(), 1);
+    ok(&d, "release", json!({})).await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(tending(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pull_over_a_connection_that_stops_answering_is_run_again_over_the_other() {
+    let source = TwoWays::new();
+    source.fakes[1].with_file("/sdcard/Download/a.txt", b"a");
+    let (d, _home) = daemon(source.clone());
+    ok(&d, "snapshot", json!({})).await;
+    let folder = tempfile::tempdir().unwrap();
+    source.ways.lock().unwrap().quiet = true;
+    source.fakes[0].stall_files(std::time::Duration::from_secs(3600));
+    let pull = json!({"pull": "Download/a.txt", "folder": folder.path(), "approval": "autonomous"});
+    let began = tokio::time::Instant::now();
+    let r = ok(&d, "files", pull).await;
+    assert!(began.elapsed().as_secs() < 10, "{:?}", began.elapsed());
+    assert_eq!(r["moved"], MOVED, "{r}");
+    assert_eq!(std::fs::read(folder.path().join("a.txt")).unwrap(), b"a");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_push_cut_on_the_only_connection_says_what_to_look_at() {
+    let source = TwoWays::new();
+    source.lose(1);
+    let (d, _home) = daemon(source.clone());
+    ok(&d, "snapshot", json!({})).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("a.txt"), "a").unwrap();
+    source.ways.lock().unwrap().quiet = true;
+    source.fakes[0].stall_files(std::time::Duration::from_secs(3600));
+    let push = json!({"push": "a.txt", "folder": folder.path(), "approval": "autonomous"});
+    let cut = d.call("s", "files", push).await.unwrap_err();
+    assert_eq!(cut.data["code_name"], "interrupted", "{cut:?}");
+    assert!(cut.message.contains("`files list` before"), "{cut:?}");
+    let hint = cut.data["hint"].as_str().unwrap();
+    assert!(!hint.contains("run the call again"), "{hint}");
 }
 
 /// A batch of a tap and a wait for what never comes, whose connection goes during the wait.

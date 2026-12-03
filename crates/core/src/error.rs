@@ -1148,7 +1148,7 @@ impl Error {
             Error::Refused { detail } if detail.starts_with("no source line for") => "Nothing was changed: the message says what the app or the project needs, and `snapshot` and `tap` work on this screen as they are.".into(),
             Error::Refused { .. } => String::new(),
             Error::Interrupted { .. } => {
-                "Run `phonedriver snapshot` to see what landed, and run the call again only if it did not."
+                "Check with the command the message names, `phonedriver snapshot` where it names none, and send only what did not land: running the whole call again can repeat what did."
                     .into()
             }
         }

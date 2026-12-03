@@ -950,7 +950,18 @@ fn zero() -> Rect {
 impl Actor {
     async fn run(mut self, mut rx: mpsc::Receiver<Job>) {
         let mut stops = self.stops.changes();
+        let mut tending = None;
         loop {
+            match (self.lease.is_some(), &tending) {
+                (true, None) => {
+                    let (source, id) = (self.source.clone(), self.id.clone());
+                    let mut task = tokio::task::JoinSet::new();
+                    task.spawn(async move { source.tend(&id).await });
+                    tending = Some(task);
+                }
+                (false, Some(_)) => tending = None,
+                _ => {}
+            }
             let expiry = self
                 .lease
                 .as_ref()
@@ -1273,6 +1284,11 @@ impl Actor {
     }
 
     async fn ensure_live(&mut self, display: DisplayMode) -> Result<(), Error> {
+        self.open_live(display, false).await
+    }
+
+    /// `again`: the device was open and its connection went, so only the same running device is taken.
+    async fn open_live(&mut self, display: DisplayMode, again: bool) -> Result<(), Error> {
         if self.live.as_ref().is_some_and(|l| l.display == display) {
             return Ok(());
         }
@@ -1282,7 +1298,10 @@ impl Actor {
         self.awake = None;
         self.guard_view = None;
         self.forget_apps();
-        let mut device = self.source.connect_on(&self.id, display).await?;
+        let mut device = match again {
+            true => self.source.connect_again(&self.id, display).await?,
+            false => self.source.connect_on(&self.id, display).await?,
+        };
         if let Some(scope) = &self.scope {
             device = Arc::new(ScopedDevice::new(device, scope.clone()));
         }
@@ -1401,7 +1420,7 @@ impl Actor {
     async fn reopen(&mut self, display: DisplayMode) -> Result<(), Error> {
         let began = Instant::now();
         self.source.list_for(Some(lane_of(&self.id).0)).await?;
-        self.ensure_live(display).await?;
+        self.open_live(display, true).await?;
         eprintln!(
             "{} opened again in {} ms, {}",
             self.id,
@@ -1465,12 +1484,26 @@ impl Actor {
         display: DisplayMode,
     ) -> Result<Value, Error> {
         let look = call.shows_what_landed();
+        let pushes = matches!(&call, Call::Files(p) if p.push.is_some());
         let spare = self.source.can_move(&self.id).await.then(|| call.clone());
         let began = tokio::time::Instant::now();
         let sent = self.inputs.load(Ordering::SeqCst);
         let result = self.watched(s, call).await;
         let (Err(e), Some(again)) = (&result, spare) else {
-            return result;
+            let copying = pushes && self.inputs.load(Ordering::SeqCst) != sent;
+            return match result {
+                Err(e @ (Error::Transport { .. } | Error::DeviceGone { .. })) if copying => {
+                    if super::dropped(&e) {
+                        self.live = None;
+                    }
+                    Err(Error::Interrupted {
+                        detail: format!(
+                            "the connection was lost while this file was being copied ({e}). It may or may not be on the device: {look} before repeating it"
+                        ),
+                    })
+                }
+                other => other,
+            };
         };
         // An `interrupted` call left no connection, or one opened since the drop, which dropping would end.
         let interrupted = matches!(e, Error::Interrupted { .. });

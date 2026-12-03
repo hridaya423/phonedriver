@@ -67,7 +67,8 @@ impl Phone {
 struct Kept {
     phones: Vec<Phone>,
     used: Vec<String>,
-    opened: HashMap<String, String>,
+    /// The connection each device or lane was last opened over, and the boot id it was shown to be then.
+    opened: HashMap<String, (String, Option<String>)>,
     refuted: HashSet<(Link, Link)>,
 }
 
@@ -261,7 +262,19 @@ impl Phones {
     }
 
     pub fn via(&self, id: &str) -> Option<String> {
-        self.kept().opened.get(id).cloned()
+        self.kept().opened.get(id).map(|o| o.0.clone())
+    }
+
+    /// The boot id the device or lane `id` was last opened as.
+    pub fn opened_as(&self, id: &str) -> Option<String> {
+        self.kept().opened.get(id).and_then(|o| o.1.clone())
+    }
+
+    /// The boot id of the running device the phone `name` was shown to be.
+    pub fn boot(&self, name: &str) -> Option<String> {
+        let kept = self.kept();
+        let phone = kept.phones.iter().find(|p| p.id == name);
+        phone.map(|p| p.identity.boot.clone())
     }
 
     /// Every connection proven to be the device `id`, whether or not it is there now.
@@ -292,13 +305,13 @@ impl Phones {
         }
     }
 
-    /// The device or lane `id` of the phone `name` was opened over `way`.
-    pub fn opened(&self, id: &str, name: &str, way: &str) {
+    /// The device or lane `id` of the phone `name` was opened over `way`, as the running device `boot`.
+    pub fn opened(&self, id: &str, name: &str, way: &str, boot: Option<String>) {
         let mut kept = self.kept();
         if !kept.used.iter().any(|u| u == way) {
             kept.used.push(way.to_string());
         }
-        kept.opened.insert(id.to_string(), way.to_string());
+        kept.opened.insert(id.to_string(), (way.to_string(), boot));
         if let Some(p) = kept.phones.iter_mut().find(|p| p.id == name) {
             p.via = Some(way.to_string());
             p.silent.take_if(|silent| silent == way);
@@ -313,8 +326,8 @@ mod tests {
     #[test]
     fn what_a_lane_is_open_over_is_not_what_its_phone_is_open_over() {
         let phones = Phones::default();
-        phones.opened("android:A1", "A1", "A1");
-        phones.opened("android:A1+a", "A1", "192.168.1.20:5555");
+        phones.opened("android:A1", "A1", "A1", None);
+        phones.opened("android:A1+a", "A1", "192.168.1.20:5555", None);
         assert_eq!(phones.via("android:A1").as_deref(), Some("A1"));
         assert_eq!(
             phones.via("android:A1+a").as_deref(),

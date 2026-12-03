@@ -1480,7 +1480,7 @@ impl Device for AndroidDevice {
                 detail: format!("{path} is already on the device and was not replaced"),
             });
         }
-        self.adb.push(&self.serial, bytes, &path, 0o644).await?;
+        self.adb.push_new(&self.serial, bytes, &path, 0o644).await?;
         let uri: String = path
             .bytes()
             .map(|b| match b {

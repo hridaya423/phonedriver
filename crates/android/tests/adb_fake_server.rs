@@ -160,6 +160,11 @@ async fn serve(
                 return;
             }
             r if r.starts_with("host:transport:") => s.write_all(b"OKAY").await.unwrap(),
+            r if r.starts_with("shell,v2,raw:[ ! -e ") || r.starts_with("shell,v2,raw:rm -f ") => {
+                s.write_all(b"OKAY").await.unwrap();
+                send_packet(&mut s, 3, &[0]).await;
+                return;
+            }
             "host:mdns:check" => {
                 send_text(&mut s, "mdns daemon version [adb discovery 0.0.0]").await
             }
@@ -454,6 +459,52 @@ async fn a_push_onto_full_storage_is_refused_with_the_reason_and_is_no_lost_conn
         "{detail}"
     );
     assert!(!err.hint().contains("doctor"), "{}", err.hint());
+}
+
+#[tokio::test]
+async fn a_new_file_is_written_beside_its_name_and_moved_there_once_whole() {
+    let fake = FakeAdb::start().await;
+    fake.adb()
+        .push_new("emulator-5554", b"x", "/sdcard/Pictures/a.png", 0o644)
+        .await
+        .unwrap();
+    let rec = fake.recorded.lock().unwrap();
+    let (spec, _, data) = &rec.pushes[0];
+    let part = spec.strip_suffix(",33188").unwrap();
+    assert!(
+        part.starts_with("/sdcard/Pictures/.phonedriver-part-"),
+        "{part}"
+    );
+    assert_eq!(data, b"x");
+    let moved = format!(
+        "shell,v2,raw:[ ! -e '/sdcard/Pictures/a.png' ] && mv '{part}' '/sdcard/Pictures/a.png'"
+    );
+    assert_eq!(rec.asked(&moved), 1, "{:?}", rec.requests);
+}
+
+#[tokio::test]
+async fn a_new_file_that_was_not_written_is_never_at_its_name_and_its_part_is_removed() {
+    let fake = FakeAdb::start().await;
+    let err = fake
+        .adb()
+        .push_new("emulator-5554", b"x", "/sdcard/full/a.png", 0o644)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("/sdcard/full/a.png was not written"), "{err}");
+    let rec = fake.recorded.lock().unwrap();
+    let part = rec.pushes[0].0.strip_suffix(",33188").unwrap().to_string();
+    assert!(
+        !rec.requests.iter().any(|r| r.contains(" mv ")),
+        "{:?}",
+        rec.requests
+    );
+    assert_eq!(
+        rec.asked(&format!("shell,v2,raw:rm -f '{part}'")),
+        1,
+        "{:?}",
+        rec.requests
+    );
 }
 
 #[tokio::test]
