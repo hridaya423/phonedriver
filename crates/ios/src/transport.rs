@@ -257,6 +257,7 @@ impl Tunnel {
         Tunnel::over(device.provider().await?.as_ref()).await
     }
 
+    /// The tunnel over a connection already made, on a link that needs no heartbeat of ours.
     pub async fn over(provider: &dyn IdeviceProvider) -> Result<Tunnel, IdeviceError> {
         let socket = lockdown_service(provider, CoreDeviceProxy::service_name()).await?;
         let proxy = CoreDeviceProxy::new(socket).await?;

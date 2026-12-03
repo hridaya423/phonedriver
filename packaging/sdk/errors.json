@@ -170,6 +170,11 @@
    "code": -32032,
    "name": "assert_failed",
    "doc": "An `assert` did not hold; `data` has kind, expected, actual, waited_ms (and step in a replay). The CLI exits 6."
+  },
+  {
+   "code": -32033,
+   "name": "interrupted",
+   "doc": "The connection to the device dropped during an input, which may or may not have landed and is not sent again."
   }
  ]
 }

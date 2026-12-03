@@ -33,11 +33,19 @@ impl DeviceSource for One {
 }
 
 fn screen(label: &str) -> RawTree {
+    with_field(label, "Note", "vVeEF")
+}
+
+fn signing_in() -> RawTree {
+    with_field("Save", "Password", "vVeEFP")
+}
+
+fn with_field(label: &str, field: &str, flags: &str) -> RawTree {
     let json = format!(
         r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
         {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
         {{"p":0,"w":1,"cls":"android.widget.Button","text":"{label}","b":[0,100,360,160],"f":"vVe","a":["tap"]}},
-        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"","desc":"Password","b":[0,200,360,260],"f":"vVeEFP","a":["tap","set_text"]}}]}}"#
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"","desc":"{field}","b":[0,200,360,260],"f":"{flags}","a":["tap","set_text"]}}]}}"#
     );
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
@@ -208,6 +216,7 @@ async fn the_net_order_names_every_request_the_slowest_first_for_a_call_or_the_s
 #[tokio::test(start_paused = true)]
 async fn a_secret_typed_in_the_session_does_not_come_back_through_a_url() {
     let (d, fake, _home) = setup(true);
+    fake.set_tree(signing_in());
     let log = fake.request_log();
     fake.on_text(move |_| {
         log.began(
@@ -228,15 +237,81 @@ async fn a_secret_typed_in_the_session_does_not_come_back_through_a_url() {
     .await;
     assert_eq!(
         typed["net"],
-        json!(["POST /api/reset/•••/confirm?pw=… 401 in 80 ms"]),
+        json!(["POST (path left out) 401 in 80 ms", PATHS_NOTE]),
         "{typed}"
     );
     on_tap(
         &fake,
         vec![("GET", "/u/hunter22", Outcome::Status(403), 12)],
     );
+    ok(&d, "act", tap(&[])).await;
+    let r = ok(&d, "logs", json!({"net": true, "paths": true})).await;
+    assert_eq!(
+        r["requests"],
+        json!([
+            "POST /api/reset/•••/confirm?pw=… 401 in 80 ms",
+            "GET /u/••• 403 in 12 ms"
+        ]),
+        "{r}"
+    );
+}
+
+const PATHS_NOTE: &str = "paths left out: a password or code field was on screen; `logs` with `net` and `paths` shows them";
+
+#[tokio::test(start_paused = true)]
+async fn once_a_password_field_was_on_screen_request_paths_are_left_out_unless_asked() {
+    let (d, fake, _home) = setup(true);
+    let log = fake.request_log();
+    let taps = std::sync::atomic::AtomicUsize::new(0);
+    fake.on_gesture(move |_| {
+        let n = taps.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (id, path) = [("a", "/api/cart"), ("b", "/login/typed-by-hand")][n.min(1)];
+        log.began(id, "POST", &format!("https://shop.example{path}"), PAGE);
+        log.ended(id, Outcome::Status(401), Duration::from_millis(80));
+        Some(vec![if n == 0 { signing_in() } else { screen("Save") }])
+    });
+    ok(&d, "snapshot", json!({})).await;
+    let r = ok(&d, "logs", json!({"net": true})).await;
+    assert!(r.get("paths_left_out").is_none(), "{r}");
+
     let r = ok(&d, "act", tap(&[])).await;
-    assert_eq!(r["net"], json!(["GET /u/••• 403 in 12 ms"]), "{r}");
+    assert_eq!(
+        r["net"],
+        json!(["POST (path left out) 401 in 80 ms", PATHS_NOTE]),
+        "{r}"
+    );
+    let r = ok(&d, "act", tap(&[])).await;
+    assert!(!r.to_string().contains("typed-by-hand"), "{r}");
+
+    let r = ok(&d, "logs", json!({"net": true})).await;
+    assert_eq!(
+        r["requests"],
+        json!([
+            "POST (path left out) 401 in 80 ms",
+            "POST (path left out) 401 in 80 ms"
+        ]),
+        "{r}"
+    );
+    assert_eq!(r["paths_left_out"], true, "{r}");
+
+    let r = ok(&d, "wait", json!({"condition": {"request": "/login"}})).await;
+    assert_eq!(
+        r["summary"], "POST (path left out: a password or code was on screen) 401 in 80 ms",
+        "{r}"
+    );
+    let e = err(&d, "assert", json!({"that": "net-clean"})).await;
+    assert!(e.message.contains("(path left out"), "{e:?}");
+    assert!(!e.message.contains("typed-by-hand"), "{e:?}");
+
+    let r = ok(&d, "logs", json!({"net": true, "paths": true})).await;
+    assert_eq!(
+        r["requests"],
+        json!([
+            "POST /api/cart 401 in 80 ms",
+            "POST /login/typed-by-hand 401 in 80 ms"
+        ]),
+        "{r}"
+    );
 }
 
 #[tokio::test(start_paused = true)]

@@ -726,6 +726,16 @@ impl Device for AndroidDevice {
         self.zones.get(key, read, self.density).await
     }
 
+    async fn toasts(&self) -> Vec<Rect> {
+        if self.hidden_display.is_some() {
+            return Vec::new();
+        }
+        match self.adb.shell(&self.serial, "dumpsys window windows").await {
+            Ok(out) => crate::toasts::parse(&out.stdout_text(), self.density),
+            Err(_) => Vec::new(),
+        }
+    }
+
     fn aim(&self, windows: Option<Vec<i32>>) {
         *self.aim.lock().unwrap_or_else(|e| e.into_inner()) =
             windows.map(|w| (w, std::time::Instant::now()));
@@ -1256,20 +1266,18 @@ impl Device for AndroidDevice {
 
     async fn notifications(&self) -> Result<Notices> {
         self.main_user_only("`notifications`")?;
-        let request = ShellRequest {
-            command: notifications::COMMAND.to_string(),
-            timeout: NOTIFICATIONS_LIMIT,
-        };
-        let reply = self.shell(&request).await?;
-        if reply.timed_out || !reply.stdout.contains("Notification List:") {
-            return Err(Error::Transport {
-                detail: format!(
-                    "the device did not print its notifications within {} s",
-                    NOTIFICATIONS_LIMIT.as_secs()
-                ),
+        let reply = self
+            .simple(Op::Notifications, json!({"op": "active_notifications"}))
+            .await?;
+        if reply["refused"] == true {
+            return Err(Error::Unsupported {
+                op: Op::Notifications,
+                reason: "this Android does not let the shell read notifications as objects (Android 10 and later do), and the text of its dump can be forged by a notification's own words",
             });
         }
-        Ok(notifications::parse(&reply.stdout))
+        notifications::read(&reply).ok_or_else(|| Error::Transport {
+            detail: "the agent did not send the notifications".into(),
+        })
     }
 
     async fn network(&self) -> Result<NetworkView> {
@@ -1416,6 +1424,7 @@ impl Device for AndroidDevice {
             on: reply["screen_on"].as_bool().unwrap_or(true),
             locked: reply["locked"].as_bool().unwrap_or(false),
             secure: reply["secure_keyguard"].as_bool().unwrap_or(false),
+            assumed: reply["lock_assumed"].as_bool().unwrap_or(false),
             focused: reply["focused"].as_bool().unwrap_or(true),
         })
     }
@@ -1453,6 +1462,18 @@ impl Device for AndroidDevice {
             .ok_or_else(|| Error::Transport {
                 detail: format!("`dumpsys package {}` shows no firstInstallTime", app.0),
             })
+    }
+
+    async fn updated_at(&self, app: &AppId) -> Result<Option<String>> {
+        package_name(app)?;
+        let out = self
+            .adb
+            .shell(
+                &self.serial,
+                &format!("dumpsys package {} | grep lastUpdateTime", app.0),
+            )
+            .await?;
+        Ok(dumped(&out.stdout_text(), "lastUpdateTime="))
     }
 
     async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
@@ -1838,12 +1859,14 @@ fn version(dump: &str) -> Option<String> {
 }
 
 fn first_install_time(dump: &str) -> Option<String> {
-    dump.lines()
-        .find_map(|l| l.trim().strip_prefix("firstInstallTime="))
-        .map(|t| t.trim().to_string())
+    dumped(dump, "firstInstallTime=")
 }
 
-const NOTIFICATIONS_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+fn dumped(dump: &str, key: &str) -> Option<String> {
+    dump.lines()
+        .find_map(|l| l.trim().strip_prefix(key))
+        .map(|t| t.trim().to_string())
+}
 
 const LOGS_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// `dumpsys connectivity` took 6 s to 10 s for a minute after a VPN app was force-stopped (API 37 emulator).

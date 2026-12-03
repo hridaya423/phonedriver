@@ -7,15 +7,15 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::TryStreamExt;
-use idevice::core_device::KeyboardUsage;
 use idevice::core_device::{
-    AppListEntry, AppServiceClient, ButtonState, CallInfoBlob, DisplayServiceClient,
-    IndigoHidClient, MainKeyboardService, ReportBlock, RtpPacket, UniversalHidServiceClient,
-    build_frame_ack, build_keyframe_request, build_liveness, build_rctl, build_screen_audio_offer,
+    AppListEntry, AppServiceClient, ButtonState, CallInfoBlob, DisplayServiceClient, HidSurface,
+    IndigoHidClient, MainKeyboardService, Orientation, OrientationServiceClient, OrientationState,
+    ReportBlock, RotationDirection, RtpPacket, UniversalHidServiceClient, build_frame_ack,
+    build_keyframe_request, build_liveness, build_rctl, build_screen_audio_offer,
     build_screen_video_offer, build_start_audio_parameters, build_start_video_parameters, is_rtcp,
 };
 use idevice::tcp::handle::UdpSocketHandle;
-use idevice::{IdeviceError, ReadWrite};
+use idevice::{IdeviceError, ReadWrite, RemoteXpcClient};
 use phonedriver_core::device::{
     App, AppId, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
     Gesture, Image, ImageFormat, Key, Quality, Result, TextInput, Url,
@@ -32,6 +32,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::display::{self, Display, DisplayInfo};
+use crate::hid;
 use crate::meters::{self, Used};
 use crate::pasteboard::{self, Held, Pasteboard};
 use crate::rax;
@@ -48,7 +49,10 @@ const RTCP_INTERVAL: Duration = Duration::from_secs(1);
 const RCTL_INTERVAL: Duration = Duration::from_millis(50);
 const EVENT_BACKLOG: usize = 16;
 const DATAGRAM_QUEUE: usize = 512;
+const ORIENTATION_SERVICE: &str = "com.apple.coredevice.devicecontrol";
 const KEY_HOLD: Duration = Duration::from_millis(25);
+/// Between the keyboard's reports, which are stamped in the device's own ticks (decision D757).
+const KEY_STEP: Duration = Duration::from_millis(12);
 const HID_USAGE_PAGE_CONSUMER: u64 = 0x0C;
 /// What a read of the element tree may take before it returns what it has: DIYgod/pinky's limits, set after walks
 /// of 0.2 to 0.3 s on a cable and 1.7 to 2.3 s over Wi-Fi, where each element is a round trip.
@@ -65,6 +69,10 @@ const TREE_IDLE: Duration = Duration::from_secs(90);
 /// iOS attaches a new keyboard on its own time and says nothing when it is done; a Shift sent before that stays
 /// latched (Pinky and pymobiledevice3 both wait 300 ms).
 const KEYBOARD_ATTACH: Duration = Duration::from_millis(300);
+/// A connection's first keyboard takes longer: at 300 ms its text came out as "HELLO World" in 4 of 18 new daemons
+/// on an iPhone 13 Pro Max (iOS 27.0.1), at 800 ms and more in none of 19. Later keyboards of the same connection did
+/// not latch at 300 ms.
+const FIRST_KEYBOARD_ATTACH: Duration = Duration::from_millis(800);
 /// A full read of the pasteboard stalls for about a minute when an app lists a type it cannot produce
 /// (pymobiledevice3 saw it with Notes); Pinky gives it 3 s.
 const HOLD_WITHIN: Duration = Duration::from_secs(3);
@@ -111,8 +119,21 @@ fn button_usage(b: Button) -> Result<u64> {
     })
 }
 
+#[derive(Default)]
 struct Keyboard {
-    service: Option<MainKeyboardService>,
+    /// The virtual keyboard while it is attached, and the surface its reports go to.
+    service: Option<(MainKeyboardService, u64)>,
+    attached_before: bool,
+}
+
+impl Keyboard {
+    /// How long the keyboard just made is given before its first report.
+    fn attach_wait(&mut self) -> Duration {
+        match std::mem::replace(&mut self.attached_before, true) {
+            false => FIRST_KEYBOARD_ATTACH,
+            true => KEYBOARD_ATTACH,
+        }
+    }
 }
 
 /// The display as it was last read, and when.
@@ -338,6 +359,8 @@ pub struct CoreDevice {
     reader: Arc<Mutex<Reader>>,
     tree_within: Duration,
     shown: std::sync::Mutex<Shown>,
+    /// The origin of every HID report's timestamp.
+    started: Instant,
     turn: Arc<AtomicU8>,
     display_info: Mutex<DisplayInfo<Socket>>,
     store: Arc<FrameStore>,
@@ -591,6 +614,7 @@ impl CoreDevice {
                 Link::Usb { .. } => TREE_WITHIN_CABLE,
                 Link::Network { .. } => TREE_WITHIN_WIFI,
             },
+            started: Instant::now(),
             shown: std::sync::Mutex::new(Shown {
                 display: shown,
                 at: Instant::now(),
@@ -599,7 +623,7 @@ impl CoreDevice {
             display_info: Mutex::new(display_info),
             store,
             hid: Mutex::new(hid),
-            keyboard: Mutex::new(Keyboard { service: None }),
+            keyboard: Mutex::new(Keyboard::default()),
             indigo: Mutex::new(indigo),
             pasteboard: Mutex::new(None),
             apps: Mutex::new(Quiet::new()),
@@ -611,28 +635,12 @@ impl CoreDevice {
         })
     }
 
-    /// The connection to the pasteboard service, made now when there is none.
-    async fn dialed<'a>(
-        &self,
-        slot: &'a mut Option<Pasteboard<Socket>>,
-    ) -> Result<&'a mut Pasteboard<Socket>> {
-        if slot.is_none() {
-            let lost = |e| transport::classify(&self.info.id, &e);
-            let mut adapter = self.tunnel.adapter.clone();
-            let stream = transport::rsd_stream(&mut adapter, &self.tunnel.rsd, pasteboard::SERVICE)
-                .await
-                .map_err(lost)?;
-            *slot = Some(Pasteboard::new(stream).await.map_err(lost)?);
-        }
-        Ok(slot.as_mut().expect("made above"))
-    }
-
     /// What the pasteboard holds, to put back after a paste. The device closes a connection that sat idle
     /// (Pinky's notes), so a failed read dials once more; one that still fails, or takes too long, leaves the
     /// pasteboard to be emptied after the paste, and its connection is dropped with the answer still to come.
     async fn hold(&self, slot: &mut Option<Pasteboard<Socket>>) -> Held {
         for _ in 0..2 {
-            let Ok(pasteboard) = self.dialed(slot).await else {
+            let Ok(pasteboard) = pasteboard::dialed(slot, &self.tunnel, &self.info.id).await else {
                 break;
             };
             match tokio::time::timeout(HOLD_WITHIN, pasteboard.hold()).await {
@@ -683,7 +691,7 @@ impl CoreDevice {
     /// hardware keyboard and hides the one on screen, for the person too.
     async fn put_keyboard_away(&self) {
         let mut keyboard = self.keyboard.lock().await;
-        if let Some(mut service) = keyboard.service.take() {
+        if let Some((mut service, _)) = keyboard.service.take() {
             let _ = self
                 .hid
                 .lock()
@@ -921,28 +929,107 @@ impl CoreDevice {
         Ok(now)
     }
 
+    async fn rotate(&self, b: Button) -> Result<()> {
+        let target = match b {
+            Button::Landscape => Orientation::LandscapeLeft,
+            _ => Orientation::Portrait,
+        };
+        let mut adapter = self.tunnel.adapter.clone();
+        let dialed =
+            transport::rsd_stream(&mut adapter, &self.tunnel.rsd, ORIENTATION_SERVICE).await;
+        let stream = match dialed {
+            Err(IdeviceError::ServiceNotFound) => {
+                return Err(Error::Unsupported {
+                    op: Op::Button,
+                    reason: "this device lists no service that turns its screen",
+                });
+            }
+            other => other.map_err(|e| self.lost(e))?,
+        };
+        let mut xpc = RemoteXpcClient::new(stream)
+            .await
+            .map_err(|e| self.lost(e))?;
+        xpc.do_handshake().await.map_err(|e| self.lost(e))?;
+        let mut control = OrientationServiceClient::new(xpc);
+        for quarter in quarters(&target) {
+            let now = control.rotate(quarter).await.map_err(|e| self.lost(e))?;
+            if now.locked {
+                return Err(Error::Refused {
+                    detail: "the device's rotation lock is on, so its screen stays as it is".into(),
+                });
+            }
+            if lies(&now, &target) {
+                self.look_at_display(Duration::ZERO).await?;
+                return Ok(());
+            }
+        }
+        Err(self.lost("four quarter turns never brought the screen there"))
+    }
+
     /// Presses the usages one report at a time, in order, and releases them in reverse: a modifier sent in the
     /// same report as its key was ignored (the pasted text arrived as a plain "V", Shift+A as "a"; iPad, iOS 27.0).
     async fn press_usages(&self, usages: &[u16]) -> Result<()> {
         let mut keyboard = self.keyboard.lock().await;
         let mut hid = self.hid.lock().await;
-        if keyboard.service.is_none() {
-            keyboard.service = Some(hid.create_main_keyboard().await.map_err(|e| self.lost(e))?);
-            tokio::time::sleep(KEYBOARD_ATTACH).await;
-        }
-        let service = keyboard.service.as_mut().expect("created above");
-        let keys: Vec<KeyboardUsage> = usages
-            .iter()
-            .map(|u| KeyboardUsage::new(*u).map_err(|e| self.lost(e)))
-            .collect::<Result<_>>()?;
-        for held in (1..=keys.len()).chain((0..keys.len()).rev()) {
-            hid.set_main_keyboard_usages(service, keys[..held].iter().copied())
+        let surface = match &keyboard.service {
+            Some((_, surface)) => *surface,
+            None => {
+                let before = hid
+                    .list_connected_services()
+                    .await
+                    .map_err(|e| self.lost(e))?;
+                let service = hid.create_main_keyboard().await.map_err(|e| self.lost(e))?;
+                let after = hid
+                    .list_connected_services()
+                    .await
+                    .map_err(|e| self.lost(e))?;
+                let Some(surface) = new_keyboard(&before, &after) else {
+                    return Err(self.lost("the device lists no new keyboard surface"));
+                };
+                keyboard.service = Some((service, surface));
+                tokio::time::sleep(keyboard.attach_wait()).await;
+                surface
+            }
+        };
+        for held in (1..=usages.len()).chain((0..usages.len()).rev()) {
+            hid.send_report(surface, hid::keyboard_report(&usages[..held], self.stamp()))
                 .await
                 .map_err(|e| self.lost(e))?;
-            tokio::time::sleep(KEY_HOLD).await;
+            tokio::time::sleep(KEY_STEP).await;
         }
         Ok(())
     }
+
+    /// The time a HID report is stamped with.
+    fn stamp(&self) -> u64 {
+        hid::ticks(self.started.elapsed())
+    }
+}
+
+/// The turns that bring the screen to `target` from any of the four ways it can lie: the service only turns a
+/// quarter one way or the other and has no call that reads without turning. A left turn takes portrait to landscape
+/// left (iPhone 13 Pro Max, iOS 27.0.1).
+fn quarters(target: &Orientation) -> [RotationDirection; 4] {
+    use RotationDirection::{Left, Right};
+    match target {
+        Orientation::Portrait => [Right, Left, Left, Left],
+        _ => [Left, Right, Right, Right],
+    }
+}
+
+/// A device lying flat answers that it is face up or down, so the orientation without those two is compared.
+fn lies(now: &OrientationState, target: &Orientation) -> bool {
+    now.non_flat_orientation == *target
+}
+
+/// The keyboard surface among `after` that was not among `before`: the one just made. idevice keeps the id of the
+/// keyboard it makes to itself, and its reports are stamped in nanoseconds, so ours name the surface themselves.
+fn new_keyboard(before: &[HidSurface], after: &[HidSurface]) -> Option<u64> {
+    after
+        .iter()
+        .find(|s| !before.iter().any(|b| b.service_id == s.service_id))
+        .filter(|s| (s.primary_usage_page, s.primary_usage) == (Some(1), Some(6)))
+        .map(|s| s.service_id)
 }
 
 enum Feedback {
@@ -1096,6 +1183,7 @@ impl Device for CoreDevice {
                 Unread::Service => phonedriver_core::raw::Unread::Service,
             }),
             windows: vec![RawWindow {
+                title: None,
                 id: 0,
                 kind: "application".into(),
                 package,
@@ -1158,7 +1246,7 @@ impl Device for CoreDevice {
         let mut hid = self.hid.lock().await;
         for step in steps {
             tokio::time::sleep_until(start + Duration::from_millis(u64::from(step.at_ms))).await;
-            hid.send_multitouch(&step.contacts, None)
+            hid.send_multitouch(&step.contacts, Some(self.stamp()))
                 .await
                 .map_err(|e| transport::classify(&self.info.id, &e))?;
         }
@@ -1172,6 +1260,9 @@ impl Device for CoreDevice {
     }
 
     async fn button(&self, b: Button) -> Result<()> {
+        if matches!(b, Button::Landscape | Button::Portrait) {
+            return self.rotate(b).await;
+        }
         let code = button_usage(b)?;
         if matches!(b, Button::Home | Button::Lock) {
             self.reader.lock().await.mark_leaving(None, false);
@@ -1237,7 +1328,7 @@ impl Device for CoreDevice {
                 let held = self.hold(&mut slot).await;
                 let before = self.focused_value().await;
                 let lost = |e| transport::classify(&self.info.id, &e);
-                self.dialed(&mut slot)
+                pasteboard::dialed(&mut slot, &self.tunnel, &self.info.id)
                     .await?
                     .set_text(&text)
                     .await
@@ -1282,20 +1373,7 @@ impl Device for CoreDevice {
 
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         let mut slot = self.pasteboard.lock().await;
-        let lost = |e| transport::classify(&self.info.id, &e);
-        for last in [false, true] {
-            let pasteboard = self.dialed(&mut slot).await?;
-            let done = match &op {
-                ClipboardOp::Set(text) => pasteboard.set_text(text).await.map(|()| None),
-                ClipboardOp::Get => pasteboard.text().await,
-            };
-            match done {
-                Ok(text) => return Ok(text),
-                Err(e) if last => return Err(lost(e)),
-                Err(_) => *slot = None,
-            }
-        }
-        Ok(None)
+        pasteboard::clipboard(&mut slot, &self.tunnel, &self.info.id, &op).await
     }
 
     async fn apps(&self) -> Result<Vec<App>> {
@@ -1396,6 +1474,73 @@ async fn list_apps<R: ReadWrite>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_turns_reach_portrait_and_landscape_from_every_way_the_device_can_lie() {
+        let ways = [
+            Orientation::Portrait,
+            Orientation::LandscapeLeft,
+            Orientation::PortraitUpsideDown,
+            Orientation::LandscapeRight,
+        ];
+        for (target, usual) in [(1, 0), (0, 1)] {
+            for start in 0..4 {
+                let mut at = start;
+                let turns = quarters(&ways[target])
+                    .iter()
+                    .position(|turn| {
+                        at = match turn {
+                            RotationDirection::Left => (at + 1) % 4,
+                            RotationDirection::Right => (at + 3) % 4,
+                        };
+                        at == target
+                    })
+                    .expect("four turns are enough");
+                assert!(start != usual || turns == 0, "one turn from the usual way");
+            }
+        }
+    }
+
+    #[test]
+    fn a_flat_device_lies_as_its_orientation_without_the_faces() {
+        let now = OrientationState {
+            orientation: Orientation::FaceUp,
+            non_flat_orientation: Orientation::LandscapeLeft,
+            locked: false,
+        };
+        assert!(lies(&now, &Orientation::LandscapeLeft));
+        assert!(!lies(&now, &Orientation::Portrait));
+    }
+
+    #[test]
+    fn the_first_keyboard_of_a_connection_is_given_longer_to_attach() {
+        let mut keyboard = Keyboard::default();
+        assert_eq!(keyboard.attach_wait(), Duration::from_millis(800));
+        assert_eq!(keyboard.attach_wait(), Duration::from_millis(300));
+    }
+
+    #[test]
+    fn the_keyboard_just_made_is_the_surface_that_was_not_listed_before() {
+        let surface = |id, product: &str| HidSurface {
+            service_id: id,
+            product: Some(product.into()),
+            primary_usage: Some(6),
+            primary_usage_page: Some(1),
+        };
+        let before = [
+            surface(257, "CoreDevice touchscreen(nil)"),
+            surface(512, "CoreDevice keyboard"),
+        ];
+        let after = [
+            before[0].clone(),
+            before[1].clone(),
+            surface(4_294_975_489, "idevice mainKeyboard"),
+        ];
+        assert_eq!(new_keyboard(&before, &after), Some(4_294_975_489));
+        assert_eq!(new_keyboard(&after, &after), None);
+        let two = [after[2].clone(), surface(900, "someone else's keyboard")];
+        assert_eq!(new_keyboard(&before, &two), Some(4_294_975_489));
+    }
 
     #[test]
     fn an_action_that_sends_the_app_in_front_away_marks_it_leaving_and_one_that_keeps_it_does_not()

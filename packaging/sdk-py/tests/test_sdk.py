@@ -174,22 +174,21 @@ def test_a_connect_that_fails_leaves_no_server_running(monkeypatch: pytest.Monke
 
 
 def test_a_server_that_exits_mid_call_fails_the_call_and_the_next() -> None:
-    phone = connect(bin=FAKE)
-    with pytest.raises(ServerError):
-        phone.call("die")
-    with pytest.raises(ServerError):
-        phone.tap("x")
+    with with_phone(bin=FAKE) as phone:
+        with pytest.raises(ServerError):
+            phone.call("die")
+        with pytest.raises(ServerError):
+            phone.tap("x")
 
 
 def test_an_answer_written_just_before_the_server_exits_is_still_delivered() -> None:
-    phone = connect(bin=FAKE)
-    assert phone.call("answer_then_die").text == "last words"
-    with pytest.raises(ServerError):
-        phone.tap("x")
+    with with_phone(bin=FAKE) as phone:
+        assert phone.call("answer_then_die").text == "last words"
+        with pytest.raises(ServerError):
+            phone.tap("x")
 
 
 def test_a_call_the_server_never_answers_fails_after_the_timeout() -> None:
-    phone = connect(bin=FAKE, call_timeout=0.3)
-    with pytest.raises(ServerError, match="no answer"):
-        phone.call("hang")
-    phone.close()
+    with with_phone(bin=FAKE, call_timeout=0.3) as phone:
+        with pytest.raises(ServerError, match="no answer"):
+            phone.call("hang")

@@ -416,6 +416,10 @@ class AssertFailed(PhonedriverError, AssertionError):
     """An `assert` did not hold; `data` has kind, expected, actual, waited_ms (and step in a replay). The CLI exits 6."""
 
 
+class Interrupted(PhonedriverError):
+    """The connection to the device dropped during an input, which may or may not have landed and is not sent again."""
+
+
 ERROR_CLASSES: Dict[str, type] = {
     "no_device": NoDevice,
     "ambiguous_device": AmbiguousDevice,
@@ -451,6 +455,7 @@ ERROR_CLASSES: Dict[str, type] = {
     "scope_mismatch": ScopeMismatch,
     "invalid_params": InvalidParams,
     "assert_failed": AssertFailed,
+    "interrupted": Interrupted,
 }
 
 ERROR_CODES: Dict[int, str] = {
@@ -488,6 +493,7 @@ ERROR_CODES: Dict[int, str] = {
     -32039: "scope_mismatch",
     -32602: "invalid_params",
     -32032: "assert_failed",
+    -32033: "interrupted",
 }
 
-__all__ = ["Verbs", "SetFields", "SPECS", "ERROR_CLASSES", "ERROR_CODES", "NoDevice", "AmbiguousDevice", "DeviceGone", "DeviceBusy", "NeedsUser", "StaleRef", "NotFound", "Ambiguous", "OffScreen", "VersionMismatch", "Unsupported", "NotSettled", "Timeout", "AutomationConflict", "Transport", "NotReached", "NoApp", "UnknownKey", "NeedsApproval", "SecretField", "DeviceDriven", "Disabled", "NotFocused", "PointOffScreen", "Refused", "Crashed", "NotAsExpected", "NotPicked", "NotSet", "HandedBack", "UserStopped", "ScopeMismatch", "InvalidParams", "AssertFailed"]
+__all__ = ["Verbs", "SetFields", "SPECS", "ERROR_CLASSES", "ERROR_CODES", "NoDevice", "AmbiguousDevice", "DeviceGone", "DeviceBusy", "NeedsUser", "StaleRef", "NotFound", "Ambiguous", "OffScreen", "VersionMismatch", "Unsupported", "NotSettled", "Timeout", "AutomationConflict", "Transport", "NotReached", "NoApp", "UnknownKey", "NeedsApproval", "SecretField", "DeviceDriven", "Disabled", "NotFocused", "PointOffScreen", "Refused", "Crashed", "NotAsExpected", "NotPicked", "NotSet", "HandedBack", "UserStopped", "ScopeMismatch", "InvalidParams", "AssertFailed", "Interrupted"]

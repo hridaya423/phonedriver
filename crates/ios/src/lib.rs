@@ -9,6 +9,7 @@ pub mod discovery;
 pub mod display;
 pub mod dtx;
 pub mod heartbeat;
+pub mod hid;
 pub mod lan;
 pub mod map;
 mod meters;

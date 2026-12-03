@@ -243,6 +243,9 @@ struct LogsArgs {
     net: Option<bool>,
     #[serde(default, deserialize_with = "flag")]
     failed: Option<bool>,
+    /// With `net`, show paths hidden after a password field; they may hold it.
+    #[serde(default, deserialize_with = "flag")]
+    paths: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -2595,6 +2598,7 @@ impl Mcp {
             since: a.since,
             net: a.net.unwrap_or(false),
             failed: a.failed.unwrap_or(false),
+            paths: a.paths.unwrap_or(false),
         };
         self.run(a.device, verb, None).await
     }

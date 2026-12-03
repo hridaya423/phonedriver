@@ -649,5 +649,6 @@ fn power(on: bool) -> ScreenState {
         locked: !on,
         secure: false,
         focused: on,
+        assumed: false,
     }
 }

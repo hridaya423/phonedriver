@@ -4,6 +4,8 @@ use phonedriver_core::error::Error;
 use phonedriver_core::geometry::{Rect, Size};
 use phonedriver_core::ocr::TextBox;
 
+use crate::wire::Transient;
+
 /// One picture as brightness, a byte a pixel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Picture {
@@ -232,9 +234,17 @@ pub fn without_clock(mut report: Report, height: f32) -> Report {
 
 /// Leaves out what changed wholly inside the top `top` pixels of the pictures, where the system's status bar is: its
 /// clock, notification icons and battery change on their own between two screenshots of one app screen.
-fn flatten_from(picture: &mut Picture, end: usize) {
-    let from = end.min(picture.height) * picture.width;
-    picture.luma[from..].fill(0);
+/// Paints `area` of a picture black, so that two pictures cannot differ in it.
+fn flatten(picture: &mut Picture, area: Rect) {
+    let clamp = |v: f32, most: usize| (v.max(0.0) as usize).min(most);
+    let (left, right) = (
+        clamp(area.x, picture.width),
+        clamp(area.x + area.w, picture.width),
+    );
+    for row in clamp(area.y, picture.height)..clamp(area.y + area.h, picture.height) {
+        let at = row * picture.width;
+        picture.luma[at + left..at + right].fill(0);
+    }
 }
 
 fn below(mut report: Report, top: f32) -> Report {
@@ -298,25 +308,87 @@ pub fn text_changes(before: &[TextBox], after: &[TextBox], regions: &[Rect]) -> 
     out
 }
 
+/// The text boxes whose middle lies in none of the areas `skip`.
+fn outside(boxes: Vec<TextBox>, skip: &[Rect]) -> Vec<TextBox> {
+    boxes
+        .into_iter()
+        .filter(|t| {
+            let (x, y) = (t.bounds.x + t.bounds.w / 2.0, t.bounds.y + t.bounds.h / 2.0);
+            !skip
+                .iter()
+                .any(|r| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+        })
+        .collect()
+}
+
+/// The PNG text chunk a kept screen says its keyboard and toasts in.
+const TRANSIENT: &str = "phonedriver:transient";
+
+/// The picture with `areas` written into it, so that a picture put in a kept one's place brings its own.
+pub fn with_transient(png: &[u8], areas: &[Transient]) -> Vec<u8> {
+    const AFTER_HEADER: usize = 33;
+    let Ok(json) = serde_json::to_string(areas) else {
+        return png.to_vec();
+    };
+    if areas.is_empty() || png.len() < AFTER_HEADER {
+        return png.to_vec();
+    }
+    let mut chunk = b"tEXt".to_vec();
+    chunk.extend_from_slice(TRANSIENT.as_bytes());
+    chunk.push(0);
+    chunk.extend_from_slice(json.as_bytes());
+    let length = (chunk.len() - 4) as u32;
+    let mut out = png[..AFTER_HEADER].to_vec();
+    out.extend_from_slice(&length.to_be_bytes());
+    out.extend_from_slice(&chunk);
+    out.extend_from_slice(&crc32(&chunk).to_be_bytes());
+    out.extend_from_slice(&png[AFTER_HEADER..]);
+    out
+}
+
+/// The areas [`with_transient`] wrote into a picture, none for a picture without them.
+pub fn transient_of(png: &[u8]) -> Vec<Transient> {
+    let Ok(reader) = png::Decoder::new(std::io::Cursor::new(png)).read_info() else {
+        return Vec::new();
+    };
+    reader
+        .info()
+        .uncompressed_latin1_text
+        .iter()
+        .find(|t| t.keyword == TRANSIENT)
+        .and_then(|t| serde_json::from_str(&t.text).ok())
+        .unwrap_or_default()
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(!0u32, |crc, &b| {
+        (0..8).fold(crc ^ u32::from(b), |c, _| {
+            (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg())
+        })
+    })
+}
+
 /// Compares two PNG screenshots of one size. Text is read from both only when pixels differ.
 /// True when no pixels below the top `top` changed between two pictures of one screen.
 pub fn still(before_png: &[u8], after_png: &[u8], top: f32) -> Result<bool, String> {
-    still_above(before_png, after_png, top, usize::MAX)
+    still_without(before_png, after_png, top, &[])
 }
 
-/// As [`still`], with the rows from `end` down left out too.
-pub fn still_above(
+/// As [`still`], with the areas `skip` left out too.
+pub fn still_without(
     before_png: &[u8],
     after_png: &[u8],
     top: f32,
-    end: usize,
+    skip: &[Rect],
 ) -> Result<bool, String> {
     let (mut before, mut after) = (decode(before_png)?, decode(after_png)?);
     if (before.width, before.height) != (after.width, after.height) {
         return Ok(false);
     }
-    flatten_from(&mut before, end);
-    flatten_from(&mut after, end);
+    for &area in skip {
+        flatten(&mut before, area);
+        flatten(&mut after, area);
+    }
     let (regions, share) = regions(&before, &after);
     Ok(below(
         Report {
@@ -332,15 +404,16 @@ pub fn still_above(
 
 /// What changed between two pictures of one screen, leaving out the top `top` pixels (the status bar's, or none).
 pub fn compare(before_png: &[u8], after_png: &[u8], top: f32) -> Result<Report, String> {
-    compare_above(before_png, after_png, top, usize::MAX)
+    compare_without(before_png, after_png, top, &[])
 }
 
-/// As [`compare`], with the rows from `end` down (a strip the system draws along the bottom) left out too.
-pub fn compare_above(
+/// As [`compare`], with the areas `skip` (a strip the system draws along the bottom, the keyboard, a toast) left out
+/// too.
+pub fn compare_without(
     before_png: &[u8],
     after_png: &[u8],
     top: f32,
-    end: usize,
+    skip: &[Rect],
 ) -> Result<Report, String> {
     let mut before =
         decode(before_png).map_err(|e| format!("the first picture cannot be read: {e}"))?;
@@ -352,8 +425,10 @@ pub fn compare_above(
             before.width, before.height, after.width, after.height
         ));
     }
-    flatten_from(&mut before, end);
-    flatten_from(&mut after, end);
+    for &area in skip {
+        flatten(&mut before, area);
+        flatten(&mut after, area);
+    }
     let (regions, share) = regions(&before, &after);
     let mut report = below(
         Report {
@@ -370,7 +445,9 @@ pub fn compare_above(
         w: before.width as f32,
         h: before.height as f32,
     };
-    let read = |png: &[u8]| -> Result<Vec<TextBox>, Error> { crate::ocr::recognize(png, screen) };
+    let read = |png: &[u8]| -> Result<Vec<TextBox>, Error> {
+        crate::ocr::recognize(png, screen).map(|boxes| outside(boxes, skip))
+    };
     match (read(before_png), read(after_png)) {
         (Ok(b), Ok(a)) => {
             report.text = text_changes(&b, &a, &heavy(&before, &after, &report.regions));
@@ -719,6 +796,32 @@ mod tests {
         assert!(still(&shot, &icon, 24.0).unwrap());
         assert!(!still(&shot, &row, 24.0).unwrap());
         assert!(!still(&shot, &png(&flat(64, 64, 200)), 0.0).unwrap());
+    }
+
+    #[test]
+    fn a_picture_keeps_the_areas_written_into_it_and_shows_what_it_showed() {
+        let plain = png(&painted(flat(64, 64, 200), 8, 8, 8, 8, 0));
+        let areas = vec![Transient {
+            kind: "toast".into(),
+            x: 1.0,
+            y: 2.0,
+            w: 3.0,
+            h: 4.0,
+        }];
+        let kept = with_transient(&plain, &areas);
+        assert_eq!(transient_of(&kept), areas);
+        assert_eq!(decode(&kept).unwrap(), decode(&plain).unwrap());
+        assert_eq!(transient_of(&plain), Vec::new());
+        assert_eq!(with_transient(&plain, &[]), plain);
+        assert_eq!(crc32(b"IEND"), 0xAE42_6082);
+    }
+
+    #[test]
+    fn text_whose_middle_is_in_a_left_out_area_is_not_read() {
+        let boxes = vec![text("pasted", 20.0, 200.0), text("Total", 20.0, 40.0)];
+        let left = outside(boxes, &[rect(0.0, 180.0, 400.0, 80.0)]);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].text, "Total");
     }
 
     #[test]

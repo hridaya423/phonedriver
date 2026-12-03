@@ -16,6 +16,8 @@ import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
 import android.view.accessibility.AccessibilityWindowInfo;
 import com.genymobile.scrcpy.display.DisplayInfo;
 import com.genymobile.scrcpy.wrappers.ServiceManager;
+import java.io.File;
+import java.io.IOException;
 import java.lang.reflect.Method;
 import java.util.List;
 import org.json.JSONArray;
@@ -272,14 +274,34 @@ final class Accessibility {
         return tree;
     }
 
+    // An agent can end between the kick's two calls: a reset of the adb connection ends it, and the shade stayed over
+    // the next launch, whose app drew nothing for 19 s (API 37). The mark tells the next agent to close it.
+    private static final File KICK_MARK = new File("/data/local/tmp/phonedriver-shade-kick");
+
+    private static void kick() {
+        try {
+            KICK_MARK.createNewFile();
+        } catch (IOException e) {
+            System.err.println("shade kick: " + e);
+        }
+        ServiceManager.getStatusBarManager().expandNotificationsPanel();
+        closeKickedShade();
+    }
+
+    static void closeShadeLeftByAnEndedAgent() {
+        if (KICK_MARK.exists()) {
+            closeKickedShade();
+        }
+    }
+
     // A collapse sent on a timer was lost when System UI was stalled (a cold boot, M2 trial t16): the expand and the
     // collapse reached it back to back and the shade stayed open over the next fourteen scenarios. So the collapse
-    // waits until the shade is seen open, and the kick returns once it is seen closed.
-    private static void kick() {
-        ServiceManager.getStatusBarManager().expandNotificationsPanel();
+    // waits until the shade is seen open, and returns once it is seen closed.
+    private static void closeKickedShade() {
         waitForShade(true);
         ServiceManager.getStatusBarManager().collapsePanels();
         waitForShade(false);
+        KICK_MARK.delete();
     }
 
     private static void waitForShade(boolean open) {
@@ -384,6 +406,8 @@ final class Accessibility {
             Json.put(wj, "type", windowType(w.getType()));
             if (root != null && root.getPackageName() != null) {
                 Json.put(wj, "package", root.getPackageName().toString());
+            } else if (w.getTitle() != null) {
+                Json.put(wj, "title", w.getTitle().toString());
             }
             Json.put(wj, "layer", w.getLayer());
             Json.put(wj, "bounds", rect(b));

@@ -3,9 +3,10 @@
 use super::aim::{exit_of, only_the_signal};
 use super::look::Skip;
 use super::typing::{
-    NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, no_field_for_secret, not_set, one_run,
+    Enter, NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, Typing, no_field_for_secret, not_set, one_run,
 };
 use super::*;
+use crate::daemon::repeats_after_a_drop;
 use phonedriver_core::device::LONG_ERASE;
 
 /// The share of its container a `scroll` keeps from each end.
@@ -120,6 +121,9 @@ impl Actor {
                 state = device.screen_state().await?;
             }
         }
+        if state.locked && state.assumed {
+            state = self.until_lock_known().await?;
+        }
         if state.locked {
             if matches!(action, Action::Press { key } if key == "fingerprint" || key == "wrong-fingerprint")
             {
@@ -168,6 +172,26 @@ impl Actor {
         }
         self.awake = Some(self.now());
         Ok((woke, unlocked))
+    }
+
+    /// Waits out a lock screen the device only assumes (decision D778): nothing is swiped, and nothing says it is
+    /// locked.
+    async fn until_lock_known(&self) -> Result<ScreenState, Error> {
+        let device = self.device()?;
+        let started = Instant::now();
+        loop {
+            let state = device.screen_state().await?;
+            if !(state.locked && state.assumed) {
+                return Ok(state);
+            }
+            if started.elapsed() >= ASSUMED_LOCK_WAIT {
+                return Err(Error::Timeout {
+                    waited_ms: started.elapsed().as_millis() as u32,
+                    condition: "System UI to come back: Android reports a lock screen though no PIN, pattern or password is set, as it does while System UI restarts (a SIM PIN does too)".into(),
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
     }
 
     /// Waits while System UI shows the screen it puts over an app it has just updated (API 37). About 2 s after an
@@ -270,8 +294,10 @@ impl Actor {
             .map(|front| format!("{} is in front", front.0)))
     }
 
-    /// An action, with what was pushed of its apps that no reply has said: in the result, or on a failure in
-    /// `owed`. The caller whose reply holds it says so with [`Actor::said`] (decision D835).
+    /// `act_through`, with what was pushed of the action's apps that no reply has said: in the result, or on a
+    /// failure in `owed`. The caller whose reply holds it says so with [`Actor::said`] (decision D835). An action the
+    /// connection dropped under is not sent again (a `type` is answered by what its field shows, and the daemon
+    /// repeats a launch that restarts), so its failure says it may have landed (D741).
     pub(super) async fn act(
         &mut self,
         s: &mut Session,
@@ -286,7 +312,23 @@ impl Actor {
             .collect();
         self.owed = None;
         let began = Instant::now();
-        let mut done = Box::pin(self.act_through(s, p)).await;
+        let action = p.action.clone();
+        let mut done = match Box::pin(self.act_through(s, p)).await {
+            Err(lost) if self.can_come_back(&lost) && !repeats_after_a_drop(&action) => {
+                self.live = None;
+                let kind = serde_json::to_value(&action)
+                    .ok()
+                    .and_then(|a| a["kind"].as_str().map(str::to_string))
+                    .unwrap_or_else(|| "action".into());
+                Err(Error::Interrupted {
+                    detail: format!(
+                        "the connection to {} dropped during this {kind} ({lost}): it may or may not have landed, and it is not sent again",
+                        self.id
+                    ),
+                })
+            }
+            other => other,
+        };
         match &mut done {
             Ok(r) => {
                 if let Some(app) = &r.observation.header.app {
@@ -302,6 +344,10 @@ impl Actor {
             Err(_) => self.owed = self.unsaid_fault(&self.asked, began),
         }
         done
+    }
+
+    pub(super) fn can_come_back(&self, e: &Error) -> bool {
+        self.id.to_string().starts_with("android:") && crate::daemon::dropped(e)
     }
 
     async fn act_through(
@@ -376,7 +422,17 @@ impl Actor {
             (next, arrives)
         });
         self.warm = (!standing.orders.is_empty()).then_some(false);
-        let acted = self.act_now(s, p).await;
+        let typed = matches!(p.action, Action::Type { .. }).then(|| p.clone());
+        self.typing = None;
+        let mut acted = self.act_now(s, p).await;
+        if let Some(again) = typed
+            && let Err(lost) = &acted
+            && self.can_come_back(lost)
+        {
+            let lost = lost.clone();
+            acted = self.after_a_drop(s, again, lost).await;
+        }
+        self.typing = None;
         self.working_on = None;
         self.ready = None;
         standing.page = leaves && self.warm.take() != Some(true);
@@ -399,10 +455,12 @@ impl Actor {
             && let Ok(state) = self.device()?.screen_state().await
             && (!state.on || state.locked)
         {
-            return Err(self.refusal(if state.on {
-                "the screen locked during the search".to_string()
-            } else {
+            return Err(self.refusal(if !state.on {
                 "the screen turned off during the search".to_string()
+            } else if state.assumed {
+                format!("{ASSUMED_LOCK} during the search")
+            } else {
+                "the screen locked during the search".to_string()
             }));
         }
         let mut result = acted?;
@@ -1613,6 +1671,19 @@ impl Actor {
                     .and_then(|f| f.value.clone())
                     .filter(|v| !v.is_empty());
                 let mut wipe = replace && held.is_some() && mode != TypeMode::Set;
+                self.typing = Some(Typing::new(
+                    field.as_ref(),
+                    replace,
+                    &text,
+                    Verify {
+                        field: None,
+                        expect: Expect::Exactly(String::new()),
+                        secure,
+                        mode: Some(mode_name(mode)),
+                        submitted: submit,
+                        app: None,
+                    },
+                ));
                 let started = self.begin_action();
                 let mut field = field;
                 let mut zoomed = false;
@@ -1680,6 +1751,10 @@ impl Actor {
                 }
                 let before = held.clone().unwrap_or_default();
                 let meant_for = self.typing_app(s);
+                if let Some(typing) = &mut self.typing {
+                    typing.verify.field = field.as_ref().map(|f| f.r#ref);
+                    typing.verify.app = meant_for.clone();
+                }
                 device.key_maybe_twice();
                 self.still_typing_into(s).await?;
                 let mut emptied_in_place = false;
@@ -1795,7 +1870,9 @@ impl Actor {
                 }
                 if submit {
                     self.still_typing_into(s).await?;
+                    self.entering(Enter::Sending);
                     self.watching(device.key(Key::Enter)).await?;
+                    self.entering(Enter::Sent);
                 }
                 let what = match &field {
                     Some(f) => format!("into @{}", f.r#ref),

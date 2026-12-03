@@ -298,9 +298,10 @@ fn repeatable(method: &str, params: &Value) -> Option<Call> {
         "wait" => Call::Wait(rpc::params(params).ok()?),
         "check" => Call::Check(rpc::params(params).ok()?),
         "assert" => Call::Assert(rpc::params(params).ok()?),
+        "sense" => Call::Sense(rpc::params(params).ok()?),
         "act" => {
             let act: ActParams = rpc::known(params).ok()?;
-            if !matches!(act.action, Action::Launch { restart: true, .. }) {
+            if !repeats_after_a_drop(&act.action) {
                 return None;
             }
             Call::Act(act)
@@ -309,9 +310,19 @@ fn repeatable(method: &str, params: &Value) -> Option<Call> {
     })
 }
 
+/// Whether the daemon runs `action` once more after a drop (see `repeatable`).
+pub(crate) fn repeats_after_a_drop(action: &Action) -> bool {
+    matches!(action, Action::Launch { restart: true, .. })
+}
+
 /// Whether `name` is this device's id (with or without its prefix) or its model in any case.
 pub fn named(name: &str, id: &str, model: &str) -> bool {
     names(id, name) || model.eq_ignore_ascii_case(name)
+}
+
+/// Whether `name` is the name `devices` prints for a Simulator, in any case. `boot` and `fork` take it too.
+pub(crate) fn called(l: &Listed, name: &str) -> bool {
+    l.id.starts_with("sim:") && l.model.eq_ignore_ascii_case(name)
 }
 
 pub(crate) fn names(id: &str, requested: &str) -> bool {
@@ -1255,6 +1266,24 @@ impl Daemon {
             Some(r) => match list.iter().find(|l| names(&l.id, r)) {
                 Some(l) => Ok(l.id.clone()),
                 None => {
+                    let called: Vec<&str> = list
+                        .iter()
+                        .filter(|l| called(l, r))
+                        .map(|l| l.id.as_str())
+                        .collect();
+                    match called.as_slice() {
+                        [] => {}
+                        [one] => return Ok(one.to_string()),
+                        several => {
+                            return Err(Error::Refused {
+                                detail: format!(
+                                    "{} Simulators are called \"{r}\": {}; name one by its id",
+                                    several.len(),
+                                    several.join(", ")
+                                ),
+                            });
+                        }
+                    }
                     let list = self.source.list_asking(&|_| false, Asked::Named(r)).await?;
                     Err(Error::NoDevice {
                         requested: Some(r.to_string()),

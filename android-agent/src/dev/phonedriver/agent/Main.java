@@ -57,6 +57,8 @@ public final class Main {
             System.err.println("accessibility: " + e);
             System.exit(4);
         }
+        Accessibility.closeShadeLeftByAnEndedAgent();
+        Input.liftFingersLeftByAnEndedAgent();
         Monitor.start();
         Stop.start();
         if (args.length > 2 && "crash_push".equals(args[2])) {

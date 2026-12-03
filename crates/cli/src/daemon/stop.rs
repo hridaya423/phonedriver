@@ -371,6 +371,9 @@ impl Device for Stoppable {
     async fn gesture_zones(&self) -> Vec<Rect> {
         self.inner.gesture_zones().await
     }
+    async fn toasts(&self) -> Vec<Rect> {
+        self.inner.toasts().await
+    }
     fn aim(&self, windows: Option<Vec<i32>>) {
         self.inner.aim(windows);
     }
@@ -530,6 +533,9 @@ impl Device for Stoppable {
     }
     async fn installed_at(&self, app: &AppId) -> Result<Option<String>> {
         self.inner.installed_at(app).await
+    }
+    async fn updated_at(&self, app: &AppId) -> Result<Option<String>> {
+        self.inner.updated_at(app).await
     }
     async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
         self.inner.app_build(app).await

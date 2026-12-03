@@ -5,8 +5,13 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{self, error::TryRecvError};
 
 use crate::frame_store::Frame;
-use crate::h264::Decoder;
 use crate::rtp::{Depacketizer, Event};
+
+/// The decoder of the iOS display stream: VideoToolbox on a Mac (decision D758), openh264 elsewhere.
+#[cfg(not(target_os = "macos"))]
+pub use crate::h264::Decoder as Pictures;
+#[cfg(target_os = "macos")]
+pub use crate::vt::VideoToolbox as Pictures;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Signal {
@@ -48,7 +53,7 @@ pub fn decode_stream(
     mut signal: impl FnMut(Signal),
     pacing: Pacing,
 ) {
-    let Ok(mut decoder) = Decoder::new() else {
+    let Ok(mut decoder) = Pictures::new() else {
         return;
     };
     let mut depacketizer = Depacketizer::new();

@@ -261,6 +261,9 @@ impl Device for ScopedDevice {
     async fn gesture_zones(&self) -> Vec<Rect> {
         self.inner.gesture_zones().await
     }
+    async fn toasts(&self) -> Vec<Rect> {
+        self.inner.toasts().await
+    }
     fn aim(&self, windows: Option<Vec<i32>>) {
         self.inner.aim(windows);
     }
@@ -565,6 +568,10 @@ impl Device for ScopedDevice {
 
     async fn installed_at(&self, app: &AppId) -> Result<Option<String>> {
         self.inner.installed_at(app).await
+    }
+
+    async fn updated_at(&self, app: &AppId) -> Result<Option<String>> {
+        self.inner.updated_at(app).await
     }
 
     async fn hardware_serial(&self) -> Result<Option<String>> {
