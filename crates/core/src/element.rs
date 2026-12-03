@@ -205,6 +205,8 @@ bitflags! {
         const PASSWORD = 1 << 7;
         /// A progress indicator that shows an amount (a timer's track), not work on its way.
         const DETERMINATE = 1 << 8;
+        /// The device cut the value, which ends with `…`.
+        const CUT = 1 << 9;
     }
 }
 
@@ -293,6 +295,16 @@ pub struct Element {
 }
 
 impl Element {
+    /// The value as the device gave it, without the `…` that marks one it cut: what to compare, and what to type
+    /// back.
+    pub fn value_read(&self) -> Option<&str> {
+        let value = self.value.as_deref()?;
+        Some(match value.strip_suffix('…') {
+            Some(read) if self.state.contains(ElementState::CUT) => read,
+            _ => value,
+        })
+    }
+
     /// The view an iOS sheet or popover puts over the app to catch a tap outside it. Its name follows the
     /// Simulator's language (`dismiss popup`, `dismiss pop-up` in British English); its id does not.
     pub fn dismisses_a_popup(&self) -> bool {

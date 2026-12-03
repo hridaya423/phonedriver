@@ -8724,3 +8724,18 @@ Not run: any physical device.
 
 **Tests.** win-pc: `watchphone::`, `secret_property::`, `farm::every_command`, `app_scope::` 51 passed, lib `watchphone::` 6, `phonedriver-android` lib 194, clippy `--workspace --all-targets -D warnings` clean. Mac mini: the same filter 53 passed, lib 6, android lib 199, clippy clean. No whole run.
 - 02:35 merge: watchphone review fixes (9ff1c921, D788, D804-D806) into v0.2.0 on top of the ci2 merge; whole runs win-pc and mini green for both (cli 1532/1557 passed, 0 failed), clippy, fmt, sdk ts 59, py 60.
+
+## secrets: a value iOS cut at 512 UTF-16 units is marked (branch v5/beam, D802)
+
+`--json snapshot` showed the part of a `--secret` before iOS's cut. A value of exactly 512 units now ends with `…` where an iOS tree is read (`RawTree::from_ios_json`: Simulator, runner, the tier with nothing installed, alerts), flagged `CUT`; what compares or retypes a value takes it without the mark. `ios-runner` is unchanged: the emoji across units 511 and 512 is hunt-ios's, and the mark expects it to hand over 512 units with U+FFFD in place of the half.
+
+Red then green on win-pc. Before the mark: `secret_property::` 3 of 4 failed (`step 0 (a read of a value iOS cut): the reply holds the secret Cu0Qz7kW`), and 2 of 5 `cut_values::`. With the mark alone all 5 `cut_values::` failed (512 typed read as unverified, set mode wrote `…` into the field, `set` retyped, `assert value` failed). Fixed: `cut_values`, `secret_property` and `beam` 38 passed, 1 ignored. `breaks.py B19-a-value-ios-cut-is-not-marked`: 3 of 4 `secret_property::` failed.
+
+Live, one iOS 26.5 Simulator this run created and deleted (Mac mini), the build without the mark and with it, translator and XCTest: a 20-character secret from character 500 of an address, in Safari's open field. `--json snapshot` 12 of 20 shown before, `•••…` and `CUT` after. Neither build showed its first 4 characters in `snapshot`, `find`, `check`, the replies of `open`, `tap`, `save`, `why`, or any of the 1,970 files under the home (full trace, saved steps, `why` page). Translator, both builds: 512 typed `verified`; `check --equals` with the 512 iOS gave passed; a cut value replaced by a short one `verified`.
+
+Found, older than the mark, same on both builds, not fixed (QUEUE): `type --secret --append` into Safari's field holding a 600-character address lost the 81 characters past unit 512 and answered `ok` (a local server was asked for 527); typing 600 characters there is refused after 528.
+
+Whole runs on 4c313453 (v0.2.0 01299c29 merged): win-pc (`phonedriver`, `-core`, `-android`, `-video`) 2699 passed, 0 failed, 107 ignored; Mac mini (`phonedriver`, `-ios`) 2349 passed, 0 failed, 123 ignored; clippy `-D warnings` clean on both; `cargo fmt --all --check` clean; node 29 of 29.
+
+Not run: any physical device, so no iPhone's value was measured.
+- 02:47 merge: beam cut marking (a1ea1f5f, D802: an iOS value of 512 UTF-16 units is marked cut, so a secret split by the cut is masked; property case and break B19) into v0.2.0; tree equals the branch head, whose whole runs passed on 01299c29 (win-pc 2699, mini 2308+, 0 failed).

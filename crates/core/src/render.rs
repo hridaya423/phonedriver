@@ -790,7 +790,10 @@ fn second_text(e: &Element, max: usize) -> Option<String> {
         let Some(label) = e.label.as_deref().map(bare) else {
             return false;
         };
-        let value = bare(value);
+        let value = match value.strip_suffix('…') {
+            Some(read) if e.state.contains(ElementState::CUT) => bare(read),
+            _ => bare(value),
+        };
         label == value
             || (!e.role.is_text_entry()
                 && value.chars().count() >= CUT_VALUE
@@ -1721,6 +1724,22 @@ mod tests {
         let first = text.lines().find(|l| l.starts_with("@e1 ")).unwrap();
         assert!(first.ends_with("chars)\""), "{text}");
         assert!(text.contains("textbox \"Search\" \"Sea\""), "{text}");
+    }
+
+    #[test]
+    fn a_value_ios_cut_at_512_units_still_repeats_the_label_it_starts() {
+        let body = "abcdefghij".repeat(60);
+        let r = RawTree::from_ios_json(&format!(
+            r#"{{"nodes":[{{"p":-1,"cls":"XCUIElementTypeStaticText","text":"{body}","sd":"{}","b":[0,100,400,140],"f":"vVe"}}]}}"#,
+            &body[..512]
+        ))
+        .unwrap();
+        let nodes = prune(&r);
+        let refs = RefTable::default().assign(&r, &nodes);
+        let text = Rendered::build(nodes, &refs, header())
+            .text(&Filters::default())
+            .unwrap();
+        assert_eq!(text.matches("\"abcdefghij").count(), 1, "{text}");
     }
 
     #[test]
