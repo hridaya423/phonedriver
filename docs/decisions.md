@@ -8276,3 +8276,13 @@ A restarted app said so on both; a baseline of an app that was not running said 
 **Choice.** A tree with no front window counts as unread only when the scope withheld no window of a named app. With one withheld, something else is in front.
 
 **Evidence.** The test with a scoped daemon and an app outside the scope in front failed with `no run of the program`, and passes.
+
+## D786. An app is gone after one look at another app, once a second has passed (2026-12-03, #62, amends D732)
+
+**Seen** on an API 37 emulator on a Windows PC: `watch-phone --on app:` fired 1 time in 10 (3 in 10 under an app scope), the testbed leaving for the home screen for 2 s each time. Logging every look showed why: the first read of the home screen took 1.5 to 1.9 s, so the absence held one look, and D732 asks for two. The same run had fired 10 times in 10 on two other emulators, whose reads were quick.
+
+**Choice.** For an app, a look that finds another app in front is enough to fire again, once a second or more has passed since yours was last seen. Two looks in a row still do at any time. A text keeps the two looks.
+
+**Why the difference.** A look at the app in front that is not unread names something else there. A text that is not found may only be a window caught while it opens and lists nothing.
+
+**Evidence.** The unit test of this rule failed before it and passes. Live results are under D787.
