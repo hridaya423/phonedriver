@@ -90,6 +90,8 @@ pub struct AndroidDevice {
     net: devtools::Follower,
     trees: crate::treecache::TreeMemo,
     zones: crate::zones::Zones,
+    /// How far down a hidden display's own status bar reached on the last tree read.
+    hidden_bar: std::sync::Mutex<Option<f32>>,
     late_key: std::sync::atomic::AtomicBool,
     placed: std::sync::atomic::AtomicBool,
     aim: std::sync::Mutex<Option<(Vec<i32>, std::time::Instant)>>,
@@ -195,6 +197,7 @@ impl AndroidDevice {
             video,
             farewell,
             zones: crate::zones::Zones::default(),
+            hidden_bar: Default::default(),
             late_key: std::sync::atomic::AtomicBool::new(false),
             placed: std::sync::atomic::AtomicBool::new(false),
             aim: std::sync::Mutex::new(None),
@@ -704,6 +707,7 @@ impl Device for AndroidDevice {
         let mut tree = self.trees.accept(held, &reply, self.density)?;
         tree.screen_off = reply["off"].as_bool().unwrap_or(false);
         if self.hidden_display.is_some() {
+            *self.hidden_bar.lock().unwrap_or_else(|e| e.into_inner()) = tree.status_bar;
             phonedriver_core::taken::leave_out_taskbar(&mut tree);
         } else {
             phonedriver_core::taken::leave_out_navigation_bar(&mut tree);
@@ -811,7 +815,8 @@ impl Device for AndroidDevice {
 
     async fn gesture_zones(&self) -> Vec<Rect> {
         if self.hidden_display.is_some() {
-            return Vec::new();
+            let bar = *self.hidden_bar.lock().unwrap_or_else(|e| e.into_inner());
+            return crate::zones::hidden(bar, self.info.screen.w);
         }
         let nav = match self.zones.heard() {
             Some(nav) => Some(nav),

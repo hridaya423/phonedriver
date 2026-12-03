@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A tap on a lane no longer lands in the lane's status bar** (Android, D920): a button or field half under it answered `ok` or failed to take text, and the app got nothing.
 - **A snapshot right after a screen change no longer answers with the old screen read from pixels** (D919): in Android three-button navigation, `snapshot --no-settle` after opening or leaving a screen listed only `(ocr)` lines, 23 of 24 times on a loaded emulator. It now waits up to 2 s for the app's elements, so a screen that never has any takes that long with `--no-settle` too.
 - **A tap by name can no longer press a payment or delete button that lies over the element** (D944): on a web page whose header holds `Pay $5.00`, `tap` on a field under the header pressed it with no question. The guard now asks about a guarded button that holds the point to be touched.
 - **A web page's fixed header is treated as a bar** (D941): a `tap` that finds nothing no longer says the page went back when only the header and foot stayed put, and a tap on an element slid under the header is refused with the scroll that frees it, where the page says it has scrolled (Chrome does; the Android WebView tried does not).

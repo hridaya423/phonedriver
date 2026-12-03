@@ -10116,3 +10116,13 @@ Median of a retype into a focused field on an API 37 emulator, build before and 
 **Limits.** `snapshot --no-settle` of a screen that never lists anything (a game, a canvas) takes 2 s longer. A screen that stays unlisted longer than 2 s is read from pixels as before, and the lines are marked `(ocr)`. `find` and `check` are not changed.
 
 **Proof.** `-p phonedriver --test all daemon::a_snapshot_waits_for_a_tree_that_lists_nothing_for_a_moment` and `daemon::a_snapshot_of_a_screen_that_stays_unlisted_answers_after_a_few_seconds`, red then green. Live, emulator-5558, guest load 9 to 15 from busy loops, old and new build in turn, snapshots right after opening and leaving the testbed's second activity: three-button navigation 23 of 24 read from pixels before, 0 of 24 after (mean after Back 2.7 s before, 0.8 s after); gesture navigation 0 of 32 either way.
+
+## D920. A tap on a lane keeps out of the lane's own status bar (2026-12-03, amends D264)
+
+**Observed** (API 37 emulator, a lane). A lane's display shows a status bar of its own, 52 points high, which takes a touch. `tap "Top button"` on a button half under it answered `ok … no change` and the app got nothing, 3 of 3; a point at y 53 reached the app and one at y 50 did not. `type --into` the field beside it failed 8 of 8, since its tap never focused it. On the phone's own screen the same taps are moved below the bar by the gesture areas (D264); a lane reported none.
+
+**Choice.** A hidden display's gesture area is the status bar the agent reports with its tree (`bar`), across the top.
+
+**Limits.** API 37 emulator only. An element wholly inside a lane's bar is refused as under a gesture area. A point given as `x,y` is not moved.
+
+**Proof.** `-p phonedriver-android --lib zones::tests::a_hidden_displays_own_status_bar`, red then green. Live, emulator-5558, lane `+a`, the testbed's `edgebars`: after, `tap "Top button"` reached the app by its log 5 of 5 and `type --into "Top field"` 5 of 5 verified and logged.
