@@ -6697,8 +6697,7 @@ const KEEP_STILL: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// Compares the screen after step `n` with the screenshot `dir` keeps for it, or keeps it there when there is none.
 /// The keyboard, the toasts and a heads-up notification either of the two shows are left out of both (decisions D739
-/// and D745). A failure comes with the
-/// hint for it.
+/// and D745), and each caret is painted over where it is (D854). A failure comes with the hint for it.
 async fn screen(
     client: &mut Client,
     with: &(dyn Fn(Value) -> Value + Sync),
@@ -6720,13 +6719,17 @@ async fn screen(
     let (bar, strip) = (first.bar, first.strip);
     let still = |a: &Shot, b: &Shot| {
         let skip = left_out(&a.transient, &b.transient, strip);
-        crate::compare::still_without(&a.png, &b.png, bar, &skip)
+        let (first, second) =
+            crate::compare::without_carets(&a.png, &a.transient, &b.png, &b.transient);
+        crate::compare::still_without(&first, &second, bar, &skip)
             .map_err(|e| local(format!("its screen cannot be compared with itself: {e}")))
     };
     let Some(kept) = kept else {
         let (before, first) = at_rest(first, &mut Phone { client, with }, still).await?;
         // A toast on both of two equal pictures was up when the first one's areas were asked for.
-        let areas = both(&before.transient, &first.transient);
+        let mut passing = before.transient;
+        passing.retain(|t| !a_caret(t));
+        let areas = both(&passing, &first.transient);
         std::fs::create_dir_all(dir)
             .and_then(|()| {
                 std::fs::write(&path, crate::compare::with_transient(&first.png, &areas))
@@ -6736,7 +6739,8 @@ async fn screen(
     };
     let compare = |now: &Shot| {
         let skip = left_out(&recorded, &now.transient, strip);
-        crate::compare::compare_without(&kept, &now.png, bar, &skip).map_err(|e| {
+        let (was, is) = crate::compare::without_carets(&kept, &recorded, &now.png, &now.transient);
+        crate::compare::compare_without(&was, &is, bar, &skip).map_err(|e| {
             local(format!(
                 "its screen cannot be compared with {}: {e}",
                 path.display()
@@ -6799,9 +6803,15 @@ fn left_out(
     let rect = |x, y, w, h| phonedriver_core::geometry::Rect { x, y, w, h };
     a.iter()
         .chain(b)
+        .filter(|t| !a_caret(t))
         .map(|t| rect(t.x, t.y, t.w, t.h))
         .chain(strip.map(|end| rect(0.0, end as f32, f32::MAX, f32::MAX)))
         .collect()
+}
+
+/// A caret is painted over in the picture that has it ([`crate::compare::without_carets`]), not left out of both.
+fn a_caret(t: &Transient) -> bool {
+    [crate::compare::CARET, crate::compare::EMPTY_FIELD].contains(&t.kind.as_str())
 }
 
 fn both(a: &[Transient], b: &[Transient]) -> Vec<Transient> {
@@ -6825,6 +6835,9 @@ fn named(kept: &[Transient], now: &[Transient]) -> Vec<String> {
         if has(kept, kind) || has(now, kind) {
             out.push(kind.to_string());
         }
+    }
+    if kept.iter().chain(now).any(a_caret) {
+        out.push("caret".to_string());
     }
     out
 }

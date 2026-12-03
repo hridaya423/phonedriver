@@ -83,6 +83,8 @@ final class Ops {
                 return Posted.read();
             case "calendar_names":
                 return Names.of(q.isNull("package") ? null : q.getString("package"));
+            case "caret":
+                return Accessibility.caret();
             case "state":
                 return DeviceState.state();
             case "power":
