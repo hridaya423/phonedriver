@@ -9316,3 +9316,4 @@ Not done: nothing was run on the test iPhone. It answered `devicectl` over the l
 - coredevice-3 merged (D841, D842, D891, D921-D924): farm-test win 2847 passed 0 failed, both clippys, SDKs 4/59/60; mini 2461 passed 0 failed, clippy clean.
 
 **After merging v0.2.0 `d619d0bf`** (`hunt-android` round 7; the changelog, decisions and progress conflicted), `6f3a5390`: win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android`, `--test-threads=4`: 2,772 passed, 0 failed, 110 ignored; workspace clippy `-D warnings` clean. The Mac mini was not run again on this tree.
+- hunt-ios round 20 merged (D882, D893-D896): farm-test win 2850 passed 0 failed, both clippys, SDKs; mini 2467 passed 0 failed, clippy clean.
