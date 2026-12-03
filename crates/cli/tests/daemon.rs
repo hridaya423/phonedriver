@@ -1386,6 +1386,37 @@ async fn an_android_send_is_refused_while_another_window_of_the_app_keeps_input_
     }
 }
 
+/// A window's text is quoted whole or not at all: a part of it could hold part of a secret, which the reply's mask,
+/// searching for whole secrets, would let through (decision D948).
+#[tokio::test(start_paused = true)]
+async fn an_android_refusal_never_quotes_a_part_of_the_other_windows_text() {
+    let long = format!("Share the recovery phrase {} with care", "tulip ".repeat(8));
+    let mut tree = field_and_dialog_tree(Some(2));
+    for n in &mut tree.nodes {
+        if n.label.as_deref() == Some("Rename") {
+            n.label = Some(long.clone());
+        }
+    }
+    let (source, fake) =
+        FakeSource::of(FakeDevice::new(vec![tree]).with_id("android:emulator-5554"));
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.keys_stay_in_window(2);
+    let e = err(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "type", "text": "mine", "into": {"text": "Email"}}}),
+    )
+    .await;
+    assert!(
+        e.message.contains(
+            "input focus is in another window of com.example, so the field cannot get the keys"
+        ),
+        "{e:?}"
+    );
+}
+
 /// A window the tap for a field brought up was not beside the field when the call aimed at it, so the keys may go
 /// there, as to a search screen or a sheet; and a `type` with no target aims at no window.
 #[tokio::test(start_paused = true)]

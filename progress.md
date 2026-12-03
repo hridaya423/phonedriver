@@ -9438,6 +9438,7 @@ Done. D948: on Android, a send aimed at a field is refused, naming the window, w
 
 Evidence, all this session, API 37 emulators on win-pc, judged by the testbed's `PUTB` log:
 - Red then green on three tests in `daemon.rs`; `--test all daemon::` 418 passed, workspace clippy clean (Mac mini).
+- Found in review of the diff: the refusal quoted the other window's text cut to 40 characters, which could carry part of a secret past the mask. Now quoted whole, at most 60 characters, or not at all; `an_android_refusal_never_quotes_a_part_of_the_other_windows_text` red then green.
 - Dialog that lets touches through (`-tab behind`, `beside_name` and `beside_ask`): 30/30 sends aimed at the covered field refused, nothing written; with the check switched off in the same sitting, 5/5 sends behind the dialog with a field wrote into it.
 - Fields that open a window (new `-tab opens`): 16/16 landed in the new window's field with the check on and off; Settings' search bar 3/3. `dead_field`: both refusals in D949's words, nothing logged.
 - Ordinary fields (plain, multiline, web view, Compose, search, Settings) and the modal dialog cases answered as before.
