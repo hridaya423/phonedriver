@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A permission prompt that changes mid-read no longer fails the call** (iOS, D848): a first `launch Calendar` answered `connection error` with Calendar up.
 - **A screen that turned says so** (D847): a reply after `press landscape` could list a few changed lines, or say nothing changed, without the new size.
 - **An emoji in a long iOS field no longer makes its screen unreadable** (D845): where iOS cut the field's text at 512 characters through the middle of an emoji, every read through XCTest answered `disconnected` until the field closed.
 - **A read of a Simulator that is shutting down answers `disconnected` at once** (D844): it asked for the app in front for 10 s first.

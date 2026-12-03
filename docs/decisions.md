@@ -9051,4 +9051,20 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Choice.** A reply after an action is a full view, with its device line, whenever the screen's size differs from the one last told; no earlier screen is offered as `back` across it. Waits and the other readers of a diff are as before.
 
-**Proof.** `daemon::a_screen_that_turned_is_told_in_full_with_its_new_size`, red then green. Live (the same Simulator): see D847 in `progress.md`.
+**Proof.** `daemon::a_screen_that_turned_is_told_in_full_with_its_new_size`, red then green.
+
+## D848. A read that loses an element of an alert is made again (2026-12-03)
+
+**Found** (new iPhone 17 Pro Simulator, iOS 26.5, Mac mini). The first `launch Calendar` answered `connection error: runner tree: Failed to get matching snapshot: No matches found for Element at index 2` although Calendar was up with its notification prompt. The runner reads SpringBoard's alerts one element query at a time, so a prompt that changes between two fails the whole read. 1 time; 4 more first launches on the erased Simulator answered.
+
+**Choice.** That error joins the ones a read waits through while an app is not readable yet, for the same 5 s (15 s after a launch).
+
+**Proof.** `map::tests::a_read_of_an_app_that_starts_or_crashed_is_told_apart_from_a_lost_runner` with the observed text, red then green. The live race did not come back.
+
+## D849. iOS 27 Simulators: a translator read right after a boot leaves it with no front app (seen 2026-12-03, not changed)
+
+**Found** (`xcrun simctl boot` then `bootstatus`, iPhone 17 Pro, iOS 27.0, MacBook, load 3 to 13). Asked as soon as `bootstatus` returned, the accessibility translator (D156) answered `no frontmost application` then and for as long as asked: 91 s in 3 of 3 boots with one `simio`, 60 s with a new process for each ask, and at 40 and 60 s after one early ask in 2 of 2. With the first ask at 10 s or 20 s after `bootstatus` it answered, 4 of 4. Nothing tried afterwards repaired it: the accessibility notification, each of the three accessibility keys off and on, launching Settings. So a first `snapshot` there takes about 25 s (D795's 10 s, then the runner) and the session stays on XCTest, which reads normally. D795 does not help on iOS 27; D797, D844 and D846 held there.
+
+**Not changed.** Waiting before the first ask needs a measure of how old a boot is and a safe age under load; one quiet MacBook does not give it.
+
+**Reopen if** a signal that the translator is ready is found, or the age is measured under load.
