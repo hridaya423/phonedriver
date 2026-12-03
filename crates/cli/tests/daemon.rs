@@ -11612,6 +11612,168 @@ async fn a_tap_on_a_row_the_home_area_covers_whole_is_refused_with_the_reason() 
     assert!(starts(&fake).is_empty(), "{:?}", fake.calls());
 }
 
+/// A web form in a full-screen page whose checkbox lies wholly inside the left Back area, as Chrome draws one at the
+/// body's default margin (API 37 emulator).
+fn left_edge_checkbox(top: i32) -> RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,0,360,800],"f":"vVeS","a":["scroll_down","scroll_up"],"coll":{{"rows":1000,"cols":1}}}},
+        {{"p":1,"w":1,"cls":"android.widget.CheckBox","desc":"Send me news","b":[11,{top},29,{}],"f":"vVec","a":["tap"]}},
+        {{"p":1,"w":1,"cls":"android.widget.TextView","text":"Footer {top}","b":[40,600,360,630],"f":"vVe"}}]}}"#,
+        top + 18
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// D976: the hint was `phonedriver scroll up`, which cannot move anything out of a strip down the side; in Chrome it
+/// pulled the page to refresh and the filled form was lost.
+#[tokio::test(start_paused = true)]
+async fn a_checkbox_in_a_side_back_area_is_refused_with_the_point_to_tap_and_no_scroll() {
+    for action in [
+        tap_text("Send me news"),
+        scroll(json!({"until": {"text": "Send me news"}})),
+        json!({"action": {"kind": "set", "fields": [{"field": {"text": "Send me news"}, "value": "on"}]}}),
+    ] {
+        let (source, fake) = FakeSource::with(vec![left_edge_checkbox(365)]);
+        fake.set_gesture_zones(&BACK_AREAS);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let said = match d.call("default", "act", action.clone()).await {
+            Err(e) => format!(
+                "{}\n{}",
+                e.message,
+                e.data["hint"].as_str().unwrap_or_default()
+            ),
+            Ok(r) => format!(
+                "{}\n{}",
+                r["stopped"]["error"]["message"]
+                    .as_str()
+                    .unwrap_or_default(),
+                r["stopped"]["error"]["data"]["hint"]
+                    .as_str()
+                    .unwrap_or_default()
+            ),
+        };
+        assert!(
+            said.contains("under the system gesture area"),
+            "{action}: {said}"
+        );
+        assert!(
+            said.contains("`phonedriver tap 20,374`"),
+            "{action}: {said}"
+        );
+        assert!(!said.contains("phonedriver scroll"), "{action}: {said}");
+        assert!(starts(&fake).is_empty(), "{action}: {:?}", fake.calls());
+    }
+}
+
+/// D976: a search that scrolls such a checkbox onto the screen stops there. Pulling on would scroll it away again and
+/// could never bring it out of the side strip.
+#[tokio::test(start_paused = true)]
+async fn a_search_stops_at_a_checkbox_it_scrolled_into_a_side_back_area() {
+    let pages = vec![
+        row_pages(&[("Name", 100), ("Email", 200)]),
+        left_edge_checkbox(365),
+    ];
+    for action in [
+        tap_text("Send me news"),
+        scroll(json!({"until": {"text": "Send me news"}})),
+    ] {
+        let (source, fake) = FakeSource::with(vec![pages[0].clone()]);
+        fake.set_gesture_zones(&BACK_AREAS);
+        turns_pages_unless_in(&fake, pages.clone(), &BACK_AREAS);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let e = err(&d, "default", "act", action.clone()).await;
+        assert!(
+            e.data["hint"]
+                .as_str()
+                .unwrap()
+                .contains("`phonedriver tap 20,374`"),
+            "{action}: {e:?}"
+        );
+        assert_eq!(starts(&fake).len(), 1, "{action}: {:?}", fake.calls());
+    }
+}
+
+/// Settings' search after a query with no results: the focused field holds the query, and a line of plain text under
+/// it repeats it.
+fn no_results_under_a_focused_field(button: bool) -> RawTree {
+    let (cls, actions) = if button {
+        ("android.widget.Button", r#","a":["tap"]"#)
+    } else {
+        ("android.widget.TextView", "")
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"zzqqx","b":[16,60,344,110],"f":"vVeFE","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"{cls}","text":"No results for zzqqx","b":[16,200,344,240],"f":"vVe"{actions}}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// D977: on a session's first call `type --into` this text appended to the focused field and answered `typed into`
+/// the text; later calls said to tap the text again, which can never give a field focus.
+#[tokio::test(start_paused = true)]
+async fn text_for_a_line_that_is_no_field_sends_nothing_and_names_the_field() {
+    for action in [
+        json!({"kind": "type", "text": "wifi", "into": {"text": "zzqqx"}}),
+        json!({"kind": "clear", "target": {"text": "zzqqx"}}),
+    ] {
+        for seen in [false, true] {
+            let (source, fake) = FakeSource::with(vec![no_results_under_a_focused_field(false)]);
+            let (d, _home) = daemon(source);
+            if seen {
+                ok(&d, "default", "snapshot", json!({})).await;
+            }
+            let e = err(&d, "default", "act", json!({"action": action.clone()})).await;
+            assert!(
+                e.message.contains("is not a text field") && e.message.contains("textbox"),
+                "{action} {seen}: {e:?}"
+            );
+            assert!(!e.message.contains("tap @e2 again"), "{e:?}");
+            assert!(
+                fake.calls().is_empty(),
+                "{action} {seen}: {:?}",
+                fake.calls()
+            );
+        }
+    }
+}
+
+/// D977: a button may open a field, so it is tapped; when focus stays where it was, nothing is typed into the field
+/// that kept it, on a session's first call as on a later one.
+#[tokio::test(start_paused = true)]
+async fn text_for_a_button_that_opens_no_field_is_not_typed_into_the_field_that_kept_focus() {
+    for action in [
+        json!({"kind": "type", "text": "wifi", "into": {"text": "No results"}}),
+        json!({"kind": "clear", "target": {"text": "No results"}}),
+    ] {
+        for seen in [false, true] {
+            let (source, fake) = FakeSource::of(
+                FakeDevice::new(vec![no_results_under_a_focused_field(true)])
+                    .with_id("android:emulator-5554"),
+            );
+            let (d, _home) = daemon(source);
+            if seen {
+                ok(&d, "default", "snapshot", json!({})).await;
+            }
+            let e = err(&d, "default", "act", json!({"action": action.clone()})).await;
+            assert!(
+                e.message.contains("is not a text field") && !e.message.contains("again, then"),
+                "{action} {seen}: {e:?}"
+            );
+            assert!(
+                !fake.calls().iter().any(|c| matches!(c, Call::Text(_))),
+                "{action} {seen}: {:?}",
+                fake.calls()
+            );
+        }
+    }
+}
+
 fn row_pages(rows: &[(&str, i32)]) -> RawTree {
     let mut nodes = vec![
         r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
@@ -13087,4 +13249,215 @@ async fn text_for_a_field_still_under_the_keyboard_is_not_typed_and_nothing_is_t
         [Call::Button(phonedriver_core::device::Button::Back)],
         "it tried to hide the keyboard, which stayed, and neither tapped nor typed"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn health_on_a_screen_that_stopped_drawing_says_it_is_still_and_not_off() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, _home) = daemon(source);
+    fake.push_frame(big_frame(1));
+    let r = ok(&d, "doctor", "health", json!({})).await;
+    assert!(r["frames_ms"].is_null(), "{r}");
+    assert_eq!(r["still"], true, "{r}");
+    fake.set_screen(screen(false, false, false));
+    let r = ok(&d, "doctor", "health", json!({})).await;
+    assert_ne!(
+        r["still"], true,
+        "a screen that is off is not called still: {r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_launch_that_leaves_the_apps_own_search_screen_in_front_is_the_app_in_front() {
+    let settings = AppId("com.android.settings".into());
+    let search = AppId("com.google.android.settings.intelligence".into());
+    let (source, fake) = FakeSource::with(vec![tree(&["Search settings"])]);
+    fake.install(&[("com.android.settings", "Settings")]);
+    fake.set_foreground(Some(search.clone()));
+    fake.set_launch_takes(10_000);
+    fake.set_shows_within(settings, search);
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "launch", "app": "Settings"})),
+    )
+    .await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("launched Settings") && !summary.contains("not in front"),
+        "{summary}"
+    );
+}
+
+fn web_order_form(date: &str) -> RawTree {
+    let date = if date.is_empty() {
+        String::new()
+    } else {
+        format!(r#""text":"{date}","#)
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.android.chrome","bounds":[0,0,1080,2424]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,1080,2424],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.webkit.WebView","text":"Order form","b":[0,289,1080,2361],"f":"vVeF"}},
+        {{"p":1,"w":1,"cls":"android.view.View","text":"Size","b":[21,619,102,672],"f":"vVe"}},
+        {{"p":1,"w":1,"cls":"android.view.View","hint":"Size","id":"size","rd":"menu pop up button","text":"Medium","b":[21,669,207,722],"f":"vVex","a":["tap"]}},
+        {{"p":1,"w":1,"cls":"android.view.View","text":"Delivery date","b":[21,766,291,819],"f":"vVe"}},
+        {{"p":1,"w":1,"cls":"android.widget.DatePicker","hint":"Delivery date","id":"date","rd":"date picker",{date}"b":[21,816,388,877],"f":"vVeF","a":["tap"]}},
+        {{"p":1,"w":1,"cls":"android.widget.CheckBox","id":"news","text":"Send me news","b":[28,1134,76,1181],"f":"vVe","a":["tap"]}},
+        {{"p":1,"w":1,"cls":"android.widget.Button","text":"Pay","b":[21,1236,320,1297],"f":"vV","a":["tap"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 2.625 }).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_web_select_and_a_web_date_field_read_as_what_they_hold_and_not_as_their_names() {
+    let (source, fake) = FakeSource::with(vec![web_order_form("2026-12-18")]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    for (field, holds) in [("Size", "Medium"), ("Delivery date", "2026-12-18")] {
+        let r = ok(
+            &d,
+            "default",
+            "check",
+            json!({"target": {"text": field}, "equals": holds}),
+        )
+        .await;
+        assert!(r.to_string().contains(holds), "{r}");
+        let r = ok(
+            &d,
+            "default",
+            "act",
+            act_with(
+                json!({"kind": "set", "fields": [{"field": {"text": field}, "value": holds}]}),
+            ),
+        )
+        .await;
+        assert_eq!(r["fields"][0]["already"], true, "{field}: {r}");
+    }
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_empty_web_date_field_does_not_read_as_its_name() {
+    let (source, _fake) = FakeSource::with(vec![web_order_form("")]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(
+        &d,
+        "default",
+        "check",
+        json!({"target": {"text": "Delivery date"}, "equals": "Delivery date"}),
+    )
+    .await;
+    assert!(!e.message.contains("= \"Delivery date\""), "{e:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_screen_a_failed_call_comes_back_with_keeps_a_web_checkbox_read_from_the_picture() {
+    let white = phonedriver_video::frame_store::Frame::from_i420(
+        412,
+        924,
+        vec![235; 412 * 924],
+        vec![128; 412 * 924 / 4],
+        vec![128; 412 * 924 / 4],
+    );
+    let picture = phonedriver_core::device::Image {
+        width: 412,
+        height: 924,
+        format: phonedriver_core::device::ImageFormat::Png,
+        bytes: phonedriver_video::image::encode_png(&white, 1.0).unwrap(),
+    };
+    let (source, _fake) =
+        FakeSource::of(FakeDevice::new(vec![web_order_form("")]).with_screenshot(picture));
+    let (d, _home) = daemon(source);
+    let first = ok(&d, "default", "snapshot", json!({})).await;
+    assert!(
+        first["text"]
+            .as_str()
+            .unwrap()
+            .contains("checkbox \"Send me news\" off"),
+        "{first}"
+    );
+    let e = err(
+        &d,
+        "default",
+        "act",
+        act_with(json!({"kind": "set", "fields": [{"field": {"text": "Receipt"}, "value": "on"}]})),
+    )
+    .await;
+    let screen = e.data["screen"].as_str().unwrap_or_default();
+    assert!(!screen.contains("Send me news"), "set: {screen}");
+    let r = ok(
+        &d,
+        "default",
+        "batch",
+        json!({"steps": [{"kind": "tap", "target": {"text": "Receipt"}}]}),
+    )
+    .await;
+    assert!(
+        !r["observation"]["text"]
+            .to_string()
+            .contains("Send me news"),
+        "batch: {r}"
+    );
+    let r = ok(
+        &d,
+        "default",
+        "wait",
+        json!({"condition": {"appears": {"role": null, "text": "Pay"}}, "timeout_ms": 100}),
+    )
+    .await;
+    assert!(
+        !r["observation"]["text"]
+            .to_string()
+            .contains("Send me news"),
+        "wait: {r}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_straight_apostrophe_finds_a_button_named_with_a_curly_one() {
+    let (source, fake) = FakeSource::with(vec![tree(&["Don\u{2019}t allow"])]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    ok(&d, "default", "act", tap_text("Don't allow")).await;
+    assert_eq!(fake.calls().len(), 1, "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_on_text_a_field_holds_says_to_use_the_field_and_scrolls_nowhere() {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,90,360,800],"f":"vVeS","a":["scroll_down"]},
+        {"p":1,"w":1,"cls":"android.widget.EditText","hint":"Greeting","text":"hello","b":[0,100,360,150],"f":"vVeE","a":["tap","set_text"]},
+        {"p":1,"w":1,"cls":"android.widget.Button","text":"Save","b":[0,300,360,350],"f":"vVe","a":["tap"]}]}"#;
+    let tree = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+    let (source, fake) = FakeSource::with(vec![tree]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(&d, "default", "act", tap_text("hello")).await;
+    let hint = e.data["hint"].as_str().unwrap();
+    assert!(
+        hint.starts_with("A field holds that text") && !hint.contains("scroll"),
+        "{hint}"
+    );
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn net_clean_where_only_a_web_pages_requests_are_seen_checks_nothing_on_a_native_screen() {
+    let (source, fake) =
+        FakeSource::of(FakeDevice::new(vec![tree(&["One"])]).with_requests_from_pages_only());
+    let (d, _home) = daemon(source);
+    let e = err(&d, "default", "assert", json!({"that": "net-clean"})).await;
+    assert!(
+        e.message.contains("no web page") && e.message.contains("Nothing was checked"),
+        "{}",
+        e.message
+    );
+    fake.set_tree(web_order_form(""));
+    let r = ok(&d, "default", "assert", json!({"that": "net-clean"})).await;
+    assert!(r["summary"].as_str().unwrap().contains("0 seen"), "{r}");
 }

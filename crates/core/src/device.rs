@@ -558,6 +558,10 @@ pub trait Device: Send + Sync {
     fn requests(&self) -> Option<std::sync::Arc<crate::requests::Requests>> {
         None
     }
+    /// Whether the only requests this device sees are those of a web page (decision D987).
+    fn requests_from_pages_only(&self) -> bool {
+        false
+    }
     /// What `app` drew since the counters were last reset, and the memory it holds now (decision D445). With `reset`
     /// the frame counters start again after the read, so the next read counts the frames of what comes between.
     async fn perf(&self, _app: &AppId, _reset: bool) -> Result<crate::perf::Reading> {
@@ -706,6 +710,11 @@ pub trait Device: Send + Sync {
     /// Brings `app` to the front. With `fresh` it opens on its first screen, whatever screens its task still holds.
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()>;
     async fn foreground(&self) -> Result<Option<AppId>>;
+    /// Whether `front`, another app than `app`, shows a screen that `app` opened in its own task: `app` is then in
+    /// front (decision D979).
+    async fn shows_within(&self, _app: &AppId, _front: &AppId) -> Result<bool> {
+        Ok(false)
+    }
     /// The app the system's Home goes to, so a reply can name it the home screen; `None` where the device does not say.
     async fn home_app(&self) -> Result<Option<AppId>> {
         Ok(None)

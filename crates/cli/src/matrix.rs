@@ -773,11 +773,12 @@ fn report(
             .as_deref()
             .map(|s| format!(" · {s}"))
             .unwrap_or_default();
-        lines.push(format!(
-            "failed {}{dev}: {}{shot}",
-            o.cell.id,
-            o.failed.as_deref().unwrap_or_default()
-        ));
+        let why = o.failed.as_deref().unwrap_or_default();
+        let next = match why.ends_with(crate::commands::ANOTHER_BUILD) {
+            true => "; install that build again, or save the steps on this one",
+            false => "",
+        };
+        lines.push(format!("failed {}{dev}: {why}{next}{shot}", o.cell.id));
     }
     for f in &found {
         let kind = if f.kind == LAYOUT_UNCHECKED {
@@ -975,6 +976,34 @@ mod tests {
             said.contains(" 3 layout findings\n")
                 && said.find("Offer").unwrap() < said.find("Show alert").unwrap()
                 && !said.contains("--all"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_run_refused_for_another_build_says_what_to_do_about_it() {
+        let cell = Cell {
+            id: "dark".to_string(),
+            pairs: Vec::new(),
+            locale: None,
+            persona: None,
+        };
+        let outcome = Outcome {
+            cell: cell.clone(),
+            failed: Some(
+                "a.steps was saved on dev.x 1 (1), and 2 (1) is installed: its screens may differ"
+                    .into(),
+            ),
+            shot: None,
+            seen: Vec::new(),
+        };
+        let mut args = persona_args(PathBuf::from("a.steps"), &[], &[]);
+        args.axes = vec![("theme", vec!["dark".into()])];
+        let said = report(&args, &[cell], &[None], &[(None, outcome)], false);
+        assert!(
+            said.contains(
+                "its screens may differ; install that build again, or save the steps on this one"
+            ),
             "{said}"
         );
     }

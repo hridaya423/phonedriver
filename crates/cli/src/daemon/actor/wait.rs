@@ -388,7 +388,8 @@ impl Actor {
             }
             None => {
                 let tree = self.device()?.tree().await?;
-                let rendered = self.build(s, &tree, None);
+                let mut rendered = self.build(s, &tree, None);
+                self.read_checkboxes(&mut rendered, s.last.as_ref()).await?;
                 let observation = Observation {
                     header: rendered.header.clone(),
                     text: String::new(),
@@ -1022,12 +1023,13 @@ impl Actor {
             reads += 1;
             let front = taken::front(&tree, self.screen_size());
             let began = began.get_or_insert_with(|| front.clone());
-            let rendered = self.build(s, &tree, None);
+            let mut rendered = self.build(s, &tree, None);
             let found = matches!(
                 s.seek(target, &rendered, None, true),
                 Ok(_) | Err(Error::Ambiguous { .. })
             );
             if found == present {
+                self.read_checkboxes(&mut rendered, s.last.as_ref()).await?;
                 let (kind, text) = answer(s, &rendered);
                 let changed = kind == Kind::Full || !text.is_empty();
                 let what = describe(target);

@@ -745,6 +745,10 @@ impl Device for AndroidDevice {
         Some(self.net.requests())
     }
 
+    fn requests_from_pages_only(&self) -> bool {
+        true
+    }
+
     fn faults(&self) -> Option<watch::Receiver<phonedriver_core::fault::Faults>> {
         crate::agent::crash_push().then(|| self.control.faults())
     }
@@ -1579,6 +1583,14 @@ impl Device for AndroidDevice {
     async fn foreground(&self) -> Result<Option<AppId>> {
         let reply = self.simple(Op::Foreground, json!({"op": "state"})).await?;
         Ok(reply["foreground"].as_str().map(|p| AppId(p.to_string())))
+    }
+
+    async fn shows_within(&self, app: &AppId, front: &AppId) -> Result<bool> {
+        let out = self
+            .adb
+            .shell(&self.serial, "dumpsys activity activities")
+            .await?;
+        Ok(crate::keys::same_app(&out.stdout_text(), &app.0, &front.0))
     }
 
     async fn home_app(&self) -> Result<Option<AppId>> {

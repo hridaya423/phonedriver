@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::element::Ref;
-use crate::geometry::Rect;
+use crate::geometry::{Point, Rect};
 use crate::render::plural;
 
 pub type DeviceId = String;
@@ -547,6 +547,9 @@ pub enum Error {
         behind_keyboard: bool,
         /// The element is on screen but this one (a floating `Toolbar`) covers its center.
         covered_by: Option<String>,
+        /// Where a tap sent as a point reaches it, when no scroll can bring it out of what covers it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tap_at: Option<Point>,
         /// The call hid the keyboard to reach the element before it refused, so the screen has changed
         /// (decision D942).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -672,7 +675,11 @@ fn no_device(
         .map(|d| format!("{} ({})", d.id, d.model))
         .collect::<Vec<_>>()
         .join(", ");
-    format!("no device \"{requested}\"; connected: {list}{unasked}")
+    let lane = match requested.contains('+') && crate::device::lane_of(requested).1.is_none() {
+        true => "; a lane name is 1 to 8 lowercase letters or digits",
+        false => "",
+    };
+    format!("no device \"{requested}\"{lane}; connected: {list}{unasked}")
 }
 
 /// The first six devices that are off, as `iPhone 17 (iOS 26.5)`, and how many more there are.
@@ -832,7 +839,6 @@ impl Error {
             Error::NotFound {
                 held: Some(line),
                 similar,
-                scrolls,
                 looked,
                 ..
             } => {
@@ -840,7 +846,7 @@ impl Error {
                 let held = format!(
                     "A field holds that text: {line}. A text target names an element, not what is typed in it: use its ref, e.g. `type --into {field}`."
                 );
-                if similar.is_empty() && scrolls.is_empty() && looked.is_empty() {
+                if similar.is_empty() && looked.is_empty() {
                     held
                 } else {
                     format!("{held} {}", self.hint_of())
@@ -897,10 +903,10 @@ impl Error {
             Error::NotPicked { .. } => "Set it by hand on the screen below, or cancel it: the picker is still open and nothing was confirmed.".into(),
             Error::Crashed { .. } => "Run `phonedriver snapshot` before you repeat the call: it stopped partway and may have acted. The device connects again on the next call; daemon.log has the failure.".into(),
             Error::DeviceBusy {
+                id,
                 held_by,
                 idle_s,
                 expires_s,
-                ..
             } => {
                 let wait = format!(
                     "Wait for session {held_by} to release it (idle {}, lease expires in {}), or use another device",
@@ -908,7 +914,18 @@ impl Error {
                     span(*expires_s)
                 );
                 match held_by.as_str() {
-                    agent if agent.starts_with("mcp-") => format!("{wait}."),
+                    agent if agent.starts_with("mcp-") => {
+                        let released = format!(
+                            "{wait}. Its agent releases it with the `devices` tool and `release: true`"
+                        );
+                        match id.strip_prefix("android:").map(|_| crate::device::lane_of(id)) {
+                            Some((device, lane)) => {
+                                let other = if lane == Some("b") { "c" } else { "b" };
+                                format!("{released}; `--device {device}+{other}` is a screen of your own beside it (Android 13 or later).")
+                            }
+                            None => format!("{released}."),
+                        }
+                    }
                     "default" => format!("{wait}, or ask the user to run `phonedriver release`."),
                     cli => format!(
                         "{wait}, or ask the user to run `PHONEDRIVER_SESSION={cli} phonedriver release`."
@@ -1061,6 +1078,13 @@ impl Error {
                 scroll_hint.name()
             ),
             Error::OffScreen {
+                tap_at: Some(at), ..
+            } => format!(
+                "Tap its point instead: `phonedriver tap {},{}`. The strip along the side of the screen runs its whole height, so no scroll moves it out.",
+                at.x.round(),
+                at.y.round()
+            ),
+            Error::OffScreen {
                 scroll_hint,
                 covered_by: Some(name),
                 ..
@@ -1136,6 +1160,7 @@ impl Error {
             Error::Refused { detail } if detail.starts_with(crate::device::AIM_CHANGED) => "`snapshot` shows what is over the app; once it is gone, run the same command again.".into(),
             Error::Refused { detail } if detail.contains(STOPPED_ANSWERING) => "`snapshot` shows what is in front now; if Android put its \"isn't responding\" dialog up, its buttons close the app or wait for it.".into(),
             Error::Refused { detail } if detail.contains(TOOK_THE_SCREEN) => "`snapshot` shows what is in front; once the app you meant is there again, run the same command again.".into(),
+            Error::Refused { detail } if detail.starts_with("focus moved to ") => "Run `phonedriver snapshot` to see what is in front; `phonedriver launch` the app you meant, then run the same command again.".into(),
             Error::Refused { detail } if detail.starts_with("the screen turned off") || detail.starts_with("the screen locked") => "Wake the screen (a PIN lock needs the person), then run the same command again.".into(),
             Error::Refused { detail } if detail.contains(ALREADY_SET) => "Check what the message names before you run the command again: the writes it lists as already set were made, the rest were not.".into(),
             Error::Refused { detail } if detail.starts_with("the emulator console asks for a token") => "phonedriver reads the token from `.emulator_console_auth_token` in its home folder (`HOME`, or `USERPROFILE` on Windows). Copy that file from the home folder of the account that started the emulator, or run phonedriver with `HOME` set to that folder, then run the command again.".into(),
@@ -1291,6 +1316,57 @@ mod tests {
         assert!(UserAction::PairForWifi.message().contains("Wi-Fi"));
     }
 
+    #[test]
+    fn a_focus_that_moved_says_how_to_get_back() {
+        let hint = Error::Refused {
+            detail: "focus moved to com.android.mms; nothing was sent".into(),
+        }
+        .hint();
+        assert!(
+            hint.contains("`phonedriver snapshot`") && hint.contains("`phonedriver launch`"),
+            "{hint}"
+        );
+    }
+
+    #[test]
+    fn a_lane_name_that_is_no_lane_name_is_told_what_one_is() {
+        let said = |requested: &str| {
+            Error::NoDevice {
+                requested: Some(requested.into()),
+                connected: vec![DeviceSummary {
+                    id: "android:emulator-5554".into(),
+                    model: "Pixel".into(),
+                    os: String::new(),
+                }],
+                unasked: Vec::new(),
+                off: Vec::new(),
+            }
+            .to_string()
+        };
+        assert!(
+            said("android:emulator-5554+A")
+                .contains("a lane name is 1 to 8 lowercase letters or digits"),
+            "{}",
+            said("android:emulator-5554+A")
+        );
+        assert!(!said("android:nothing").contains("lane"));
+    }
+
+    #[test]
+    fn a_phone_an_mcp_server_holds_says_how_it_is_released_and_offers_a_lane() {
+        let hint = Error::DeviceBusy {
+            id: "android:emulator-5554".into(),
+            held_by: "mcp-39180".into(),
+            idle_s: 3,
+            expires_s: 597,
+        }
+        .hint();
+        assert!(
+            hint.contains("`release: true`") && hint.contains("`--device android:emulator-5554+b`"),
+            "{hint}"
+        );
+    }
+
     fn all_errors() -> Vec<Error> {
         let mut v = vec![
             Error::NoDevice {
@@ -1362,6 +1438,7 @@ mod tests {
                 scroll_hint: Direction::Down,
                 behind_keyboard: false,
                 covered_by: None,
+                tap_at: None,
                 hid_keyboard: false,
             },
             Error::OffScreen {
@@ -1369,6 +1446,7 @@ mod tests {
                 scroll_hint: Direction::Down,
                 behind_keyboard: false,
                 covered_by: Some("Toolbar".into()),
+                tap_at: None,
                 hid_keyboard: false,
             },
             Error::OffScreen {
@@ -1376,6 +1454,7 @@ mod tests {
                 scroll_hint: Direction::Down,
                 behind_keyboard: true,
                 covered_by: None,
+                tap_at: None,
                 hid_keyboard: false,
             },
             Error::Disabled { r#ref: Ref(5) },

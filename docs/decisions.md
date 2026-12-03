@@ -10271,3 +10271,71 @@ Before and after in one sitting, the build without this change against this one:
 **Limits.** Hidden files are still not listed or counted. The count is Android's; the Simulator's photo library lists camera names only.
 
 **Proof.** `-p phonedriver-core --lib files::tests::a_pull_of_a_name`, `-p phonedriver --test all files::a_listing_says_how_many` and `--lib commands::tests::a_listing_names`, red then green. Live, emulator-5558: both replies as above.
+
+## D976. A checkbox in a side strip is answered with its point, not a scroll (2026-12-03, amends D264)
+
+**Observed** (API 37 emulator, gesture navigation, a local form in Chrome). A checkbox 8 CSS px from the left edge lay wholly inside the 30-point Back strip. `tap` and `set` refused it with `scroll up`, no scroll could move it sideways, and following the hint pulled the page to refresh and wiped the form. `tap 19,374`, a point, ticked it.
+
+**Choice.** An element that a side strip holds across its whole width is refused with `phonedriver tap x,y`, its own point (MCP: `tap` with `target`), and no scroll is named. A search by `tap`, and `scroll up|down --until`, stop there instead of dragging on. An element only partly inside a strip needs nothing new: D264 already taps the middle of the part outside. An element under the Home or shade areas keeps the scroll hint. The side strip is not tapped for the caller: D264 refuses an element the areas cover whole, and a point is the caller's own decision, which the approval guard still sees.
+
+**Rejected.** Tapping it anyway: taps in the side strips reach apps (D264, 5 of 5), but this is the line D264 drew, and moving it was not asked for.
+
+## D977. Text is not sent for an element that is no field (2026-12-03)
+
+**Observed** (API 37 emulator). With a textbox focused, `type "wifi" --into zzqqx`, where `zzqqx` named the line `No results for zzqqx` under it, appended to the textbox and answered `typed into @e5 · NOT verified`. The first call of a daemon had no screen to say which field had focus before the tap, so the field that kept focus was taken as one the tap had focused.
+
+**Choice.** On Android, `type --into` and `clear` aimed at a text, heading or image that is no field, holds none and takes no touch itself or through what is around it send nothing, and the refusal names the screen's text fields. Aimed at anything else that is no field, as a button that opens a search screen, the tap is still made; the field that had focus before it is taken from the read that found the target when the agent had read nothing, and when that field keeps focus nothing is sent and the target is not tapped a second time. Web pages (a `label` focuses its field) and text read from pixels are tapped as before, and so are iOS and the Simulator, where this was not tried.
+
+## D978. A still screen is not a missing video stream (2026-12-03)
+
+**Observed** (API 37 emulator). `doctor --device` while the daemon held a still launcher said `warn video no frame within 1 s … The screen may be off`. Android draws no frame while nothing changes.
+
+**Choice.** `health` says `still` when no frame arrived in its second, the stream has drawn at least once, the screen is on, and the stream is current as far as the device can tell; `doctor` then prints the line as `ok`.
+
+## D979. A screen of another package in the app's own task is the app in front after a launch (2026-12-03, extends D924)
+
+**Observed** (API 37 emulator). Settings left on its search screen, `press home`, `launch Settings` answered `not in front after 6 s (com.google.android.settings.intelligence is)`. The launch had brought Settings' task back, with its search on top.
+
+**Choice.** The launch asks the device whether the package in front has an activity in the launched app's task (D924's check) before it says the app is elsewhere.
+
+## D980. A web dropdown and date field are read by what they hold (2026-12-03, amends D113)
+
+**Observed** (API 37 emulator, Chrome). A `select` is `button "Medium" "Size" collapsed`: Chrome gives the held value as its text and the control's name as its hint. `check` read the hint, so `set "Size=Medium"` failed `"Size" shows "Size"` after it had changed it, a date field was `✓ "Delivery date" Delivery date`, and a second `set` of a held value typed again.
+
+**Choice.** In a web view, an element that is no text field, has no value of its own and has a hint reads as its label; with no label it holds nothing, and its name is not its value.
+
+## D981. `bug --last` shortens the report too (2026-12-03, amends D631)
+
+`--last N` trimmed `steps.steps` while `README.md` listed every kept call. The report now holds the calls from the first of those N steps on and counts the earlier ones as not shown.
+
+## D982. The screen a batch, a set or a wait ends on reads web checkboxes as other reads do (2026-12-03)
+
+A web checkbox says its state only in its pixels. The read that closes a failed `set` or `batch`, and the one a successful `wait` ends on, skipped that step, and their diffs reported `checkbox "Send me news" off → (none)`, and the reverse on the next call.
+
+## D983. A text target folds quotes, and text a field holds is not searched for (2026-12-03, amends D943)
+
+Text targets now fold as `check --equals` does, so `Don't allow` finds `Don’t allow`. A `tap` that finds a field holding the text answers with that field's ref at once: it said so and then scrolled for the text anyway.
+
+## D984. An MCP server whose daemon was stopped starts one on its next call (2026-12-03)
+
+**Observed** (Windows). After `daemon stop`, the next call of a running MCP server failed `lost the daemon: The pipe is being closed`. The server now looks, before a call, whether its connection has been closed, without sending anything, and connects anew. A call that was already on the wire when the daemon went is not sent again.
+
+## D985. `devices --device` for a device that is not connected exits 4 (2026-12-03, amends D914)
+
+As every other verb does; it exited 1.
+
+## D986. MCP `snapshot` refuses `source` and `audit` beside `find`, `page` or `notifications` (2026-12-03)
+
+They were dropped without a word. `source` is now in the tool's schema; the tool's description lost `refs name elements` and says `a11y` for `accessibility`, to stay within the tool list's budget (D255).
+
+## D987. `net clean` is refused where there is no page to hear (2026-12-03, amends D380 and D420)
+
+On Android only a web page's requests are seen, and `assert net clean` on a native screen passed with `0 seen`. With nothing heard and no web view on the screen it is refused and checks nothing, as on iOS for an app not started to be watched. A release build's web view is on the screen and not heard, so there it still passes with `0 seen`.
+
+## D988. Four refusals name the next step (2026-12-03)
+
+A phone held by an MCP session says its agent releases it with `devices` `release: true`, and offers a lane; `focus moved to <app>` says to look and to launch the app meant; a device id with a bad lane name says a lane name is 1 to 8 lowercase letters or digits; a `matrix` run refused for another build says to install that build again or save the steps on the one installed.
+
+## D989. A failed `assert` is a stop that `diff-builds` reports (2026-12-03, amends D607)
+
+A failed `assert` (exit 6) ended `diff-builds` with `step 4 of 6 failed` and no report. It now ends that build's run, as any failed step does, and is the report's `flow` difference. The reply says the new build is left installed.

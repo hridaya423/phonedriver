@@ -295,6 +295,16 @@ impl Client {
         Ok(reply)
     }
 
+    /// Whether the daemon has closed this connection, as `daemon stop` does under an MCP server that lives on, found
+    /// without sending anything on it (decision D984).
+    pub async fn closed(&mut self) -> bool {
+        match tokio::time::timeout(Duration::from_millis(1), self.read.fill_buf()).await {
+            Ok(Ok(unread)) => unread.is_empty(),
+            Ok(Err(_)) => true,
+            Err(_) => false,
+        }
+    }
+
     pub fn session(&self) -> &str {
         &self.session
     }

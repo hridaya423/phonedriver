@@ -110,6 +110,24 @@ fn exit_codes_follow_the_error_kind() {
     assert_eq!(Failure::Local("x".into()).exit_code(), 1);
 }
 
+#[test]
+fn help_lists_the_exit_code_of_a_failed_assertion_and_hides_the_fixture_options() {
+    let help = |args: &[&str]| {
+        let out = Command::cargo_bin("phonedriver")
+            .unwrap()
+            .args(args)
+            .assert()
+            .success();
+        String::from_utf8(out.get_output().stdout.clone()).unwrap()
+    };
+    let all = help(&["--help"]);
+    assert!(all.contains("\n  6  an `assert` failed"), "{all}");
+    let snapshot = help(&["snapshot", "--help"]);
+    assert!(snapshot.contains("--source"), "{snapshot}");
+    assert!(snapshot.contains("Jetpack Compose"), "{snapshot}");
+    assert!(!snapshot.contains("fixture"), "{snapshot}");
+}
+
 struct Env {
     home: tempfile::TempDir,
     socket: PathBuf,
@@ -1534,4 +1552,19 @@ fn no_document_holds_a_merge_marker() {
             assert!(!text.lines().any(marked), "{}", path.display());
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn devices_asked_for_one_that_is_not_connected_exits_4_as_snapshot_does() {
+    let env = Env::new(DEVICES).await;
+    for verb in ["snapshot", "devices"] {
+        env.cmd()
+            .args([verb, "--device", "nothing"])
+            .assert()
+            .code(4);
+    }
+    env.cmd()
+        .args(["devices", "--device", "nothing", "--json"])
+        .assert()
+        .code(4);
 }

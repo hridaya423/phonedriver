@@ -284,6 +284,8 @@ impl Actor {
                         if (found.covered.is_none()
                             && found.element.as_ref().is_none_or(|e| {
                                 gesture::tap_clear(e.bounds, found.at, &zones).is_some()
+                                    || (matches!(way.direction, Direction::Up | Direction::Down)
+                                        && gesture::in_side_strip(e.bounds, found.at, &zones))
                             })
                             && leg.area(&now).is_none_or(|a| a.contains_point(found.at)))
                             || idle >= 2 =>

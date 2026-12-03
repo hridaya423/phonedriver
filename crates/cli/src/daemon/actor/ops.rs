@@ -1189,6 +1189,11 @@ impl Actor {
                 }
             }
         };
+        // Android sends no frame while nothing on the screen changes (decision D978).
+        let still = frames_ms.is_none()
+            && device.frames().is_some_and(|rx| rx.borrow().seq > 0)
+            && device.screen_state().await.is_ok_and(|s| s.on)
+            && !matches!(device.stream_current().await, Some(Err(_)));
         let crash_watch = match device.faults() {
             None => None,
             // The agent says after reading `dumpsys`, which a call right after the connection is ahead of.
@@ -1201,7 +1206,7 @@ impl Actor {
         };
         let info = device.info();
         Ok(
-            json!({"id": info.id, "model": info.model, "os": info.os, "frames_ms": frames_ms, "hidden_display": device.hidden_display(), "crash_watch": crash_watch}),
+            json!({"id": info.id, "model": info.model, "os": info.os, "frames_ms": frames_ms, "still": still, "hidden_display": device.hidden_display(), "crash_watch": crash_watch}),
         )
     }
 

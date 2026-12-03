@@ -208,6 +208,10 @@ impl Device for ScopedDevice {
         self.inner.requests()
     }
 
+    fn requests_from_pages_only(&self) -> bool {
+        self.inner.requests_from_pages_only()
+    }
+
     fn video(&self) -> Option<phonedriver_core::device::VideoFeed> {
         self.inner.video()
     }
@@ -414,6 +418,10 @@ impl Device for ScopedDevice {
 
     async fn foreground(&self) -> Result<Option<AppId>> {
         self.inner.foreground().await
+    }
+
+    async fn shows_within(&self, app: &AppId, front: &AppId) -> Result<bool> {
+        self.inner.shows_within(app, front).await
     }
 
     async fn home_app(&self) -> Result<Option<AppId>> {

@@ -351,6 +351,9 @@ impl Device for Stoppable {
     fn requests(&self) -> Option<Arc<phonedriver_core::requests::Requests>> {
         self.inner.requests()
     }
+    fn requests_from_pages_only(&self) -> bool {
+        self.inner.requests_from_pages_only()
+    }
     async fn touches(
         &self,
     ) -> Result<
@@ -487,6 +490,9 @@ impl Device for Stoppable {
     }
     async fn foreground(&self) -> Result<Option<AppId>> {
         self.inner.foreground().await
+    }
+    async fn shows_within(&self, app: &AppId, front: &AppId) -> Result<bool> {
+        self.inner.shows_within(app, front).await
     }
     async fn home_app(&self) -> Result<Option<AppId>> {
         self.inner.home_app().await
@@ -728,6 +734,7 @@ mod tests {
         "memory_kb",
         "hardware_serial",
         "screen_state",
+        "shows_within",
         "capture_tree",
         "resume",
     ];

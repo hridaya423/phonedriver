@@ -1013,10 +1013,10 @@ fn phone_runs(text: &str) -> impl Iterator<Item = &str> {
 }
 
 fn normalize(s: &str) -> String {
-    s.split_whitespace()
+    phonedriver_core::text::fold(s)
+        .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-        .to_lowercase()
 }
 
 fn joins_a_word(c: char) -> bool {
