@@ -8565,3 +8565,45 @@ The testbed logged the 20 taps of each block in the order sent.
 **Why the id does not become the hardware serial.** Every id in use, in scripts, saved runs and the device list, is a connection's name; and a serial is not unique (D817).
 
 **Limits.** The device list names connections: an allow list that holds only one of a device's names hides the others, which then do not join it. Name each, or the phone's hardware serial.
+
+## D819. A held device is opened over another of its connections as soon as the one in use is lost (2026-12-03, #11)
+
+**Choice.** When the connection a device or lane is driven over goes while a session holds it, its actor lists the devices and opens it again over another proven connection without waiting for a call. A released device is not opened again. Each device and each lane remembers its own connection in use; what one lane moved over says nothing about another. A device is taken to have somewhere to go when it was proven on more than one connection and adb lists one of them, the one just lost included once it is back; a connection that is back is proven again by the listing that precedes the connect.
+
+**Limits.** A loss adb notices is heard from the streams closing, so nothing is polled for it; one that stalls without closing is D823. A device with one connection is not moved.
+
+## D820. The agent outlives a lost connection by 10 s, and ends at once on a goodbye (2026-12-03, #11, amends D8 and D73)
+
+**Seen** on an API 37 emulator: `adb disconnect` sends the shell's process group a hangup, which ended the agent, and with it every hidden display and the apps on it. A child started under `setsid` survived the same disconnect.
+
+**Choice.** The agent is started under `setsid`, its token still on standard input. A host that is done with it says `bye` on the control stream; a lane whose host went without a goodbye keeps its screen for 10 s, and the agent exits when no connection holds it and no screen is waited for. While it waits, the owner file's line is taken down, so another daemon may take the phone, and a host that comes back writes it again. A host that comes back claims the same lane and finds its hidden display as it left it. The hidden display's encoder is replaced for each video connection after its first: a codec gives its configuration once and a still screen gives it no frame, so a screenshot on a lane that had moved timed out until this (seen live, three times of three). The display goes from the old encoder's surface straight to the new one's, which makes it draw.
+
+**Limits.** An agent whose daemon was killed lives 10 s longer than before. `setsid` and the survival were seen on API 37 emulators; on API 26, on a vendor's Android and over a physical cable they are not proven.
+
+## D821. A call cut by a lost connection is run again only when that cannot do anything twice (2026-12-03, #11, extends D697)
+
+**Choice.** Each request that reaches the device's input counts. A call whose connection was lost is run again, once, over a connection that answers, when the count has not moved since it began, or when running it twice ends the same (a call that only looks, `check`, `launch` with `restart`). Any other call fails and says so: `moved from X to Y while this call was being carried out (...). What it sent may or may not have landed: `snapshot` before repeating it`, or, when the same connection came back, `the connection was lost and opened again while this call was being carried out`. Two losses that took 30 s to be told are told at once: a request made after the control stream ended fails without being written, and a `wait` whose connection goes reads the tree then and not at its time limit.
+
+**Measured** on 2026-12-03 before the last two: a tap's settle ran 30.4 s after the connection it used was gone, and a `wait` with a 30 s limit took 60.4 s to move.
+
+## D822. The reply that follows a move names it (2026-12-03, #11)
+
+**Choice.** The first reply after a device or lane was opened over another connection ends its summary with `moved from emulator-5558 to 127.0.0.1:5559` (`--json`: `moved`), once. If the hidden screen it had is not the one it has now, the line says the agent did not outlive the move and the screen is new and empty, so a lane that lost its apps never looks as if it kept them.
+
+## D823. While a call waits, a connection that stopped answering is given up if another still answers (2026-12-03, #11)
+
+**Seen** on an API 37 emulator on a Windows PC, reached also through a local proxy that stopped passing bytes and kept its sockets open, as a phone that walks out of Wi-Fi leaves them: `adb devices` went on listing the proxy as `device`, and a snapshot while idle, the next one, and a tap each ran past 150 s with the emulator's own connection idle beside them (three of three).
+
+**Choice.** While a call or a connect has waited 2 s on a device with more than one proven connection, the one in use and another are each asked to run `true`. When the other answers and the one in use has still not 3 s later, its control stream is severed: what waits on it fails as on a drop, and D821 decides whether the call runs again. A severed host sends no `bye`. That connection is tried last until adb lists a new one of its name. Both are asked together, so a device that is slow on every connection keeps the one it has.
+
+**Measured** the same way after: the idle snapshot answered in 5.7 s, the tap failed with `may or may not have landed` in 5.3 s with one tap in the app's log, and a wait ended in 8.2 s, 3.6 s after the text it waited for appeared. No connection was given up in 40 drops under guest loads up to 10.
+
+**Rejected.** A heartbeat every second on every device: with one connection there is nowhere to go, and D695 and the requests' own limits already end the call. A shorter silence: a loaded emulator's own replies run to seconds.
+
+**Limits.** A device with one connection waits as before (30 s past a request's own time). An adb shell already running over the dead connection (not a request to the agent) is not ended by this. Seen through a proxy on an emulator, not on a phone leaving Wi-Fi.
+
+## D824. A device is not started ahead of the first call about it (2026-12-03, #11)
+
+**Choice.** Nothing is started on a device because it appeared, whether or not phonedriver drove it before.
+
+**Why.** The most it could save is a connect: over 34 snapshots that had to connect on API 37 emulators on 2026-12-03 the connect took a median 3.4 s (0.5 to 6.6 s), once a session. Starting the agent unasked takes the device: it writes the owner line another daemon respects (D34), replaces an older agent, and runs a process and an encoder on a phone no one has asked about, against D696. Following a held device to its other connection (D819) is where a second connect was paid in the middle of work, and that is done.

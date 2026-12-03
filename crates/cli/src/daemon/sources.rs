@@ -171,6 +171,27 @@ impl DeviceSource for Sources {
             .and_then(|(_, s)| s.over(id))
     }
 
+    async fn can_move(&self, id: &str) -> bool {
+        match self.0.iter().find(|(prefix, _)| id.starts_with(prefix)) {
+            Some((_, source)) => source.can_move(id).await,
+            None => false,
+        }
+    }
+
+    async fn stalled(&self, id: &str) {
+        match self.0.iter().find(|(prefix, _)| id.starts_with(prefix)) {
+            Some((_, source)) => source.stalled(id).await,
+            None => std::future::pending().await,
+        }
+    }
+
+    async fn is_gone(&self, id: &str) -> bool {
+        match self.0.iter().find(|(prefix, _)| id.starts_with(prefix)) {
+            Some((_, source)) => source.is_gone(id).await,
+            None => false,
+        }
+    }
+
     fn also(&self, id: &str) -> Vec<String> {
         self.0
             .iter()

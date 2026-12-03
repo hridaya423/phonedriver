@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
 use crate::adb::{Adb, ShellOutput, ShellPacket};
-use crate::agent::{Agent, AgentLog, Launched};
+use crate::agent::{Agent, AgentLog, Farewell, Launched};
 use crate::console;
 use crate::control::Control;
 use crate::devtools;
@@ -77,6 +77,8 @@ pub struct AndroidDevice {
     info: DeviceInfo,
     hidden_display: Option<u32>,
     density: f32,
+    // Before `control`: dropping a split write half shuts the socket's sending side, and the goodbye goes first.
+    farewell: Farewell,
     control: Control,
     video: VideoStream,
     events: broadcast::Sender<DeviceEvent>,
@@ -91,6 +93,16 @@ pub struct AndroidDevice {
     aim: std::sync::Mutex<Option<(Vec<i32>, std::time::Instant)>>,
     lane: Option<String>,
     profile: std::sync::Mutex<Option<Profile>>,
+}
+
+/// A device dropped while both of its streams run was let go on purpose, and says goodbye; one whose stream ended may
+/// be wanted again over another connection (decision D820).
+impl Drop for AndroidDevice {
+    fn drop(&mut self) {
+        if self.video.ended() || self.control.ended() {
+            self.farewell.unsaid();
+        }
+    }
 }
 
 /// How long what a touch was aimed at holds: an aim older than this belongs to a call that sent nothing.
@@ -111,7 +123,7 @@ impl AndroidDevice {
     /// that is off and a hidden display may draw nothing: there it returns after 2 s without one. Otherwise a
     /// stream that closes, or stays quiet for 10 s, is an error (D562).
     /// `info().screen` is the size at connect time; a later rotation arrives as `DeviceEvent::DisplayChanged`.
-    /// Dropping the device closes the agent's shell stream, which ends the agent within about a second.
+    /// Dropping the last device of an agent says goodbye to it, and it ends at once.
     /// With a `lane`, the device works on a hidden display of its own beside the device's other lanes, and its id is
     /// `android:<serial>+<lane>` (decision D73).
     pub async fn connect(
@@ -133,6 +145,7 @@ impl AndroidDevice {
         lane: Option<&str>,
     ) -> Result<AndroidDevice> {
         let Agent {
+            farewell,
             control,
             video,
             hello,
@@ -172,6 +185,7 @@ impl AndroidDevice {
             density,
             control: Control::new(id, control, density, events.clone()),
             video,
+            farewell,
             zones: crate::zones::Zones::default(),
             late_key: std::sync::atomic::AtomicBool::new(false),
             placed: std::sync::atomic::AtomicBool::new(false),
@@ -575,6 +589,9 @@ impl Device for AndroidDevice {
         &self.info
     }
 
+    fn sever(&self) {
+        self.control.sever();
+    }
     fn hidden_display(&self) -> Option<u32> {
         self.hidden_display
     }

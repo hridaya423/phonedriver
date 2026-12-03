@@ -425,6 +425,18 @@ impl DeviceSource for Gated {
         self.inner.over(id)
     }
 
+    async fn can_move(&self, id: &str) -> bool {
+        self.inner.can_move(id).await
+    }
+
+    async fn stalled(&self, id: &str) {
+        self.inner.stalled(id).await
+    }
+
+    async fn is_gone(&self, id: &str) -> bool {
+        self.inner.is_gone(id).await
+    }
+
     fn also(&self, id: &str) -> Vec<String> {
         self.inner.also(id)
     }

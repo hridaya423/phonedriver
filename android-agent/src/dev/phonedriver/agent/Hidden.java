@@ -35,18 +35,22 @@ final class Hidden {
 
     final int id;
     private final VirtualDisplay display;
-    private final MediaCodec codec;
-    private final GlRelay relay;
+    private MediaCodec codec;
+    private GlRelay relay;
     private final int width;
     private final int height;
+    private final int fps;
+    private boolean streamed;
+    private boolean closed;
 
-    private Hidden(VirtualDisplay display, MediaCodec codec, GlRelay relay, int width, int height) {
+    private Hidden(VirtualDisplay display, MediaCodec codec, GlRelay relay, int width, int height, int fps) {
         this.display = display;
         this.id = display.getDisplay().getDisplayId();
         this.codec = codec;
         this.relay = relay;
         this.width = width;
         this.height = height;
+        this.fps = fps;
     }
 
     static boolean active() {
@@ -57,8 +61,46 @@ final class Hidden {
         return Lane.here().displayId();
     }
 
-    static MediaCodec codec() {
-        return Lane.here().hidden.codec;
+    /**
+     * The encoder for a video connection that has just opened. A codec gives its configuration once and a still display
+     * gives it no frame, so each connection after a lane's first gets a new one (decision D820).
+     */
+    static MediaCodec codec() throws Exception {
+        return Lane.here().hidden.encoderForAConnection();
+    }
+
+    private synchronized MediaCodec encoderForAConnection() throws Exception {
+        if (closed) {
+            throw new IllegalStateException("the hidden display is closed");
+        }
+        if (streamed) {
+            MediaCodec next = MediaCodec.createEncoderByType("video/avc");
+            next.configure(Video.format(width, height, fps), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            Surface surface = next.createInputSurface();
+            GlRelay through = relayFor(width, height, surface);
+            next.start();
+            // Straight from one surface to the other: a display with none is off, and its apps are stopped.
+            display.setSurface(through != null ? through.input() : surface);
+            if (relay != null) {
+                relay.release();
+            }
+            codec.release();
+            codec = next;
+            relay = through;
+        }
+        streamed = true;
+        return codec;
+    }
+
+    private static GlRelay relayFor(int width, int height, Surface surface) {
+        if (GlRelay.wanted()) {
+            try {
+                return GlRelay.start(width, height, surface);
+            } catch (Exception e) {
+                System.err.println("hidden display: no OpenGL relay, rendering straight to the encoder: " + e);
+            }
+        }
+        return null;
     }
 
     static int width() {
@@ -124,14 +166,7 @@ final class Hidden {
             throw unavailable("no encoder size works: " + last);
         }
         int dpi = Math.round(main.getDpi() * (float) size[0] / mainW);
-        GlRelay relay = null;
-        if (GlRelay.wanted()) {
-            try {
-                relay = GlRelay.start(size[0], size[1], surface);
-            } catch (Exception e) {
-                System.err.println("hidden display: no OpenGL relay, rendering straight to the encoder: " + e);
-            }
-        }
+        GlRelay relay = relayFor(size[0], size[1], surface);
         VirtualDisplay display;
         try {
             display = ServiceManager.getDisplayManager().createNewVirtualDisplay(
@@ -145,7 +180,7 @@ final class Hidden {
             encoder.release();
             throw unavailable("the system refused a virtual display: " + cause);
         }
-        Hidden hidden = new Hidden(display, encoder, relay, size[0], size[1]);
+        Hidden hidden = new Hidden(display, encoder, relay, size[0], size[1], fps);
         // A display that shows system decorations keeps its own keyboard; otherwise the keyboard opens on the phone's screen.
         ServiceManager.getWindowManager().setDisplayImePolicy(hidden.id, WindowManager.DISPLAY_IME_POLICY_LOCAL);
         encoder.start();
@@ -153,7 +188,8 @@ final class Hidden {
         return hidden;
     }
 
-    void close() {
+    synchronized void close() {
+        closed = true;
         try {
             display.release();
             if (relay != null) {

@@ -275,6 +275,26 @@ pub trait DeviceSource: Send + Sync {
         None
     }
 
+    /// Whether the device `id` is known to have several connections and one is listed besides the one it was last
+    /// opened on, or that one is gone and another is there.
+    async fn can_move(&self, id: &str) -> bool {
+        let _ = id;
+        false
+    }
+
+    /// Returns when the connection the device `id` was last opened on has stopped answering while another of its
+    /// connections answers; never for a device with one connection (decision D823).
+    async fn stalled(&self, id: &str) {
+        let _ = id;
+        std::future::pending().await
+    }
+
+    /// Whether the connection the device `id` was last opened on is no longer listed.
+    async fn is_gone(&self, id: &str) -> bool {
+        let _ = id;
+        false
+    }
+
     /// The connections the device `id` is listed with besides the one its id names.
     fn also(&self, id: &str) -> Vec<String> {
         let _ = id;

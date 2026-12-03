@@ -467,6 +467,9 @@ pub trait Device: Send + Sync {
     fn notice(&self) -> Option<&'static str> {
         None
     }
+    /// Gives up on a connection that has stopped answering: what waits for the device fails at once, as when the
+    /// connection drops (decision D823).
+    fn sever(&self) {}
     /// The id of the virtual display this device works on, when it works on one.
     fn hidden_display(&self) -> Option<u32> {
         None

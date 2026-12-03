@@ -21,6 +21,7 @@ struct Phone {
     members: Vec<Link>,
     live: Vec<String>,
     via: Option<String>,
+    silent: Option<String>,
 }
 
 impl Phone {
@@ -32,8 +33,12 @@ impl Phone {
         self.members.contains(link)
     }
 
+    /// The one in use first, and one that stopped answering only when there is no other.
     fn ways(&self) -> Vec<String> {
         let mut ways = self.live.clone();
+        if ways.iter().any(|w| Some(w) != self.silent.as_ref()) {
+            ways.retain(|w| Some(w) != self.silent.as_ref());
+        }
         ways.sort_by_key(|w| (Some(w) != self.via.as_ref(), rank(w), w.clone()));
         ways
     }
@@ -43,6 +48,7 @@ impl Phone {
 struct Kept {
     phones: Vec<Phone>,
     used: Vec<String>,
+    opened: HashMap<String, String>,
     refuted: HashSet<(Link, Link)>,
 }
 
@@ -112,6 +118,9 @@ impl Phones {
                 if unchanged.iter().all(|u| u.0 == member.0) {
                     *member = (*link).clone();
                 }
+                if !unchanged.contains(link) && phone.silent.as_ref() == Some(&member.0) {
+                    phone.silent = None;
+                }
                 true
             });
             !named_gone
@@ -143,6 +152,7 @@ impl Phones {
                     identity: identity.clone(),
                     members: Vec::new(),
                     live: Vec::new(),
+                    silent: None,
                     via: kept
                         .used
                         .iter()
@@ -199,20 +209,54 @@ impl Phones {
     }
 
     pub fn via(&self, id: &str) -> Option<String> {
+        self.kept().opened.get(id).cloned()
+    }
+
+    /// Every connection proven to be the device `id`, whether or not it is there now.
+    pub fn members(&self, id: &str) -> Vec<String> {
         let kept = self.kept();
         kept.phones
             .iter()
             .find(|p| p.id == id)
-            .and_then(|p| p.via.clone())
+            .map(|p| p.members.iter().map(|m| m.0.clone()).collect())
+            .unwrap_or_default()
     }
 
-    pub fn opened(&self, id: &str, way: &str) {
+    /// `way` of the phone `name` stopped answering: it is the last to be tried until a new connection of its name.
+    pub fn silenced(&self, name: &str, way: &str) {
+        let mut kept = self.kept();
+        if let Some(p) = kept.phones.iter_mut().find(|p| p.id == name) {
+            p.silent = Some(way.to_string());
+        }
+    }
+
+    /// The device or lane `id` of the phone `name` was opened over `way`.
+    pub fn opened(&self, id: &str, name: &str, way: &str) {
         let mut kept = self.kept();
         if !kept.used.iter().any(|u| u == way) {
             kept.used.push(way.to_string());
         }
-        if let Some(p) = kept.phones.iter_mut().find(|p| p.id == id) {
+        kept.opened.insert(id.to_string(), way.to_string());
+        if let Some(p) = kept.phones.iter_mut().find(|p| p.id == name) {
             p.via = Some(way.to_string());
+            p.silent.take_if(|silent| silent == way);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_lane_is_open_over_is_not_what_its_phone_is_open_over() {
+        let phones = Phones::default();
+        phones.opened("android:A1", "A1", "A1");
+        phones.opened("android:A1+a", "A1", "192.168.1.20:5555");
+        assert_eq!(phones.via("android:A1").as_deref(), Some("A1"));
+        assert_eq!(
+            phones.via("android:A1+a").as_deref(),
+            Some("192.168.1.20:5555")
+        );
     }
 }

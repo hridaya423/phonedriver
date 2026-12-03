@@ -173,6 +173,7 @@ pub struct FakeDevice {
     shot: Mutex<Option<Image>>,
     shot_failures: Mutex<Vec<Error>>,
     gesture_failures: Mutex<Vec<Error>>,
+    tree_failures: Mutex<Vec<Error>>,
     launch_failures: Mutex<Vec<Error>>,
     after_shot: Mutex<Option<Vec<RawTree>>>,
     order: Mutex<Vec<&'static str>>,
@@ -188,6 +189,7 @@ pub struct FakeDevice {
     launch_lasts: Mutex<Duration>,
     tree_takes: Duration,
     stall: Mutex<Duration>,
+    severed: watch::Sender<bool>,
     notice: Option<&'static str>,
     networks: Mutex<Vec<NetworkView>>,
     notices: Mutex<Vec<Notices>>,
@@ -316,6 +318,7 @@ impl FakeDevice {
             shot: Mutex::new(None),
             shot_failures: Mutex::new(Vec::new()),
             gesture_failures: Mutex::new(Vec::new()),
+            tree_failures: Mutex::new(Vec::new()),
             launch_failures: Mutex::new(Vec::new()),
             after_shot: Mutex::new(None),
             order: Mutex::new(Vec::new()),
@@ -331,6 +334,7 @@ impl FakeDevice {
             launch_lasts: Mutex::new(Duration::ZERO),
             tree_takes: Duration::ZERO,
             stall: Mutex::new(Duration::ZERO),
+            severed: watch::Sender::new(false),
             notice: None,
             networks: Mutex::new(Vec::new()),
             notices: Mutex::new(Vec::new()),
@@ -389,6 +393,11 @@ impl FakeDevice {
     /// The next `gesture()` and `scroll()` calls fail with these errors, in order, after the screen has changed.
     pub fn fail_gestures(&self, errors: Vec<Error>) {
         *lock(&self.gesture_failures) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `tree()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_trees(&self, errors: Vec<Error>) {
+        *lock(&self.tree_failures) = errors.into_iter().rev().collect();
     }
 
     /// The next `launch()` calls fail with these errors, in order, before one succeeds.
@@ -1163,6 +1172,10 @@ impl Device for FakeDevice {
         std::mem::take(&mut *lock(&self.remarks))
     }
 
+    fn sever(&self) {
+        self.severed.send_replace(true);
+    }
+
     async fn tree(&self) -> Result<RawTree> {
         lock(&self.order).push("tree");
         lock(&self.reads_may_rest).push(self.looking.load(std::sync::atomic::Ordering::SeqCst));
@@ -1170,6 +1183,9 @@ impl Device for FakeDevice {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         for event in lock(&self.during_tree).drain(..) {
             let _ = self.events.send(event);
+        }
+        if let Some(e) = lock(&self.tree_failures).pop() {
+            return Err(e);
         }
 
         let read = {
@@ -1187,7 +1203,13 @@ impl Device for FakeDevice {
         }
         let stall = *lock(&self.stall);
         if !stall.is_zero() {
-            tokio::time::sleep(stall).await;
+            let mut severed = self.severed.subscribe();
+            tokio::select! {
+                () = tokio::time::sleep(stall) => {}
+                _ = severed.wait_for(|severed| *severed) => {
+                    return Err(Error::DeviceGone { id: self.info.id.clone() });
+                }
+            }
         }
         read
     }

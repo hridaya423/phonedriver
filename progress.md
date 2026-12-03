@@ -8494,3 +8494,32 @@ Seen, not fixed:
 **Green.** `-- roaming:: adb_source::` 23 passed; `-p phonedriver -p phonedriver-android --lib` 416 and 206 passed; clippy `--workspace --all-targets -D warnings` clean.
 
 **Live**, emulator-5566 (Pixel_API_37_d) and `adb connect 127.0.0.1:5567`: `devices` one line, `android:emulator-5566 is also connected as 127.0.0.1:5567`; `--device android:127.0.0.1:5567 snapshot` answered as `device android:emulator-5566`, and `--device emulator-5566 snapshot` continued the same session. Disconnected, released, daemon stopped, lock released.
+
+## 2026-12-03 roaming, batch 2: a session follows the phone to its other connection (#11 items 2 to 5; branch v5/roaming)
+
+**Measured first (API 37 emulator, win-pc).** `adb disconnect` ends the agent with the shell it was started from (SIGHUP to the process group); a child under `setsid` survives. So the agent is started under `setsid`, kept 10 s after a connection that went without a `bye`, and reattached (D820).
+
+**Red.** `cargo test --locked -p phonedriver --test all -- roaming::` with `carry` and `follow` taken out: 3 failed. Later, each before its fix: a blinked connection answered a plain `disconnected` for a tap already sent; `a_wait_whose_connection_goes_while_nothing_moves_moves_at_once` took 30 s; `-p phonedriver-android --lib control::` `a_request_after_the_agents_side_ended_fails_at_once...` `left: 30s, right: 0ns`; `a_call_over_a_connection_that_stops_answering_is_carried_over_the_other` and `a_connect_gives_up_a_connection_that_stopped_answering_for_one_that_answers` failed.
+
+**Faults found live, fixed.** (1) A lane's screenshot after a move timed out on `waiting for the first video frame`, three of three: the hidden display's codec had given its header to the first video stream. A new encoder per later stream; four screenshots looked at after, and one after 60 moves. (2) A tap's settle ran 30.4 s after its connection went (`phases.settle` 30435), and a `wait` with a 30 s limit took 60.4 s to move: a request written after the control stream ended waited for no one, and `wait` slept to its limit. (3) Taps answered a plain `disconnected` after another lane had moved: `over` was remembered by phone, not by lane. (4) A silent stall hung calls past 150 s, three of three (D823).
+
+**Gate on the emulator** (final binary, emulator-5570 `Pixel_API_37_e` and `adb connect 127.0.0.1:5571`; testbed sha256 `378ba11a5fab` at start and end). A script cut the connection in use during each call, by `adb -s emulator-5570 reconnect` or `adb disconnect 127.0.0.1:5571`: 40 cuts, 20 each way; 36 landed while the call ran. Session `default` on the testbed, lane `+a` on Settings, refs taken once before the cuts.
+
+| call | without a cut, median | cut: ok / said may have landed | extra median | extra worst | guest load |
+|---|---|---|---|---|---|
+| tap `@e9` | 2.02 s | 5 / 5 | +0.40 s (cut during: +0.29) | +1.6 s | 2.7 to 4.2 |
+| wait for a text (from the text's appearing) | 4.73 s | 10 / 0 | +0.08 s | +1.2 s | 4.2 to 10.3 |
+| type `--into @e32 --append` | 1.90 s | 5 / 5 | +2.11 s | +7.9 s | 5.9 to 8.5 |
+| snapshot | 0.24 s | 10 / 0 | +2.06 s | +2.7 s | 8.5 to 8.2 |
+
+Every tap and every typed string is in the testbed's `PUTB` log exactly once, the refused ones included. The lane's `@e1` resolved after every block, a `--session other` call right after a cut was `device_busy` in each block, the agent's pid was the same from start to end. Only the first block began with the guest load under 5, so the other three rows are not timing numbers. On a quiet guest (emulator-5562, load 0.7 to 1.5, same code before D823) type was +0.17 s median, +1.6 s worst (9 of 10 cuts during the call) and snapshot +0.22 s, +0.49 s (2 of 10 during). The wait is the move's first video picture: of a 2.2 s reopen traced with temporary prints, the listing took 0 ms and the agent 16 ms.
+
+**60 cuts while idle** (emulator-5562, before D823): 120 reopens (device and lane), 0 failed, 0 hidden screens lost, the lane's screenshot and the main snapshot answered after every tenth, agent pid, 48 file descriptors, guest memory and displays unchanged.
+
+**Stall** (emulator-5570, a proxy on win-pc that stops passing bytes): idle snapshot 5.7 s, tap cut 0.3 s in 5.3 s with one tap logged, `wait` 8.2 s. Before: over 150 s each.
+
+**Not met.** Plan row #11's `about 300 ms` is met on a quiet guest only. No run on a physical phone: Wi-Fi debugging on the Honor X8 is the owner's setting. API 26 and vendor Android under `setsid`: not run.
+
+**Emulator events.** emulator-5562 stopped answering `adb shell` during a sitting (about 30 cuts and idle after), restarted with `pdv2 emu restart` at 04:11 on 2026-12-03 (its saved logcat is empty); the same blocks and the 60 cuts ran on it afterwards. Git Bash on win-pc twice failed to fork during a sitting (`errno 27`, once `tr: File too large`); one orphaned `adb connect` of mine was ended by pid.
+
+**Not built.** Starting the agent ahead of the first call (D824, with the connect times).

@@ -18,7 +18,8 @@ use crate::adb::Result;
 use crate::agent::{read_frame, write_frame};
 use crate::{faults, map};
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
+/// `None` once the stream has ended: a request made then could still be written and would wait for no one.
+type Pending = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>>>;
 
 /// Observed through an ssh tunnel to the adb server that stalled without closing: a tap waited 631 s for its reply,
 /// until the kernel gave up on the connection, and every other call on the device queued behind it.
@@ -31,6 +32,7 @@ pub struct Control {
     next_id: AtomicU64,
     reader: JoinHandle<()>,
     faults: watch::Receiver<Faults>,
+    events: broadcast::Sender<DeviceEvent>,
 }
 
 impl Control {
@@ -43,16 +45,18 @@ impl Control {
         events: broadcast::Sender<DeviceEvent>,
     ) -> Control {
         let (mut read, write) = stream.into_split();
-        let pending: Pending = Arc::default();
+        let pending: Pending = Arc::new(Mutex::new(Some(HashMap::new())));
         let waiting = pending.clone();
         let (heard, faults) = watch::channel(Faults::default());
+        let told = events.clone();
         let reader = tokio::spawn(async move {
             while let Ok(frame) = read_frame(&mut read).await {
                 if let Some(id) = frame["id"].as_u64() {
                     let sender = waiting
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .remove(&id);
+                        .as_mut()
+                        .and_then(|waiting| waiting.remove(&id));
                     if let Some(tx) = sender {
                         let _ = tx.send(frame);
                     }
@@ -62,7 +66,7 @@ impl Control {
                     let _ = events.send(event);
                 }
             }
-            waiting.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            *waiting.lock().unwrap_or_else(|e| e.into_inner()) = None;
             heard.send_modify(|f| f.watch(false));
             let _ = events.send(DeviceEvent::Gone);
         });
@@ -73,12 +77,41 @@ impl Control {
             next_id: AtomicU64::new(1),
             reader,
             faults,
+            events: told,
         }
+    }
+
+    /// Whether the stream from the agent has ended or was given up.
+    pub fn ended(&self) -> bool {
+        self.reader.is_finished()
+            || self
+                .pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none()
+    }
+
+    /// Gives up a stream that stopped answering: what waits on it fails now and `DeviceEvent::Gone` is sent.
+    pub fn sever(&self) {
+        self.reader.abort();
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = self.events.send(DeviceEvent::Gone);
     }
 
     /// What the agent's activity controller has pushed on this stream.
     pub fn faults(&self) -> watch::Receiver<Faults> {
         self.faults.clone()
+    }
+
+    fn forget(&self, id: u64) {
+        if let Some(waiting) = self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            waiting.remove(&id);
+        }
     }
 
     /// Sends `req` (an object with an `op`) and returns the agent's reply. `op` names the operation in errors.
@@ -95,22 +128,18 @@ impl Control {
         self.pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+            .ok_or_else(gone)?
             .insert(id, tx);
         if write_frame(&mut *self.writer.lock().await, &req)
             .await
             .is_err()
         {
-            self.pending
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&id);
+            self.forget(id);
             return Err(gone());
         }
         let Ok(reply) = tokio::time::timeout(runs_for + NO_REPLY_MARGIN, rx).await else {
-            self.pending
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&id);
+            self.forget(id);
             return Err(gone());
         };
         let reply = reply.map_err(|_| gone())?;
@@ -164,6 +193,29 @@ mod tests {
             }
         );
         assert_eq!(started.elapsed(), Duration::from_secs(90));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_after_the_agents_side_ended_fails_at_once_though_it_can_still_be_written() {
+        let (control, mut agent) = connected().await;
+        tokio::io::AsyncWriteExt::shutdown(&mut agent)
+            .await
+            .unwrap();
+        while !control.ended() {
+            tokio::task::yield_now().await;
+        }
+        let started = tokio::time::Instant::now();
+        let e = control
+            .request(Op::Shell, json!({"op": "shell"}), Duration::ZERO)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            e,
+            Error::DeviceGone {
+                id: "android:x".into()
+            }
+        );
+        assert_eq!(started.elapsed(), Duration::ZERO);
     }
 
     #[tokio::test]

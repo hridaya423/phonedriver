@@ -64,7 +64,7 @@ Progress: a client that sends `"progress": true` in `hello` may receive notifica
 | `clipboard` | `device?, set?: string` | `{text?: string}` (`{}` after a set; `text` is null when the clipboard is empty) |
 | `health` | `device?` | `{id, model, os, frames_ms, crash_watch}` (what `doctor` needs: connects, reads the tree once, then waits up to 1 s for the next frame; `frames_ms` is null when none came or the device has no frame stream; `crash_watch` is whether the device pushes crashes and unanswering apps, waited for up to 5 s, and null on a device that cannot or a daemon that did not ask for it, D681, D685) |
 
-`hello` takes `client` (`cli`, `bench` or `mcp`); the daemon ends the leases of every session an `mcp` connection used when it closes. `devices` entries carry `stopped: {on, at}` while the person has stopped the agent on the device (D238), and `lease_idle_s` beside `leased_by`, and `lease_live: true` while that lease will not lapse for another session (an MCP session's, or a command line's within 30 s of its last call); `DeviceBusy` carries `idle_s` and `expires_s`.
+`hello` takes `client` (`cli`, `bench` or `mcp`); the daemon ends the leases of every session an `mcp` connection used when it closes. A `devices` entry of an Android device with several proven connections carries `also: [string]`, the connections besides the one in its id, and `over`, the one it is driven over when that is not the id's (D818). The first reply of a call after its device was opened over another connection carries `moved`, the line that ends its summary (D822). `devices` entries carry `stopped: {on, at}` while the person has stopped the agent on the device (D238), and `lease_idle_s` beside `leased_by`, and `lease_live: true` while that lease will not lapse for another session (an MCP session's, or a command line's within 30 s of its last call); `DeviceBusy` carries `idle_s` and `expires_s`.
 
 `device` is omitted when exactly one device is connected or a default is set. Every device method also takes `session` (string, default `"default"`); refs, diff baselines and leases belong to the session, not to the socket connection (architecture section 5).
 
@@ -244,7 +244,7 @@ JSON-RPC `error` with `code` from the table, `message`, and `data: {code_name, h
 
 ## 2. Daemon ↔ Android agent
 
-Two adb `localabstract:` streams to the agent's socket. The host writes one byte first on each stream to name it: `C` for control, `V` for video. The agent rejects a third stream.
+Two adb `localabstract:` streams to the agent's socket. The host writes one byte first on each stream to name it: `C` for control, `V` for video. The agent rejects a third stream. A lane whose control stream closed without a `bye` is kept 10 s for a `hello` that claims it again, over any adb connection, and a hidden display's encoder is replaced for each video stream after its first, so the new stream starts with a codec header and a picture (D820).
 
 ### Control stream
 
@@ -280,6 +280,7 @@ Frames: `u32 big-endian length` + UTF-8 JSON. Requests carry `id`; replies echo 
 | `video_size` | `full` (bool) | `{width, height}` of the stream once its encoder runs at the size asked for. With `full`, the size the stream was asked for at its start; without, a software encoder's cap of 1280 pixels on the long side again. A hardware encoder, or a stream already at that size, answers at once. The host waits for a picture under that size before `record start` answers (D320) |
 | `video_barrier` | `barrier` (u64), `presented?` (bool) | `now_us`, `wait_ms`, `drawn_us?`; with `presented`, `drawn_us` is when the newest frame any window on the display presented reached the screen (`UiAutomation.getWindowContentFrameStats`, µs of `System.nanoTime`), sent only while the encoder's frame times count that clock; the settle waits for a frame stamped at or after it (D284). `now_us` is the device's `System.nanoTime` in µs when it took the request, the clock a frame's `pts_us` counts (D221); the agent writes a barrier packet with that number into the video stream (below) once its encoder has given out what the screen showed when the request came. `wait_ms` is how much longer than usual that may take: 0 while the encoder keeps up. The number is not sent as `id`, which is the request's own (decision D74) |
 | `wake` | none | `{}` |
+| `bye` | none | no reply: the host is done with this lane, which is dropped when the control stream closes instead of being kept for a host that comes back (D820) |
 
 `RawNode` (flat; tree order is preorder). Empty and false fields are omitted to keep the payload small.
 ```json

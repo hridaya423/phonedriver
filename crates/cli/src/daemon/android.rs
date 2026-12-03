@@ -42,6 +42,12 @@ const DEVICE_WAIT: Duration = Duration::from_secs(5);
 
 /// A device that answered nothing is not asked again for this long: asking costs the whole of `DEVICE_WAIT`.
 const RETRY_SILENT: Duration = Duration::from_secs(30);
+/// How often a call that waits on a device with several connections looks whether the one in use still answers.
+const STALL_LOOK: Duration = Duration::from_secs(2);
+/// How long the connection in use may leave a shell unanswered after another connection of the phone answered one.
+/// Seen on an API 37 emulator behind a proxy that stopped passing bytes: a snapshot waited 150 s and more with the
+/// emulator's own connection idle beside it.
+const SILENT_FOR: Duration = Duration::from_secs(3);
 
 /// How long the adb server is waited for when it lists devices, `adb start-server` included.
 const SERVER_WAIT: Duration = Duration::from_secs(15);
@@ -363,6 +369,57 @@ impl AdbSource {
         out
     }
 
+    /// The names the server lists now, asked of it: the tracked list may not yet know of a connection that has just
+    /// gone.
+    async fn listed_by_the_server(&self) -> Vec<String> {
+        answered("the adb server", SERVER_WAIT, self.adb.devices())
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|d| d.state == DeviceState::Device)
+            .map(|d| d.serial)
+            .collect()
+    }
+
+    /// Returns once `way` is silent while another connection of the phone `name` answers; both are asked at once, so
+    /// a device that is slow on every connection is not given up (decision D823).
+    async fn silent_beside(&self, name: &str, way: &str) {
+        loop {
+            tokio::time::sleep(STALL_LOOK).await;
+            let mut others = self.phones.members(name);
+            others.retain(|other| other != way);
+            if others.is_empty() {
+                continue;
+            }
+            let listed = self.listed_by_the_server().await;
+            others.retain(|other| listed.contains(other));
+            let mine = self.adb.shell(way, "true");
+            let another = async {
+                for other in &others {
+                    let asked = tokio::time::timeout(SILENT_FOR, self.adb.shell(other, "true"));
+                    if matches!(asked.await, Ok(Ok(_))) {
+                        return true;
+                    }
+                }
+                false
+            };
+            tokio::pin!(mine);
+            tokio::select! {
+                _ = &mut mine => continue,
+                answered = another => if !answered {
+                    continue;
+                }
+            }
+            if tokio::time::timeout(SILENT_FOR, mine).await.is_err() {
+                self.phones.silenced(name, way);
+                eprintln!(
+                    "{way} stopped answering while another connection of android:{name} answers"
+                );
+                return;
+            }
+        }
+    }
+
     /// The connections the device named `name` can be opened on now, the one to try first first.
     async fn ways_now(&self, name: &str) -> Vec<String> {
         let listed = self.devices().await.unwrap_or_default();
@@ -618,8 +675,33 @@ impl DeviceSource for AdbSource {
     }
 
     fn over(&self, id: &str) -> Option<String> {
-        let serial = serial_of(id);
-        self.phones.via(serial)
+        self.phones.via(id)
+    }
+
+    async fn can_move(&self, id: &str) -> bool {
+        let members = self.phones.members(serial_of(id));
+        // A connection just back is listed before it is proven again, which the listing after this does.
+        self.phones.via(id).is_some()
+            && members.len() > 1
+            && self
+                .listed_by_the_server()
+                .await
+                .iter()
+                .any(|w| members.contains(w))
+    }
+
+    async fn stalled(&self, id: &str) {
+        match self.phones.via(id) {
+            Some(over) => self.silent_beside(serial_of(id), &over).await,
+            None => std::future::pending().await,
+        }
+    }
+
+    async fn is_gone(&self, id: &str) -> bool {
+        match self.phones.via(id) {
+            Some(over) => !self.listed_by_the_server().await.contains(&over),
+            None => false,
+        }
     }
 
     fn also(&self, id: &str) -> Vec<String> {
@@ -679,9 +761,15 @@ impl DeviceSource for AdbSource {
                 let ways = self.ways_now(name).await;
                 let mut failed = Error::DeviceGone { id: id.to_string() };
                 for way in &ways {
-                    match AndroidDevice::connect_as(&self.adb, way, name, display, lane).await {
+                    let connected = tokio::select! {
+                        connected = AndroidDevice::connect_as(&self.adb, way, name, display, lane) => connected,
+                        () = self.silent_beside(name, way) => Err(Error::Transport {
+                            detail: format!("{way} stopped answering"),
+                        }),
+                    };
+                    match connected {
                         Ok(device) => {
-                            self.phones.opened(name, way);
+                            self.phones.opened(id, name, way);
                             return Ok(device);
                         }
                         Err(e)

@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::pending;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -10,7 +11,7 @@ use base64::Engine;
 use phonedriver_core::device::{
     App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent,
     DisplayMode, FrameRef, Gesture, Key, LogRequest, Quality, ScreenState, ShellRequest, TextInput,
-    TimedPoint, Url,
+    TimedPoint, Url, lane_of,
 };
 use phonedriver_core::diff::{Change, DiffOrFull, Field, diff, drop_echo, drop_set};
 use phonedriver_core::element::{Actions, Element, ElementState, Ref, Role, Source};
@@ -218,6 +219,7 @@ const IN_FRONT_LAUNCH_WAIT: Duration = Duration::from_millis(1250);
 /// became a web view that never filled ran three of them end to end for 16 s.
 const REPORT_WAIT: Duration = WEB_VIEW_WAIT;
 
+#[derive(Clone)]
 pub enum Call {
     Snapshot(SnapshotParams),
     Screenshot(ScreenshotParams),
@@ -319,6 +321,13 @@ impl Call {
                     | Call::Teach(_)
             )
             || matches!(self, Call::Network(p) if p.profile.is_none() && !p.clear)
+    }
+
+    /// Running it twice ends the same, whatever of it reached the device the first time (D697).
+    fn same_twice(&self) -> bool {
+        self.only_looks()
+            || matches!(self, Call::Check(_))
+            || matches!(self, Call::Act(p) if matches!(p.action, Action::Launch { restart: true, .. }))
     }
 
     /// Nothing is done to the device, so a tree read may rest on an earlier walk (decision D640).
@@ -426,6 +435,9 @@ pub fn spawn(
         lease: None,
         busy: false,
         live: None,
+        inputs: Arc::default(),
+        opened_on: None,
+        moved: None,
         kept: None,
         making_profile: false,
         sessions: HashMap::new(),
@@ -639,6 +651,12 @@ struct Actor {
     lease: Option<Lease>,
     busy: bool,
     live: Option<Live>,
+    /// The calls that may change the device and were let through to it, over every connection of this actor.
+    inputs: Arc<AtomicU64>,
+    /// The connection the device was last opened on, the display it worked on and the hidden display's number.
+    opened_on: Option<(String, DisplayMode, Option<u32>)>,
+    /// What the next reply says of a move to another connection (decision D822).
+    moved: Option<String>,
     /// The Android user of this lane as last seen: it outlives the lease and the connection, so that the user can
     /// still be removed after either is gone (decision D616).
     kept: Option<profile::Kept>,
@@ -943,6 +961,7 @@ impl Actor {
                         self.drawn_idle = true;
                         self.teach_saw_change().await;
                     }
+                    self.follow().await;
                 }
                 event = teach::next(&mut self.teaching) => self.teach_event(event).await,
                 Ok(()) = stops.changed() => {}
@@ -1186,7 +1205,9 @@ impl Actor {
             device,
             self.stops.clone(),
             &self.id,
+            self.inputs.clone(),
         ));
+        self.note_the_connection(display, device.hidden_display());
         let frames = device
             .frames()
             .unwrap_or_else(|| watch::channel(FrameRef::default()).1);
@@ -1225,6 +1246,118 @@ impl Actor {
             ledger_key: tokio::sync::OnceCell::new(),
         });
         Ok(())
+    }
+
+    /// Remembers the connection just opened, and has the next reply say so when it is not the last one.
+    fn note_the_connection(&mut self, display: DisplayMode, hidden: Option<u32>) {
+        let Some(over) = self.source.over(&self.id) else {
+            return;
+        };
+        if let Some((was, _, had)) = &self.opened_on
+            && *was != over
+        {
+            let mut line = format!("moved from {was} to {over}");
+            if had.is_some() && *had != hidden {
+                line.push_str(
+                    "; the agent did not outlive the move, so the hidden screen is new and empty",
+                );
+            }
+            self.moved = Some(line);
+        }
+        self.opened_on = Some((over, display, hidden));
+    }
+
+    /// Opens a held device again over another of its connections as soon as one is lost, inside the time its agent
+    /// keeps its screens (decisions D820, D821).
+    async fn follow(&mut self) {
+        let Some((_, display, _)) = self.opened_on else {
+            return;
+        };
+        if self.live.is_some() || self.lease.is_none() || !self.source.can_move(&self.id).await {
+            return;
+        }
+        if let Err(e) = self.reopen(display).await {
+            eprintln!(
+                "{} was not opened again over another connection: {e}",
+                self.id
+            );
+        }
+    }
+
+    async fn reopen(&mut self, display: DisplayMode) -> Result<(), Error> {
+        let began = Instant::now();
+        self.source.list_for(Some(lane_of(&self.id).0)).await?;
+        self.ensure_live(display).await?;
+        eprintln!(
+            "{} opened again in {} ms, {}",
+            self.id,
+            began.elapsed().as_millis(),
+            self.moved.as_deref().unwrap_or("over the same connection")
+        );
+        Ok(())
+    }
+
+    /// Whether `e` is what a call gets whose connection went: a dropped one, or any broken one while the connection in
+    /// use is no longer listed.
+    async fn lost_its_connection(&self, e: &Error) -> bool {
+        super::dropped(e)
+            || (matches!(e, Error::Transport { .. }) && self.source.is_gone(&self.id).await)
+    }
+
+    /// `dispatch`, giving up the connection if it stops answering while the call waits on it (decision D823).
+    async fn watched(&mut self, s: &mut Session, call: Call) -> Result<Value, Error> {
+        let held = self.live.as_ref().map(|l| l.device.clone());
+        let source = self.source.clone();
+        let id = self.id.clone();
+        let mut running = std::pin::pin!(self.dispatch(s, call));
+        let Some(device) = held else {
+            return running.await;
+        };
+        tokio::select! {
+            result = &mut running => result,
+            () = source.stalled(&id) => {
+                device.sever();
+                running.await
+            }
+        }
+    }
+
+    /// One more run of a call whose connection went, over whichever of the device's connections answers: when
+    /// nothing of it can have reached the device, or running it twice ends the same (decision D821).
+    async fn carry(
+        &mut self,
+        s: &mut Session,
+        call: Call,
+        display: DisplayMode,
+    ) -> Result<Value, Error> {
+        let spare = self.source.can_move(&self.id).await.then(|| call.clone());
+        let sent = self.inputs.load(Ordering::SeqCst);
+        let result = self.watched(s, call).await;
+        let (Err(e), Some(again)) = (&result, spare) else {
+            return result;
+        };
+        if !self.lost_its_connection(e).await {
+            return result;
+        }
+        let unsent = self.inputs.load(Ordering::SeqCst) == sent;
+        self.live = None;
+        if unsent || again.same_twice() {
+            self.reopen(display).await?;
+            return self.watched(s, again).await;
+        }
+        self.follow().await;
+        if self.live.is_none() {
+            return result;
+        }
+        let since = self
+            .moved
+            .take()
+            .unwrap_or_else(|| "the connection was lost and opened again".into());
+        Err(Error::Transport {
+            detail: format!(
+                "{since} while this call was being carried out ({e}). What it sent may or may not have landed: `snapshot` before repeating it"
+            ),
+        })
     }
 
     async fn handle(
@@ -1379,8 +1512,17 @@ impl Actor {
         } else if std::mem::take(&mut s.handed_back) && acts(&call) {
             self.after_hand_back(&mut s).await
         } else {
-            self.dispatch(&mut s, call).await
+            self.carry(&mut s, call, display).await
         };
+        let result = result.map(|mut done| {
+            if let (Some(moved), Value::Object(fields)) = (self.moved.take(), &mut done) {
+                if let Some(Value::String(summary)) = fields.get_mut("summary") {
+                    summary.push_str(&format!(" · {moved}"));
+                }
+                fields.insert("moved".into(), Value::from(moved));
+            }
+            done
+        });
         self.release_motion();
         for step in s.journal.fresh() {
             self.why.step(step);
@@ -1407,6 +1549,7 @@ impl Actor {
         self.sessions.insert(session, s);
         if result.as_ref().is_err_and(super::dropped) {
             self.live = None;
+            self.follow().await;
         }
         result
     }

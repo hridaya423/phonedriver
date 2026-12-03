@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -264,19 +265,30 @@ pub struct Stoppable {
     inner: Arc<dyn Device>,
     stops: Arc<Stops>,
     id: String,
+    inputs: Arc<AtomicU64>,
 }
 
 impl Stoppable {
-    pub fn new(inner: Arc<dyn Device>, stops: Arc<Stops>, id: &str) -> Stoppable {
+    /// `inputs` counts the calls that may change the device and were let through, so that a call that failed with the
+    /// count unmoved is known to have sent nothing (decision D821).
+    pub fn new(
+        inner: Arc<dyn Device>,
+        stops: Arc<Stops>,
+        id: &str,
+        inputs: Arc<AtomicU64>,
+    ) -> Stoppable {
         Stoppable {
             inner,
             stops,
             id: id.to_string(),
+            inputs,
         }
     }
 
     fn gate(&self) -> Result<()> {
-        self.stops.check(&self.id)
+        self.stops.check(&self.id)?;
+        self.inputs.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
 }
 
@@ -284,6 +296,9 @@ impl Stoppable {
 impl Device for Stoppable {
     fn info(&self) -> &DeviceInfo {
         self.inner.info()
+    }
+    fn sever(&self) {
+        self.inner.sever()
     }
     fn hidden_display(&self) -> Option<u32> {
         self.inner.hidden_display()
