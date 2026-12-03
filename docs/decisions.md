@@ -9757,3 +9757,11 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Limits.** API 37 emulator only. A taskbar with apps or an `All apps` button on it, or with a keyboard switcher or another button beside the three, keeps all of its elements, Back and Home with them. `press back`, `press home` and `press recents` are how the buttons are pressed.
 
 **Proof.** `-p phonedriver-core --lib taken::tests::a_launchers_navigation_bar` and `error::tests::a_cover_whose_name`, red then green. Live, emulator-5558, three-button navigation, old and new build on the testbed's `edgebars` screen: the old one listed the three buttons, answered `ok "Home" appeared` and blamed the home screen for a missed target; the new one listed the app's five elements, timed the wait out and said only that nothing matches. With the new one, a tap, `type --into` and `clear` on the field and the button half under the bar reached the app by its own log, with the keyboard up and down.
+
+## D914. `devices` finds a phone by the name of any of its connections (2026-12-03, #11, amends D817)
+
+**Observed** (API 37 emulator also reached as `127.0.0.1:5559`). `snapshot --device 127.0.0.1:5559` read the phone, and `devices --device 127.0.0.1:5559` said `device 127.0.0.1:5559 is not connected`, while the reference says `--device` takes either name.
+
+**Choice.** `devices` counts a listed phone's other connections, and the one it is driven over, among its names.
+
+**Proof.** `-p phonedriver --lib commands::tests::devices_asked_by_the_name_of_another_connection`, red then green. Live, the same command listed the phone and ended `default device: 127.0.0.1:5559`.
