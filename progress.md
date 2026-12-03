@@ -9482,3 +9482,5 @@ A script found the versions, numbers, flags, file names and device names in the 
 **Whole runs.** win-pc `--test-threads=4`: 3,244 passed, 0 failed, 115 ignored; fmt clean; clippy found 3 lints in compose.rs and 1 in sight.rs, fixed; then `clippy --workspace --all-targets -D warnings` clean on win-pc and on the mini, `-p phonedriver-android --lib` 242 and `sight::` 14 passed again. Mac mini `cargo test --workspace --no-fail-fast`: 3,312 passed, 0 failed, 165 ignored.
 
 **Not done.** `snapshot --source` is 20 ms faster than with the first D908 check, not back to before it: the listing shell call and one socket round trip remain before the tree read.
+
+**2026-12-03, compose timing merged.** `bash .context/v2/farm-test.sh ctime`: win-pc 2,900 passed, 0 failed (clippy workspace and no-android clean, SDK tools 4/0, sdk-ts 59/0, sdk-py 60); mini 2,511 passed, 0 failed, clippy clean; packaging 20/0; fmt clean. The translated READMEs now give the run counts the English one gives (three per job with phonedriver, two with the others).
