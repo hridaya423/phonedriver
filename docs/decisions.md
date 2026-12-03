@@ -9139,9 +9139,9 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Rejected.** A patched copy of `openh264`'s source in the repository (6.4 MB) or a fork of the sys crate, for a one-line fix a parameter set reaches. Rewriting every slice header to use short-term references: much more of the stream rewritten. Refusing the stream off a Mac: it decodes correctly now.
 
-**Evidence.** `cargo test --locked -p phonedriver-video --lib -- pictures_ffmpeg` before the change: `openh264` gave 95 pictures whose hash was not ffmpeg's (the Mac mini). After it, on win-pc and the Mac mini, `h264::tests::openh264_gives_the_pictures_ffmpeg_gives_on_a_capture_of_the_ios_stream` passes: all three planes of all 95 pictures of the iPad capture.
+**Evidence.** `cargo test --locked -p phonedriver-video --lib -- pictures_ffmpeg` before the change: `openh264` gave 95 pictures whose hash was not ffmpeg's (the Mac mini). After it, on win-pc and the Mac mini, `h264::tests::openh264_gives_the_pictures_ffmpeg_gives_on_a_capture_of_the_ios_stream` passes: all three planes of all 95 pictures of the iPad capture. A 9.2 MB capture of the test iPhone's stream (13 Pro Max, iOS 27.0.1, not committed, since it holds that phone's screen), decoded on the Mac mini: of 5,260 pictures the rewritten stream differs from VideoToolbox in none, and plain `openh264` in 5,258, from the third picture on.
 
-**Limits.** Proven on one iPad capture. Not run on Linux; its `openh264` is the same source.
+**Limits.** Proven on one iPad capture and one iPhone capture. Not run on Linux; its `openh264` is the same source.
 
 ## D838. `--mode keys` on the no-install tier types the case that was asked for (2026-12-03, amends D757)
 
