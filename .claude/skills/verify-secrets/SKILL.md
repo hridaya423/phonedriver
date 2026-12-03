@@ -281,3 +281,7 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 2026-12-03, `hunt-android` (D886): the focus check after the `Type` arm's tap moved into `focused_by_tap`, which `clear` calls too; `clear` also hides a covering keyboard. Nothing new is typed or replied. `--test all secret_property::` passed on win-pc. No break run. The sync commit is not moved.
 
 2026-12-03, `hunt-ios` (D886, iOS): the `Clear` arm and the `Type` arm's `into` target go through `Actor::uncovered` before the tap, which hides the keyboard for a field under it or under a bar on it, or refuses with the bar's name; `Session::resolved_ref` is new. Neither carries text. `secret_property` passed in the Mac mini whole run. The sync commit is not moved.
+
+2026-12-03, `roaming-fix` (D926 to D934; `actor/wait.rs`, `actor.rs`, `daemon/stop.rs`, `mcp.rs`): a batch cut by a lost connection answers with a new error that lists the steps that ran. It leaves through `Daemon::call` and its mask; the property does not cut a connection, and `--test all roaming::a_cut_batch_does_not_repeat_a_secret_its_steps_typed` does. On win-pc at c3eba1c5: `secret_property::` 4 passed, `--lib secrets` 7 passed, breaks B1 and B3 failed the property as they should; all breaks still match the code once. The sync commit is not moved.
+
+2026-12-03, `roaming-fix` after merging v0.2.0 `0123f74d`, on win-pc at 35a68a3b: `secret_property::` 4 passed, `--lib secrets` 7 passed, breaks B1, B3, B9 and B11 failed the check as they should; all 21 breaks match the code once. The sync commit is not moved.

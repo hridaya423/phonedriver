@@ -764,18 +764,29 @@ mod late_tests {
     /// its own is seen to end.
     #[tokio::test]
     async fn a_stopped_process_is_waited_for_until_it_has_exited() {
-        let mut child = if cfg!(windows) {
-            std::process::Command::new("cmd")
+        let began = std::time::Instant::now();
+        if cfg!(windows) {
+            let mut child = std::process::Command::new("cmd")
                 .args(["/c", "ping -n 2 127.0.0.1 > nul"])
                 .spawn()
+                .unwrap();
+            assert!(wait_until_exited(child.id()).await);
+            assert!(child.try_wait().unwrap().is_some());
         } else {
-            std::process::Command::new("sleep").arg("1").spawn()
+            // The daemon is never the stopping client's child, and a child of this test would stay a zombie
+            // that `kill -0` still finds: start `sleep` as an orphan the system reaps.
+            let out = std::process::Command::new("sh")
+                .args(["-c", "sleep 1 >/dev/null 2>&1 & echo $!"])
+                .output()
+                .unwrap();
+            let pid: u32 = String::from_utf8(out.stdout)
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            assert!(wait_until_exited(pid).await);
         }
-        .unwrap();
-        let began = std::time::Instant::now();
-        assert!(wait_until_exited(child.id()).await);
         assert!(began.elapsed() >= Duration::from_millis(500));
-        assert!(child.try_wait().unwrap().is_some());
     }
 
     #[test]

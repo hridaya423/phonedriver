@@ -1001,6 +1001,48 @@ async fn an_allowed_tap_a_simulator_seems_to_drop_is_not_sent_again(v: ProtocolV
     assert!(text(&r).contains("not sent again"), "{}", text(&r));
 }
 
+fn launch_ordering_the_tap() -> Value {
+    json!({"app": "com.example", "expect": [format!("dismiss:\"{PLACE_ORDER}\"")]})
+}
+
+async fn mcp_launching(
+    answer: Option<(ElicitationAction, Option<Value>)>,
+    version: ProtocolVersion,
+) -> Mcp2 {
+    let m = mcp(answer, version).await;
+    m.rig.fake.install(&[("com.example", "Example")]);
+    m.rig.fake.on_gesture(|_| Some(vec![composer()]));
+    m
+}
+
+fn launches(m: &Mcp2) -> usize {
+    m.rig
+        .fake
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Launch(..)))
+        .count()
+}
+
+async fn a_standing_order_of_a_launch_that_needs_approval_is_asked_and_only_that_tap_follows(
+    v: ProtocolVersion,
+) {
+    let m = mcp_launching(accept("allow"), v).await;
+    let r = m.call("launch", launch_ordering_the_tap()).await;
+    assert_eq!(m.asked.lock().unwrap().len(), 1, "{}", text(&r));
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    assert!(text(&r).contains("approved by the human"), "{}", text(&r));
+    assert_eq!(m.rig.gestures(), 1, "{}", text(&r));
+    assert_eq!(launches(&m), 1, "the allow does not launch the app again");
+}
+
+async fn declining_a_standing_order_of_a_launch_taps_nothing(v: ProtocolVersion) {
+    let m = mcp_launching(Some((ElicitationAction::Decline, None)), v).await;
+    let r = m.call("launch", launch_ordering_the_tap()).await;
+    assert!(text(&r).contains("The human declined"), "{}", text(&r));
+    assert_eq!(m.rig.gestures(), 0, "{}", text(&r));
+}
+
 macro_rules! on_both_protocols {
     ($($name:ident),*) => {
         mod legacy {
@@ -1050,7 +1092,9 @@ on_both_protocols!(
     declining_a_guarded_tap_in_an_exposed_run_stops_it_there,
     an_approval_in_an_exposed_run_covers_only_the_step_it_was_asked_for,
     a_client_that_cannot_ask_gets_the_question_for_an_exposed_run_and_nothing_is_tapped,
-    an_allowed_tap_a_simulator_seems_to_drop_is_not_sent_again
+    an_allowed_tap_a_simulator_seems_to_drop_is_not_sent_again,
+    a_standing_order_of_a_launch_that_needs_approval_is_asked_and_only_that_tap_follows,
+    declining_a_standing_order_of_a_launch_taps_nothing
 );
 
 async fn open_page(m: &Mcp2) -> Client {

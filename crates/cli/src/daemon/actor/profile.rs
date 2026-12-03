@@ -92,6 +92,7 @@ impl Actor {
             }
         };
         if reconnected {
+            self.forget_the_agent();
             self.live = None;
             self.forget_apps();
         }
