@@ -9798,3 +9798,30 @@ In the ordinary field `Exact`, replacing 24 characters was exact 8 of 8 on both;
 **Cost.** The reads are plain tree reads: the first version read as a snapshot does, which waits for a software keyboard the iPhone does not show while the daemon's keyboard is attached, and made the 1 s wait about 4 s (red then green: `daemon::text_for_an_iphone_field_that_had_focus_goes_about_a_second_after_its_tap`, 3.03 s). On the Simulator a field the tap focuses is not slower (0.86 s against 0.87 s) and one that already had focus waits the 1 s: 1.7 s against 0.64 s, 2.4 s against 1.3 s in a web view. On the iPhone a field the tap focuses took 0.3 to 0.6 s longer in the typing call's focus phase; retyping into a focused field took a median 6.0 s against 4.9 s in one sitting and 8.5 s in another, where 3 of 8 replies also said the screen was still animating after 5 s. Why that sitting differed was not found.
 
 **Limits.** On the iPhone with nothing installed, a field the keyboard pushes wholly off the screen is not in the tree at all, so typing into it is refused (the testbed's `-tab net` Server field); the Simulator's tree keeps it. A banner that arrives after the focus check and before the keys, and is then opened by the person, is caught only by the look at the app in front, with the lag above. A `type` with no `--into` taps nothing and has only that look. Android is not covered: its agent refuses a tap whose windows changed (D517), but on the fake an app that comes up between the tap and the text still gets the text.
+
+## D921. A field that already had focus is typed into without a tap on an iPhone or Simulator (2026-12-03, amends D891)
+
+**Why.** D891 judges a field that had focus only 1 s after its tap, which made retyping into it 1.7 s against 0.64 s on a Simulator and 6.0 s against 4.9 s on the test iPhone. That tap is also the one that can land on a banner.
+
+**Choice.** When the last screen showed the field focused, one plain read right before the keys takes the place of the tap: it must show the same field focused, in the aimed app. A tap still goes, with D891's wait, for an addition (it places the caret), for a field that holds text on a device that can neither set it nor select all, and for a field in a web page, which Safari lists as focused when none is being typed into. With no tap the caret can be anywhere, so an erase is sent long enough to select all first.
+
+**Evidence.** Red then green: `daemon::an_iphone_field_that_has_focus_is_typed_into_without_a_tap`, `daemon::a_field_that_lost_focus_or_its_app_since_it_was_seen_is_not_typed_into_without_a_tap`. On an iOS 26.5 Simulator, retyping into a focused field took 0.61 to 0.67 s in six ordinary fields (the first typing into each, 0.87 to 0.93 s), a multiline one 1.45 to 1.67 s, a secret one 0.46 s. On the testbed's `-tab leaving`, the field that had focus was never tapped (the testbed logged no tap) and took its text 6 of 6 and was cleared 6 of 6; the field without focus was refused 12 of 12 and the testbed got no text.
+
+**Limits.** A web page's field still waits the second (2.4 s for a retype on the Simulator). A banner that arrives after the read and is opened by the person before the keys is caught only by the look at the app in front.
+
+## D922. `type` without `--into` checks the app and the focus right before its keys (2026-12-03, amends D891)
+
+**Why.** A `type` with no field taps nothing, so it had only the quick look at the app in front, which still named the app being left in D891's runs. It also took the app from whatever was in front by then, not from what the agent had seen.
+
+**Choice.** On an iPhone or Simulator the keys are meant for the app of the screen the agent last got. One plain read right before them must show that app in front with a focused field or a keyboard; otherwise nothing is sent: `focus moved to <app>; nothing was sent`, or `no field has focus any more, so nothing was typed; tap the field, then type`.
+
+**Evidence.** Red then green: `daemon::text_without_into_is_not_sent_to_an_app_that_came_up_since_the_agent_looked`. On an iOS 26.5 Simulator, with Settings opened after the snapshot: 6 of 6 `focus moved to Settings; nothing was sent`, the testbed got none. With the testbed relaunched so nothing had focus: 3 of 3 refused. With the focused field untouched: 3 of 3 typed and verified in 0.52 s.
+
+## D923. The reads that check focus do not count against the settle (2026-12-03)
+
+**Found.** The 8.5 s sitting D891 could not explain. The settle's 5 s began before the tap, so the focus reads, the erase and the text took their time from it. On the test iPhone a call whose settle had less than it needed answered `still animating after 5 s` with an unsettled screen, and the next call first waited for the screen to hold still (about 3.5 s). In its traces the call settled whenever `settle_ms` was under 5000 and never when it reached it.
+
+**Choice.** The time spent checking focus is added to the settle's limit.
+
+**Evidence.** Red then green: `daemon::slow_focus_reads_do_not_use_up_the_settle` (a fake whose tree reads take 2.6 s).
+

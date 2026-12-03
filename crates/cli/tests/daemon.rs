@@ -1539,7 +1539,6 @@ fn another_apps_tree() -> RawTree {
 #[tokio::test(start_paused = true)]
 async fn text_is_not_sent_once_the_tap_for_it_left_the_app_or_did_not_give_the_field_focus() {
     let ours = || two_fields_tree("", false);
-    let held = || two_fields_tree("", true);
     let cases = [
         (
             "the app left",
@@ -1550,8 +1549,8 @@ async fn text_is_not_sent_once_the_tap_for_it_left_the_app_or_did_not_give_the_f
         ),
         (
             "the app left as it still named ours with the field focused",
-            held(),
-            held(),
+            two_fields_tree("old", true),
+            two_fields_tree("old", true),
             Some(another_apps_tree()),
             "focus moved to",
         ),
@@ -1572,8 +1571,18 @@ async fn text_is_not_sent_once_the_tap_for_it_left_the_app_or_did_not_give_the_f
             (c.clone(), (cleared.clone(), "nothing was cleared")),
         ]
     }) {
-        let (source, fake) =
-            FakeSource::of(FakeDevice::new(vec![before]).with_id("ios:00000000-FAKE"));
+        // A field that had focus and holds text is tapped for its caret on an iPhone with nothing installed, which
+        // can neither set a value nor select all; where a value can be set, `clear` of it needs no tap at all.
+        let had_focus = case.ends_with("focused");
+        if had_focus && params["action"]["kind"] == "clear" {
+            continue;
+        }
+        let fake = FakeDevice::new(vec![before]).with_id("ios:00000000-FAKE");
+        let fake = match had_focus {
+            true => fake.lacking(Capabilities::TEXT_SET),
+            false => fake,
+        };
+        let (source, fake) = FakeSource::of(fake);
         let (d, _home) = daemon(source);
         ok(&d, "default", "snapshot", json!({})).await;
         let weak = Arc::downgrade(&fake);
@@ -1635,14 +1644,17 @@ async fn text_for_an_iphone_field_that_had_focus_goes_about_a_second_after_its_t
     };
     let ime =
         r#",{"id":2,"type":"input_method","package":"com.google.ime","bounds":[0,500,360,800]}"#;
-    let (source, fake) =
-        FakeSource::of(FakeDevice::new(vec![email(ime, "")]).with_id("ios:00000000-FAKE"));
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![email(ime, "old")])
+            .with_id("ios:00000000-FAKE")
+            .lacking(Capabilities::TEXT_SET),
+    );
     let (d, _home) = daemon(source);
     ok(&d, "default", "snapshot", json!({})).await;
     let tapped = Arc::new(Mutex::new(None));
     let waited = Arc::new(Mutex::new(None));
     let at = tapped.clone();
-    let after = email("", "");
+    let after = email("", "old");
     fake.on_gesture(move |_| {
         *at.lock().unwrap() = Some(tokio::time::Instant::now());
         Some(vec![after.clone()])
@@ -1660,6 +1672,147 @@ async fn text_for_an_iphone_field_that_had_focus_goes_about_a_second_after_its_t
         waited >= Duration::from_secs(1) && waited < Duration::from_millis(1300),
         "{waited:?}"
     );
+}
+
+/// A field that already has focus needs no tap when nothing needs its caret placed, so no tap can land on a banner;
+/// one read right before the keys says it still has focus in the app it was aimed at (decision D921).
+#[tokio::test(start_paused = true)]
+async fn an_iphone_field_that_has_focus_is_typed_into_without_a_tap() {
+    for (held, sim) in [("", false), ("old", true)] {
+        let fake = FakeDevice::new(vec![two_fields_tree(held, true)]);
+        let fake = match sim {
+            true => fake
+                .with_id("sim:FAKE-UDID")
+                .lacking(Capabilities::TEXT_SET)
+                .erasing_by_selecting(),
+            false => fake
+                .with_id("ios:00000000-FAKE")
+                .lacking(Capabilities::TEXT_SET),
+        };
+        let (source, fake) = FakeSource::of(fake);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let texts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        fake.on_text(move |_| {
+            let n = texts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let value = if sim && n == 0 { "" } else { "mine" };
+            Some(vec![two_fields_tree(value, true)])
+        });
+        let params = json!({"action": {"kind": "type", "text": "mine", "mode": "keys",
+            "into": {"text": "Email"}}});
+        let r = ok(&d, "default", "act", params).await;
+        assert_eq!(r["verified"], true, "{held:?}: {r}");
+        let calls = fake.calls();
+        assert!(
+            !calls.iter().any(|c| matches!(c, Call::Gesture(_))),
+            "{held:?}: {calls:?}"
+        );
+        let first = calls.iter().find_map(|c| match c {
+            Call::Text(TextInput::Keystrokes(t)) => Some(t.clone()),
+            _ => None,
+        });
+        let first = first.unwrap_or_default();
+        if sim {
+            assert!(
+                first.len() > 32 && first.bytes().all(|b| b == 8),
+                "{held:?}: the erase selects all, wherever the caret is: {first:?}"
+            );
+        } else {
+            assert_eq!(first, "mine", "{held:?}");
+        }
+    }
+}
+
+/// What the agent last saw is not enough to skip the tap: the read before the keys decides.
+#[tokio::test(start_paused = true)]
+async fn a_field_that_lost_focus_or_its_app_since_it_was_seen_is_not_typed_into_without_a_tap() {
+    for (now, tapped, said) in [
+        (another_apps_tree(), false, Some("focus moved to")),
+        (two_fields_tree("", false), true, None),
+    ] {
+        let (source, fake) = FakeSource::of(
+            FakeDevice::new(vec![two_fields_tree("", true)]).with_id("ios:00000000-FAKE"),
+        );
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        // Gone between the read that found the field and the one before the keys.
+        fake.set_trees(vec![two_fields_tree("", true), now]);
+        fake.on_gesture(|_| Some(vec![two_fields_tree("", true)]));
+        fake.on_text(|_| Some(vec![two_fields_tree("mine", true)]));
+        let params = json!({"action": {"kind": "type", "text": "mine", "mode": "keys",
+            "into": {"ref": "e1"}}});
+        let r = d.call("default", "act", params).await;
+        let calls = fake.calls();
+        assert_eq!(
+            calls.iter().any(|c| matches!(c, Call::Gesture(_))),
+            tapped,
+            "{r:?} {calls:?}"
+        );
+        match said {
+            Some(said) => {
+                let e = r.unwrap_err();
+                assert!(e.message.contains(said), "{e:?}");
+                assert!(
+                    !calls.iter().any(|c| matches!(c, Call::Text(_))),
+                    "{calls:?}"
+                );
+            }
+            None => assert!(r.is_ok(), "{r:?}"),
+        }
+    }
+}
+
+/// `type` with no `--into` goes to whatever has the keyboard, so right before the keys the app the agent last saw
+/// must still be in front with something to type into (decision D922).
+#[tokio::test(start_paused = true)]
+async fn text_without_into_is_not_sent_to_an_app_that_came_up_since_the_agent_looked() {
+    let nothing_focused = || {
+        let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+            {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}]}"#;
+        RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+    };
+    for (seen, now, sent) in [
+        (two_fields_tree("", true), another_apps_tree(), false),
+        (nothing_focused(), another_apps_tree(), false),
+        (two_fields_tree("", true), nothing_focused(), false),
+        (two_fields_tree("", true), two_fields_tree("", true), true),
+    ] {
+        let (source, fake) =
+            FakeSource::of(FakeDevice::new(vec![seen]).with_id("ios:00000000-FAKE"));
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        fake.set_tree(now);
+        let params = json!({"action": {"kind": "type", "text": "stray", "mode": "keys"}});
+        let r = d.call("default", "act", params).await;
+        let typed = fake.calls().iter().any(|c| matches!(c, Call::Text(_)));
+        assert_eq!(typed, sent, "{r:?}");
+        if !sent {
+            let e = r.unwrap_err();
+            assert!(
+                e.message.contains("focus moved to") || e.message.contains("no field has focus"),
+                "{e:?}"
+            );
+        }
+    }
+}
+
+/// The settle that follows is not cut short by the reads that checked the focus: on an iPhone 13 Pro Max they used
+/// up its 5 s, and the reply said the screen was still animating (decision D923).
+#[tokio::test(start_paused = true)]
+async fn slow_focus_reads_do_not_use_up_the_settle() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("", false)])
+            .with_id("ios:00000000-FAKE")
+            .with_live_tree(Duration::from_millis(2600)),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.on_gesture(|_| Some(vec![two_fields_tree("", false), two_fields_tree("", true)]));
+    fake.on_text(|_| Some(vec![two_fields_tree("mine", true)]));
+    let params = json!({"action": {"kind": "type", "text": "mine", "mode": "keys",
+        "into": {"text": "Email"}}});
+    let r = ok(&d, "default", "act", params).await;
+    assert_eq!(r["settled"], true, "{r}");
 }
 
 /// A keyboard can push the field it was raised for off the screen, where only the device's own tree still has it.

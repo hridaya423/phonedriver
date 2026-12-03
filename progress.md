@@ -9261,3 +9261,12 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 - **Phone, the refusal.** Not proven. One try, bringing Calculator up with `devicectl` mid-call: it landed before the field was looked up and the call ended `no element matches "Plain"`, nothing typed. Starting the testbed again over Calculator left the accessibility service answering nothing (`the session did not open`, 6 tries over 100 s, also after a testbed restart) until Calculator was ended: D274's wedge, through a switch phonedriver did not make.
 - **Owed.** The refusal on the phone (needs the testbed with `-tab leaving` installed there). Android: the fake sends the text when another app comes up between the tap and the keys (D891's limits).
 
+## coredevice batch 4: the cost of D891, and `type` without `--into` (D921 to D923, 2026-12-03, branch v5/coredevice-3)
+
+Done. A field that already had focus is read once instead of tapped and waited on (D921); `type` with no field reads once before its keys (D922); the focus reads are added to the settle's limit (D923). D923 is also the answer to the 8.5 s sitting on the iPhone: the settle's 5 s started before the tap.
+
+Evidence, all this session:
+- `daemon::` tests red before (5 new or changed), then on the Mac mini `cargo test --locked -p phonedriver --test all`: 1645 passed, 0 failed, 89 ignored.
+- iOS 26.5 Simulator (made and deleted here), the testbed's fields: retype of a focused field 0.61 to 0.67 s (D891: 1.7 s), first typing 0.87 to 0.93 s, web fields 2.4 s, secret 0.46 s. `-tab leaving`: the unfocused field 12 of 12 `focus moved to Settings; nothing more was sent`, no text in the testbed's log; the focused field typed and cleared 12 of 12 with no tap logged. No `--into`: 6 of 6 refused with Settings opened after the snapshot, 3 of 3 refused with nothing focused, 3 of 3 typed in 0.52 s.
+- A web field's `clear` there answered `NOT verified: @e shows` its placeholder, on a path this change does not take.
+

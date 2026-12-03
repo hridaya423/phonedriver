@@ -235,6 +235,54 @@ impl Actor {
         Ok(followed)
     }
 
+    /// One plain read of the tree for the keys about to go, with the app in front checked against the one they are
+    /// for. Plain: `fresh` waits for a software keyboard, which an iPhone with the daemon's own keyboard attached
+    /// does not show, and those waits made a 1 s check 4 s on an iPhone 13 Pro Max.
+    async fn read_front(&mut self, s: &mut Session) -> Result<Rendered, Error> {
+        let heard = self.windows_heard;
+        let tree = self.device()?.tree().await?;
+        let now = self.build(s, &tree, None);
+        self.see(&tree, heard);
+        match (self.typing_app(s), now.header.app.as_ref()) {
+            (Some(want), Some(front)) if !takes_keys_of(&want, &front.id) => {
+                Err(self.focus_moved(&front.id))
+            }
+            _ => Ok(now),
+        }
+    }
+
+    /// A field the agent last saw focused can be typed into without a tap, so that no tap of ours lands on a banner:
+    /// this read, right before the keys, gives the field when it is still focused in the aimed app (decision D921).
+    /// A web page's field is tapped: Safari lists one as focused when none is being typed into.
+    async fn holds_focus(&mut self, s: &mut Session, field: Ref) -> Result<Option<Element>, Error> {
+        if s.last.as_ref().is_none_or(|l| l.in_web_view(field)) {
+            return Ok(None);
+        }
+        let now = self.read_front(s).await?;
+        Ok(now
+            .index_of(field)
+            .map(|i| &now.elements[i])
+            .filter(|e| e.state.contains(ElementState::FOCUSED) && e.role.is_text_entry())
+            .filter(|_| !now.in_web_view(field))
+            .cloned())
+    }
+
+    /// `type` with no `--into` goes to whatever has the keyboard, so right before the keys the aimed app must be in
+    /// front with something to type into (decision D922).
+    async fn keyboard_still_there(&mut self, s: &mut Session) -> Result<(), Error> {
+        let now = self.read_front(s).await?;
+        if focused_field(&now).is_some()
+            || now.header.keyboard.is_some()
+            || self.read_a_focused_field()
+        {
+            return Ok(());
+        }
+        Err(Error::Refused {
+            detail: "no field has focus any more, so nothing was typed; tap the field, then type"
+                .to_string(),
+        })
+    }
+
     /// Keys go to whatever has the keyboard, so after the tap for them on an iPhone or Simulator the field must have
     /// focus in the app the call was aimed at: a tap that landed on a notification banner as it arrived opened the
     /// sender's app, and the keys went into it (decision D891). A field that had focus before the tap is judged
@@ -246,9 +294,9 @@ impl Actor {
         had_focus: Option<Ref>,
         clearing: bool,
     ) -> Result<(), Error> {
-        let Some(want) = self.typing_app(s) else {
+        if self.typing_app(s).is_none() {
             return Ok(());
-        };
+        }
         let target = field.map(|f| f.r#ref);
         let had_it = had_focus.is_some() && had_focus == target;
         let started = Instant::now();
@@ -257,17 +305,7 @@ impl Actor {
         }
         loop {
             let waited = started.elapsed();
-            // Plain tree reads: `fresh` waits for a software keyboard, which an iPhone with the daemon's own
-            // keyboard attached does not show, and those waits made this one 4 s on an iPhone 13 Pro Max.
-            let heard = self.windows_heard;
-            let tree = self.device()?.tree().await?;
-            let now = self.build(s, &tree, None);
-            self.see(&tree, heard);
-            if let Some(front) = now.header.app.as_ref().map(|a| a.id.clone())
-                && !takes_keys_of(&want, &front)
-            {
-                return Err(self.focus_moved(&front));
-            }
+            let now = self.read_front(s).await?;
             let focused = focused_field(&now);
             let on_target = target.is_some_and(|t| {
                 now.index_of(t)
@@ -1681,15 +1719,32 @@ impl Actor {
                     .await?;
                 let started = self.begin_action();
                 let had_focus = field_with_focus(s);
-                device.gesture(gesture::tap(at, 1, None)).await?;
-                let followed = self
-                    .focused_by_tap(s, r.element.as_ref(), had_focus, at, true)
-                    .await?;
-                if self.asks_front_each_touch() {
-                    let field = followed.as_ref().or(r.element.as_ref());
-                    self.focus_stayed(s, field, had_focus, true).await?;
-                    self.still_typing_into(s).await?;
+                let mut untapped = None;
+                if let Some(f) = r.element.as_ref()
+                    && had_focus == Some(f.r#ref)
+                    && self.asks_front_each_touch()
+                {
+                    let t = Instant::now();
+                    untapped = self.holds_focus(s, f.r#ref).await?;
+                    cfg.timeout += t.elapsed();
                 }
+                let followed = match untapped {
+                    Some(f) => Some(f),
+                    None => {
+                        device.gesture(gesture::tap(at, 1, None)).await?;
+                        let followed = self
+                            .focused_by_tap(s, r.element.as_ref(), had_focus, at, true)
+                            .await?;
+                        if self.asks_front_each_touch() {
+                            let t = Instant::now();
+                            let field = followed.as_ref().or(r.element.as_ref());
+                            self.focus_stayed(s, field, had_focus, true).await?;
+                            self.still_typing_into(s).await?;
+                            cfg.timeout += t.elapsed();
+                        }
+                        followed
+                    }
+                };
                 device
                     .text(TextInput::SetValue(String::new()))
                     .await
@@ -1777,6 +1832,17 @@ impl Actor {
                         (r.element, Some(r.at))
                     }
                     None => {
+                        // The keys are meant for the app the agent last saw, not for one a read made now finds.
+                        if self.asks_front_each_touch()
+                            && self.aimed.is_none()
+                            && !s.unsure
+                            && let Some(app) = s.last.as_ref().and_then(|l| l.header.app.as_ref())
+                        {
+                            self.aimed = Some(phonedriver_core::taken::Front {
+                                package: Some(app.id.clone()),
+                                call: false,
+                            });
+                        }
                         let focused = |r: &Rendered| {
                             r.elements
                                 .iter()
@@ -1951,7 +2017,35 @@ impl Actor {
                 let started = self.begin_action();
                 let mut field = field;
                 let mut zoomed = false;
-                if let Some(at) = tap_at {
+                let had_focus = field_with_focus(s);
+                let mut untapped = false;
+                // Only a caret at the end needs the tap on a field that has focus: for an addition, and for an
+                // erase on a device that can neither set the value nor select all.
+                let needs_caret = |held: &Option<String>| {
+                    mode != TypeMode::Set
+                        && held.is_some()
+                        && (append || !(can_set || device.long_erase_empties()))
+                };
+                if tap_at.is_some()
+                    && !needs_caret(&held)
+                    && let Some(f) = field.as_ref().map(|f| f.r#ref)
+                    && had_focus == Some(f)
+                    && self.asks_front_each_touch()
+                {
+                    let t = Instant::now();
+                    if let Some(now) = self.holds_focus(s, f).await? {
+                        held = now
+                            .value_read()
+                            .filter(|v| !v.is_empty())
+                            .map(str::to_string);
+                        wipe = replace && held.is_some() && mode != TypeMode::Set;
+                        untapped = !needs_caret(&held);
+                        field = Some(now);
+                    }
+                    cfg.timeout += t.elapsed();
+                    self.lap("focus", t);
+                }
+                if let Some(at) = tap_at.filter(|_| !untapped) {
                     let to_end =
                         (wipe && !can_set) || (append && held.is_some() && mode != TypeMode::Set);
                     let at = match (&field, to_end) {
@@ -1961,7 +2055,6 @@ impl Actor {
                         },
                         _ => at,
                     };
-                    let had_focus = field_with_focus(s);
                     let t = Instant::now();
                     let tapped = device.gesture(gesture::tap(at, 1, None)).await;
                     self.lap("input", t);
@@ -1984,8 +2077,10 @@ impl Actor {
                         field = Some(f);
                     }
                     if self.asks_front_each_touch() {
+                        let t = Instant::now();
                         self.focus_stayed(s, field.as_ref(), had_focus, false)
                             .await?;
+                        cfg.timeout += t.elapsed();
                     }
                     self.lap("focus", focus);
                 }
@@ -1996,7 +2091,13 @@ impl Actor {
                     typing.verify.app = meant_for.clone();
                 }
                 device.key_maybe_twice();
-                self.still_typing_into(s).await?;
+                if into.is_none() && self.asks_front_each_touch() {
+                    let t = Instant::now();
+                    self.keyboard_still_there(s).await?;
+                    cfg.timeout += t.elapsed();
+                } else {
+                    self.still_typing_into(s).await?;
+                }
                 let mut emptied_in_place = false;
                 if let (true, false, Some(f), Some(app)) =
                     (wipe && can_place, web, &field, &meant_for)
@@ -2018,18 +2119,22 @@ impl Actor {
                     {
                         return Err(no_erasing(f.r#ref));
                     }
+                    // With no tap the caret can be anywhere: a long run of backspaces selects all first.
+                    let backspaces = match untapped {
+                        true => held.chars().count().max(LONG_ERASE + 1),
+                        false => held.chars().count(),
+                    };
                     let emptied = if can_set {
                         TextInput::SetValue(String::new())
                     } else {
-                        TextInput::Keystrokes("\u{8}".repeat(held.chars().count()))
+                        TextInput::Keystrokes("\u{8}".repeat(backspaces))
                     };
                     let t = Instant::now();
                     let wiped = device.text(emptied).await;
                     self.lap("wipe", t);
                     wiped.map_err(|e| withhold(e, secure))?;
-                    let chars = held.chars().count();
                     if !can_set
-                        && chars > LONG_ERASE
+                        && backspaces > LONG_ERASE
                         && let Some(f) = &field
                         && let Some(left) = self.left_by_erase(s, f.r#ref, &held).await?
                     {
