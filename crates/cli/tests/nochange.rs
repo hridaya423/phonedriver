@@ -716,8 +716,33 @@ async fn a_tap_at_a_disabled_button_says_it_is_disabled() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_button_under_a_tappable_cover_names_the_cover() {
+async fn a_button_drawn_under_a_tappable_cover_is_not_tapped_by_name() {
     let (d, fake, _home) = setup(screen(&[], None));
+    started(&d, &fake).await;
+    let e = d
+        .call(
+            "default",
+            "act",
+            json!({"action": {"kind": "tap", "target": {"text": "Covered"}}}),
+        )
+        .await
+        .expect_err("covered");
+    assert!(
+        e.message.contains("under the Cookie notice"),
+        "{}",
+        e.message
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_button_under_a_tappable_cover_names_the_cover() {
+    let mut nodes = screen(&[], None);
+    for n in &mut nodes.nodes {
+        if n.label.as_deref() == Some("Cookie notice") {
+            n.drawing = Some(2);
+        }
+    }
+    let (d, fake, _home) = setup(nodes);
     started(&d, &fake).await;
     let r = tap(&d, json!({"text": "Covered"})).await;
     assert_eq!(r["nochange"]["reason"], "covered", "{r}");

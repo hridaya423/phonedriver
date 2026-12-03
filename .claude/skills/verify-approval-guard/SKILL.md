@@ -62,6 +62,8 @@ Support code: `crates/cli/tests/support/guard_rig.rs` (screens `checkout()` and 
 
 2026-12-03, D944: `guard_tap` (`actor/approval.rs`) also takes a guarded element lying over the point of a named tap (`guard::lying_over`). The property's screens hold no overlapping buttons, so it does not generate one; `--test all guard::a_tap_by_name_under_a_guarded_button_that_lies_over_it_is_held` does, and was red before the change (`expected a refusal, got Ok`), which is the break for it. `--test all -- guard:: guard_property::` passed on win-pc. The sync commit is not moved.
 
+2026-12-03, D951: a tap named for an element first moves off other elements that lie over it (`core/aim.rs`, `Actor::aim_past`), then goes to `guard_tap` with the point it moved to; `guard.rs`'s own `takes_touch` moved to `Element::takes_touch`, unchanged. The property's screens have no overlap, so it does not generate this; `--test all guard::a_tap_by_name_under_a_guarded_button_that_lies_over_it_never_reaches_the_button_unasked` does. The whole of `breaks.py` was run on win-pc after the change: all 14 were caught. The same day, D952 (`actor/approval.rs`: `keep_to_the_order`; `actor/orders.rs` sets `Actor::obeying`): a standing order's tap is not sent where a guarded button may lie over its own, instead of asking about that button. `--test all guard::a_standing_order_taps_its_own_button_or_nothing_and_never_asks_about_another` covers it. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

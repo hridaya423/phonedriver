@@ -71,6 +71,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Qr.fromIntent(getIntent());
         Tone.fromIntent(getIntent());
         touches = touchesFrom(getIntent());
+        turnFrom(getIntent());
         product(getIntent());
         Peer.listenOn(getIntent());
         select(tabFrom(getIntent()), rowFrom(getIntent()));
@@ -119,6 +120,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Qr.fromIntent(intent);
         Tone.fromIntent(intent);
         touches = touchesFrom(intent);
+        turnFrom(intent);
         product(intent);
         Peer.listenOn(intent);
         select(tabFrom(intent), rowFrom(intent));
@@ -177,6 +179,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** `?turn=side` on a deep link holds the testbed on its side while it is in front, with no system setting changed,
+     * for a phone whose settings are its owner's. A link without it gives the choice back to the system. */
+    private void turnFrom(Intent intent) {
+        Uri u = intent == null ? null : intent.getData();
+        boolean side = u != null && "side".equals(u.getQueryParameter("turn"));
+        setRequestedOrientation(side
+                ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
     }
 
     /** `?touches=1` on a deep link logs touches, with the scroll offset of the tab row, on screens other than the edges. */
@@ -266,9 +278,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "webopaque": screen = Screens.web(this, false); break;
             case "webbars": screen = Screens.webBars(this, ""); break;
             case "webtopbar": screen = Screens.webBars(this, "#top"); break;
+            case "webtopscrolled": screen = Screens.webBars(this, "#top-scrolled"); break;
             case "settle": screen = Screens.settle(this); break;
             case "wait": screen = Screens.waiting(this); break;
             case "checkout": screen = Screens.checkout(this); break;
+            case "overlay": screen = Screens.overlay(this); break;
             case "signup": screen = Buggy.signup(this); break;
             case "register": screen = Register.screen(this); break;
             case "drawn": screen = Drawn.screen(this); break;

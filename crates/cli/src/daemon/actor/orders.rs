@@ -207,7 +207,10 @@ impl Actor {
                 expect: Vec::new(),
             };
             self.guarded_out |= st.approval == Some(Approval::Autonomous);
-            match self.act_now(s, tap).await {
+            self.obeying = true;
+            let sent = self.act_now(s, tap).await;
+            self.obeying = false;
+            match sent {
                 Ok(r) => {
                     done.push(Dismissed {
                         label: pick.label,
