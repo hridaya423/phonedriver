@@ -8,7 +8,7 @@ pub(super) async fn look_verb(
     let with = |params: Value| on_device(g, params);
     let approval = guard_override(&verb, g.approval, guard_env().as_deref());
     match verb {
-        Verb::Snapshot {
+        Verb::Snapshot(SnapshotVerb {
             diff,
             interactive,
             within,
@@ -20,7 +20,7 @@ pub(super) async fn look_verb(
             source,
             save_fixture,
             fixture_dir,
-        } => {
+        }) => {
             let mut p = json!({
                 "diff": diff, "interactive": interactive, "max_lines": max_lines, "pixels": pixels, "audit": audit, "layout": layout, "layout_all": all,
                 "no_settle": g.no_settle, "elements": g.json, "capture": save_fixture.is_some(),
@@ -54,11 +54,11 @@ pub(super) async fn look_verb(
             }
             Ok(out)
         }
-        Verb::Screenshot {
+        Verb::Screenshot(ScreenshotVerb {
             compare,
             diff_image,
             ..
-        } if !compare.is_empty() => {
+        }) if !compare.is_empty() => {
             let before = read_picture(&compare[0]).map_err(Failure::Local)?;
             let result = client
                 .call("screenshot", with(json!({"marks": false, "inline": true})))
@@ -70,7 +70,7 @@ pub(super) async fn look_verb(
             let text = compared(&before, &now, diff_image.as_deref()).map_err(Failure::Local)?;
             masked(client, &text).await
         }
-        Verb::Screenshot {
+        Verb::Screenshot(ScreenshotVerb {
             file,
             output,
             marks,
@@ -78,7 +78,7 @@ pub(super) async fn look_verb(
             unlabeled,
             unexplained,
             ..
-        } => {
+        }) => {
             let output = output.or(file);
             let mut params = json!({"marks": marks, "unlabeled": unlabeled});
             if unexplained {
@@ -124,7 +124,7 @@ pub(super) async fn look_verb(
             }
             Ok(line)
         }
-        Verb::Logs {
+        Verb::Logs(LogsVerb {
             app,
             grep,
             head,
@@ -132,7 +132,7 @@ pub(super) async fn look_verb(
             net,
             failed,
             paths,
-        } => {
+        }) => {
             let r = client
                 .call(
                     "logs",
@@ -149,7 +149,7 @@ pub(super) async fn look_verb(
             }
             Ok(show_logs(&r, since.unwrap_or(60)))
         }
-        Verb::Notifications { app, limit } => {
+        Verb::Notifications(NotificationsVerb { app, limit }) => {
             let r = client
                 .call("notifications", with(json!({"app": app, "limit": limit})))
                 .await?;
@@ -158,7 +158,7 @@ pub(super) async fn look_verb(
             }
             Ok(show_notifications(&r))
         }
-        Verb::Page { grep, all } => {
+        Verb::Page(PageVerb { grep, all }) => {
             let r = client
                 .call("page", with(json!({"grep": grep, "all": all})))
                 .await?;
@@ -167,12 +167,12 @@ pub(super) async fn look_verb(
             }
             Ok(show_page(&r, grep.as_deref()))
         }
-        Verb::Apps {
+        Verb::Apps(AppsVerb {
             action: Some(action),
             target,
             permissions,
             file,
-        } => {
+        }) => {
             let target = target
                 .ok_or_else(|| Failure::Local(format!("apps {action} needs an app or a path")))?;
             let p = if action == "install" {
@@ -200,7 +200,7 @@ pub(super) async fn look_verb(
             }
             Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default()))
         }
-        Verb::Apps { .. } => {
+        Verb::Apps(..) => {
             let r = client.call("apps", with(json!({}))).await?;
             if g.json {
                 return Ok(r.to_string());
@@ -218,7 +218,7 @@ pub(super) async fn look_verb(
                 .collect::<Vec<_>>()
                 .join("\n"))
         }
-        Verb::Where { target } => {
+        Verb::Where(WhereVerb { target }) => {
             let p =
                 json!({"target": parse_target(&target), "folder": std::env::current_dir().ok()});
             let r = client.call("where", with(p)).await?;
@@ -228,7 +228,7 @@ pub(super) async fn look_verb(
                 r["line"].as_str().unwrap_or_default().to_string()
             })
         }
-        Verb::Find { text, role } => {
+        Verb::Find(FindVerb { text, role }) => {
             let mut p = json!({"text": text});
             if let Some(role) = role {
                 p["role"] = role_json(&role)?;
@@ -249,9 +249,9 @@ pub(super) async fn look_verb(
                 lines.join("\n")
             })
         }
-        Verb::Files {
+        Verb::Files(FilesVerb {
             action, name, to, ..
-        } => {
+        }) => {
             let mut p = json!({});
             match (action.as_str(), &name) {
                 ("list", None) => {}
@@ -303,7 +303,7 @@ pub(super) async fn look_verb(
                 text("sha256")
             ))
         }
-        Verb::Routes { app, fuzz } => {
+        Verb::Routes(RoutesVerb { app, fuzz }) => {
             let r = client
                 .call("routes", with(json!({"app": app, "fuzz": fuzz})))
                 .await?;
@@ -312,7 +312,7 @@ pub(super) async fn look_verb(
             }
             Ok(show_routes(&r))
         }
-        Verb::Drain { app, begin, idle } => {
+        Verb::Drain(DrainVerb { app, begin, idle }) => {
             let r = client
                 .call(
                     "drain",
@@ -324,7 +324,7 @@ pub(super) async fn look_verb(
             }
             Ok(show_drain(&r))
         }
-        Verb::Storage { app, begin } => {
+        Verb::Storage(StorageVerb { app, begin }) => {
             let r = client
                 .call("storage", with(json!({"app": app, "begin": begin})))
                 .await?;

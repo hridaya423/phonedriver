@@ -4,14 +4,14 @@ use super::*;
 /// batch carries as a step. `secret` is the text of a `type --secret`.
 pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Failure> {
     Ok(match verb {
-        Verb::Tap {
+        Verb::Tap(TapVerb {
             target,
             role,
             count,
             long,
             select,
             ..
-        } => {
+        }) => {
             let mut t = parse_target(target);
             if let Some(role) = role {
                 t["role"] = role_json(role)?;
@@ -28,13 +28,13 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             }
             a
         }
-        Verb::Swipe {
+        Verb::Swipe(SwipeVerb {
             direction,
             from,
             distance,
             fast,
             ..
-        } => {
+        }) => {
             let mut a = json!({"kind": "swipe", "direction": direction, "fast": fast});
             if let Some(f) = from {
                 a["from"] = parse_target(f);
@@ -44,14 +44,14 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             }
             a
         }
-        Verb::Scroll {
+        Verb::Scroll(ScrollVerb {
             direction,
             within,
             until,
             max,
             collect,
             ..
-        } => {
+        }) => {
             let mut a = json!({"kind": "scroll", "direction": direction});
             if let Some(limit) = collect {
                 a["collect"] = json!(limit);
@@ -67,15 +67,15 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             }
             a
         }
-        Verb::Drag { from, to, .. } => {
+        Verb::Drag(DragVerb { from, to, .. }) => {
             json!({"kind": "drag", "from": parse_target(from), "to": parse_target(to)})
         }
-        Verb::Pinch {
+        Verb::Pinch(PinchVerb {
             direction,
             at,
             distance,
             ..
-        } => {
+        }) => {
             let mut a = json!({"kind": "pinch", "direction": direction});
             if let Some(t) = at {
                 a["at"] = parse_target(t);
@@ -85,14 +85,14 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             }
             a
         }
-        Verb::Launch {
+        Verb::Launch(LaunchVerb {
             app,
             grant,
             restart,
             jump,
             source,
             ..
-        } => {
+        }) => {
             let mut a = json!({"kind": "launch", "app": app, "grant": grant, "restart": restart});
             if let Some(name) = jump {
                 a["jump"] = json!(name);
@@ -102,8 +102,8 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             }
             a
         }
-        Verb::Open { url, app } => json!({"kind": "open", "url": url, "app": app}),
-        Verb::Type {
+        Verb::Open(OpenVerb { url, app }) => json!({"kind": "open", "url": url, "app": app}),
+        Verb::Type(TypeVerb {
             text,
             into,
             mode,
@@ -111,7 +111,7 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             append,
             secret: is_secret,
             ..
-        } => {
+        }) => {
             let text = secret.or(text.as_deref()).unwrap_or_default();
             let mut a = json!({"kind": "type", "text": text, "secret": is_secret, "submit": submit, "append": append});
             if let Some(i) = into {
@@ -122,11 +122,11 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             }
             a
         }
-        Verb::Set {
+        Verb::Set(SetVerb {
             fields,
             secret: named,
             ..
-        } => {
+        }) => {
             let mut all = Vec::new();
             for pair in fields {
                 let (field, value) = pair.split_once('=').ok_or_else(|| {
@@ -141,18 +141,20 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             }
             json!({"kind": "set", "fields": all})
         }
-        Verb::Clear { target, .. } => json!({"kind": "clear", "target": parse_target(target)}),
-        Verb::Press { key, .. } => json!({"kind": "press", "key": key}),
+        Verb::Clear(ClearVerb { target, .. }) => {
+            json!({"kind": "clear", "target": parse_target(target)})
+        }
+        Verb::Press(PressVerb { key, .. }) => json!({"kind": "press", "key": key}),
         Verb::Back => json!({"kind": "press", "key": "back"}),
         Verb::Home => json!({"kind": "press", "key": "home"}),
-        Verb::Wait {
+        Verb::Wait(WaitVerb {
             condition,
             app,
             until,
-        } => {
+        }) => {
             json!({"kind": "wait", "condition": wait_asked(condition, app.as_deref(), until.as_deref())?})
         }
-        Verb::Check { .. } => {
+        Verb::Check(..) => {
             let mut step = check_json(verb);
             step["kind"] = json!("check");
             step
@@ -167,11 +169,11 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
 
 /// The params of a `check`: its target, and `equals` and `as` when given.
 pub(super) fn check_json(verb: &Verb) -> Value {
-    let Verb::Check {
+    let Verb::Check(CheckVerb {
         target,
         equals,
         name,
-    } = verb
+    }) = verb
     else {
         return Value::Null;
     };
@@ -235,7 +237,7 @@ pub(super) fn parse_step_line(line: &str) -> Result<Value, String> {
     };
     let cli = Cli::from_arg_matches(&matches).map_err(first_line)?;
     let verb = cli.command.ok_or("the step is empty")?;
-    let waits = matches!(&verb, Verb::Wait { .. });
+    let waits = matches!(&verb, Verb::Wait(..));
     // Issue #50: a step took the batch's options, ran without them and answered ok, so `press home --device` with
     // another device's id pressed home on the batch's device.
     if let Some(flag) = Cli::command()
@@ -252,15 +254,15 @@ pub(super) fn parse_step_line(line: &str) -> Result<Value, String> {
             }
         ));
     }
-    if matches!(&verb, Verb::Type { secret: true, .. }) {
+    if matches!(&verb, Verb::Type(TypeVerb { secret: true, .. })) {
         return Err("secret text cannot go in a batch; run `type --secret` on its own".into());
     }
     if matches!(
         &verb,
-        Verb::Set {
+        Verb::Set(SetVerb {
             secret: Some(_),
             ..
-        }
+        })
     ) {
         return Err("secret text cannot go in a batch; run `set --secret` on its own".into());
     }

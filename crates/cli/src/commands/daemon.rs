@@ -54,14 +54,8 @@ pub(super) fn apps_under_test(list: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-// A `set` whose field opens a date picker nests `act_now` three times and overflowed tokio's 2 MiB worker stack in a
-// macOS debug build (Honor X8, 2026-11-29); it needed between 2 and 3 MiB. The same day an iOS date did it on the
-// iPhone 17 Simulator, and an XPC send did it about once in 20 taps on an iOS 27 iPhone with nothing installed (D184).
-pub(super) const DAEMON_STACK: usize = 16 * 1024 * 1024;
-
 pub(super) fn daemon_runtime() -> std::io::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_multi_thread()
-        .thread_stack_size(DAEMON_STACK)
         .enable_all()
         .build()
 }

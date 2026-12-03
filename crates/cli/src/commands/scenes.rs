@@ -9,13 +9,13 @@ pub(super) async fn scenes_verb(
     let approval = guard_override(&verb, g.approval, guard_env().as_deref());
     let act = |action: Value| act_params(g, approval, action);
     match verb {
-        Verb::Save { file, .. } if blank_name(&file) => Err(Failure::Local(
+        Verb::Save(SaveVerb { file, .. }) if blank_name(&file) => Err(Failure::Local(
             "save needs a file name and this one is blank; nothing was saved".into(),
         )),
-        Verb::Save { file, people } if !people.is_empty() => {
+        Verb::Save(SaveVerb { file, people }) if !people.is_empty() => {
             save_scene(client, &with, &file, &people, g).await
         }
-        Verb::Save { file, .. } => {
+        Verb::Save(SaveVerb { file, .. }) => {
             let cannot =
                 |e: std::io::Error| Failure::Local(format!("cannot write {}: {e}", file.display()));
             let r = client.call("journal", with(json!({"keep": true}))).await?;
@@ -46,19 +46,19 @@ pub(super) async fn scenes_verb(
                 r["over"] == true,
             ))
         }
-        Verb::Teach { stop: true, .. } => {
+        Verb::Teach(TeachVerb { stop: true, .. }) => {
             let r = client.call("teach", with(json!({"stop": true}))).await?;
             if g.json {
                 return Ok(r.to_string());
             }
             Ok(stopped_words(r["steps"].as_u64().unwrap_or(0)))
         }
-        Verb::Teach { file, app, .. } => {
+        Verb::Teach(TeachVerb { file, app, .. }) => {
             let file =
                 file.ok_or_else(|| Failure::Local("teach needs a file to save to".into()))?;
             teach(client, &with, steps_file(&file), app, g.json).await
         }
-        Verb::Replay {
+        Verb::Replay(ReplayVerb {
             file,
             from,
             screens,
@@ -74,7 +74,7 @@ pub(super) async fn scenes_verb(
             no_env,
             chaos,
             persona,
-        } => {
+        }) => {
             if let Some((name, _)) = profiles
                 .iter()
                 .find(|(name, _)| people.iter().all(|(known, _)| known != name))
@@ -182,7 +182,7 @@ pub(super) async fn scenes_verb(
                 None => played,
             }
         }
-        Verb::StoreShots {
+        Verb::StoreShots(StoreShotsVerb {
             command:
                 StoreShotsCommand::Run {
                     file,
@@ -191,7 +191,7 @@ pub(super) async fn scenes_verb(
                     out,
                     vars,
                 },
-        } => {
+        }) => {
             crate::storeshots::run(
                 client,
                 g,
@@ -205,15 +205,15 @@ pub(super) async fn scenes_verb(
             )
             .await
         }
-        Verb::StoreShots {
+        Verb::StoreShots(StoreShotsVerb {
             command: StoreShotsCommand::Mark { name },
-        } => {
+        }) => {
             client.call("mark", with(json!({"name": name}))).await?;
             Ok(format!(
                 "ok marked shot \"{name}\": `save` keeps it as a step, and `store-shots run` takes the picture there"
             ))
         }
-        Verb::Matrix {
+        Verb::Matrix(MatrixVerb {
             file,
             locale,
             theme,
@@ -228,7 +228,7 @@ pub(super) async fn scenes_verb(
             all,
             out,
             vars,
-        } => {
+        }) => {
             let axes: crate::matrix::Axes = [
                 ("locale", locale),
                 ("theme", theme),
@@ -245,14 +245,14 @@ pub(super) async fn scenes_verb(
             args.all = all;
             crate::matrix::run(client, g, args).await
         }
-        Verb::DiffBuilds {
+        Verb::DiffBuilds(DiffBuildsVerb {
             file,
             old,
             new,
             runs,
             out,
             vars,
-        } => {
+        }) => {
             let args = crate::diffbuilds::Args {
                 file,
                 old,
@@ -263,13 +263,13 @@ pub(super) async fn scenes_verb(
             };
             crate::diffbuilds::run(client, &g.device, args).await
         }
-        Verb::Bug {
+        Verb::Bug(BugVerb {
             output,
             html,
             text,
             last,
             ..
-        } if html || text => {
+        }) if html || text => {
             let mut d = client.call("why", with(json!({}))).await?;
             if d["calls"].as_array().is_none_or(Vec::is_empty) {
                 return Err(Failure::Local(format!(
@@ -319,9 +319,9 @@ pub(super) async fn scenes_verb(
             }
             Ok(crate::why::wrote(&path, written.as_deref(), &d, bytes))
         }
-        Verb::Bug {
+        Verb::Bug(BugVerb {
             output, md, last, ..
-        } => {
+        }) => {
             let mut d = client.call("why", with(json!({}))).await?;
             if d["calls"].as_array().is_none_or(Vec::is_empty) {
                 return Err(Failure::Local(format!(

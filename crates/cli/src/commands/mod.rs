@@ -37,6 +37,8 @@ mod dispatch;
 mod environment;
 mod look;
 mod replay;
+#[cfg(test)]
+mod reply_tests;
 mod run;
 mod save;
 mod scenes;
@@ -46,6 +48,7 @@ mod steps;
 mod teach;
 #[cfg(test)]
 mod tests;
+mod verb_fields;
 mod verbs;
 
 use self::act::*;
@@ -63,4 +66,5 @@ pub(crate) use self::screens::*;
 pub(crate) use self::show::*;
 pub(crate) use self::steps::*;
 pub(crate) use self::teach::*;
+pub(crate) use self::verb_fields::*;
 pub use self::verbs::*;

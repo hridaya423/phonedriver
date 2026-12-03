@@ -22,6 +22,12 @@ use serde_json::json;
 use tokio::sync::Mutex;
 
 use crate::client::{Client, Failure};
+use crate::commands::{
+    AppsVerb, BootVerb, CheckVerb, CheckpointVerb, ClearVerb, ClipboardVerb, DragVerb, FilesVerb,
+    FindVerb, LaunchVerb, LogsVerb, NotificationsVerb, OpenVerb, PageVerb, PinchVerb, PressVerb,
+    RecordVerb, ReplayVerb, SaveVerb, ScrollVerb, SensorVerb, SettingVerb, ShellVerb, SnapshotVerb,
+    SwipeVerb, TapVerb, TypeVerb, WaitVerb,
+};
 use crate::commands::{Earlier, Globals, SensorCommand, Verb, ask_env, execute_with, run_batch};
 use crate::wire::{Approval, Approved, ScreenshotResult};
 
@@ -652,20 +658,22 @@ struct CheckArgs {
 
 impl WaitArgs {
     fn verb(self) -> Result<Verb, String> {
-        let wait = |condition: String, app: Option<String>| Verb::Wait {
-            condition,
-            app,
-            until: None,
+        let wait = |condition: String, app: Option<String>| {
+            Verb::Wait(WaitVerb {
+                condition,
+                app,
+                until: None,
+            })
         };
         if let Some(what) = self.human {
             if self.vpn.is_some() || self.log.is_some() || self.notification.is_some() {
                 return Err("`human` goes with `condition` only: the text that ends it".into());
             }
-            return Ok(Verb::Wait {
+            return Ok(Verb::Wait(WaitVerb {
                 condition: format!("human:{what}"),
                 app: None,
                 until: self.condition,
-            });
+            }));
         }
         match (self.condition, self.vpn, self.log, self.notification) {
             (Some(condition), None, None, None) => Ok(wait(condition, None)),
@@ -684,14 +692,14 @@ impl WaitArgs {
 
 impl TapArgs {
     fn verb(self) -> Verb {
-        Verb::Tap {
+        Verb::Tap(TapVerb {
             target: self.target,
             role: self.role,
             count: self.count,
             long: self.long,
             select: self.select,
             autonomous: false,
-        }
+        })
     }
 }
 
@@ -712,7 +720,7 @@ impl TypeArgs {
 
     fn type_verb(&self) -> Verb {
         let secret = self.secret.unwrap_or(false);
-        Verb::Type {
+        Verb::Type(TypeVerb {
             text: if secret {
                 None
             } else {
@@ -724,36 +732,36 @@ impl TypeArgs {
             append: self.append.unwrap_or(false),
             secret,
             autonomous: false,
-        }
+        })
     }
 }
 
 impl SwipeArgs {
     fn verb(self) -> Result<Verb, &'static str> {
         match (self.direction, self.to, self.pinch) {
-            (_, Some(to), None) => Ok(Verb::Drag {
+            (_, Some(to), None) => Ok(Verb::Drag(DragVerb {
                 from: self
                     .from
                     .ok_or("`to` needs `from`: where the drag starts")?,
                 to,
                 autonomous: false,
-            }),
+            })),
             (_, None, Some(direction)) if direction == "in" || direction == "out" => {
-                Ok(Verb::Pinch {
+                Ok(Verb::Pinch(PinchVerb {
                     direction,
                     at: self.from,
                     distance: self.distance,
                     autonomous: false,
-                })
+                }))
             }
             (_, None, Some(_)) => Err("`pinch` is `in` or `out`"),
-            (Some(direction), None, None) => Ok(Verb::Swipe {
+            (Some(direction), None, None) => Ok(Verb::Swipe(SwipeVerb {
                 direction,
                 from: self.from,
                 distance: self.distance,
                 fast: self.fast.unwrap_or(false),
                 autonomous: false,
-            }),
+            })),
             (None, None, None) => Err("pass `direction`, `to` or `pinch`"),
             _ => Err("pass one of `direction`, `to` or `pinch`"),
         }
@@ -762,14 +770,14 @@ impl SwipeArgs {
 
 impl ScrollArgs {
     fn verb(self) -> Verb {
-        Verb::Scroll {
+        Verb::Scroll(ScrollVerb {
             direction: self.direction,
             within: self.r#in,
             until: self.until,
             max: self.max,
             collect: self.collect,
             autonomous: false,
-        }
+        })
     }
 }
 
@@ -779,7 +787,7 @@ impl LaunchArgs {
             return Err("`path` goes with `app`, not `url`");
         }
         match (self.app, self.url) {
-            (Some(app), None) => Ok(Verb::Launch {
+            (Some(app), None) => Ok(Verb::Launch(LaunchVerb {
                 app,
                 grant: self.grant.unwrap_or_default(),
                 restart: self.restart.unwrap_or(false),
@@ -787,12 +795,12 @@ impl LaunchArgs {
                 vars: self.vars.unwrap_or_default().into_iter().collect(),
                 jump: None,
                 source: false,
-            }),
-            (None, Some(url)) => Ok(Verb::Open { url, app: None }),
-            (Some(app), Some(url)) => Ok(Verb::Open {
+            })),
+            (None, Some(url)) => Ok(Verb::Open(OpenVerb { url, app: None })),
+            (Some(app), Some(url)) => Ok(Verb::Open(OpenVerb {
                 url,
                 app: Some(app),
-            }),
+            })),
             _ => Err("pass app or url"),
         }
     }
@@ -840,13 +848,15 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
     }
     let wire = |v: Verb| crate::commands::step_json(&v, None).map_err(|f| f.message());
     let taps = |then: Option<Vec<String>>| {
-        then.into_iter().flatten().map(|target| Verb::Tap {
-            target,
-            role: None,
-            count: None,
-            long: None,
-            select: None,
-            autonomous: false,
+        then.into_iter().flatten().map(|target| {
+            Verb::Tap(TapVerb {
+                target,
+                role: None,
+                count: None,
+                long: None,
+                select: None,
+                autonomous: false,
+            })
         })
     };
     let verb = match tool.as_str() {
@@ -864,10 +874,10 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
         "scroll" => serde_json::from_value::<ScrollArgs>(rest)
             .map_err(args)?
             .verb(),
-        "press" => Verb::Press {
+        "press" => Verb::Press(PressVerb {
             key: serde_json::from_value::<PressArgs>(rest).map_err(args)?.key,
             autonomous: false,
-        },
+        }),
         "wait" => {
             let a = serde_json::from_value::<WaitArgs>(rest).map_err(args)?;
             let timeout = a.timeout_ms;
@@ -879,11 +889,11 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
         }
         "check" => {
             let a = serde_json::from_value::<CheckArgs>(rest).map_err(args)?;
-            Verb::Check {
+            Verb::Check(CheckVerb {
                 target: a.target,
                 equals: a.equals,
                 name: a.name,
-            }
+            })
         }
         "launch" => serde_json::from_value::<LaunchArgs>(rest)
             .map_err(args)?
@@ -891,14 +901,14 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
         "type" => {
             let a = serde_json::from_value::<TypeArgs>(rest).map_err(args)?;
             let first = if a.text.is_empty() {
-                Verb::Clear {
+                Verb::Clear(ClearVerb {
                     target: a
                         .into
                         .ok_or("to clear a field pass `into`: the field to empty")?,
                     autonomous: false,
-                }
+                })
             } else {
-                Verb::Type {
+                Verb::Type(TypeVerb {
                     text: Some(a.text),
                     into: a.into,
                     mode: a.mode,
@@ -906,7 +916,7 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
                     append: a.append.unwrap_or(false),
                     secret: a.secret.unwrap_or(false),
                     autonomous: false,
-                }
+                })
             };
             return std::iter::once(first)
                 .chain(taps(a.then))
@@ -1125,14 +1135,14 @@ impl Mcp {
     ) -> Outcome {
         let (autonomous, launches) = (extras.autonomous, extras.launches);
         let next = |approved: Option<&Approved>| match approved.filter(|_| launches) {
-            Some(a) => Verb::Tap {
+            Some(a) => Verb::Tap(TapVerb {
                 target: a.label.clone(),
                 role: None,
                 count: None,
                 long: None,
                 select: None,
                 autonomous: false,
-            },
+            }),
             None => verb(),
         };
         let mut globals = self.globals(device);
@@ -1573,7 +1583,7 @@ impl Mcp {
                 let (device, mut extras) = (a.device.clone(), extras(None));
                 match a.verb() {
                     // A path is many steps: sending it again would repeat them, and a tap would not finish it.
-                    Ok(verb @ Verb::Launch { path: Some(_), .. }) => {
+                    Ok(verb @ Verb::Launch(LaunchVerb { path: Some(_), .. })) => {
                         let mut globals = self.globals(device);
                         globals.expect = extras.expect;
                         Outcome::Done(self.run_with(globals, verb, None).await)
@@ -1632,10 +1642,10 @@ impl Mcp {
             }
             Touch::Press(a) => {
                 let extras = extras(a.autonomous);
-                let verb = Verb::Press {
+                let verb = Verb::Press(PressVerb {
                     key: a.key,
                     autonomous: false,
-                };
+                });
                 self.guarded(channel, key, a.device, || verb.clone(), None, extras)
                     .await
             }
@@ -1661,9 +1671,11 @@ impl Mcp {
                             "to clear a field pass `into`: the field to empty",
                         ));
                     };
-                    let verb = || Verb::Clear {
-                        target: target.clone(),
-                        autonomous: false,
+                    let verb = || {
+                        Verb::Clear(ClearVerb {
+                            target: target.clone(),
+                            autonomous: false,
+                        })
                     };
                     return self.guarded(channel, key, device, verb, None, extras).await;
                 }
@@ -2699,7 +2711,9 @@ impl Mcp {
             return self.run(a.device, Verb::Release, None).await;
         }
         if let Some(name) = a.boot {
-            return self.run(None, Verb::Boot { name: Some(name) }, None).await;
+            return self
+                .run(None, Verb::Boot(BootVerb { name: Some(name) }), None)
+                .await;
         }
         if let Some(id) = a.use_device {
             *self.device.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
@@ -2719,7 +2733,7 @@ impl Mcp {
     )]
     async fn shell(&self, Parameters(a): Parameters<ShellArgs>) -> CallToolResult {
         let secret = a.secret.unwrap_or(false);
-        let verb = Verb::Shell {
+        let verb = Verb::Shell(ShellVerb {
             command: if secret {
                 None
             } else {
@@ -2730,7 +2744,7 @@ impl Mcp {
             force: a.force.unwrap_or(false),
             time_limit: None,
             secret,
-        };
+        });
         let mut globals = self.globals(a.device);
         globals.no_settle = a.settle == Some(false);
         self.run_with(globals, verb, secret.then_some(a.command))
@@ -2753,11 +2767,11 @@ impl Mcp {
             if a.find.is_some() || a.value.is_some() || values.is_some() || a.open.is_some() {
                 return bad("`restore` goes alone, or with the one `key` to restore");
             }
-            let verb = Verb::Setting {
+            let verb = Verb::Setting(SettingVerb {
                 action: "restore".to_string(),
                 args: a.key.into_iter().collect(),
                 force: a.force.unwrap_or(false),
-            };
+            });
             return self.run(a.device, verb, None).await;
         }
         let (action, args) = match (a.find, a.key, a.value, values, a.open) {
@@ -2775,11 +2789,11 @@ impl Mcp {
                 );
             }
         };
-        let verb = Verb::Setting {
+        let verb = Verb::Setting(SettingVerb {
             action: action.to_string(),
             args,
             force: a.force.unwrap_or(false),
-        };
+        });
         self.run(a.device, verb, None).await
     }
 
@@ -2792,9 +2806,9 @@ impl Mcp {
         )
     )]
     async fn network(&self, Parameters(a): Parameters<NetworkArgs>) -> CallToolResult {
-        let verb = Verb::Sensor {
+        let verb = Verb::Sensor(SensorVerb {
             command: SensorCommand::Network { profile: None },
-        };
+        });
         self.run(a.device, verb, None).await
     }
 
@@ -2807,7 +2821,7 @@ impl Mcp {
         )
     )]
     async fn logs(&self, Parameters(a): Parameters<LogsArgs>) -> CallToolResult {
-        let verb = Verb::Logs {
+        let verb = Verb::Logs(LogsVerb {
             app: a.app,
             grep: a.grep,
             head: a.head.map(|h| h as usize),
@@ -2815,7 +2829,7 @@ impl Mcp {
             net: a.net.unwrap_or(false),
             failed: a.failed.unwrap_or(false),
             paths: a.paths.unwrap_or(false),
-        };
+        });
         self.run(a.device, verb, None).await
     }
 
@@ -2845,7 +2859,7 @@ impl Mcp {
             if let Err(why) = savable(&folder, std::path::Path::new(&a.file)) {
                 return bad(&why);
             }
-            Verb::Save { file, people }
+            Verb::Save(SaveVerb { file, people })
         } else {
             expect = a.expect.clone().unwrap_or_default();
             let file = match replayable(&folder, std::path::Path::new(&a.file)) {
@@ -2857,7 +2871,7 @@ impl Mcp {
                 Some(Ok(dir)) => Some(dir),
                 None => None,
             };
-            Verb::Replay {
+            Verb::Replay(ReplayVerb {
                 file,
                 from: a.from.map_or(1, |n| n as usize),
                 screens,
@@ -2873,7 +2887,7 @@ impl Mcp {
                 no_env: false,
                 chaos: None,
                 persona: Vec::new(),
-            }
+            })
         };
         self.run_with_orders(a.device, verb, expect, keep).await
     }
@@ -2890,10 +2904,10 @@ impl Mcp {
     )]
     async fn clipboard(&self, Parameters(a): Parameters<ClipboardArgs>) -> CallToolResult {
         let reading = a.set.is_none();
-        let verb = Verb::Clipboard {
+        let verb = Verb::Clipboard(ClipboardVerb {
             action: a.set.as_ref().map(|_| "set".to_string()),
             text: a.set,
-        };
+        });
         let reply = self.run(a.device, verb, None).await;
         let blank = reply
             .content
@@ -2933,11 +2947,13 @@ impl Mcp {
         {
             return bad("`to` is `photos` or `downloads`");
         }
-        let verb = || Verb::Files {
-            action: action.to_string(),
-            name: name.clone(),
-            to: a.to.clone(),
-            autonomous: false,
+        let verb = || {
+            Verb::Files(FilesVerb {
+                action: action.to_string(),
+                name: name.clone(),
+                to: a.to.clone(),
+                autonomous: false,
+            })
         };
         self.guarded(
             Channel::Peer(&peer),
@@ -2968,21 +2984,27 @@ impl Mcp {
                 .ok_or_else(|| format!("`{}` needs a `name`", a.action))
         };
         let verb = match a.action.as_str() {
-            "save" => name().map(|n| Verb::Checkpoint {
-                args: vec!["save".into(), n],
-                app: a.app.clone(),
+            "save" => name().map(|n| {
+                Verb::Checkpoint(CheckpointVerb {
+                    args: vec!["save".into(), n],
+                    app: a.app.clone(),
+                })
             }),
-            "rewind" => name().map(|n| Verb::Checkpoint {
-                args: vec!["rewind".into(), n],
-                app: None,
+            "rewind" => name().map(|n| {
+                Verb::Checkpoint(CheckpointVerb {
+                    args: vec!["rewind".into(), n],
+                    app: None,
+                })
             }),
-            "list" => Ok(Verb::Checkpoint {
+            "list" => Ok(Verb::Checkpoint(CheckpointVerb {
                 args: vec!["list".into()],
                 app: None,
-            }),
-            "rm" => name().map(|n| Verb::Checkpoint {
-                args: vec!["rm".into(), n],
-                app: None,
+            })),
+            "rm" => name().map(|n| {
+                Verb::Checkpoint(CheckpointVerb {
+                    args: vec!["rm".into(), n],
+                    app: None,
+                })
             }),
             other => Err(format!(
                 "`action` is save, rewind, list or rm, not `{other}`"
@@ -3009,12 +3031,12 @@ impl Mcp {
             (Some("notify"), Some(payload)) => vec![payload],
             _ => a.permissions.unwrap_or_default(),
         };
-        let verb = Verb::Apps {
+        let verb = Verb::Apps(AppsVerb {
             action: a.action,
             target: a.app,
             permissions,
             file: None,
-        };
+        });
         self.run(a.device, verb, None).await
     }
 
@@ -3049,25 +3071,25 @@ impl Mcp {
             );
         }
         if a.notifications == Some(true) {
-            let verb = Verb::Notifications {
+            let verb = Verb::Notifications(NotificationsVerb {
                 app: a.find,
                 limit: a.max_lines,
-            };
+            });
             return self.run(a.device, verb, None).await;
         }
         if a.page == Some(true) {
-            let verb = Verb::Page {
+            let verb = Verb::Page(PageVerb {
                 grep: a.find,
                 all: false,
-            };
+            });
             return self.run(a.device, verb, None).await;
         }
         if let Some(text) = a.find {
             return self
-                .run(a.device, Verb::Find { text, role: None }, None)
+                .run(a.device, Verb::Find(FindVerb { text, role: None }), None)
                 .await;
         }
-        let verb = Verb::Snapshot {
+        let verb = Verb::Snapshot(SnapshotVerb {
             diff: a.diff.unwrap_or(false),
             interactive: a.interactive.unwrap_or(false),
             within: a.within,
@@ -3079,7 +3101,7 @@ impl Mcp {
             source: a.source.unwrap_or(false),
             save_fixture: None,
             fixture_dir: None,
-        };
+        });
         self.run(a.device, verb, None).await
     }
 
@@ -3099,10 +3121,10 @@ impl Mcp {
             if !matches!(action.as_str(), "start" | "stop") {
                 return bad("`record` is `start` or `stop`");
             }
-            let verb = Verb::Record {
+            let verb = Verb::Record(RecordVerb {
                 action,
                 output: None,
-            };
+            });
             return self.run(a.device, verb, None).await;
         }
         let compare = a.compare.unwrap_or(false);
@@ -3628,7 +3650,7 @@ pub(crate) fn serve(
         eprintln!("error: cannot start the async runtime");
         return ExitCode::from(1);
     };
-    rt.block_on(async {
+    rt.block_on(Box::pin(async {
         let ask = match ask_env() {
             Ok(a) => a,
             Err(message) => {
@@ -3653,7 +3675,7 @@ pub(crate) fn serve(
         let _ = running.waiting().await;
         held.leave().await;
         ExitCode::SUCCESS
-    })
+    }))
 }
 
 #[cfg(test)]

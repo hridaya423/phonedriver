@@ -123,11 +123,11 @@ async fn register_flow(home: &Path, wanted: Option<&str>) -> Result<String, Stri
 
 /// `phonedriver ios register`.
 pub fn register(home: &Path, wanted: Option<&str>) -> bool {
-    report(|rt| rt.block_on(register_flow(home, wanted)))
+    report(|rt| rt.block_on(Box::pin(register_flow(home, wanted))))
 }
 
 pub fn run(home: &Path, on: bool, wanted: Option<&str>) -> bool {
-    report(|rt| rt.block_on(flow(home, on, wanted)))
+    report(|rt| rt.block_on(Box::pin(flow(home, on, wanted))))
 }
 
 fn report(run: impl FnOnce(&tokio::runtime::Runtime) -> Result<String, String>) -> bool {

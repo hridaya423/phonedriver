@@ -253,17 +253,17 @@ pub fn run(
     };
     #[cfg(feature = "android")]
     if !json {
-        rt.block_on(offer_adb(home, install_adb));
+        rt.block_on(Box::pin(offer_adb(home, install_adb)));
     }
     let mut only = only.map(str::to_string);
     let mut unknown = None;
     if let Some(given) = &only {
-        match rt.block_on(named(given)) {
+        match rt.block_on(Box::pin(named(given))) {
             Ok(id) => only = Some(id),
             Err(why) => unknown = Some(why),
         }
     }
-    let checks = rt.block_on(checks(home, only.as_deref(), all_devices));
+    let checks = rt.block_on(Box::pin(checks(home, only.as_deref(), all_devices)));
     let failed = checks.iter().any(|c| c.status == Status::Fail);
     // adb's own check of an `android:` id it does not list already fails and names the ones it does.
     if only.as_deref().is_some_and(|id| {
@@ -288,7 +288,7 @@ pub fn run(
         return ExitCode::from(why.exit_code());
     }
     if !json {
-        rt.block_on(offer_boot_again(&checks));
+        rt.block_on(Box::pin(offer_boot_again(&checks)));
     }
     ExitCode::from(u8::from(failed))
 }
@@ -1466,7 +1466,7 @@ pub fn ios_setup(home: &Path, download_ddi: bool, ddi: Option<&Path>) -> bool {
         eprintln!("error: cannot start the async runtime");
         return false;
     };
-    rt.block_on(async {
+    rt.block_on(Box::pin(async {
         let mut all_ok = !XCODE
             || match phonedriver_ios::team::signing_team() {
                 Ok(team) => {
@@ -1629,7 +1629,7 @@ pub fn ios_setup(home: &Path, download_ddi: bool, ddi: Option<&Path>) -> bool {
             println!("ready. `phonedriver snapshot` shows the screen.");
         }
         all_ok
-    })
+    }))
 }
 
 #[cfg(test)]

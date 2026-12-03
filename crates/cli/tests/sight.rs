@@ -610,10 +610,10 @@ async fn a_compose_screen_that_changed_while_it_was_read_gives_no_line_and_says_
     );
 }
 
-/// The source read answers well inside the limit, and matching its 30,000 calls to the 2,000 buttons on screen takes
-/// seconds more: the snapshot comes back at the limit without lines, and matching past it would cross the bound. The
-/// plain snapshot after it is held to the same snapshot's time before the read, so a slow runner is measured against
-/// itself.
+/// The source read answers well inside the limit, and matching its 120,000 calls to the 2,000 buttons on screen takes
+/// seconds more (30,000 matched inside the limit once the crate was built at opt-level 1, D1114): the snapshot comes
+/// back at the limit without lines, and matching past it would cross the bound. The plain snapshot after it is held to
+/// the same snapshot's time before the read, so a slow runner is measured against itself.
 #[tokio::test]
 async fn a_source_read_slow_to_match_ends_within_the_limit_and_the_device_answers_after() {
     let (d, fake, _home) = setup_on(crowd("com.example.shop", 2_000), None);
@@ -629,7 +629,7 @@ async fn a_source_read_slow_to_match_ends_within_the_limit_and_the_device_answer
         w: 360.0,
         h: 48.0,
     };
-    s.made = (0..30_000)
+    s.made = (0..120_000)
         .map(|i| Made {
             widget: "Button".into(),
             file: "CheckoutScreen.kt".into(),

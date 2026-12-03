@@ -449,7 +449,7 @@ impl Actor {
     }
 
     async fn once_more(&mut self, s: &mut Session, p: ActParams) -> Result<ActionResult, Error> {
-        let mut done = self.act_now(s, p).await?;
+        let mut done = Box::pin(self.act_now(s, p)).await?;
         done.summary
             .push_str(" · the connection dropped before the text landed; typed once more");
         Ok(done)

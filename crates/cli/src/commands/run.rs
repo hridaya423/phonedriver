@@ -4,9 +4,9 @@ use super::*;
 /// no device. Every command is here, with no wildcard, so a new one is classed before it builds (D557).
 pub(super) fn stays_here(verb: &Verb) -> Option<&'static str> {
     match verb {
-        Verb::Doctor { .. } => Some("`doctor` checks the machine it runs on"),
-        Verb::Init { .. } | Verb::Start { .. } => Some("it sets up the machine it runs on"),
-        Verb::Wifi { command } => Some(match command {
+        Verb::Doctor(..) => Some("`doctor` checks the machine it runs on"),
+        Verb::Init(..) | Verb::Start(..) => Some("it sets up the machine it runs on"),
+        Verb::Wifi(WifiVerb { command }) => Some(match command {
             #[cfg(feature = "android")]
             WifiCommand::Pair | WifiCommand::Untether => {
                 "it reaches the phone through this machine's adb"
@@ -15,68 +15,68 @@ pub(super) fn stays_here(verb: &Verb) -> Option<&'static str> {
                 "`wifi on` and `wifi off` reach an iPhone through this machine's Xcode and cable"
             }
         }),
-        Verb::Ios { .. } => Some("`ios` prepares an iPhone through this machine's Xcode and cable"),
-        Verb::Boot { .. } | Verb::Fork { .. } => {
+        Verb::Ios(..) => Some("`ios` prepares an iPhone through this machine's Xcode and cable"),
+        Verb::Boot(..) | Verb::Fork(..) => {
             Some("virtual devices are started and copied on the machine that holds them")
         }
         Verb::Devices
-        | Verb::Daemon { .. }
-        | Verb::Farm { .. }
-        | Verb::Live { .. }
+        | Verb::Daemon(..)
+        | Verb::Farm(..)
+        | Verb::Live(..)
         | Verb::Skill
         | Verb::Version => None,
-        Verb::DiffBuilds { .. } => Some("`diff-builds` installs builds from this machine's files"),
-        Verb::Checkpoint { .. }
-        | Verb::Snapshot { .. }
-        | Verb::Screenshot { .. }
-        | Verb::Tap { .. }
-        | Verb::Drag { .. }
-        | Verb::Pinch { .. }
-        | Verb::Launch { .. }
-        | Verb::Open { .. }
-        | Verb::Apps { .. }
-        | Verb::Swipe { .. }
-        | Verb::Scroll { .. }
-        | Verb::Where { .. }
-        | Verb::Find { .. }
-        | Verb::Type { .. }
-        | Verb::Set { .. }
-        | Verb::Clear { .. }
-        | Verb::Shell { .. }
-        | Verb::Save { .. }
-        | Verb::Replay { .. }
-        | Verb::Assert { .. }
-        | Verb::Dev { .. }
-        | Verb::Teach { .. }
-        | Verb::Record { .. }
-        | Verb::Demo { .. }
-        | Verb::Env { .. }
-        | Verb::Matrix { .. }
-        | Verb::StoreShots { .. }
-        | Verb::Logs { .. }
-        | Verb::Sensor { .. }
-        | Verb::Notifications { .. }
-        | Verb::Page { .. }
-        | Verb::Setting { .. }
-        | Verb::Files { .. }
-        | Verb::Clipboard { .. }
-        | Verb::Press { .. }
+        Verb::DiffBuilds(..) => Some("`diff-builds` installs builds from this machine's files"),
+        Verb::Checkpoint(..)
+        | Verb::Snapshot(..)
+        | Verb::Screenshot(..)
+        | Verb::Tap(..)
+        | Verb::Drag(..)
+        | Verb::Pinch(..)
+        | Verb::Launch(..)
+        | Verb::Open(..)
+        | Verb::Apps(..)
+        | Verb::Swipe(..)
+        | Verb::Scroll(..)
+        | Verb::Where(..)
+        | Verb::Find(..)
+        | Verb::Type(..)
+        | Verb::Set(..)
+        | Verb::Clear(..)
+        | Verb::Shell(..)
+        | Verb::Save(..)
+        | Verb::Replay(..)
+        | Verb::Assert(..)
+        | Verb::Dev(..)
+        | Verb::Teach(..)
+        | Verb::Record(..)
+        | Verb::Demo(..)
+        | Verb::Env(..)
+        | Verb::Matrix(..)
+        | Verb::StoreShots(..)
+        | Verb::Logs(..)
+        | Verb::Sensor(..)
+        | Verb::Notifications(..)
+        | Verb::Page(..)
+        | Verb::Setting(..)
+        | Verb::Files(..)
+        | Verb::Clipboard(..)
+        | Verb::Press(..)
         | Verb::Back
         | Verb::Home
-        | Verb::Wait { .. }
-        | Verb::Check { .. }
-        | Verb::Batch { .. }
-        | Verb::Expect { .. }
-        | Verb::Profile { .. }
+        | Verb::Wait(..)
+        | Verb::Check(..)
+        | Verb::Batch(..)
+        | Verb::Expect(..)
+        | Verb::Profile(..)
         | Verb::Release
         | Verb::Resume
-        | Verb::Bug { .. }
+        | Verb::Bug(..)
         | Verb::Mcp
-        | Verb::Expose { .. }
+        | Verb::Expose(..)
         | Verb::Perf
-        | Verb::Storage { .. }
-        | Verb::Drain { .. }
-        | Verb::Routes { .. } => None,
+        | Verb::Storage(..)
+        | Verb::Drain(..)
+        | Verb::Routes(..) => None,
     }
 }
 
@@ -96,8 +96,8 @@ pub fn run(cli: Cli) -> ExitCode {
         return ExitCode::from(2);
     };
     let positional = match &verb {
-        Verb::Boot { name } => name.as_deref(),
-        Verb::Fork { args, .. } => args.first().map(String::as_str),
+        Verb::Boot(BootVerb { name }) => name.as_deref(),
+        Verb::Fork(ForkVerb { args, .. }) => args.first().map(String::as_str),
         _ => None,
     };
     if let Some(why) = stays_here(&verb)
@@ -115,27 +115,27 @@ pub fn run(cli: Cli) -> ExitCode {
             println!("phonedriver {VERSION}");
             ExitCode::SUCCESS
         }
-        Verb::Daemon {
+        Verb::Daemon(DaemonVerb {
             command: Some(DaemonCommand::Stop),
             ..
-        } => stop_daemon(),
-        Verb::Daemon {
+        }) => stop_daemon(),
+        Verb::Daemon(DaemonVerb {
             stdio: true, env, ..
-        } => run_stdio(&env),
-        Verb::Farm { command } => match command {
+        }) => run_stdio(&env),
+        Verb::Farm(FarmVerb { command }) => match command {
             FarmCommand::Up { config } => crate::farm::report::up(config),
             FarmCommand::Down => crate::farm::report::down(),
             FarmCommand::Status => crate::farm::report::status(),
         },
-        Verb::Daemon {
+        Verb::Daemon(DaemonVerb {
             trace_full,
             trace_screens,
             ..
-        } => run_daemon(TraceOptions {
+        }) => run_daemon(TraceOptions {
             full: trace_full,
             screens: trace_screens,
         }),
-        Verb::Wifi { command } => match command {
+        Verb::Wifi(WifiVerb { command }) => match command {
             #[cfg(feature = "android")]
             WifiCommand::Pair => crate::wireless::pair(),
             #[cfg(feature = "android")]
@@ -150,13 +150,13 @@ pub fn run(cli: Cli) -> ExitCode {
             }
         },
         Verb::Mcp => crate::mcp::run(cli.device),
-        Verb::Expose { app, list } => crate::expose::run(cli.device, &app, list),
-        Verb::Live { port } => crate::live::run(port),
-        Verb::Screenshot {
+        Verb::Expose(ExposeVerb { app, list }) => crate::expose::run(cli.device, &app, list),
+        Verb::Live(LiveVerb { port }) => crate::live::run(port),
+        Verb::Screenshot(ScreenshotVerb {
             compare,
             diff_image,
             ..
-        } if compare.len() == 2 => {
+        }) if compare.len() == 2 => {
             let compared = read_picture(&compare[0]).and_then(|b| {
                 let a = read_picture(&compare[1])?;
                 compared(&b, &a, diff_image.as_deref())
@@ -172,46 +172,46 @@ pub fn run(cli: Cli) -> ExitCode {
                 }
             }
         }
-        Verb::Init {
+        Verb::Init(InitVerb {
             dry_run,
             register_only,
             skill,
-        } => crate::init::run(
+        }) => crate::init::run(
             &socket::home(),
             cli.device.as_deref(),
             dry_run,
             register_only,
             skill,
         ),
-        Verb::Start { yes } => {
+        Verb::Start(StartVerb { yes }) => {
             crate::start::run(&socket::home(), cli.device.as_deref(), yes, &cli.session)
         }
         Verb::Skill => {
             print!("{}", crate::init::SKILL);
             ExitCode::SUCCESS
         }
-        Verb::Ios {
+        Verb::Ios(IosVerb {
             command: IosCommand::Setup { download_ddi, ddi },
-        } => {
+        }) => {
             if crate::doctor::ios_setup(&socket::home(), download_ddi, ddi.as_deref()) {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(1)
             }
         }
-        Verb::Ios {
+        Verb::Ios(IosVerb {
             command: IosCommand::Register,
-        } => {
+        }) => {
             if crate::ios_wifi::register(&socket::home(), cli.device.as_deref()) {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(1)
             }
         }
-        Verb::Doctor {
+        Verb::Doctor(DoctorVerb {
             all_devices,
             install_adb,
-        } => crate::doctor::run(
+        }) => crate::doctor::run(
             &socket::home(),
             cli.device.as_deref(),
             all_devices,
@@ -260,13 +260,13 @@ pub fn run(cli: Cli) -> ExitCode {
                 folder: None,
                 mcp: false,
             };
-            if let Verb::Dev {
+            if let Verb::Dev(DevVerb {
                 artifact,
                 path,
                 once,
                 vars,
                 build,
-            } = verb
+            }) = verb
             {
                 let dev = crate::dev::Dev {
                     artifact,
@@ -384,37 +384,37 @@ pub(super) fn guard_override(
 ) -> Option<Approval> {
     let flag = matches!(
         verb,
-        Verb::Tap {
+        Verb::Tap(TapVerb {
             autonomous: true,
             ..
-        } | Verb::Type {
+        }) | Verb::Type(TypeVerb {
             autonomous: true,
             ..
-        } | Verb::Swipe {
+        }) | Verb::Swipe(SwipeVerb {
             autonomous: true,
             ..
-        } | Verb::Drag {
+        }) | Verb::Drag(DragVerb {
             autonomous: true,
             ..
-        } | Verb::Pinch {
+        }) | Verb::Pinch(PinchVerb {
             autonomous: true,
             ..
-        } | Verb::Scroll {
+        }) | Verb::Scroll(ScrollVerb {
             autonomous: true,
             ..
-        } | Verb::Clear {
+        }) | Verb::Clear(ClearVerb {
             autonomous: true,
             ..
-        } | Verb::Set {
+        }) | Verb::Set(SetVerb {
             autonomous: true,
             ..
-        } | Verb::Press {
+        }) | Verb::Press(PressVerb {
             autonomous: true,
             ..
-        } | Verb::Files {
+        }) | Verb::Files(FilesVerb {
             autonomous: true,
             ..
-        }
+        })
     );
     if flag || guard_off(env) {
         Some(Approval::Autonomous)
@@ -440,18 +440,20 @@ pub(super) fn guard_env() -> Option<String> {
 /// The text of a `type --secret`, read before any connection is made so a usage error types nothing.
 pub(super) fn secret_text(verb: &Verb) -> Result<Option<String>, String> {
     let (text, secret) = match verb {
-        Verb::Set { secret, .. } => return secret.as_ref().map(|_| read_secret()).transpose(),
-        Verb::Type { text, secret, .. } => (text, secret),
-        Verb::Shell {
+        Verb::Set(SetVerb { secret, .. }) => {
+            return secret.as_ref().map(|_| read_secret()).transpose();
+        }
+        Verb::Type(TypeVerb { text, secret, .. }) => (text, secret),
+        Verb::Shell(ShellVerb {
             command, secret, ..
-        } => (command, secret),
+        }) => (command, secret),
         _ => return Ok(None),
     };
     match (secret, text) {
         (true, Some(_)) => Err(
             "with --secret the text must come from stdin or PHONEDRIVER_SECRET, not from the command line (arguments show in `ps` and shell history)\nexample: echo -n \"$PW\" | phonedriver type --secret --into @e3".into(),
         ),
-        (false, None) if matches!(verb, Verb::Shell { .. }) => Err("shell needs a command\nexample: phonedriver shell \"cmd uimode night yes\"".into()),
+        (false, None) if matches!(verb, Verb::Shell(..)) => Err("shell needs a command\nexample: phonedriver shell \"cmd uimode night yes\"".into()),
         (false, None) => Err("type needs the text to type\nexample: phonedriver type \"hello\" --into @e3".into()),
         (true, None) => read_secret().map(Some),
         (false, Some(_)) => Ok(None),

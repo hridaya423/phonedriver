@@ -883,7 +883,7 @@ impl Actor {
         let typed = matches!(p.action, Action::Type { .. }).then(|| p.clone());
         self.typing = None;
         let inputs = self.inputs.load(Ordering::SeqCst);
-        let mut acted = self.act_now(s, p).await;
+        let mut acted = Box::pin(self.act_now(s, p)).await;
         if let Some(again) = typed
             && let Err(lost) = &acted
             && self.can_come_back(lost)

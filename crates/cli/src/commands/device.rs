@@ -52,7 +52,7 @@ pub(super) async fn device_verb(
             }
             Ok(out)
         }
-        Verb::Boot { name } => {
+        Verb::Boot(BootVerb { name }) => {
             let result = client.call("boot", json!({"name": name})).await?;
             Ok(if g.json {
                 result.to_string()
@@ -60,7 +60,7 @@ pub(super) async fn device_verb(
                 show_boot(&result)
             })
         }
-        Verb::Checkpoint { args, app } => {
+        Verb::Checkpoint(CheckpointVerb { args, app }) => {
             let (action, name) = match args.as_slice() {
                 [one] if one == "list" => ("list", None),
                 [first, name] if first == "rm" => ("rm", Some(name.clone())),
@@ -98,7 +98,7 @@ pub(super) async fn device_verb(
                 _ => format!("ok {}", r["summary"].as_str().unwrap_or_default()),
             })
         }
-        Verb::Fork { args, n, stop, all } => {
+        Verb::Fork(ForkVerb { args, n, stop, all }) => {
             let (method, params) = match args.split_first() {
                 Some((first, rest)) if first == "list" && rest.is_empty() => {
                     ("fork_list", json!({}))
@@ -123,13 +123,13 @@ pub(super) async fn device_verb(
                 show_fork(method, &result)
             })
         }
-        Verb::Env {
+        Verb::Env(EnvVerb {
             action,
             pairs,
             from,
             save,
-        } => env_verb(client, &with, action, pairs, from, save, g.json).await,
-        Verb::Record { action, output } => {
+        }) => env_verb(client, &with, action, pairs, from, save, g.json).await,
+        Verb::Record(RecordVerb { action, output }) => {
             let mut params = json!({"action": action});
             if let Some(out) = output {
                 if action == "stop" {
@@ -149,7 +149,7 @@ pub(super) async fn device_verb(
             }
             Ok(show_record(&r))
         }
-        Verb::Demo { action } => {
+        Verb::Demo(DemoVerb { action }) => {
             let r = client
                 .call("demo", with(json!({ "action": action })))
                 .await?;
@@ -158,9 +158,9 @@ pub(super) async fn device_verb(
             }
             Ok(r["line"].as_str().unwrap_or_default().to_string())
         }
-        Verb::Sensor {
+        Verb::Sensor(SensorVerb {
             command: SensorCommand::Network { profile },
-        } => {
+        }) => {
             let params = match profile.as_deref() {
                 Some("clear") => json!({"clear": true}),
                 Some(name) => json!({"profile": name}),
@@ -175,9 +175,9 @@ pub(super) async fn device_verb(
                 None => Ok(show_network(&r)),
             }
         }
-        Verb::Sensor {
+        Verb::Sensor(SensorVerb {
             command: SensorCommand::Camera { action, what, from },
-        } => {
+        }) => {
             let params = match (action.as_str(), what, from) {
                 ("clear", None, None) => json!({"clear": true}),
                 ("show", Some(what), None) => match what.strip_prefix("qr:") {
@@ -204,9 +204,9 @@ pub(super) async fn device_verb(
             }
             Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default()))
         }
-        Verb::Sensor {
+        Verb::Sensor(SensorVerb {
             command: SensorCommand::Location { args, speed },
-        } => {
+        }) => {
             let params = match args.as_slice() {
                 [clear] if clear == "clear" && speed.is_none() => json!({"clear": true}),
                 [walk, route] if walk == "walk" => {
@@ -233,11 +233,11 @@ pub(super) async fn device_verb(
             }
             Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default()))
         }
-        Verb::Setting {
+        Verb::Setting(SettingVerb {
             action,
             args,
             force,
-        } => {
+        }) => {
             let force = forced(force, guard_env().as_deref());
             let mut p = match (action.as_str(), args.as_slice()) {
                 ("find", words) => json!({"find": words.join(" ")}),
@@ -308,7 +308,9 @@ pub(super) async fn device_verb(
                 Err(Failure::Local(text))
             }
         }
-        Verb::Profile { command } => crate::profile::verb(client, &with, command, g.json).await,
+        Verb::Profile(ProfileVerb { command }) => {
+            crate::profile::verb(client, &with, command, g.json).await
+        }
         Verb::Resume => {
             // On Windows, asking the MCP server's stdin whether it is a terminal waits for the server's own pending read.
             let mcp = crate::client::DOING.try_with(|_| ()).is_ok();

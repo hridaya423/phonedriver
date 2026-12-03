@@ -35,3 +35,22 @@ opt-level = 3
 
 [profile.dev.package.phonedriver-video]
 opt-level = 3
+
+# At opt-level 0 rustc gives every temporary of a function its own stack slot, so a function's frame is the sum of all
+# its branches: the actor's `run` and `act_once` were 430 KB each, clap's derived `augment_subcommands` 370 KB and
+# idevice's `connect_rsd_stack_once` 385 KB (macOS debug build, 2026-12-03), and nested calls overflowed a 2 MiB thread.
+# Level 1 shares the slots of temporaries that are never alive together (D1114).
+[profile.dev.package.phonedriver]
+opt-level = 1
+
+[profile.dev.package.phonedriver-core]
+opt-level = 1
+
+[profile.dev.package.phonedriver-android]
+opt-level = 1
+
+[profile.dev.package.phonedriver-ios]
+opt-level = 1
+
+[profile.dev.package.idevice]
+opt-level = 1
