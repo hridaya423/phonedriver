@@ -9521,3 +9521,14 @@ Done. On Android the text, its check and its second send follow the field into a
 Whole runs on `c82aa21b` (D950 with local v0.2.0 `895a7bde` merged): win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` 3276 passed, 0 failed, 115 ignored; SDK tools 4, TypeScript 59, Python 60. Mac mini, the same without `-p phonedriver-android`: 3065 passed, 0 failed, 124 ignored. Workspace and no-android clippy `-D warnings` clean on both; `cargo fmt --all --check` clean; packaging tests 20 passed.
 
 **2026-12-03, coredevice-8 merged** (D950). Agent whole runs on the merged tree c82aa21b: win-pc 3,276 passed, 0 failed; mini 3,065 passed, 0 failed; both clippys clean; secrets property 4/4 with B1 and B10 failing as they should. iPhone (iOS 27.0.1, cable): the focus-moved refusal sent nothing 8 of 8.
+
+## 2026-12-03: Honor X8 proofs, and D924 on MagicOS (D939), branch v9/hunt-android
+
+- **Blocker found and fixed (D939).** On `e72e45c7`, `type --into` the testbed's `leave_away` on the Honor X8 typed into Settings' search and answered `verified`, 3 of 3. `keys::same_app` read `mVisible=false` as every record's task. Red then green on the Mac mini: `cargo test --locked -p phonedriver-android --lib keys::` 1 failed, then 2 passed. Fixed build on the Honor: 6 of 6 refused (paste, keys, `--submit`), Settings' search empty each time; the focused field took `--append`, a replace and a `clear` with no tap.
+- The first `--submit` send, before the fix, left the entry `zqsubmit` in the Honor's Settings search history. It was not removed: the only control seen clears the whole history.
+- **Bars (D913, D916, portrait).** Neither the status nor the three-button bar is listed, and taps on buttons half under each bar reached them by the testbed's log. 0.1.8 passed the same checks.
+- **Under the keyboard and the bar (D886, D917).** Two rounds, 14 of 14 writes landed in the named field. 0.1.8, one round: it pressed keyboard keys while replacing and clearing (stray commas), and sent one text to the top field.
+- **Another window with focus (D948).** Behind both dialogs that let touches through, 9 aimed sends and clears were refused with nothing written; the dialog's own field still typed.
+- **A window the tap opens (D950, D949).** Sheet, picker, popup, filled popup (`--append` and replace) and a second screen took their text once, verified. `open_next` typed into the next field and said so. The field that takes no focus was refused for `type` and `clear`.
+- **Limits written to `docs/reference.md`:** the false `a dialog is in front` after tapping a filled field, and Back closing a touch-through dialog under the keyboard.
+

@@ -10303,3 +10303,10 @@ Before and after in one sitting, the build without this change against this one:
 **Proof.** Red then green: `guard::a_standing_order_taps_its_own_button_or_nothing_and_never_asks_about_another` (before: `needs_approval` for `Place order`). Not run on a device: the testbeds have no first screen with a pay button over an order's button.
 
 **Limits.** An order is skipped where the pay button is in fact behind its button and neither the platform nor a hit test says so (a web page, a physical iPhone).
+
+## D939. The task of an Android activity record is the `t<number>` word, wherever it stands (2026-12-03, fixes D924)
+
+**Found** on an Honor X8 (MagicOS, Android 13): `type --into` a field whose tap opens Settings' search typed into Settings and answered `verified`, 3 of 3 (paste, `--mode keys`, `--submit`). Its `dumpsys activity activities` closes a record's name after the component, `ActivityRecord{hash u0 pkg/.Act} mVisible=false ... t1226 ...}`, where AOSP writes `ActivityRecord{hash u0 pkg/.Act t1226}`. The parser took the next word as the task, so every app read as task `mVisible=false`, and any move of focus passed as a screen of the same task. D924 refused nothing on that phone.
+**Choice.** The task is the first word after the component shaped `t<digits>`. A record with none has no task, so the move is refused.
+**Proof.** Red then green: `keys::tests::a_record_with_its_task_after_the_closing_brace_is_judged_by_that_task`, with the Honor's two records. On the Honor X8, judged by the testbed's log and the Settings screen, two rounds of paste, keys and `--submit` into `leave_away`: refused 6 of 6 with `focus moved to Settings; nothing more was sent`, and Settings' search stayed empty. The field that already had focus still took its text with no tap.
+
