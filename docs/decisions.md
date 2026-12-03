@@ -9123,13 +9123,25 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Proof.** `map::tests::a_read_of_an_app_that_starts_or_crashed_is_told_apart_from_a_lost_runner` with the observed text, red then green. The live race did not come back.
 
-## D849. iOS 27 Simulators: a translator read right after a boot leaves it with no front app (seen 2026-12-03, not changed)
+## D849. iOS 27 Simulators: a translator read right after a boot leaves it with no front app (seen 2026-12-03, fixed by D850)
 
 **Found** (`xcrun simctl boot` then `bootstatus`, iPhone 17 Pro, iOS 27.0, MacBook, load 3 to 13). Asked as soon as `bootstatus` returned, the accessibility translator (D156) answered `no frontmost application` then and for as long as asked: 91 s in 3 of 3 boots with one `simio`, 60 s with a new process for each ask, and at 40 and 60 s after one early ask in 2 of 2. With the first ask at 10 s or 20 s after `bootstatus` it answered, 4 of 4. Nothing tried afterwards repaired it: the accessibility notification, each of the three accessibility keys off and on, launching Settings. So a first `snapshot` there takes about 25 s (D795's 10 s, then the runner) and the session stays on XCTest, which reads normally. D795 does not help on iOS 27; D797, D844 and D846 held there.
 
-**Not changed.** Waiting before the first ask needs a measure of how old a boot is and a safe age under load; one quiet MacBook does not give it.
+**Not changed** then; D850 repairs it.
 
-**Reopen if** a signal that the translator is ready is found, or the age is measured under load.
+## D850. A Simulator translator that names no app in front is restarted (2026-12-03, fixes D849, amends D795)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, MacBook). The translator's questions are answered inside the Simulator by `CoreSimulatorBridge`. Asked before SpringBoard's accessibility server is up, it makes its system element with pid 0 (its log: `_resetSystemWideElement: successfully created systemApp with pid: 0`) and keeps it: every later question, from any process, finds no app in front until the bridge restarts. `simctl spawn <udid> launchctl stop com.apple.CoreSimulator.bridge` restarts it, and the next question is answered in under 1 s. `bootstatus` returns about 2 s after `boot`; at load average 10 to 13 a restarted bridge answered only from about 12 to 15 s after that, 6 boots of 6.
+
+**Choice.** When the translator names no app in front on a Simulator that is not going down, the bridge is restarted and the read asks again, for up to 25 s in all (was 10, D795). A Simulator whose `bootstatus` does not answer within 3 s has not finished booting and is left alone: a restart during a boot left `bootstatus` at `Waiting on System App` for 5 minutes, until a reboot.
+
+**Rejected.** Waiting before the first question: nothing read from outside says when SpringBoard's accessibility server is up, a fixed wait would slow every first read and miss under load, and another tool can have asked early already. The repairs D849 tried: none worked.
+
+**What a restart leaves.** The app in front, SpringBoard's process, the pasteboard and a simulated location stay. Status bar overrides stay on screen and `status_bar clear` removes them; `status_bar list` no longer shows the ones made before.
+
+**Proof.** `device::tests::a_translator_that_names_no_front_app_is_restarted_before_it_is_asked_again` and `a_translator_ready_only_after_three_slow_restarts_is_still_read`, red then green on the Mac mini. Live, `snapshot` as soon as `bootstatus` returned: before, 2 of 2 boots answered through XCTest in 25 to 30 s and the translator stayed without an app; after, 6 of 6 answered from the translator, five in 9.3 to 10.2 s with one restart and one in 20.2 s with three. A Simulator another process had broken 30 s earlier was read in 5.1 s.
+
+**Limits.** A translator not ready within 25 s still hands the session to XCTest; the next session restarts it again. Not seen on iOS 26.5, where the translator recovered by itself (D795); the restart command works there too.
 
 ## D861. A replay keeps the crash of a reply it turns into a failure or sends again (2026-12-03, corrects D835)
 
