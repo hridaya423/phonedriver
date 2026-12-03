@@ -4,7 +4,7 @@ use phonedriver_core::device::{App, AppId, Gesture, Key, TimedPoint};
 use phonedriver_core::element::Role;
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::{Point, Rect, Size};
-use phonedriver_core::raw::{RawNode, RawTree, RawWindow};
+use phonedriver_core::raw::{NodeFlags, RawNode, RawTree, RawWindow};
 use serde_json::{Value, json};
 
 /// The screen in points as the app sees it now: the application element's frame follows the orientation, while the
@@ -37,6 +37,7 @@ pub fn raw_tree(reply: &Value, screen: Size) -> Result<RawTree, Error> {
         layer: 0,
         bounds: full,
     });
+    off_with_their_row(&mut tree, full);
     add_alerts(&mut tree, reply)?;
     if let Some(k) = tree
         .nodes
@@ -62,6 +63,28 @@ pub fn raw_tree(reply: &Value, screen: Size) -> Result<RawTree, Error> {
         });
     }
     Ok(tree)
+}
+
+/// XCTest marks a cell that is wholly off the screen invisible, and puts what the cell holds at the top left corner of
+/// its list, marked visible: 2,161 elements of 43 pages in Settings' Add Language list (iOS 26.5 Simulator, decision
+/// D962). What a row off the screen holds is off the screen.
+fn off_with_their_row(tree: &mut RawTree, screen: Rect) {
+    let mut gone = vec![false; tree.nodes.len()];
+    for i in 0..tree.nodes.len() {
+        let Some(p) = tree.nodes[i].parent else {
+            continue;
+        };
+        let row = &tree.nodes[p];
+        gone[i] = gone[p]
+            || row.role == Role::Cell
+                && row.bounds.area() > 0.0
+                && row.bounds.clip(screen).is_none();
+        if gone[i] {
+            tree.nodes[i]
+                .flags
+                .remove(NodeFlags::VISIBLE | NodeFlags::VISIBLE_TO_USER);
+        }
+    }
 }
 
 /// iOS 26 draws the keyboard on a glass panel that starts above the keys' frame and runs to the bottom of the screen
@@ -874,6 +897,51 @@ pub fn devicectl_apps(json: &Value) -> Vec<App> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Settings > General > Language & Region > Add Language on an iOS 26.5 Simulator: XCTest marks a cell below the
+    /// screen invisible, and puts what the cell holds at the list's top left corner, marked visible.
+    #[test]
+    fn what_a_row_off_the_screen_holds_is_off_the_screen() {
+        let node = |p: i32, cls: &str, text: Option<&str>, b: [f32; 4], f: &str| {
+            let mut n = json!({"p": p, "cls": format!("XCUIElementType{cls}"), "b": b, "f": f});
+            if let Some(t) = text {
+                n["text"] = t.into();
+            }
+            if cls == "Cell" {
+                n["a"] = json!(["tap"]);
+            }
+            n
+        };
+        let reply = json!({
+            "app": {"bundle_id": "com.apple.Preferences"},
+            "nodes": [
+                node(-1, "Application", Some("Settings"), [0.0, 0.0, 402.0, 874.0], "vVe"),
+                node(0, "Table", None, [0.0, 62.0, 402.0, 874.0], "vVeS"),
+                node(1, "Cell", None, [20.0, 187.33, 382.0, 249.33], "vVe"),
+                node(2, "StaticText", Some("Deutsch"), [36.0, 258.33, 366.0, 278.67], "vVe"),
+                node(1, "Cell", None, [20.0, 27764.0, 382.0, 27826.0], "e"),
+                node(4, "Other", None, [0.0, 132.0, 362.0, 194.0], "vVe"),
+                node(5, "StaticText", Some("Zulu"), [0.0, 132.0, 30.33, 150.0], "vVe"),
+                node(4, "StaticText", Some("isiZulu"), [0.0, 132.0, 330.0, 152.33], "vVe"),
+                node(1, "Cell", None, [20.0, 849.0, 382.0, 911.0], "vVe"),
+                node(8, "StaticText", Some("Italian"), [36.0, 858.0, 366.0, 878.0], "vVe"),
+            ]
+        });
+        let tree = raw_tree(&reply, Size { w: 402.0, h: 874.0 }).unwrap();
+        let labels: Vec<_> = phonedriver_core::prune::prune(&tree)
+            .iter()
+            .filter_map(|n| n.label.clone())
+            .collect();
+        assert!(labels.contains(&"Deutsch".to_string()), "{labels:?}");
+        assert!(
+            labels.contains(&"Italian".to_string()),
+            "a row the screen's edge cuts: {labels:?}"
+        );
+        assert!(
+            !labels.iter().any(|l| l.contains("Zulu")),
+            "a row far below the screen is shown: {labels:?}"
+        );
+    }
 
     #[test]
     fn an_address_the_runner_cannot_parse_is_refused_by_name() {

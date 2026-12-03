@@ -595,7 +595,16 @@ pub enum Error {
     /// A `tap` with `select` opened something it could not set, or the picker read back another value. The picker
     /// was not confirmed (decision D122).
     #[error("{detail}")]
-    NotPicked { detail: String },
+    NotPicked {
+        detail: String,
+        /// Wheels with no button to confirm them show other values than when the picker opened, so the values are
+        /// already taken (decision D969).
+        #[serde(default)]
+        changed: bool,
+        /// The screen as it was left.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen: Option<String>,
+    },
     /// A field of a `set` read back as something other than what was asked, or is not one `set` can put in a state.
     /// The fields before it stay set (decision D147).
     #[error("{detail}")]
@@ -894,7 +903,9 @@ impl Error {
             Error::AssertFailed { .. } => "Run `phonedriver snapshot` to see what the screen shows now; the assertion did not hold, nothing was touched and no step after it ran.".into(),
             Error::UserStopped { .. } => "Stop and tell your user; once they say go on, run `phonedriver resume`. Nothing was sent after the stop.".into(),
             Error::NotSet { .. } => "Check the screen below: the fields before this one stay set and the ones after it were not tried. Run `set` again for the rest; a field already as asked is left alone.".into(),
-            Error::NotPicked { .. } => "Set it by hand on the screen below, or cancel it: the picker is still open and nothing was confirmed.".into(),
+            Error::NotPicked { changed: true, .. } => "These wheels keep each value as it is turned: set them by hand on the screen below, back to what they showed if the change is not wanted.".into(),
+            Error::NotPicked { screen: Some(_), .. } => "Set it by hand on the screen below, or cancel it: the picker is still open and nothing was confirmed.".into(),
+            Error::NotPicked { .. } => "Run `phonedriver snapshot`, then set it by hand or cancel it: nothing was confirmed.".into(),
             Error::Crashed { .. } => "Run `phonedriver snapshot` before you repeat the call: it stopped partway and may have acted. The device connects again on the next call; daemon.log has the failure.".into(),
             Error::DeviceBusy {
                 held_by,
@@ -1472,6 +1483,8 @@ mod tests {
             },
             Error::NotPicked {
                 detail: "no calendar with dated days is on screen".into(),
+                changed: false,
+                screen: None,
             },
             Error::NotSet {
                 detail: "\"Dark theme\" still shows off after it was tapped".into(),

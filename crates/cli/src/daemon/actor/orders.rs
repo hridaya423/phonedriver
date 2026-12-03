@@ -4,6 +4,10 @@ use super::*;
 use crate::wire::Dismissed;
 
 const MOST: usize = 3;
+/// A SpringBoard alert that was still coming up took no tap: of three taps under `alerts:deny` on Calendar's two
+/// permission alerts one closed an alert (iOS 26.5 Simulator, decision D970).
+const ALERT_TAPS: usize = 3;
+const ALERT_PAUSE: Duration = Duration::from_millis(600);
 
 pub(super) struct Standing {
     pub orders: Vec<Order>,
@@ -164,6 +168,7 @@ impl Actor {
         let mut done: Vec<Dismissed> = Vec::new();
         let (mut ran_out, mut failed) = (false, None);
         let mut latest: Option<ActionResult> = None;
+        let mut taps = 0;
         loop {
             let (tree, nodes, now) = self.read_for_orders(s).await?;
             let expected = st
@@ -207,13 +212,38 @@ impl Actor {
                 expect: Vec::new(),
             };
             self.guarded_out |= st.approval == Some(Approval::Autonomous);
+            let alert = (pick.layer == orders::Layer::Alert)
+                .then(|| now.header.alerts.first().cloned())
+                .flatten();
             match self.act_now(s, tap).await {
                 Ok(r) => {
+                    latest = Some(r);
+                    if let Some(alert) = alert
+                        && self
+                            .read_for_orders(s)
+                            .await?
+                            .2
+                            .header
+                            .alerts
+                            .contains(&alert)
+                    {
+                        taps += 1;
+                        if taps < ALERT_TAPS {
+                            tokio::time::sleep(ALERT_PAUSE).await;
+                            continue;
+                        }
+                        failed = Some(format!(
+                            "{taps} taps on {} did not close the alert: {} is still up",
+                            quote(&pick.label),
+                            quote(alert.title.as_deref().unwrap_or(&alert.package))
+                        ));
+                        break;
+                    }
+                    taps = 0;
                     done.push(Dismissed {
                         label: pick.label,
                         did: pick.did.to_string(),
                     });
-                    latest = Some(r);
                 }
                 Err(e @ (Error::NeedsApproval { .. } | Error::DeviceGone { .. })) => return Err(e),
                 Err(e) => {
@@ -235,7 +265,12 @@ impl Actor {
 
     /// The reply's observation is against what the agent last saw before the call, not against the interruption the
     /// call dealt with in between.
-    fn rebase(&self, s: &Session, baseline: Option<&Rendered>, result: &mut ActionResult) {
+    pub(super) fn rebase(
+        &self,
+        s: &Session,
+        baseline: Option<&Rendered>,
+        result: &mut ActionResult,
+    ) {
         let Some(now) = &s.last else {
             return;
         };

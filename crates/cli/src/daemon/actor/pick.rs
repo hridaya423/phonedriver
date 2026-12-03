@@ -6,6 +6,7 @@
 
 use phonedriver_core::calendar::{CalendarNames, digit, fold};
 
+use super::observe::screen_against_last;
 use super::*;
 use crate::wire::PathPoint;
 
@@ -347,7 +348,24 @@ fn unreadable(now: &Rendered, scope: Option<Rect>, kind: &str, moved: bool) -> E
 fn not_picked(detail: impl Into<String>) -> Error {
     Error::NotPicked {
         detail: detail.into(),
+        changed: false,
+        screen: None,
     }
+}
+
+fn readings(now: &Rendered, scope: Option<Rect>) -> Vec<String> {
+    wheels(now, scope)
+        .iter()
+        .filter_map(|e| e.value.clone())
+        .collect()
+}
+
+/// What a picker's refusal is held against: the screen before the call, what the wheels showed first, and where the
+/// page had a button that would pass for the picker's before the picker was there.
+struct Opening {
+    before: Option<Rendered>,
+    wheels: Vec<String>,
+    page_button: Option<Rect>,
 }
 
 /// The columns of a picker with wheels, left to right: on Android the text field each `NumberPicker` has
@@ -423,7 +441,9 @@ pub(super) fn beside_wheels(now: &Rendered, area: Rect, across: bool) -> Rect {
 /// How far the wheels must move up for every row a step taps to be clear of the keyboard and of whatever is drawn
 /// over them (a tab bar that rose with the keyboard), with an x beside the wheels to drag at (a drag on a wheel turns
 /// it) and the top of what covers them. Something
-/// that holds a whole wheel is behind it, and so is the list the wheel scrolls in.
+/// that holds a whole wheel is behind it, and so is the list the wheel scrolls in. A list that spans a whole wheel
+/// without holding it is behind the wheel with all its rows: Contacts' birthday wheels float over its form in a
+/// window of their own (iOS 26.5 Simulator, decision D968).
 fn wheels_covered(now: &Rendered, scope: Option<Rect>) -> Option<(f32, f32, f32)> {
     let reach = ROWS[ROWS.len() - 1];
     let index = |w: &Element| now.index_of(w.r#ref);
@@ -447,10 +467,19 @@ fn wheels_covered(now: &Rendered, scope: Option<Rect>) -> Option<(f32, f32, f32)
         let (holder, row) = picker_row(now, wi);
         left = left.min(row.x);
         right = right.max(row.x + row.w);
+        let behind = |j: usize| {
+            up(j).any(|a| {
+                let list = &now.elements[a];
+                list.actions.intersects(Actions::SCROLL)
+                    && list.bounds.contains(w.bounds)
+                    && !up(wi).any(|b| b == a)
+            })
+        };
         for (j, e) in now.elements.iter().enumerate() {
             let on_top = e.actions.contains(Actions::TAP)
                 && j != holder
                 && !e.bounds.contains(w.bounds)
+                && !behind(j)
                 && !up(j).any(|a| a == holder)
                 && (e.bounds.x..=e.bounds.x + e.bounds.w).contains(&c.x)
                 && e.bounds.y < c.y + r
@@ -851,10 +880,12 @@ fn slots<'a>(
     all
 }
 
-/// The button that confirms a picker: the platform's, Material Components', or one that says so.
-fn confirm(now: &Rendered) -> Option<&Element> {
-    now.elements
-        .iter()
+/// The button that confirms a picker: the platform's, Material Components', or one that says so. `page` is where the
+/// page had such a button before a tap brought wheels up: Contacts' `Done` saves the whole contact, and its birthday
+/// wheels come with no button of their own (iOS 26.5 Simulator, decision D968).
+fn confirm(now: &Rendered, page: Option<Rect>) -> Option<&Element> {
+    let theirs = || now.elements.iter().filter(move |e| Some(e.bounds) != page);
+    theirs()
         .find(|e| {
             matches!(
                 id(e),
@@ -862,7 +893,7 @@ fn confirm(now: &Rendered) -> Option<&Element> {
             )
         })
         .or_else(|| {
-            now.elements.iter().find(|e| {
+            theirs().find(|e| {
                 e.role == Role::Button && ["ok", "set", "done"].iter().any(|word| says(e, word))
             })
         })
@@ -895,14 +926,71 @@ impl Actor {
         want: Want,
         sub: impl Fn(Action) -> ActParams,
     ) -> Result<ActionResult, Error> {
+        let mut opening = Opening {
+            before: s.last.clone(),
+            wheels: Vec::new(),
+            page_button: None,
+        };
+        let done = Box::pin(self.pick_from(s, open, want, sub, &mut opening)).await;
+        match done {
+            Err(Error::NotPicked { detail, .. }) => {
+                Err(self.left_unpicked(s, detail, opening).await)
+            }
+            done => done,
+        }
+    }
+
+    /// The refusal with the screen as it was left and, when the wheels show something else than at first, both.
+    async fn left_unpicked(
+        &mut self,
+        s: &mut Session,
+        mut detail: String,
+        opening: Opening,
+    ) -> Error {
+        let Ok(now) = self.fresh(s).await else {
+            return not_picked(detail);
+        };
+        let shows = readings(&now, None);
+        let moved = !opening.wheels.is_empty() && !shows.is_empty() && shows != opening.wheels;
+        if moved {
+            detail = format!(
+                "{detail}; the wheels went from {} to {}",
+                opening.wheels.join(" · "),
+                shows.join(" · ")
+            );
+        }
+        let changed = moved && confirm(&now, opening.page_button).is_none();
+        s.set_last(opening.before);
+        Error::NotPicked {
+            detail,
+            changed,
+            screen: Some(screen_against_last(s, now)),
+        }
+    }
+
+    async fn pick_from(
+        &mut self,
+        s: &mut Session,
+        open: ActParams,
+        want: Want,
+        sub: impl Fn(Action) -> ActParams,
+        opening: &mut Opening,
+    ) -> Result<ActionResult, Error> {
         let before = s.last.clone();
         let (scope, confirms, holds) = match &open.action {
             Action::Tap { target, .. } => {
                 let now = self.fresh(s).await?;
                 let tapped = s.resolve(target, &now).ok().and_then(|found| found.element);
+                opening.wheels = readings(&now, None);
+                if opening.wheels.is_empty() {
+                    opening.page_button = confirm(&now, None).map(|c| c.bounds);
+                }
                 let confirms = tapped
                     .as_ref()
-                    .is_some_and(|e| confirm(&now).is_some_and(|c| c.r#ref == e.r#ref));
+                    .is_some_and(|e| confirm(&now, None).is_some_and(|c| c.r#ref == e.r#ref));
+                if confirms {
+                    opening.page_button = None;
+                }
                 let holds = tapped.as_ref().is_some_and(|e| {
                     wheels(&now, None)
                         .iter()
@@ -933,6 +1021,9 @@ impl Actor {
             || format!("set the open picker to {want}"),
             |opened| format!("{}, set the picker to {want}", opened.summary),
         );
+        if opening.wheels.is_empty() {
+            opening.wheels = readings(&self.fresh(s).await?, None);
+        }
         let names = self.device()?.calendar_names(None).await.ok().flatten();
         match want {
             Want::Date { year, month, day } => {
@@ -985,7 +1076,7 @@ impl Actor {
                 return Ok(done);
             }
         }
-        let Some(confirm) = confirm(&now).map(|e| e.r#ref) else {
+        let Some(confirm) = confirm(&now, opening.page_button).map(|e| e.r#ref) else {
             let Some(mut left) = opened else {
                 return Err(not_picked(
                     "the button that confirms the picker left the screen while the picker was set",
@@ -995,6 +1086,7 @@ impl Actor {
             // iOS 26.5 Simulator `set` replied `"24" → "2"` for a wheel that stopped at 1. This read came after the
             // wheels were read as set, so it is the screen the reply describes.
             s.set_last(Some(now));
+            self.rebase(s, opening.before.as_ref(), &mut left);
             left.summary = format!(
                 "{}, then set the picker to {want} · it shows no button that confirms it: if it needs one, tap it",
                 left.summary

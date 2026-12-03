@@ -1044,8 +1044,12 @@ fn runner_listed(listing: &str, home: &Path, udid: &str) -> bool {
 }
 
 fn processes() -> Option<String> {
+    listed("pid=,command=")
+}
+
+fn listed(columns: &str) -> Option<String> {
     let out = std::process::Command::new("ps")
-        .args(["-axo", "pid=,command="])
+        .args(["-axo", columns])
         .output()
         .ok()?;
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -1083,11 +1087,11 @@ async fn finished(udid: &str, token: &Token, wait: Duration) -> bool {
     false
 }
 
-/// Ends the runners of `home` that no daemon owns, which a daemon killed with `kill -9` leaves running: the next
-/// daemon reuses one by its token and never stops it, since it did not start it. Called after the daemon has stopped.
-pub fn end_orphans(home: &Path) -> usize {
+/// Ends the runners of `home` still running after its daemon has stopped, and returns their pids: the daemon's own,
+/// and any that an earlier daemon left running, which the next daemon reuses by its token and does not stop.
+pub fn end_orphans(home: &Path) -> Vec<u32> {
     let Some(listing) = processes() else {
-        return 0;
+        return Vec::new();
     };
     let pids = runners_of(&listing, home);
     for pid in &pids {
@@ -1095,7 +1099,37 @@ pub fn end_orphans(home: &Path) -> usize {
             .arg(pid.to_string())
             .status();
     }
-    pids.len()
+    pids
+}
+
+/// Each runner of `home` with the pid of the process that started it. Read before a daemon is stopped: once it has
+/// exited, its runners no longer name it.
+pub fn parents(home: &Path) -> Vec<(u32, u32)> {
+    listed("pid=,ppid=,command=").map_or_else(Vec::new, |listing| parents_of(&listing, home))
+}
+
+/// How many of the `ended` runners the stopped `daemon` had not started itself (decision D961).
+pub fn left_behind(ended: &[u32], before: &[(u32, u32)], daemon: Option<u32>) -> usize {
+    ended
+        .iter()
+        .filter(|pid| {
+            !before
+                .iter()
+                .any(|(runner, parent)| runner == *pid && Some(*parent) == daemon)
+        })
+        .count()
+}
+
+fn parents_of(listing: &str, home: &Path) -> Vec<(u32, u32)> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let (pid, rest) = line.trim_start().split_once(' ')?;
+            let (parent, command) = rest.trim_start().split_once(' ')?;
+            let runner = runners_of(&format!("{pid} {command}"), home);
+            Some((*runner.first()?, parent.parse().ok()?))
+        })
+        .collect()
 }
 
 impl Runner {
@@ -1564,6 +1598,22 @@ mod tests {
         let ((_, first_waited), (took, waited)) = (timed("screenshot"), timed("snapshot"));
         assert!(first_waited < 100, "{written:?}");
         assert!(waited >= 140 && took >= waited + 140, "{written:?}");
+    }
+
+    #[test]
+    fn only_a_runner_the_stopped_daemon_did_not_start_was_left_behind() {
+        let home = Path::new("/Users/me/.phonedriver");
+        let run = "/usr/bin/xcodebuild test-without-building -xctestrun /Users/me/.phonedriver/runner/ab12/dd/x.xctestrun";
+        let listing = format!("  101   900 {run}\n  102     1 {run}\n  103   900 /usr/bin/vim\n");
+        let before = parents_of(&listing, home);
+        assert_eq!(before, [(101, 900), (102, 1)]);
+        assert_eq!(left_behind(&[101], &before, Some(900)), 0, "its own runner");
+        assert_eq!(left_behind(&[101, 102], &before, Some(900)), 1);
+        assert_eq!(
+            left_behind(&[102], &before, None),
+            1,
+            "no daemon was running"
+        );
     }
 
     #[test]

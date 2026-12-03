@@ -399,6 +399,47 @@ async fn doctor_says_which_step_failed_when_the_agent_cannot_start() {
     assert_eq!(code, Some(1));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn doctor_refuses_a_device_nothing_lists_as_every_command_does() {
+    let env = Env::new(DEVICES).await;
+    for given in ["nosuchphone", "sim:00000000-0000-0000-0000-00000000ABCD"] {
+        let said = |verb: &str| {
+            let out = env.cmd().args(["--device", given, verb]).output().unwrap();
+            (
+                out.status.code(),
+                String::from_utf8(out.stderr).unwrap(),
+                String::from_utf8(out.stdout).unwrap(),
+            )
+        };
+        let (code, err, out) = said("doctor");
+        assert_eq!(code, Some(4), "{given}: {out}{err}");
+        let first = |t: &str| t.lines().next().unwrap_or_default().to_string();
+        assert_eq!(first(&err), first(&said("snapshot").1), "{given}");
+        assert!(
+            first(&err).starts_with("error: no device "),
+            "{given}: {err}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn doctor_with_json_prints_json() {
+    let env = Env::new(DEVICES).await;
+    let out = env.cmd().args(["--json", "doctor"]).output().unwrap();
+    let shown: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)));
+    assert_eq!(shown["ok"], false, "{shown}");
+    assert_eq!(out.status.code(), Some(1));
+    let agent = shown["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "agent android:emulator-5554")
+        .unwrap_or_else(|| panic!("{shown}"));
+    assert_eq!(agent["status"], "fail");
+    assert!(agent["fix"].is_string(), "{agent}");
+}
+
 const TWO_DEVICES: &str = "emulator-5554          device product:sdk_gphone64_x86_64 model:Pixel_9 device:emu64xa transport_id:5\nemulator-5556          device product:sdk_gphone64_x86_64 model:Pixel_8 device:emu64xa transport_id:6\n";
 
 #[tokio::test(flavor = "multi_thread")]

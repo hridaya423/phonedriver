@@ -1265,6 +1265,13 @@ impl Daemon {
         let device = self
             .resolve_device((!device.is_empty()).then_some(device))
             .await?;
+        if device.starts_with("sim:") || device.starts_with("ios:") {
+            return Err(Error::Refused {
+                detail: format!(
+                    "a lane is a second screen on an Android phone or emulator, and {device} has no lanes: leave `+{lane}` off"
+                ),
+            });
+        }
         Ok(format!("{device}+{lane}"))
     }
 

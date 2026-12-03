@@ -261,6 +261,32 @@ async fn safaris_whole_address_is_read_from_the_opened_field_and_opened_on_the_o
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_address_safari_shows_without_a_scheme_is_a_http_page() {
+    for (shown, address) in [
+        (
+            "localhost:8765/form.html",
+            "http://localhost:8765/form.html",
+        ),
+        ("127.0.0.1:8765", "http://127.0.0.1:8765"),
+        ("neverssl.com/online?a=1", "http://neverssl.com/online?a=1"),
+    ] {
+        let (from, to) = (safari_device(Bar::Shown, shown), android());
+        let r = rig(vec![(SIM, from.clone()), (ANDROID, to.clone())]).await;
+        let (code, _, err) = r.beam(SIM, ANDROID, &[]).await;
+        assert_eq!(code, Some(0), "{shown}: {err}");
+        assert_eq!(opened(&to), [address]);
+    }
+    for words in ["cats", "node.js", "how to/cook", "about:blank"] {
+        let (from, to) = (safari_device(Bar::Shown, words), android());
+        let r = rig(vec![(SIM, from.clone()), (ANDROID, to.clone())]).await;
+        let (code, _, err) = r.beam(SIM, ANDROID, &[]).await;
+        assert_eq!(code, Some(1), "{words}: {err}");
+        assert!(err.contains("not a web address"), "{words}: {err}");
+        assert!(opened(&to).is_empty(), "{words}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn safaris_field_is_being_closed_while_the_other_device_opens_the_address() {
     let (from, to) = (safari_device(Bar::Shown, LONG), android());
     let source = from.clone();

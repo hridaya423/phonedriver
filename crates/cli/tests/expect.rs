@@ -240,6 +240,74 @@ async fn a_label_on_an_ordinary_screen_after_a_tap_is_never_tapped() {
     assert_eq!(rig.taps(), 1);
 }
 
+fn asked(question: Option<&str>) -> RawTree {
+    let app = r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#;
+    let (windows, nodes) = match question {
+        Some(q) => (
+            r#"{"id":2,"type":"alert","package":"com.apple.springboard","layer":2,"bounds":[40,260,320,480]},"#,
+            format!(
+                r#"{{"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[40,260,320,480],"f":"vVe"}},
+                {{"p":0,"w":2,"cls":"android.widget.TextView","text":"{q}","b":[60,280,300,360],"f":"vVe"}},
+                {{"p":0,"w":2,"cls":"android.widget.Button","text":"Don’t Allow","b":[60,400,170,460],"f":"vVe","a":["tap"]}},
+                {{"p":0,"w":2,"cls":"android.widget.Button","text":"Allow","b":[190,400,300,460],"f":"vVe","a":["tap"]}},
+                {app}"#
+            ),
+        ),
+        None => ("", app.to_string()),
+    };
+    let json = format!(
+        r#"{{"windows":[{windows}{{"id":1,"type":"application","package":"{APP}","bounds":[0,0,360,800]}}],"nodes":[{nodes}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// A launch under `alerts:deny` that meets `questions` one after another, each closing at the `takes`th tap on it.
+async fn denied(questions: &'static [&'static str], takes: usize) -> (String, usize) {
+    let fake = Arc::new(FakeDevice::new(vec![asked(questions.first().copied())]));
+    fake.install(&[(APP, "Chrome")]);
+    let taps: Arc<Mutex<usize>> = Arc::default();
+    let count = taps.clone();
+    fake.on_gesture(move |_| {
+        let mut n = count.lock().unwrap();
+        *n += 1;
+        Some(vec![asked(questions.get(*n / takes).copied())])
+    });
+    let home = tempfile::tempdir().unwrap();
+    let device: Arc<dyn Device> = fake.clone();
+    let d = Daemon::new(
+        Arc::new(OneDevice(device)),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    let p = json!({"action": {"kind": "launch", "app": "Chrome"}, "expect": ["alerts:deny"]});
+    let r = d.call("s", "act", p).await.unwrap();
+    let taps = *taps.lock().unwrap();
+    (r["summary"].as_str().unwrap().to_string(), taps)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_denial_is_counted_only_once_its_alert_has_closed() {
+    let (said, taps) = denied(&["Use your location?", "Send you notifications?"], 2).await;
+    assert!(
+        said.contains("denied \"Don’t Allow\", \"Don’t Allow\" (standing orders)")
+            && !said.contains("\"Don’t Allow\", \"Don’t Allow\", \"Don’t Allow\"")
+            && !said.contains("still up"),
+        "{said}"
+    );
+    assert_eq!(taps, 4, "{said}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_alert_that_stays_up_is_said_to_be_up_and_no_denial_is_claimed() {
+    let (said, taps) = denied(&["Send you notifications?"], 100).await;
+    assert!(
+        said.contains("\"Send you notifications?\" is still up") && !said.contains("denied"),
+        "{said}"
+    );
+    assert_eq!(taps, 3, "{said}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn orders_stop_after_three_dismissals_and_the_reply_says_they_ran_out() {
     let again = || vec!["No thanks"];
