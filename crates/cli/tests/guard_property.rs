@@ -3,6 +3,7 @@
 //! and the retries. The oracle below is written from the promise, not from `mcp.rs`.
 
 use crate::guard_rig;
+#[cfg(feature = "android")]
 use crate::roaming::{TwoWays, button, daemon, dropped};
 
 use std::collections::{HashMap, VecDeque};
@@ -1140,6 +1141,7 @@ fn f2_a_stray_answer_does_not_cancel_the_pending_question() {
     });
 }
 
+#[cfg(feature = "android")]
 /// A `launch --restart` whose standing order taps "Delete account", which is run again after a lost connection
 /// (decisions D697, D821): over one connection or two, with the person's `once`, their `session` or `autonomous`, the
 /// reply to the tap lost never, once or every time, and the button back on screen after the tap or not (D825).
