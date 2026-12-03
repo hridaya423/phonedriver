@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`press landscape` and `press portrait` work on an iPhone with nothing installed** (D760).
 - **Typing on an iPhone with nothing installed is faster, and a first text no longer comes out half in capitals** (D757): replacing 24 characters took 3.15 s against 4.60 s on an iPhone 13 Pro Max. The first text after the daemon started came out as "HELLO World" in 7 of 20 tries, said so as `NOT verified`; with the longer wait for the first keyboard, 20 of 20 were exact. Key and touch reports are also stamped in the phone's own clock units.
 - **A screenshot of an iPhone with nothing installed is the screen the phone showed** (D758, on a Mac): the software decoder drifted from the phone's pictures from the third frame after a keyframe, so anything that moved came out broken into specks. A Mac now decodes the stream with VideoToolbox. Off a Mac the old decoder is still used and this is not fixed.
 - **A connection adb drops for a moment no longer ends a replay by itself** (D697): the replay action once stopped on `adb refused ... device offline`. A call now waits up to 10 s for the device to come back, and a step that only reads, or a `launch --restart`, is run once more; a tap or typed text is never repeated. The action now keeps `adb devices -l`, adb's server log and the emulator's log when a run fails; it kept none of them that time.

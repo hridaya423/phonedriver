@@ -8118,3 +8118,29 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Limits.** Off a Mac the pictures of the no-install tier (remote pairing, D103) are decoded by `openh264` and drift from the third picture after a keyframe wherever the screen changes: screenshots, OCR and settle there read those pictures. This was seen with the iPad's capture on a Mac; it was not run on Linux or Windows, whose `openh264` is the same code. Decoding at a load of 20 was not measured.
 
+
+## D759. The element tree the device pushes is not used (2026-12-03)
+
+**Question.** The device sends whole tree dumps over the accessibility connection by itself. DIYgod/pinky reads those instead of walking the tree. Would that make this tier's reads faster?
+
+**Choice.** No. Reads keep walking the tree.
+
+**Measured** (iPhone 13 Pro Max, iOS 27.0.1, testbed, 2026-12-03, `PHONEDRIVER_TRACE_FULL=1`). Five taps that only changed a label, each followed by 8 s of quiet and a `snapshot`: no tree dump arrived, neither before the read nor during it. Five taps that switched tabs: two dumps each (about 32 and 118 KB, or 52 and 193 KB), found waiting at the start of the next read. The walk of those screens took 0.37 to 0.75 s.
+
+**Why.** After most actions there is no dump, so the walk is still needed; and since a change without a dump leaves the last one in place, a reply built on it could name elements that are no longer there. Pinky's rule for trusting a dump (at least 1 s after input, at most 6 s old) would make a reply after an action wait longer than the walk takes.
+
+**Rejected.** A dump used only for an idle `snapshot`: none arrived in the idle case measured.
+
+**Reopen if.** A request that makes the device send a dump for the screen as it is now is found.
+
+## D760. `press landscape` and `press portrait` on the no-install tier turn the screen through `devicecontrol` (2026-12-03, amends D78)
+
+**Choice.** `com.apple.coredevice.devicecontrol` (idevice's `OrientationServiceClient`) turns the device a quarter left or right and answers how it then lies. Landscape is landscape left, as on the runner. The turns are left once, then right up to three times; for portrait the other way round, so the usual case takes one turn and every start is reached within four. A device with rotation lock on is refused, and one that lists no such service answers unsupported.
+
+**Why.** The service has no read without a turn, so a device already the asked way is turned a quarter and back. The orientation without face up and face down is the one compared, since a phone lying on a table answers those.
+
+**Rejected.** Skipping the turn when the screen already has the asked shape: an app that stays upright keeps a portrait screen while the device lies in landscape, so the screen does not tell how the device lies.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib` on the Mac mini (`the_turns_reach_portrait_and_landscape_from_every_way_the_device_can_lie`, `a_flat_device_lies_as_its_orientation_without_the_faces`): 341 passed. On the test iPhone (13 Pro Max, iOS 27.0.1, lying face down) in Calculator: one left turn from portrait answered `landscapeLeft`; the screenshot was upright at 812 by 375, and a tap by ref on `7` showed 7. `press landscape` twice and `press portrait` twice in turns ended each time in the asked shape.
+
+**Limits.** Rotation lock was off; the refusal was not run on a device, since turning the lock on is a setting of the owner's. Not run on an iPad.

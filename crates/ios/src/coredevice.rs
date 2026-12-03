@@ -9,12 +9,13 @@ use async_trait::async_trait;
 use futures::TryStreamExt;
 use idevice::core_device::{
     AppListEntry, AppServiceClient, ButtonState, CallInfoBlob, DisplayServiceClient, HidSurface,
-    IndigoHidClient, MainKeyboardService, ReportBlock, RtpPacket, UniversalHidServiceClient,
-    build_frame_ack, build_keyframe_request, build_liveness, build_rctl, build_screen_audio_offer,
+    IndigoHidClient, MainKeyboardService, Orientation, OrientationServiceClient, OrientationState,
+    ReportBlock, RotationDirection, RtpPacket, UniversalHidServiceClient, build_frame_ack,
+    build_keyframe_request, build_liveness, build_rctl, build_screen_audio_offer,
     build_screen_video_offer, build_start_audio_parameters, build_start_video_parameters, is_rtcp,
 };
 use idevice::tcp::handle::UdpSocketHandle;
-use idevice::{IdeviceError, ReadWrite};
+use idevice::{IdeviceError, ReadWrite, RemoteXpcClient};
 use phonedriver_core::device::{
     App, AppId, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
     Gesture, Image, ImageFormat, Key, Quality, Result, TextInput, Url,
@@ -47,6 +48,7 @@ const RTCP_INTERVAL: Duration = Duration::from_secs(1);
 const RCTL_INTERVAL: Duration = Duration::from_millis(50);
 const EVENT_BACKLOG: usize = 16;
 const DATAGRAM_QUEUE: usize = 512;
+const ORIENTATION_SERVICE: &str = "com.apple.coredevice.devicecontrol";
 const KEY_HOLD: Duration = Duration::from_millis(25);
 /// Between the keyboard's reports, which are stamped in the device's own ticks (decision D757).
 const KEY_STEP: Duration = Duration::from_millis(12);
@@ -942,6 +944,43 @@ impl CoreDevice {
         Ok(now)
     }
 
+    async fn rotate(&self, b: Button) -> Result<()> {
+        let target = match b {
+            Button::Landscape => Orientation::LandscapeLeft,
+            _ => Orientation::Portrait,
+        };
+        let mut adapter = self.tunnel.adapter.clone();
+        let dialed =
+            transport::rsd_stream(&mut adapter, &self.tunnel.rsd, ORIENTATION_SERVICE).await;
+        let stream = match dialed {
+            Err(IdeviceError::ServiceNotFound) => {
+                return Err(Error::Unsupported {
+                    op: Op::Button,
+                    reason: "this device lists no service that turns its screen",
+                });
+            }
+            other => other.map_err(|e| self.lost(e))?,
+        };
+        let mut xpc = RemoteXpcClient::new(stream)
+            .await
+            .map_err(|e| self.lost(e))?;
+        xpc.do_handshake().await.map_err(|e| self.lost(e))?;
+        let mut control = OrientationServiceClient::new(xpc);
+        for quarter in quarters(&target) {
+            let now = control.rotate(quarter).await.map_err(|e| self.lost(e))?;
+            if now.locked {
+                return Err(Error::Refused {
+                    detail: "the device's rotation lock is on, so its screen stays as it is".into(),
+                });
+            }
+            if lies(&now, &target) {
+                self.look_at_display(Duration::ZERO).await?;
+                return Ok(());
+            }
+        }
+        Err(self.lost("four quarter turns never brought the screen there"))
+    }
+
     /// Presses the usages one report at a time, in order, and releases them in reverse: a modifier sent in the
     /// same report as its key was ignored (the pasted text arrived as a plain "V", Shift+A as "a"; iPad, iOS 27.0).
     async fn press_usages(&self, usages: &[u16]) -> Result<()> {
@@ -980,6 +1019,22 @@ impl CoreDevice {
     fn stamp(&self) -> u64 {
         hid::ticks(self.started.elapsed())
     }
+}
+
+/// The turns that bring the screen to `target` from any of the four ways it can lie: the service only turns a
+/// quarter one way or the other and has no call that reads without turning. A left turn takes portrait to landscape
+/// left (iPhone 13 Pro Max, iOS 27.0.1).
+fn quarters(target: &Orientation) -> [RotationDirection; 4] {
+    use RotationDirection::{Left, Right};
+    match target {
+        Orientation::Portrait => [Right, Left, Left, Left],
+        _ => [Left, Right, Right, Right],
+    }
+}
+
+/// A device lying flat answers that it is face up or down, so the orientation without those two is compared.
+fn lies(now: &OrientationState, target: &Orientation) -> bool {
+    now.non_flat_orientation == *target
 }
 
 /// The keyboard surface among `after` that was not among `before`: the one just made. idevice keeps the id of the
@@ -1219,6 +1274,9 @@ impl Device for CoreDevice {
     }
 
     async fn button(&self, b: Button) -> Result<()> {
+        if matches!(b, Button::Landscape | Button::Portrait) {
+            return self.rotate(b).await;
+        }
         let code = button_usage(b)?;
         if matches!(b, Button::Home | Button::Lock) {
             self.reader.lock().await.mark_leaving(None, false);
@@ -1418,6 +1476,43 @@ async fn list_apps<R: ReadWrite>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_turns_reach_portrait_and_landscape_from_every_way_the_device_can_lie() {
+        let ways = [
+            Orientation::Portrait,
+            Orientation::LandscapeLeft,
+            Orientation::PortraitUpsideDown,
+            Orientation::LandscapeRight,
+        ];
+        for (target, usual) in [(1, 0), (0, 1)] {
+            for start in 0..4 {
+                let mut at = start;
+                let turns = quarters(&ways[target])
+                    .iter()
+                    .position(|turn| {
+                        at = match turn {
+                            RotationDirection::Left => (at + 1) % 4,
+                            RotationDirection::Right => (at + 3) % 4,
+                        };
+                        at == target
+                    })
+                    .expect("four turns are enough");
+                assert!(start != usual || turns == 0, "one turn from the usual way");
+            }
+        }
+    }
+
+    #[test]
+    fn a_flat_device_lies_as_its_orientation_without_the_faces() {
+        let now = OrientationState {
+            orientation: Orientation::FaceUp,
+            non_flat_orientation: Orientation::LandscapeLeft,
+            locked: false,
+        };
+        assert!(lies(&now, &Orientation::LandscapeLeft));
+        assert!(!lies(&now, &Orientation::Portrait));
+    }
 
     #[test]
     fn the_first_keyboard_of_a_connection_is_given_longer_to_attach() {

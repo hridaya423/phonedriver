@@ -8275,3 +8275,8 @@ Seen on the machines: emulator-5562 exited during this round's cleanup (its log 
 - Speed: 10 replacements of 24 characters with the daemon kept: median 3.15 s (2.96 to 3.18) against 4.60 s (3.22 to 4.65), 10 of 10 verified on both.
 - Swipes: `scroll down` x3, `swipe up` x3 and `swipe up --fast` x3 in the testbed list, rows read after each: no difference beyond the spread of repeated runs.
 - `cargo test --locked -p phonedriver-ios --lib -- keyboard hid::` on the Mac mini: 22 passed.
+
+## coredevice: rotation (D760) and the pushed tree (D759), 2026-12-03
+
+- Changed: `press landscape|portrait` on the no-install tier. The pushed tree was measured and not built.
+- Evidence: ios lib 341 passed and `cargo clippy --locked -p phonedriver-ios --all-targets -- -D warnings` clean on the Mac mini; on the test iPhone, Calculator, `press landscape` twice, `press portrait` twice, `landscape`, `portrait`: each `ok`, ending 812x375 or 375x812 as asked; tap on `7` in landscape showed 7.
