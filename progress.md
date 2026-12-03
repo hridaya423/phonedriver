@@ -8837,3 +8837,12 @@ Whole runs on 8540f597 (v0.2.0 025cfe38 merged, which took break number B20, so 
 
 **Seen, not fixed.** D849. A first `launch Calendar` in landscape with its prompt up answered `still animating after 9830ms`; Maps lists `Satellite` before `Public Transport`, which reads in another order on screen.
 - 04:15 merge: hunt-ios round 17 (740a8806, D843-D849) into v0.2.0; whole runs taken together with push D861.
+
+## coredevice batch 2: keys case, restart on an iPhone, openh264, the pushed tree (D838 to D840, 2026-12-03, branch v5/coredevice-2)
+
+- **Keys case (D838).** A lone Shift leads a word's first lower-case letter; a new keyboard's first Shift is followed by one of its own, which replaces D757's 800 ms first wait; a keys text an iPhone shows shifted is erased and typed once more. Red then green: `cargo test --locked -p phonedriver-ios --lib` (two new chord tests) and `cargo test -p phonedriver --test all daemon::keys_` on win-pc (the retype test got `verified: false` first). On the test iPhone: 58 fresh-daemon first texts exact, 15 of 15 first pastes, 80 of 80 on one daemon verified, one stuck Shift in the case list typed again and read back exact, a secret typed as keys verified with 0 occurrences in phonedriver's home. Mistake on the way: a cleanup `git checkout` after a throwaway build dropped the uncommitted keys change, so one experiment measured nothing and a later build typed 0 of 20; it showed on the phone, was re-applied and committed, and throwaway edits now go only on committed trees.
+- **Restart (D839).** Red: `launch --restart` on the runner tier answered `ok restarted` with no new process (0 of 10, batch 1). Green on the test iPhone: 10 of 10 added a `launch` line to the testbed log; `apps stop` twice answered `ok`.
+- **openh264 (D840).** Red then green on the Mac mini and win-pc against a recorded iPad stream (95 pictures, ffmpeg's hash). On a capture of the test iPhone's stream: 5,260 pictures, 0 differ from VideoToolbox; plain openh264 differs in 5,258.
+- **Pushed tree (D759).** Not built; architecture 7.2 now says so with the numbers.
+- **Seen, not fixed.** `xcrun devicectl device copy from` and `device info files` for the testbed's container began hanging, then failing `The connection to the remote device was interrupted`, late in the batch, with the phone unlocked, the testbed in front and `device info processes` answering; it did not clear when phonedriver's daemon stopped. The runner-tier comparison was read from replies instead.
+
