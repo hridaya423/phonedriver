@@ -263,6 +263,17 @@ impl fmt::Debug for ClipboardOp {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct AppId(pub String);
 
+/// What an install left on the device.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Installed {
+    /// The apps that were not there before: none when the file replaced one, and more than one when something else
+    /// was installed meanwhile.
+    pub new: Vec<AppId>,
+    /// The connection dropped before the device answered, and these are the apps found installed or replaced once
+    /// it was back.
+    pub cut: Option<Vec<AppId>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct App {
     pub id: AppId,
@@ -827,9 +838,8 @@ pub trait Device: Send + Sync {
             reason: "this device has no settings to read or write by key (Android 17 has them); use `shell`, or the Settings app",
         })
     }
-    /// Installs the app file at `path` (on the daemon's machine). Returns the apps that were not on the device
-    /// before: none when the file replaced one, and more than one when something else was installed meanwhile.
-    async fn install(&self, _path: &std::path::Path) -> Result<Vec<AppId>> {
+    /// Installs the app file at `path` (on the daemon's machine).
+    async fn install(&self, _path: &std::path::Path) -> Result<Installed> {
         Err(Error::Unsupported {
             op: Op::App,
             reason: "this device cannot install apps",

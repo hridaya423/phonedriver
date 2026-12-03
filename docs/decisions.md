@@ -8505,3 +8505,12 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Choice.** The Android hint says it too, and names `snapshot`.
 
+## D782. An install the connection dropped out of is settled by the package list (2026-12-03)
+
+**Observed** (API 37 emulator). `adb -s <serial> reconnect` while `apps install` ran: 50 ms into `pm install` the command's stream ended with exit 255 and the app was replaced all the same. The reply was ``connection error: `pm install -r ...` ended without an exit code``, or `adb refused ... device not found`, with a `doctor` hint, for installs that had landed in 5 of 5 tries on the old binary. An `.apk` that does not parse answered ``said:`` with nothing after it: Android prints that reason to stderr. A drop after `pm` had answered, while D776 waited for the replaced app, asked the dead connection for 20 s and said the app was not back, while it was on the screen.
+
+**Choice.** The install reads `pm list packages -f` before and after; Android gives an apk a new path on every install. A stream that ends without `pm`'s answer is followed by reading the list every 500 ms: a changed path means it landed, and the reply is `ok` and says so; no change 10 s after the device answers is refused as not shown to have landed; no answer for 30 s is refused as not known. A failure before `pm install` began says nothing was installed. A refusal by `pm` gives its reason from stdout or stderr. None of these suggests `doctor`. After a drop the daemon connects again before it looks at the app in front, during D776's wait too.
+
+**Limits.** Another package installed or updated in the same seconds would be listed with it; the reply names what it found. An app large enough to still be installing 10 s after the device answers is reported as not shown, which the words say.
+
+**Proof.** `-p phonedriver-android --test all adb_fake_server::an_install_` (five tests), `-p phonedriver --test all daemon::an_install_the_connection_dropped`, `daemon::the_call_after_an_install_that_lost`, `daemon::a_connection_that_drops_while_the_replaced_app`. Live, API 37: with the reconnect 0.9 to 2.0 s into the call the new binary answered `ok installed` and the testbed took the next tap, `lastUpdateTime` changed, 4 of 4; at 0.25 s it answered that nothing was installed and the time had not changed.

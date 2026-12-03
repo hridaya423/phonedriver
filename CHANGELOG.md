@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`apps install` says whether it installed when the connection drops** (Android, D782): an install that had landed answered `ended without an exit code` and suggested `doctor`. The package list is read once the device is back, and the reply says what it shows. A file the device cannot parse now gives its reason, where the reply ended at `said:`.
 - **A dropped adb connection no longer holds a call for 30 s** (Android, D780): a key that landed as the connection reset failed only after half a minute.
 - **A disconnect says the call may have acted** (Android, D781): a tap the app received answered only `disconnected`.
 - **A System UI restart no longer reads as a locked device** (Android, D778): with the lock disabled, calls in the seconds after System UI restarted said `The device is locked`. They now wait for it to come back.

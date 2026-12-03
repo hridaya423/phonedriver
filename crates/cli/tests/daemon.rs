@@ -48,6 +48,7 @@ struct FakeSource {
     devices: Mutex<Vec<(Listed, Arc<FakeDevice>)>>,
     off: Mutex<Vec<DeviceSummary>>,
     never_connects: std::sync::atomic::AtomicBool,
+    connects: std::sync::atomic::AtomicUsize,
 }
 
 impl FakeSource {
@@ -74,6 +75,7 @@ impl FakeSource {
             )]),
             off: Mutex::new(vec![]),
             never_connects: Default::default(),
+            connects: Default::default(),
         });
         (source, fake)
     }
@@ -92,6 +94,8 @@ impl DeviceSource for FakeSource {
     }
 
     async fn connect(&self, id: &str) -> Result<Arc<dyn Device>, Error> {
+        self.connects
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if self
             .never_connects
             .load(std::sync::atomic::Ordering::SeqCst)
@@ -8347,6 +8351,7 @@ fn physical() -> (Arc<FakeSource>, Arc<FakeDevice>) {
         )]),
         off: Mutex::new(vec![]),
         never_connects: Default::default(),
+        connects: Default::default(),
     });
     (source, fake)
 }
@@ -8591,6 +8596,53 @@ async fn an_install_over_the_app_in_front_that_never_comes_back_says_so() {
         summary.ends_with("; it was the app in front (com.example) and was not back after 20 s: `snapshot` shows the screen now"),
         "{summary}"
     );
+}
+
+fn connects(source: &FakeSource) -> usize {
+    source.connects.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_install_the_connection_dropped_out_of_says_what_it_found_and_connects_again() {
+    let (source, fake) = replacing_the_front_app(Some(6));
+    fake.set_install_cut(Some(&["com.example"]));
+    let (d, _home) = daemon(source.clone());
+    let r = install_apk(&d).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("installed (it replaced an app already there")
+            && summary.contains("; the connection dropped during the install, and com.example was found installed once the device was back; it was the app in front (com.example)"),
+        "{summary}"
+    );
+    assert_eq!(connects(&source), 2, "the old connection is dead");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_drops_while_the_replaced_app_is_waited_for_is_made_again() {
+    let (source, fake) = replacing_the_front_app(Some(6));
+    fake.set_drops_after_install();
+    let (d, _home) = daemon(source.clone());
+    let r = install_apk(&d).await;
+    let summary = r["summary"].as_str().unwrap();
+    assert!(summary.ends_with("and it is on screen again"), "{summary}");
+    assert_eq!(connects(&source), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_call_after_an_install_that_lost_the_device_connects_again() {
+    let (source, fake) = replacing_the_front_app(None);
+    fake.set_install_cut(None);
+    let (d, _home) = daemon(source.clone());
+    let e = err(
+        &d,
+        "default",
+        "app",
+        json!({"action": "install", "path": "/tmp/a.apk"}),
+    )
+    .await;
+    assert_eq!(e.code, -32025, "{e:?}");
+    ok(&d, "default", "snapshot", json!({})).await;
+    assert_eq!(connects(&source), 2);
 }
 
 #[tokio::test]

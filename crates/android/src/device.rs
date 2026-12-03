@@ -4,9 +4,9 @@ use async_trait::async_trait;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
-    DisplayMode, FrameRef, Gesture, Image, ImageFormat, Key, LogReply, LogRequest, Profile,
-    Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Touch,
-    Url, WebPage,
+    DisplayMode, FrameRef, Gesture, Image, ImageFormat, Installed, Key, LogReply, LogRequest,
+    Profile, Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest, Shortcut, TextInput,
+    Touch, Url, WebPage,
 };
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::files::Shelf;
@@ -21,7 +21,7 @@ use phonedriver_video::stream::VideoStream;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
-use crate::adb::{Adb, ShellOutput, ShellPacket};
+use crate::adb::{Adb, ShellPacket};
 use crate::agent::{Agent, AgentLog, Launched};
 use crate::console;
 use crate::control::Control;
@@ -231,11 +231,6 @@ impl AndroidDevice {
                 detail: format!("`{cmd}` said: {}", last.trim()),
             })
         }
-    }
-
-    async fn packages(&self) -> Result<Vec<String>> {
-        let out = self.adb.shell(&self.serial, "pm list packages").await?;
-        listed_packages(&out)
     }
 
     /// A connection to the emulator's console and the token it may ask for, or why there is none. `op` is what
@@ -1410,23 +1405,12 @@ impl Device for AndroidDevice {
         })
     }
 
-    async fn install(&self, path: &std::path::Path) -> Result<Vec<AppId>> {
+    async fn install(&self, path: &std::path::Path) -> Result<Installed> {
         self.main_user_only("`install`")?;
         let bytes = std::fs::read(path).map_err(|e| Error::Refused {
             detail: format!("cannot read {}: {e}", path.display()),
         })?;
-        let before = self.packages().await?;
-        let remote = "/data/local/tmp/phonedriver-install.apk";
-        self.adb.push(&self.serial, &bytes, remote, 0o644).await?;
-        let installed = self.pm(&format!("pm install -r {remote}")).await;
-        let _ = self.adb.shell(&self.serial, &format!("rm {remote}")).await;
-        installed?;
-        let after = self.packages().await?;
-        Ok(after
-            .into_iter()
-            .filter(|p| !before.contains(p))
-            .map(AppId)
-            .collect())
+        crate::install::install(&self.adb, &self.serial, &bytes).await
     }
 
     async fn installed_at(&self, app: &AppId) -> Result<Option<String>> {
@@ -1803,25 +1787,6 @@ fn shell_of(
             ))
         })
     }
-}
-
-fn listed_packages(out: &ShellOutput) -> Result<Vec<String>> {
-    let packages: Vec<String> = out
-        .stdout_text()
-        .lines()
-        .filter_map(|l| l.strip_prefix("package:").map(|p| p.trim().to_string()))
-        .collect();
-    if out.exit_code != 0 {
-        return Err(Error::Transport {
-            detail: format!("`pm list packages` exited with {}", out.exit_code),
-        });
-    }
-    if packages.is_empty() {
-        return Err(Error::Transport {
-            detail: "`pm list packages` listed no packages".into(),
-        });
-    }
-    Ok(packages)
 }
 
 /// `versionName (versionCode)` from `dumpsys package`, whose `versionCode=437001 minSdk=26 targetSdk=36` line comes
@@ -2528,35 +2493,7 @@ mod permission_tests {
 
 #[cfg(test)]
 mod package_tests {
-    use crate::adb::ShellOutput;
-
-    use super::{first_install_time, listed_packages, version};
-
-    fn output(stdout: &str, exit_code: i32) -> ShellOutput {
-        ShellOutput {
-            stdout: stdout.as_bytes().to_vec(),
-            stderr: Vec::new(),
-            exit_code,
-        }
-    }
-
-    #[test]
-    fn a_package_listing_that_failed_is_an_error_even_with_some_lines() {
-        let e = listed_packages(&output("package:com.a\n", 1)).unwrap_err();
-        assert!(format!("{e:?}").contains("pm list packages"), "{e:?}");
-    }
-
-    #[test]
-    fn an_empty_package_listing_is_an_error() {
-        let e = listed_packages(&output("", 0)).unwrap_err();
-        assert!(format!("{e:?}").contains("no packages"), "{e:?}");
-    }
-
-    #[test]
-    fn a_package_listing_names_each_package() {
-        let listed = listed_packages(&output("package:com.a\npackage:com.b\n", 0)).unwrap();
-        assert_eq!(listed, ["com.a", "com.b"]);
-    }
+    use super::{first_install_time, version};
 
     #[test]
     fn the_version_is_read_from_the_package_dump_and_the_installed_one_comes_first() {

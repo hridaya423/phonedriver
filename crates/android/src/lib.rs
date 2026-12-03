@@ -12,6 +12,7 @@ mod devtools;
 mod drain;
 mod env;
 mod flutter;
+pub mod install;
 mod layouts;
 mod logs;
 pub mod map;

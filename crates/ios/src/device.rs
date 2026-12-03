@@ -10,8 +10,8 @@ use base64::Engine;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
-    FrameRef, Gesture, Image, ImageFormat, Key, LogReply, LogRequest, Quality, Recorded, Result,
-    ScreenState, ShellReply, ShellRequest, TextInput, Url, host_shell,
+    FrameRef, Gesture, Image, ImageFormat, Installed, Key, LogReply, LogRequest, Quality, Recorded,
+    Result, ScreenState, ShellReply, ShellRequest, TextInput, Url, host_shell,
 };
 use phonedriver_core::element::{Element, Role};
 use phonedriver_core::error::{Error, Op};
@@ -2150,7 +2150,7 @@ impl Device for IosDevice {
         Ok(())
     }
 
-    async fn install(&self, path: &Path) -> Result<Vec<AppId>> {
+    async fn install(&self, path: &Path) -> Result<Installed> {
         self.simulator_only()?;
         let app = path.to_string_lossy().into_owned();
         if !path.is_dir() || path.extension().is_none_or(|e| e != "app") {
@@ -2163,7 +2163,10 @@ impl Device for IosDevice {
         simctl(&["install", &self.udid, &app]).await?;
         let plist = format!("{app}/Info.plist");
         let id = crate::simulator::plutil_extract(&plist, "CFBundleIdentifier").await?;
-        Ok(vec![AppId(id)])
+        Ok(Installed {
+            new: vec![AppId(id)],
+            cut: None,
+        })
     }
 
     async fn listen(
