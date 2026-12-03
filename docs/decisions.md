@@ -10312,9 +10312,9 @@ Before and after in one sitting, the build without this change against this one:
 
 **Rejected.** The middle of the space above the popup's elements: a sheet's blank space lies above them. The status bar: a tap there closed neither popup. 93% of the height: outside a date popover that tap closed it and pressed the testbed's tab bar behind. 10 points from the edge at that height pressed a tab too.
 
-**Proof.** Red then green: `daemon::a_tap_on_the_view_that_closes_a_popup_lands_beside_the_popup` (before: the touch at 201,437) and the hint assertion in `daemon::a_tap_by_name_on_what_a_button_covers_whole_is_refused_and_names_the_button`. iOS 27.0 Simulator, testbed `-tab sheets` and `-tab pickers`: both stayed open on the build before; closed 2 of 2 each on the fix, with nothing in the testbed's log but the touch.
+**Proof.** Red then green: `daemon::a_tap_on_the_view_that_closes_a_popup_lands_beside_the_popup` (before: the touch at 201,437) and the hint assertion in `daemon::a_tap_by_name_on_what_a_button_covers_whole_is_refused_and_names_the_button`. iOS 27.0 Simulator, testbed `-tab sheets` and `-tab pickers`: both stayed open on the build before; closed 2 of 2 each on the fix, with nothing in the testbed's log but the touch. The same, 2 of 2 each, on an iOS 26.5 Simulator, and the four offer sheets once each there.
 
 **D952 on a live screen** (same Simulator, testbed `-tab offers`, orders `dismiss:"Not now"`). With "Not now" below a `Subscribe · $9.99` button, on a card that is that button, or half under it, only `Not now` was logged (2 of 2 for the last two). Wholly under it, nothing was logged and no approval was asked: `the order to tap "Not now" failed: @e80 is under the Subscribe · $9.99 button`.
 
-**Limits.** An iOS date popover lets a tap outside it reach the page: a full-width row or control at the left edge there would get the touch too. A sheet that fills the screen has no room beside it. Not run on a physical iPhone, an iPad, in landscape or on iOS 26.
+**Limits.** An iOS date popover lets a tap outside it reach the page: a full-width row or control at the left edge there would get the touch too. A sheet that fills the screen has no room beside it. Not run on a physical iPhone, an iPad or in landscape.
 
