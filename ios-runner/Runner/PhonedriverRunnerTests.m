@@ -108,7 +108,7 @@ static NSDictionary *PUCalendarNames(void)
 static BOOL PUActs(id op)
 {
     static NSSet *acts;
-    if (!acts) acts = [NSSet setWithObjects:@"gesture", @"type", @"key", @"awake", @"button", @"activate", @"open_url", @"landed", nil];
+    if (!acts) acts = [NSSet setWithObjects:@"gesture", @"type", @"key", @"awake", @"button", @"activate", @"terminate", @"open_url", @"landed", nil];
     return [op isKindOfClass:NSString.class] && [acts containsObject:op];
 }
 
@@ -173,6 +173,17 @@ static NSDictionary *PUPerform(NSDictionary *request, NSError **error)
         NSString *bundleId = PUStringField(request, @"bundle_id", error);
         if (!bundleId) return nil;
         [[[XCUIApplication alloc] initWithBundleIdentifier:bundleId] activate];
+        return @{};
+    }
+    if ([op isEqualToString:@"terminate"]) {
+        NSString *bundleId = PUStringField(request, @"bundle_id", error);
+        if (!bundleId) return nil;
+        XCUIApplication *app = [[XCUIApplication alloc] initWithBundleIdentifier:bundleId];
+        [app terminate];
+        if (app.state != XCUIApplicationStateNotRunning) {
+            if (error) *error = PUError(PURunnerErrorFailed, @"the app is still running after it was told to end");
+            return nil;
+        }
         return @{};
     }
     if ([op isEqualToString:@"open_url"]) {
