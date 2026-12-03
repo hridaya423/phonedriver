@@ -4,10 +4,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::fakes::{OneDevice, Pixels};
+use async_trait::async_trait;
 use phonedriver::client::{Client, Failure};
-use phonedriver::daemon::{Config, Daemon, socket};
+use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed, socket};
 use phonedriver::mcp::Mcp;
 use phonedriver_core::device::{Capabilities, Device, Gesture};
+use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::testing::{Call, FakeDevice};
@@ -80,13 +82,32 @@ pub async fn rig() -> Rig {
 }
 
 pub async fn rig_showing(tree: RawTree) -> Rig {
-    let fake = Arc::new(FakeDevice::new(vec![tree]));
+    rig_of(Arc::new(FakeDevice::new(vec![tree]))).await
+}
+
+/// [`OneDevice`] listed under the device's own id, which `replay` reads to tell a Simulator.
+struct AsItself(OneDevice);
+
+#[async_trait]
+impl DeviceSource for AsItself {
+    async fn list(&self) -> Result<Vec<Listed>, Error> {
+        let mut listed = self.0.list().await?;
+        listed[0].id = self.0.0.info().id.clone();
+        Ok(listed)
+    }
+
+    async fn connect(&self, id: &str) -> Result<Arc<dyn Device>, Error> {
+        self.0.connect(id).await
+    }
+}
+
+pub async fn rig_of(fake: Arc<FakeDevice>) -> Rig {
     let mut info = fake.info().clone();
     info.capabilities |= Capabilities::SCREENSHOT;
     let device: Arc<dyn Device> = Arc::new(Pixels(fake.clone(), info));
     let home = tempfile::tempdir().unwrap();
     let daemon = Daemon::new(
-        Arc::new(OneDevice(device)),
+        Arc::new(AsItself(OneDevice(device))),
         Config {
             home: home.path().to_path_buf(),
         },

@@ -282,7 +282,7 @@ A command asks only the devices it is about. `devices --device X` lists every co
 
 ### A connection adb drops
 
-adb sometimes drops a device and takes the connection up again: the device reads `offline`, or is not listed, for a moment. A command for a device the daemon has been using waits up to 10 s for it to come back. If the drop ended a call, one that only reads (`snapshot`, `screenshot`, `find`, `where`, `wait`, `check`, `assert`, and each look of `watch-phone`) or a `launch --restart` is then run once more, and a line says so. A `type` is answered by what its field shows once the device is back: text that landed is not sent again (a `--submit` not yet sent is, unless the approval guard holds it on that screen), a field that still shows what it showed before gets the text once more, and the reply says which. A password or a `--secret` is never typed again: it counts as landed only when a field that was empty shows one dot for each character. A tap or any other action that was in flight is not sent again. Where nothing can be told, the call fails `interrupted` and exit code 4, says the action may or may not have landed, and a replay says which `--from` to run for either case. A device that stays away is waited for once; later commands fail at once.
+adb sometimes drops a device and takes the connection up again: the device reads `offline`, or is not listed, for a moment. A command for a device the daemon has been using waits up to 10 s for it to come back. If the drop ended a call, one that only reads (`snapshot`, `screenshot`, `find`, `where`, `wait`, `check`, `assert`, and each look of `watch-phone`) or a `launch --restart` is then run once more, and a line says so; a call in which the approval guard, or a standing order under `autonomous`, had let a tap through is not (D825). A `type` is answered by what its field shows once the device is back: text that landed is not sent again (a `--submit` not yet sent is, unless the approval guard holds it on that screen), a field that still shows what it showed before gets the text once more, and the reply says which. A password or a `--secret` is never typed again: it counts as landed only when a field that was empty shows one dot for each character. A tap or any other action that was in flight is not sent again. Where nothing can be told, the call fails `interrupted` and exit code 4, says the action may or may not have landed, and a replay says which `--from` to run for either case. A device that stays away is waited for once; later commands fail at once.
 
 ### Devices an agent must not touch
 
@@ -359,7 +359,7 @@ The lines under the label are the text near the button that says what it commits
 
 **On the command line.** Nothing is asked. The command prints what was held and the text near it, and exits with code 5. The agent asks the person in chat and runs the same command again with `--autonomous` only once they say yes.
 
-**What an answer covers.** `Allow` covers the one tap it was asked for. `Allow for this session` covers later taps of the same kind (payments, say) in the same session until the daemon stops, and no other kind. A file copied to or from a phone is asked about each time, whatever the answer was for the last one ([Files to and from the device](#files-to-and-from-the-device)), and letting a stopped agent go on offers `Allow` alone. After the person answers, the screen is read again before the tap; if the button's label or the text near it changed, nothing is tapped: a single call answers with what the button now says, and a batch asks again. If another app is in front by then, nothing is sent at all, no tap and no scroll looking for the button, and the call says which app the person approved it in and which is in front (D560).
+**What an answer covers.** `Allow` covers the one tap it was asked for, and that tap is sent at most once: after a dropped or moved connection the call fails `interrupted` instead of running again, a button back on screen for a standing order is asked about again, and a replayed Simulator tap you allowed that seems dropped is not tapped again (D825). `Allow for this session` covers later taps of the same kind (payments, say) in the same session until the daemon stops, and no other kind. A file copied to or from a phone is asked about each time, whatever the answer was for the last one ([Files to and from the device](#files-to-and-from-the-device)), and letting a stopped agent go on offers `Allow` alone. After the person answers, the screen is read again before the tap; if the button's label or the text near it changed, nothing is tapped: a single call answers with what the button now says, and a batch asks again. If another app is in front by then, nothing is sent at all, no tap and no scroll looking for the button, and the call says which app the person approved it in and which is in front (D560).
 
 **Several steps in one call.** In a `batch`, or a `tap` or `type` with `then`, the steps before the held one run once, the question is asked at the held step, and after `Allow` the call goes on from that step, with the answer covering that step alone. `set` is asked the same way when one field's tap is held; the fields before it stay set. A run exposed as a tool (`phonedriver expose`) replays the approved step alone and the steps after it without the approval.
 
@@ -521,9 +521,38 @@ Wireless debugging works only on the Wi-Fi it was switched on for. To use a phon
 phonedriver untether
 ```
 
-It lists the phone's addresses (`wlan0 (Wi-Fi)`, `tun0 (Tailscale)`), stops if the phone is on mobile data only, runs `adb tcpip 5555`, connects to the first address that answers and prints `connected: android:<ip>:5555`. With more than one device pass `--device android:<serial>`. Tested on a HONOR X8 (Android 13). On a Mac, an adb server that macOS keeps off the local network is restarted by both commands. A phone connected in more than one way (cable, Wi-Fi, port 5555) is one line in `phonedriver devices`; the cable wins, and any of its ids still works with `--device`.
+It lists the phone's addresses (`wlan0 (Wi-Fi)`, `tun0 (Tailscale)`), stops if the phone is on mobile data only, runs `adb tcpip 5555`, connects to the first address that answers and prints `connected: android:<ip>:5555`. With more than one device pass `--device android:<serial>`. Tested on a HONOR X8 (Android 13). On a Mac, an adb server that macOS keeps off the local network is restarted by both commands. A phone connected in more than one way is one device: see [One phone, several connections](#one-phone-several-connections).
 
 This is opt-in on purpose. adb then listens on port 5555 on every network the phone joins, until it reboots. A new computer still has to be allowed on the phone's screen, but do this only on networks you trust, or with Tailscale on both ends and the phone's other networks untrusted. `adb -s <ip>:5555 usb` or a reboot turns it off. See decision D30.
+
+### One phone, several connections
+
+A phone or emulator that adb lists more than once (a cable and Wi-Fi, the TLS port and port 5555, `emulator-5554` and `adb connect 127.0.0.1:5555`) is one line in `phonedriver devices`, with one lease:
+
+```
+ID                     MODEL                OS                   TIER   LEASE
+android:emulator-5566  sdk_gphone64_x86_64  Android 17 (API 37)  agent  -
+android:emulator-5566 is also connected as 127.0.0.1:5567
+```
+
+`--device` takes either name. The id is that of the first connection phonedriver opened, else the cable or the emulator's own name, then an address, and it does not change when that connection goes while another is listed (`devices` then says `is driven over ...`).
+
+When the connection in use goes and another is there, the session carries on over it: refs, the lease and a lane's hidden screen with the apps on it are as they were, and the first reply afterwards ends with `moved from emulator-5566 to 127.0.0.1:5567` (`--json`: `moved`). A call that only looks, or that had sent the device nothing yet, is carried out over the other connection. One that may have reached the device is not sent twice: a `type` is answered by its field, as in [A connection adb drops](#a-connection-adb-drops), and anything else fails `interrupted` (exit code 4) and says so:
+
+```
+error: the connection to android:emulator-5558 dropped during this tap (device android:emulator-5558 disconnected): it may or may not have landed, and it is not sent again; moved from 127.0.0.1:5559 to emulator-5558
+hint: Run `phonedriver snapshot` to see what landed, and run the call again only if it did not.
+```
+
+A `type` cut the same way answered:
+
+```
+ok typed into @e32 · the connection dropped, and the field already held the text · moved from emulator-5558 to 127.0.0.1:5559 · verified
+```
+
+A connection that stalls without closing, as Wi-Fi does when a phone walks away, is given up after about 5 s of a call waiting on it, when another connection of the phone still answers. The move waits for the new connection's first picture: on API 37 emulators on a Windows PC it took about 0.15 s on a quiet one and 1 to 2 s, once 9 s, with the guest load between 5 and 10. If the agent did not survive (more than 10 s with no connection), the line adds that the hidden screen is new and empty. With one connection nothing changes: a drop is retried as before.
+
+Connections are folded only on proof: the same serial number, the same boot id, and a shell started over one found over the other. Emulators of one version share a serial number, and copies of one saved state share the boot id too, so the third is what tells two devices apart. Anything that cannot be asked stays a line of its own. Both connections have to be listed together once, by any command, before one can stand in for the other; the device list hides a connection it does not allow, so an allow list needs each name or the hardware serial. Android only, seen on emulators with two connections; with a phone's cable and Wi-Fi it is not proven. Decisions D817 to D824.
 
 ### Settings by key
 

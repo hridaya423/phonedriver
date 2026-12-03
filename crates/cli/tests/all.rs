@@ -117,6 +117,8 @@ mod replay;
 mod requests;
 #[path = "support/rig.rs"]
 mod rig;
+#[path = "roaming.rs"]
+mod roaming;
 #[path = "routes.rs"]
 mod routes;
 #[path = "scenes.rs"]

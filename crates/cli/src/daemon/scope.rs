@@ -146,6 +146,9 @@ impl Device for ScopedDevice {
         self.inner.info()
     }
 
+    fn sever(&self) {
+        self.inner.sever()
+    }
     fn hidden_display(&self) -> Option<u32> {
         self.inner.hidden_display()
     }

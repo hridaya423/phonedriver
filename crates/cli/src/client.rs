@@ -718,12 +718,16 @@ fn late_line(reply: &Value) -> Option<String> {
     if reply["summary"].is_string() {
         return None;
     }
-    let ms = reply["waited_ms"].as_u64()?;
-    let behind = reply["waited_for"].as_str().unwrap_or("call");
-    Some(format!(
-        "waited {:.1} s for the {behind} before it on this device",
-        ms as f64 / 1000.0
-    ))
+    let waited = reply["waited_ms"].as_u64().map(|ms| {
+        let behind = reply["waited_for"].as_str().unwrap_or("call");
+        format!(
+            "waited {:.1} s for the {behind} before it on this device",
+            ms as f64 / 1000.0
+        )
+    });
+    let moved = reply["moved"].as_str().map(str::to_string);
+    let lines: Vec<String> = waited.into_iter().chain(moved).collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 #[cfg(test)]

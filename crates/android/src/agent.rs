@@ -108,13 +108,15 @@ fn whole(jar: &str) -> String {
 
 /// One adb shell does the existence check of the jar, the owner check, the kill and the start. The owner file is read
 /// only while an agent is running: an agent that adbd has already ended leaves a stale file, and an agent with no file
-/// is from a phonedriver that did not write one.
+/// is from a phonedriver that did not write one. The agent runs in a session of its own where the device has `setsid`,
+/// so a lost connection, which hangs up the shell's session, leaves it running (decision D820). A background command's
+/// input is `/dev/null` unless it is given another, and the agent reads its token from the shell's.
 fn start_command(jar: &str, owner_file: &str, name: &str, me: &str, crash_push: bool) -> String {
     let push = if crash_push { " crash_push" } else { "" };
     // `$M` keeps the class name out of this shell's own command line, which `pkill -f` would otherwise match.
     let whole = whole(jar);
     format!(
-        "{whole} || exit {JAR_MISSING}; o=$(cat {owner_file} 2>/dev/null); if [ -n \"$o\" ] && [ \"$o\" != '{me}' ] && pgrep -f 'dev.phonedriver.agent.[M]ain' >/dev/null; then echo \"owned $o\"; exit {OWNED}; fi; pkill -f 'dev.phonedriver.agent.[M]ain'; echo '{me}' > {owner_file}; M=Main; CLASSPATH={jar} exec app_process / dev.phonedriver.agent.$M {VERSION} {name}{push}"
+        "{whole} || exit {JAR_MISSING}; o=$(cat {owner_file} 2>/dev/null); if [ -n \"$o\" ] && [ \"$o\" != '{me}' ] && pgrep -f 'dev.phonedriver.agent.[M]ain' >/dev/null; then echo \"owned $o\"; exit {OWNED}; fi; pkill -f 'dev.phonedriver.agent.[M]ain'; echo '{me}' > {owner_file}; M=Main; S=$(command -v setsid); exec 3<&0; CLASSPATH={jar} $S app_process / dev.phonedriver.agent.$M {VERSION} {name}{push} <&3 3<&- & exec 3<&-; wait $!"
     )
 }
 
@@ -185,12 +187,15 @@ impl AgentLog {
     }
 }
 
-/// A running agent process. Every lane of the device holds it; dropping the last hold closes the shell stream, which
-/// makes adbd kill the agent.
+/// A running agent process. Every lane of the device holds it. The process ends when its host says goodbye on every
+/// control stream, or keeps its screens 10 s for a host whose connection went without one (decision D820).
 pub struct Launched {
     pub name: String,
     pub token: String,
     pub log: AgentLog,
+    /// The connection it was started or found over.
+    way: String,
+    /// Reads the shell that started it, and never ends for an agent found again, which has none.
     drain: JoinHandle<()>,
 }
 
@@ -200,7 +205,7 @@ impl Drop for Launched {
     }
 }
 
-fn random_hex(bytes: usize) -> Result<String> {
+pub(crate) fn random_hex(bytes: usize) -> Result<String> {
     let mut b = vec![0u8; bytes];
     getrandom::fill(&mut b)
         .map_err(|e| transport(format!("no randomness for the agent token: {e}")))?;
@@ -320,8 +325,8 @@ fn not_ready(
     ))
 }
 
-/// adbd ends an agent about a second after its shell stream closes, so an owner that has just exited still shows for
-/// that long: an owned device is asked again a few times before it is reported.
+/// An owner that has just exited still shows until its agent has seen its connections close, so an owned device is
+/// asked again a few times before it is reported.
 async fn start_ready(
     adb: &Adb,
     serial: &str,
@@ -343,34 +348,73 @@ async fn start_ready(
     }
 }
 
-type Running = Arc<tokio::sync::Mutex<Weak<Launched>>>;
+#[derive(Default)]
+struct Slot {
+    alive: Weak<Launched>,
+    /// The name, token and log of the agent last started, which may outlive the connection it was started over.
+    last: Option<(String, String, AgentLog)>,
+}
 
-/// The agent process of each device this daemon drives, by adb server and serial. The system registers one
+type Running = Arc<tokio::sync::Mutex<Slot>>;
+
+/// The agent process of each device this daemon drives, by adb server and device name. The system registers one
 /// UiAutomation at a time, so every lane of a device connects to the same process (decision D73).
-fn running(adb: &Adb, serial: &str) -> Running {
+fn running(adb: &Adb, named: &str) -> Running {
     static RUNNING: std::sync::OnceLock<Mutex<HashMap<(String, String), Running>>> =
         std::sync::OnceLock::new();
     RUNNING
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .entry((adb.addr().to_string(), serial.to_string()))
+        .entry((adb.addr().to_string(), named.to_string()))
         .or_default()
         .clone()
 }
 
-/// The device's running agent, or a new one when none of this daemon's is alive.
-pub async fn launch(adb: &Adb, serial: &str) -> Result<Arc<Launched>> {
-    let slot = running(adb, serial);
+/// The device's agent over the connection `serial`: the one this daemon holds there, else the one it started before,
+/// which may still be running, else a new one. The `bool` says the agent was started by this call.
+async fn agent_for(adb: &Adb, serial: &str, named: &str) -> Result<(Arc<Launched>, bool)> {
+    let slot = running(adb, named);
     let mut held = slot.lock().await;
-    if let Some(alive) = held.upgrade()
+    if let Some(alive) = held.alive.upgrade()
+        && alive.way == serial
         && !alive.drain.is_finished()
     {
-        return Ok(alive);
+        return Ok((alive, false));
+    }
+    if let Some((name, token, log)) = held.last.clone() {
+        let found = Arc::new(Launched {
+            name,
+            token,
+            log,
+            way: serial.to_string(),
+            drain: tokio::spawn(std::future::pending()),
+        });
+        held.alive = Arc::downgrade(&found);
+        return Ok((found, false));
     }
     let launched = Arc::new(launch_new(adb, serial).await?);
-    *held = Arc::downgrade(&launched);
-    Ok(launched)
+    held.alive = Arc::downgrade(&launched);
+    held.last = Some((
+        launched.name.clone(),
+        launched.token.clone(),
+        launched.log.clone(),
+    ));
+    Ok((launched, true))
+}
+
+/// Drops what is known of the agent named `name`, which did not answer.
+async fn forget(adb: &Adb, named: &str, name: &str) {
+    let slot = running(adb, named);
+    let mut held = slot.lock().await;
+    if held.last.as_ref().is_some_and(|(last, ..)| last == name) {
+        *held = Slot::default();
+    }
+}
+
+/// The device's running agent, or a new one when this daemon knows of none.
+pub async fn launch(adb: &Adb, serial: &str) -> Result<Arc<Launched>> {
+    Ok(agent_for(adb, serial, serial).await?.0)
 }
 
 /// Kills this daemon's own running agent, starts a new one and waits for it to listen. One adb shell does the existence check of the
@@ -415,6 +459,7 @@ async fn launch_new(adb: &Adb, serial: &str) -> Result<Launched> {
         name,
         token,
         log,
+        way: serial.to_string(),
         drain,
     })
 }
@@ -488,9 +533,10 @@ pub struct Hello {
     pub hidden_display: Option<u32>,
 }
 
-/// One lane's connection to the agent. Dropping the last one of a device closes the shell stream, which ends the agent
-/// on the device within about a second.
+/// One lane's connection to the agent. Dropping it says goodbye; a connection that goes without one leaves the agent
+/// running for 10 s (decision D820).
 pub struct Agent {
+    pub farewell: Farewell,
     pub control: TcpStream,
     pub video: TcpStream,
     pub hello: Hello,
@@ -537,6 +583,45 @@ fn refused_hello(reply: &Value) -> Error {
     transport(format!("the agent refused hello: {reply}"))
 }
 
+/// Says goodbye on the control stream when dropped, so the agent ends this host's screen now and does not keep it for
+/// the host to come back (decision D820). It holds a handle of its own on the socket and writes without waiting, which
+/// also works while the runtime is going down.
+pub struct Farewell(Option<std::net::TcpStream>);
+
+impl Farewell {
+    fn on(stream: TcpStream) -> Result<(TcpStream, Farewell)> {
+        let broke = |e: std::io::Error| transport(format!("the agent connection broke: {e}"));
+        let stream = stream.into_std().map_err(broke)?;
+        let ours = stream.try_clone().map_err(broke)?;
+        Ok((
+            TcpStream::from_std(stream).map_err(broke)?,
+            Farewell(Some(ours)),
+        ))
+    }
+
+    /// The connection is lost, or may be: whatever still reaches the agent must not end its screen.
+    pub fn unsaid(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Farewell {
+    fn drop(&mut self) {
+        if let Some(stream) = &mut self.0 {
+            let body = br#"{"id":0,"op":"bye"}"#;
+            let mut frame = (body.len() as u32).to_be_bytes().to_vec();
+            frame.extend_from_slice(body);
+            let _ = std::io::Write::write_all(stream, &frame);
+        }
+    }
+}
+
+/// Why a connection to an agent failed: `unreachable` when nothing there answered, which a new agent may cure.
+struct Failed {
+    unreachable: bool,
+    error: Error,
+}
+
 const SLOW_LINK: Duration = Duration::from_millis(120);
 
 /// The bit rate and frame rate to ask for on a slow link, told by how long the agent's hello took (two round
@@ -560,7 +645,48 @@ impl Agent {
         display: DisplayMode,
         lane: Option<&str>,
     ) -> Result<Agent> {
-        let launched = launch(adb, serial).await?;
+        Agent::start_as(adb, serial, serial, display, lane).await
+    }
+
+    /// `start` over the connection `serial` to the device named `named`, which may be another of its connections.
+    /// An agent this daemon already runs for `named` is used, whichever connection started it.
+    pub async fn start_as(
+        adb: &Adb,
+        serial: &str,
+        named: &str,
+        display: DisplayMode,
+        lane: Option<&str>,
+    ) -> Result<Agent> {
+        let (launched, started) = agent_for(adb, serial, named).await?;
+        let name = launched.name.clone();
+        match Agent::open(adb, serial, launched, display, lane).await {
+            Err(failed) if failed.unreachable => {
+                forget(adb, named, &name).await;
+                if started {
+                    return Err(failed.error);
+                }
+                let (again, _) = agent_for(adb, serial, named).await?;
+                Agent::open(adb, serial, again, display, lane)
+                    .await
+                    .map_err(|f| f.error)
+            }
+            done => done.map_err(|f| f.error),
+        }
+    }
+
+    async fn open(
+        adb: &Adb,
+        serial: &str,
+        launched: Arc<Launched>,
+        display: DisplayMode,
+        lane: Option<&str>,
+    ) -> std::result::Result<Agent, Box<Failed>> {
+        let unreachable = |error| {
+            Box::new(Failed {
+                unreachable: true,
+                error,
+            })
+        };
         let on = match display {
             DisplayMode::Main => json!({}),
             DisplayMode::Hidden => json!({"display": "hidden", "lane": lane.unwrap_or_default()}),
@@ -576,30 +702,40 @@ impl Agent {
             transport(format!("no hello from the agent ({e}); agent log: {lines}"))
         };
         let asked = std::time::Instant::now();
-        let mut control = open_stream(
+        let control = open_stream(
             adb,
             serial,
             &launched,
             b'C',
             with(json!({"id": 0, "op": "hello", "version": VERSION, "token": launched.token})),
         )
-        .await?;
+        .await
+        .map_err(unreachable)?;
+        let (mut control, farewell) = Farewell::on(control).map_err(unreachable)?;
         let reply = match display {
-            DisplayMode::Main => read_reply(&mut control, 0).await.map_err(no_hello)?,
+            DisplayMode::Main => read_reply(&mut control, 0)
+                .await
+                .map_err(|e| unreachable(no_hello(e)))?,
             DisplayMode::Hidden => {
                 tokio::time::timeout(HIDDEN_HELLO_TIMEOUT, read_reply(&mut control, 0))
                     .await
                     .map_err(|_| {
-                        transport(format!(
-                            "the agent did not open a hidden display within {} s",
-                            HIDDEN_HELLO_TIMEOUT.as_secs()
-                        ))
+                        Box::new(Failed {
+                            unreachable: false,
+                            error: transport(format!(
+                                "the agent did not open a hidden display within {} s",
+                                HIDDEN_HELLO_TIMEOUT.as_secs()
+                            )),
+                        })
                     })?
-                    .map_err(no_hello)?
+                    .map_err(|e| unreachable(no_hello(e)))?
             }
         };
         if reply["ok"] != true {
-            return Err(refused_hello(&reply));
+            return Err(Box::new(Failed {
+                unreachable: false,
+                error: refused_hello(&reply),
+            }));
         }
         let asked = asked.elapsed();
         let mut first = with(json!({"token": launched.token}));
@@ -608,10 +744,17 @@ impl Agent {
             first["fps"] = json!(fps);
             first["max_size"] = json!(max_size);
         }
-        let video = open_stream(adb, serial, &launched, b'V', first).await?;
-        let hello = serde_json::from_value(reply)
-            .map_err(|e| transport(format!("the agent's hello was malformed: {e}")))?;
+        let video = open_stream(adb, serial, &launched, b'V', first)
+            .await
+            .map_err(unreachable)?;
+        let hello = serde_json::from_value(reply).map_err(|e| {
+            Box::new(Failed {
+                unreachable: false,
+                error: transport(format!("the agent's hello was malformed: {e}")),
+            })
+        })?;
         Ok(Agent {
+            farewell,
             control,
             video,
             hello,
@@ -799,8 +942,8 @@ mod tests {
         assert!(!crash_push_asked(Some("0")));
         assert!(crash_push_asked(Some("1")));
         let command = |push| start_command("/j", "/o", "pd", "pid=1 host=x", push);
-        assert!(command(false).ends_with(&format!("{VERSION} pd")));
-        assert!(command(true).ends_with(&format!("{VERSION} pd crash_push")));
+        assert!(command(false).contains(&format!("{VERSION} pd <&3 ")));
+        assert!(command(true).contains(&format!("{VERSION} pd crash_push <&3 ")));
     }
 
     #[test]

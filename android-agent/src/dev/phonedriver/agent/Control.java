@@ -127,6 +127,10 @@ final class Control {
                 usedAt = SystemClock.uptimeMillis();
                 JSONObject q = Json.parse(frame);
                 String op = q.optString("op");
+                if ("bye".equals(op)) {
+                    Lane.here().leaving = true;
+                    continue;
+                }
                 // Listing the apps took 26 s on an emulator just booted, and every request behind it waited (D583).
                 ExecutorService target = "gesture".equals(op) ? gestures
                         : "shell".equals(op) || "apps".equals(op) ? shells : requests;

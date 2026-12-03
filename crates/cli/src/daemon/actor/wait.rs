@@ -1009,10 +1009,15 @@ impl Actor {
         }
     }
 
-    /// Returns after a window change or a frame with a real change, once the burst that carried it has paused.
+    /// Returns after a window change or a frame with a real change, once the burst that carried it has paused, or
+    /// as soon as the connection goes, so that the read that follows finds it gone (decision D821).
     pub(super) async fn next_change(&mut self) {
         loop {
             let sig = next_signal(&mut self.live).await;
+            if matches!(sig, Signal::Gone) {
+                self.absorb(sig, self.now());
+                return;
+            }
             let at = self.now();
             let significant = match self.absorb(sig, at) {
                 Some(Input::WindowChanged) => true,

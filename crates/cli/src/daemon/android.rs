@@ -9,12 +9,13 @@ use async_trait::async_trait;
 use phonedriver_android::adb::{Adb, AdbDevice, DeviceState};
 use phonedriver_android::avd::{self, Avd};
 use phonedriver_android::device::AndroidDevice;
-use phonedriver_android::wireless::{one_per_phone, serial_in_name};
+use phonedriver_android::identity::{self, is_network};
 use phonedriver_core::device::{Capabilities, Device, DisplayMode, lane_of};
 use phonedriver_core::error::{DeviceSummary, Error};
 
 use super::progress::after_a_second;
-use super::{Asked, Booted, DeviceSource, Listed, named};
+use super::transports::{Link, Phones, Proof};
+use super::{Asked, Booted, DeviceSource, Listed, named, names};
 
 type OsKey = (String, Option<u32>);
 
@@ -41,6 +42,12 @@ const DEVICE_WAIT: Duration = Duration::from_secs(5);
 
 /// A device that answered nothing is not asked again for this long: asking costs the whole of `DEVICE_WAIT`.
 const RETRY_SILENT: Duration = Duration::from_secs(30);
+/// How often a call that waits on a device with several connections looks whether the one in use still answers.
+const STALL_LOOK: Duration = Duration::from_secs(2);
+/// How long the connection in use may leave a shell unanswered after another connection of the phone answered one.
+/// Seen on an API 37 emulator behind a proxy that stopped passing bytes: a snapshot waited 150 s and more with the
+/// emulator's own connection idle beside it.
+const SILENT_FOR: Duration = Duration::from_secs(3);
 
 /// How long the adb server is waited for when it lists devices, `adb start-server` included.
 const SERVER_WAIT: Duration = Duration::from_secs(15);
@@ -150,6 +157,8 @@ pub struct AdbSource {
     tracked: Arc<Mutex<Tracked>>,
     os: Reads,
     hardware: Reads,
+    identities: Reads,
+    phones: Phones,
     avd_names: Reads,
     avd_home: Option<std::path::PathBuf>,
 }
@@ -165,6 +174,8 @@ impl AdbSource {
             tracked: Arc::default(),
             os: Reads::default(),
             hardware: Reads::default(),
+            identities: Reads::default(),
+            phones: Phones::default(),
             avd_names: Reads::default(),
             avd_home: None,
         }
@@ -204,74 +215,224 @@ impl AdbSource {
     }
 }
 
+fn link(d: &AdbDevice) -> Link {
+    (d.serial.clone(), d.transport_id)
+}
+
+fn android(serial: &str) -> String {
+    format!("android:{serial}")
+}
+
 impl AdbSource {
     /// A device `refused` says yes to is left out before anything is asked of it. Of the others, only those `asked`
-    /// covers are asked their serial and their system (`os` is one `getprop` round trip per device the first time).
-    /// Unless `every_connection`, a phone that is connected twice is listed once, except when the request names one
-    /// of the connections.
+    /// covers are asked their system (`os` is one `getprop` round trip per device the first time), and only for what
+    /// `identify` covers are connections that may be one device asked who they are (decision D817). A device with
+    /// several connections is listed once.
     async fn listed(
         &self,
         refused: &(dyn for<'x> Fn(&'x str) -> bool + Sync),
         asked: Asked<'_>,
-        every_connection: bool,
+        identify: Asked<'_>,
     ) -> Result<Vec<Listed>, Error> {
-        let id = |d: &AdbDevice| format!("android:{}", d.serial);
         let model = |d: &AdbDevice| d.model.clone().unwrap_or_else(|| "unknown".into());
         let devices: Vec<AdbDevice> = self
             .devices()
             .await?
             .into_iter()
-            .filter(|d| d.state == DeviceState::Device && !refused(&id(d)))
+            .filter(|d| d.state == DeviceState::Device && !refused(&android(&d.serial)))
             .collect();
-        let key = |d: &AdbDevice| (d.serial.clone(), d.transport_id);
-        let covered = |d: &AdbDevice| asked.covers(&id(d), &model(d));
-        let folds = !every_connection && (asked == Asked::All || !devices.iter().any(covered));
-        let devices = if folds && devices.len() > 1 {
-            let unnamed = devices
-                .iter()
-                .filter(|d| covered(d) && serial_in_name(&d.serial).is_none())
-                .map(key);
-            let adb = self.adb.clone();
-            let silent = self
-                .hardware
-                .read(unnamed, |serial| {
-                    let adb = adb.clone();
-                    async move { adb.hardware_serial(&serial).await }
-                })
-                .await;
-            for k in silent {
-                self.os.keep(k, Answer::Silent);
-            }
-            let identified = devices
-                .into_iter()
-                .map(|d| {
-                    let hardware = serial_in_name(&d.serial)
-                        .map(str::to_string)
-                        .or_else(|| self.hardware.get(&key(&d)));
-                    (d, hardware)
-                })
-                .collect();
-            one_per_phone(identified)
-        } else {
-            devices
-        };
+        if identify != Asked::Nothing {
+            self.identify(&devices, identify).await;
+        }
+        let devices = self.folded(devices);
         let adb = self.adb.clone();
         self.os
-            .read(devices.iter().filter(|d| covered(d)).map(key), |serial| {
-                let adb = adb.clone();
-                async move { adb.os_label(&serial).await }
-            })
+            .read(
+                devices
+                    .iter()
+                    .filter(|(name, d)| asked.covers(&android(name), &model(d)))
+                    .map(|(_, d)| link(d)),
+                |serial| {
+                    let adb = adb.clone();
+                    async move { adb.os_label(&serial).await }
+                },
+            )
             .await;
         Ok(devices
             .into_iter()
-            .map(|d| Listed {
-                os: self.os.get(&key(&d)),
-                id: id(&d),
+            .map(|(name, d)| Listed {
+                os: self.os.get(&link(&d)),
+                id: android(&name),
                 model: model(&d),
                 tier: "agent".into(),
                 capabilities: Capabilities::all(),
             })
             .collect())
+    }
+
+    /// Asks the connections that may share a device with one `identify` means who they are, and has each pair that
+    /// answers alike shown to be one running device or two. Where no connection is over the network and none is
+    /// already known to share a device, nothing is asked.
+    async fn identify(&self, devices: &[AdbDevice], identify: Asked<'_>) {
+        let several = devices.len() > 1 && devices.iter().any(|d| is_network(&d.serial));
+        if !several && !devices.iter().any(|d| self.phones.known(&d.serial)) {
+            return;
+        }
+        let aliases = self.phones.aliases();
+        let meant = |d: &AdbDevice| {
+            let model = d.model.as_deref().unwrap_or("unknown");
+            identify.covers(&android(&d.serial), model)
+                || aliases.iter().any(|(id, others)| {
+                    let all = || std::iter::once(id).chain(others);
+                    all().any(|n| *n == d.serial)
+                        && all().any(|n| identify.covers(&android(n), model))
+                })
+        };
+        if !devices.iter().any(&meant) {
+            return;
+        }
+        let over_the_network = devices.iter().any(|d| meant(d) && is_network(&d.serial));
+        let asked = devices.iter().filter(|d| {
+            meant(d)
+                || self.phones.known(&d.serial)
+                || (several && (over_the_network || is_network(&d.serial)))
+        });
+        let adb = self.adb.clone();
+        let silent = self
+            .identities
+            .read(asked.map(link), |serial| {
+                let adb = adb.clone();
+                async move { adb.identity_text(&serial).await }
+            })
+            .await;
+        for k in silent {
+            self.os.keep(k, Answer::Silent);
+        }
+        let live: Vec<_> = devices
+            .iter()
+            .map(|d| {
+                let said = self.identities.get(&link(d));
+                (link(d), said.as_deref().and_then(identity::parse))
+            })
+            .collect();
+        let named: Vec<&str> = devices
+            .iter()
+            .filter(|d| meant(d))
+            .map(|d| d.serial.as_str())
+            .collect();
+        let mut witnesses = tokio::task::JoinSet::new();
+        for (a, b) in self.phones.unproven(&live) {
+            if !named.contains(&a.0.as_str()) && !named.contains(&b.0.as_str()) {
+                continue;
+            }
+            let adb = self.adb.clone();
+            witnesses.spawn(async move {
+                let proof = tokio::time::timeout(DEVICE_WAIT, adb.same_running(&a.0, &b.0)).await;
+                proof.ok()?.ok().map(|same| Proof { a, b, same })
+            });
+        }
+        let mut proofs = Vec::new();
+        while let Some(done) = witnesses.join_next().await {
+            proofs.extend(done.ok().flatten());
+        }
+        self.phones.learn(&live, proofs);
+    }
+
+    /// Each device once, under its name, as the connection it is best reached over.
+    fn folded(&self, devices: Vec<AdbDevice>) -> Vec<(String, AdbDevice)> {
+        let mut out: Vec<(String, AdbDevice)> = Vec::new();
+        for d in &devices {
+            match self.phones.of(&link(d)) {
+                Some(name) => {
+                    if out.iter().any(|(n, _)| *n == name) {
+                        continue;
+                    }
+                    let best = self
+                        .phones
+                        .ways(&name)
+                        .iter()
+                        .find_map(|w| devices.iter().find(|d| d.serial == *w))
+                        .unwrap_or(d);
+                    out.push((name, best.clone()));
+                }
+                None => {
+                    let taken = devices.iter().any(|o| {
+                        o.serial != d.serial
+                            && self.phones.of(&link(o)).is_some_and(|n| n == d.serial)
+                    });
+                    if !taken {
+                        out.push((d.serial.clone(), d.clone()));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The names the server lists now, asked of it: the tracked list may not yet know of a connection that has just
+    /// gone.
+    async fn listed_by_the_server(&self) -> Vec<String> {
+        answered("the adb server", SERVER_WAIT, self.adb.devices())
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|d| d.state == DeviceState::Device)
+            .map(|d| d.serial)
+            .collect()
+    }
+
+    /// Returns once `way` is silent while another connection of the phone `name` answers; both are asked at once, so
+    /// a device that is slow on every connection is not given up (decision D823).
+    async fn silent_beside(&self, name: &str, way: &str) {
+        loop {
+            tokio::time::sleep(STALL_LOOK).await;
+            let mut others = self.phones.members(name);
+            others.retain(|other| other != way);
+            if others.is_empty() {
+                continue;
+            }
+            let listed = self.listed_by_the_server().await;
+            others.retain(|other| listed.contains(other));
+            let mine = self.adb.shell(way, "true");
+            let another = async {
+                for other in &others {
+                    let asked = tokio::time::timeout(SILENT_FOR, self.adb.shell(other, "true"));
+                    if matches!(asked.await, Ok(Ok(_))) {
+                        return true;
+                    }
+                }
+                false
+            };
+            tokio::pin!(mine);
+            tokio::select! {
+                _ = &mut mine => continue,
+                answered = another => if !answered {
+                    continue;
+                }
+            }
+            if tokio::time::timeout(SILENT_FOR, mine).await.is_err() {
+                self.phones.silenced(name, way);
+                eprintln!(
+                    "{way} stopped answering while another connection of android:{name} answers"
+                );
+                return;
+            }
+        }
+    }
+
+    /// The connections the device named `name` can be opened on now, the one to try first first.
+    async fn ways_now(&self, name: &str) -> Vec<String> {
+        let listed = self.devices().await.unwrap_or_default();
+        let mut ways = self.phones.ways(name);
+        ways.retain(|w| {
+            listed
+                .iter()
+                .any(|d| d.serial == *w && d.state == DeviceState::Device)
+        });
+        if ways.is_empty() {
+            ways.push(name.to_string());
+        }
+        ways
     }
 }
 
@@ -432,7 +593,7 @@ impl AdbSource {
 #[async_trait]
 impl DeviceSource for AdbSource {
     async fn list(&self) -> Result<Vec<Listed>, Error> {
-        self.listed(&|_| false, Asked::All, false).await
+        self.listed(&|_| false, Asked::All, Asked::All).await
     }
 
     async fn list_asking(
@@ -440,7 +601,7 @@ impl DeviceSource for AdbSource {
         refused: &(dyn for<'x> Fn(&'x str) -> bool + Sync),
         asked: Asked<'_>,
     ) -> Result<Vec<Listed>, Error> {
-        self.listed(refused, asked, false).await
+        self.listed(refused, asked, asked).await
     }
 
     async fn off(&self) -> Vec<DeviceSummary> {
@@ -482,19 +643,82 @@ impl DeviceSource for AdbSource {
         }))
     }
 
-    /// A request that names a device sees every connection, so an id that the unnamed listing folded into
-    /// another connection of the same phone still resolves. It asks no device anything.
     async fn list_for(&self, requested: Option<&str>) -> Result<Vec<Listed>, Error> {
+        self.list_for_asking(requested, &|_| false).await
+    }
+
+    /// A request that names a device asks no device its system: only the connections that may be the named one's are
+    /// asked who they are.
+    async fn list_for_asking(
+        &self,
+        requested: Option<&str>,
+        refused: &(dyn for<'x> Fn(&'x str) -> bool + Sync),
+    ) -> Result<Vec<Listed>, Error> {
         match requested {
-            None => self.list().await,
-            Some(_) => self.listed(&|_| false, Asked::Nothing, true).await,
+            None => self.list_asking(refused, Asked::All).await,
+            Some(name) => {
+                self.listed(refused, Asked::Nothing, Asked::Named(name))
+                    .await
+            }
         }
+    }
+
+    fn same_as(&self, requested: &str) -> Option<String> {
+        let aliases = self.phones.aliases();
+        if aliases.iter().any(|(id, _)| names(&android(id), requested)) {
+            return None;
+        }
+        aliases
+            .iter()
+            .find(|(_, others)| others.iter().any(|o| names(&android(o), requested)))
+            .map(|(id, _)| android(id))
+    }
+
+    fn over(&self, id: &str) -> Option<String> {
+        self.phones.via(id)
+    }
+
+    async fn can_move(&self, id: &str) -> bool {
+        let members = self.phones.members(serial_of(id));
+        // A connection just back is listed before it is proven again, which the listing after this does.
+        self.phones.via(id).is_some()
+            && members.len() > 1
+            && self
+                .listed_by_the_server()
+                .await
+                .iter()
+                .any(|w| members.contains(w))
+    }
+
+    async fn stalled(&self, id: &str) {
+        match self.phones.via(id) {
+            Some(over) => self.silent_beside(serial_of(id), &over).await,
+            None => std::future::pending().await,
+        }
+    }
+
+    async fn is_gone(&self, id: &str) -> bool {
+        match self.phones.via(id) {
+            Some(over) => !self.listed_by_the_server().await.contains(&over),
+            None => false,
+        }
+    }
+
+    fn also(&self, id: &str) -> Vec<String> {
+        let serial = serial_of(id);
+        let mut ways = self.phones.ways(serial);
+        let named_after_the_one_in_use = ways.first().is_some_and(|w| w == serial);
+        if named_after_the_one_in_use {
+            ways.remove(0);
+        }
+        ways
     }
 
     /// Always the phone's `ro.serialno`, read once per connection: an emulator's adb name (`emulator-5554`) and a
     /// phone's adb name over Wi-Fi (`192.168.1.20:5555`) are not it, and `adb devices` over USB shows it only usually.
     async fn hardware_serial(&self, id: &str) -> Result<Option<String>, Error> {
-        let serial = id.strip_prefix("android:").unwrap_or(id);
+        let way = self.ways_now(serial_of(id)).await.swap_remove(0);
+        let serial = way.as_str();
         let device = self
             .devices()
             .await?
@@ -528,30 +752,51 @@ impl DeviceSource for AdbSource {
     }
 
     async fn connect_on(&self, id: &str, display: DisplayMode) -> Result<Arc<dyn Device>, Error> {
-        let (device, lane) = lane_of(id);
-        let serial = device.strip_prefix("android:").unwrap_or(device);
+        let lane = lane_of(id).1;
+        let name = serial_of(id);
         let connecting = async {
             let asked = tokio::time::Instant::now();
             let mut told = false;
             loop {
-                match AndroidDevice::connect(&self.adb, serial, display, lane).await {
-                    Err(e) if super::dropped(&e) && asked.elapsed() < super::BACK_WAIT => {
-                        if !std::mem::replace(&mut told, true) {
-                            super::progress::say(format!(
-                                "{e}; waiting up to {} s for the connection to come back",
-                                super::BACK_WAIT.as_secs()
-                            ));
+                let ways = self.ways_now(name).await;
+                let mut failed = Error::DeviceGone { id: id.to_string() };
+                for way in &ways {
+                    let connected = tokio::select! {
+                        connected = AndroidDevice::connect_as(&self.adb, way, name, display, lane) => connected,
+                        () = self.silent_beside(name, way) => Err(Error::Transport {
+                            detail: format!("{way} stopped answering"),
+                        }),
+                    };
+                    match connected {
+                        Ok(device) => {
+                            self.phones.opened(id, name, way);
+                            return Ok(device);
                         }
-                        tokio::time::sleep(super::BACK_ASK).await;
+                        Err(e)
+                            if super::dropped(&e)
+                                || (ways.len() > 1 && matches!(e, Error::Transport { .. })) =>
+                        {
+                            failed = e;
+                        }
+                        Err(e) => return Err(e),
                     }
-                    done => break done,
                 }
+                if asked.elapsed() >= super::BACK_WAIT {
+                    return Err(failed);
+                }
+                if !std::mem::replace(&mut told, true) {
+                    super::progress::say(format!(
+                        "{failed}; waiting up to {} s for the connection to come back",
+                        super::BACK_WAIT.as_secs()
+                    ));
+                }
+                tokio::time::sleep(super::BACK_ASK).await;
             }
         };
         let device = after_a_second(
             || {
                 format!(
-                    "starting the Android agent on {serial} (the first run on a device pushes it)"
+                    "starting the Android agent on {name} (the first run on a device pushes it)"
                 )
             },
             connecting,
@@ -559,4 +804,10 @@ impl DeviceSource for AdbSource {
         .await?;
         Ok(Arc::new(device))
     }
+}
+
+/// adb's name in `android:<name>`, without a lane.
+fn serial_of(id: &str) -> &str {
+    let device = lane_of(id).0;
+    device.strip_prefix("android:").unwrap_or(device)
 }

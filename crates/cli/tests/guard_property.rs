@@ -3,6 +3,7 @@
 //! and the retries. The oracle below is written from the promise, not from `mcp.rs`.
 
 use crate::guard_rig;
+use crate::roaming::{TwoWays, button, daemon, dropped};
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -1137,4 +1138,72 @@ fn f2_a_stray_answer_does_not_cancel_the_pending_question() {
             "the answer to the open question was lost"
         );
     });
+}
+
+/// A `launch --restart` whose standing order taps "Delete account", which is run again after a lost connection
+/// (decisions D697, D821): over one connection or two, with the person's `once`, their `session` or `autonomous`, the
+/// reply to the tap lost never, once or every time, and the button back on screen after the tap or not (D825).
+#[tokio::test(start_paused = true)]
+async fn an_allow_reaches_the_device_once_whatever_is_lost_moved_or_back_on_screen() {
+    const DELETE: &str = "Delete account";
+    let mut broken = Vec::new();
+    for two in [false, true] {
+        for approval in ["once", "session", "autonomous"] {
+            for losses in [0, 1, 3] {
+                for back in [false, true] {
+                    let source = TwoWays::showing([button(DELETE), button(DELETE)]);
+                    if !two {
+                        source.lose(1);
+                    }
+                    for fake in &source.fakes {
+                        fake.install(&[("com.example", "Example")]);
+                        fake.on_launch(|_| Some(vec![button(DELETE)]));
+                        if !back {
+                            fake.on_gesture(|_| Some(vec![button("Done")]));
+                        }
+                    }
+                    let (d, _home) = daemon(source.clone());
+                    let launch = json!({"action": {"kind": "launch", "app": "Example", "restart": true},
+                                        "expect": ["dismiss:\"Delete account\""]});
+                    let held = d.call("s", "act", launch.clone()).await.unwrap_err();
+                    assert_eq!(held.code, -32019, "{held:?}");
+                    let taps = || source.touches(0) + source.touches(1);
+                    assert_eq!(taps(), 0);
+                    let mut allowed = launch;
+                    allowed["approval"] = json!(approval);
+                    if approval != "autonomous" {
+                        allowed["approved"] =
+                            json!({"label": held.data["label"], "details": held.data["details"]});
+                    }
+                    if losses > 0 {
+                        if two {
+                            source.lose(0);
+                        }
+                        source.fakes[0].fail_gestures(vec![dropped(); losses]);
+                        source.fakes[1].fail_gestures(vec![dropped(); losses]);
+                    }
+                    let reply = d.call("s", "act", allowed).await;
+                    let code = reply.as_ref().err().map(|e| e.code);
+                    let wanted = match (losses, back, approval) {
+                        (0, false, _) => (1, None),
+                        (0, true, "once") => (1, Some(-32019)),
+                        (0, true, _) => (3, None),
+                        _ => (1, Some(-32033)),
+                    };
+                    if (taps(), code) != wanted {
+                        broken.push(format!(
+                            "two={two} {approval} losses={losses} back={back}: taps and error {:?}, the promise says {wanted:?}",
+                            (taps(), code)
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        broken.is_empty(),
+        "{} of 36 cases:\n{}",
+        broken.len(),
+        broken.join("\n")
+    );
 }

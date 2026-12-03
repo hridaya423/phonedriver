@@ -119,6 +119,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-12-02, D694: XCTest wrote an opened address into the iOS runner's log and result bundle under the home, where no mask reaches; the runner now opens links through XCTest's daemon proxy (`ios-runner/Runner/Buttons.m`). No file the diff command below names changed. The property runs on a fake device and cannot see what XCTest writes: it is under `Not covered`, and `--test all e2e_ios::a_secret_in_an_opened_address_is_never_written_down` (ignored, needs a Simulator) searches every file under the home.
 
+2026-12-03, `roaming` (D817 to D823): new reply words are connection names (`also`, `over`, `moved`, and the move added to an `interrupted` error), all inside `Daemon::call`; the actor keeps a copy of a call's params in memory for one rerun, with the secrets the first run carried, and writes nothing new but `daemon.log` lines that name connections and a connect error. A rerun happens only when nothing had been sent (or the call types nothing). On win-pc, merged with b2464cdd: `secret_property::` 4 passed, `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed (129 s), `--lib secrets` 7 passed, and break B1 failed the check as it should. The property drops no connection. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```
