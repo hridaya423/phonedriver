@@ -1,5 +1,5 @@
 //! `phonedriver beam`: copies the address of the web page in front, the clipboard's text or a screenshot from one
-//! device to another (decisions D711 to D718). It reads from one device and writes to the other through the calls
+//! device to another (decisions D711 to D718, D773, D789, D801, D815, D816). It reads from one device and writes to the other through the calls
 //! the daemon already serves.
 
 use std::path::Path;
@@ -42,11 +42,6 @@ async fn resolved(client: &mut Client, given: &str) -> Result<String, Failure> {
     if id.contains('/') {
         return refused(format!(
             "`beam` takes no farm host's device, and {given} is {id}"
-        ));
-    }
-    if id.starts_with("ios:") {
-        return refused(format!(
-            "`beam` is proven between Android emulators and iOS Simulators and not yet on an iPhone or iPad, so it does not run on {id}; `open <url>` and `screenshot` work there one device at a time"
         ));
     }
     Ok(id)
@@ -99,16 +94,19 @@ async fn read(client: &mut Client, ends: &Ends<'_>, what: &str) -> Result<Value,
         .await
 }
 
-/// Reads the address, opens it on the other device, then leaves the field Safari showed it in: the other device
-/// takes the link while the field is still rising, when Safari would drop a Close.
+/// Reads the address and opens it on the other device. The field Safari showed it in is closed meanwhile, on a
+/// connection of its own, and the reply waits for both.
 async fn url(client: &mut Client, ends: &Ends<'_>) -> Result<(Value, String), Failure> {
+    let mut beside = client.beside().await?;
     let found = read(client, ends, "url").await?;
-    let sent = carry(client, ends, &found).await;
     if found["opened"] != true {
-        return sent;
+        return carry(client, ends, &found).await;
     }
+    let (sent, left) = tokio::join!(
+        carry(client, ends, &found),
+        read(&mut beside, ends, "close")
+    );
     let from = ends.from;
-    let left = read(client, ends, "close").await;
     let hint = if left.is_ok_and(|r| r["left_open"] == false) {
         String::new()
     } else {
@@ -129,6 +127,11 @@ async fn carry(
     found: &Value,
 ) -> Result<(Value, String), Failure> {
     let Ends { from, to, share } = *ends;
+    if found["cut"] == true {
+        return refused(format!(
+            "the address in Safari on {from} is 512 characters or more, and iOS hands over only the first 512 of a field's text: `beam` cannot read it whole or check it for text given with --secret, so it carries none of it. To carry it whole, copy it in Safari first (hold the address bar, `Copy`): `beam` also takes `clipboard` or `screenshot`"
+        ));
+    }
     if found["secret"] == true {
         return refused(format!(
             "the address on {from} holds text given with --secret, so `beam` does not carry it"
@@ -193,6 +196,11 @@ fn takes_no_picture(from: &str, to: &str) -> Option<String> {
         // Seen on a new iOS 26.5 Simulator, Xcode 27, 2026-12-02, as on 2026-11-25, and on an iOS 27.0 one.
         return Some(format!(
             "a screenshot cannot be put on {to}: `xcrun simctl addmedia` fails on the iOS 26.5 and 27.0 Simulators (PHPhotosErrorDomain 3301), and phonedriver has no other way into its photos. `screenshot shot.png --device {from}` saves it on this computer"
+        ));
+    }
+    if to.starts_with("ios:") {
+        return Some(format!(
+            "a screenshot cannot be put on {to}: phonedriver has no way into an iPhone's photos or Files (`files push` takes neither). `screenshot shot.png --device {from}` saves it on this computer"
         ));
     }
     if to.starts_with("android:") && !to.starts_with("android:emulator-") {

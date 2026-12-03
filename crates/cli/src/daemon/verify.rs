@@ -63,6 +63,8 @@ pub struct FieldView {
     pub found: bool,
     pub focused: bool,
     pub value: Option<String>,
+    /// The device cut `value`, which ends with `…`.
+    pub cut: bool,
     /// The ref of another focused text field, when the target is not the focused one.
     pub focus_elsewhere: Option<Ref>,
     pub target: Option<Ref>,
@@ -105,6 +107,7 @@ impl Verify {
             found: true,
             focused,
             value: e.value.clone(),
+            cut: e.state.contains(ElementState::CUT),
             focus_elsewhere: elsewhere,
             target: Some(e.r#ref),
         }
@@ -173,13 +176,17 @@ impl Verify {
                 wrong: true,
             });
         }
-        let Some(value) = v.value.as_deref() else {
+        let Some(shown_text) = v.value.as_deref() else {
             let ok = matches!(&self.expect, Expect::Exactly(t) if t.is_empty());
             return (!ok).then(|| Unverified {
                 shows: format!("{name} shows no text"),
                 hint: "the text may not have landed (type again, or `--mode keys`), or the field does not expose its text; `phonedriver screenshot` shows what it displays".into(),
                 wrong: false,
             });
+        };
+        let value = match shown_text.strip_suffix('…') {
+            Some(read) if v.cut => read,
+            _ => shown_text,
         };
         let (got, wanted) = (value.chars().count(), want.chars().count());
         if secure {
@@ -198,7 +205,7 @@ impl Verify {
         if ok || self.phone_formatted(value) {
             return None;
         }
-        let shows = shown(&name, Some(value), false);
+        let shows = shown(&name, Some(shown_text), false);
         let typed = self.typed();
         let hint = if twice {
             "the field holds the text twice: the app took it twice".to_string()
@@ -319,6 +326,7 @@ mod tests {
             found: true,
             focused: true,
             value: value.map(str::to_string),
+            cut: false,
             focus_elsewhere: None,
             target: Some(Ref(5)),
         }
@@ -477,6 +485,7 @@ mod tests {
             found: true,
             focused: true,
             value: Some(value.into()),
+            cut: false,
             focus_elsewhere: None,
             target: Some(Ref(5)),
         };
@@ -494,6 +503,7 @@ mod tests {
             found: true,
             focused: true,
             value: Some(value.into()),
+            cut: false,
             focus_elsewhere: None,
             target: Some(Ref(5)),
         };
@@ -512,6 +522,7 @@ mod tests {
             found: true,
             focused: true,
             value: Some(value.into()),
+            cut: false,
             focus_elsewhere: None,
             target: Some(Ref(5)),
         };

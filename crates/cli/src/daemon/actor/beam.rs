@@ -1,7 +1,7 @@
-//! What `beam` reads from the device it takes from (decisions D712, D716). What holds text given with `secret` is
+//! What `beam` reads from the device it takes from (decisions D712, D716, D801, D815). What holds text given with `secret` is
 //! never handed back: the reply says `secret` instead, so none of it can reach the other device.
 
-use phonedriver_core::raw::RawNode;
+use phonedriver_core::raw::{IOS_VALUE_UNITS, RawNode};
 
 use super::*;
 use crate::wire::{BeamRead, BeamReadParams};
@@ -28,10 +28,22 @@ fn node<'a>(tree: &'a RawTree, id: &str) -> Option<&'a RawNode> {
     })
 }
 
-fn address_in(tree: &RawTree) -> Option<String> {
-    let value = node(tree, OPEN_FIELD)?.value.as_deref()?;
+/// What Safari's open field holds, and whether iOS cut it.
+fn address_in(tree: &RawTree) -> Option<(String, bool)> {
+    let field = node(tree, OPEN_FIELD)?;
     // Safari starts the text of its closed bar with a left-to-right mark.
-    Some(value.trim_start_matches('\u{200e}').to_string())
+    let url = field.value.as_deref()?.trim_start_matches('\u{200e}');
+    Some((url.to_string(), field.flags.contains(NodeFlags::CUT_VALUE)))
+}
+
+/// What Safari's open field held. Of a value that may have been cut nothing is handed on: its end is unknown, and a
+/// secret that the cut split would pass the check for the whole of it.
+fn safaris((url, cut): (String, bool), opened: bool) -> Value {
+    if cut || url.encode_utf16().count() >= IOS_VALUE_UNITS {
+        json!({"cut": true, "app": "Safari", "opened": opened})
+    } else {
+        json!({"url": url, "app": "Safari", "opened": opened})
+    }
 }
 
 impl Actor {
@@ -66,10 +78,36 @@ impl Actor {
             }
             BeamRead::Url => {
                 let read = if self.id.starts_with("sim:") {
-                    self.safari_address().await?
+                    self.safari_address().await
+                } else if self.id.starts_with("ios:") {
+                    // The tier with nothing installed opens no link, and its tree was not seen to name Safari's bar.
+                    if !self
+                        .device()?
+                        .info()
+                        .capabilities
+                        .contains(Capabilities::OPEN_URL)
+                    {
+                        return Err(Error::Refused {
+                            detail: format!(
+                                "{} is driven with nothing installed, and `beam` reads Safari's address only through the runner. {OTHERS}",
+                                self.id
+                            ),
+                        });
+                    }
+                    self.safari_address().await
                 } else {
-                    self.page_address().await?
+                    self.page_address().await
                 };
+                // `beam` takes no `--timeout`, which is what a timeout's own hint names.
+                let read = read.map_err(|e| match e {
+                    Error::Timeout { .. } => Error::Refused {
+                        detail: format!(
+                            "the address could not be read from {}: {e}. {OTHERS}",
+                            self.id
+                        ),
+                    },
+                    e => e,
+                })?;
                 Ok(match read["url"].as_str() {
                     Some(url) if self.secrets.masked(url) != url => {
                         json!({"secret": true, "opened": read["opened"]})
@@ -108,13 +146,13 @@ impl Actor {
             .and_then(|w| w.package.clone());
         if front.as_deref() != Some(SAFARI) {
             return Err(refused(format!(
-                "Safari is not in front on {} ({} is), and no other app on an iOS Simulator tells which link it shows. {OTHERS}",
+                "Safari is not in front on {} ({} is), and no other app on iOS tells which link it shows. {OTHERS}",
                 self.id,
                 front.as_deref().unwrap_or("nothing")
             )));
         }
         if let Some(url) = address_in(&tree) {
-            return Ok(json!({"url": url, "app": "Safari", "opened": false}));
+            return Ok(safaris(url, false));
         }
         let began = Instant::now();
         let mut tapped: Option<(Role, Instant)> = None;
@@ -156,7 +194,7 @@ impl Actor {
             tokio::time::sleep(BAR_STEP).await;
             tree = device.tree().await?;
         };
-        Ok(json!({"url": url, "app": "Safari", "opened": true}))
+        Ok(safaris(url, true))
     }
 
     /// Whether the field is still open when the wait for it ends.

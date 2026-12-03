@@ -1,12 +1,14 @@
 use crate::fakes;
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use fakes::tree;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{AppId, ClipboardOp, Device, Gesture, Image, ImageFormat, WebPage};
+use phonedriver_core::device::{
+    AppId, Capabilities, ClipboardOp, Device, Gesture, Image, ImageFormat, WebPage,
+};
 use phonedriver_core::error::Error;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::testing::{Call, FakeDevice};
@@ -84,10 +86,24 @@ fn safari_after(notices: usize, start: Bar, field: &'static str) -> Arc<FakeDevi
 /// The same, which drops the first `dropped` taps on its bar, as the iOS 27.0 Simulator did with a tap sent right
 /// after the field closed.
 fn safari_that(notices: usize, dropped: usize, start: Bar, field: &'static str) -> Arc<FakeDevice> {
-    let to_drop = Mutex::new(dropped);
     let mut trees = vec![safari(Bar::Notice, field); notices];
     trees.push(safari(start, field));
-    let fake = Arc::new(FakeDevice::new(trees).with_id(SIM));
+    Arc::new(answering(
+        FakeDevice::new(trees).with_id(SIM),
+        dropped,
+        start,
+        field,
+    ))
+}
+
+/// The same Safari on an iPhone.
+fn safari_iphone(field: &'static str) -> Arc<FakeDevice> {
+    let fake = FakeDevice::new(vec![safari(Bar::Shown, field)]).with_id(IPHONE);
+    Arc::new(answering(fake, 0, Bar::Shown, field))
+}
+
+fn answering(fake: FakeDevice, dropped: usize, start: Bar, field: &'static str) -> FakeDevice {
+    let to_drop = Mutex::new(dropped);
     let bar = Mutex::new(start);
     let rising = std::sync::atomic::AtomicBool::new(false);
     fake.on_gesture(move |g: &Gesture| {
@@ -245,6 +261,33 @@ async fn safaris_whole_address_is_read_from_the_opened_field_and_opened_on_the_o
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn safaris_field_is_being_closed_while_the_other_device_opens_the_address() {
+    let (from, to) = (safari_device(Bar::Shown, LONG), android());
+    let source = from.clone();
+    let beside = Arc::new(AtomicBool::new(false));
+    let seen = beside.clone();
+    to.on_open(move |_| {
+        for _ in 0..300 {
+            if taps(&source) >= 2 {
+                seen.store(true, Ordering::SeqCst);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        None
+    });
+    let r = rig(vec![(SIM, from.clone()), (ANDROID, to.clone())]).await;
+    let (code, out, err) = r.beam(SIM, ANDROID, &[]).await;
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        beside.load(Ordering::SeqCst),
+        "no Close reached Safari while the other device was opening the address"
+    );
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert_eq!(taps(&from), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn safaris_field_is_closed_also_when_the_other_device_refuses_the_address() {
     let (from, to) = (safari_device(Bar::Shown, LONG), android());
     to.refuse_opening("example.com");
@@ -361,6 +404,93 @@ async fn an_android_app_with_no_web_page_or_a_page_that_is_no_web_address_is_ref
         assert!(err.contains("`clipboard` or `screenshot`"), "{err}");
         assert_eq!(to.calls(), []);
     }
+}
+
+const START: &str = "https://example.com/?x=";
+
+/// An address of `units` UTF-16 units, which is what iOS counts a field's value in.
+fn address(units: usize, end: &str) -> &'static str {
+    let pad = units - START.len() - end.encode_utf16().count();
+    Box::leak(format!("{START}{}{end}", "a".repeat(pad)).into_boxed_str())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_as_long_as_ios_cuts_a_field_to_is_refused_and_never_shown_or_opened() {
+    // Seen on the iOS 26.5 Simulator: a longer address arrives as its first 512 UTF-16 units.
+    for field in [
+        address(512, ""),
+        address(512, &"😀".repeat(200)),
+        address(600, ""),
+    ] {
+        for from in [safari_device(Bar::Shown, field), safari_iphone(field)] {
+            let id = if from.info().id == SIM { SIM } else { IPHONE };
+            let to = android();
+            let r = rig(vec![(id, from.clone()), (ANDROID, to.clone())]).await;
+            let (code, out, err) = r.beam(id, ANDROID, &[]).await;
+            assert_eq!(code, Some(1), "{out}{err}");
+            assert!(
+                err.contains("512") && err.contains("`clipboard` or `screenshot`"),
+                "{err}"
+            );
+            assert!(!format!("{out}{err}").contains(START), "{out}{err}");
+            assert_eq!(opened(&to), Vec::<String>::new());
+            assert_eq!(taps(&from), 3, "the field is closed again");
+            assert!(!err.contains("still open"), "{err}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_one_unit_short_of_the_cut_is_carried_whole() {
+    let field = address(511, "&token=END");
+    let (from, to) = (safari_device(Bar::Shown, field), android());
+    let r = rig(vec![(SIM, from.clone()), (ANDROID, to.clone())]).await;
+    let (code, out, err) = r.beam(SIM, ANDROID, &[]).await;
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_eq!(opened(&to), [field]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_from_android_is_carried_at_any_length() {
+    let long = address(4000, "&token=END");
+    let (from, to) = (chrome_on(long), safari_iphone(""));
+    let r = rig(vec![(ANDROID, from.clone()), (IPHONE, to.clone())]).await;
+    let (code, out, err) = r.beam(ANDROID, IPHONE, &[]).await;
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_eq!(opened(&to), [long]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_part_of_a_secret_that_the_cut_splits_leaves_the_source() {
+    let secret = "Zq9vTk2mWx7pLr4sNd8y";
+    let field = address(512, &format!("&k={}", &secret[..12]));
+    let (from, to) = (safari_device(Bar::Shown, field), android());
+    let r = rig(vec![(SIM, from.clone()), (ANDROID, to.clone())]).await;
+    type_secret(&r, ANDROID, secret).await;
+    for kind in [&[][..], &["--json"][..]] {
+        let (code, out, err) = r.beam(SIM, ANDROID, kind).await;
+        assert_eq!(code, Some(1), "{out}{err}");
+        assert!(!format!("{out}{err}").contains(&secret[..4]), "{out}{err}");
+    }
+    assert_eq!(opened(&to), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_does_not_answer_in_time_is_refused_naming_the_other_kinds() {
+    let (source, target) = (chrome_on("https://example.com/"), safari_iphone(""));
+    source.fail_pages(vec![Error::Timeout {
+        waited_ms: 5000,
+        condition: "the page's debugging socket to answer".into(),
+    }]);
+    let r = rig(vec![(ANDROID, source.clone()), (IPHONE, target.clone())]).await;
+    let (code, out, err) = r.beam(ANDROID, IPHONE, &[]).await;
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(
+        err.contains("5000 ms") && err.contains("`clipboard` or `screenshot`"),
+        "{err}"
+    );
+    assert!(!err.contains("--timeout"), "{err}");
+    assert!(opened(&target).is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -525,18 +655,75 @@ async fn a_screenshot_to_a_simulator_or_onto_a_persons_phone_is_refused_with_the
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_iphone_one_device_twice_and_a_farm_hosts_device_are_refused_before_anything_happens() {
+async fn safaris_address_on_an_iphone_is_read_as_a_simulators_is_and_opened_on_an_emulator() {
+    let (from, to) = (safari_iphone(LONG), android());
+    let r = rig(vec![(IPHONE, from.clone()), (ANDROID, to.clone())]).await;
+    let (code, out, err) = r.beam(IPHONE, ANDROID, &[]).await;
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.starts_with(&format!(
+            "ok beamed url {LONG} · {IPHONE} (Safari) → {ANDROID}"
+        )),
+        "{out}"
+    );
+    assert_eq!(opened(&to), [LONG]);
+    assert_eq!(taps(&from), 3);
+    assert_eq!(r.steps(IPHONE).await, json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_and_a_clipboard_go_from_an_emulator_to_an_iphone_and_back() {
+    let (a, phone) = (chrome_on(LONG), safari_iphone(LONG));
+    let r = rig(vec![(ANDROID, a.clone()), (IPHONE, phone.clone())]).await;
+    let (code, _, err) = r.beam(ANDROID, IPHONE, &["url"]).await;
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(opened(&phone), [LONG]);
+    put(&a, "to the phone").await;
+    let (code, _, err) = r.beam(ANDROID, IPHONE, &["clipboard"]).await;
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(held(&phone).await.as_deref(), Some("to the phone"));
+    put(&phone, "from the phone").await;
+    let (code, out, err) = r.beam(IPHONE, ANDROID, &["clipboard"]).await;
+    assert_eq!(code, Some(0), "{err}");
+    assert!(!out.contains("from the phone"), "{out}");
+    assert_eq!(held(&a).await.as_deref(), Some("from the phone"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_screenshot_comes_off_an_iphone_and_none_is_put_on_one() {
+    let (a, phone) = (android(), with_picture(IPHONE, "Home"));
+    let r = rig(vec![(ANDROID, a.clone()), (IPHONE, phone.clone())]).await;
+    let (code, _, err) = r.beam(ANDROID, IPHONE, &["screenshot"]).await;
+    assert_ne!(code, Some(0));
+    assert!(err.contains("an iPhone's photos or Files"), "{err}");
+    assert_eq!(a.calls(), []);
+    assert_eq!(phone.calls(), []);
+    let (code, out, err) = r.beam(IPHONE, ANDROID, &["screenshot"]).await;
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("/sdcard/Pictures/beam-"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_iphone_driven_with_nothing_installed_has_no_address_to_beam_and_is_not_touched() {
+    let from = Arc::new(
+        FakeDevice::new(vec![safari(Bar::Shown, LONG)])
+            .with_id(IPHONE)
+            .lacking(Capabilities::OPEN_URL),
+    );
+    let to = android();
+    let r = rig(vec![(IPHONE, from.clone()), (ANDROID, to.clone())]).await;
+    let (code, _, err) = r.beam(IPHONE, ANDROID, &[]).await;
+    assert_ne!(code, Some(0));
+    assert!(err.contains("nothing installed"), "{err}");
+    assert_eq!(from.calls(), []);
+    assert_eq!(to.calls(), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_device_twice_and_a_farm_hosts_device_are_refused_before_anything_happens() {
     let (a, b) = (chrome_on(LONG), safari_device(Bar::Shown, LONG));
-    let phone = Arc::new(FakeDevice::new(vec![tree(&["Home"])]).with_id(IPHONE));
-    let r = rig(vec![
-        (ANDROID, a.clone()),
-        (SIM, b.clone()),
-        (IPHONE, phone.clone()),
-    ])
-    .await;
+    let r = rig(vec![(ANDROID, a.clone()), (SIM, b.clone())]).await;
     for (from, to, why) in [
-        (IPHONE, ANDROID, "not yet on an iPhone or iPad"),
-        (ANDROID, IPHONE, "not yet on an iPhone or iPad"),
         (ANDROID, ANDROID, "the same device"),
         ("studio/android:emulator-5554", SIM, "farm host"),
         (ANDROID, "studio/sim:AAAA", "farm host"),
@@ -549,7 +736,6 @@ async fn an_iphone_one_device_twice_and_a_farm_hosts_device_are_refused_before_a
     }
     assert_eq!(a.calls(), []);
     assert_eq!(b.calls(), []);
-    assert_eq!(phone.calls(), []);
 }
 
 #[tokio::test(flavor = "multi_thread")]

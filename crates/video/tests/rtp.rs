@@ -107,7 +107,7 @@ fn a_gap_across_the_sequence_number_wrap_is_still_a_gap() {
 fn a_decoder_that_falls_behind_publishes_only_the_newest_picture_and_still_acknowledges_every_unit()
 {
     use phonedriver_video::image::encode_png;
-    use phonedriver_video::receive::{Pacing, Signal, decode_stream};
+    use phonedriver_video::receive::{Pacing, Pictures, Signal, decode_stream};
     use std::time::Duration;
 
     let (tx, rx) = tokio::sync::mpsc::channel(256);
@@ -131,7 +131,7 @@ fn a_decoder_that_falls_behind_publishes_only_the_newest_picture_and_still_ackno
     );
 
     let mut depacketizer = Depacketizer::new();
-    let mut reference = Decoder::new().unwrap();
+    let mut reference = Pictures::new().unwrap();
     let (mut units, mut last) = (0, None);
     for p in packets() {
         for event in depacketizer.push(p) {

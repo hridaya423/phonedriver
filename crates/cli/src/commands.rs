@@ -78,7 +78,7 @@ Example:
     next_help_heading = "Global options"
 )]
 pub struct Cli {
-    /// The device to use: an id from `phonedriver devices` such as `android:emulator-5554` or `sim:<udid>`, or just the part after the colon. With one device connected it is the default.
+    /// The device to use: an id from `phonedriver devices` such as `android:emulator-5554` or `sim:<udid>`, or just the part after the colon; a booted Simulator's name works too. With one device connected it is the default.
     #[arg(long, global = true, env = "PHONEDRIVER_DEVICE")]
     device: Option<String>,
     /// A name for this agent's refs, diff baselines and device lease. Give each agent that shares a daemon its own.
@@ -247,6 +247,7 @@ fn ignored_here(id: &'static str) -> clap::Arg {
         "json" | "no_settle" | "share" | "net" => arg.action(clap::ArgAction::SetTrue),
         "display" => arg.num_args(1).value_parser(["main", "hidden"]),
         "expect" => arg.num_args(1).action(clap::ArgAction::Append),
+        "timeout" | "expect_change" => arg.num_args(1).value_parser(clap::value_parser!(u64)),
         _ => arg.num_args(1),
     }
 }
@@ -1369,8 +1370,9 @@ pub(crate) enum Verb {
     /// when it was notable.
     Perf,
     /// Copy from one device to another: `beam --from sim:… --to emulator-5554` opens there the page Safari or Chrome
-    /// shows here; `clipboard` copies the clipboard's text, and `screenshot` saves this screen in the other Android
-    /// device's pictures. Android emulators and phones and iOS Simulators; not yet an iPhone or iPad.
+    /// shows here; `clipboard` copies the clipboard's text, and `screenshot` saves this screen in an Android emulator's
+    /// pictures. Android, iOS Simulators and iPhones; no screenshot goes onto an Android phone, a Simulator or an
+    /// iPhone.
     Beam {
         /// The device to copy from, by id or name.
         #[arg(long)]
@@ -2023,6 +2025,9 @@ async fn execute(
     session: &str,
     g: &Globals,
 ) -> Result<String, Failure> {
+    if let Verb::WatchPhone { on, app, run, args } = verb {
+        return watch_phone(session, g, crate::watchphone::Args { on, app, run, args }).await;
+    }
     let mut client = Client::connect(session.to_string()).await?;
     let out = execute_with(&mut client, verb, secret, g).await?;
     if g.json {
@@ -2045,6 +2050,27 @@ async fn without_repeated_device_line(client: &mut Client, out: String) -> Strin
     out
 }
 
+/// `params` with the device, the sharing and the display the command line asked for.
+fn on_device(g: &Globals, mut params: Value) -> Value {
+    if let Some(d) = &g.device {
+        params["device"] = json!(d);
+    }
+    if g.share {
+        params["share"] = json!(true);
+    }
+    put_display(&mut params, g.display);
+    params
+}
+
+async fn watch_phone(
+    session: &str,
+    g: &Globals,
+    asked: crate::watchphone::Args,
+) -> Result<String, Failure> {
+    let hidden = g.display == DisplayMode::Hidden;
+    crate::watchphone::run(session, on_device(g, json!({})), asked, hidden, g.json).await
+}
+
 pub(crate) async fn execute_with(
     client: &mut Client,
     verb: Verb,
@@ -2065,16 +2091,7 @@ async fn execute_verb(
     secret: Option<String>,
     g: &Globals,
 ) -> Result<String, Failure> {
-    let with = |mut params: Value| {
-        if let Some(d) = &g.device {
-            params["device"] = json!(d);
-        }
-        if g.share {
-            params["share"] = json!(true);
-        }
-        put_display(&mut params, g.display);
-        params
-    };
+    let with = |params: Value| on_device(g, params);
     let approval = guard_override(&verb, g.approval, guard_env().as_deref());
     let act = |action: Value| {
         let mut p = json!({"action": action, "settle": !g.no_settle});
@@ -2858,9 +2875,12 @@ async fn execute_verb(
             }
         }
         Verb::WatchPhone { on, app, run, args } => {
-            let asked = crate::watchphone::Args { on, app, run, args };
-            let hidden = g.display == DisplayMode::Hidden;
-            crate::watchphone::run(client, with(json!({})), asked, hidden, g.json).await
+            watch_phone(
+                client.session(),
+                g,
+                crate::watchphone::Args { on, app, run, args },
+            )
+            .await
         }
         Verb::Beam { from, to, kind } => {
             let ends = crate::beam::Ends {
@@ -5676,11 +5696,14 @@ impl Replay {
             }
             "act" => {
                 let kind = action["kind"].as_str().unwrap_or("act");
-                let what = ["app", "url", "key", "direction"]
-                    .iter()
-                    .find_map(|f| action[*f].as_str())
-                    .map(|v| format!(" {v}"))
-                    .unwrap_or_default();
+                let what = match (action["url"].as_str(), action["app"].as_str()) {
+                    (Some(url), Some(app)) => format!(" {url} --app {app}"),
+                    _ => ["app", "url", "key", "direction"]
+                        .iter()
+                        .find_map(|f| action[*f].as_str())
+                        .map(|v| format!(" {v}"))
+                        .unwrap_or_default(),
+                };
                 let typed = match (action["secret_env"].as_str(), action["text"].as_str()) {
                     (Some(name), _) => format!(" secret ${name}"),
                     (None, Some(t)) => format!(" \"{t}\""),
@@ -8226,6 +8249,19 @@ mod tests {
     }
 
     #[test]
+    fn an_open_that_names_an_app_is_described_with_its_address() {
+        let open = |app: Value| {
+            Replay::describe(&json!({"method": "act",
+                "params": {"action": {"kind": "open", "url": "putb://tab/list", "app": app}}}))
+        };
+        assert_eq!(
+            open(json!("dev.example")),
+            "open putb://tab/list --app dev.example"
+        );
+        assert_eq!(open(Value::Null), "open putb://tab/list");
+    }
+
+    #[test]
     fn a_wait_step_is_described_as_the_command_that_waits() {
         let wait =
             |c: Value| Replay::describe(&json!({"method": "wait", "params": {"condition": c}}));
@@ -8339,6 +8375,36 @@ mod tests {
             Cli::try_parse_from(["phonedriver", "screenshot", "a.png", "-o", "b.png"]).is_err(),
             "two files for one picture"
         );
+    }
+
+    #[test]
+    fn every_command_takes_the_global_numbers_without_a_panic() {
+        use clap::FromArgMatches;
+        fn paths(cmd: &clap::Command, at: &[String], all: &mut Vec<Vec<String>>) {
+            for sub in cmd.get_subcommands() {
+                let path = [at, &[sub.get_name().to_string()]].concat();
+                paths(sub, &path, all);
+                all.push(path);
+            }
+        }
+        // A command's required arguments are not given: clap still hands over the options it did read.
+        fn lenient(cmd: clap::Command) -> clap::Command {
+            cmd.ignore_errors(true).mut_subcommands(lenient)
+        }
+        let mut all = Vec::new();
+        paths(&command(), &[], &mut all);
+        assert!(all.len() > 60, "{}", all.len());
+        for path in all {
+            for flag in ["--timeout", "--expect-change"] {
+                let mut args = vec!["phonedriver".to_string()];
+                args.extend(path.clone());
+                args.extend([flag.to_string(), "1".to_string()]);
+                let matches = lenient(command())
+                    .try_get_matches_from(&args)
+                    .unwrap_or_else(|e| panic!("{args:?}: {e}"));
+                let _ = Cli::from_arg_matches(&matches);
+            }
+        }
     }
 
     #[test]

@@ -780,6 +780,7 @@ fn state_of(f: NodeFlags) -> ElementState {
         (NodeFlags::EXPANDED, ElementState::EXPANDED),
         (NodeFlags::COLLAPSED, ElementState::COLLAPSED),
         (NodeFlags::PASSWORD, ElementState::PASSWORD),
+        (NodeFlags::CUT_VALUE, ElementState::CUT),
     ];
     pairs
         .iter()
