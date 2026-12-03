@@ -213,6 +213,9 @@ impl Device for ScopedDevice {
         self.inner.frames_follow()
     }
 
+    fn gesture_held_until(&self) -> Option<tokio::time::Instant> {
+        self.inner.gesture_held_until()
+    }
     fn system_bars(&self) -> Vec<phonedriver_core::geometry::Rect> {
         self.inner.system_bars()
     }

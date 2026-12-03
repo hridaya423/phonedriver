@@ -403,6 +403,7 @@ pub struct IosDevice {
     watch: Mutex<Option<Watch>>,
     /// When the last `launch` began: reads in the 15 s after it wait longer for the app.
     launched: Mutex<Option<Instant>>,
+    held: Mutex<Option<Instant>>,
     /// A physical iPhone's tunnel and its pasteboard connection, opened for the first `clipboard` (decision D816).
     pasteboard: tokio::sync::Mutex<Option<Linked>>,
 }
@@ -835,6 +836,7 @@ impl IosDevice {
             net: Arc::new(phonedriver_core::requests::Requests::default()),
             watch: Mutex::new(None),
             launched: Mutex::new(None),
+            held: Mutex::new(None),
             pasteboard: Default::default(),
             known: Arc::new(Mutex::new(Known {
                 status_bar: None,
@@ -1010,10 +1012,14 @@ impl IosDevice {
         if let (Some(simio), [path]) = (&self.simio, g.fingers.as_slice())
             && self.reads.hid
             && map::hid_reaches(path, self.screen())
+            && let asked = Instant::now()
             && clear_for_hid(simio, path).await?
         {
             let _busy = Busy::new(&self.activity);
             self.landed_to_act().await?;
+            if asked.elapsed() >= BANNER_AGAIN {
+                *self.held.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+            }
             return match simio.lock().await.touch(path, rest).await {
                 Err(e) => Err(self.gone_if_shut_down(e).await),
                 ok => ok,
@@ -1284,6 +1290,10 @@ const BANNER_SHADOW: f32 = 8.0;
 /// A banner the hit test no longer finds still takes touches for a moment: on an iOS 27.0 Simulator a touch made as
 /// soon as the test lost it was swallowed 3 of 3 times, and one made 0.3 s later reached the app.
 const BANNER_LEAVING: Duration = Duration::from_millis(500);
+/// The hit test loses a leaving banner as its exit starts, while iOS swallows touches under its card for up to 0.11 s
+/// more, and finds a coming one up to 0.14 s after it starts to move (iOS 27.0 Simulator). So a first look that finds
+/// nothing does not show that nothing is there.
+const BANNER_AGAIN: Duration = Duration::from_millis(150);
 const BANNER_WAIT: Duration = Duration::from_secs(8);
 const BANNER_LOOK: Duration = Duration::from_millis(100);
 
@@ -1292,11 +1302,19 @@ async fn clear_of_banner<F: std::future::Future<Output = Result<bool>>>(
     mut covered: impl FnMut() -> F,
 ) -> Result<bool> {
     let began = Instant::now();
-    let mut waited = false;
+    let (mut found, mut again) = (false, false);
     loop {
         match covered().await {
             Err(_) => return Ok(false),
-            Ok(false) => break,
+            Ok(false) if found => {
+                tokio::time::sleep(BANNER_LEAVING).await;
+                return Ok(true);
+            }
+            Ok(false) if again => return Ok(true),
+            Ok(false) => {
+                again = true;
+                tokio::time::sleep(BANNER_AGAIN).await;
+            }
             Ok(true) if began.elapsed() >= BANNER_WAIT => {
                 return Err(Error::Transport {
                     detail: "a notification banner covers this point and did not leave in 8 s; nothing was touched"
@@ -1304,15 +1322,11 @@ async fn clear_of_banner<F: std::future::Future<Output = Result<bool>>>(
                 });
             }
             Ok(true) => {
-                waited = true;
+                found = true;
                 tokio::time::sleep(BANNER_LOOK).await;
             }
         }
     }
-    if waited {
-        tokio::time::sleep(BANNER_LEAVING).await;
-    }
-    Ok(true)
 }
 
 /// Whether a path may go through the HID port: at once when it starts below the banners or under none, and once a
@@ -1604,6 +1618,10 @@ impl Device for IosDevice {
     }
 
     /// What a Simulator said of its status bar and home indicator (decisions D277, D283); a phone reports none.
+    fn gesture_held_until(&self) -> Option<Instant> {
+        *self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn system_bars(&self) -> Vec<phonedriver_core::geometry::Rect> {
         if !matches!(self.host, Host::Simulator) {
             return Vec::new();
@@ -3852,9 +3870,18 @@ done
         async fn a_touch_near_the_top_under_no_banner_asks_the_runner_nothing() {
             let looks = format!("covered=false; {SAYS}");
             let (device, mut received, home) = simulator("U-CLEAR", &looks).await;
+            let asked = tokio::time::Instant::now();
             device.gesture(tap_near_the_top()).await.unwrap();
             assert_eq!(runner_ops(&mut received), Vec::<String>::new());
-            assert_eq!(helper_ops(home.path()), ["banner", "touch"]);
+            assert_eq!(helper_ops(home.path()), ["banner", "banner", "touch"]);
+            let held = device.gesture_held_until().expect("the look held it back");
+            assert!(held >= asked + BANNER_AGAIN);
+            let lower = phonedriver_core::geometry::Point { x: 200.0, y: 500.0 };
+            device
+                .gesture(phonedriver_core::gesture::tap(lower, 1, None))
+                .await
+                .unwrap();
+            assert_eq!(device.gesture_held_until(), Some(held));
         }
 
         #[tokio::test]
@@ -3931,6 +3958,33 @@ done
             assert_eq!(device.overlays().await, []);
             assert_eq!(device.overlays().await, []);
             assert_eq!(helper_ops(home.path()), ["banner", "banner"]);
+        }
+
+        /// The hit test loses a leaving banner while iOS still takes its touches, and finds a coming one after it has
+        /// started to move (decision D882).
+        #[tokio::test(start_paused = true)]
+        async fn a_touch_that_finds_no_banner_looks_once_more_before_it_is_made() {
+            let looks = std::cell::Cell::new(0);
+            let clear = |says: &'static [bool]| {
+                looks.set(0);
+                let looks = &looks;
+                clear_of_banner(move || {
+                    let at = looks.replace(looks.get() + 1);
+                    async move { Ok(says.get(at).copied().unwrap_or(false)) }
+                })
+            };
+            let began = Instant::now();
+            assert!(clear(&[]).await.unwrap());
+            assert_eq!(
+                (began.elapsed(), looks.get()),
+                (Duration::from_millis(150), 2)
+            );
+            let began = Instant::now();
+            assert!(clear(&[false, true, true]).await.unwrap());
+            assert_eq!(
+                (began.elapsed(), looks.get()),
+                (Duration::from_millis(850), 4)
+            );
         }
 
         #[tokio::test(start_paused = true)]

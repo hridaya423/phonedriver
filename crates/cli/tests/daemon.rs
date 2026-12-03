@@ -667,6 +667,35 @@ async fn a_lease_expires_after_ten_minutes_without_calls() {
     ok(&d, "y", "snapshot", json!({})).await;
 }
 
+/// A banner over a touch holds it back (decisions D357, D879). What the screen did meanwhile is not the app's answer:
+/// the wait for that starts when the touch is made, or the reply reads the app in the middle of its answer (D882).
+#[tokio::test(start_paused = true)]
+async fn a_tap_the_device_held_back_is_settled_from_when_it_was_made() {
+    let rows = |first: &str| tree(&[first, "Bread", "Milk", "Eggs", "Tea", "Rice"]);
+    let (source, fake) = FakeSource::with(vec![rows("Open")]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.hold_gestures(Duration::from_secs(2));
+    fake.on_gesture(move |_| Some(vec![rows("Sliding")]));
+    let feeder = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        feeder.push_frame(big_frame(1));
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        feeder.push_frame(big_frame(2));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        feeder.set_trees(vec![rows("Opened")]);
+        feeder.push_frame(big_frame(3));
+    });
+    let r = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
+    assert!(
+        r["observation"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("Opened") && !t.contains("Sliding")),
+        "{r}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_settled_tap_reads_the_tree_while_the_screen_is_quiet_not_after_it() {
     let (source, fake) = FakeSource::with(vec![
