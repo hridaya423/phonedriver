@@ -815,7 +815,7 @@ async fn a_second_connection_taken_up_again_is_proven_again_while_nothing_asks()
     fake.connect(A2, one);
     let source = Arc::new(fake.source());
     let id = format!("android:{A1}");
-    assert_eq!(ids(&*source).await, [id.clone()]);
+    assert_eq!(ids(&*source).await, std::slice::from_ref(&id));
     fake.take_up_again(A2, one);
     heard().await;
     assert_eq!(source.same_as(A1), None);
@@ -948,7 +948,7 @@ async fn a_second_connection_whose_shell_stopped_answering_is_not_opened() {
     fake.connect(A2, one);
     let source = fake.source();
     let id = format!("android:{A1}");
-    assert_eq!(ids(&source).await, [id.clone()]);
+    assert_eq!(ids(&source).await, std::slice::from_ref(&id));
     fake.world.lock().unwrap().muted.insert(A2.into());
     fake.disconnect(A1);
     heard().await;
