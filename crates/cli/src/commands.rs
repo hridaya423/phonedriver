@@ -196,6 +196,7 @@ const UNUSED_GLOBALS: &[(&str, &[&str])] = &[
             "timeout",
             "expect_change",
             "share",
+            "display",
         ],
     ),
     (
@@ -266,7 +267,16 @@ fn ignored_here(id: &'static str) -> clap::Arg {
 }
 
 fn without_globals(cmd: clap::Command, unused: &[&'static str]) -> clap::Command {
-    cmd.args(unused.iter().map(|id| ignored_here(id)))
+    let existing: Vec<String> = cmd
+        .get_arguments()
+        .map(|a| a.get_id().as_str().to_string())
+        .collect();
+    let added = unused
+        .iter()
+        .filter(|id| !existing.iter().any(|e| e == **id))
+        .map(|id| ignored_here(id));
+    cmd.args(added)
+        .mut_subcommands(|sub| without_globals(sub, unused))
 }
 
 /// The command line, with each global option left out of the help of the commands that ignore it. A command that
@@ -305,6 +315,16 @@ const REFUSED_WHEN_UNUSED: &[&str] = &[
     "display",
 ];
 
+fn typed_on_tree(m: &clap::ArgMatches, id: &str) -> bool {
+    if m.try_contains_id(id).is_ok()
+        && m.value_source(id) == Some(clap::parser::ValueSource::CommandLine)
+    {
+        return true;
+    }
+    m.subcommand()
+        .is_some_and(|(_, sub)| typed_on_tree(sub, id))
+}
+
 fn refuse_unused(matches: &clap::ArgMatches) -> Result<(), clap::Error> {
     let Some((verb, _)) = matches.subcommand() else {
         return Ok(());
@@ -314,7 +334,7 @@ fn refuse_unused(matches: &clap::ArgMatches) -> Result<(), clap::Error> {
         .filter(|(v, _)| *v == verb)
         .flat_map(|(_, unused)| unused.iter())
         .filter(|id| REFUSED_WHEN_UNUSED.contains(id))
-        .find(|id| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine));
+        .find(|id| typed_on_tree(matches, id));
     let Some(id) = typed else {
         return Ok(());
     };
@@ -1151,7 +1171,7 @@ pub(crate) enum Verb {
         #[arg(long)]
         text: bool,
         /// Keep only the last N steps in the steps file.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(usize).range(1..))]
         last: Option<usize>,
     },
     /// Run the daemon in the foreground or detached; `daemon stop` ends the running one.
@@ -1350,6 +1370,7 @@ pub(crate) enum SensorCommand {
     /// device stays there until `clear`. An iPhone is not built.
     Location {
         /// `latitude,longitude`; `walk` and then a GPX file or places joined by `;`; or `clear`.
+        #[arg(allow_hyphen_values = true)]
         args: Vec<String>,
         /// For `walk`: meters a second.
         #[arg(long)]

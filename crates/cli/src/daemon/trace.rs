@@ -282,13 +282,6 @@ pub(super) fn sanitize(method: &str, params: &Value, full: bool) -> Value {
                 }
             }
         }
-        "sense" if !full => {
-            for at in ["/look/text/text", "/look/notification/pattern"] {
-                if let Some(s) = p.pointer_mut(at) {
-                    *s = length("text_len", s);
-                }
-            }
-        }
         "find" if !full => {
             if let Some(s) = p.get("text").cloned() {
                 p["text"] = length("text_len", &s);

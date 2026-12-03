@@ -431,7 +431,6 @@ pub(crate) const ONLY_READS: &[&str] = &[
     "check",
     "wait",
     "release",
-    "sense",
 ];
 
 fn lost_in(method: &str, mut e: RpcError) -> RpcError {
