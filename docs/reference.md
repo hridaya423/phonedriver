@@ -971,6 +971,7 @@ Typing into such a field, or past that length, is limited:
 - Replacing or clearing it works: a Simulator's own field is emptied in place, and elsewhere the runner selects all and deletes once. With nothing installed on an iPhone or iPad a field is emptied with one backspace per character read, so it is refused: select all it holds, then `type` with no target (D803).
 - On a Simulator, text that would take a field past 512 characters is refused before anything is sent, because it goes in short runs that each wait for the field to show the one before. `--mode paste` sends it in one piece without waiting (D859).
 - Where more than 512 characters should now be in a field, the reply carries no `verified` and says that what lies past the first 512 is not checked; a difference within the first 512 is still `NOT verified`.
+- On Android, Chrome's number fields (`<input type="number">`) list their label as their text, so `type` into one answers `NOT verified` although the page gets the number (as in 0.1.8). Read the page, or `check` the value another way, before typing again.
 
 ### Holding the screen to a condition
 
