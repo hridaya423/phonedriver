@@ -53,7 +53,7 @@ Support code: `crates/cli/tests/support/guard_rig.rs` (screens `checkout()` and 
 
 2026-12-02, D691: the batch loop (`actor/wait.rs`) writes `after_new_screen` onto the touches a later step left for the trace, after the step ran. Which taps are held and what an answer covers are unchanged. `--test all -- guard:: guard_property::` passed on win-pc. The sync commit is not moved.
 
-2026-12-03, `roaming` (D819 to D823, `actor.rs`, `daemon/mod.rs`, `daemon/stop.rs`, `core/device.rs`): a call whose connection went is run once more over another connection of the phone only when no request that can reach input was let through since it began (`Stoppable`'s count), or when running it twice ends the same (the set D697 already repeats). So a held step that is rerun had not been sent. On win-pc, tree 27a3bf39: `PROPTEST_CASES=60 --test all guard_property::` 16 passed (642 s), and break B1 failed 12 of 16 on the tree merged before it. The property drops no connection. The sync commit is not moved.
+2026-12-03, `roaming` (D819 to D823, `actor.rs`, `daemon/mod.rs`, `daemon/stop.rs`, `core/device.rs`): a call whose connection went is run once more over another connection of the phone only when no request that can reach input was let through since it began (`Stoppable`'s count), or when running it twice ends the same (the set D697 already repeats). So a held step that is rerun had not been sent. On win-pc, tree 27a3bf39: `PROPTEST_CASES=60 --test all guard_property::` 16 passed (642 s), and break B1 failed 12 of 16 there. The property drops no connection. The sync commit is not moved.
 
 When you finish a change, run:
 
