@@ -9935,3 +9935,41 @@ In the ordinary field `Exact`, replacing 24 characters was exact 8 of 8 on both;
 
 **Limits.** A field that had focus before its tap, when that tap itself brings another app up, can pass the check before focus has moved: of 6 such sends on the emulator, the 3 in keys mode landed in the other app, of the 3 pastes 1 reached the testbed and 2 nowhere. Android has no wait after the tap like D891's; D517 already refuses a tap that a new window has got under. The check is made once for each send, so focus that moves in the middle of a long keys text is not seen. `press enter` names no app. A permission dialog the app raises is in its task and counts as the app.
 
+## D897. The keyboard's bar is told from the app's controls by the window each element is in (2026-12-03, replaces D894's trait rule)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, then iOS 26.5). The translator's attribute 12 is the number of the element's window. The app's fields and tab bar share one number; the keys, the word suggestions, AutoFill's `Passwords` and the keyboard's background share another; an `inputAccessoryView` has a third. D894's trait bit named only the suggestions, so a password field still started XCTest: 7.58 s median of 10.
+
+**Choice.** A node that ends on the keyboard's top edge is the keyboard's when its window is the keys': it is left out, and the keyboard reaches over it. In any other window it is the app's and stays listed. Without a number for it or for the keys, or when it holds other nodes, the screen goes to XCTest as before. The trait rule is gone.
+
+**Rejected.** Reading `Passwords` by its label, which is localized. Keeping the trait rule beside this one: no read has been seen without window numbers.
+
+**Proof.** Red then green: `simtree::tests::a_bar_in_the_keys_own_window_is_left_out_and_the_keyboard_reaches_over_it`, `a_control_of_another_window_on_the_keyboards_top_edge_stays_the_apps`; `a_node_on_the_keyboards_top_edge_with_nothing_to_tell_whose_it_is_sends_the_screen_to_the_runner` guards the rest. Pairs recorded on iOS 26.5 render the runner's lines: `axp_parity` `password`, `accessory` and a new `keyboard`. Live on iOS 27.0, `tap` that raises the password field's keyboard, 10 fresh sessions each in turn: 7.58 s before (XCTest 10 of 10), 1.15 s after (1.12 to 1.22, none). On both, the fast read of the plain, multiline and password fields, the toolbar and plain accessory screens and both composers was XCTest's, line for line.
+
+**Limits.** The window number is not in Apple's public headers. An app element that sits in the keyboard's own window and ends on the keys' edge would be left out. Not seen on an iPad, in landscape or with a third-party keyboard.
+
+## D898. A toolbar the translator lists empty is read by hit-testing along it (2026-12-03, narrows D187)
+
+**Found.** A field whose `inputAccessoryView` is a `UIToolbar` lists the toolbar with no children, which D187 reads as a gap in the tree, so the tap started XCTest: 7.63 s median of 10. A hit test inside the toolbar returns `Done`, whose parent is the toolbar.
+
+**Choice.** simio asks the translator what lies every 20 points across the middle of an empty navigation bar, tab bar or toolbar, and lists under it what is in the bar's own window and within its frame, once each. A bar still empty after that goes to XCTest as before.
+
+**Proof.** Live on iOS 27.0: `Done [317.7, 505, 63.3, 38]` listed once; the tree read 89 ms against 53 to 83 ms on screens without an empty bar; `tap Done` reached the app. `axp_parity::a_field_with_a_toolbar_above_the_keyboard_renders_the_same_lines_through_either_tree` (iOS 26.5 pair). The tap that raises the keyboard: 7.63 s before, 1.60 s after (1.52 to 2.02), 10 fresh sessions each.
+
+**Limits.** A control narrower than 20 points that no probe lands in, or off the bar's middle line, is missed, and a bar that also held a found control is then listed without it.
+
+## D942. A refusal that follows hiding the keyboard says so (2026-12-03)
+
+**Found.** `type --into`, `clear` and `tap` hide the keyboard for a covered element (D852, D886), and a bar or the gesture area can still refuse the call. The reply named the cover alone, while the screen had changed under the agent.
+
+**Choice.** `off_screen` begins `hid the keyboard, but` and carries `data.hid_keyboard: true` when the call hid it.
+
+**Proof.** Red then green: `daemon::a_refusal_under_a_bar_says_the_keyboard_was_hidden_for_it` (`tap`, `type --into`, `clear`).
+
+## D943. A miss names the field that holds the text (2026-12-03)
+
+**Found** (round 20). A field holding `keep` prints as `textbox "keep"`; `tap "keep"` answered that nothing matched. A text target names an element by its label, hint or id, not by what was typed in it.
+
+**Choice.** `tap` still does not match values. A `not_found` whose text is held by a text field names that field's line and `type --into` its ref. A password field is never matched, so the reply cannot confirm a guess at its text.
+
+**Proof.** Red then green: `daemon::a_miss_on_text_a_field_holds_names_the_field`.
+
