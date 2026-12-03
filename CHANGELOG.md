@@ -6,6 +6,12 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 - **A long field on iOS is no longer shortened by an addition** (D803, D859): `type --secret --append` into a field of more than 512 characters wrote back the 512 iOS had handed over plus the secret and answered `ok`. Adding to such a field is refused, and so is typing past 512 characters on a Simulator unless `--mode paste` is asked for; neither types anything.
 - **A secret that iOS cut in two no longer shows** (D802, D860): iOS hands over the first 512 characters of a value and says nothing of the rest, so `--json snapshot` printed the part of a `--secret` that came before the cut. Such a value now ends with `…`, and the secret is masked up to it.
+- **A permission prompt that changes mid-read no longer fails the call** (iOS, D848): a first `launch Calendar` answered `connection error` with Calendar up.
+- **A screen that turned says so** (D847): a reply after `press landscape` could list a few changed lines, or say nothing changed, without the new size.
+- **An emoji in a long iOS field no longer makes its screen unreadable** (D845): where iOS cut the field's text at 512 characters through the middle of an emoji, every read through XCTest answered `disconnected` until the field closed.
+- **A read of a Simulator that is shutting down answers `disconnected` at once** (D844): it asked for the app in front for 10 s first.
+- **A Simulator shut down while the runner is being built stays shut down** (D846): the build was followed by a test run that booted it again.
+- **A `watch-phone` rides out adb drops that come close together** (D843): two 1.2 s apart ended it.
 - **A finger an older version left down is lifted too** (D853, Android): the first new agent on a device asks Android once which fingers injected touches still hold.
 - **A heads-up notification no longer fails `replay --screens`** (D745, Android): its band at the top is left out of the comparison and the step's line says `notification`.
 - **A tapped button's shading no longer shows up as a changed region in `replay --screens`** (D744): a difference with no text is looked at again like any other, and a screen is kept only once it has stayed the same for 1.5 s. A step whose pixels really differ takes up to 5 s longer.

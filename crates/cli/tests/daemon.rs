@@ -336,6 +336,23 @@ async fn a_rotation_reported_just_before_an_action_is_kept() {
     assert!(r["summary"].as_str().unwrap().contains("700,100"), "{r}");
 }
 
+/// In Maps on a Simulator `press landscape` answered with three changed lines, and nothing said the screen was now
+/// 874x402.
+#[tokio::test(start_paused = true)]
+async fn a_screen_that_turned_is_told_in_full_with_its_new_size() {
+    let (source, fake) = FakeSource::with(vec![tree(&["A", "B", "C", "D"])]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.rotate_to(phonedriver_core::geometry::Size { w: 800.0, h: 360.0 });
+    let turned = ok(&d, "default", "act", press_key("landscape")).await;
+    assert_eq!(turned["observation"]["kind"], "full", "{turned}");
+    assert_eq!(turned["changed"], true, "{turned}");
+    let text = turned["observation"]["text"].as_str().unwrap();
+    assert!(text.contains("800x360pt · landscape"), "{text}");
+    let tapped = ok(&d, "default", "act", tap_ref("e1")).await;
+    assert_eq!(tapped["observation"]["kind"], "diff", "{tapped}");
+}
+
 #[tokio::test]
 async fn an_option_the_method_does_not_have_is_refused_by_name() {
     let (source, fake) = FakeSource::with(vec![tree(&["One"])]);

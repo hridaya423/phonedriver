@@ -1044,9 +1044,13 @@ impl IosDevice {
         self.await_tap().await;
         if self.reads.simio.load(Ordering::Relaxed) {
             keep_automation(&self.udid, false).await;
-            match self.simio_snapshot().await {
+            match self
+                .simio_snapshot(|| crate::simulator::going_down(&self.udid))
+                .await
+            {
                 Ok(Some(wire)) => return Ok(wire),
                 Ok(None) => {}
+                Err(e @ Error::DeviceGone { .. }) => return Err(e),
                 Err(e) => self.hand_over(&format!("simio's read failed: {e}")),
             }
         }
@@ -1119,7 +1123,10 @@ impl IosDevice {
     }
 
     /// `None` when this screen is for the runner to read.
-    async fn simio_snapshot(&self) -> Result<Option<Value>> {
+    async fn simio_snapshot<F: Future<Output = bool>>(
+        &self,
+        going_down: impl Fn() -> F,
+    ) -> Result<Option<Value>> {
         let Some(simio) = &self.simio else {
             return Ok(None);
         };
@@ -1131,10 +1138,15 @@ impl IosDevice {
             let read = match asked {
                 // A Simulator just booted for the first time names no application in front for a while: 4 of 4 new
                 // iPhone 17 Pro Simulators (iOS 26.5, 2026-12-03) answered so once and held SpringBoard at the next
-                // read, and one at load average 235 answered so twice (decision D795).
+                // read, and one at load average 235 answered so twice (decision D795). One shutting down names none
+                // either (decision D844).
                 Err(Error::Transport { detail })
                     if detail.ends_with(NO_FRONT_APP) && began.elapsed() < FRONT_APP_WAIT =>
                 {
+                    if going_down().await {
+                        let said = Error::Transport { detail };
+                        return Err(gone_when_not_ready(said, true, &self.udid));
+                    }
                     tokio::time::sleep(APP_START_RETRY).await;
                     continue;
                 }
@@ -3154,8 +3166,57 @@ done
             home_indicator: None,
         })
         .unwrap();
-        let read = device.simio_snapshot().await.unwrap().unwrap();
+        let read = device
+            .simio_snapshot(|| async { false })
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(read["nodes"][1]["text"], "Settings");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_read_stops_asking_for_the_front_app_of_a_simulator_that_is_shutting_down() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  echo "{\"id\":$id,\"ok\":false,\"error\":\"the Simulator reports no frontmost application\"}"
+done
+"#,
+        );
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-OFF".into(),
+            udid: "U-OFF".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-OFF", home.path()),
+            simio: Some(SimIo::start(home.path(), "U-OFF").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        let began = Instant::now();
+        let read = device.simio_snapshot(|| async { true }).await;
+        assert!(
+            matches!(&read, Err(Error::DeviceGone { id }) if id == "sim:U-OFF"),
+            "{read:?}"
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            began.elapsed()
+        );
     }
 
     #[cfg(target_os = "macos")]
@@ -3652,6 +3713,9 @@ done
             let (lazy, token, _home) = lazy("LOST-SHUT").await;
             let _first = fake::runner(&token, "LOST-SHUT", "first", Some(0)).await;
             let mut second = fake::runner(&token, "LOST-SHUT", "second", None).await;
+            // A daemon holds its runner by the time the Simulator goes. Finding it tries the runner ports in turn,
+            // up to 228 ms on an idle Windows machine and past this bound on a loaded one.
+            lazy.get().await.unwrap();
             let t = Instant::now();
             let r = lazy
                 .read(Op::Tree, json!({"op": "snapshot"}), || async { false })

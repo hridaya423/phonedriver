@@ -9073,3 +9073,60 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Rejected.** Failing the whole read when one package is mixed: one app could then take every other's notifications away. Listing the records the protobuf names with no words: a wait for words would pass over them in silence.
 
+## D843. A watch rides out a connection error for up to 10 s (2026-12-03, #62, amends D730, D736, D794)
+
+**Found** (round 16, API 37 emulator on a Windows PC). With adb drops 1.2 s apart a `text:` watch ended on the third: D697 ran the dropped look once more, the second drop came while the screen stream was coming back, and `the screen stream of android:emulator-5558 did not start: it closed before a picture came` ended the watch.
+
+**Choice.** A look that fails with a connection error is made again 400 ms later; the watch ends with that error once no look has answered for 10 s. Any other error, and a device that is gone, ends it at once as before.
+
+**Proof.** `watchphone::a_look_a_lost_connection_fails_is_made_again` and `watchphone::a_watch_ends_once_no_look_has_answered_for_ten_seconds` (`crates/cli/tests/watchphone.rs`), red then green on a Windows PC.
+
+## D844. A read stops asking for the front app of a Simulator that is shutting down (2026-12-03, amends D795, D797)
+
+**Found** (round 16). A Simulator shutting down names no front application either, so a read in flight asked for D795's 10 s before it reported anything.
+
+**Choice.** Before each of D795's re-asks the Simulator's state is read; `Shutting Down` or `Shutdown` answers the read `disconnected` with the `boot` line, and the session does not move to XCTest.
+
+**Proof.** `device::tests::a_read_stops_asking_for_the_front_app_of_a_simulator_that_is_shutting_down` (macOS), red then green. Live (iOS 26.5 Simulator, `xcrun simctl shutdown` 0.35 s before a `snapshot`, off about 3.4 s later): before, the read answered at 13.0 to 13.3 s, 4 of 4; after, at 3.5 s, 3 of 3.
+
+## D845. Half an emoji in an iOS runner reply becomes U+FFFD (2026-12-03, amends D802)
+
+**Found.** iOS cuts an accessibility value at 512 UTF-16 units, also between the two halves of an emoji. Foundation then encodes nothing (`NSJSONSerialization` returns nil, error 3852, macOS 27), the runner sent an empty frame, and every XCTest read of that screen failed as `disconnected` until the field closed.
+
+**Choice.** When a reply cannot be encoded, each lone half of a pair becomes U+FFFD, one UTF-16 unit for one, so a cut value still has 512 units and D802 still marks it as cut. A value is never shortened to 511.
+
+**Proof.** `ios-runner/tests/test_server.py` `test_a_value_cut_inside_an_emoji_arrives_as_512_units_ending_in_a_replacement`, red then green on the Mac mini. Live (iOS 26.5 Simulator): 511 letters, an emoji and two letters typed into a multiline field read back through XCTest as 512 units ending in U+FFFD. The accessibility translator's route (D156) hands over the whole value, 515 units, so it needed nothing.
+
+## D846. A runner start keeps reading the Simulator's state until the runner answers (2026-12-03, amends D797)
+
+**Found** (iOS 26.5 Simulator, Mac mini). D797 reads the state before the runner build, and a shutdown during that build passed it. 3 s into a build of about 3 s, `xcrun simctl shutdown`: `test-without-building` started while the Simulator was `Shutting Down`, booted it again once it was off, and about 19 s later the read failed with `the runner exited (exit status: 65) before answering`. 2 of 2. D797 had named only a shutdown while `xcodebuild` was starting.
+
+**Choice.** While a runner start waits for the runner to answer, the state is read once a second, and once more when `xcodebuild` ends; `Shutting Down` or `Shutdown` ends the `xcodebuild` and answers `disconnected`.
+
+**Rejected.** One more read right before `test-without-building`: in 1 round of 3 the shutdown was asked 40 ms before the spawn, the state still read `Booted`, and the Simulator was booted again.
+
+**Proof.** Live, no unit test: a start needs a real `xcodebuild`. Shutdowns 2.8, 3.0, 3.4, 4.5 and 6.0 s into a first read of a new home: each read answered `disconnected` and the Simulator stayed `Shutdown` for the 25 s watched.
+
+## D847. A screen that changed size is told in full (2026-12-03, amends D78)
+
+**Found** (iOS 26.5 Simulator, Mac mini). `press landscape` in Maps answered `ok pressed landscape` and three changed lines: nothing said the screen was now 874x402, which D78 promised. With a screen whose elements all read alike, the reply said nothing changed, and `press landscape` would add that the screen did not turn.
+
+**Choice.** A reply after an action is a full view, with its device line, whenever the screen's size differs from the one last told; no earlier screen is offered as `back` across it. Waits and the other readers of a diff are as before.
+
+**Proof.** `daemon::a_screen_that_turned_is_told_in_full_with_its_new_size`, red then green.
+
+## D848. A read that loses an element of an alert is made again (2026-12-03)
+
+**Found** (new iPhone 17 Pro Simulator, iOS 26.5, Mac mini). The first `launch Calendar` answered `connection error: runner tree: Failed to get matching snapshot: No matches found for Element at index 2` although Calendar was up with its notification prompt. The runner reads SpringBoard's alerts one element query at a time, so a prompt that changes between two fails the whole read. 1 time; 4 more first launches on the erased Simulator answered.
+
+**Choice.** That error joins the ones a read waits through while an app is not readable yet, for the same 5 s (15 s after a launch).
+
+**Proof.** `map::tests::a_read_of_an_app_that_starts_or_crashed_is_told_apart_from_a_lost_runner` with the observed text, red then green. The live race did not come back.
+
+## D849. iOS 27 Simulators: a translator read right after a boot leaves it with no front app (seen 2026-12-03, not changed)
+
+**Found** (`xcrun simctl boot` then `bootstatus`, iPhone 17 Pro, iOS 27.0, MacBook, load 3 to 13). Asked as soon as `bootstatus` returned, the accessibility translator (D156) answered `no frontmost application` then and for as long as asked: 91 s in 3 of 3 boots with one `simio`, 60 s with a new process for each ask, and at 40 and 60 s after one early ask in 2 of 2. With the first ask at 10 s or 20 s after `bootstatus` it answered, 4 of 4. Nothing tried afterwards repaired it: the accessibility notification, each of the three accessibility keys off and on, launching Settings. So a first `snapshot` there takes about 25 s (D795's 10 s, then the runner) and the session stays on XCTest, which reads normally. D795 does not help on iOS 27; D797, D844 and D846 held there.
+
+**Not changed.** Waiting before the first ask needs a measure of how old a boot is and a safe age under load; one quiet MacBook does not give it.
+
+**Reopen if** a signal that the translator is ready is found, or the age is measured under load.
