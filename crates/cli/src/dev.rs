@@ -13,7 +13,7 @@ use crate::commands::{Globals, Replay, put_display};
 use crate::daemon::socket;
 use crate::paths;
 use phonedriver_core::element::Element;
-use phonedriver_core::render::{plural, quote};
+use phonedriver_core::render::{json_safe, plural, quote};
 
 const POLL: Duration = Duration::from_millis(100);
 
@@ -477,7 +477,7 @@ impl Dev {
             first: !self.once,
         };
         let say = |round: &Round| match g.json {
-            true => println!("{}", round.json(&name)),
+            true => println!("{}", json_safe(&round.json(&name).to_string())),
             false => println!("{}", round.show(&name)),
         };
         if self.once {
