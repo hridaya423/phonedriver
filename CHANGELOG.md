@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`type --into` and `clear` reach a field half under a system bar** (Android, D833): both tapped the field's middle, under the status bar or on the navigation bar, and refused (`did not take focus`, `another app took the screen`). The tap now keeps out of the gesture areas as `tap` does.
 - **`location` and `network offline` say they need a newer Android** (API 26, D832): they answered `connection error` with a hint to run `doctor`, one saying the phone may refuse mock locations, and `location` left the shell allowed to mock them.
 - **`demo on` is refused on Android 8, where it could not be checked or undone** (API 26, D831): it dressed the bar, failed with `connection error: demo: the device said`, and left a record that `demo off` could never clear.
 - **`network` on Android 8 lists the networks that are up** (API 26, D830): it answered `no network is up` with Wi-Fi and cellular connected, because that release writes a network's state in another form.

@@ -9287,3 +9287,15 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Evidence.** Red then green: `device::tests::lost_runner::stopping_an_app_on_a_phone_asks_the_runner_to_end_it` failed with `Unsupported`, and `daemon::a_restart_whose_stop_fails_does_not_say_the_app_was_restarted` got `restarted Calculator` (win-pc). On the test iPhone (13 Pro Max, iOS 27.0.1), runner tier: 10 of 10 `launch --restart` added a `launch` line to the testbed's log (10 new lines). `apps stop` twice, the second with the app already gone, answered `ok stopped Testbed` both times, and the next `launch` logged a new process.
 
 **Limits.** `apps clear`, `uninstall` and `install` stay unimplemented on a physical iPhone.
+
+## D833. The tap that focuses a field for `type --into` and `clear` keeps out of the gesture areas (2026-12-03, amends D264)
+
+**Asked** (after D851 on iOS): does a field half under the status bar or the navigation bar get the text meant for it, and can a reply say `verified` when it went elsewhere?
+
+**Observed** (API 37 emulator, 1080x2424 at 2.625; the testbed's `tab/edgebars` screen, edge to edge, a field and a button 48 dp tall with 30 dp under each bar). `tap` landed on every field and button, since D264 moves its point. `type --into` and `clear` tapped the element's middle. Gesture navigation, top field: refused, `did not take focus`, and the app got no touch. Three-button navigation: the same for the top field, and for the bottom one `another app took the screen (the home screen); nothing was sent`, the point being on the navigation bar's window. No text went to another field, and no reply said `verified` when it had. The iOS fault is not on Android: Android reports no system bars to the daemon, and a touch a bar takes reaches no view of the app.
+
+**Choice.** `Actor::focus_point` puts the point of both taps through `gesture::tap_clear`, as `tap` does, before the approval guard sees it. Where nothing of the element is outside an area, the point is kept and not refused as `tap` refuses it: in gesture navigation an app still gets a tap in the bottom area (the bottom field took its tap there before this change), and a field that does not take focus is already refused with nothing typed.
+
+**Limits.** `tap x,y` goes where it was told. A field wholly under the status bar is still refused as not taking focus, without saying that the bar covers it. iOS reports no gesture areas, so nothing changes there; D851 is its fix.
+
+**Proof.** `--test all daemon::text_and_clear_tap_a_field_half_under_a_system_bar_where_a_tap_would`, red first (`Point { x: 180.0, y: 30.0 }`). Live, gesture and three-button navigation, the build before and after on the same screen, judged by the app's own log of touches and of each field's text: the new build typed into and cleared the top and bottom fields (touch at y 182, and 2319 or 2274 px), `verified`; the old one refused the top field in both modes and the bottom field and its `clear` in three-button navigation. The old refusals repeated in a second pass. Guest load in the passes was 6 to 13; each result was the same below 8 and above 10.

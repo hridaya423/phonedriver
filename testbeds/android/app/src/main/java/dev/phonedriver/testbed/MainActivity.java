@@ -34,6 +34,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setOnApplyWindowInsetsListener(
                 (v, insets) -> {
+                    if ("edgebars".equals(current)) {
+                        v.setPadding(0, 0, 0, 0);
+                        return insets;
+                    }
                     v.setPadding(
                             insets.getSystemWindowInsetLeft(),
                             insets.getSystemWindowInsetTop(),
@@ -309,6 +313,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "edgeright": screen = Edges.screen(this, "right"); break;
             case "edgetop": screen = Edges.screen(this, "top"); break;
             case "edgebottom": screen = Edges.screen(this, "bottom"); break;
+            case "edgebars": screen = Edges.bars(this); break;
             case "hollow":
                 screen = new View(this);
                 panel = Screens.hollow(this, content);
@@ -318,6 +323,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         content.addView(screen, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
                 Gravity.TOP));
+        ((View) content.getParent()).requestApplyInsets();
         Events.emit(Events.put(Events.event("tab"), "name", tab));
     }
 }

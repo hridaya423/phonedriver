@@ -1466,12 +1466,13 @@ impl Actor {
                     "this device cannot set field values",
                 )?;
                 let r = self.resolve_target(s, &target).await?;
+                let at = self.focus_point(r.element.as_ref(), r.at).await?;
                 let secure = r.element.as_ref().is_some_and(is_secure);
                 let approved = self
-                    .guard_tap(s, &consent, &target, r.element.as_ref(), r.at)
+                    .guard_tap(s, &consent, &target, r.element.as_ref(), at)
                     .await?;
                 let started = self.begin_action();
-                device.gesture(gesture::tap(r.at, 1, None)).await?;
+                device.gesture(gesture::tap(at, 1, None)).await?;
                 device
                     .text(TextInput::SetValue(String::new()))
                     .await
@@ -1587,6 +1588,10 @@ impl Actor {
                             (focused(&now), None)
                         }
                     }
+                };
+                let tap_at = match tap_at {
+                    Some(at) => Some(self.focus_point(field.as_ref(), at).await?),
+                    None => None,
                 };
                 // A paste in hidden mode still raises the system's clipboard toast on the phone's own screen ("Settings
                 // is accessing the clipboard", HONOR X8, Android 13), so a native field there is set instead. A web
@@ -2427,8 +2432,6 @@ impl Actor {
             .map_or(Size { w: 0.0, h: 0.0 }, Live::screen)
     }
 
-    /// The system's gesture areas, read at the call's first drag or tap and kept for the rest of it (D264): the
-    /// navigation state cannot usefully change within one call, and reading it costs 14 to 22 ms on an emulator.
     /// The refusal for an element the system's gesture area covers whole: a tap there can be taken as Home, Back or
     /// the notification shade, so it says where the element is and which way to scroll it clear.
     fn under_gesture_area(&self, e: &Element) -> Error {
@@ -2444,6 +2447,8 @@ impl Actor {
         }
     }
 
+    /// The system's gesture areas, read at the call's first drag or tap and kept for the rest of it (D264): the
+    /// navigation state cannot usefully change within one call, and reading it costs 14 to 22 ms on an emulator.
     pub(super) async fn zones(&mut self) -> Result<Vec<Rect>, Error> {
         if let Some(zones) = &self.zones {
             return Ok(zones.clone());
@@ -2453,6 +2458,17 @@ impl Actor {
         self.lap("zones", t);
         self.zones = Some(zones.clone());
         Ok(zones)
+    }
+
+    /// Where the tap goes that gives `e` focus for `type --into` and `clear`: out of a system gesture area, as `tap`
+    /// moves (decisions D264 and D833). `at` is kept where nothing of `e` is out of one: an app may still get a touch
+    /// there, and a field that does not take focus is refused.
+    async fn focus_point(&mut self, e: Option<&Element>, at: Point) -> Result<Point, Error> {
+        let Some(e) = e else {
+            return Ok(at);
+        };
+        let zones = self.zones().await?;
+        Ok(gesture::tap_clear(e.bounds, at, &zones).unwrap_or(at))
     }
 
     /// `area` less the system's gesture areas along `direction` (decision D264), so a drag phonedriver computes

@@ -10478,6 +10478,43 @@ fn inside(z: &Rect, p: Point) -> bool {
     p.x >= z.x && p.x <= z.x + z.w && p.y >= z.y && p.y <= z.y + z.h
 }
 
+/// A field with `top` to `top + 60` of an 800-point screen, whose bars take the first and the last 40 points.
+fn field_at(top: u32) -> RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"","desc":"Field","b":[0,{top},360,{}],"f":"vVeE","a":["tap","set_text"]}}]}}"#,
+        top + 60
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn text_and_clear_tap_a_field_half_under_a_system_bar_where_a_tap_would() {
+    let bars = [0.0, 760.0].map(|y| Rect {
+        x: 0.0,
+        y,
+        w: 360.0,
+        h: 40.0,
+    });
+    for (top, clear) in [(0, 40.0..60.0), (740, 740.0..760.0)] {
+        for action in [
+            json!({"kind": "type", "text": "hi", "into": {"ref": "e1"}}),
+            json!({"kind": "clear", "target": {"ref": "e1"}}),
+        ] {
+            let (source, fake) = FakeSource::with(vec![field_at(top)]);
+            fake.set_gesture_zones(&bars);
+            let (d, _home) = daemon(source);
+            ok(&d, "default", "snapshot", json!({})).await;
+            let _ = d
+                .call("default", "act", json!({ "action": action.clone() }))
+                .await;
+            let first = starts(&fake)[0];
+            assert!(clear.contains(&first.y), "{action}: {first:?}");
+        }
+    }
+}
+
 /// Decision D264: on the API 37 emulator with gesture navigation a 200-point strip against the right edge had its
 /// first drag of the search go down at x 391 of 411, inside the 30-point Back area, and Back took the app away.
 #[tokio::test(start_paused = true)]
