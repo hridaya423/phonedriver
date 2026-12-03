@@ -9578,3 +9578,11 @@ On the test iPhone (13 Pro Max, iOS 27.0.1, cable, nothing installed but the tes
 *Checks.* `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo clippy --locked -p phonedriver --no-default-features --all-targets -- -D warnings` clean on the mini; `cargo fmt --all --check` clean. Whole runs skipped (owner's deadline). Guard and secrets paths not touched.
 
 **2026-12-03, combined run before the last fixes** (hunt-ios rounds 22 to 24, D939 and the Honor proofs, coredevice-8, the cover hint) on aa71f291: `bash .context/v2/farm-test.sh pre1930`: win-pc 2,915 passed, 0 failed (both clippys, SDK tools 4/0, sdk-ts 59/0, sdk-py 60); mini 2,520 passed, 0 failed, clippy clean; packaging 20/0; fmt clean. Merged after it: D925 (agent: ios lib 356/0, daemon 425/0, both clippys) and the Compose deadline with Compose source lines switched off for 0.2.0 (agent: sight and native tests, both clippys); the final combined run covers them.
+
+**2026-12-03, macOS CI timing tests measured against themselves (D899).** Branch v5/ci-mac from v0.2.0 0962eac1. CI run 47177666126 (macos-latest) failed the growth test (43 ms for 2,500, 1.61 s for 10,000) and the slow-match test ("the device answers again at once").
+
+*Growth.* The mini shows no superlinear step on macOS: 10 interleaved rounds, 2,500 groups 8.15 to 18.2 ms (fastest 8.15), 10,000 groups 36.5 to 37.8 ms (fastest 36.5), 4.5 times. The test now runs small and large in turns, 5 rounds, and compares the fastest of each; the factor stays under 8. Starved on win-pc's WSL (core 0, 2 busy loops, 20 runs): new 20 passed, old 20 passed. A steady load slows both sizes alike, so this setup does not reproduce CI's failure; the change guards against a neighbour that loads the runner during only the large runs.
+
+*Slow match.* The plain snapshot after the limit is held to the same snapshot's time taken before the source read (after one warm-up snapshot), plus 1 s, instead of a fixed 2 s. Starved, 20 runs each on this code: new test 20 passed, 0 failed; the merged test 10 passed, 10 failed ("the device answers again at once"). Under starvation the plain snapshot is slow before the read as well, so nothing holds the actor after the deadline. Mini: 3 of 3 passed (6.59 s), android `compose::` 17 passed.
+
+*Checks.* Both clippys clean on the mini; `cargo fmt --all --check` clean.
