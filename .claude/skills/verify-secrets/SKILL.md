@@ -268,3 +268,5 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 
 2026-12-03, `hunt-android` (D829): `commands.rs` `read_secret` reads past an empty `PHONEDRIVER_SECRET` to stdin; nothing new is written or replied. `--test all -- cli:: secret` passed on win-pc.
 
+
+2026-12-03, `hunt-android` (D833): the `Type` arm moves the point of its focus tap out of the gesture areas (`actor/act.rs`: `focus_point`); what is typed, withheld and refused is unchanged. `--test all secret_property::` passed on win-pc (the exposed-run property in a second run with `--test-threads=4`, the first meeting os error 1450). No break run. The sync commit is not moved.
