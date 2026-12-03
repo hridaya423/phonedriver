@@ -9753,3 +9753,9 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Choice.** `launch` (and `launch` with `url`) asks as they do, on both protocols. After an allow it is not sent again: the app is up, and launching a running app neither shows its first page to the orders (D176) nor leaves an opened link unrepeated. The one thing the person was asked about is tapped, as `tap` would, with that approval (D560, D825) and the same orders for what comes after. A decline taps nothing.
 
 **Limits.** `launch` with `path` does not ask, as `replay` does not: sending it again would repeat the path's steps, and one tap would not finish it. Its reply keeps the refusal and its hint.
+
+## D927. Every call that may change the device is counted, so that a cut one is not sent again (2026-12-03, amends D821)
+
+**Found.** D821 runs a cut call again when the input counter did not move. `record start`, `record stop`, `demo`, `env`, `snapshot rm` and `profile rm` reached the device past the counter, as did saving a snapshot or an app's data and `perf` with a reset, so each could be sent twice.
+
+**Choice.** Each of them is counted. They are not made to refuse after a stop, which they did not before: ending a recording or putting an app back has to work then. A test reads the wrapper and fails for any call that is neither counted nor on its list of calls that may be sent again.

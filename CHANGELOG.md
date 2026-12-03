@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A cut `record`, `demo`, `env`, `snapshot rm` or `profile rm` is no longer sent again** (D927).
 - **An MCP `launch` whose standing order needs approval now asks you** (D926): it answered `needs the human's approval` without asking. An allow taps that button and does not launch again.
 - **A link whose app crashes at start answers in about 3 s** (Android, D912): `open` waited the 10 s that app is given to draw, then named the crash.
 - **A crash a tap had named is no longer claimed by the next `open`** (Android with `PHONEDRIVER_CRASH_PUSH=1`, D911): a link opened right after said that the app stopped during the `open`.
