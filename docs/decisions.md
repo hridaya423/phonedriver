@@ -10601,3 +10601,11 @@ A failed `assert` (exit 6) ended `diff-builds` with `step 4 of 6 failed` and no 
 **Choice.** `Remove` or `Erase` followed by `filter(s)`, `tag(s)`, `coupon(s)`, `promo` or `drawing`, or either verb directly before a `#` word, is not held. `Delete` before the same words still is. D960 rejected a list of the nouns that are held; this is a short list of exceptions, and a noun not on it is held as before.
 
 **Proof.** Red then green: `guard::tests::removing_a_filter_or_erasing_a_drawing_is_not_held_as_delete`.
+
+## D1014. With Compose lines off, nothing is spent on them (2026-12-03, extends D908)
+
+**Found.** With `native::COMPOSE_LINES` false, `snapshot --source` and `where` still ran `grep` over `/proc/net/unix` for readers that cannot be used, and reading an APK unpacked every `classes*.dex` whole and hashed its packages for a value nothing read.
+
+**Choice.** `compose_changes` answers `None` at once. An APK's code is searched for `AndroidComposeView` a 64 KiB buffer at a time and only up to the first dex that names it; whether the app uses Compose is still needed, to keep id-less layout views out (D910). Packages are hashed only when Compose lines are on.
+
+**Proof.** Red then green: `device::compose_changes_tests::with_compose_lines_off_the_device_is_not_asked_for_readers`, `native::tests::with_compose_lines_off_no_package_of_the_code_is_hashed`; `compose_named_across_two_reads_of_a_dex_is_found`.

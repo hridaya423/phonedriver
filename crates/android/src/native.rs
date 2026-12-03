@@ -34,8 +34,8 @@ const LIBRARY: [&str; 12] = [
     "androidx_",
 ];
 
-/// What an APK says about the app's views: its layouts, whether it carries Compose, and the package hashes of its
-/// own code (decision D867).
+/// What an APK says about the app's views: its layouts, whether it carries Compose, and, while Compose lines are on,
+/// the package hashes of its own code (decision D867).
 struct Parsed {
     views: Vec<LayoutView>,
     compose: bool,
@@ -100,6 +100,24 @@ async fn apk(adb: &Adb, serial: &str, app: &str) -> Result<Read> {
 
 const COMPOSE_VIEW: &[u8] = b"Landroidx/compose/ui/platform/AndroidComposeView;";
 
+/// Whether `needle` is in what `from` reads, held a buffer at a time.
+fn mentions(from: &mut impl std::io::Read, needle: &[u8]) -> std::io::Result<bool> {
+    let mut buf = vec![0; 64 << 10];
+    let mut kept = 0;
+    loop {
+        let read = from.read(&mut buf[kept..])?;
+        if read == 0 {
+            return Ok(false);
+        }
+        let held = kept + read;
+        if buf[..held].windows(needle.len()).any(|w| w == needle) {
+            return Ok(true);
+        }
+        kept = held.min(needle.len() - 1);
+        buf.copy_within(held - kept..held, 0);
+    }
+}
+
 fn parse(apk: &[u8]) -> std::result::Result<Parsed, String> {
     let views = layouts::read(apk)?;
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(apk)).map_err(|e| e.to_string())?;
@@ -112,8 +130,15 @@ fn parse(apk: &[u8]) -> std::result::Result<Parsed, String> {
     let mut compose = false;
     let mut packages = HashSet::new();
     for name in names {
-        let mut dex = Vec::new();
         let mut entry = zip.by_name(&name).map_err(|e| e.to_string())?;
+        if !COMPOSE_LINES {
+            compose = mentions(&mut entry, COMPOSE_VIEW).map_err(|e| e.to_string())?;
+            if compose {
+                break;
+            }
+            continue;
+        }
+        let mut dex = Vec::new();
         std::io::Read::read_to_end(&mut entry, &mut dex).map_err(|e| e.to_string())?;
         compose |= dex.windows(COMPOSE_VIEW.len()).any(|w| w == COMPOSE_VIEW);
         crate::compose::dex_packages(&dex, &mut packages);
@@ -415,6 +440,54 @@ mod tests {
         assert!(s.note.is_none());
         let first = s.made.iter().position(|m| m.boxed).unwrap();
         assert_eq!(s.made[first + 1].parent, Some(first));
+    }
+
+    /// A dex whose one type is `class`, with `tail` after its string.
+    fn dex(class: &str, tail: &[u8]) -> Vec<u8> {
+        let mut dex = vec![0u8; 0x78];
+        for (at, word) in [(0x3C, 0x70u32), (0x40, 1), (0x44, 0x74), (0x70, 0x78)] {
+            dex[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        dex.push(class.len() as u8);
+        dex.extend_from_slice(class.as_bytes());
+        dex.push(0);
+        dex.extend_from_slice(tail);
+        dex
+    }
+
+    fn with_dex(dex: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let apk = include_bytes!("../tests/fixtures/views/views.apk");
+        let mut zip = zip::ZipWriter::new_append(std::io::Cursor::new(apk.to_vec())).unwrap();
+        zip.start_file("classes9.dex", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(dex).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn with_compose_lines_off_no_package_of_the_code_is_hashed() {
+        let dex = dex("Lcom/example/shop/Main;", COMPOSE_VIEW);
+        let mut packages = HashSet::new();
+        crate::compose::dex_packages(&dex, &mut packages);
+        assert!(packages.contains("com.example.shop"), "{packages:?}");
+        let parsed = parse(&with_dex(&dex)).unwrap();
+        assert!(parsed.compose);
+        assert!(parsed.own.is_empty(), "{:?}", parsed.own);
+    }
+
+    #[test]
+    fn compose_named_across_two_reads_of_a_dex_is_found() {
+        for before in [0, (64 << 10) - 10, (128 << 10) + 3] {
+            let mut tail = vec![0u8; before];
+            tail.extend_from_slice(COMPOSE_VIEW);
+            assert!(
+                parse(&with_dex(&dex("La/B;", &tail))).unwrap().compose,
+                "{before}"
+            );
+        }
+        let cut = &COMPOSE_VIEW[..COMPOSE_VIEW.len() - 1];
+        assert!(!parse(&with_dex(&dex("La/B;", cut))).unwrap().compose);
     }
 
     #[test]
