@@ -536,7 +536,8 @@ async fn launch_new(adb: &Adb, serial: &str, boot: Option<&str>) -> Result<Launc
 }
 
 pub async fn write_frame<W: AsyncWrite + Unpin>(s: &mut W, v: &Value) -> Result<()> {
-    let mut msg = vec![0u8; 4];
+    let mut msg = Vec::with_capacity(256);
+    msg.extend_from_slice(&[0u8; 4]);
     serde_json::to_writer(&mut msg, v)
         .map_err(|e| transport(format!("cannot encode a frame: {e}")))?;
     let length = (msg.len() - 4) as u32;

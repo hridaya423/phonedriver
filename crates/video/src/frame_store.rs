@@ -204,6 +204,14 @@ impl FrameStore {
             _ => (h, w),
         };
         let (cols, rows) = (shown_w / b, shown_h / b);
+        if w == 0 || h == 0 || cols == 0 || rows == 0 {
+            return Picture {
+                luma: Vec::new(),
+                cols,
+                rows,
+                sample_pt: b as f32 / self.pixels_per_point(frame),
+            };
+        }
         let area = (b * b) as u32;
         let mut sums = vec![0u32; cols * rows];
         let y = &frame.y;
@@ -336,7 +344,12 @@ impl FrameStore {
             if recent.len() == RECENT {
                 recent.pop_front();
             }
-            recent.push_back(r);
+            if recent.back().is_some_and(|last| last.seq > r.seq) {
+                let idx = recent.partition_point(|f| f.seq < r.seq);
+                recent.insert(idx, r);
+            } else {
+                recent.push_back(r);
+            }
         }
         self.tx.send_replace(r);
         r
