@@ -1865,7 +1865,7 @@ mod tests {
         assert_eq!(made[1]["p"], 0, "the search field is not");
 
         let tree =
-            crate::map::raw_tree(&json!({"nodes": made}), Size { w: 375.0, h: 812.0 }).unwrap();
+            crate::map::raw_tree(json!({"nodes": made}), Size { w: 375.0, h: 812.0 }).unwrap();
         assert!(tree.windows.iter().any(|w| w.kind == "input_method"));
         assert!(tree.nodes.iter().all(|n| n.class != "XCUIElementTypeKey"));
     }

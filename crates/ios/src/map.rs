@@ -17,10 +17,12 @@ pub fn screen_of(reply: &Value) -> Option<Size> {
 
 /// The runner reports one foreground app and no windows, so the app becomes the application window and the
 /// on-screen keyboard, when present, the input-method window the header and reading order look for.
-pub fn raw_tree(reply: &Value, screen: Size) -> Result<RawTree, Error> {
-    let mut wire = reply.clone();
-    tidy(&mut wire);
-    let mut tree = RawTree::from_ios_value(&wire).map_err(|e| Error::Transport {
+pub fn raw_tree(mut reply: Value, screen: Size) -> Result<RawTree, Error> {
+    let views = input_views(&reply);
+    tidy(&mut reply);
+    let package = reply["app"]["bundle_id"].as_str().map(str::to_string);
+    let alerts = reply.get_mut("alerts").map(Value::take);
+    let mut tree = RawTree::from_ios_value(reply).map_err(|e| Error::Transport {
         detail: format!("the runner sent a snapshot that does not parse: {e}"),
     })?;
     let full = Rect {
@@ -33,19 +35,19 @@ pub fn raw_tree(reply: &Value, screen: Size) -> Result<RawTree, Error> {
         title: None,
         id: 0,
         kind: "application".into(),
-        package: reply["app"]["bundle_id"].as_str().map(str::to_string),
+        package,
         layer: 0,
         bounds: full,
     });
     off_with_their_row(&mut tree, full);
-    add_alerts(&mut tree, reply)?;
+    add_alerts(&mut tree, alerts)?;
     if let Some(k) = tree
         .nodes
         .iter()
         .find(|n| n.role == Role::Keyboard && n.bounds.y < screen.h)
     {
         let glass = k.bounds.y - KEYBOARD_GLASS;
-        let top = input_view_top(reply, k.bounds.y)
+        let top = input_view_top(&views, k.bounds.y)
             .map_or(glass, |view| view.min(glass))
             .max(0.0);
         tree.windows.push(RawWindow {
@@ -92,35 +94,42 @@ fn off_with_their_row(tree: &mut RawTree, screen: Rect) {
 /// but a tap there lands on the panel.
 const KEYBOARD_GLASS: f32 = 18.0;
 
-/// The top of the keyboard's `inputView`, the container of its keys and of the bar of suggestions and AutoFill on
-/// them: a touch there goes to the keyboard, and `tidy` drops it with the keyboard's window. The container started at
-/// y 539 over keys from 583 on an iOS 26.5 Simulator and at 546 over keys from 590 on iOS 27.0, where the bar's own
-/// identifier was not the same in two reads (decision D886).
-fn input_view_top(reply: &Value, keys_top: f32) -> Option<f32> {
+/// The top and bottom of each `inputView`, read before `tidy` drops it with the keyboard's window.
+fn input_views(reply: &Value) -> Vec<(f32, f32)> {
     reply["nodes"]
-        .as_array()?
-        .iter()
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter(|n| n["id"] == "inputView")
-        .filter_map(|n| {
-            let (top, bottom) = (n["b"][1].as_f64()? as f32, n["b"][3].as_f64()? as f32);
-            (top < keys_top && bottom > keys_top).then_some(top)
-        })
+        .filter_map(|n| Some((n["b"][1].as_f64()? as f32, n["b"][3].as_f64()? as f32)))
+        .collect()
+}
+
+/// The top of the keyboard's `inputView`, the container of its keys and of the bar of suggestions and AutoFill on
+/// them: a touch there goes to the keyboard. The container started at y 539 over keys from 583 on an iOS 26.5
+/// Simulator and at 546 over keys from 590 on iOS 27.0, where the bar's own identifier was not the same in two reads
+/// (decision D886).
+fn input_view_top(views: &[(f32, f32)], keys_top: f32) -> Option<f32> {
+    views
+        .iter()
+        .filter(|(top, bottom)| *top < keys_top && *bottom > keys_top)
+        .map(|(top, _)| *top)
         .min_by(f32::total_cmp)
 }
 
 /// SpringBoard's alerts (permission prompts, "Allow Paste") come in `alerts`, one node list each, because the
 /// foreground app's snapshot does not hold them. Each becomes a window of kind `alert` in front of the app.
-fn add_alerts(tree: &mut RawTree, reply: &Value) -> Result<(), Error> {
-    let Some(alerts) = reply["alerts"].as_array() else {
+fn add_alerts(tree: &mut RawTree, alerts: Option<Value>) -> Result<(), Error> {
+    let Some(Value::Array(alerts)) = alerts else {
         return Ok(());
     };
     let mut windows = Vec::new();
     let mut front: Vec<RawNode> = Vec::new();
-    for (k, nodes) in alerts.iter().enumerate() {
-        let part =
-            RawTree::from_ios_value(&json!({"nodes": nodes})).map_err(|e| Error::Transport {
-                detail: format!("the runner sent an alert that does not parse: {e}"),
-            })?;
+    for (k, nodes) in alerts.into_iter().enumerate() {
+        let alert = Value::Object([("nodes".to_string(), nodes)].into_iter().collect());
+        let part = RawTree::from_ios_value(alert).map_err(|e| Error::Transport {
+            detail: format!("the runner sent an alert that does not parse: {e}"),
+        })?;
         let Some(first) = part.nodes.first() else {
             continue;
         };
@@ -900,6 +909,28 @@ mod tests {
     /// Settings > General > Language & Region > Add Language on an iOS 26.5 Simulator: XCTest marks a cell below the
     /// screen invisible, and puts what the cell holds at the list's top left corner, marked visible.
     #[test]
+    fn a_reply_s_words_are_moved_into_the_tree_and_not_copied() {
+        let reply = json!({
+            "app": {"bundle_id": "dev.example"},
+            "nodes": [{"p": -1, "cls": "XCUIElementTypeApplication", "text": "the app's label", "b": [0, 0, 402, 874], "f": "vVe"}],
+            "alerts": [[{"p": -1, "cls": "XCUIElementTypeAlert", "text": "an alert's words", "b": [0, 0, 10, 10], "f": "vVe"}]],
+        });
+        let at = |v: &Value| v.as_str().unwrap().as_ptr();
+        let alert = at(&reply["alerts"][0][0]["text"]);
+        let label = at(&reply["nodes"][0]["text"]);
+        let tree = raw_tree(reply, Size { w: 402.0, h: 874.0 }).unwrap();
+        let mut kept = Vec::new();
+        for n in &tree.nodes {
+            if let Some(label) = &n.label {
+                kept.push(label.as_ptr());
+            }
+        }
+        assert_eq!(kept, [alert, label]);
+        assert_eq!(tree.windows.len(), 2);
+        assert_eq!(tree.windows[1].package.as_deref(), Some("dev.example"));
+    }
+
+    #[test]
     fn what_a_row_off_the_screen_holds_is_off_the_screen() {
         let node = |p: i32, cls: &str, text: Option<&str>, b: [f32; 4], f: &str| {
             let mut n = json!({"p": p, "cls": format!("XCUIElementType{cls}"), "b": b, "f": f});
@@ -926,7 +957,7 @@ mod tests {
                 node(8, "StaticText", Some("Italian"), [36.0, 858.0, 366.0, 878.0], "vVe"),
             ]
         });
-        let tree = raw_tree(&reply, Size { w: 402.0, h: 874.0 }).unwrap();
+        let tree = raw_tree(reply, Size { w: 402.0, h: 874.0 }).unwrap();
         let labels: Vec<_> = phonedriver_core::prune::prune(&tree)
             .iter()
             .filter_map(|n| n.label.clone())
@@ -1151,17 +1182,17 @@ mod tests {
     #[test]
     fn the_status_bar_springboard_reported_is_kept_with_the_tree() {
         let mut reply: Value = serde_json::from_str(TESTBED_MAIN).unwrap();
-        assert_eq!(raw_tree(&reply, SCREEN).unwrap().status_bar, None);
+        assert_eq!(raw_tree(reply.clone(), SCREEN).unwrap().status_bar, None);
         reply["bar"] = json!(62);
-        assert_eq!(raw_tree(&reply, SCREEN).unwrap().status_bar, Some(62.0));
+        assert_eq!(raw_tree(reply, SCREEN).unwrap().status_bar, Some(62.0));
     }
 
     #[test]
     fn a_tree_the_runner_could_not_read_whole_is_marked_cut() {
         let mut reply: Value = serde_json::from_str(TESTBED_MAIN).unwrap();
-        assert!(!raw_tree(&reply, SCREEN).unwrap().cut);
+        assert!(!raw_tree(reply.clone(), SCREEN).unwrap().cut);
         reply["cut"] = json!(true);
-        assert!(raw_tree(&reply, SCREEN).unwrap().cut);
+        assert!(raw_tree(reply, SCREEN).unwrap().cut);
     }
 
     #[test]
@@ -1184,7 +1215,7 @@ mod tests {
         }));
         let listed = |bundle: &str| {
             let reply = json!({"app": {"bundle_id": bundle, "pid": 1}, "nodes": nodes, "alerts": [prompt(-1)]});
-            let tree = raw_tree(&reply, SCREEN).unwrap();
+            let tree = raw_tree(reply, SCREEN).unwrap();
             phonedriver_core::prune::prune(&tree)
                 .iter()
                 .filter(|n| n.label.as_deref() == Some("Don’t Allow"))
@@ -1206,7 +1237,7 @@ mod tests {
             {"p": 0, "cls": "XCUIElementTypeStaticText", "text": "Allow “Testbed” to use your location?", "b": [60, 310, 340, 350], "f": "vVe"},
             {"p": 0, "cls": "XCUIElementTypeButton", "text": "Allow While Using App", "b": [60, 420, 340, 460], "f": "vVe", "a": ["tap"]}
         ]]);
-        let tree = raw_tree(&reply, SCREEN).unwrap();
+        let tree = raw_tree(reply, SCREEN).unwrap();
         assert_eq!(tree.windows[0].kind, "alert");
         assert_eq!(tree.windows[1].kind, "application");
         let alerts = phonedriver_core::alert::find(&tree, SCREEN);
@@ -1229,7 +1260,7 @@ mod tests {
     #[test]
     fn the_foreground_app_becomes_the_application_window() {
         let reply: Value = serde_json::from_str(TESTBED_MAIN).unwrap();
-        let tree = raw_tree(&reply, SCREEN).unwrap();
+        let tree = raw_tree(reply, SCREEN).unwrap();
         assert_eq!(tree.windows.len(), 1);
         assert_eq!(tree.windows[0].kind, "application");
         assert_eq!(
@@ -1245,7 +1276,7 @@ mod tests {
             {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
             {"p": 0, "cls": "XCUIElementTypeKeyboard", "b": [0, 574, 402, 874], "f": "vVe"}
         ]});
-        let tree = raw_tree(&reply, SCREEN).unwrap();
+        let tree = raw_tree(reply, SCREEN).unwrap();
         let kb = tree
             .windows
             .iter()
@@ -1264,7 +1295,7 @@ mod tests {
             {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
             {"p": 0, "cls": "XCUIElementTypeKeyboard", "b": [0, 952, 402, 1203], "f": "vVe"}
         ]});
-        let tree = raw_tree(&reply, SCREEN).unwrap();
+        let tree = raw_tree(reply, SCREEN).unwrap();
         assert!(tree.windows.iter().all(|w| w.kind != "input_method"));
     }
 
@@ -1274,7 +1305,7 @@ mod tests {
             {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
             {"p": 0, "cls": "XCUIElementTypeKeyboard", "b": [0, 583, 402, 816], "f": "vVe"}
         ]});
-        let tree = raw_tree(&reply, SCREEN).unwrap();
+        let tree = raw_tree(reply, SCREEN).unwrap();
         let kb = tree
             .windows
             .iter()
@@ -1300,7 +1331,7 @@ mod tests {
             {"p": 0, "cls": "XCUIElementTypeButton", "text": "OK", "a": ["tap"], "b": [10, 500, 110, 540], "f": "vVe"},
             {"p": 4, "cls": "XCUIElementTypeButton", "text": "OK", "a": ["tap"], "b": [10, 500, 110, 540], "f": "vVe"}
         ]});
-        let tree = raw_tree(&reply, SCREEN).unwrap();
+        let tree = raw_tree(reply, SCREEN).unwrap();
         let classes: Vec<&str> = tree.nodes.iter().map(|n| n.class.as_str()).collect();
         assert_eq!(
             classes
@@ -1338,7 +1369,7 @@ mod tests {
 
     #[test]
     fn the_keyboard_window_is_one_keyboard_node_without_keys_or_accessory_buttons() {
-        let tree = raw_tree(&keyboard_reply(), SCREEN).unwrap();
+        let tree = raw_tree(keyboard_reply(), SCREEN).unwrap();
         let roles: Vec<Role> = tree.nodes.iter().map(|n| n.role).collect();
         assert_eq!(
             roles.iter().filter(|r| **r == Role::Keyboard).count(),
@@ -1382,7 +1413,7 @@ mod tests {
             "b": [0, 539, 134, 583], "f": "vVe"}));
         nodes.push(json!({
             "p": 11, "cls": "XCUIElementTypeOther", "id": "inputView", "b": [0, 583, 402, 816], "f": "vVe"}));
-        let tree = raw_tree(&reply, SCREEN).unwrap();
+        let tree = raw_tree(reply, SCREEN).unwrap();
         let kb = tree
             .windows
             .iter()
@@ -1497,7 +1528,7 @@ mod tests {
             {"p": 1, "cls": "XCUIElementTypeCell", "text": "Row", "a": ["tap"], "b": [0, 100, 402, 150], "f": "vVe"},
             {"p": 1, "cls": "XCUIElementTypeOther", "text": bar, "sd": percent, "b": [369, 62, 399, 791], "f": "vVe"}
         ]});
-        phonedriver_core::prune::prune(&raw_tree(&reply, SCREEN).unwrap())
+        phonedriver_core::prune::prune(&raw_tree(reply, SCREEN).unwrap())
     }
 
     #[test]
@@ -1531,7 +1562,7 @@ mod tests {
             nodes.push(json!({"p": 1, "cls": "XCUIElementTypeOther", "text": bar, "sd": "0%", "b": [369, 62, 399, 791], "f": "vVe"}));
         }
         let reply = json!({"app": {"bundle_id": "x", "pid": 1}, "nodes": nodes});
-        let tree = raw_tree(&reply, SCREEN).unwrap();
+        let tree = raw_tree(reply, SCREEN).unwrap();
         assert_eq!(tree.nodes[1].class, "XCUIElementTypeCollectionView");
         tree.nodes[1].actions
     }
@@ -1563,7 +1594,7 @@ mod tests {
             {"p": 4, "cls": "XCUIElementTypeOther", "b": [369, 62, 399, 791], "f": "vVe"},
             {"p": 0, "cls": "XCUIElementTypeButton", "text": "Done", "a": ["tap"], "b": [0, 300, 60, 340], "f": "vVe"}
         ]});
-        let tree = raw_tree(&reply, SCREEN).unwrap();
+        let tree = raw_tree(reply, SCREEN).unwrap();
         let labels: Vec<Option<&str>> = tree.nodes.iter().map(|n| n.label.as_deref()).collect();
         assert_eq!(labels, vec![None, None, Some("Done")]);
         assert_eq!(tree.nodes[1].parent, Some(0));
@@ -1579,7 +1610,7 @@ mod tests {
             {"p": 1, "cls": "XCUIElementTypeSwitch", "sd": "0", "a": ["tap"], "f": "vVec", "b": [305, 184, 368, 212]},
             {"p": 0, "cls": "XCUIElementTypeButton", "text": "Done", "a": ["tap"], "b": [0, 300, 60, 340], "f": "vVe"}
         ]});
-        let tree = raw_tree(&reply, SCREEN).unwrap();
+        let tree = raw_tree(reply, SCREEN).unwrap();
         let switches: Vec<_> = tree
             .nodes
             .iter()
@@ -1599,7 +1630,7 @@ mod tests {
             {"p": 0, "cls": "XCUIElementTypeButton", "id": "form.size", "text": "Size, Medium", "a": ["tap"], "f": "vVe", "b": [32, 332, 370, 366.33]},
             {"p": 1, "cls": "XCUIElementTypeStaticText", "text": "Medium", "f": "vVe", "b": [292, 339, 353.67, 359.33]}
         ]});
-        let tree = raw_tree(&reply, SCREEN).unwrap();
+        let tree = raw_tree(reply, SCREEN).unwrap();
         let menu = tree.nodes.iter().find(|n| n.role == Role::Button).unwrap();
         assert_eq!(menu.label.as_deref(), Some("Size, Medium"));
         assert!(
@@ -1729,7 +1760,7 @@ mod tests {
             {"p": 2, "cls": "XCUIElementTypeLink", "text": "\u{2039} Back", "a": ["tap"], "b": [16, 200, 80, 220], "f": "vVe"}
         ]});
         assert_eq!(
-            page_back(&raw_tree(&reply, SCREEN).unwrap()),
+            page_back(&raw_tree(reply, SCREEN).unwrap()),
             Some(Point { x: 48.0, y: 210.0 })
         );
         let none = json!({"app": {"bundle_id": "x", "pid": 1}, "nodes": [
@@ -1738,7 +1769,7 @@ mod tests {
             {"p": 0, "cls": "XCUIElementTypeWebView", "b": [0, 62, 402, 780], "f": "vVe"},
             {"p": 2, "cls": "XCUIElementTypeLink", "text": "Backpacks", "a": ["tap"], "b": [16, 100, 80, 120], "f": "vVe"}
         ]});
-        assert_eq!(page_back(&raw_tree(&none, SCREEN).unwrap()), None);
+        assert_eq!(page_back(&raw_tree(none, SCREEN).unwrap()), None);
     }
 
     #[test]
@@ -1750,13 +1781,13 @@ mod tests {
             {"p": 1, "cls": "XCUIElementTypeButton", "id": "BackButton", "text": "Level 1", "a": ["tap"], "b": [16, 62, 60, 106], "f": "vVe"},
             {"p": 0, "cls": "XCUIElementTypeButton", "text": "Elsewhere", "a": ["tap"], "b": [0, 300, 60, 340], "f": "vVe"}
         ]});
-        let tree = raw_tree(&reply, SCREEN).unwrap();
+        let tree = raw_tree(reply, SCREEN).unwrap();
         assert_eq!(back_button(&tree), Some(Point { x: 38.0, y: 84.0 }));
         let none = json!({"app": {"bundle_id": "x", "pid": 1}, "nodes": [
             {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
             {"p": 0, "cls": "XCUIElementTypeButton", "text": "Elsewhere", "a": ["tap"], "b": [0, 300, 60, 340], "f": "vVe"}
         ]});
-        assert_eq!(back_button(&raw_tree(&none, SCREEN).unwrap()), None);
+        assert_eq!(back_button(&raw_tree(none, SCREEN).unwrap()), None);
     }
 
     #[test]

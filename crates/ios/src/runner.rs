@@ -35,6 +35,10 @@ const POLL: Duration = Duration::from_millis(100);
 const CONNECT_WAIT: Duration = Duration::from_millis(300);
 const HELLO_WAIT: Duration = Duration::from_secs(2);
 const MAX_FRAME: usize = 64 << 20;
+/// The runner reads ahead (decision D671), so a frame it has not taken in this long means it has stopped reading.
+const WRITE_WAIT: Duration = Duration::from_secs(10);
+/// Frames made and not yet written; a request past them waits.
+const OUTBOX: usize = 64;
 
 /// The runner's sources, built into the binary so the daemon can build the runner wherever it runs.
 pub const SOURCES: &[(&str, &str)] = &[
@@ -271,7 +275,8 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 pub struct Client {
     device: String,
     waiting: Arc<Mutex<Waiting>>,
-    outbox: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    outbox: tokio::sync::mpsc::Sender<Vec<u8>>,
+    writer: tokio::task::JoinHandle<()>,
     reader: tokio::task::JoinHandle<()>,
     next_id: AtomicU64,
 }
@@ -306,6 +311,7 @@ impl Drop for Forget<'_> {
 
 impl Drop for Client {
     fn drop(&mut self) {
+        self.writer.abort();
         self.reader.abort();
     }
 }
@@ -325,11 +331,11 @@ impl Client {
             open: true,
             replies: HashMap::new(),
         }));
-        let (outbox, mut queued) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let (outbox, mut queued) = tokio::sync::mpsc::channel::<Vec<u8>>(OUTBOX);
         let ended = waiting.clone();
-        tokio::spawn(async move {
+        let writer = tokio::spawn(async move {
             while let Some(frame) = queued.recv().await {
-                if to.write_all(&frame).await.is_err() {
+                if !matches!(timeout(WRITE_WAIT, to.write_all(&frame)).await, Ok(Ok(()))) {
                     break;
                 }
             }
@@ -355,6 +361,7 @@ impl Client {
             device: device.to_string(),
             waiting,
             outbox,
+            writer,
             reader,
             next_id: AtomicU64::new(1),
         }
@@ -388,7 +395,7 @@ impl Client {
             waiting: &self.waiting,
             id,
         };
-        self.outbox.send(frame).map_err(|_| gone())?;
+        self.outbox.send(frame).await.map_err(|_| gone())?;
         let reply = answered.await.map_err(|_| gone())?;
         crate::rax::log(format_args!(
             "runner {} {} ms, {} out",
@@ -1625,10 +1632,19 @@ pub(crate) mod fake {
                         return;
                     }
                     served += 1;
-                    if name == "busy" && req["op"] == "landed" {
+                    if (name == "busy" || name == "paints-unlanded") && req["op"] == "landed" {
                         continue;
                     }
-                    let reply = if name == "loses-a-tap" && req["op"] == "landed" {
+                    let slow = match req["op"].as_str() {
+                        Some("screenshot") if name == "paints" => 200,
+                        Some("screenshot") if name == "paints-unlanded" => 20,
+                        Some("gesture") if name == "paints" => 300,
+                        _ => 0,
+                    };
+                    tokio::time::sleep(std::time::Duration::from_millis(slow)).await;
+                    let reply = if name.starts_with("paints") && req["op"] == "screenshot" {
+                        json!({"id": req["id"], "ok": true, "w": 2, "h": 2, "data_b64": "AAAAAA==", "locked": false})
+                    } else if name == "loses-a-tap" && req["op"] == "landed" {
                         json!({"id": req["id"], "ok": false, "error": {"code": "failed", "message": "event synthesis failed"}})
                     } else {
                         json!({"id": req["id"], "ok": true, "from": name})
@@ -1794,6 +1810,51 @@ mod tests {
         assert!(matches!(out, Err(Error::DeviceGone { .. })), "{out:?}");
         let after = client.request(Op::Tree, json!({"op": "snapshot"})).await;
         assert!(matches!(after, Err(Error::DeviceGone { .. })), "{after:?}");
+        assert!(client.waiting_for().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_dropped_client_closes_the_connection_of_a_peer_that_stopped_reading() {
+        let (host, mut far) = tokio::io::duplex(64);
+        let client = Client::over(host, "ios:U");
+        let text = "x".repeat(4096);
+        let stalled = timeout(
+            Duration::from_millis(50),
+            client.request(Op::Gesture, json!({"op": "type", "text": text})),
+        )
+        .await;
+        assert!(stalled.is_err());
+        drop(client);
+        let mut got = Vec::new();
+        timeout(Duration::from_secs(5), far.read_to_end(&mut got))
+            .await
+            .expect("the connection is closed")
+            .unwrap();
+        assert!(
+            got.len() <= 64,
+            "{} bytes were still being written",
+            got.len()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_peer_that_takes_no_more_bytes_ends_the_connection_and_holds_no_queue_without_end() {
+        let (host, _far) = tokio::io::duplex(64);
+        let client = Client::over(host, "ios:U");
+        let began = Instant::now();
+        let requests = (0..500)
+            .map(|_| client.request(Op::Gesture, json!({"op": "type", "text": "x".repeat(4096)})));
+        let all = timeout(
+            Duration::from_secs(600),
+            futures::future::join_all(requests),
+        )
+        .await
+        .expect("every request ends");
+        assert!(
+            all.iter()
+                .all(|r| matches!(r, Err(Error::DeviceGone { .. }))),
+        );
+        assert_eq!(began.elapsed(), WRITE_WAIT);
         assert!(client.waiting_for().is_empty());
     }
 

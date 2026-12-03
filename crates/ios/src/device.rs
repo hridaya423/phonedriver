@@ -154,18 +154,16 @@ async fn unless_going_down<T, D: Future<Output = bool>>(
     read: impl Future<Output = T>,
     going_down: impl Fn() -> D,
 ) -> Option<T> {
-    let mut read = std::pin::pin!(read);
-    let mut look = Instant::now() + SHUTDOWN_LOOK_AFTER;
-    loop {
-        tokio::select! {
-            done = &mut read => return Some(done),
-            () = tokio::time::sleep_until(look) => {
-                if going_down().await {
-                    return None;
-                }
-                look = Instant::now() + SHUTDOWN_LOOK_EVERY;
-            }
+    let gone = async {
+        tokio::time::sleep(SHUTDOWN_LOOK_AFTER).await;
+        while !going_down().await {
+            tokio::time::sleep(SHUTDOWN_LOOK_EVERY).await;
         }
+    };
+    tokio::select! {
+        biased;
+        done = read => Some(done),
+        () = gone => None,
     }
 }
 
@@ -533,6 +531,8 @@ struct Activity {
     used: Mutex<Instant>,
     kick: Notify,
     inputs: AtomicUsize,
+    /// How many inputs have started.
+    begun: AtomicUsize,
     /// The lock state in the runner's last hello or screenshot reply.
     locked: AtomicBool,
     /// Whether the runner's last snapshot listed the on-screen keyboard.
@@ -563,18 +563,19 @@ struct Parts {
 
 /// While an input runs, settle polls wait: a poll between the requests of one input (the tree read and the tap of
 /// `back`) would push the first frame after the input past the settle detector's first-change window.
-struct Busy<'a>(&'a Activity);
+struct Busy(Arc<Activity>);
 
-impl<'a> Busy<'a> {
-    fn new(a: &'a Activity) -> Busy<'a> {
+impl Busy {
+    fn new(a: &Arc<Activity>) -> Busy {
         a.inputs.fetch_add(1, Ordering::SeqCst);
+        a.begun.fetch_add(1, Ordering::SeqCst);
         a.used();
         a.touch();
-        Busy(a)
+        Busy(a.clone())
     }
 }
 
-impl Drop for Busy<'_> {
+impl Drop for Busy {
     fn drop(&mut self) {
         self.0.inputs.fetch_sub(1, Ordering::SeqCst);
         self.0.touch();
@@ -584,6 +585,13 @@ impl Drop for Busy<'_> {
 impl Activity {
     fn busy(&self) -> bool {
         self.inputs.load(Ordering::SeqCst) > 0
+    }
+
+    /// The count of inputs started so far, or `None` while one runs. The same count before and after a screenshot
+    /// says no input ran while it was out.
+    fn between_inputs(&self) -> Option<usize> {
+        let begun = self.begun.load(Ordering::SeqCst);
+        (!self.busy()).then_some(begun)
     }
 
     fn used(&self) {
@@ -819,6 +827,7 @@ impl IosDevice {
             used: Mutex::new(Instant::now()),
             kick: Notify::new(),
             inputs: AtomicUsize::new(0),
+            begun: AtomicUsize::new(0),
             locked: AtomicBool::new(locked),
             keyboard: AtomicBool::new(false),
             followed: AtomicBool::new(frames.is_some()),
@@ -1020,7 +1029,7 @@ impl IosDevice {
     /// so that whatever comes next waits only for what is left of XCTest's time (decision D673).
     async fn input(&self, op: Op, req: Value) -> Result<Value> {
         self.quiet_the_runner().await;
-        let _busy = Busy::new(&self.activity);
+        let busy = Busy::new(&self.activity);
         let mut tap = self.tap.clone().lock_owned().await;
         if let Some(e) = tap.take() {
             return Err(before_this(e));
@@ -1030,6 +1039,7 @@ impl IosDevice {
         if early {
             let runner = self.runner.clone();
             tokio::spawn(async move {
+                let _busy = busy;
                 *tap = runner
                     .send(Op::Gesture, json!({"op": "landed"}), || async { false })
                     .await
@@ -1292,7 +1302,7 @@ impl IosDevice {
     /// `ps` cannot say (D327).
     ///
     /// A screen whose middle shows nothing is read several times in one call, and `ps` costs 25 to 38 ms each time, so
-    /// a `false` holds while the screen shows the same picture.
+    /// a `false` holds a short while on the same picture.
     async fn web_content_runs(&self) -> bool {
         let seq = self.store.latest().map(|f| f.seq);
         let followed = self.activity.followed.load(Ordering::SeqCst);
@@ -1386,14 +1396,20 @@ struct NoWeb {
 
 /// How long a `false` from `web_content_runs` holds where no followed picture tells when the screen changes.
 const WEB_UNSEEN_FRESH: Duration = Duration::from_millis(500);
+/// How long it holds on a followed screen that stays still: a web view can stand blank and unchanged while WebKit's
+/// process starts.
+const WEB_STILL_FRESH: Duration = Duration::from_millis(1500);
 
-/// Whether no WebKit content process was found for the picture `seq` shows now. simio sends a picture each time the
-/// screen buffer is written, so on a followed screen the same picture is the same screen; the poller's pictures come
-/// on a timer and say less.
+/// Whether no WebKit content process was found, not long ago, for the picture `seq` shows now. simio sends a picture
+/// each time the screen buffer is written, so on a followed screen the same picture is the same screen; the poller's
+/// pictures come on a timer and say less.
 fn no_web_still(found: Option<&NoWeb>, seq: Option<u64>, followed: bool) -> bool {
-    found.is_some_and(|f| {
-        f.seq == seq && ((followed && seq.is_some()) || f.at.elapsed() < WEB_UNSEEN_FRESH)
-    })
+    let holds = if followed && seq.is_some() {
+        WEB_STILL_FRESH
+    } else {
+        WEB_UNSEEN_FRESH
+    };
+    found.is_some_and(|f| f.seq == seq && f.at.elapsed() < holds)
 }
 
 /// The error of a tap answered at its lift, as the next input reports it.
@@ -1523,8 +1539,9 @@ async fn follow(
     activity.followed.store(false, Ordering::SeqCst);
 }
 
-/// Feeds the frame store with small luma screenshots: back to back while the screen is busy, slowly when idle.
-/// While simio follows the screen, it only keeps the screen awake.
+/// Feeds the frame store with small luma screenshots: back to back while the screen is busy, slowly when idle. A
+/// screenshot an input ran beside is dropped (decision D1005). While simio follows the screen, it only keeps the
+/// screen awake.
 async fn poll(
     simulator: bool,
     runner: Arc<Lazy>,
@@ -1569,6 +1586,9 @@ async fn poll(
             tokio::time::sleep(IDLE_POLL).await;
             continue;
         };
+        let Some(before) = activity.between_inputs() else {
+            continue;
+        };
         let reply = runner
             .client
             .request(
@@ -1583,7 +1603,9 @@ async fn poll(
         }
         match reply.as_ref().map(luma_frame) {
             Ok(Some(frame)) => {
-                if store.publish(frame).changed_area_pt2 > ACTIVE_CHANGE_PT2 {
+                if activity.between_inputs() == Some(before)
+                    && store.publish(frame).changed_area_pt2 > ACTIVE_CHANGE_PT2
+                {
                     activity.touch();
                 }
             }
@@ -1671,7 +1693,7 @@ impl Device for IosDevice {
     async fn tree(&self) -> Result<RawTree> {
         let reply = self.snapshot(SNAPSHOT_DEPTH).await?;
         let screen = self.follow_orientation(&reply);
-        let tree = map::raw_tree(&reply, screen)?;
+        let tree = map::raw_tree(reply, screen)?;
         self.learn_status_bar(screen, tree.status_bar);
         Ok(tree)
     }
@@ -2903,20 +2925,19 @@ async fn keep_automation(udid: &str, on: bool) {
     }
 }
 
-/// What `read` says of `file`, parsed again only when the file's modification time or length changed since the last
-/// parse of the same `kind`. Every Simulator read and runner request asks, so the parse is off the async workers.
+/// What `read` says of `file`, parsed again only when the file's modification time, length or inode (`cfprefsd`
+/// replaces a file by rename) changed since the last parse of the same `kind`. Every Simulator read and runner request
+/// asks, so the parse is off the async workers.
 async fn plist_says(
     kind: &'static str,
     file: PathBuf,
     read: fn(&Path) -> Option<bool>,
 ) -> Option<bool> {
-    type Seen = std::collections::HashMap<
-        (&'static str, PathBuf),
-        ((std::time::SystemTime, u64), Option<bool>),
-    >;
+    type Stamp = (std::time::SystemTime, u64, u64);
+    type Seen = std::collections::HashMap<(&'static str, PathBuf), (Stamp, Option<bool>)>;
     static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
     let stamp = std::fs::metadata(&file)
-        .and_then(|m| Ok((m.modified()?, m.len())))
+        .and_then(|m| Ok((m.modified()?, m.len(), inode(&m))))
         .ok();
     let key = (kind, file);
     if let Some(stamp) = stamp
@@ -2941,6 +2962,16 @@ async fn plist_says(
             .insert(key, (stamp, said));
     }
     said
+}
+
+#[cfg(unix)]
+fn inode(m: &std::fs::Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::ino(m)
+}
+
+#[cfg(not(unix))]
+fn inode(_: &std::fs::Metadata) -> u64 {
+    0
 }
 
 fn preferences_file(udid: &str) -> Option<PathBuf> {
@@ -3308,6 +3339,11 @@ mod tests {
         assert!(
             !no_web_still(Some(&found), Some(7), false),
             "polled, and old"
+        );
+        tokio::time::advance(Duration::from_millis(1000)).await;
+        assert!(
+            !no_web_still(Some(&found), Some(7), true),
+            "a blank web view holds still while WebKit starts"
         );
         let unseen = NoWeb {
             seq: None,
@@ -4162,6 +4198,59 @@ done
         assert_eq!(READS.load(Ordering::SeqCst), 4);
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_preferences_file_replaced_by_rename_with_its_old_time_and_length_is_parsed_again() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("com.apple.Accessibility.plist");
+        let stamp =
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000);
+        let write = |path: &Path, on: bool| {
+            let mut preferences = plist::Dictionary::new();
+            preferences.insert("AutomationEnabled".into(), plist::Value::Boolean(on));
+            plist::Value::Dictionary(preferences)
+                .to_file_binary(path)
+                .unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(stamp)
+                .unwrap();
+        };
+        let said = || plist_says("test-renamed", file.clone(), automation_in);
+        write(&file, true);
+        let length = std::fs::metadata(&file).unwrap().len();
+        assert_eq!(said().await, Some(true));
+        let new = home.path().join("new.plist");
+        write(&new, false);
+        std::fs::rename(&new, &file).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().len(), length);
+        assert_eq!(said().await, Some(false));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_that_ends_while_the_simulator_s_state_is_asked_is_answered_at_once() {
+        let began = Instant::now();
+        let read = unless_going_down(
+            async {
+                tokio::time::sleep(SHUTDOWN_LOOK_AFTER + std::time::Duration::from_millis(20))
+                    .await;
+                7
+            },
+            || async {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                false
+            },
+        )
+        .await;
+        assert_eq!(read, Some(7));
+        assert_eq!(
+            began.elapsed(),
+            SHUTDOWN_LOOK_AFTER + std::time::Duration::from_millis(20)
+        );
+    }
+
     #[test]
     fn automation_stored_as_a_number_is_read_as_the_switch_it_is() {
         let home = tempfile::tempdir().unwrap();
@@ -4460,6 +4549,34 @@ done
             assert!(activity.top_quiet());
         }
 
+        /// The device's own store holds pictures a quarter of a pixel to the point, and says where they changed in
+        /// points.
+        #[tokio::test(start_paused = true)]
+        async fn a_change_at_the_top_of_a_quarter_scale_picture_is_measured_in_points() {
+            let (device, _received, _home) = simulator("U-SCALE", "true").await;
+            let activity = &device.activity;
+            activity.followed.store(true, Ordering::SeqCst);
+            let picture = |changed_rows: std::ops::Range<usize>| {
+                let (w, h) = (100u32, 218u32);
+                let mut y = vec![10u8; (w * h) as usize];
+                y[changed_rows.start * w as usize..changed_rows.end * w as usize].fill(200);
+                let chroma = (w.div_ceil(2) * h.div_ceil(2)) as usize;
+                Frame::from_i420(w, h, y, vec![128; chroma], vec![128; chroma])
+            };
+            note_change(activity, device.store.publish(picture(0..0)));
+            tokio::time::advance(TOP_QUIET).await;
+            let below = device.store.publish(picture(60..80));
+            assert_eq!(below.changed_box.map(|b| b.y), Some(240.0));
+            note_change(activity, below);
+            assert!(activity.top_quiet(), "240 pt down, though 60 pixels down");
+            note_change(activity, device.store.publish(picture(0..0)));
+            assert!(activity.top_quiet());
+            let at_top = device.store.publish(picture(40..45));
+            assert_eq!(at_top.changed_box.map(|b| b.y), Some(160.0));
+            note_change(activity, at_top);
+            assert!(!activity.top_quiet(), "160 pt down");
+        }
+
         #[tokio::test]
         async fn a_touch_near_a_still_top_of_a_followed_screen_looks_for_a_banner_once() {
             let looks = format!("covered=false; {SAYS}");
@@ -4533,6 +4650,40 @@ done
                 1,
                 None,
             )
+        }
+
+        fn polled(phone: &IosDevice) -> u64 {
+            phone.store.latest().map_or(0, |f| f.seq)
+        }
+
+        /// Reads run beside inputs on one connection (D1005): a picture asked for before a tap and answered after it
+        /// started would reach the settle detector as a picture of the tapped screen.
+        #[tokio::test]
+        async fn a_screenshot_still_out_when_an_input_starts_is_not_kept() {
+            let (phone, mut received, _home) = phone("PAINTS", "paints").await;
+            while received.recv().await.unwrap()["op"] != "screenshot" {}
+            let before = polled(&phone);
+            phone.gesture(tap()).await.unwrap();
+            assert_eq!(polled(&phone), before);
+            let after = tokio::time::Instant::now();
+            while polled(&phone) == before {
+                assert!(after.elapsed() < std::time::Duration::from_secs(5));
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+
+        #[tokio::test]
+        async fn the_screen_is_not_polled_while_a_tap_answered_at_its_lift_is_unconfirmed() {
+            let (phone, mut received, _home) = phone("UNLANDED", "paints-unlanded").await;
+            phone.gesture(tap()).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            let got: Vec<Value> = std::iter::from_fn(|| received.try_recv().ok()).collect();
+            let landed = got.iter().position(|r| r["op"] == "landed").expect("asked");
+            let since: Vec<&Value> = got[landed..]
+                .iter()
+                .filter(|r| r["op"] == "screenshot")
+                .collect();
+            assert!(since.is_empty(), "{} screenshots", since.len());
         }
 
         #[tokio::test]

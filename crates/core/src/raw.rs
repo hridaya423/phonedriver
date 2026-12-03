@@ -378,8 +378,8 @@ impl RawTree {
         Self::from_wire(wire, Scale { density: 1.0 }, Platform::Ios)
     }
 
-    /// [`RawTree::from_ios_json`] for a reply already parsed, read where it lies.
-    pub fn from_ios_value(value: &serde_json::Value) -> Result<RawTree, ParseError> {
+    /// [`RawTree::from_ios_json`] for a reply already parsed, whose strings move into the tree.
+    pub fn from_ios_value(value: serde_json::Value) -> Result<RawTree, ParseError> {
         let wire = WireTree::deserialize(value)?;
         Self::from_wire(wire, Scale { density: 1.0 }, Platform::Ios)
     }
@@ -1113,15 +1113,15 @@ mod tests {
         for json in fixtures {
             let value: serde_json::Value = serde_json::from_str(json).unwrap();
             assert_eq!(
-                RawTree::from_ios_value(&value).unwrap(),
+                RawTree::from_ios_value(value).unwrap(),
                 RawTree::from_ios_json(json).unwrap()
             );
         }
         let bad = serde_json::json!({"nodes": [{"p": 3, "b": [0, 0, 1, 1]}]});
         assert!(matches!(
-            RawTree::from_ios_value(&bad),
+            RawTree::from_ios_value(bad),
             Err(ParseError::BadParent { .. })
         ));
-        assert!(RawTree::from_ios_value(&serde_json::json!({"nodes": 7})).is_err());
+        assert!(RawTree::from_ios_value(serde_json::json!({"nodes": 7})).is_err());
     }
 }
