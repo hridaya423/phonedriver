@@ -9580,3 +9580,5 @@ Tried and dropped: moving the caret. Through the runner, left, right and down ar
 Not run: a physical device, Chrome's omnibox on Android, an already opened and selected field live (the fake device holds it).
 
 Checks on ec106552, Mac mini (win-pc had no build slot for 30 minutes): targeted `phonedriver --test all -- append type secret opened_fields cut_values daemon:: beam:: set::` 586 passed, 0 failed, 11 ignored; `--lib` of `phonedriver` 439 and `phonedriver-ios` 378 passed; `breaks.py B10` failed `secret_property::` as it should (3 of 4); workspace clippy and `-p phonedriver --no-default-features` clippy `-D warnings` clean.
+
+The same checks on bfde6c0d (local v0.2.0 68464f5a merged), Mac mini: 586 passed, 0 failed, 11 ignored; `--lib` 439 and 379 passed; both clippys and `cargo fmt --all --check` clean.
