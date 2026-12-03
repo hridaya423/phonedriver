@@ -372,7 +372,7 @@ impl Actor {
         })
     }
 
-    async fn net_holds(&mut self, s: &Session, that: &Assertion) -> Result<Held, Error> {
+    async fn net_holds(&mut self, s: &mut Session, that: &Assertion) -> Result<Held, Error> {
         let Some(log) = self.device()?.requests() else {
             return Err(Error::Unsupported {
                 op: Op::Page,
@@ -389,6 +389,9 @@ impl Actor {
             .collect();
         if shown.is_empty() {
             self.heard().await?;
+            if *that == Assertion::NetClean {
+                self.a_page_to_hear(s).await?;
+            }
         }
         Ok(match that {
             Assertion::NetClean => {
@@ -444,6 +447,21 @@ impl Actor {
                 }
             }
             _ => unreachable!("only the net assertions come here"),
+        })
+    }
+
+    /// Where only a web page's requests are seen, a screen with no web page would pass `net clean` with nothing to
+    /// hear from (decision D987).
+    async fn a_page_to_hear(&mut self, s: &mut Session) -> Result<(), Error> {
+        if !self.device()?.requests_from_pages_only() {
+            return Ok(());
+        }
+        let now = self.fresh(s).await?;
+        if now.elements.iter().any(|e| e.role == Role::WebView) {
+            return Ok(());
+        }
+        Err(Error::Refused {
+            detail: "no request was heard, and no web page is on the screen: this device sees the requests of a page in Chrome or in a debug build's web view only, so this says nothing about a native screen. Nothing was checked".into(),
         })
     }
 

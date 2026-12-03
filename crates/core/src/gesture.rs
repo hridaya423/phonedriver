@@ -333,6 +333,14 @@ pub fn tap_clear(bounds: Rect, at: Point, zones: &[Rect]) -> Option<Point> {
     })
 }
 
+/// Whether `at`, in a gesture area `tap_clear` found no way out of, is in a strip along a side of the screen that
+/// holds the whole width of `bounds`: a scroll up or down leaves the element in it (decision D976).
+pub fn in_side_strip(bounds: Rect, at: Point, zones: &[Rect]) -> bool {
+    zones.iter().any(|z| {
+        z.h > z.w && z.contains_point(at) && bounds.x >= z.x && bounds.x + bounds.w <= z.x + z.w
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

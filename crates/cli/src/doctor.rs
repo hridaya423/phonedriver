@@ -925,6 +925,10 @@ fn answered(id: &str, r: &serde_json::Value, took: f64) -> Vec<Check> {
     }
     checks.push(match r["frames_ms"].as_u64() {
         Some(ms) => Check::ok(format!("video {id}"), format!("a frame arrived after {ms} ms")),
+        None if r["still"] == true => Check::ok(
+            format!("video {id}"),
+            "the screen is on and still, so no new frame came within 1 s",
+        ),
         None => Check::bad(
             Status::Warn,
             format!("video {id}"),
@@ -1773,6 +1777,21 @@ mod tests {
             !cfg!(target_os = "linux"),
             "{USBMUXD_FIX}"
         );
+    }
+
+    #[cfg(feature = "android")]
+    #[test]
+    fn a_still_screen_that_draws_no_new_frame_is_not_called_off() {
+        let video = answered(
+            "android:emulator-5554",
+            &json!({"model": "Pixel", "os": "Android 16", "frames_ms": null, "still": true}),
+            1.2,
+        )
+        .into_iter()
+        .find(|c| c.name == "video android:emulator-5554")
+        .unwrap();
+        assert_eq!(video.status, Status::Ok, "{video:?}");
+        assert!(video.detail.contains("still"), "{video:?}");
     }
 
     /// Issue #43: QA scripts that call `adb shell uiautomator dump` broke (exit 137) while the agent ran, and nothing

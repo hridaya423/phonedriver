@@ -25,16 +25,72 @@ const SCROLL_MARGIN: f32 = (1.0 - gesture::SCROLL_DISTANCE) / 2.0;
 /// log had no touch, the reply said `no change after 1255 ms`), and 0 of 12 with 300 ms or more between them.
 const MODAL_PRESENTS: Duration = Duration::from_millis(400);
 
-fn focus_not_taken(field: Ref, kept: Ref, clearing: bool) -> Error {
+fn focus_not_taken(field: Ref, is_field: bool, kept: Ref, clearing: bool) -> Error {
     let (done, then) = match clearing {
         true => ("cleared", "clear"),
-        false => ("typed", "type"),
+        false => ("typed", "type into"),
     };
     Error::Refused {
-        detail: format!(
-            "@{field} did not take focus after the tap: focus is still on @{kept}, so nothing was {done}; tap @{field} again, then {then}"
-        ),
+        detail: match is_field {
+            true => format!(
+                "@{field} did not take focus after the tap: focus is still on @{kept}, so nothing was {done}; tap @{field} again, then {}",
+                then.trim_end_matches(" into")
+            ),
+            false => format!(
+                "@{field} is not a text field, and the tap on it left focus on @{kept}, so nothing was {done}; {then} @{kept}, or name the field you mean"
+            ),
+        },
     }
+}
+
+fn is_a_field(e: &Element) -> bool {
+    e.role.is_text_entry() || e.actions.contains(Actions::EDIT)
+}
+
+/// The refusal of text for an element that only shows text: a native one that is no field, holds none, and takes no
+/// touch itself or through what is around it, so the keys would go to whichever field has focus (decision D977). A web
+/// page's label can give its field focus, and text read from pixels says nothing of what is under it: neither is refused.
+fn only_shows_text(now: &Rendered, e: &Element, clearing: bool) -> Option<Error> {
+    let i = now.index_of(e.r#ref)?;
+    let touched = |j: usize| {
+        now.elements[j]
+            .actions
+            .intersects(Actions::TAP | Actions::LONG_PRESS)
+    };
+    if !matches!(e.role, Role::Text | Role::Heading | Role::Image)
+        || is_a_field(e)
+        || e.source == Source::Ocr
+        || now.in_web_view(e.r#ref)
+        || std::iter::successors(Some(i), |&j| now.parents[j]).any(touched)
+        || text_entry_within(now, e.r#ref).is_some()
+    {
+        return None;
+    }
+    let mut fields: Vec<&Element> = now
+        .elements
+        .iter()
+        .filter(|f| f.role.is_text_entry())
+        .collect();
+    fields.sort_by_key(|f| !f.state.contains(ElementState::FOCUSED));
+    let named: Vec<String> = fields
+        .iter()
+        .take(NOT_FOCUSED_FIELDS)
+        .map(|f| now.line(f).trim_start().to_string())
+        .collect();
+    let (done, verb) = match clearing {
+        true => ("cleared", "clear"),
+        false => ("typed", "type into"),
+    };
+    let instead = match named.is_empty() {
+        true => "this screen lists no text field".to_string(),
+        false => format!("{verb} {}", named.join(" or ")),
+    };
+    Some(Error::Refused {
+        detail: format!(
+            "{} is not a text field, so nothing was {done}; {instead}",
+            now.line(&now.elements[i]).trim_start()
+        ),
+    })
 }
 
 fn field_with_focus(s: &Session) -> Option<Ref> {
@@ -228,6 +284,7 @@ impl Actor {
             scroll_hint: Direction::Down,
             behind_keyboard: true,
             covered_by: None,
+            tap_at: None,
             hid_keyboard: false,
         };
         if !settle {
@@ -277,10 +334,20 @@ impl Actor {
                 scroll_hint: *toward,
                 behind_keyboard: false,
                 covered_by: Some(bar.clone()),
+                tap_at: None,
                 hid_keyboard: hid,
             }),
             _ => Ok((r, hid)),
         }
+    }
+
+    /// The field that had focus before a tap on `target`. A target that is no field, tapped before the agent has read
+    /// the screen, is judged against the read that found it: otherwise the field that kept focus gets the text.
+    fn focus_before(&self, s: &Session, target: Option<&Element>) -> Option<Ref> {
+        field_with_focus(s).or_else(|| {
+            target.filter(|e| !is_a_field(e))?;
+            self.aimed_on.as_ref().and_then(focused_field)
+        })
     }
 
     /// Waits for the tap at `at` to give `field` focus before `type --into` or `clear` sends anything, and gives the
@@ -308,7 +375,8 @@ impl Actor {
                 .is_some_and(|f| f.r#ref != target && had_focus == Some(f.r#ref))
         {
             if let AfterTap::Kept(kept) = self.await_focus(s, target, had_focus, None).await? {
-                return Err(focus_not_taken(target, kept, clearing));
+                let is_field = field.is_some_and(is_a_field);
+                return Err(focus_not_taken(target, is_field, kept, clearing));
             }
             followed = self.follow_focus(s, field).await?;
         }
@@ -317,14 +385,18 @@ impl Actor {
             && let Some(f) = field.filter(|f| !f.state.contains(ElementState::FOCUSED))
         {
             let mut after = self.await_focus(s, f.r#ref, had_focus, aim).await?;
-            if let AfterTap::Kept(_) = after {
+            if let AfterTap::Kept(_) = after
+                && is_a_field(f)
+            {
                 // Contacts' new contact form, `set` of three fields, once: the tap on the second field
                 // left focus on the first, and the text overwrote it.
                 device.gesture(gesture::tap(at, 1, None)).await?;
                 after = self.await_focus(s, f.r#ref, had_focus, aim).await?;
             }
             match after {
-                AfterTap::Kept(kept) => return Err(focus_not_taken(f.r#ref, kept, clearing)),
+                AfterTap::Kept(kept) => {
+                    return Err(focus_not_taken(f.r#ref, is_a_field(f), kept, clearing));
+                }
                 AfterTap::Opened(there) => followed = Some(*there),
                 AfterTap::Settled => {}
             }
@@ -1111,7 +1183,10 @@ impl Actor {
                     self.lap("resolve", t);
                     match r {
                         Err(Error::NotFound {
-                            similar, scrolls, ..
+                            similar,
+                            scrolls,
+                            held: None,
+                            ..
                         }) if p.settle && similar.is_empty() && !scrolls.is_empty() => {
                             let (r, said) = self.look_for(s, &consent, cfg, &target).await?;
                             looked = said;
@@ -1142,6 +1217,7 @@ impl Actor {
                         scroll_hint,
                         behind_keyboard: false,
                         covered_by: Some(bar),
+                        tap_at: None,
                         hid_keyboard: hid,
                     });
                 }
@@ -1150,7 +1226,7 @@ impl Actor {
                         let at = self.beside_popup(s, e).await?.unwrap_or(at);
                         let zones = self.zones().await?;
                         let at = gesture::tap_clear(e.bounds, at, &zones)
-                            .ok_or_else(|| self.under_gesture_area(e, hid))?;
+                            .ok_or_else(|| self.under_gesture_area(e, at, &zones, hid))?;
                         let at = gesture::below_top_bar(e.bounds, at, &device.system_bars());
                         self.aim_past(s, e, at, hid).await?
                     }
@@ -1558,13 +1634,9 @@ impl Actor {
                 // Observed on the API 37 emulator with two lanes opened at once: a hidden display has no application
                 // window for seconds after it is created, and a launch there read an empty screen and said `launched`.
                 let empty_counts = device.hidden_display().is_some();
-                let elsewhere = |front: &Option<AppId>| match front {
-                    Some(f) => *f != found.id,
-                    None => empty_counts,
-                };
                 let names_it = |tree: &RawTree| names_app(tree, screen, &found.name);
                 let mut front = device.foreground().await?;
-                if shortcut_started && elsewhere(&front) {
+                if shortcut_started && elsewhere(&*device, &found.id, &front, empty_counts).await {
                     drawn = Box::pin(self.watching_if(
                         follows,
                         app_content(&*device, screen, Some(&found.id), LAUNCH_DRAW_WAIT),
@@ -1580,7 +1652,10 @@ impl Actor {
                 let mut prompted = false;
                 let late = Instant::now();
                 // A shortcut was started from its app in front, so another app there now is not a slow start.
-                while !shortcut_started && elsewhere(&front) && late.elapsed() < LATE_START_WAIT {
+                while !shortcut_started
+                    && late.elapsed() < LATE_START_WAIT
+                    && elsewhere(&*device, &found.id, &front, empty_counts).await
+                {
                     let (crashed_now, named) = {
                         let tree = device.tree().await?;
                         (crash_named(&tree, screen, &found.name), names_it(&tree))
@@ -1603,7 +1678,8 @@ impl Actor {
                     }
                 }
                 let mut crashed = None;
-                let gone_before = elsewhere(&front) && !prompted;
+                let gone_before =
+                    !prompted && elsewhere(&*device, &found.id, &front, empty_counts).await;
                 if !drawn && !gone_before && !prompted {
                     summary = format!(
                         "{summary}, but {} has not drawn its first screen after {} s: `snapshot` reads it once it has",
@@ -1623,6 +1699,7 @@ impl Actor {
                     && drawn
                     && !gone_before
                     && !prompted
+                    && front.as_ref().is_none_or(|f| *f == found.id)
                     && device.info().id.starts_with("android:")
                 {
                     let t = Instant::now();
@@ -1867,6 +1944,15 @@ impl Actor {
                     "this device cannot set field values",
                 )?;
                 let r = self.resolve_target(s, &target).await?;
+                if !self.asks_front_each_touch()
+                    && let Some(refusal) = r
+                        .element
+                        .as_ref()
+                        .zip(self.aimed_on.as_ref())
+                        .and_then(|(e, now)| only_shows_text(now, e, true))
+                {
+                    return Err(refusal);
+                }
                 let (r, hid) = self.uncovered(s, cfg, p.settle, r).await?;
                 let at = self.focus_point(s, r.element.as_ref(), r.at, hid).await?;
                 let hid = if hid { "hid the keyboard, then " } else { "" };
@@ -1878,7 +1964,7 @@ impl Actor {
                     .guard_tap(s, &consent, &target, r.element.as_ref(), at)
                     .await?;
                 let started = self.begin_action();
-                let had_focus = field_with_focus(s);
+                let had_focus = self.focus_before(s, r.element.as_ref());
                 let mut untapped = None;
                 if let Some(f) = r.element.as_ref()
                     && had_focus == Some(f.r#ref)
@@ -1992,6 +2078,15 @@ impl Actor {
                             Some(f) => Resolved { line: r.line, ..f },
                             None => r,
                         };
+                        if !self.asks_front_each_touch()
+                            && let Some(refusal) = r
+                                .element
+                                .as_ref()
+                                .zip(self.aimed_on.as_ref())
+                                .and_then(|(e, now)| only_shows_text(now, e, false))
+                        {
+                            return Err(refusal);
+                        }
                         let (r, hid) = self.uncovered(s, cfg, p.settle, r).await?;
                         if hid {
                             hid_keys = true;
@@ -2170,7 +2265,7 @@ impl Actor {
                 let started = self.begin_action();
                 let mut field = field;
                 let mut zoomed = false;
-                let had_focus = field_with_focus(s);
+                let had_focus = self.focus_before(s, into.as_ref().and(field.as_ref()));
                 let mut untapped = false;
                 let shown_before = field.as_ref().and_then(held_by);
                 let mut changed_by_tap = false;
@@ -3009,8 +3104,15 @@ impl Actor {
     }
 
     /// The refusal for an element the system's gesture area covers whole: a tap there can be taken as Home, Back or
-    /// the notification shade, so it says where the element is and which way to scroll it clear.
-    fn under_gesture_area(&self, e: &Element, hid_keyboard: bool) -> Error {
+    /// the notification shade, so it says which way to scroll it clear, or, in a strip along a side that no scroll
+    /// leaves, the point to tap.
+    fn under_gesture_area(
+        &self,
+        e: &Element,
+        at: Point,
+        zones: &[Rect],
+        hid_keyboard: bool,
+    ) -> Error {
         Error::OffScreen {
             r#ref: e.r#ref,
             scroll_hint: if e.bounds.center().y > self.screen_rect().h / 2.0 {
@@ -3020,6 +3122,7 @@ impl Actor {
             },
             behind_keyboard: false,
             covered_by: Some(GESTURE_AREA.into()),
+            tap_at: gesture::in_side_strip(e.bounds, at, zones).then_some(at),
             hid_keyboard,
         }
     }
@@ -3128,6 +3231,7 @@ impl Actor {
                     },
                     behind_keyboard: false,
                     covered_by: Some(name),
+                    tap_at: None,
                     hid_keyboard,
                 })
             }
@@ -3418,8 +3522,12 @@ impl Actor {
                         gesture::tap_clear(e.bounds, found.at, &zones).is_none()
                     }) =>
                 {
-                    if idle >= 2 {
-                        return Err(self.under_gesture_area(found.element.as_ref().unwrap(), false));
+                    if let Some(e) = found.element.as_ref()
+                        && (idle >= 2
+                            || (matches!(direction, Direction::Up | Direction::Down)
+                                && gesture::in_side_strip(e.bounds, found.at, &zones)))
+                    {
+                        return Err(self.under_gesture_area(e, found.at, &zones, false));
                     }
                 }
                 Ok(found) if found.covered.is_none() || idle >= 2 => {
@@ -3596,14 +3704,25 @@ impl Actor {
         let t = Instant::now();
         let front = device.foreground().await?;
         self.lap("foreground", t);
-        let gone = match &front {
-            Some(f) => *f != found.id,
-            None => empty_counts,
-        };
+        let gone = elsewhere(device, &found.id, &front, empty_counts).await;
         if !crash_shown && (!gone || names_app(&device.tree().await?, screen, &found.name)) {
             return Ok(None);
         }
         Ok(Some(not_in_front(device, launch, &front, screen).await))
+    }
+}
+
+/// Whether `front` says `app` is not in front: another app is, and not on a screen `app` opened in its own task, as
+/// Settings' search is another package's (decision D979). With nothing in front, `empty_counts` decides.
+async fn elsewhere(
+    device: &dyn Device,
+    app: &AppId,
+    front: &Option<AppId>,
+    empty_counts: bool,
+) -> bool {
+    match front {
+        Some(f) => f != app && !device.shows_within(app, f).await.unwrap_or(false),
+        None => empty_counts,
     }
 }
 

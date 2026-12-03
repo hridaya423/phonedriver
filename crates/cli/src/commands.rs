@@ -55,9 +55,13 @@ Exit codes:
   3  a person must act on the device (unlock, trust, allow, or resume an agent they stopped); the message says what
   4  no device matches, or it was disconnected
   5  the action spends money or cannot be undone and the human has not approved it; ask them, then add --autonomous
+  6  an `assert` failed: the screen is not as the run expects
 
 When something goes wrong, see Debugging in docs/reference.md (https://github.com/hridaya423/phonedriver/blob/main/docs/reference.md#debugging): traces, daemon.log and the runner log.
 Settings by environment variable are in its Environment variables table (PHONEDRIVER_HOME, PHONEDRIVER_TEAM, ...).";
+
+/// How the refusal of a replay on another build ends.
+pub(crate) const ANOTHER_BUILD: &str = "its screens may differ";
 
 const SET_VALUES: &str = "Values:
   on, off            a switch or a checkbox
@@ -373,14 +377,14 @@ pub(crate) enum Verb {
         /// one line.
         #[arg(long, requires = "layout")]
         all: bool,
-        /// After each element, the file and line of the app's code that made it: a Flutter or React Native debug build, or an Android app's layout views.
+        /// After each element, the file and line of the app's code that made it: a Flutter or React Native debug build, an Android app's layout views, or a Jetpack Compose app started with `launch --source`.
         #[arg(long)]
         source: bool,
         /// Save the device's own tree and a screenshot as a test fixture.
-        #[arg(long)]
+        #[arg(long, hide = true)]
         save_fixture: Option<String>,
         /// Where `--save-fixture` writes; the default is the core crate's fixture directory.
-        #[arg(long)]
+        #[arg(long, hide = true)]
         fixture_dir: Option<PathBuf>,
     },
     /// Save a screenshot at one pixel per point and print its path.
@@ -2167,6 +2171,11 @@ async fn execute_verb(
     match verb {
         Verb::Devices => {
             let result = client.call("devices", json!({"device": g.device})).await?;
+            if let Some(id) = &g.device {
+                let listed = listed_names(&result);
+                let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
+                with_default_device(String::new(), Some(id), &listed)?;
+            }
             if g.json {
                 return Ok(result.to_string());
             }
@@ -2182,8 +2191,7 @@ async fn execute_verb(
             } else {
                 let listed = listed_names(&result);
                 let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
-                with_default_device(device_table(&result), g.device.as_deref(), &listed)
-                    .map_err(Failure::Local)?
+                with_default_device(device_table(&result), g.device.as_deref(), &listed)?
             };
             if hidden > 0 {
                 out.push_str(&format!(
@@ -3281,8 +3289,9 @@ async fn execute_verb(
             }
             let (mut steps, from_launch) = crate::why::replay_steps(&d);
             let all = steps.len();
-            if let Some(n) = last {
-                steps.drain(..all.saturating_sub(n));
+            if let Some(n) = last.filter(|n| *n < all) {
+                steps.drain(..all - n);
+                crate::why::keep_last(&mut d, n);
             }
             name_secrets(&mut steps);
             if !steps.is_empty() {
@@ -4745,7 +4754,7 @@ fn with_default_device(
     table: String,
     default: Option<&str>,
     listed: &[&str],
-) -> Result<String, String> {
+) -> Result<String, Failure> {
     let here = |id: &str| {
         listed
             .iter()
@@ -4755,9 +4764,12 @@ fn with_default_device(
         Some(id) if here(id) => Ok(format!(
             "{table}\ndefault device: {id} (used when `device` is omitted)"
         )),
-        Some(id) => Err(format!(
-            "device {id} is not connected\nhint: `phonedriver devices` with no `--device` lists what is connected."
-        )),
+        Some(id) => Err(Failure::Rpc(crate::daemon::rpc::RpcError::new(
+            -32001,
+            format!("device {id} is not connected"),
+            json!({"code_name": "no_device",
+                   "hint": "`phonedriver devices` with no `--device` lists what is connected."}),
+        ))),
         None => Ok(table),
     }
 }
@@ -6004,7 +6016,7 @@ impl Replay {
                 .map(|who| format!(" on {who}'s device"))
                 .unwrap_or_default();
             let Failure::Rpc(mut error) = refused(&format!(
-                "{} was saved on {app} {saved}, and {now} is installed{whose}: its screens may differ",
+                "{} was saved on {app} {saved}, and {now} is installed{whose}: {ANOTHER_BUILD}",
                 self.file
             )) else {
                 unreachable!()
@@ -9428,9 +9440,16 @@ mod tests {
     #[test]
     fn devices_asked_for_one_that_is_not_connected_says_so_and_lists_no_other() {
         let table = "ID\nsim:S  iPhone".to_string();
-        let said = with_default_device(table, Some("ios:00008110-ABC"), &["sim:S"]).unwrap_err();
+        let refused = with_default_device(table, Some("ios:00008110-ABC"), &["sim:S"]).unwrap_err();
+        assert_eq!(refused.exit_code(), 4);
         assert!(
-            said.starts_with("device ios:00008110-ABC is not connected\nhint: "),
+            refused
+                .hint()
+                .is_some_and(|h| h.contains("phonedriver devices"))
+        );
+        let said = refused.message();
+        assert!(
+            said.starts_with("device ios:00008110-ABC is not connected"),
             "{said}"
         );
         assert!(

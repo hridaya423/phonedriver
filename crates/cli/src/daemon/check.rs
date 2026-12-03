@@ -81,6 +81,11 @@ pub fn read(now: &Rendered, i: usize, asked: Option<&str>) -> Result<Reading, &'
         Some(text) => quote(text),
         None => format!("@{}", e.r#ref),
     };
+    // Chrome gives a select or a date field its name as the hint and what it holds as its text (decision D980).
+    let named_by_hint = !e.role.is_text_entry()
+        && e.value.is_none()
+        && shown_hint(e).is_some()
+        && now.in_web_view(e.r#ref);
     let own = if e.state.contains(ElementState::CHECKABLE) {
         Some(if e.state.contains(ElementState::CHECKED) {
             "on".to_string()
@@ -91,12 +96,13 @@ pub fn read(now: &Rendered, i: usize, asked: Option<&str>) -> Result<Reading, &'
         e.value
             .clone()
             .filter(|v| !v.trim().is_empty() && e.label.as_deref() != Some(v.as_str()))
-            .or_else(|| shown_hint(e).filter(|_| !e.role.is_text_entry()))
+            .or_else(|| shown_hint(e).filter(|_| !e.role.is_text_entry() && !named_by_hint))
     };
     let label = e.label.as_deref().unwrap_or_default();
     let mut whole = None;
     let value = match (own, asked) {
         (Some(v), _) => Some(v),
+        (None, _) if named_by_hint => Some(label.to_string()).filter(|l| !l.is_empty()),
         (None, None) => Some(label.to_string()).filter(|l| !l.is_empty()),
         (None, Some(text)) => match beside(label, text) {
             Beside::Rest(rest) => {

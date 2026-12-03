@@ -962,7 +962,11 @@ impl Mcp {
         f: impl AsyncFnOnce(&mut Client) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
         let mut slot = self.client.lock().await;
-        let client = match slot.take() {
+        let held = match slot.take() {
+            Some(mut c) => (!c.closed().await).then_some(c),
+            None => None,
+        };
+        let client = match held {
             Some(c) => slot.insert(c),
             None => slot.insert(self.connect().await?),
         };
@@ -2263,6 +2267,7 @@ fn for_mcp(hint: &str) -> String {
             "Call `devices` with `use` set to one of",
         ),
         ("`--device <id>`", "`device`"),
+        ("`--device android:", "`device: android:"),
         ("`phonedriver boot <name>`", "`devices` with `boot: <name>`"),
         ("`--timeout`", "`timeout_ms`"),
         ("`--as`", "`as`"),
@@ -2323,6 +2328,10 @@ fn for_mcp(hint: &str) -> String {
             )
         } else if let ["--within", r] = rest[..] {
             format!("`{tool}` with `within` {r}")
+        } else if let ("tap", [point]) = (tool.as_str(), &rest[..])
+            && point.contains(',')
+        {
+            format!("`tap` with `target` {point}")
         } else {
             format!("`{tool}`")
         };
@@ -2838,7 +2847,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "The screen as lines like `@e4 button \"Save\"`; refs name elements. `find` keeps matching lines (`A|B`). `audit` adds accessibility problems.",
+        description = "The screen as lines like `@e4 button \"Save\"`. `find` keeps matching lines (`A|B`). `audit` adds a11y problems.",
         annotations(
             title = "Read the screen",
             read_only_hint = true,
@@ -2846,6 +2855,12 @@ impl Mcp {
         )
     )]
     async fn snapshot(&self, Parameters(a): Parameters<SnapshotArgs>) -> CallToolResult {
+        let other = a.find.is_some() || a.page == Some(true) || a.notifications == Some(true);
+        if other && (a.source == Some(true) || a.audit == Some(true)) {
+            return bad(
+                "`source` and `audit` belong to a plain snapshot: leave `find`, `page` and `notifications` out",
+            );
+        }
         if a.notifications == Some(true) {
             let verb = Verb::Notifications {
                 app: a.find,
@@ -3734,6 +3749,14 @@ mod tests {
             (
                 "none of the last 3 taps changed anything, so the Simulator may not be delivering touches: run `phonedriver doctor --device sim:ABCD` to check",
                 "none of the last 3 taps changed anything, so the Simulator may not be delivering touches: ask the user to run phonedriver doctor --device sim:ABCD to check",
+            ),
+            (
+                "Tap its point instead: `phonedriver tap 20,374`.",
+                "Tap its point instead: `tap` with `target` 20,374.",
+            ),
+            (
+                "`--device android:emulator-5554+b` is a screen of your own beside it",
+                "`device: android:emulator-5554+b` is a screen of your own beside it",
             ),
             (
                 "nothing changed; the tap may have missed, or changed only what the element list does not show (a web checkbox): `phonedriver screenshot` shows the picture",

@@ -3496,3 +3496,70 @@ async fn the_sdks_verbs_are_tools_the_server_has_and_arguments_it_takes() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_search_of_the_screen_refuses_what_only_a_plain_snapshot_answers() {
+    let rig = rig(vec![tree(&["One"])]).await;
+    let tools = rig.client.list_all_tools().await.unwrap();
+    let snapshot = tools.iter().find(|t| t.name == "snapshot").unwrap();
+    assert!(
+        snapshot.input_schema["properties"].get("source").is_some(),
+        "{:?}",
+        snapshot.input_schema
+    );
+    for extra in ["source", "audit"] {
+        let r = rig
+            .call("snapshot", json!({"find": "One", (extra): true}))
+            .await;
+        assert_eq!(r.is_error, Some(true), "{extra}: {:?}", texts(&r));
+        assert!(texts(&r)[0].contains("`find`"), "{extra}: {:?}", texts(&r));
+    }
+}
+
+/// A daemon on a runtime of its own, which takes its connections with it when it is dropped, as a stopped daemon does.
+fn served_apart(home: &Path, socket: &Path) -> tokio::runtime::Runtime {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (home, socket) = (home.to_path_buf(), socket.to_path_buf());
+    let (up, listening) = std::sync::mpsc::channel();
+    runtime.spawn(async move {
+        let daemon = Daemon::new(
+            Arc::new(OneDevice(pixel_device(vec![tree(&["One"])]))),
+            Config { home },
+        );
+        let listener = socket::listen(&socket).await.unwrap();
+        up.send(()).unwrap();
+        daemon.serve_on(listener).await.unwrap();
+    });
+    listening.recv().unwrap();
+    runtime
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_call_after_the_daemon_stopped_goes_to_the_one_started_since() {
+    let home = tempfile::tempdir().unwrap();
+    let socket = test_socket(home.path(), "daemon.sock");
+    let first = served_apart(home.path(), &socket);
+    let (client_io, server_io) = tokio::io::duplex(1 << 20);
+    let mcp = Mcp::new(Some(socket.clone()), "mcp-test".into()).in_folder(home.path().into());
+    tokio::spawn(async move {
+        let running = mcp.serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let client = Heard::default().serve(client_io).await.unwrap();
+    let call = || client.call_tool(CallToolRequestParams::new("snapshot"));
+    let r = call().await.unwrap();
+    assert_ne!(r.is_error, Some(true), "{:?}", texts(&r));
+    tokio::task::spawn_blocking(move || first.shutdown_timeout(std::time::Duration::from_secs(5)))
+        .await
+        .unwrap();
+    let second = served_apart(home.path(), &socket);
+    let r = call().await.unwrap();
+    assert_ne!(r.is_error, Some(true), "{:?}", texts(&r));
+    tokio::task::spawn_blocking(move || second.shutdown_timeout(std::time::Duration::from_secs(5)))
+        .await
+        .unwrap();
+}

@@ -363,6 +363,23 @@ pub fn wrote(path: &Path, steps: Option<&Path>, d: &Value, bytes: u64) -> String
     )
 }
 
+/// Leaves in `d` only the calls from the first of its last `n` saved steps on, and counts the earlier ones with those
+/// the report does not hold (decision D981). A step is saved while its call runs, so that call ends after it.
+pub fn keep_last(d: &mut Value, n: usize) {
+    let from = d["steps"]
+        .as_array()
+        .and_then(|steps| steps.get(steps.len().saturating_sub(n)))
+        .and_then(|step| step["t"].as_u64());
+    let Some(from) = from else { return };
+    let Some(calls) = d["calls"].as_array_mut() else {
+        return;
+    };
+    let all = calls.len();
+    calls.retain(|call| call["t1"].as_u64().is_none_or(|ended| ended >= from));
+    let dropped = (all - calls.len()) as u64;
+    d["earlier"] = Value::from(d["earlier"].as_u64().unwrap_or(0) + dropped);
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -406,6 +423,35 @@ mod tests {
         assert!(report(&d).contains("When: 2025-11-29, 14:12:03 to 14:12:33 UTC\nNot shown: the 12 calls on this device before step 1, from 14:10:00 UTC; step 1 is not where it began.\n\nSteps"), "{}", report(&d));
         d["earlier"] = json!(0);
         assert!(!report(&d).contains("Not shown"));
+    }
+
+    #[test]
+    fn a_report_of_the_last_steps_lists_only_the_calls_from_the_first_of_them() {
+        let mut d = kept();
+        d["earlier"] = json!(0);
+        d["since"] = json!(1_764_425_523_000u64);
+        d["steps"] = json!([
+            {"t": 1_764_425_530_500u64, "step": {"method": "act"}},
+            {"t": 1_764_425_552_000u64, "step": {"method": "act"}},
+        ]);
+        let mut both = d.clone();
+        keep_last(&mut both, 2);
+        let text = report(&both);
+        assert!(
+            text.contains("1. tap \"Create account\"") && text.contains("2. tap \"Boom\""),
+            "{text}"
+        );
+        keep_last(&mut d, 1);
+        let text = report(&d);
+        assert!(
+            text.contains("Steps (phonedriver calls and what each replied):\n1. tap \"Boom\""),
+            "{text}"
+        );
+        assert!(!text.contains("Create account"), "{text}");
+        assert!(
+            text.contains("Not shown: the 2 calls on this device before step 1, from 14:12:03 UTC"),
+            "{text}"
+        );
     }
 
     #[test]

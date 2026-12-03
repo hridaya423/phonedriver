@@ -178,6 +178,8 @@ pub struct FakeDevice {
     late_reports: Mutex<Option<(std::time::Duration, std::time::Duration)>>,
     opened: Mutex<Option<tokio::time::Instant>>,
     watches: bool,
+    pages_only: bool,
+    within: Mutex<Vec<(AppId, AppId)>>,
     watch_restarts: bool,
     watched: Mutex<Option<AppId>>,
     shell: Mutex<ShellReply>,
@@ -351,6 +353,8 @@ impl FakeDevice {
             late_reports: Mutex::default(),
             opened: Mutex::default(),
             watches: false,
+            pages_only: false,
+            within: Default::default(),
             watch_restarts: true,
             watched: Mutex::new(None),
             shell: Mutex::new(ShellReply::default()),
@@ -634,6 +638,11 @@ impl FakeDevice {
     /// The app in front, as `foreground` reports it until a launch changes it.
     pub fn set_foreground(&self, app: Option<AppId>) {
         *lock(&self.foreground) = app;
+    }
+
+    /// A screen of `front` that `app` opened in its own task.
+    pub fn set_shows_within(&self, app: AppId, front: AppId) {
+        lock(&self.within).push((app, front));
     }
 
     /// The app `home_app` reports as the system's home.
@@ -1267,6 +1276,12 @@ impl FakeDevice {
         lock(self.perf.as_ref().expect("a device made `with_perf`")).push_back(reading);
     }
 
+    /// The same device, which sees the requests of web pages and of nothing else, as an Android device does.
+    pub fn with_requests_from_pages_only(mut self) -> FakeDevice {
+        self.pages_only = true;
+        self.with_requests()
+    }
+
     /// The same device, whose requests are heard only from an app started for them (`launch_watched`).
     pub fn with_watched_launches(mut self) -> FakeDevice {
         self.watches = true;
@@ -1812,6 +1827,16 @@ impl Device for FakeDevice {
 
     fn watches_launches(&self) -> bool {
         self.watches
+    }
+
+    fn requests_from_pages_only(&self) -> bool {
+        self.pages_only
+    }
+
+    async fn shows_within(&self, app: &AppId, front: &AppId) -> Result<bool> {
+        Ok(lock(&self.within)
+            .iter()
+            .any(|(a, f)| a == app && f == front))
     }
 
     fn watch_needs_restart(&self) -> bool {

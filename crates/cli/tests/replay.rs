@@ -3071,6 +3071,9 @@ async fn diff_builds_installs_each_build_in_turn_and_reports_a_label_only_one_of
     if !ok || !said.contains("no difference in 2 steps") {
         wrong.push(format!("identical builds: success {ok}: {said}"));
     }
+    if !said.contains("the new build is left installed") {
+        wrong.push(format!("which build is installed after the runs: {said}"));
+    }
     let changes: String = fake
         .calls()
         .iter()
@@ -3123,6 +3126,33 @@ async fn diff_builds_installs_each_build_in_turn_and_reports_a_label_only_one_of
     {
         wrong.push(format!(
             "the Markdown report and its pictures {pair:?}: {summary}"
+        ));
+    }
+
+    let plain = r#"{"method":"assert","params":{"that":"no-text","text":"Pay now","timeout_ms":0},"summary":"a"}"#;
+    std::fs::write(path("plain.steps"), format!("{launch}\n{plain}\n")).unwrap();
+    let (asserted, out) = (path("plain.steps"), path("asserted"));
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "diff-builds",
+            &asserted,
+            "--old",
+            &old,
+            "--new",
+            &relabelled,
+            "--out",
+            &out,
+        ],
+    )
+    .await;
+    if ok
+        || !said.contains("the flow stops on the new build only")
+        || !std::path::Path::new(&out).join("report.json").exists()
+    {
+        wrong.push(format!(
+            "a failed assertion stops one build's run and the report is written: success {ok}: {said}"
         ));
     }
 

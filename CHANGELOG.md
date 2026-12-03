@@ -4,6 +4,18 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A web checkbox near a side edge is no longer answered with a scroll that cannot help** (Android, gesture navigation, D976): following the hint pulled Chrome to refresh and emptied the form. The refusal names the `tap x,y` that works, and no search drags on.
+- **`type --into` aimed at a line that is no field sends nothing** (Android, D977): the text could be added to whichever field had focus. A button whose tap leaves focus where it was is no longer typed past.
+- **`set` and `check` read a web dropdown and date field by what they hold** (D980): `set "Size=Medium"` failed after it had chosen it, a date read as its name, and a held date was typed again.
+- **A web checkbox no longer reads `off → (none)`** in the diff after a failed `set` or `batch`, or after a `wait` (D982).
+- **`doctor` no longer says the screen may be off on a screen that is only still** (Android, D978).
+- **`launch` counts the app's own screens from another package**, as Settings' search is (Android, D979).
+- **`bug --last` shortens the report as well as the steps** (D981).
+- **`tap "Don't allow"` finds `Don’t allow`**, and a `tap` on text a field holds no longer scrolls after naming the field (D983).
+- **An MCP server starts a daemon again after `daemon stop`** (D984).
+- **`assert net clean` is refused on an Android screen with no web page** (D987), where it passed with `0 seen`. A release build's web view still passes that way.
+- **`diff-builds` writes its report when an `assert` fails on one build** (D989).
+- **Smaller:** `devices --device` for a missing device exits 4 (D985); MCP `snapshot` refuses `source` and `audit` beside `find`, `page` or `notifications` (D986); refusals for a phone an MCP server holds, a moved focus, a bad lane name and a `matrix` run on another build say what to do next (D988); `--help` lists exit code 6, `snapshot --help` says `--source` covers Compose, and the fixture options are hidden.
 - **`Delete Contact` and its like are asked about when `delete` is** (D960): with `PHONEDRIVER_ASK=delete`, `tap "Delete Contact"` deleted the contact and answered `ok tapped`. A button that says `delete`, `remove` or `erase` and one or two more words is now held.
 - **A date on wheels that float over a form is set** (iOS, D968): `tap "#birthday" --select` on a Contacts birthday failed after turning the day. The form behind the wheels no longer counts as covering them, and the form's own `Done`, which saves the contact, is not taken for the picker's.
 - **A date or time that could not be set says what changed and shows the screen** (D969): the error said nothing was confirmed after the wheels had moved, and named a screen it did not print.

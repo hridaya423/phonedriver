@@ -631,7 +631,7 @@ async fn once(
     let played = replay.play(client, &act, with, true).await;
     let stopped = match played {
         Ok(_) => None,
-        Err(failure) if failure.exit_code() != 1 => return Err(failure),
+        Err(failure) if !matches!(failure.exit_code(), 1 | 6) => return Err(failure),
         Err(failure) => Some(
             failure
                 .message()
@@ -991,7 +991,10 @@ pub async fn run(
         .and_then(|()| std::fs::write(dir.join("report.html"), page))
         .and_then(|()| std::fs::write(dir.join("report.json"), told.to_string()))
         .map_err(|e| refused(format!("cannot write {}: {e}", dir.display())))?;
-    let answer = format!("{summary}\nreport: {}", dir.join("report.html").display());
+    let answer = format!(
+        "{summary}\nthe new build is left installed\nreport: {}",
+        dir.join("report.html").display()
+    );
     if found.is_empty() {
         Ok(answer)
     } else {
