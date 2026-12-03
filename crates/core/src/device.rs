@@ -519,6 +519,11 @@ pub trait Device: Send + Sync {
     }
     /// `None` when the device has no frame stream and settle polls screenshots.
     fn frames(&self) -> Option<watch::Receiver<FrameRef>>;
+    /// When the last gesture that was held back was made: an iOS Simulator holds a touch near the top while it looks
+    /// for a notification banner over it. The wait for the screen's answer starts there (decision D882).
+    fn gesture_held_until(&self) -> Option<tokio::time::Instant> {
+        None
+    }
     /// What the frame stream shows moving by itself, for a device whose `frames()` come from a `FrameStore`.
     fn motion(&self) -> Option<std::sync::Arc<crate::motion::Tracker>> {
         None

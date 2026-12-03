@@ -240,6 +240,21 @@ impl Rendered {
         })
     }
 
+    /// Whether element `j` is a bar that stays where it is while the page under it scrolls: a "Toolbar", or the fixed
+    /// bottom bar of the web view `web`, which has no name.
+    pub fn is_bar(&self, j: usize, web: Option<usize>) -> bool {
+        let b = &self.elements[j];
+        b.role == Role::Other
+            && (b.label.as_deref() == Some("Toolbar")
+                || (b.label.is_none()
+                    && b.actions.is_empty()
+                    && !b.children.is_empty()
+                    && web.is_some_and(|w| {
+                        self.ancestors(j).any(|a| a == w)
+                            && crate::prune::page_bar(b.bounds, self.elements[w].bounds)
+                    })))
+    }
+
     /// A progress indicator is visible, or a web view has not shown its page yet (it has no children).
     /// The bar that covers the center of element `i` without containing it, and which way to scroll to move the element
     /// out from under it: down for a bar on the lower half of the screen, up for one on the upper. A bar is iOS's
@@ -268,15 +283,7 @@ impl Rendered {
             .find(|&a| self.elements[a].role == Role::WebView);
         let bar = self.elements.iter().enumerate().find(|(j, b)| {
             *j != i
-                && b.role == Role::Other
-                && (b.label.as_deref() == Some("Toolbar")
-                    || (b.label.is_none()
-                        && b.actions.is_empty()
-                        && !b.children.is_empty()
-                        && web.is_some_and(|w| {
-                            self.ancestors(*j).any(|a| a == w)
-                                && crate::prune::page_bar(b.bounds, self.elements[w].bounds)
-                        })))
+                && self.is_bar(*j, web)
                 && !b.bounds.contains(list)
                 && (b.bounds.x..=b.bounds.x + b.bounds.w).contains(&c.x)
                 && (b.bounds.y..=b.bounds.y + b.bounds.h).contains(&c.y)
@@ -1248,6 +1255,19 @@ mod tests {
             !text.lines().any(|l| l.trim_end().ends_with(" group")),
             "{text}"
         );
+    }
+
+    /// The testbed's web page with a fixed bar, keyboard up (API 37 emulator, 2.625 pixels to the point).
+    #[test]
+    fn a_control_under_the_keyboard_at_the_screens_right_edge_is_listed() {
+        let text = captured(include_str!(
+            "../tests/fixtures/android/testbed_web_bar_keyboard.json"
+        ))
+        .text(&Filters::default())
+        .unwrap();
+        for label in ["Home", "Search"] {
+            assert!(text.contains(&format!("button \"{label}\"")), "{text}");
+        }
     }
 
     fn golden(name: &str, fixture: &str) {
