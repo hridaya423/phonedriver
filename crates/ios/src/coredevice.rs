@@ -1125,6 +1125,10 @@ impl Device for CoreDevice {
         &self.info
     }
 
+    fn long_erase_empties(&self) -> bool {
+        true
+    }
+
     fn notice(&self) -> Option<&'static str> {
         self.notice
     }

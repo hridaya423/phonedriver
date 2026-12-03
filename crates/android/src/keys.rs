@@ -18,7 +18,11 @@ pub(crate) fn same_app(activities: &str, meant: &str, moved: &str) -> bool {
                 let record = line.trim_start().strip_prefix("* Hist ")?;
                 let mut words = record.split_once("ActivityRecord{")?.1.split_whitespace();
                 let component = words.find(|w| w.contains('/'))?;
-                let task = words.next()?.trim_end_matches('}');
+                // MagicOS closes the record after the component and writes the task id among the words that follow.
+                let task = words.map(|w| w.trim_end_matches('}')).find(|w| {
+                    w.strip_prefix('t')
+                        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                })?;
                 (component.split('/').next() == Some(package)).then_some(task)
             })
             .collect()
@@ -59,5 +63,28 @@ mod tests {
         let (launcher, google) = LAUNCHER_SEARCH;
         assert!(same_app(ACTIVITIES, launcher, google));
         assert!(!same_app(ACTIVITIES, google, "com.android.mms"));
+    }
+
+    /// A phone on MagicOS (Android 13) closes the record's name before the rest, and the task id comes later.
+    const BRACE_FIRST: &str = "    * Hist  #0: ActivityRecord{6d196b4 u0 com.android.settings/.SearchOpenToExternal} mVisible=false mOccludesParent=true t1226 mode=fullscreen boundsRect(0, 0 - 1080, 2388)}
+    * Hist  #0: ActivityRecord{82897fe u0 dev.phonedriver.testbed/.MainActivity} mVisible=false mOccludesParent=true t1225 mode=fullscreen boundsRect(0, 0 - 1080, 2388)}
+    * Hist  #1: ActivityRecord{5a2 u0 com.example.search/.SearchActivity} mVisible=false mOccludesParent=false t1197 mode=fullscreen boundsRect(0, 0 - 1080, 2388)}
+    * Hist  #0: ActivityRecord{5a3 u0 com.example.shop/.Main} mVisible=false mOccludesParent=true t1197 mode=fullscreen boundsRect(0, 0 - 1080, 2388)}";
+
+    #[test]
+    fn a_record_with_its_task_after_the_closing_brace_is_judged_by_that_task() {
+        let testbed = "dev.phonedriver.testbed";
+        assert!(!same_app(BRACE_FIRST, testbed, "com.android.settings"));
+        assert!(same_app(
+            BRACE_FIRST,
+            "com.example.shop",
+            "com.example.search"
+        ));
+        assert!(!same_app(
+            "    * Hist  #0: ActivityRecord{1 u0 a.one/.A} mVisible=true
+    * Hist  #0: ActivityRecord{2 u0 b.two/.B} mVisible=true",
+            "a.one",
+            "b.two"
+        ));
     }
 }

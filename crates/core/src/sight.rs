@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
+use std::time::Instant;
 
 use crate::element::Element;
 use crate::geometry::Rect;
@@ -507,11 +508,22 @@ fn calls_on(src: &str, m: &Made) -> bool {
 }
 
 /// A snapshot's text with `  ← lib/main.dart:118` after each element line whose element has a location, and the
-/// closing line that says how many have one: `source: Flutter debug build, 9 of 13 elements`.
-pub fn annotate(text: &str, rendered: &Rendered, sight: &Sight, folder: Option<&Path>) -> String {
+/// closing line that says how many have one: `source: Flutter debug build, 9 of 13 elements`. `None` once `until` has
+/// passed: each element is matched against every call, and matching that went on past its limit would keep a core
+/// busy after the snapshot has answered (decision D899).
+pub fn annotate(
+    text: &str,
+    rendered: &Rendered,
+    sight: &Sight,
+    folder: Option<&Path>,
+    until: Instant,
+) -> Option<String> {
     let mut out = String::with_capacity(text.len() + 256);
     let (mut lines, mut placed) = (0, 0);
     for (n, line) in text.split('\n').enumerate() {
+        if Instant::now() >= until {
+            return None;
+        }
         if n > 0 {
             out.push('\n');
         }
@@ -532,7 +544,7 @@ pub fn annotate(text: &str, rendered: &Rendered, sight: &Sight, folder: Option<&
     if let Some(note) = &sight.note {
         out.push_str(&format!("; {note}"));
     }
-    out
+    Some(out)
 }
 
 /// The element whose line this is: the line's first word is its ref.
@@ -947,7 +959,8 @@ mod tests {
     fn the_snapshot_gains_a_location_after_each_placed_line_and_one_closing_line() {
         let r = screen();
         let text = r.text(&Filters::default()).unwrap();
-        let out = annotate(&text, &r, &taps(), None);
+        let later = Instant::now() + std::time::Duration::from_secs(60);
+        let out = annotate(&text, &r, &taps(), None, later).unwrap();
         assert!(out.contains("\"Elevated\"  ← lib/main.dart:118\n"), "{out}");
         assert!(
             out.contains("button #icon_star  ← lib/main.dart:165\n"),

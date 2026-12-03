@@ -87,6 +87,47 @@ impl Rendered {
             .collect()
     }
 
+    /// A point of element `i`, the view that closes a popup, that is away from the popup. It covers the screen, popup
+    /// included, so its middle is on the sheet or popover, which takes the touch and stays open; and neither the tree
+    /// nor a hit test says where the popup ends. The point is at the far left edge, above or below everything else
+    /// listed, on the side with more room (decision D953). `None` when there is room on neither.
+    pub fn beside_popup(&self, i: usize) -> Option<Point> {
+        let own = self.on_screen(self.elements[i].bounds)?;
+        let (top, bottom) = self
+            .elements
+            .iter()
+            .enumerate()
+            .filter(|&(j, e)| j != i && !e.bounds.contains(own))
+            .map(|(_, e)| e.bounds)
+            .chain(self.header.keyboard)
+            .filter_map(|b| b.clip(own))
+            .fold(None, |held: Option<(f32, f32)>, b| {
+                let (top, bottom) = held.unwrap_or((b.y, b.y + b.h));
+                Some((top.min(b.y), bottom.max(b.y + b.h)))
+            })?;
+        // On an iOS 27 Simulator a tap outside a date popover reached the page under it too: at 93% of the height it
+        // pressed a tab bar, and the status bar closed nothing.
+        let (high, low) = (own.y + own.h * 0.2, own.y + own.h * 0.8);
+        let (above, below) = (top - high, low - bottom);
+        (above.max(below) > CLEAR_OF).then_some(Point {
+            x: own.x + 4.0,
+            y: if above >= below { high } else { low },
+        })
+    }
+
+    /// `area` as far as it is on the screen.
+    fn on_screen(&self, area: Rect) -> Option<Rect> {
+        match &self.header.device {
+            Some(d) => area.clip(Rect {
+                x: 0.0,
+                y: 0.0,
+                w: d.screen.w,
+                h: d.screen.h,
+            }),
+            None => Some(area),
+        }
+    }
+
     /// The rival that a hit test's answer, the frame of what a touch reaches, says is on top of element `i`.
     fn reached(&self, i: usize, frame: Rect, rivals: &[Rival]) -> Option<usize> {
         let own = self.elements[i].bounds;
@@ -142,15 +183,7 @@ impl Rendered {
             return Aim::Here;
         }
         let own = self.elements[i].bounds;
-        let within = match &self.header.device {
-            Some(d) => own.clip(Rect {
-                x: 0.0,
-                y: 0.0,
-                w: d.screen.w,
-                h: d.screen.h,
-            }),
-            None => Some(own),
-        };
+        let within = self.on_screen(own);
         let open = |keep: &dyn Fn(&&Rival) -> bool| {
             let blocked: Vec<Rect> = rivals
                 .iter()

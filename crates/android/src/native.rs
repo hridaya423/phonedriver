@@ -190,7 +190,7 @@ pub(crate) async fn has_compose(adb: &Adb, serial: &str, app: &str) -> Result<bo
 pub async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
     package_name(app)?;
     let parsed = apk(adb, serial, &app.0).await?;
-    let reply = if parsed.compose {
+    let reply = if parsed.compose && COMPOSE_LINES {
         crate::compose::read(adb, serial, &app.0).await?
     } else {
         None
@@ -210,6 +210,7 @@ pub async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
     };
     let debuggable = calls.is_some()
         || !parsed.compose
+        || !COMPOSE_LINES
         || adb
             .shell(serial, &format!("run-as {} id 2>&1", app.0))
             .await?
@@ -266,11 +267,18 @@ fn sight_of(
     })
 }
 
-/// Why a Compose app's calls were not read (decision D910): a debuggable build was not started with its reader, or a
-/// release build cannot have one.
+/// Whether Compose apps give source lines. Off in 0.2.0: on screens that move by themselves (a pager, a list that
+/// scrolls itself, an offset that changes every frame) the accessibility tree can lag the reader by a whole row and sit
+/// exactly on the neighbour's boxes, so a line could be wrong with nothing to tell (decision D908).
+pub(crate) const COMPOSE_LINES: bool = false;
+
+/// Why a Compose app's calls were not read (decision D910): Compose lines are not in this release, a debuggable build
+/// was not started with its reader, or a release build cannot have one.
 fn compose_note(app: &str, debuggable: bool) -> String {
     const LEFT_OUT: &str = "a layout view with no id is left out: it may be a Compose node";
-    if debuggable {
+    if !COMPOSE_LINES {
+        format!("Compose source lines are not in this release, so {LEFT_OUT}")
+    } else if debuggable {
         format!(
             "Compose lines need the app started with `phonedriver launch {app} --source`, so {LEFT_OUT}"
         )
@@ -355,26 +363,25 @@ mod tests {
         let mixed = sight_of(&parsed(true), "dev.x", None, true).unwrap();
         assert!(mixed.made.iter().all(|m| m.identifier.is_some()));
         assert_eq!(mixed.framework, "Android layouts");
-        assert!(mixed.note.unwrap().starts_with(
-            "Compose lines need the app started with `phonedriver launch dev.x --source`"
-        ));
+        assert_eq!(
+            mixed.note.unwrap(),
+            "Compose source lines are not in this release, so a layout view with no id is left out: it may be a Compose node"
+        );
         let bare = Parsed {
             views: Vec::new(),
             compose: true,
             own: HashSet::new(),
         };
-        let e = sight_of(&bare, "dev.x", None, true)
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("phonedriver launch dev.x --source"), "{e}");
-        let release = sight_of(&bare, "dev.x", None, false)
-            .unwrap_err()
-            .to_string();
-        assert!(
-            release.contains("dev.x is not a debuggable build")
-                && release.contains("a debug build (`./gradlew installDebug`) started with"),
-            "{release}"
-        );
+        for debuggable in [true, false] {
+            let e = sight_of(&bare, "dev.x", None, debuggable)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                e.contains("Compose source lines are not in this release")
+                    && !e.contains("--source"),
+                "{e}"
+            );
+        }
         let e = sight_of(&bare, "dev.x", Some(Vec::new()), true)
             .unwrap_err()
             .to_string();
