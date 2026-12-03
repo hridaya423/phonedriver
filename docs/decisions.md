@@ -10136,3 +10136,11 @@ Median of a retype into a focused field on an API 37 emulator, build before and 
 **Rejected.** Turning the lane's display: nothing here was shown to do that without also writing the phone's rotation settings.
 
 **Proof.** `-p phonedriver --test all hidden_display::turning_a_hidden_display_is_refused`, red then green. Live, emulator-5558, lane `+a`: both keys refused, `accelerometer_rotation` stayed 1 and the main display unturned.
+
+## D937. Text set with no field in focus is a refusal, not a lost connection (2026-12-03)
+
+**Observed** (API 37 emulator, a lane, before D920). `type --into` whose tap focused nothing answered `connection error: the agent could not run text: java.lang.IllegalStateException: no focused input field` with `Run \`phonedriver doctor\``.
+
+**Choice.** That answer of the agent reads `no field has input focus, so no text was set; tap the field, then type`.
+
+**Proof.** `-p phonedriver-android --lib map::tests::text_set_with_no_field_in_focus`, red then green. Not seen live after D920, which removed the way found to reach it.
