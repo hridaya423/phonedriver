@@ -708,16 +708,28 @@ impl Actor {
             None => None,
         };
         let names = self.app_names(&*device).await;
+        let name = |package: &String| names.get(package).unwrap_or(package).clone();
+        if let Some(w) = package.as_deref().and_then(|p| seen.withholds(p)) {
+            return Err(Error::Refused {
+                detail: w.why(&name(&w.package)),
+            });
+        }
         let limit = p.limit.unwrap_or(NOTICES_LISTED) as usize;
         let of: Vec<_> = seen
             .notices
             .iter()
             .filter(|n| package.as_ref().is_none_or(|p| &n.package == p))
             .collect();
+        let withheld = seen
+            .withheld
+            .iter()
+            .filter(|_| package.is_none())
+            .map(|w| w.why(&name(&w.package)));
         let lines: Vec<String> = of
             .iter()
             .take(limit)
-            .map(|n| n.line(names.get(&n.package).unwrap_or(&n.package), seen.now_ms))
+            .map(|n| n.line(&name(&n.package), seen.now_ms))
+            .chain(withheld)
             .collect();
         Ok(json!({"lines": lines, "more": of.len().saturating_sub(limit)}))
     }
@@ -756,6 +768,12 @@ impl Actor {
         let mut from = None;
         loop {
             let seen = device.notifications().await?;
+            if let Some(w) = package.as_deref().and_then(|p| seen.withholds(p)) {
+                let names = self.app_names(&*device).await;
+                return Err(Error::Refused {
+                    detail: w.why(names.get(&w.package).unwrap_or(&w.package)),
+                });
+            }
             let from = *from.get_or_insert(seen.now_ms.saturating_sub(back.as_millis() as u64));
             let found = seen.notices.iter().find(|n| {
                 n.posted_ms >= from
@@ -777,7 +795,7 @@ impl Actor {
                 return Err(Error::Timeout {
                     waited_ms: started.elapsed().as_millis() as u32,
                     condition: format!(
-                        "a new notification{}{}; {} up, none new that matched",
+                        "a new notification{}{}; {} up, none new that matched{}",
                         if words.is_empty() {
                             String::new()
                         } else {
@@ -787,6 +805,12 @@ impl Actor {
                         match seen.notices.len() {
                             1 => "1 is".to_string(),
                             n => format!("{n} are"),
+                        },
+                        match seen.withheld.len() {
+                            0 => String::new(),
+                            n => format!(
+                                "; the words of {n} more apps' notifications are withheld, which `notifications` names"
+                            ),
                         }
                     ),
                 });

@@ -47,6 +47,7 @@ pub fn read(reply: &Value) -> Option<Notices> {
     Some(Notices {
         now_ms: reply.device_ms,
         notices,
+        ..Notices::default()
     })
 }
 

@@ -8785,6 +8785,22 @@ Not run: any physical device, so no iPhone's value was measured.
 - 03:31 merge: push review fixes (bef5fce5, D834-D837) into v0.2.0; whole runs win-pc and mini green (cli 1551/1576 passed, 0 failed), clippy, fmt, sdk ts 59, py 60.
 - 03:32 docs: the second D17 and D18 (Android cargo feature; undrivable device not the default) renumbered D862 and D863, so every decision number is unique; architecture.md's reference follows.
 
+## 2026-12-03: `watchphone`, notifications on Android 8 and 9 (D856 to D858)
+
+**Seen on API 26.** v0.2.0 `01299c29`: `notifications` was `connection error: … InvocationTargetException`, not the refusal. Every binder route is refused to the shell and `cmd notification` does not exist. The protobuf dump has keys and flags and no words. The text dump's `--package` filter also matches `opPkg`, which is unchecked: a forged testbed record, posted by the shell, sat in the testbed's filtered dump.
+
+**Built.** `crates/android/src/dumped.rs`: keys from `--proto`, words per package, a package with another app's record withheld and named. `Posted.java` gives its binder a descriptor. The testbed's `notify` takes `notify_title`, `notify_tag` and `notify_as` (an `opPkg`).
+
+**Evidence.** Red: the old binary's error above, and the recorded forged dump. The new property test's first run failed twice (a title holding an `android.text=` line was read as the text). Then `cargo test -p phonedriver-android --lib -- dumped notifications` passed. Live on `Pixel_API_26` (emulator-5566 slot), `--test all notifications_live --ignored`, seeds 788, 1, 20261203: `40 read exactly, 5 rounds withheld`, 2 passed each. Command line there: `notifications` listed the testbed's and the system's two with true ages; `wait notification:111222` met a post made 4 s in after 4.6 s; `watch-phone --app` ran its program once; a post with `android` as `opPkg` gave `android · words withheld` from `notifications`, `--app android` and `wait`. Android 9 not run: no API 28 AVD.
+
+**The sittings.** Two, on emulator-5570 then emulator-5566, each restored to its API 37 image. The second restore did not boot in 320 s (the emulator's log ends at `Windows Hypervisor Platform accelerator is operational`, no error); the next `emu restart` booted in 40 s. The testbed stays installed on the `Pixel_API_26` AVD.
+
+
+**Whole run, win-pc, `73266302`** (v0.2.0 `14b2790e` merged; the conflicts were two appends). `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2728 passed, 0 failed, 109 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo fmt --all --check` clean. Nothing was run on the Mac mini: the one line under `crates/ios` fills the new field.
+
+**Android 10 and later with the changed listener**, emulator-5566 (API 37, held): `--test all notifications_live --ignored`, seeds 788 and 1, passed.
+- 03:55 merge: watchphone (53eb7d57, D856-D858: Android 8-9 notifications from proto keys plus per-package words with checked record starts; the D788 listener fixed on 8.0) into v0.2.0; whole runs win-pc and mini green (cli 1552/1577 passed, 0 failed), clippy, fmt, sdk.
+
 ## 2026-12-03: hunt-ios round 17 (D843 to D849)
 
 **Started** on v0.2.0 at d386cce5 (round 16 with coredevice), rebased onto 14b2790e (ci2, beam D802, push review fixes) before the whole runs. The watch loop had been rewritten there (D804 to D806); the retry was put into the new loop.

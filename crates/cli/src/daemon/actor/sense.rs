@@ -52,6 +52,11 @@ impl Actor {
                     .filter(|w| !fold(w).is_empty())
                     .map(String::from)
                     .collect();
+                if let Some(w) = package.as_deref().and_then(|p| up.withholds(p)) {
+                    return Err(Error::Refused {
+                        detail: w.why(&name(&w.package)),
+                    });
+                }
                 sensed.of = package.as_deref().map(name);
                 sensed.now_ms = up.now_ms;
                 sensed.seen = up

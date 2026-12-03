@@ -868,6 +868,7 @@ async fn session(
                         posted_ms: 10_000_000,
                         ongoing: false,
                     }],
+                    ..Default::default()
                 }]);
                 if *waited {
                     (
@@ -894,6 +895,7 @@ async fn session(
                         posted_ms: 10_000_000,
                         ongoing: false,
                     }],
+                    ..Default::default()
                 }]);
                 let shown = secrets.last().cloned().unwrap_or_else(|| "Note".into());
                 let mut read = (true, String::new());
