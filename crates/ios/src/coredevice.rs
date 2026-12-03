@@ -66,6 +66,10 @@ const TREE_IDLE: Duration = Duration::from_secs(90);
 /// iOS attaches a new keyboard on its own time and says nothing when it is done; a Shift sent before that stays
 /// latched (Pinky and pymobiledevice3 both wait 300 ms).
 const KEYBOARD_ATTACH: Duration = Duration::from_millis(300);
+/// A connection's first keyboard takes longer: at 300 ms its text came out as "HELLO World" in 4 of 18 new daemons
+/// on an iPhone 13 Pro Max (iOS 27.0.1), at 800 ms and more in none of 19. Later keyboards of the same connection did
+/// not latch at 300 ms.
+const FIRST_KEYBOARD_ATTACH: Duration = Duration::from_millis(800);
 /// A full read of the pasteboard stalls for about a minute when an app lists a type it cannot produce
 /// (pymobiledevice3 saw it with Notes); Pinky gives it 3 s.
 const HOLD_WITHIN: Duration = Duration::from_secs(3);
@@ -112,9 +116,21 @@ fn button_usage(b: Button) -> Result<u64> {
     })
 }
 
+#[derive(Default)]
 struct Keyboard {
     /// The virtual keyboard while it is attached, and the surface its reports go to.
     service: Option<(MainKeyboardService, u64)>,
+    attached_before: bool,
+}
+
+impl Keyboard {
+    /// How long the keyboard just made is given before its first report.
+    fn attach_wait(&mut self) -> Duration {
+        match std::mem::replace(&mut self.attached_before, true) {
+            false => FIRST_KEYBOARD_ATTACH,
+            true => KEYBOARD_ATTACH,
+        }
+    }
 }
 
 /// The display as it was last read, and when.
@@ -604,7 +620,7 @@ impl CoreDevice {
             display_info: Mutex::new(display_info),
             store,
             hid: Mutex::new(hid),
-            keyboard: Mutex::new(Keyboard { service: None }),
+            keyboard: Mutex::new(Keyboard::default()),
             indigo: Mutex::new(indigo),
             pasteboard: Mutex::new(None),
             apps: Mutex::new(Quiet::new()),
@@ -947,7 +963,7 @@ impl CoreDevice {
                     return Err(self.lost("the device lists no new keyboard surface"));
                 };
                 keyboard.service = Some((service, surface));
-                tokio::time::sleep(KEYBOARD_ATTACH).await;
+                tokio::time::sleep(keyboard.attach_wait()).await;
                 surface
             }
         };
@@ -1402,6 +1418,13 @@ async fn list_apps<R: ReadWrite>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_keyboard_of_a_connection_is_given_longer_to_attach() {
+        let mut keyboard = Keyboard::default();
+        assert_eq!(keyboard.attach_wait(), Duration::from_millis(800));
+        assert_eq!(keyboard.attach_wait(), Duration::from_millis(300));
+    }
 
     #[test]
     fn the_keyboard_just_made_is_the_surface_that_was_not_listed_before() {

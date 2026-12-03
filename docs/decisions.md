@@ -8092,15 +8092,19 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Question.** idevice stamps the keyboard's and the touchscreen's reports with the wall clock in nanoseconds, and the tier sent keys 25 ms apart because 10 ms dropped the character after a Shift (spike I1). What unit does the device read?
 
-**Choice.** Mach ticks of 24 MHz, counted from when the device was connected, in the 48 bits a report holds (`crates/ios/src/hid.rs`). Touch reports pass the stamp to `send_multitouch`; the keyboard's report is built here and sent to the surface that appeared when the keyboard was made, since idevice keeps that id to itself. Keys go 12 ms apart. Buttons go through Indigo, carry no stamp, and keep their 25 ms.
+**Choice.** Mach ticks of 24 MHz, counted from when the device was connected, in the 48 bits a report holds (`crates/ios/src/hid.rs`). Touch reports pass the stamp to `send_multitouch`; the keyboard's report is built here and sent to the surface that appeared when the keyboard was made, since idevice keeps that id to itself. Keys go 12 ms apart. Buttons go through Indigo, carry no stamp, and keep their 25 ms. A connection's first keyboard is given 800 ms to attach before its first report; every later one keeps D144's 300 ms.
 
-**Why.** DIYgod/pinky (Apache-2.0, `docs/notes/ios.md`, iPhone 13 mini, iOS 27): with nanoseconds every interval looked 41.7 times longer, a 12 ms key press opened the press-and-hold accent menu and swallowed the rest of the text; stamping in ticks fixed it.
+**Why.** Mach ticks are the unit the device counts in. DIYgod/pinky (Apache-2.0, `docs/notes/ios.md`, iPhone 13 mini, iOS 27): with nanoseconds every interval looked 41.7 times longer, a 12 ms key press opened the press-and-hold accent menu and swallowed the rest of the text; stamping in ticks fixed it.
 
 **Rejected.** A change to the idevice fork for a stamp on the keyboard report: a push for 20 lines that the public `send_report` already allows.
 
 **Evidence.** `cargo test --locked -p phonedriver-ios --lib -- hid:: the_keyboard_just_made` on the Mac mini: a second is 24,000,000 ticks, the report holds the pressed usages and the stamp where idevice puts them, and the new keyboard's surface is the one not listed before.
 
-**Limits.** Not yet run on a device.
+**On the test iPhone** (13 Pro Max, iOS 27.0.1, 2026-12-02 and 03), against a build of v0.2.0 at ba77a4b0. A throwaway build that stamped in nanoseconds and sent keys 12 ms apart typed 10 of 10 texts, so the accent menu Pinky saw did not show there. Replacing a 24-character text in a third-party field with `type --mode keys`: median 3.15 s over 10, against 4.60 s, 10 of 10 verified on both. Three scrolls reached the same rows within one, and three fast swipes, run four more times on each build in turns, ended at rows 134 to 153 against 130 to 142: no difference to be told from the spread. A held touch lasted about 29 ms in the testbed's `UITouch` times on both builds, so iOS does not seem to read a touch's length from the stamp.
+
+**The first keyboard.** With the daemon stopped before each round, the first text typed came out as `HELLO World! ...` in 7 of 20 rounds on v0.2.0 (each reply said `NOT verified`) and in 4 of 18 on this branch with 300 ms: Shift stayed down until the next Shift. With a 800 ms wait 10 of 10 typed exactly and with 1500 ms 9 of 9; with the change as built, 20 of 20. With the daemon kept, the later keyboards of a connection did not latch at 300 ms, so only the first waits longer. The unit test (`the_first_keyboard_of_a_connection_is_given_longer_to_attach`) holds the two waits; the failure itself shows only on a device.
+
+**Limits.** One iPhone. Why a first keyboard is slower was not found; a daemon that connects again waits 800 ms again.
 
 ## D758. A Mac decodes the iOS display stream with VideoToolbox (2026-12-02, amends D3)
 

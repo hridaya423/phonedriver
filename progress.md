@@ -8266,3 +8266,12 @@ Seen on the machines: emulator-5562 exited during this round's cleanup (its log 
 - Green: `cargo test --locked -p phonedriver-video` on the mini: 34 and 34 passed; `cargo clippy --locked -p phonedriver-ios -p phonedriver-video --all-targets -- -D warnings` clean.
 - Not done: the live stream on a phone; Linux and Windows still decode this stream with `openh264`.
 
+
+## coredevice: key timing and the first keyboard (D757, 2026-12-03, branch v5/coredevice)
+
+- Changed: HID reports are stamped in 24 MHz ticks (`ios::hid`), keys go 12 ms apart, and a connection's first keyboard waits 800 ms to attach (later ones 300 ms).
+- Red, on the test iPhone (13 Pro Max, iOS 27.0.1), daemon stopped before each round, `launch dev.phonedriver.testbed --restart`, `tap Text`, `type "Hello World! Ab@1 Ok;N;" --into Plain --mode keys`: v0.2.0 (ba77a4b0) 13 of 20 replies verified, 7 `NOT verified: @e37 shows "HELLO World! ..."`; this branch at 300 ms 14 of 18.
+- Green: the same 20 rounds with the change: 20 of 20 verified, none of the testbed log's last ten values of each batch of 10 in capitals.
+- Speed: 10 replacements of 24 characters with the daemon kept: median 3.15 s (2.96 to 3.18) against 4.60 s (3.22 to 4.65), 10 of 10 verified on both.
+- Swipes: `scroll down` x3, `swipe up` x3 and `swipe up --fast` x3 in the testbed list, rows read after each: no difference beyond the spread of repeated runs.
+- `cargo test --locked -p phonedriver-ios --lib -- keyboard hid::` on the Mac mini: 22 passed.
