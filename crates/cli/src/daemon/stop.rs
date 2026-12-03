@@ -714,6 +714,7 @@ mod tests {
         "calendar_names",
         "page",
         "sight",
+        "compose_changes",
         "installed_at",
         "updated_at",
         "app_build",

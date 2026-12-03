@@ -10111,7 +10111,7 @@ Median of a retype into a focused field on an API 37 emulator, build before and 
 
 **Choice.** `launch` (and `launch` with `url`) asks as they do, on both protocols. After an allow it is not sent again: the app is up, and launching a running app neither shows its first page to the orders (D176) nor leaves an opened link unrepeated. The one thing the person was asked about is tapped, as `tap` would, with that approval (D560, D825) and the same orders for what comes after. A decline taps nothing.
 
-**Limits.** `launch` with `path` does not ask, as `replay` does not: sending it again would repeat the path's steps, and one tap would not finish it. Its reply keeps the refusal and its hint.
+**Limits.** `launch` with `path` does not ask, as `replay` does not: sending it again would repeat the path's steps, and one tap would not finish it. Its reply keeps the refusal and its hint. Where the question is about a guarded button that lies over the order's own (D944), the allow taps the guarded button by its name, once, as the question says.
 
 ## D927. Every call that may change the device is counted, so that a cut one is not sent again (2026-12-03, amends D821)
 
