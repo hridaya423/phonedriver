@@ -574,6 +574,69 @@ async fn a_keyboard_that_does_not_name_its_action_key_is_said_not_to_be_watched(
     );
 }
 
+fn email(keyboard: bool) -> RawTree {
+    if keyboard {
+        return typing("", "key_pos_ime_action");
+    }
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.EditText","desc":"Email","b":[0,200,360,260],"f":"vVeE","a":["tap","set_text"]},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Search","b":[0,300,360,360],"f":"vVe","a":["tap"]}]}"#;
+    RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+}
+
+fn stalls_after_one_touch(first: RawTree) -> FakeDevice {
+    let fake = device(first);
+    fake.queue_perf(frames(4, 0, 17));
+    fake.queue_perf(frames(2, 0, 17));
+    fake.queue_perf(frames(29, 20, 129));
+    fake
+}
+
+fn unjudged(done: &Value) {
+    assert_eq!(lines(done), Vec::<String>::new(), "{done}");
+    assert!(
+        done["missing"]
+            .to_string()
+            .contains("jank on step 1: the keyboard opened or closed in it"),
+        "{done}"
+    );
+}
+
+#[tokio::test]
+async fn a_tap_on_a_field_with_no_keyboard_up_is_not_judged_for_jank() {
+    let mut g = ghost(stalls_after_one_touch(email(false)), json!({"ghost": true})).await;
+    g.tap(230.0).await;
+    let (done, ..) = g.stop().await;
+    unjudged(&done);
+}
+
+#[tokio::test]
+async fn a_step_after_which_the_keyboard_is_up_is_not_judged_for_jank() {
+    let mut g = ghost(stalls_after_one_touch(email(false)), json!({"ghost": true})).await;
+    g.tap(330.0).await;
+    g.show(email(true)).await;
+    let (done, ..) = g.stop().await;
+    unjudged(&done);
+}
+
+#[tokio::test]
+async fn a_step_that_closes_the_keyboard_is_not_judged_for_jank() {
+    let mut g = ghost(stalls_after_one_touch(email(true)), json!({"ghost": true})).await;
+    g.tap(230.0).await;
+    g.show(email(false)).await;
+    let (done, ..) = g.stop().await;
+    unjudged(&done);
+}
+
+#[tokio::test]
+async fn a_tap_on_a_field_while_the_keyboard_stays_up_is_judged_for_jank() {
+    let mut g = ghost(stalls_after_one_touch(email(true)), json!({"ghost": true})).await;
+    g.tap(230.0).await;
+    let (done, ..) = g.stop().await;
+    assert_eq!(lines(&done).len(), 1, "{done}");
+}
+
 #[tokio::test]
 async fn nothing_but_reading_is_done_to_a_phone_a_ghost_watches() {
     let g = ghost(device(tree(&["Help"])), json!({"ghost": true})).await;

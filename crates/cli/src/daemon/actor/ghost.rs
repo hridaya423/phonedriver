@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use phonedriver_core::motion::Picture;
 use phonedriver_core::perf::{Reading, Sample};
 
+use super::teach::keyboard_up;
 use super::*;
 use crate::ghost::{self, Window};
 
@@ -52,6 +53,8 @@ struct Open {
     app: Option<AppId>,
     before: Rendered,
     base: Option<Arc<Picture>>,
+    /// The step tapped a text field with no keyboard up.
+    opens_keyboard: bool,
 }
 
 impl Watch {
@@ -117,7 +120,14 @@ impl Watch {
         }
     }
 
-    pub(super) fn step(&mut self, step: usize, did: String, tap: Option<Point>, before: &Rendered) {
+    pub(super) fn step(
+        &mut self,
+        step: usize,
+        did: String,
+        tap: Option<Point>,
+        before: &Rendered,
+        opens_keyboard: bool,
+    ) {
         let down = self.touched.take().unwrap_or_else(Instant::now);
         let now = Instant::now();
         self.stuck = None;
@@ -134,6 +144,7 @@ impl Watch {
             app: before.header.app.as_ref().map(|a| AppId(a.id.clone())),
             before: before.clone(),
             base: self.base.take(),
+            opens_keyboard,
         });
         self.changed_at = now;
         self.held_until = None;
@@ -323,6 +334,10 @@ impl Actor {
             return;
         };
         let Ok(device) = self.device() else { return };
+        let keyboard_moved = open.opens_keyboard
+            || after
+                .as_ref()
+                .is_some_and(|after| keyboard_up(after) != keyboard_up(&open.before));
         let mut window = open.window;
         window.rested = rested;
         let mut frames: Option<(Sample, Reading)> = None;
@@ -410,7 +425,16 @@ impl Actor {
             watch.base = base;
             if let Some((sample, reading)) = frames {
                 watch.frames_judged(&reading);
-                window.frames = Some(sample);
+                if !keyboard_moved {
+                    window.frames = Some(sample);
+                } else if reading.emulator {
+                    // The keyboard's animation alone makes an app's UI thread late: 8 to 17 of 21 to 28 frames in
+                    // the testbed on the API 37 emulator, with nothing else reading the screen (D813).
+                    watch.missing.insert(format!(
+                        "jank on step {}: the keyboard opened or closed in it",
+                        window.step
+                    ));
+                }
             }
             if logs {
                 watch.saw("the crash log");

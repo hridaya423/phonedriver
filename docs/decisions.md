@@ -8606,3 +8606,31 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Choice.** The Android hint says it too, and names `snapshot`.
 
+## D812. A touch on nothing is told at the next read (2026-12-03, amends D229)
+
+**Seen** on API 37 emulators: keys tapped a few seconds after a field took focus were listed `where the screen showed nothing; not saved`, while the text they typed was saved as a `type` step.
+
+**Cause.** The keyboard takes keys before the element list has its window. Traced in one failing run with a debug build: the key landed 4.23 s after the focus tap, the screen held then had been read at 2.58 s with no keyboard, and the next read, at 4.98 s, had it. Of 13 runs the others agreed with the app's own log: where a line said nothing was typed, the app got nothing.
+
+**Choice.** A touch that nothing on the screen received is held until the next read, which a change brings, or else comes after 2 s, and the stop reads once more. Where that read has the keyboard under the touch, the line is `? a touch at x,y before the keyboard could be read: check the typed text for this key`, and it is not counted among the unsaved touches. Otherwise the line is as before. While a password or code field is on either screen neither line gives the point, since where a key is says what it types.
+
+**Rejected.** Counting the characters the field gained to say which held touch typed: shift, symbol pages and autocorrect break the count. Reading the screen again at the next touch: that read can be as early as the one it replaces, and would call a key that typed a touch on nothing.
+
+**Limits.** A held touch that typed nothing, followed by a read with the keyboard, is told as one to check. A read that lands while the keyboard is on the glass and still not in the list says "nothing" as before. A held line can follow the line of a step made before the read.
+
+**Proof.** `--test all teach::` tests, red then green.
+
+## D813. A step that opens or closes the keyboard is not judged for jank (2026-12-03, amends D646)
+
+**Seen** on API 37 emulators: `jank` on the tap that put the keyboard up, `20 of 29 frames late on the UI thread, worst 129 ms`.
+
+**Measured** with no phonedriver running, the testbed's own frame counts around a tap that opened the keyboard, cold and warm: 8 to 17 of 21 to 28 frames late on the UI thread, worst 150 ms; 1 of 23 readings met the stall rule by itself. Whether the ghost's reads during the animation add to it was not measured.
+
+**Choice.** A window keeps no frame counts when the keyboard was up on one of the screens before and after it and not on the other, or when its step tapped a text field with no keyboard up (the list can lag the keyboard by seconds, D812). The summary says `jank on step N: the keyboard opened or closed in it` under `not watched`.
+
+**Rejected.** Keeping the finding and adding that the keyboard opened: it still names the app for what the keyboard does. A higher bar for such windows: they hold different numbers of frames from run to run, and no count was measured that keeps a real stall apart from the animation.
+
+**Limits.** A stall of the app's own on such a step, the one that focuses a field or sends a form and drops the keyboard, goes unflagged, and the summary says which step. A text field tapped where no keyboard comes (a hardware keyboard) is left unjudged too.
+
+**Proof.** `--test all ghost::` tests, red then green.
+
