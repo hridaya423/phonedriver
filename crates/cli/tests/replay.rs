@@ -3806,3 +3806,30 @@ async fn a_tap_that_only_drew_is_not_saved_as_having_changed_the_screen() {
         "a listed change is still marked: {saved}"
     );
 }
+
+/// The replay's own hint after a failed step is to do it by hand, which could tap twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tap_the_connection_dropped_under_says_which_step_to_go_on_from() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![tree(&["One"])])
+            .lacking(Capabilities::FRAMES)
+            .with_id("android:emulator-5554"),
+    );
+    fake.fail_gestures(vec![Error::DeviceGone {
+        id: "android:emulator-5554".into(),
+    }]);
+    let (home, socket) = served(fake.clone()).await;
+    let steps = home.path().join("taps.steps");
+    let tap = r#"{"method":"act","params":{"action":{"kind":"tap","target":{"text":"One"}}}}"#;
+    std::fs::write(&steps, format!("{tap}\n{tap}\n")).unwrap();
+    let file = steps.to_str().unwrap();
+    let (ok, said) = run(&home, &socket, &["replay", file]).await;
+    assert!(
+        !ok && said.contains("step 1 of 2")
+            && said.contains("may or may not have landed")
+            && said.contains(&format!(
+                "replay {file} --from 1`; if it did, `phonedriver replay {file} --from 2`"
+            )),
+        "{said}"
+    );
+}

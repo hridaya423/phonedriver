@@ -3,9 +3,10 @@
 use super::aim::{exit_of, only_the_signal};
 use super::look::Skip;
 use super::typing::{
-    NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, no_field_for_secret, not_set, one_run,
+    Enter, NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, Typing, no_field_for_secret, not_set, one_run,
 };
 use super::*;
+use crate::daemon::repeats_after_a_drop;
 use phonedriver_core::device::LONG_ERASE;
 
 /// The share of its container a `scroll` keeps from each end.
@@ -293,7 +294,37 @@ impl Actor {
             .map(|front| format!("{} is in front", front.0)))
     }
 
+    /// `act_through`. An action the connection dropped under is not sent again (a `type` is answered by what its
+    /// field shows, and the daemon repeats a launch that restarts), so its failure says it may have landed (D741).
     pub(super) async fn act(
+        &mut self,
+        s: &mut Session,
+        p: ActParams,
+    ) -> Result<ActionResult, Error> {
+        let action = p.action.clone();
+        match self.act_through(s, p).await {
+            Err(lost) if self.can_come_back(&lost) && !repeats_after_a_drop(&action) => {
+                self.live = None;
+                let kind = serde_json::to_value(&action)
+                    .ok()
+                    .and_then(|a| a["kind"].as_str().map(str::to_string))
+                    .unwrap_or_else(|| "action".into());
+                Err(Error::Interrupted {
+                    detail: format!(
+                        "the connection to {} dropped during this {kind} ({lost}): it may or may not have landed, and it is not sent again",
+                        self.id
+                    ),
+                })
+            }
+            other => other,
+        }
+    }
+
+    pub(super) fn can_come_back(&self, e: &Error) -> bool {
+        self.id.to_string().starts_with("android:") && crate::daemon::dropped(e)
+    }
+
+    async fn act_through(
         &mut self,
         s: &mut Session,
         mut p: ActParams,
@@ -365,7 +396,17 @@ impl Actor {
             (next, arrives)
         });
         self.warm = (!standing.orders.is_empty()).then_some(false);
-        let acted = self.act_now(s, p).await;
+        let typed = matches!(p.action, Action::Type { .. }).then(|| p.clone());
+        self.typing = None;
+        let mut acted = self.act_now(s, p).await;
+        if let Some(again) = typed
+            && let Err(lost) = &acted
+            && self.can_come_back(lost)
+        {
+            let lost = lost.clone();
+            acted = self.after_a_drop(s, again, lost).await;
+        }
+        self.typing = None;
         self.working_on = None;
         self.ready = None;
         standing.page = leaves && self.warm.take() != Some(true);
@@ -1597,6 +1638,19 @@ impl Actor {
                     .and_then(|f| f.value.clone())
                     .filter(|v| !v.is_empty());
                 let mut wipe = replace && held.is_some() && mode != TypeMode::Set;
+                self.typing = Some(Typing::new(
+                    field.as_ref(),
+                    replace,
+                    &text,
+                    Verify {
+                        field: None,
+                        expect: Expect::Exactly(String::new()),
+                        secure,
+                        mode: Some(mode_name(mode)),
+                        submitted: submit,
+                        app: None,
+                    },
+                ));
                 let started = self.begin_action();
                 let mut field = field;
                 let mut zoomed = false;
@@ -1664,6 +1718,10 @@ impl Actor {
                 }
                 let before = held.clone().unwrap_or_default();
                 let meant_for = self.typing_app(s);
+                if let Some(typing) = &mut self.typing {
+                    typing.verify.field = field.as_ref().map(|f| f.r#ref);
+                    typing.verify.app = meant_for.clone();
+                }
                 device.key_maybe_twice();
                 self.still_typing_into(s).await?;
                 let mut emptied_in_place = false;
@@ -1779,7 +1837,9 @@ impl Actor {
                 }
                 if submit {
                     self.still_typing_into(s).await?;
+                    self.entering(Enter::Sending);
                     self.watching(device.key(Key::Enter)).await?;
+                    self.entering(Enter::Sent);
                 }
                 let what = match &field {
                     Some(f) => format!("into @{}", f.r#ref),

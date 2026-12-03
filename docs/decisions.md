@@ -8845,3 +8845,45 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Proof.** `--test all ghost::` tests, red then green.
 
+## D738. A shade kick that was cut off is finished by the next agent (2026-12-02)
+
+A replay during the D697 resets showed the notification shade open at step 1. The kick (task 3.1) opens the shade and closes it, and an agent that ends between the two leaves it open; `docs/bench/history/m2.md` had noted the same from a run killed mid-kick. On an API 37 emulator, killing the agent when the system logs `notification_panel_revealed` left the shade open 3 of 3, and the next launch drew nothing under it for 19 s.
+
+The kick writes a mark in `/data/local/tmp` before it opens the shade and deletes it when the shade has closed. An agent that starts and finds the mark waits for the shade, closes it, and deletes the mark. A shade a person opened is not closed: there is no mark.
+
+## D739. `replay --screens` leaves out the keyboard and toasts (2026-12-02)
+
+Replays with nothing wrong failed on what the system draws over a screen for a moment: after a `type`, Android's "pasted from your clipboard" bubble was on the kept screen and gone from the next, and a keyboard lit another key or appeared after the screen was kept.
+
+Both are left out of the comparison as the status bar is, from what the device names, not from guessed pixels. The keyboard is the `input_method` window of the tree. A toast is in no accessibility window list, so it is read from `dumpsys window windows`: a visible window of type `TOAST` on display 0, its frame widened by its surface insets, which is where its shadow is drawn. The two screens' areas are joined, and a kept screen carries its own areas inside the PNG, so a `NN.now.png` put in a kept screen's place brings them with it; a file beside the picture would have been left behind.
+
+What this stops catching: a change under a keyboard, a keyboard that one run shows and another does not (said on the step's line), and a toast whose words changed or that never came. `wait` and `assert` still check a toast. Heads-up notifications are not left out: they are drawn in the notification shade's window, and no failure of theirs has been seen.
+
+The areas are asked for only when they can matter, since each asking costs a tree read and a `dumpsys`.
+
+## D740. A `type` the connection dropped under is answered by its field (2026-12-02)
+
+D697 left a drop during a `type` to fail, because the text may have landed. The field can be read once the device is back, and that settles most cases: when it shows the wanted text the call goes on (and sends the Enter of a `submit` that had not been sent), when it shows what it showed before anything was sent the whole `type` runs once more, and when it shows anything else the call ends. A drop while Enter was on its way ends the call too: a field a submit emptied and a field nothing reached look the same. An Enter still owed passes the approval guard again, on the screen that came back, since the one it was let through on is from before the drop; if the guard holds it, the call ends saying the text landed and Enter was not sent. It does not answer `needs_approval`, whose retry of the whole call would type the text a second time.
+
+A password reads as dots, so equal counts say nothing about which characters they are, and a field that held something before has dots of its own. A password or `--secret` text is therefore never typed again. It counts as landed only when the field was empty before and now shows exactly one dot for each character.
+
+## D741. Any other action the connection dropped under fails `interrupted` (2026-12-02)
+
+A tap cannot be read back, so it is never repeated. It used to fail as `device_gone`, whose hint was to reconnect, which says nothing about the tap. It now fails `interrupted` (-32033, exit code 4): the message says the action may or may not have landed, and the hint says to look first. A replay, whose own hint would be to do the step by hand and could tap twice, says instead which `--from` runs the step again and which skips it. A `launch --restart` is still repeated (D697).
+
+## D742. Withdrawn: D581 holds this ground (2026-12-03)
+
+`ci2` saw the first call after a forced `adb reconnect` fail on the accessibility bridge (2 of 5 taps, 1 of 30 snapshots) and gave the agent a 2 s wait. D581 had landed in v0.2.0 first for the same cause, seen between two starts: it registers again for 3 s, over a new connection each time, and was measured over 200 restarts. D742's code and test were dropped at the merge.
+
+## D743. A finger an ended agent left down is lifted by the next one (2026-12-03)
+
+**Observed** (API 37 emulator). In a sweep of `adb reconnect` forced into `type`, one reset 220 ms in left the retype and the six calls after it failing with D584's `Android did not take the whole gesture`. `dumpsys input` showed windows still holding pointer 0 of the injected device, and Android refused an `adb shell input tap` as `Inconsistent event`.
+
+**Cause.** The reset ended the agent between the finger's DOWN and UP. Android does not lift it when the injecting process dies, and every later DOWN is then an inconsistent stream.
+
+**Choice.** Before a gesture on the main display the agent writes its pointer ids, in the order they land, to `/data/local/tmp/phonedriver-fingers`, and deletes the file once they are up. An agent that finds the file at start injects `ACTION_CANCEL` for those ids, dropping the last one until Android takes it, since a later finger may not have landed. A hidden display goes with its agent, so nothing is written for it. An unconditional cancel at every start was not chosen: it cannot know how many fingers to name, and Android logs each refused one.
+
+**Proof.** `--test all agent_live::a_finger_left_down_by_an_ended_agent_is_lifted_by_the_next_one` (one finger, then two; the agent killed mid-hold), red then green 3 of 3.
+
+**Limits.** API 37 only. Fingers left by an agent from an earlier version leave no file; restarting the device clears them. A key held down by an ended agent was not examined.
+

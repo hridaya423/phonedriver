@@ -301,13 +301,18 @@ fn repeatable(method: &str, params: &Value) -> Option<Call> {
         "sense" => Call::Sense(rpc::params(params).ok()?),
         "act" => {
             let act: ActParams = rpc::known(params).ok()?;
-            if !matches!(act.action, Action::Launch { restart: true, .. }) {
+            if !repeats_after_a_drop(&act.action) {
                 return None;
             }
             Call::Act(act)
         }
         _ => return None,
     })
+}
+
+/// Whether the daemon runs `action` once more after a drop (see `repeatable`).
+pub(crate) fn repeats_after_a_drop(action: &Action) -> bool {
+    matches!(action, Action::Launch { restart: true, .. })
 }
 
 /// Whether `name` is this device's id (with or without its prefix) or its model in any case.
