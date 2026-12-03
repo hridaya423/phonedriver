@@ -8452,3 +8452,11 @@ Seen, not fixed:
 - A note on my scripts: copies of the binary under `r3/` were not matched by the old stop filter; two such daemons on emulator-5566 (my lock) were stopped by path.
 - **Fix 3, false `secure content hidden`**: not reproduced (same 30 loops grep it). The claim now goes to the trace with the window list and the frame's number and age (D779). `--test all trace::a_claim_of_hidden` red then green; `-- trace:: why:: heatmap` 32 passed; `clippy -p phonedriver -p phonedriver-core` clean.
 
+## 2026-12-03: `hunt-android` round 3, free hunt on Android (merged b8d7461b, after ghost2)
+
+- **Dropped adb connection** (win-pc, emulator-5558, `adb -s <serial> reconnect` mid-call; build eb2b8910): `snapshot`, `screenshot`, `wait`, `launch --restart` came back by D697. `tap b3` answered `disconnected` with the tap in the testbed's log. `press home` and `launch --restart` 0.2 to 0.5 s in took 30 to 35 s. Probe build: `PROBE Tree 30006 answered=false`, 3 of 5. Fixed: D780, D781. After: `press home` fails in 553 to 743 ms, 6 of 6; both tap drops carry the new hint.
+- **`apps install` during a drop**: `adb refused ... device 'emulator-5558' not found` (nothing installed) or `pm install -r ... ended without an exit code` (unknown whether it installed), both with the `doctor` hint. Not changed.
+- **`perf`**: `perf 1 actions measured`; fixed, test red then green.
+- **`snapshot --layout`** (Settings, testbed taps tab): nothing flagged, nothing wrong seen. **`drain`**, **`drain --idle 5`**: answers as documented. **MCP** (rmcp 3.12): 21 tools, launch, tap, secret type, logs, batch, press; the secret in no file under the home.
+- **`ghost`** (testbed `ghost` tab, touches through the emulator console, load 1.6): jank, dead tap, duplicate request, unshown 422 and crash found; smooth, add to cart and the shown 422 not flagged; typed password in no file; paths and the crash message left out. Replay ran steps 1 to 10; step 11 needed a screen I had reached with `adb am start`, which is no touch.
+
