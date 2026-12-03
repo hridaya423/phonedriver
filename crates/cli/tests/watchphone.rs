@@ -514,6 +514,38 @@ async fn a_watch_holds_no_lease_writes_no_trace_line_and_touches_nothing() {
     );
 }
 
+/// What the second of two adb drops 1.2 s apart leaves a look with, when it lands while the screen stream is coming
+/// back, and (`gone`) when it lands in the look that is run again.
+fn no_stream() -> Error {
+    Error::Transport {
+        detail: "the screen stream of android:emulator-5558 did not start: it closed before a picture came".into(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_a_lost_connection_fails_is_made_again() {
+    let rig = rig(FakeDevice::new(vec![tree(&["Home"])])).await;
+    let watching = rig.watch(&["--on", "text:Order ready"], &[]).await;
+    let gone = Error::DeviceGone {
+        id: "android:emulator-5558".into(),
+    };
+    rig.fake.fail_trees(vec![no_stream(), gone, no_stream()]);
+    a_few_looks().await;
+    rig.fake.set_tree(tree(&["Home", "Order ready"]));
+    watching.line("fired 1 · ").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_ends_once_no_look_has_answered_for_ten_seconds() {
+    let rig = rig(FakeDevice::new(vec![tree(&["Home"])])).await;
+    let watching = rig.watch(&["--on", "text:Order ready"], &[]).await;
+    rig.fake.fail_trees(vec![no_stream(); 200]);
+    let began = Instant::now();
+    watching.line("did not start").await;
+    let waited = began.elapsed();
+    assert!(waited >= Duration::from_secs(9), "{waited:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_look_that_fails_is_traced_with_the_length_of_the_words_it_looked_for() {
     let rig = rig(FakeDevice::new(vec![tree(&["Home"])])).await;
