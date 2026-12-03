@@ -74,7 +74,10 @@ impl DeviceSource for Sources {
             .iter()
             .find(|(prefix, _)| requested.starts_with(prefix))
         {
-            return owner.list_for_asking(Some(requested), refused).await;
+            return match owner.list_for_asking(Some(requested), refused).await {
+                Err(e) if no_xcode(&e) => Ok(Vec::new()),
+                other => other,
+            };
         }
         let mut out = Vec::new();
         let mut errors = Vec::new();
