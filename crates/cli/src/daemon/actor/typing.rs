@@ -27,10 +27,11 @@ pub(super) enum Enter {
 }
 
 impl Typing {
-    /// For `text` typed into `field`, `replace`-ing what it holds or after it.
+    /// For `text` typed into `field`, `replace`-ing what it holds, appended to it (`append`), or at its cursor.
     pub fn new(
         field: Option<&Element>,
         replace: bool,
+        append: bool,
         text: &str,
         verify: Verify,
         spent_before_enter: bool,
@@ -42,6 +43,7 @@ impl Typing {
             Expect::Appended {
                 before: was.clone(),
                 text: text.to_string(),
+                at_end: append,
             }
         };
         Typing {
@@ -56,10 +58,18 @@ impl Typing {
         }
     }
 
+    /// Takes what `field` shows, read again after the tap for it, as what it showed before anything was sent.
+    pub fn found(&mut self, field: &Element) {
+        self.was = field.value.clone().unwrap_or_default();
+        if let Expect::Appended { before, .. } = &mut self.verify.expect {
+            before.clone_from(&self.was);
+        }
+    }
+
     fn wants(&self) -> String {
         match &self.verify.expect {
             Expect::Exactly(t) => t.clone(),
-            Expect::Appended { before, text } => format!("{before}{text}"),
+            Expect::Appended { before, text, .. } => format!("{before}{text}"),
         }
     }
 }

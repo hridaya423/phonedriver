@@ -97,6 +97,8 @@ mod network;
 mod nochange;
 #[path = "ocr.rs"]
 mod ocr;
+#[path = "opened_fields.rs"]
+mod opened_fields;
 #[path = "perf.rs"]
 mod perf;
 #[path = "pickers.rs"]
