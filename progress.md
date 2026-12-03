@@ -9117,3 +9117,4 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 **Whole run** on 8b1f9c18, win-pc, `--test-threads=4`: `phonedriver`, `-core`, `-android`, `-video` 2,792 passed, 0 failed, 110 ignored; clippy `--workspace --all-targets -D warnings` clean; `cargo fmt --all --check` clean; SDK generate `--check` and tools test (4 of 4) pass.
 
 **Not proven.** Compose 1.12.1 live (the slot index API was read from its jar, where the gap buffer is the default; the review app was built on 1.9.4); a branch added after the last call of an inline lambda gets no line (D900's limit); a physical phone.
+- compose-fix merged (ad11a216): win-pc whole run 2800 passed, 1 failed (adb_source devices-silent 9 s bound under full-suite load, line 420); adb_source:: alone 3x15/15; clippy clean. A fresh re-check of D899-D903 is running.
