@@ -8827,3 +8827,13 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Proof.** `-p phonedriver-android --lib demo::tests::a_system_ui_that_does_not_say`. Live, API 26: the new binary refused `demo on` and `env set demo=on`, `sysui_demo_allowed` stayed unset, and a screenshot showed the real status bar.
 
+## D832. A missing `cmd` service is a refusal (2026-12-03, amends D486 and D488)
+
+**Observed** (API 26 emulator). `cmd location` and `cmd connectivity airplane-mode` print `No shell command implementation.` and exit 0. `location 37.7749,-122.4194` first allowed the shell to mock locations, then failed saying the device does not show the place; `network offline` failed `the device did not turn airplane mode on`. Both hinted at `doctor`.
+
+**Choice.** `location` asks `cmd location help` before it changes anything and refuses as unsupported on that line. `network offline` refuses the same way when airplane mode did not change. `network clear` still answers where there is nothing to undo.
+
+**Limits.** `network offline` sets the console's speed to full before the airplane switch is refused. Which releases after 26 have the commands was not tried.
+
+**Proof.** `-p phonedriver-android --lib sensor::tests::a_service_with_no_shell_commands`. Live, API 26, old and new binary: both refusals are `sensor is not supported on this device` with the reason; after the new `location`, `appops` reads `default` (old: `allow` until `location clear`).
+

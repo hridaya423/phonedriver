@@ -8665,3 +8665,8 @@ Not run: any physical device.
 - **Old binary, live** (API 26): `demo on` and `demo off` both `connection error: demo: the device said`, `demo` claimed the bar was dressed.
 - **Green:** `-p phonedriver-android --lib demo::` 12 passed (the new test is of a new function, so it has no red of its own). New binary: refused with the reason, `sysui_demo_allowed` unset, `demo is off`; the screenshot showed the real clock and icons.
 
+## 2026-12-03: `hunt-android` round 4, `location` and `network offline` on Android 8 (D832)
+
+- **Live** (API 26): old `connection error` with a `doctor` hint for both, and `MOCK_LOCATION: allow` left behind; new `sensor is not supported on this device: ... (seen on Android 8)`, `MOCK_LOCATION: default`, airplane mode off, `network 2g` and `clear` unchanged.
+- **Green:** `-p phonedriver-android --lib sensor::` 1 passed.
+
