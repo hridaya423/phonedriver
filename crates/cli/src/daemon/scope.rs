@@ -149,6 +149,9 @@ impl Device for ScopedDevice {
     fn sever(&self) {
         self.inner.sever()
     }
+    fn agent(&self) -> Option<String> {
+        self.inner.agent()
+    }
     fn hidden_display(&self) -> Option<u32> {
         self.inner.hidden_display()
     }

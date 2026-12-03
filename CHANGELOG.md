@@ -4,6 +4,14 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A second connection that came back reaching another device is no longer taken for the first** (Android, D928): an allowed payment could land on another device, and after an emulator restart one device showed as two, with two leases. A connection now has to show again which device it reaches after any drop.
+- **An approval is refused when the agent it was asked on has been replaced** (D929).
+- **A second drop while reconnecting no longer ends the agent that survived the first** (Android, D930): both lanes came back as an empty home screen with no word of it. A reply now says when the agent was replaced.
+- **A call about one device no longer waits 5 s for a silent other one** (Android, D931).
+- **A stalled `files push` or `pull` is given up in about 5 s** when another connection answers (Android, D932): it waited 61 s.
+- **A cut call names the command that shows whether it landed** (D933), and **a cut `batch` says which steps ran** (D934).
+- **A cut `record`, `demo`, `env`, `snapshot rm` or `profile rm` is no longer sent again** (D927).
+- **An MCP `launch` whose standing order needs approval now asks you** (D926): it answered `needs the human's approval` without asking. An allow taps that button and does not launch again.
 - **A tap by name can no longer press a payment or delete button that lies over the element** (D944): on a web page whose header holds `Pay $5.00`, `tap` on a field under the header pressed it with no question. The guard now asks about a guarded button that holds the point to be touched.
 - **A web page's fixed header is treated as a bar** (D941): a `tap` that finds nothing no longer says the page went back when only the header and foot stayed put, and a tap on an element slid under the header is refused with the scroll that frees it, where the page says it has scrolled (Chrome does; the Android WebView tried does not).
 - **A password field, and a field with a toolbar above the keyboard, no longer start XCTest on an iOS Simulator** (D897, D898): AutoFill's `Passwords` bar and an app's `inputAccessoryView` sent the screen to XCTest, so the tap that raised the keyboard answered after 7.6 s. Medians of 10 on iOS 27: the password field 7.58 s to 1.15 s, the field under a toolbar 7.63 s to 1.60 s, with the lines XCTest gives. A SwiftUI keyboard toolbar that lies over other controls still goes to XCTest, since the Simulator's own reader leaves those controls out (D945); over nothing, the number pad answers in 1.3 s.

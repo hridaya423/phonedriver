@@ -1,7 +1,12 @@
 //! Whether two adb connections reach one running Android (decision D817).
 
-use crate::adb::{Adb, Result, ShellPacket};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use crate::adb::{Adb, Result, ShellInput, ShellPacket};
 use phonedriver_core::error::Error;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
 
 const ASK: &str =
     "getprop ro.serialno; getprop ro.boot.serialno; cat /proc/sys/kernel/random/boot_id";
@@ -45,6 +50,54 @@ fn failed(detail: String) -> Error {
     Error::Transport { detail }
 }
 
+/// A shell held open over a connection, with what the device said about itself through it. adb ends it when the
+/// connection goes, also when it takes the connection up again at once under the same transport id, so while it
+/// lasts the connection reaches that device.
+pub struct Tether {
+    said: String,
+    asked: Mutex<(ShellInput, u64)>,
+    answered: watch::Receiver<u64>,
+    reading: JoinHandle<()>,
+}
+
+impl std::fmt::Debug for Tether {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tether").field("said", &self.said).finish()
+    }
+}
+
+impl Drop for Tether {
+    fn drop(&mut self) {
+        self.reading.abort();
+    }
+}
+
+impl Tether {
+    /// The text [`parse`] reads.
+    pub fn said(&self) -> &str {
+        &self.said
+    }
+
+    pub fn lost(&self) -> bool {
+        self.reading.is_finished()
+    }
+
+    /// Whether the device answers through it within `within`. A connection taken up again does not.
+    pub async fn answers(&self, within: Duration) -> bool {
+        let mine = {
+            let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
+            if asked.0.write(b"\n").is_err() {
+                return false;
+            }
+            asked.1 += 1;
+            asked.1
+        };
+        let mut answered = self.answered.clone();
+        let heard = answered.wait_for(|n| *n >= mine);
+        matches!(tokio::time::timeout(within, heard).await, Ok(Ok(_)))
+    }
+}
+
 impl Adb {
     /// What the device behind `connection` says about itself, as the text [`parse`] reads.
     pub async fn identity_text(&self, connection: &str) -> Result<String> {
@@ -56,6 +109,50 @@ impl Adb {
                 "{connection} did not report its serial number and boot id"
             ))),
         }
+    }
+
+    /// Asks the device behind `connection` who it is, in a shell that stays open.
+    pub async fn tether(&self, connection: &str) -> Result<Tether> {
+        let command = format!("{ASK}; echo held; while read _; do echo here; done");
+        let mut shell = self.shell_stream(connection, &command).await?;
+        let silent = || {
+            failed(format!(
+                "{connection} did not report its serial number and boot id"
+            ))
+        };
+        let mut said = String::new();
+        let end = loop {
+            if let Some(end) = said.find("held\n") {
+                break end;
+            }
+            match shell.next().await? {
+                Some(ShellPacket::Stdout(d)) => said.push_str(&String::from_utf8_lossy(&d)),
+                Some(ShellPacket::Stderr(_)) => {}
+                _ => return Err(silent()),
+            }
+        };
+        said.truncate(end);
+        parse(&said).ok_or_else(silent)?;
+        let (mut shell, input) = shell.with_input()?;
+        let (heard, answered) = watch::channel(0);
+        let reading = tokio::spawn(async move {
+            while let Ok(Some(packet)) = shell.next().await {
+                match packet {
+                    ShellPacket::Stdout(d) => {
+                        let lines = d.iter().filter(|b| **b == b'\n').count() as u64;
+                        heard.send_modify(|n| *n += lines);
+                    }
+                    ShellPacket::Stderr(_) => {}
+                    ShellPacket::Exit(_) => break,
+                }
+            }
+        });
+        Ok(Tether {
+            said,
+            asked: Mutex::new((input, 0)),
+            answered,
+            reading,
+        })
     }
 
     /// Whether `a` and `b` are connections to one running kernel: a shell started over `a` is looked for over `b`.
