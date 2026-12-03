@@ -212,7 +212,7 @@ Each decision records the choice, the alternatives it beat, and the evidence tha
 
 **Amended 2026-11-19 (#15, item 12).** Replies are traced as returned: a summary (`tapped @e6 "Busy"`) or an error (`no element matches "Pay €49.99"`) can name text from the screen without `--trace-full`. Only request params and observation text follow the flag. The docs said otherwise and now say this. Reopen if traces must be safe to share without reading them first; the shape would be to record an error's `code_name` instead of its message and drop quoted labels from summaries.
 
-## D17. Android support is a cargo feature of the CLI, on by default
+## D862. Android support is a cargo feature of the CLI, on by default (2026-11-06; numbered D17 until 2026-12-03, a duplicate of the batching D17)
 
 **Choice.** `phonedriver` has a feature `android` (default) that pulls in `phonedriver-android`, whose build script packs the on-device agent jar. `cargo build --release -p phonedriver --no-default-features` builds an iOS-only binary that needs no Android SDK, `d8` or JDK; it has no adb source and `phonedriver doctor` skips the Android checks. The default build is unchanged and still packs the jar. `android-agent/build.sh` checks its tools first and, in one message, names each one that is missing, what it found, and the four ways out (install, `ANDROID_HOME`/`ANDROID_BUILD_TOOLS`, `PHONEDRIVER_AGENT_JAR`, `--no-default-features`).
 
@@ -222,7 +222,7 @@ Each decision records the choice, the alternatives it beat, and the evidence tha
 
 **Reopen if.** Releases attach `phonedriver-agent.jar`, which would let a source build skip the SDK without losing Android.
 
-## D18. A device that cannot be driven yet is not the default; a missing signing team is a user action
+## D863. A device that cannot be driven yet is not the default; a missing signing team is a user action (2026-11-06; numbered D18 until 2026-12-03, a duplicate of the CLI-verbs D18)
 
 **Choice.** With several devices connected and none named, the daemon picks the one device that has no blocker. Only the physical iOS source reports a blocker: a Runner-tier iPhone or iPad while no signing team is found (`PHONEDRIVER_TEAM` unset and, since D49, no single team among this Mac's certificates). So a paired iPhone with no team no longer makes a booted Simulator "ambiguous", and a Simulator is chosen over it. With one device connected it is still the default, because the error that follows (`NeedsUser(SetSigningTeam)`, exit 3) is the useful answer. With two ready devices, or none ready, the answer stays `AmbiguousDevice`.
 

@@ -8783,6 +8783,7 @@ Not run: any physical device, so no iPhone's value was measured.
 
 - **Final tree** a5537825 (v0.2.0 77363c6f merged), win-pc: 2714 passed, 0 failed, 107 ignored (13 binaries), clippy `--workspace --all-targets -D warnings` clean, `cargo fmt --all --check` clean, packaging tests 20 of 20, both `SKILL.md` copies the same. B20 fails the secrets property and the every-step session there. The live pass is on 12b5694c, one merge earlier (D802 changes only how an iOS value is read). The Mac mini was not run.
 - 03:31 merge: push review fixes (bef5fce5, D834-D837) into v0.2.0; whole runs win-pc and mini green (cli 1551/1576 passed, 0 failed), clippy, fmt, sdk ts 59, py 60.
+- 03:32 docs: the second D17 and D18 (Android cargo feature; undrivable device not the default) renumbered D862 and D863, so every decision number is unique; architecture.md's reference follows.
 
 ## 2026-12-03: `watchphone`, notifications on Android 8 and 9 (D856 to D858)
 
