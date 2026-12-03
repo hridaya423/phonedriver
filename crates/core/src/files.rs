@@ -107,7 +107,8 @@ pub fn shared(path: &str) -> Result<String, String> {
         .find_map(|root| path.strip_prefix(root))
         .unwrap_or(path);
     let parts: Vec<&str> = inside.split('/').collect();
-    if parts.len() < 2 || !PULL_FROM.contains(&parts[0]) {
+    let climbs = parts.iter().any(|p| matches!(*p, "" | "." | ".."));
+    if parts.len() < 2 || !PULL_FROM.contains(&parts[0]) || climbs {
         return Err(format!(
             "{path:?} is not a file a pull may read: it takes a path under {}, such as `Download/report.pdf`",
             PULL_FROM.join(", ")
@@ -159,8 +160,14 @@ mod tests {
             assert!(said.contains("a quote, `$`"), "{said}");
             assert!(!said.contains("such as"), "{said}");
         }
-        let said = shared("Android/data/a'b").unwrap_err();
-        assert!(said.contains("such as `Download/report.pdf`"), "{said}");
+        for outside in [
+            "Android/data/a'b",
+            "Download/../Android/data/x",
+            "Pictures//x",
+        ] {
+            let said = shared(outside).unwrap_err();
+            assert!(said.contains("such as `Download/report.pdf`"), "{said}");
+        }
     }
 
     #[test]
