@@ -9501,9 +9501,29 @@ Evidence, all this session:
 
 Not done: a physical iPhone, an iPad, landscape. D952 was not run on a device. On a physical iPhone and in web pages something that covers the whole target is still tapped (a payment or delete button there is asked about). Swipes and drags that start on an element are not moved. A blank part of a dialog over its barrier is not seen.
 
+**2026-12-03, hunt-ios round 22 merged** (D951, D952). `bash .context/v2/farm-test.sh hios22`: win-pc 2,910 passed, 0 failed (both clippys clean, SDK tools 4/0, sdk-ts 59/0, sdk-py 60); mini 2,516 passed, 0 failed, clippy clean; packaging 20/0; fmt clean. CHANGELOG D944 line narrowed to what D951 leaves (a physical iPhone and web pages).
+
+## coredevice batch 8: a window the tap brought up (D950, 2026-12-03, branch v5/coredevice-8)
+
+Done. On Android the text, its check and its second send follow the field into a window the tap opened; no second send while another field reads as focused.
+
+- Red then green: three `daemon::android_` tests (see D950); all `--test all` on the Mac mini during the change: 1686 passed, 0 failed, 89 ignored.
+- verify-secrets (the `Type` arm changed): on the Mac mini `--test all secret_property::` 4 passed, `--lib secrets` 7 passed, breaks B1 and B10 failed the check as they should.
+- API 37 emulator numbers are in D950. A first version that sent as soon as the new window's field read as focused lost 1 of 40 `--mode keys` sends; the send now waits 1 s while the tapped field is still listed.
+
+## coredevice batch 8: on the test iPhone (13 Pro Max, iOS 27.0.1, cable, no-install tier)
+
+- Installed the updated testbed (built and signed on the MacBook); binaries built on the Mac mini.
+- D891 on `-tab leaving`, current v0.2.0 (`eda5285e`): 8 of 8 `type`/`clear` into the unfocused field sent nothing (the testbed's log has no typed text): 7 `focus moved to Settings; nothing more was sent` (2.0 to 5.0 s), 1 `@e2 did not take focus after the tap, so nothing was typed` (13.7 s, the testbed still in front). The focused field was typed into and cleared 2 of 2, verified, with no tap that left.
+- Retype into a focused field, one cycle only: before D891 (`20418e12`) 1.86, 3.77, 3.49, 2.88, 1.93 s (median 2.88), verified 5 of 5; D891 (`35855691`) 7.29, 4.50, 5.64, 4.51 s (median 5.08), verified 4 of 4. The fifth D891 retype was refused (`focus moved to the home screen; nothing more was sent`): the testbed went inactive and to the background, and the phone then showed "Face Not Recognised". Not touched after that.
+- Owed: the current build's retype time in an interleaved sitting, the D925 proof (branch v5/coredevice-d925, rebased to `bb9def53`), the stuck-Shift count.
+
+Whole runs on `c82aa21b` (D950 with local v0.2.0 `895a7bde` merged): win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` 3276 passed, 0 failed, 115 ignored; SDK tools 4, TypeScript 59, Python 60. Mac mini, the same without `-p phonedriver-android`: 3065 passed, 0 failed, 124 ignored. Workspace and no-android clippy `-D warnings` clean on both; `cargo fmt --all --check` clean; packaging tests 20 passed.
+
+**2026-12-03, coredevice-8 merged** (D950). Agent whole runs on the merged tree c82aa21b: win-pc 3,276 passed, 0 failed; mini 3,065 passed, 0 failed; both clippys clean; secrets property 4/4 with B1 and B10 failing as they should. iPhone (iOS 27.0.1, cable): the focus-moved refusal sent nothing 8 of 8.
+
 ## hunt-ios round 23: popups close by name; D952 run live (D953, 2026-12-03, branch v7/hunt-ios)
 
 Done. (1) `tap "dismiss popup"` on an iOS sheet or popover goes to the far left edge, above or below what the popup lists (`core::aim::beside_popup`, D953); it aimed at the middle and the popup stayed. (2) The hint for a covered target says to close the cover where nothing scrolls. New testbed screen: iOS `-tab offers`.
 
 Evidence: red then green on win-pc, `daemon::a_tap_on_the_view_that_closes_a_popup_lands_beside_the_popup` and the hint assertion. iOS 27.0 Simulator (`pd-mb-1`): before, the half-height sheet and the date popover stayed open after `tap "dismiss popup"`; after, 2 of 2 closed each, testbed log holding only the touch. D952 on `-tab offers` with `dismiss:"Not now"`: only `Not now` logged on plain, card and clipped; hidden logged nothing and asked nothing. After an outside app switch, `type` (plain and `--secret --submit`), `type --into`, `--append`, `clear`, `press enter` and typing after the app was killed were refused; the secret was in no file under the home.
-
