@@ -1296,7 +1296,7 @@ Other apps answer in one line, and `where` exits non-zero with it, adding the id
 
 - **Flutter profile and release builds** have no widget inspector: `… as in a profile or release build. A debug build gives them (\`flutter run --debug\`)`. A profile build was seen on the emulator; a release build was not run.
 - **React Native bundled and release builds**, or a dev build with no Metro: `… it is a React Native app, and no Metro answers on this machine at port 8081. A dev build gets its script from Metro (\`npx react-native start\`, then \`adb reverse tcp:8081 tcp:8081\`)`, or `… Metro at port 8081 lists no debugger target for it, as for a bundled or release build`.
-- **An Android app with no layout view to find and no Flutter service**, a Compose-only app not started with `launch --source` among them: `… it is not a Flutter debug build (its log names no Dart VM service) and its package has no layout file with a view to find; Compose lines need the app started with \`phonedriver launch <app> --source\` …`; `where` adds `; search the project for its id \`compose_switch\``.
+- **An Android app with no layout view to find and no Flutter service**, a Compose-only app among them: `… it is not a Flutter debug build (its log names no Dart VM service) and its package has no layout file with a view to find; Compose source lines are not in this release …`; `where` adds `; search the project for its id \`compose_switch\``.
 - **iOS** gives no lines yet.
 
 **Android views.** An app's own Android views give lines too, without a Flutter or React Native build:
@@ -1309,14 +1309,14 @@ app dev.phonedriver.testbed (phonedriver testbed)
 @e18 button "T"  ← testbeds/android/app/src/main/res/layout/sight_views.xml:105
 @e20 button #sv_share  ← testbeds/android/app/src/main/res/layout/sight_views.xml:99
 …
-source: Android layouts, 21 of 28 elements; Compose lines need the app started with `phonedriver launch dev.phonedriver.testbed --source`, so a layout view with no id is left out: it may be a Compose node
+source: Android layouts, 21 of 28 elements; Compose source lines are not in this release, so a layout view with no id is left out: it may be a Compose node
 $ phonedriver where "#sv_share"
 testbeds/android/app/src/main/res/layout/sight_views.xml:99  ImageButton
 ```
 
 A view is placed at the line of its tag in the layout file, read from the compiled XML inside the app's APK (every element keeps its source line there), by its `android:id` or, when the element or the view has no id, by its text. The APK is read over adb once and kept until it changes; nothing runs on the device and nothing needs a debug build. An id that two layouts declare is told apart by the element's text, else `where` says `made in 2 places`; layouts the support libraries name (`abc_`, `design_`, `m3_`, `mtrl_`, `material_`, `notification_` and others) are left out. A view the code makes with `new Button(context)` has no layout line and gets none. Run the command in your project's folder to get paths from there and the line where each tag begins; a layout found nowhere under it is a library's and is left out. Elsewhere the path is the one inside the APK and the line is the tag's last.
 
-**Compose.** A debuggable app built with Jetpack Compose gives the file and line of each composable call too, once it is started with phonedriver's reader in it (Android 10 or later; run on an x86_64 API 37 emulator only):
+**Compose.** Not in 0.2.0: Compose source lines are switched off, because on screens that move by themselves (a pager, a list that jumps to an item, texts moved by an offset every frame) a re-check found wrong lines that nothing flagged, so `snapshot --source` and `where` give a Compose app its layout lines only and say `Compose source lines are not in this release`, and `launch --source` is refused. The rest of this section describes the switched-off reader. A debuggable app built with Jetpack Compose gives the file and line of each composable call too, once it is started with phonedriver's reader in it (Android 10 or later; run on an x86_64 API 37 emulator only):
 
 ```
 $ phonedriver launch dev.phonedriver.testbed --source
