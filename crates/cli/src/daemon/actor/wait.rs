@@ -810,7 +810,7 @@ impl Actor {
     ) -> Result<String, Error> {
         match self.app_named(device, query).await {
             Ok(app) => Ok(app.id.0),
-            Err(Error::NoApp { .. }) if query == "android" || query.contains('.') => {
+            Err(Error::NoApp { .. }) if reads_as_package(query) || query.contains('.') => {
                 Ok(query.to_string())
             }
             Err(e) => Err(e),
@@ -983,7 +983,8 @@ impl Actor {
                     .chars()
                     .take(LOG_LINE_CHARS)
                     .collect();
-                self.waited(s, format!("log line: {line}")).await
+                self.waited(s, format!("log line: {}", one_line(&line)))
+                    .await
             }
             None => Err(Error::Timeout {
                 waited_ms: started.elapsed().as_millis() as u32,

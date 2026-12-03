@@ -3530,6 +3530,7 @@ async fn type_into_a_field_with_text_replaces_it_and_append_keeps_it() {
     let (source, fake) = FakeSource::with(vec![
         field_tree("ab", false),
         field_tree("ab", false),
+        field_tree("ab", false),
         field_tree("abcd", false),
     ]);
     let (d, _home) = daemon(source);

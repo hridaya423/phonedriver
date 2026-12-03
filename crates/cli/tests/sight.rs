@@ -611,10 +611,16 @@ async fn a_compose_screen_that_changed_while_it_was_read_gives_no_line_and_says_
 }
 
 /// The source read answers well inside the limit, and matching its 30,000 calls to the 2,000 buttons on screen takes
-/// seconds more: the snapshot comes back at the limit without lines, and matching past it would cross the bound.
+/// seconds more: the snapshot comes back at the limit without lines, and matching past it would cross the bound. The
+/// plain snapshot after it is held to the same snapshot's time before the read, so a slow runner is measured against
+/// itself.
 #[tokio::test]
 async fn a_source_read_slow_to_match_ends_within_the_limit_and_the_device_answers_after() {
     let (d, fake, _home) = setup_on(crowd("com.example.shop", 2_000), None);
+    ok(&d, "snapshot", json!({})).await;
+    let started = std::time::Instant::now();
+    ok(&d, "snapshot", json!({})).await;
+    let before = started.elapsed();
     let mut s = sight();
     s.framework = "Compose and Android layouts".into();
     let pay = phonedriver_core::geometry::Rect {
@@ -637,7 +643,6 @@ async fn a_source_read_slow_to_match_ends_within_the_limit_and_the_device_answer
     let started = std::time::Instant::now();
     let r = ok(&d, "snapshot", json!({"source": true})).await;
     let took = started.elapsed();
-    eprintln!("TOOK {took:?}");
     assert!(took < Duration::from_millis(6_500), "{took:?}");
     assert!(
         r["text"]
@@ -649,9 +654,10 @@ async fn a_source_read_slow_to_match_ends_within_the_limit_and_the_device_answer
     fake.show_sight(FakeSight::Refuse);
     let started = std::time::Instant::now();
     ok(&d, "snapshot", json!({})).await;
+    let after = started.elapsed();
     assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "the device answers again at once"
+        after < before + Duration::from_secs(1),
+        "the device answers again at once: {after:?} after the limit, {before:?} before the read"
     );
 }
 

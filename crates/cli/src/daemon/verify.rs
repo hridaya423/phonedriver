@@ -10,8 +10,13 @@ use serde::{Deserialize, Serialize};
 pub enum Expect {
     /// Exactly this text: a replace, or a clear (empty).
     Exactly(String),
-    /// The text typed after what was there: an append, or typing into the focused field.
-    Appended { before: String, text: String },
+    /// The text typed after what was there: an append, or typing into the focused field. `at_end` for an append,
+    /// where the field must read as `before` followed by `text`; typing at a cursor may take the place of a selection.
+    Appended {
+        before: String,
+        text: String,
+        at_end: bool,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -152,7 +157,7 @@ impl Verify {
     fn wants(&self) -> String {
         match &self.expect {
             Expect::Exactly(t) => t.clone(),
-            Expect::Appended { before, text } => format!("{before}{text}"),
+            Expect::Appended { before, text, .. } => format!("{before}{text}"),
         }
     }
 
@@ -230,15 +235,30 @@ impl Verify {
         let twice = matches!(&self.expect, Expect::Appended { text, .. }
             if !text.is_empty() && value.ends_with(&text.repeat(2)) && !want.ends_with(&text.repeat(2)));
         let ok = match &self.expect {
-            Expect::Exactly(t) => value == t,
-            Expect::Appended { text, .. } => value.ends_with(text.as_str()) && !twice,
+            Expect::Exactly(t) => value == t || self.phone_formatted(value),
+            Expect::Appended {
+                before,
+                at_end: true,
+                ..
+            } => {
+                value == want
+                    || (before.is_empty() && self.phone_formatted(value))
+                    || (!before.is_empty() && same_phone_number(&want, value))
+            }
+            Expect::Appended { text, .. } => {
+                (value.ends_with(text.as_str()) && !twice) || self.phone_formatted(value)
+            }
         };
-        if ok || self.phone_formatted(value) {
+        if ok {
             return None;
         }
+        let replaced = matches!(&self.expect, Expect::Appended { before, text, at_end: true }
+            if !before.is_empty() && value == text);
         let shows = shown(&name, Some(shown_text), false);
         let typed = self.typed();
-        let hint = if twice {
+        let hint = if replaced {
+            "the typing took the place of what the field held, which was likely selected; look at the field, then type the whole text into it".to_string()
+        } else if twice {
             "the field holds the text twice: the app took it twice".to_string()
         } else if self.plus_left_over(value) {
             "the field kept a `+` from before, so the first digits read as a country code: clear the field (type an empty text into it), then type again".to_string()
@@ -273,6 +293,7 @@ impl Verify {
         let wrong = !value.is_empty()
             && match &self.expect {
                 Expect::Exactly(t) => plain(value) != plain(t),
+                Expect::Appended { at_end: true, .. } => plain(value) != plain(&want),
                 Expect::Appended { text, .. } => !plain(value).ends_with(&plain(text)),
             };
         Some(Unverified { shows, hint, wrong })
@@ -457,6 +478,7 @@ mod tests {
         let v = verify(Expect::Appended {
             before: "ab".into(),
             text: "cd".into(),
+            at_end: true,
         });
         assert_eq!(v.judge(&view(Some("abcd")), false), None);
         assert!(v.judge(&view(Some("ab")), false).is_some());
@@ -468,12 +490,14 @@ mod tests {
         let v = verify(Expect::Appended {
             before: String::new(),
             text: "a".into(),
+            at_end: true,
         });
         let bad = v.judge(&view(Some("aa")), false).unwrap();
         assert!(bad.hint.contains("twice"), "{}", bad.hint);
         let v = verify(Expect::Appended {
             before: "ba".into(),
             text: "a".into(),
+            at_end: true,
         });
         assert_eq!(v.judge(&view(Some("baa")), false), None);
     }
@@ -485,9 +509,39 @@ mod tests {
         let v = verify(Expect::Appended {
             before: "Search".into(),
             text: "wifi".into(),
+            at_end: true,
         });
         let bad = v.judge(&view(Some("Search")), false).unwrap();
         assert!(bad.hint.contains("took none"), "{}", bad.hint);
+    }
+
+    #[test]
+    fn an_append_must_read_as_what_was_there_and_then_the_text() {
+        let added = |before: &str, text: &str, at_end: bool| {
+            verify(Expect::Appended {
+                before: before.into(),
+                text: text.into(),
+                at_end,
+            })
+        };
+        let bad = added("127.0.0.1/q", "QQ", true)
+            .judge(&view(Some("QQ")), false)
+            .unwrap();
+        assert!(bad.wrong && bad.hint.contains("selected"), "{bad:?}");
+        let mid = added("ab", "cd", true).judge(&view(Some("xcd")), false);
+        assert!(mid.is_some_and(|u| u.wrong));
+        assert_eq!(
+            added("old", "QQ", false).judge(&view(Some("QQ")), false),
+            None
+        );
+        let formatted = added("(555) 12", "34", true);
+        assert_eq!(formatted.judge(&view(Some("555-1234")), false), None);
+        let replaced = added("5551212", "9999", true);
+        assert!(replaced.judge(&view(Some("9999")), false).is_some());
+        assert_eq!(
+            added("", "3710658", true).judge(&view(Some("+1 371-065-8")), false),
+            None
+        );
     }
 
     #[test]

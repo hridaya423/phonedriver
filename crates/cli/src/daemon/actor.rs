@@ -25,7 +25,8 @@ use phonedriver_core::ocr::{merge, tree_is_hollow};
 use phonedriver_core::prune::prune;
 use phonedriver_core::raw::{NodeFlags, RawTree};
 use phonedriver_core::render::{
-    AppLine, DeviceLine, Filters, Header, Orientation, Rendered, SettleLine, plural, quote,
+    AppLine, DeviceLine, Filters, Header, Orientation, Rendered, SettleLine, one_line, plural,
+    quote, reads_as_package,
 };
 use phonedriver_core::requests;
 use phonedriver_core::scope::AppScope;
@@ -2530,6 +2531,18 @@ fn is_secure(e: &Element) -> bool {
 }
 
 /// The device handed over only the start of its value.
+/// Through XCTest an empty field reads its placeholder as its value.
+fn shows_its_hint(e: &Element) -> bool {
+    e.hint.is_some() && e.value == e.hint
+}
+
+/// The text a field holds, as far as its value says.
+fn held_by(e: &Element) -> Option<String> {
+    e.value_read()
+        .filter(|v| !v.is_empty() && !shows_its_hint(e))
+        .map(str::to_string)
+}
+
 fn is_cut(e: &Element) -> bool {
     e.state.contains(ElementState::CUT)
 }
@@ -2612,7 +2625,9 @@ fn find_app<'a>(installed: &'a [App], query: &str) -> Result<&'a App, Error> {
         |a, _, q| a.name.to_lowercase() == q,
         |a, _, q| a.name.to_lowercase().contains(q),
     ];
-    for step in steps {
+    // Any app can take a package's name as its own, so such a query finds that package or nothing (decision D993).
+    let by_name = !reads_as_package(query);
+    for step in steps.into_iter().take(if by_name { 3 } else { 1 }) {
         let hits: Vec<&App> = installed.iter().filter(|a| step(a, query, &q)).collect();
         match hits.as_slice() {
             [] => {}
@@ -2628,7 +2643,7 @@ fn find_app<'a>(installed: &'a [App], query: &str) -> Result<&'a App, Error> {
             }
         }
     }
-    if let Some(app) = named_inside(installed, query) {
+    if by_name && let Some(app) = named_inside(installed, query) {
         return Ok(app);
     }
     let words = |s: &str| -> Vec<String> {

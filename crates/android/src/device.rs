@@ -2833,6 +2833,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_agent_gives_the_time_android_posted_a_notification_and_not_the_one_its_sender_chose() {
+        let posted = include_str!("../../../android-agent/src/dev/phonedriver/agent/Posted.java");
+        assert!(posted.contains(".put(\"posted_ms\", s.getPostTime())"));
+        assert!(!posted.contains("n.when"));
+    }
+
+    #[test]
     fn android_declares_each_capability_it_has_by_name() {
         let names: Vec<&str> = CAPABILITIES.iter_names().map(|(name, _)| name).collect();
         assert_eq!(

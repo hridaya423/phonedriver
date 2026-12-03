@@ -142,10 +142,7 @@ const CUT_FROM: usize = 3;
 fn forms(secret: &str) -> Vec<String> {
     let json = serde_json::to_string(secret).unwrap_or_default();
     let quoted = format!("{secret:?}");
-    let rendered = secret
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n");
+    let rendered = phonedriver_core::render::escaped(secret);
     let mut forms = vec![
         json[1..json.len() - 1].to_string(),
         quoted[1..quoted.len() - 1].to_string(),
@@ -397,6 +394,14 @@ mod tests {
         );
         assert_eq!(secrets.masked("Loading…"), "Loading…");
         assert_eq!(secrets.masked("xxAB…"), "xxAB…");
+    }
+
+    #[test]
+    fn a_secret_with_a_tab_or_a_direction_mark_is_masked_as_a_quoted_string_writes_it() {
+        let secret = "pa\tss\u{202e}word";
+        let line = format!("@e1 textfield {}", phonedriver_core::render::quote(secret));
+        let said = masked_with(&line, &[secret.to_string()]);
+        assert_eq!(said, format!("@e1 textfield \"{MASK}\""));
     }
 
     #[test]

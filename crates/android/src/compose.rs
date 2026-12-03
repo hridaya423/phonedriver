@@ -1559,25 +1559,25 @@ mod tests {
     }
 
     /// Four times the groups out of place take about four times as long, not sixteen (decision D899): the time a
-    /// shared runner takes varies, the growth does not.
+    /// shared runner takes varies, the growth does not. Small and large runs take turns, so a neighbour that loads the
+    /// runner for a while slows both, and the fastest of each is compared.
     #[test]
     fn groups_out_of_place_are_put_back_in_time_that_grows_with_their_number() {
-        let took = |n: u32| {
-            let body = reversed(n);
-            (0..3)
-                .map(|_| {
-                    let began = std::time::Instant::now();
-                    let calls = made(&body, &review()).unwrap();
-                    assert_eq!(calls.len(), n as usize + 1);
-                    began.elapsed()
-                })
-                .min()
-                .unwrap()
+        let (small, large) = (reversed(2_500), reversed(10_000));
+        let took = |body: &str, n: usize| {
+            let began = std::time::Instant::now();
+            let calls = made(body, &review()).unwrap();
+            assert_eq!(calls.len(), n + 1);
+            began.elapsed()
         };
-        let (small, large) = (took(2_500), took(10_000));
+        let rounds: Vec<_> = (0..5)
+            .map(|_| (took(&small, 2_500), took(&large, 10_000)))
+            .collect();
+        let s = rounds.iter().map(|r| r.0).min().unwrap();
+        let l = rounds.iter().map(|r| r.1).min().unwrap();
         assert!(
-            large < small * 8,
-            "{small:?} for 2,500, {large:?} for 10,000"
+            l < s * 8,
+            "{s:?} for 2,500, {l:?} for 10,000, rounds {rounds:?}"
         );
     }
 
