@@ -137,6 +137,20 @@ impl DeviceSource for Sources {
         source.connect_on(id, display).await
     }
 
+    async fn connect_again(
+        &self,
+        id: &str,
+        display: DisplayMode,
+    ) -> Result<Arc<dyn Device>, Error> {
+        let source = self
+            .0
+            .iter()
+            .find(|(prefix, _)| id.starts_with(prefix))
+            .map(|(_, s)| s)
+            .ok_or_else(|| Error::DeviceGone { id: id.to_string() })?;
+        source.connect_again(id, display).await
+    }
+
     async fn off(&self) -> Vec<DeviceSummary> {
         let mut out = Vec::new();
         for (_, source) in &self.0 {
@@ -162,6 +176,13 @@ impl DeviceSource for Sources {
 
     fn same_as(&self, requested: &str) -> Option<String> {
         self.0.iter().find_map(|(_, s)| s.same_as(requested))
+    }
+
+    async fn tend(&self, id: &str) {
+        match self.0.iter().find(|(prefix, _)| id.starts_with(prefix)) {
+            Some((_, source)) => source.tend(id).await,
+            None => std::future::pending().await,
+        }
     }
 
     fn over(&self, id: &str) -> Option<String> {

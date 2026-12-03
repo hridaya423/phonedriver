@@ -2096,6 +2096,10 @@ impl Device for FakeDevice {
     }
 
     async fn file_pull(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
+        let takes = *lock(&self.files_take);
+        if !takes.is_zero() {
+            tokio::time::sleep(takes).await;
+        }
         lock(&self.calls).push(Call::FilePull(path.to_string()));
         match lock(&self.files).get(path) {
             Some(bytes) if bytes.len() as u64 > limit => Err(Error::Refused {

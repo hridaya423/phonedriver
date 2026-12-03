@@ -404,6 +404,17 @@ impl DeviceSource for Gated {
         self.inner.connect_on(id, display).await
     }
 
+    async fn connect_again(
+        &self,
+        id: &str,
+        display: DisplayMode,
+    ) -> Result<Arc<dyn Device>, Error> {
+        if !self.permits(id).await? {
+            return Err(not_connected(id));
+        }
+        self.inner.connect_again(id, display).await
+    }
+
     async fn off(&self) -> Vec<DeviceSummary> {
         self.startable(self.inner.off().await)
             .await
@@ -422,6 +433,10 @@ impl DeviceSource for Gated {
 
     fn same_as(&self, requested: &str) -> Option<String> {
         self.inner.same_as(requested)
+    }
+
+    async fn tend(&self, id: &str) {
+        self.inner.tend(id).await
     }
 
     fn over(&self, id: &str) -> Option<String> {

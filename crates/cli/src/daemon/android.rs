@@ -45,6 +45,8 @@ const DEVICE_WAIT: Duration = Duration::from_secs(5);
 const RETRY_SILENT: Duration = Duration::from_secs(30);
 /// How often a call that waits on a device with several connections looks whether the one in use still answers.
 const STALL_LOOK: Duration = Duration::from_secs(2);
+/// How often a held device with several connections looks for one that came back and is not yet shown to be its own.
+const TEND_LOOK: Duration = Duration::from_secs(2);
 /// How long the connection in use may leave a shell unanswered after another connection of the phone answered one.
 /// Seen on an API 37 emulator behind a proxy that stopped passing bytes: a snapshot waited 150 s and more with the
 /// emulator's own connection idle beside it.
@@ -501,13 +503,6 @@ impl AdbSource {
         out
     }
 
-    /// Whether the server answers with a list that has `connection` in no state at all.
-    async fn left_the_list(&self, connection: &str) -> bool {
-        answered("the adb server", SERVER_WAIT, self.adb.devices())
-            .await
-            .is_ok_and(|listed| !listed.iter().any(|d| d.serial == connection))
-    }
-
     /// The names the server lists now, asked of it: the tracked list may not yet know of a connection that has just
     /// gone.
     async fn listed_by_the_server(&self) -> Vec<String> {
@@ -816,6 +811,28 @@ impl DeviceSource for AdbSource {
             .map(|(id, _)| android(id))
     }
 
+    /// Observed: a second connection that dropped once while three lanes were idle stayed unproven, and when the first
+    /// went later all three were lost, 3 runs of 3 (decision D935).
+    async fn tend(&self, id: &str) {
+        let name = serial_of(id);
+        loop {
+            tokio::time::sleep(TEND_LOOK).await;
+            self.sweep();
+            let theirs = self.phones.names(name);
+            if theirs.len() < 2 {
+                continue;
+            }
+            let members = self.phones.members(name);
+            let unshown = self.listed_by_the_server().await;
+            if unshown
+                .iter()
+                .any(|w| theirs.contains(w) && !members.contains(w))
+            {
+                self.prove_again(id).await;
+            }
+        }
+    }
+
     fn over(&self, id: &str) -> Option<String> {
         self.phones.via(id)
     }
@@ -895,30 +912,54 @@ impl DeviceSource for AdbSource {
     }
 
     async fn connect_on(&self, id: &str, display: DisplayMode) -> Result<Arc<dyn Device>, Error> {
+        self.open(id, display, None).await
+    }
+
+    async fn connect_again(
+        &self,
+        id: &str,
+        display: DisplayMode,
+    ) -> Result<Arc<dyn Device>, Error> {
+        self.open(id, display, self.phones.opened_as(id)).await
+    }
+}
+
+impl AdbSource {
+    /// Opens the device or lane `id`, waiting `BACK_WAIT` for a connection to it. `proven` is the running device it
+    /// has to be; where none is given, it is the one the device is shown to be when the connect begins, and no other
+    /// is taken for it later in the same connect (decision D935).
+    async fn open(
+        &self,
+        id: &str,
+        display: DisplayMode,
+        mut proven: Option<String>,
+    ) -> Result<Arc<dyn Device>, Error> {
         let lane = lane_of(id).1;
         let name = serial_of(id);
         let connecting = async {
             let asked = tokio::time::Instant::now();
             let mut told = false;
             loop {
+                if proven.is_none() {
+                    proven = self.phones.boot(name);
+                }
                 let ways = self.ways_now(name).await;
                 let mut failed = Error::DeviceGone { id: id.to_string() };
                 for way in &ways {
                     let connected = tokio::select! {
-                        connected = self.open_over(way, name, display, lane) => connected,
+                        connected = self.open_over(way, name, proven.as_deref(), display, lane) => connected,
                         () = self.silent_beside(name, way) => Err(Error::Transport {
                             detail: format!("{way} stopped answering"),
                         }),
                     };
                     match connected {
                         Ok(device) => {
-                            self.phones.opened(id, name, way);
+                            self.phones.opened(id, name, way, proven.clone());
                             return Ok(device);
                         }
                         Err(e)
                             if super::dropped(&e)
-                                || (ways.len() > 1 && matches!(e, Error::Transport { .. }))
-                                || self.left_the_list(way).await =>
+                                || (ways.len() > 1 && matches!(e, Error::Transport { .. })) =>
                         {
                             failed = e;
                         }
@@ -949,32 +990,44 @@ impl DeviceSource for AdbSource {
         .await?;
         Ok(Arc::new(device))
     }
-}
 
-impl AdbSource {
-    /// Opens the device named `name` over `way`. A connection other than the one the device is named after is used
-    /// only while it still reaches the device it was shown to reach.
+    /// Opens the device named `name` over `way`. Where the device is one running device (`proven` is its boot id),
+    /// every connection, the one it is named after too, is asked which it reaches, and the agent is started on that
+    /// boot only. Another connection than the one it is named after must also still be shown to be the device's.
     async fn open_over(
         &self,
         way: &str,
         name: &str,
+        proven: Option<&str>,
         display: DisplayMode,
         lane: Option<&str>,
     ) -> Result<AndroidDevice, Error> {
-        let tether = self.tethers.of(way);
-        let boot = match &tether {
-            _ if way == name => None,
-            Some(t) if t.answers(SILENT_FOR).await => identity::parse(t.said()).map(|i| i.boot),
-            _ => {
-                self.forget(way);
-                return Err(Error::DeviceGone { id: android(way) });
-            }
+        let refused = || Error::DeviceGone { id: android(way) };
+        let member = || self.phones.members(name).iter().any(|m| m == way);
+        if way != name && (proven.is_none() || !member()) {
+            return Err(refused());
+        }
+        let Some(proven) = proven else {
+            let adb = match self.tethers.of(way) {
+                Some(tether) => self.adb.clone().while_tethered(way, tether),
+                None => self.adb.clone(),
+            };
+            return AndroidDevice::connect_as(&adb, way, name, display, lane, None).await;
         };
-        let adb = match tether {
-            Some(tether) => self.adb.clone().while_tethered(way, tether),
-            None => self.adb.clone(),
+        let tether = match self.tethers.of(way) {
+            Some(tether) => tether,
+            None => Arc::new(answered(way, DEVICE_WAIT, self.adb.tether(way)).await?),
         };
-        AndroidDevice::connect_as(&adb, way, name, display, lane, boot.as_deref()).await
+        let reaches = identity::parse(tether.said()).map(|i| i.boot);
+        if !tether.answers(SILENT_FOR).await || reaches.as_deref() != Some(proven) {
+            eprintln!(
+                "{way} is not shown to reach the running device android:{name} is, so it is not opened"
+            );
+            self.forget(way);
+            return Err(refused());
+        }
+        let adb = self.adb.clone().while_tethered(way, tether);
+        AndroidDevice::connect_as(&adb, way, name, display, lane, Some(proven)).await
     }
 
     /// Asks the listed connections that have been the device `id`'s who they are, where that is not known now.

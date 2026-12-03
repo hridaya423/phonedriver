@@ -12,6 +12,8 @@ use crate::identity::Tether;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// How long the removal of a part that was not moved into place is waited for.
+const PART_REMOVAL: Duration = Duration::from_secs(2);
 const SYNC_CHUNK: usize = 64 * 1024;
 /// adb's `MAX_PAYLOAD`: a shell v2 packet's length is read from the wire, and a longer one is not adb's.
 const MAX_SHELL_PACKET: usize = 1024 * 1024;
@@ -463,10 +465,22 @@ impl Adb {
     }
 
     pub async fn push(&self, serial: &str, bytes: &[u8], path: &str, mode: u32) -> Result<()> {
+        self.send(serial, bytes, path, mode, path).await
+    }
+
+    /// Writes `bytes` to `to` over the sync service; errors call the file `path`.
+    async fn send(
+        &self,
+        serial: &str,
+        bytes: &[u8],
+        to: &str,
+        mode: u32,
+        path: &str,
+    ) -> Result<()> {
         let what = format!("the push of {path}");
         let mut s = self.opened(serial, "sync:", &what).await?;
         let io = |e: std::io::Error| transport(format!("push to {path} failed: {e}"));
-        let spec = format!("{path},{}", 0o100000 | mode);
+        let spec = format!("{to},{}", 0o100000 | mode);
         let mut head = b"SEND".to_vec();
         head.extend_from_slice(&(spec.len() as u32).to_le_bytes());
         head.extend_from_slice(spec.as_bytes());
@@ -505,10 +519,37 @@ impl Adb {
                     ),
                 });
             }
-            return Err(transport(format!("push to {path} failed: {said}")));
+            return Err(transport(format!(
+                "push to {path} failed, so {path} was not written: {said}"
+            )));
         }
         let _ = s.write_all(b"QUIT\0\0\0\0").await;
         Ok(())
+    }
+
+    /// `push` of a file that is not on the device yet. It is written beside `path` under a hidden name and moved there
+    /// once whole, so a push that is cut leaves nothing at `path`; a file already there is not replaced.
+    pub async fn push_new(&self, serial: &str, bytes: &[u8], path: &str, mode: u32) -> Result<()> {
+        let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let part = format!("{dir}/.phonedriver-part-{}", crate::agent::random_hex(8)?);
+        let moved = async {
+            self.send(serial, bytes, &part, mode, path).await?;
+            let command = format!("[ ! -e '{path}' ] && mv '{part}' '{path}'");
+            self.shell(serial, &command).await
+        }
+        .await;
+        if matches!(&moved, Ok(out) if out.exit_code == 0) {
+            return Ok(());
+        }
+        let remove = format!("rm -f '{part}'");
+        let _ = tokio::time::timeout(PART_REMOVAL, self.shell(serial, &remove)).await;
+        let said = String::from_utf8_lossy(&moved?.stderr).into_owned();
+        Err(Error::Refused {
+            detail: match said.trim() {
+                "" => format!("{path} is already on the device and was not replaced"),
+                said => format!("{path} was not written: {said}"),
+            },
+        })
     }
 
     /// The bytes of the file at `path`, over the sync service. A file that turns out larger than `limit` is given

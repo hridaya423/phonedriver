@@ -10292,6 +10292,20 @@ Before and after in one sitting, the build without this change against this one:
 
 **Proof.** `-p phonedriver-core --lib files::tests::a_pull_of_a_name`, `-p phonedriver --test all files::a_listing_says_how_many` and `--lib commands::tests::a_listing_names`, red then green. Live, emulator-5558: both replies as above.
 
+## D935. A connection is asked which running device it reaches every time it is opened (2026-12-03, amends D817, D820 and D928)
+
+**Found** by the re-check of D926 to D934. Two proxies were shown to be one emulator, `android:A1`. A connect was held at its first stream over A1 while A2 was repointed to a second emulator, and another call named the device. The connect then opened over A2, took the new shell's boot id as the device's, and an allowed `Place order` landed on the second emulator, 2 of 2; later taps by `android:A1` went there too.
+
+**Choice.** A connect fixes the running device it is for (the boot id) before it tries a connection: what the name is shown to be when the connect begins, or, for a device opened again after a drop (`DeviceSource::connect_again`), what it was last opened as. Every connection tried, the one the device is named after included, has to show that boot id over a live shell, a connection with another name has to be shown to be the device's still, and the agent is started on that boot only. A refused connection is forgotten and asked anew. A way that left the list is no longer retried for its own sake: no test or run showed it was needed.
+
+**A second connection that drops while the device is held** was asked again only by the next call, so when the first went before any call all three lanes were lost, 3 of 3. A held device now looks every 2 s for a listed connection of its own that is not yet shown to be it, and asks (`DeviceSource::tend`).
+
+**A cut push.** `files push` writes to `.phonedriver-part-<random>` beside the name and moves it there once whole (2 of 3 stalled pushes left a partial file under the name). A push cut on the only connection answered `early eof` with the hint to run `doctor`; it fails `interrupted` and names `files list`. The hint of `interrupted` said to run the call again if the screen showed nothing, which repeats the steps of a batch that did run; it says to send only what did not land.
+
+**Limits.** A second connection that comes back and is not yet asked when the first goes (the re-check cut the first 0.3 s after the second) cannot be moved to, and the lanes are lost. A cut push can leave the hidden part file in the folder. A device restarted between a drop and the reopen is not the one that was open, so the call that was cut fails; the next call connects to what the name reaches then.
+
+**Proof.** `-p phonedriver --test all roaming::` and `-p phonedriver-android --test all adb_fake_server::a_new_file`, red then green; live runs in `progress.md`.
+
 ## D950. A window the tap brought up is where the text goes, and what is checked (2026-12-03, amends D278 and D948)
 
 **Why.** A tap on a field can bring up a window of the app with a field of its own that takes the keys. Behind one that lets touches through, the tapped field stays listed, so the reply was judged against it: `verified: false`, and D278's second send set "what the tapped field held, then the text" into whatever had focus. A popup field got the text twice, and an `--append` replaced what it held.
