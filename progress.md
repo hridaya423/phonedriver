@@ -8846,3 +8846,4 @@ Whole runs on 8540f597 (v0.2.0 025cfe38 merged, which took break number B20, so 
 - **Pushed tree (D759).** Not built; architecture 7.2 now says so with the numbers.
 - **Seen, not fixed.** `xcrun devicectl device copy from` and `device info files` for the testbed's container began hanging, then failing `The connection to the remote device was interrupted`, late in the batch, with the phone unlocked, the testbed in front and `device info processes` answering; it did not clear when phonedriver's daemon stopped. The runner-tier comparison was read from replies instead.
 
+- **Whole runs at a8feef73** (on v0.2.0 01703383): win-pc 3,099 passed, 0 failed, 113 ignored; the Mac mini (core, ios, video and the CLI) 2,908 passed, 0 failed, 123 ignored; clippy `-D warnings` clean on both, `cargo fmt --all --check` clean, packaging 20 of 20, SDK checks on win-pc passed (tools 4, TypeScript 59, Python 60).
