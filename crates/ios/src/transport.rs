@@ -254,8 +254,11 @@ pub struct Tunnel {
 impl Tunnel {
     pub async fn open(device: &Attached) -> Result<Tunnel, IdeviceError> {
         crate::heartbeat::hold(device, crate::heartbeat::FIRST_ANSWER_WITHIN).await;
-        let provider = device.provider().await?;
-        let socket = lockdown_service(provider.as_ref(), CoreDeviceProxy::service_name()).await?;
+        Tunnel::over(device.provider().await?.as_ref()).await
+    }
+
+    pub async fn over(provider: &dyn IdeviceProvider) -> Result<Tunnel, IdeviceError> {
+        let socket = lockdown_service(provider, CoreDeviceProxy::service_name()).await?;
         let proxy = CoreDeviceProxy::new(socket).await?;
         let rsd_port = proxy.tunnel_info().server_rsd_port;
         let mut adapter = proxy.create_software_tunnel()?.to_async_handle();

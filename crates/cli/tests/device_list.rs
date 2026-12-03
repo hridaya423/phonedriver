@@ -27,6 +27,7 @@ struct Bench {
     reads: Mutex<Vec<String>>,
     off: Mutex<Vec<DeviceSummary>>,
     boots: Mutex<Vec<String>>,
+    offs: Mutex<usize>,
 }
 
 impl Bench {
@@ -56,6 +57,7 @@ impl Bench {
             reads: Mutex::default(),
             off: Mutex::default(),
             boots: Mutex::default(),
+            offs: Mutex::default(),
         })
     }
 
@@ -93,6 +95,7 @@ impl DeviceSource for Bench {
     }
 
     async fn off(&self) -> Vec<DeviceSummary> {
+        *self.offs.lock().unwrap() += 1;
         self.off.lock().unwrap().clone()
     }
 
@@ -386,6 +389,43 @@ async fn a_live_lease_is_marked_so_doctor_can_leave_the_device_alone() {
     let entries = ok(&d, "devices", json!({})).await;
     assert_eq!(entries[0]["leased_by"], "default");
     assert_eq!(entries[0]["lease_live"], true);
+}
+
+/// With a list that hid every connected device, `devices` still asked what could be started, which asks each running
+/// emulator its AVD name, the hidden ones included.
+#[tokio::test(flavor = "multi_thread")]
+async fn devices_asks_nothing_about_what_could_be_started_when_the_list_hides_what_is_connected() {
+    let bench = Bench::new(&TWO);
+    let (d, home) = daemon(
+        bench.clone(),
+        Policy::new("android:emulator-5999", "", None),
+    );
+    let socket = if cfg!(windows) {
+        std::path::PathBuf::from(format!(
+            r"\\.\pipe\phonedriver-test-{}-{}-list",
+            std::process::id(),
+            home.path().file_name().unwrap().to_string_lossy()
+        ))
+    } else {
+        home.path().join("run").join("d.sock")
+    };
+    let listener = phonedriver::daemon::socket::listen(&socket).await.unwrap();
+    tokio::spawn(d.clone().serve_on(listener));
+    let mut c = assert_cmd::Command::cargo_bin("phonedriver").unwrap();
+    c.env("PHONEDRIVER_HOME", home.path())
+        .env("PHONEDRIVER_SOCKET", &socket)
+        .env_remove("PHONEDRIVER_DEVICE")
+        .arg("devices");
+    let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+        .await
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        said.contains("2 devices hidden by the device list"),
+        "{said}"
+    );
+    assert_eq!(*bench.offs.lock().unwrap(), 0, "{said}");
 }
 
 #[tokio::test]

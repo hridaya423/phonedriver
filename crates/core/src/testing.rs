@@ -108,6 +108,7 @@ pub struct FakeDevice {
     calls: Mutex<Vec<Call>>,
     clipboard: Mutex<Option<String>>,
     foreground: Mutex<Option<AppId>>,
+    home: Mutex<Option<AppId>>,
     url_handler: Mutex<Option<AppId>>,
     running: Mutex<Vec<AppId>>,
     quits_at_launch: std::sync::atomic::AtomicBool,
@@ -147,6 +148,7 @@ pub struct FakeDevice {
     drain: Option<Mutex<std::collections::VecDeque<crate::drain::Reading>>>,
     routes: Option<crate::routes::Routes>,
     profiles: bool,
+    work_profile: bool,
     profile: Mutex<Option<crate::device::Profile>>,
     profile_takes: Mutex<std::time::Duration>,
     on_open: Mutex<Option<OpenHook>>,
@@ -171,6 +173,7 @@ pub struct FakeDevice {
     shot: Mutex<Option<Image>>,
     shot_failures: Mutex<Vec<Error>>,
     gesture_failures: Mutex<Vec<Error>>,
+    launch_failures: Mutex<Vec<Error>>,
     after_shot: Mutex<Option<Vec<RawTree>>>,
     order: Mutex<Vec<&'static str>>,
     scrolls: std::sync::atomic::AtomicUsize,
@@ -242,6 +245,7 @@ impl FakeDevice {
             calls: Mutex::new(Vec::new()),
             clipboard: Mutex::new(None),
             foreground: Mutex::new(None),
+            home: Mutex::new(None),
             url_handler: Mutex::new(None),
             running: Mutex::new(Vec::new()),
             quits_at_launch: Default::default(),
@@ -286,6 +290,7 @@ impl FakeDevice {
             drain: None,
             routes: None,
             profiles: false,
+            work_profile: false,
             profile: Mutex::new(None),
             profile_takes: Mutex::default(),
             on_open: Mutex::new(None),
@@ -310,6 +315,7 @@ impl FakeDevice {
             shot: Mutex::new(None),
             shot_failures: Mutex::new(Vec::new()),
             gesture_failures: Mutex::new(Vec::new()),
+            launch_failures: Mutex::new(Vec::new()),
             after_shot: Mutex::new(None),
             order: Mutex::new(Vec::new()),
             scrolls: Default::default(),
@@ -381,6 +387,11 @@ impl FakeDevice {
     /// The next `gesture()` and `scroll()` calls fail with these errors, in order, after the screen has changed.
     pub fn fail_gestures(&self, errors: Vec<Error>) {
         *lock(&self.gesture_failures) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `launch()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_launches(&self, errors: Vec<Error>) {
+        *lock(&self.launch_failures) = errors.into_iter().rev().collect();
     }
 
     /// The next `text()` calls fail with these errors, in order, before one succeeds.
@@ -479,6 +490,12 @@ impl FakeDevice {
         self
     }
 
+    /// The profile it makes is a managed one, as a device gives a second lane.
+    pub fn with_work_profiles(mut self) -> FakeDevice {
+        self.work_profile = true;
+        self.with_profiles()
+    }
+
     /// How long making a profile takes, as on an emulator that is busy.
     pub fn set_profile_new_takes(&self, takes: std::time::Duration) {
         *lock(&self.profile_takes) = takes;
@@ -518,6 +535,11 @@ impl FakeDevice {
     /// The app in front, as `foreground` reports it until a launch changes it.
     pub fn set_foreground(&self, app: Option<AppId>) {
         *lock(&self.foreground) = app;
+    }
+
+    /// The app `home_app` reports as the system's home.
+    pub fn set_home(&self, app: Option<AppId>) {
+        *lock(&self.home) = app;
     }
 
     /// The app `open_url` reports as handling a link that names no app.
@@ -1086,6 +1108,7 @@ impl Device for FakeDevice {
             .get_or_insert_with(|| crate::device::Profile {
                 user: 10,
                 name: "phonedriver-fake".into(),
+                managed: self.work_profile,
             })
             .clone();
         Ok((profile, made))
@@ -1485,7 +1508,11 @@ impl Device for FakeDevice {
             Call::Relaunch(app.clone())
         } else {
             Call::Launch(app.clone())
-        })
+        })?;
+        match lock(&self.launch_failures).pop() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 
     fn watches_launches(&self) -> bool {
@@ -1866,6 +1893,10 @@ impl Device for FakeDevice {
             }
         }
         Ok(lock(&self.foreground).clone())
+    }
+
+    async fn home_app(&self) -> Result<Option<AppId>> {
+        Ok(lock(&self.home).clone())
     }
 
     async fn install(&self, path: &std::path::Path) -> Result<Vec<AppId>> {

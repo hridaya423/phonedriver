@@ -43,6 +43,11 @@ pub async fn install(adb: &Adb, serial: &str) {
     )
     .await
     .unwrap();
+    // Android 17 starts an app that was in front when it was updated, without the extras it had: it did so 10 of 10,
+    // and in 6 that start came after the next test's own and left the `taps` tab (API 37 emulator).
+    adb.shell(serial, "am force-stop dev.phonedriver.testbed")
+        .await
+        .unwrap();
     let out = adb
         .shell(
             serial,

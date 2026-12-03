@@ -276,6 +276,8 @@ pub enum Call {
     /// A person lifted the stop (decision D238): the device is told it may take input again.
     Resume,
     BeamRead(crate::wire::BeamReadParams),
+    /// One look of `watch-phone` (decision D730).
+    Sense(crate::watchphone::SenseParams),
 }
 
 impl Call {
@@ -328,6 +330,7 @@ impl Call {
                 | Call::Assert(_)
                 | Call::Find(_)
                 | Call::Where(_)
+                | Call::Sense(_)
         )
     }
 }
@@ -364,6 +367,8 @@ pub struct Job {
 pub struct Held {
     pub session: Option<String>,
     pub last_call: Option<Instant>,
+    /// A call that holds the device is running.
+    pub busy: bool,
     pub terminal: bool,
     pub hidden_display: Option<u32>,
     pub device: Option<Arc<dyn Device>>,
@@ -372,6 +377,21 @@ pub struct Held {
     /// The screen the last call left its session with, and the screen's size in points, for a page's inspector
     /// (decision D173) and for `why` (D218).
     pub seen: Option<(Arc<Rendered>, Size)>,
+}
+
+impl Held {
+    /// How long the holder has gone without a call: not at all while one runs (D693).
+    pub fn idle(&self) -> Option<Duration> {
+        self.last_call.map(|t| match self.busy {
+            true => Duration::ZERO,
+            false => t.elapsed(),
+        })
+    }
+
+    /// Whether the holder's lease still keeps other sessions out.
+    pub fn live(&self) -> bool {
+        !self.terminal || self.idle().is_some_and(|idle| idle < TERMINAL_HOLD)
+    }
 }
 
 #[derive(Clone)]
@@ -403,6 +423,7 @@ pub fn spawn(
         source,
         home,
         lease: None,
+        busy: false,
         live: None,
         kept: None,
         making_profile: false,
@@ -613,6 +634,7 @@ struct Actor {
     source: Arc<dyn DeviceSource>,
     home: PathBuf,
     lease: Option<Lease>,
+    busy: bool,
     live: Option<Live>,
     /// The Android user of this lane as last seen: it outlives the lease and the connection, so that the user can
     /// still be removed after either is gone (decision D616).
@@ -765,6 +787,7 @@ pub mod pick;
 mod press;
 mod profile;
 mod report;
+mod sense;
 mod sensor;
 pub mod set;
 mod sight;
@@ -794,6 +817,9 @@ async fn next_signal(live: &mut Option<Live>) -> Signal {
 
 /// True when the screen the session now holds gives an agent nothing to act on: a hollow tree, and no text read
 /// from its pixels either (a game, a canvas, or a host with no text recognition).
+/// A snapshot of a screen that is off has no picture to fall back on (decision D580).
+const DARK_SCREEN: &str = "hint: the screen is off, so there is nothing to list; any action wakes it first, such as `press home`";
+
 fn nothing_to_act_on(s: &Session) -> bool {
     s.last.as_ref().is_some_and(|last| {
         let outside = last
@@ -936,6 +962,7 @@ impl Actor {
         self.held.send_replace(Held {
             session: self.lease.as_ref().map(|l| l.session.clone()),
             last_call: self.lease.as_ref().map(|l| l.last_call),
+            busy: self.busy,
             terminal: self.lease.as_ref().is_some_and(|l| l.terminal),
             hidden_display: self.live.as_ref().and_then(|l| l.device.hidden_display()),
             device: self.live.as_ref().map(|l| l.device.clone()),
@@ -1162,7 +1189,8 @@ impl Actor {
         let kept = self.apps.clone();
         let for_names = device.clone();
         tokio::spawn(async move {
-            if let Ok(apps) = for_names.apps().await {
+            let (apps, home) = tokio::join!(for_names.apps(), for_names.home_app());
+            if let Ok(apps) = apps {
                 let mut map = names.lock().unwrap_or_else(|e| e.into_inner());
                 for a in &apps {
                     map.insert(a.id.0.clone(), a.name.clone());
@@ -1170,6 +1198,10 @@ impl Actor {
                 kept.lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .get_or_insert(apps);
+            }
+            if let Ok(Some(home)) = home {
+                let mut map = names.lock().unwrap_or_else(|e| e.into_inner());
+                map.insert(home.0, "the home screen".into());
             }
         });
         self.keep_the_profile_of(&*device);
@@ -1233,6 +1265,9 @@ impl Actor {
                 device.resume().await?;
             }
             return Ok(json!({}));
+        }
+        if let Call::Sense(p) = &call {
+            return self.sense(p.clone()).await;
         }
         if matches!(call, Call::Attach) {
             if self.lease.is_none() {
@@ -1317,14 +1352,17 @@ impl Actor {
             });
         }
         self.acquire(&session, terminal, share)?;
+        self.busy = true;
         self.publish();
         let t = Instant::now();
         let live = self.ensure_live(display).await;
         self.lap("connect", t);
         if let Err(e) = live {
+            self.busy = false;
             if self.lease.as_ref().is_some_and(|l| l.session == session) {
                 self.lease = None;
             }
+            self.publish();
             return Err(e);
         }
         let mut s = self.sessions.remove(&session).unwrap_or_default();
@@ -1347,10 +1385,19 @@ impl Actor {
             if fresh {
                 self.seen = Some((Arc::new(last.clone()), self.screen_size()));
             }
-            self.publish();
         }
+        // A session is idle from when its call ends: a 35 s `wait` had left the device to be taken at once (D693).
+        self.busy = false;
+        if let Some(l) = self
+            .lease
+            .as_mut()
+            .filter(|l| l.session == session || share)
+        {
+            l.last_call = Instant::now();
+        }
+        self.publish();
         self.sessions.insert(session, s);
-        if let Err(Error::DeviceGone { .. }) = result {
+        if result.as_ref().is_err_and(super::dropped) {
             self.live = None;
         }
         result
@@ -1492,6 +1539,11 @@ impl Actor {
             Call::Snapshot(p) => {
                 let mut seen = self.snapshot(s, p).await?;
                 seen.empty = nothing_to_act_on(s);
+                if seen.empty && self.device()?.screen_state().await.is_ok_and(|s| !s.on) {
+                    seen.empty = false;
+                    seen.text.push('\n');
+                    seen.text.push_str(DARK_SCREEN);
+                }
                 to_value(seen)
             }
             Call::Screenshot(p) => to_value(self.screenshot(s, p).await?),
@@ -1698,19 +1750,8 @@ impl Actor {
             Call::Demo(p) => Box::pin(self.demo(p)).await?,
             Call::Env(p) => Box::pin(self.env(p)).await?,
             Call::Mark(p) => {
-                let ok = !p.name.is_empty()
-                    && p.name.len() <= 40
-                    && p.name
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-                if !ok {
-                    return Err(Error::Refused {
-                        detail: format!(
-                            "`{}` is not a name for a shot: letters, digits, `-`, `_` and `.`, up to 40",
-                            p.name
-                        ),
-                    });
-                }
+                crate::storeshots::shot_name(&p.name)
+                    .map_err(|detail| Error::Refused { detail })?;
                 s.journal
                     .push(journal::call("shot", json!({"name": p.name})));
                 json!({"name": p.name})
@@ -1724,7 +1765,8 @@ impl Actor {
             | Call::Resume
             | Call::HandBack
             | Call::Person(_)
-            | Call::Teach(_) => json!({}),
+            | Call::Teach(_)
+            | Call::Sense(_) => json!({}),
         };
         Ok(value)
     }

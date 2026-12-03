@@ -27,6 +27,8 @@ pub(super) struct Watch {
     /// The `changed_at` and the late frames the last look at a still screen found.
     looked: Option<(Instant, u32)>,
     counting: Option<AppId>,
+    /// The device gives no frame times, so no window asks it for them.
+    frameless: bool,
     base: Option<Arc<Picture>>,
     hide: bool,
     stuck: Option<String>,
@@ -186,6 +188,7 @@ impl Actor {
             held_until: None,
             looked: None,
             counting: None,
+            frameless: false,
             base: None,
             hide: false,
             stuck: None,
@@ -211,8 +214,10 @@ impl Actor {
         match &app {
             Some(app) => match device.perf(app, true).await {
                 Ok(reading) => {
-                    watch.counting = Some(app.clone());
-                    watch.frames_judged(&reading);
+                    if watch.keeps_frames(&reading) {
+                        watch.counting = Some(app.clone());
+                        watch.frames_judged(&reading);
+                    }
                 }
                 Err(Error::Unsupported { reason, .. }) => {
                     watch.missing.insert(format!("frame times: {reason}"));
@@ -254,7 +259,10 @@ impl Actor {
     }
 
     pub(super) async fn watch_at_rest(&mut self) -> bool {
-        let app = self.watch().and_then(|w| w.open.as_ref()?.app.clone());
+        let app = self
+            .watch()
+            .filter(|w| !w.frameless)
+            .and_then(|w| w.open.as_ref()?.app.clone());
         let late = match (app, self.device()) {
             (Some(app), Ok(device)) => device.perf(&app, false).await.map_or(0, |r| r.slow_ui),
             _ => 0,
@@ -319,12 +327,20 @@ impl Actor {
         window.rested = rested;
         let mut frames: Option<(Sample, Reading)> = None;
         let mut counting = None;
+        let asks = self.watch().is_some_and(|w| !w.frameless);
         if let Some(app) = &open.app
+            && asks
             && let Ok(reading) = device.perf(app, true).await
         {
-            let counted = self
-                .watch()
-                .is_some_and(|w| w.counting.as_ref() == Some(app));
+            let keeps = self
+                .teaching
+                .as_mut()
+                .and_then(|t| t.ghost.as_mut())
+                .is_some_and(|w| w.keeps_frames(&reading));
+            let counted = keeps
+                && self
+                    .watch()
+                    .is_some_and(|w| w.counting.as_ref() == Some(app));
             if counted && reading.frames > 0 {
                 frames = Some((
                     Sample::new(&app.0, false, &Reading::default(), &reading),
@@ -370,6 +386,7 @@ impl Actor {
             .and_then(|s| s.header.app.as_ref())
             .map(|a| AppId(a.id.clone()))
             .filter(|front| open.app.as_ref() != Some(front))
+            && self.watch().is_some_and(|w| !w.frameless)
             && device.perf(&app, true).await.is_ok()
         {
             counting = Some(app);
@@ -424,6 +441,14 @@ impl Watch {
         if !self.signals.contains(&signal) {
             self.signals.push(signal);
         }
+    }
+
+    fn keeps_frames(&mut self, reading: &Reading) -> bool {
+        if let Some(why) = reading.frames_unread {
+            self.missing.insert(format!("frame times: {why}"));
+            self.frameless = true;
+        }
+        !self.frameless
     }
 
     fn frames_judged(&mut self, reading: &Reading) {

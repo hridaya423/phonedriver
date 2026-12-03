@@ -276,6 +276,9 @@ pub struct Profile {
     pub user: u32,
     /// Its name on the device, which marks it as phonedriver's to remove.
     pub name: String,
+    /// A managed (work) profile, made when the device's one clone profile was taken.
+    #[serde(default)]
+    pub managed: bool,
 }
 
 /// One of an app's launcher shortcuts, as its home screen icon lists them (decision D572).
@@ -629,6 +632,10 @@ pub trait Device: Send + Sync {
     /// Brings `app` to the front. With `fresh` it opens on its first screen, whatever screens its task still holds.
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()>;
     async fn foreground(&self) -> Result<Option<AppId>>;
+    /// The app the system's Home goes to, so a reply can name it the home screen; `None` where the device does not say.
+    async fn home_app(&self) -> Result<Option<AppId>> {
+        Ok(None)
+    }
     /// `app`'s launcher shortcuts, read now; `None` where the platform gives no way to list another app's.
     async fn shortcuts(&self, _app: &AppId) -> Result<Option<Vec<Shortcut>>> {
         Ok(None)
@@ -789,7 +796,7 @@ pub trait Device: Send + Sync {
     async fn notifications(&self) -> Result<Notices> {
         Err(Error::Unsupported {
             op: Op::Notifications,
-            reason: "this device's notifications cannot be listed; an Android device's can",
+            reason: "this device's notifications cannot be listed; an Android device's and an iOS Simulator's can",
         })
     }
     /// The web page `app` shows (the app in front when `None`), read from the browser and not from the screen.

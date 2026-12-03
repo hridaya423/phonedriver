@@ -10,7 +10,7 @@ static const NSUInteger PUMaxFingers = 5;
 // 205 ms after that (iPhone 17 Simulator, iOS 26.5, docs/spikes/ios-runner-dispatch.md).
 static const NSTimeInterval PULiftMargin = 0.04;
 
-static BOOL PUSpinUntil(BOOL (^done)(void), NSTimeInterval timeout)
+BOOL PUSpinUntil(BOOL (^done)(void), NSTimeInterval timeout)
 {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
     while (!done()) {

@@ -364,9 +364,14 @@ pub(crate) enum Verb {
         #[arg(long)]
         audit: bool,
         /// Add what is drawn wrong: texts and controls that cover each other, text cut short or off the screen's side,
-        /// text under WCAG AA's 3:1 contrast, and a screen that did not redraw since this session's last `--layout`.
+        /// text under WCAG AA's contrast (4.5:1, or 3:1 for large text), and a screen that did not redraw since this
+        /// session's last `--layout`.
         #[arg(long)]
         layout: bool,
+        /// With `--layout`: list the contrast findings on stock iOS buttons and bars, which are otherwise counted in
+        /// one line.
+        #[arg(long, requires = "layout")]
+        all: bool,
         /// After each element, the file and line of the app's code that made it: a Flutter or React Native debug build, or an Android app's layout views.
         #[arg(long)]
         source: bool,
@@ -648,7 +653,7 @@ pub(crate) enum Verb {
         #[arg(long, default_value_t = 1)]
         from: usize,
         /// Compare the screen after each step with the screenshot this folder keeps for it, and stop at the first
-        /// whose text changed. A step with no screenshot there keeps its own. The status bar is left out.
+        /// whose text changed. A step with no screenshot there keeps its own. The status bar and a Simulator's home indicator are left out.
         #[arg(long, value_name = "DIR")]
         screens: Option<PathBuf>,
         /// A value for `{{name}}` in the file's text, such as `--var user=ada`; repeat it for more. `{{run}}` is a
@@ -850,6 +855,9 @@ pub(crate) enum Verb {
         /// Check each screen for what is drawn wrong, as `snapshot --layout` does.
         #[arg(long)]
         layout: bool,
+        /// With `--layout`: list the contrast findings on stock iOS buttons and bars too.
+        #[arg(long, requires = "layout")]
+        all: bool,
         /// Where failure screenshots go.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
@@ -1006,7 +1014,7 @@ pub(crate) enum Verb {
         profile: Option<String>,
     },
     /// List the notifications the device is showing, newest first: app, title, text and age, without opening the
-    /// shade (Android).
+    /// shade (Android and the iOS Simulator).
     Notifications {
         /// Only this app's: a name or an id.
         #[arg(long)]
@@ -1134,7 +1142,7 @@ pub(crate) enum Verb {
         #[arg(long)]
         clear: bool,
     },
-    /// Give a lane of an Android device a user of its own, so one app runs under two accounts at once. `release`
+    /// Give a lane of an Android device a user of its own, so one app runs under another account beside the main one. `release`
     /// removes it.
     Profile {
         #[command(subcommand)]
@@ -1330,7 +1338,7 @@ pub(crate) enum Verb {
         fuzz: bool,
     },
     /// Say what an app costs the battery: the wake locks it holds, its CPU time and, on a phone that is not charging,
-    /// the device's power estimate (Android). `--begin` keeps the counters now and `drain` prints the cost since; with no baseline it
+    /// the device's power estimate (Android; on iOS the CPU time only). `--begin` keeps the counters now and `drain` prints the cost since; with no baseline it
     /// sends the app home for `--idle` seconds (60 by default) and prints what it cost there.
     Drain {
         /// The app, by name or id; the one in front by default.
@@ -1353,7 +1361,8 @@ pub(crate) enum Verb {
         begin: bool,
     },
     /// Print what the actions of this session cost the app in front: frames drawn, janky frames, the worst frame and
-    /// memory, for the actions run under `--expect perf` (Android). A reply names an action only when it was notable.
+    /// memory, for the actions run under `--expect perf` (Android; on iOS the memory only). A reply names an action only
+    /// when it was notable.
     Perf,
     /// Copy from one device to another: `beam --from sim:… --to emulator-5554` opens there the page Safari or Chrome
     /// shows here; `clipboard` copies the clipboard's text, and `screenshot` saves this screen in the other Android
@@ -1368,6 +1377,27 @@ pub(crate) enum Verb {
         /// What to copy (the default is `url`).
         #[arg(value_enum, default_value_t = crate::beam::Kind::Url, hide_default_value = true)]
         kind: crate::beam::Kind,
+    },
+    /// Watch one device and run a program of yours each time a condition comes true, so a spare phone on the desk is
+    /// a trigger that stays on this computer: `watch-phone --on notification:code --run ./hook.sh` (Android
+    /// emulators and the iOS Simulator). The program is started directly, with no shell, and reads what fired from
+    /// the variables PHONEDRIVER_WATCH_KIND, _APP, _APP_NAME, _TITLE, _TEXT and _TIME_MS; PHONEDRIVER_DEVICE names
+    /// the device. It fires once for each new notification, and once each time a text or an app comes; what is there
+    /// at the start does not fire. Nothing is touched on the device. Ctrl-C ends it.
+    WatchPhone {
+        /// `notification`, `notification:<text>` (A|B for either), `text:<words>` to come on screen, or `app:<name
+        /// or id>` to come to the front.
+        #[arg(long, value_name = "CONDITION")]
+        on: String,
+        /// With `--on notification`, only this app's: its name or id.
+        #[arg(long)]
+        app: Option<String>,
+        /// The program to run on each firing, one run at a time. Its arguments go after `--`.
+        #[arg(long, value_name = "PROGRAM")]
+        run: String,
+        /// Arguments for the program.
+        #[arg(last = true, value_name = "ARG")]
+        args: Vec<String>,
     },
 }
 
@@ -1453,6 +1483,7 @@ fn stays_here(verb: &Verb) -> Option<&'static str> {
         | Verb::Version => None,
         Verb::DiffBuilds { .. } => Some("`diff-builds` installs builds from this machine's files"),
         Verb::Beam { .. } => Some("`beam` takes no farm host's device"),
+        Verb::WatchPhone { .. } => Some("`watch-phone` takes no farm host's device"),
         Verb::Checkpoint { .. }
         | Verb::Rewind { .. }
         | Verb::Snapshot { .. }
@@ -2106,15 +2137,19 @@ async fn execute_verb(
     };
     match verb {
         Verb::Devices => {
-            let result = client.call("devices", json!({})).await?;
+            let result = client.call("devices", json!({"device": g.device})).await?;
             if g.json {
                 return Ok(result.to_string());
             }
-            let hidden = client.call("hidden", json!({})).await?["count"]
-                .as_u64()
-                .unwrap_or(0);
+            let hiding = client.call("hidden", json!({})).await?;
+            let hidden = hiding["count"].as_u64().unwrap_or(0);
+            // What could be started is found by asking each running emulator its AVD name, the hidden ones too.
             let mut out = if result.as_array().is_some_and(Vec::is_empty) {
-                no_devices(&client.call("boot", json!({})).await?)
+                if hidden > 0 {
+                    "no devices".into()
+                } else {
+                    no_devices(&client.call("boot", json!({})).await?)
+                }
             } else {
                 let listed: Vec<&str> = result
                     .as_array()
@@ -2130,6 +2165,11 @@ async fn execute_verb(
                     "\n{hidden} {} hidden by the device list",
                     if hidden == 1 { "device" } else { "devices" }
                 ));
+                if let Some(n @ 1..) = hiding["unanswered"].as_u64() {
+                    out.push_str(&format!(
+                        " ({n} because it did not answer, so the list could not read its serial)"
+                    ));
+                }
             }
             Ok(out)
         }
@@ -2208,12 +2248,13 @@ async fn execute_verb(
             pixels,
             audit,
             layout,
+            all,
             source,
             save_fixture,
             fixture_dir,
         } => {
             let mut p = json!({
-                "diff": diff, "interactive": interactive, "max_lines": max_lines, "pixels": pixels, "audit": audit, "layout": layout,
+                "diff": diff, "interactive": interactive, "max_lines": max_lines, "pixels": pixels, "audit": audit, "layout": layout, "layout_all": all,
                 "no_settle": g.no_settle, "elements": g.json, "capture": save_fixture.is_some(),
             });
             if source {
@@ -2546,6 +2587,7 @@ async fn execute_verb(
                         vars,
                         personas: persona,
                         layout: false,
+                        all: false,
                     },
                 )
                 .await;
@@ -2671,6 +2713,7 @@ async fn execute_verb(
             text,
             keep,
             layout,
+            all,
             out,
             vars,
         } => {
@@ -2687,6 +2730,7 @@ async fn execute_verb(
             .collect();
             let mut args = matrix_args(file, axes, on, text, keep, out, vars)?;
             args.layout = layout;
+            args.all = all;
             crate::matrix::run(client, g, args).await
         }
         Verb::DiffBuilds {
@@ -2807,6 +2851,11 @@ async fn execute_verb(
                 Some(_) => Ok(format!("ok {}", r["summary"].as_str().unwrap_or_default())),
                 None => Ok(show_network(&r)),
             }
+        }
+        Verb::WatchPhone { on, app, run, args } => {
+            let asked = crate::watchphone::Args { on, app, run, args };
+            let hidden = g.display == DisplayMode::Hidden;
+            crate::watchphone::run(client, with(json!({})), asked, hidden, g.json).await
         }
         Verb::Beam { from, to, kind } => {
             let ends = crate::beam::Ends {
@@ -3678,6 +3727,7 @@ fn matrix_args(
         vars,
         personas: Vec::new(),
         layout: false,
+        all: false,
     })
 }
 
@@ -4588,13 +4638,16 @@ fn show_batch(
         [only] if alone && !only.fields.is_empty() => format!("ok {}", only.summary),
         _ => format!("ok {}", plural(total as u64, "step")),
     };
-    if !r.settled {
+    // A check, an assert and most waits only read the screen: there was nothing to settle and nothing to have changed.
+    let acted = r.settled || r.settle_ms > 0;
+    if acted && !r.settled {
         head.push_str(&format!(" · not settled after {}ms", r.settle_ms));
-    } else if !r.changed {
+    } else if acted && !r.changed {
         head.push_str(&format!(" · no change after {}ms", r.settle_ms));
     } else if r.observation.kind == Kind::Full {
         head.push_str(" · new screen");
-    } else if r.observation.text.is_empty()
+    } else if acted
+        && r.observation.text.is_empty()
         && !r.steps.iter().any(|s| s.fields.iter().any(|f| !f.already))
     {
         head.push_str(" · no element changed");
@@ -4766,11 +4819,19 @@ fn device_table(result: &Value) -> String {
         head.push("DISPLAY");
     }
     let mut rows = vec![head.into_iter().map(String::from).collect::<Vec<_>>()];
+    let mut silent = Vec::new();
     for d in devices {
+        if let Some(why) = &d.not_answering {
+            silent.push(format!("{} is not answering: {why}", d.id));
+        }
         let mut row = vec![
             d.id,
             d.model,
-            if d.os.is_empty() { "-".into() } else { d.os },
+            match (d.os.is_empty(), &d.not_answering) {
+                (true, Some(_)) => "not answering".into(),
+                (true, None) => "-".into(),
+                (false, _) => d.os,
+            },
             d.tier,
             match (&d.stopped, d.leased_by, d.lease_idle_s) {
                 (Some(s), _, _) => match s.on {
@@ -4798,7 +4859,11 @@ fn device_table(result: &Value) -> String {
         }
         rows.push(row);
     }
-    let shown = table(&rows);
+    let mut shown = table(&rows);
+    for line in silent {
+        shown.push('\n');
+        shown.push_str(&line);
+    }
     if by_hand {
         format!("{shown}\n{}", crate::daemon::stop::ON_THE_PHONE)
     } else {
@@ -6550,9 +6615,9 @@ async fn screen(
 ) -> Result<Screen, (Failure, Option<String>)> {
     let path = dir.join(format!("{n:02}.png"));
     let local = |m: String| (refused(&m), None);
-    let (mut now, bar) = shoot(client, with).await?;
+    let (mut now, bar, end) = shoot(client, with).await?;
     let still = |a: &[u8], b: &[u8]| {
-        crate::compare::still(a, b, bar)
+        crate::compare::still_above(a, b, bar, end)
             .map_err(|e| local(format!("its screen cannot be compared with itself: {e}")))
     };
     let kept = match std::fs::read(&path) {
@@ -6561,7 +6626,7 @@ async fn screen(
             let started = std::time::Instant::now();
             loop {
                 tokio::time::sleep(LOOK_AGAIN).await;
-                let (next, _) = shoot(client, with).await?;
+                let (next, ..) = shoot(client, with).await?;
                 let settled = still(&now, &next)?;
                 now = next;
                 if settled || started.elapsed() >= LOOK_FOR {
@@ -6576,7 +6641,7 @@ async fn screen(
         Err(e) => return Err(local(format!("cannot read {}: {e}", path.display()))),
     };
     let compare = |now: &[u8]| {
-        crate::compare::compare(&kept, now, bar).map_err(|e| {
+        crate::compare::compare_above(&kept, now, bar, end).map_err(|e| {
             local(format!(
                 "its screen cannot be compared with {}: {e}",
                 path.display()
@@ -6638,7 +6703,7 @@ struct Phone<'a> {
 #[async_trait::async_trait]
 impl Shots<(Failure, Option<String>)> for Phone<'_> {
     async fn next(&mut self) -> Result<Vec<u8>, (Failure, Option<String>)> {
-        shoot(self.client, self.with).await.map(|(png, _)| png)
+        shoot(self.client, self.with).await.map(|(png, ..)| png)
     }
 }
 
@@ -6673,11 +6738,12 @@ async fn look<E>(
     }
 }
 
-/// A screenshot's PNG and the rows its status bar covers.
+/// A screenshot's PNG, the rows its status bar covers, and the row at which a strip the system draws along the bottom
+/// begins.
 async fn shoot(
     client: &mut Client,
     with: &(dyn Fn(Value) -> Value + Sync),
-) -> Result<(Vec<u8>, f32), (Failure, Option<String>)> {
+) -> Result<(Vec<u8>, f32, usize), (Failure, Option<String>)> {
     let result = client
         .call("screenshot", with(json!({"marks": false, "inline": true})))
         .await
@@ -6691,7 +6757,8 @@ async fn shoot(
                 None,
             )
         })?;
-    Ok((png, shot.status_bar.unwrap_or(0) as f32))
+    let end = shot.system_strip.map_or(usize::MAX, |end| end as usize);
+    Ok((png, shot.status_bar.unwrap_or(0) as f32, end))
 }
 
 fn unexpected_exit(step: &Value, reply: &Value) -> Option<String> {
@@ -7205,11 +7272,16 @@ pub(crate) fn show_routes(result: &Value) -> String {
 /// `phonedriver drain`: the counters kept, or what the app cost (decision D450).
 pub(crate) fn show_drain(result: &Value) -> String {
     if result["begun"] == true {
+        let held = match result["wake_locks"].as_u64() {
+            Some(n) => format!("uid {}, {n} wake locks held now", result["uid"]),
+            None => match result["pid"].as_u64() {
+                Some(pid) => format!("process {pid}"),
+                None => "not running now".to_string(),
+            },
+        };
         return format!(
-            "drain {} baseline kept (uid {}, {} wake locks held now)",
-            result["app"].as_str().unwrap_or_default(),
-            result["uid"],
-            result["wake_locks"]
+            "drain {} baseline kept ({held})",
+            result["app"].as_str().unwrap_or_default()
         );
     }
     format!("drain {}", result["line"].as_str().unwrap_or_default())
@@ -7296,6 +7368,9 @@ pub(crate) fn show_perf(result: &Value) -> String {
     }
     if !tail.is_empty() {
         out.push(tail.join(", "));
+    }
+    if let Some(why) = result["frames_unread"].as_str() {
+        out.push(format!("frame times: {why}"));
     }
     out.join("\n")
 }
@@ -7984,6 +8059,7 @@ mod tests {
             data_b64: None,
             marks: None,
             status_bar: None,
+            system_strip: None,
             origin: None,
             unlabeled: None,
             unexplained: None,
@@ -8671,6 +8747,30 @@ mod tests {
     }
 
     #[test]
+    fn perf_and_drain_say_what_a_device_does_not_read() {
+        let sum = show_perf(&json!({
+            "measured": 2, "unmeasured": 0, "notable": [],
+            "frames_unread": "this device keeps no frame times per app"
+        }));
+        assert_eq!(
+            sum,
+            "perf 2 actions measured, 0 notable\nframe times: this device keeps no frame times per app"
+        );
+        assert_eq!(
+            show_drain(&json!({"app": "a.b", "begun": true, "pid": 41, "wake_locks": null})),
+            "drain a.b baseline kept (process 41)"
+        );
+        assert_eq!(
+            show_drain(&json!({"app": "a.b", "begun": true, "pid": null, "wake_locks": null})),
+            "drain a.b baseline kept (not running now)"
+        );
+        assert_eq!(
+            show_drain(&json!({"app": "a.b", "begun": true, "uid": 10234, "wake_locks": 1})),
+            "drain a.b baseline kept (uid 10234, 1 wake locks held now)"
+        );
+    }
+
+    #[test]
     fn storage_prints_the_baseline_then_the_changes_and_says_when_a_database_was_not_read() {
         let begun = show_storage(
             &json!({"app": "a.b", "begun": true, "preferences": 3, "files": 2, "tables": 1, "unread_databases": []}),
@@ -8880,6 +8980,26 @@ mod tests {
             parse_step_line("set --secret Password")
                 .unwrap_err()
                 .contains("on its own")
+        );
+    }
+
+    #[test]
+    fn a_batch_that_ends_on_a_step_that_does_not_act_says_nothing_of_settling() {
+        let read = |kind: &str, settle_ms: u32| {
+            json!({"ok": true, "settled": false, "settle_ms": settle_ms, "changed": false,
+                "observation": {"header": {}, "text": "", "kind": kind, "changed": false,
+                    "settled": false, "settle_ms": settle_ms, "loading": false},
+                "steps": [{"summary": "asserted text \"Cart\""}]})
+        };
+        let head = |reply: Value| {
+            let shown = show_batch(&reply, false, 1, &Earlier::default()).unwrap();
+            shown.lines().next().unwrap_or_default().to_string()
+        };
+        assert_eq!(head(read("diff", 0)), "ok 1 step");
+        assert_eq!(head(read("full", 0)), "ok 1 step · new screen");
+        assert_eq!(
+            head(read("diff", 3000)),
+            "ok 1 step · not settled after 3000ms"
         );
     }
 

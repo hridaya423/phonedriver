@@ -475,6 +475,32 @@ async fn an_agent_takes_a_device_a_terminal_session_left_idle_for_30_seconds_and
     assert_eq!(listed[0]["leased_by"], "agent");
 }
 
+/// A session whose call is running, or has just ended, is not idle. Seen on an iOS Simulator: another session took
+/// the device the moment a 35 s `wait` ended, and `devices` read the holder as 33 s idle while its call ran (D693).
+#[tokio::test(start_paused = true)]
+async fn a_call_longer_than_30_seconds_does_not_leave_its_session_idle() {
+    let (source, _) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let call = |session: &'static str, method: &'static str, params: Value| {
+        let d = d.clone();
+        tokio::spawn(async move { d.call(session, method, params).await })
+    };
+    let never = json!({"condition": {"appears": {"text": "Never"}}, "timeout_ms": 40_000});
+    let waiting = call("default", "wait", never);
+    tokio::time::sleep(Duration::from_secs(33)).await;
+    let listed = ok(&d, "default", "devices", json!({})).await;
+    assert_eq!(listed[0]["lease_idle_s"], 0, "{listed}");
+    assert_eq!(listed[0]["lease_live"], true, "{listed}");
+    let queued = call("agent", "snapshot", json!({}));
+    waiting.await.unwrap().expect_err("the wait times out");
+    let busy = queued.await.unwrap().expect_err("the holder just finished");
+    assert_eq!(busy.code, -32004, "{busy:?}");
+    assert!(busy.data["idle_s"].as_u64().unwrap() <= 1, "{busy:?}");
+    tokio::time::sleep(Duration::from_secs(31)).await;
+    ok(&d, "agent", "snapshot", json!({})).await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_mcp_session_keeps_its_device_for_the_whole_lease() {
     let (source, _) = FakeSource::with(vec![tree(&["One"])]);
@@ -6396,6 +6422,28 @@ async fn a_dark_screen_is_woken_before_the_action_and_the_reply_says_so() {
     assert!(r.get("woke").is_none(), "an awake screen is not woken: {r}");
 }
 
+/// D580: the reply for a dark screen pointed at `screenshot`, which a dark screen cannot give.
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_of_a_dark_screen_says_the_screen_is_off() {
+    let (source, fake) = FakeSource::with(vec![tree(&[])]);
+    fake.set_screen(screen(false, false, false));
+    let (d, _home) = daemon(source);
+    let r = ok(&d, "default", "snapshot", json!({})).await;
+    let text = r["text"].as_str().unwrap();
+    assert!(
+        text.ends_with(
+            "hint: the screen is off, so there is nothing to list; any action wakes it first, such as `press home`"
+        ),
+        "{r}"
+    );
+    assert_ne!(r["empty"], true, "{r}");
+    assert!(
+        fake.calls().is_empty(),
+        "a snapshot wakes nothing: {:?}",
+        fake.calls()
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_power_state_is_read_once_for_taps_in_quick_succession() {
     let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
@@ -10930,6 +10978,170 @@ mod jumps {
                 Call::Launch(AppId(CLOCK.into())),
                 Call::Shortcut(AppId(CLOCK.into()), "b".into())
             ]
+        );
+    }
+}
+
+/// A replay on GitHub's runner stopped on `adb refused `host:transport:emulator-5554`: device offline`: adb had
+/// dropped the connection under a step.
+mod dropped {
+    use super::*;
+
+    fn android(fake: FakeDevice) -> (Arc<FakeSource>, Arc<FakeDevice>) {
+        let (source, fake) = FakeSource::of(fake);
+        source.devices.lock().unwrap()[0].0.id = "android:emulator-5554".into();
+        (source, fake)
+    }
+
+    fn gone() -> Error {
+        Error::DeviceGone {
+            id: "android:emulator-5554".into(),
+        }
+    }
+
+    fn offline() -> Error {
+        Error::Transport {
+            detail: "adb refused `host:transport:emulator-5554`: device offline".into(),
+        }
+    }
+
+    fn restart(restart: bool) -> Value {
+        act_with(json!({"kind": "launch", "app": "Calculator", "restart": restart}))
+    }
+
+    fn calculator() -> (Arc<FakeSource>, Arc<FakeDevice>) {
+        let (source, fake) = android(FakeDevice::new(vec![tree(&["One"])]));
+        fake.install(&[("com.android.calculator2", "Calculator")]);
+        (source, fake)
+    }
+
+    fn launches(fake: &FakeDevice) -> usize {
+        fake.calls()
+            .iter()
+            .filter(|c| matches!(c, Call::Launch(_) | Call::Relaunch(_)))
+            .count()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_step_that_only_looks_is_run_once_more() {
+        for errors in [vec![gone(), gone()], vec![offline()]] {
+            let (source, fake) =
+                android(FakeDevice::new(vec![tree(&["One"])]).with_screenshot(fake_png()));
+            fake.fail_screenshots(errors);
+            let (d, _home) = daemon(source);
+            let r = ok(&d, "default", "screenshot", json!({})).await;
+            assert_eq!(r["width"], 360, "{r}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_step_that_only_looks_is_not_run_a_third_time() {
+        let (source, fake) =
+            android(FakeDevice::new(vec![tree(&["One"])]).with_screenshot(fake_png()));
+        fake.fail_screenshots(vec![offline(), offline()]);
+        let (d, _home) = daemon(source);
+        let e = err(&d, "default", "screenshot", json!({})).await;
+        assert!(format!("{e:?}").contains("device offline"), "{e:?}");
+        assert_eq!(fake.order(), ["screenshot", "screenshot"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_launch_that_restarts_the_app_is_run_once_more() {
+        for error in [gone(), offline()] {
+            let (source, fake) = calculator();
+            fake.fail_launches(vec![error]);
+            let (d, _home) = daemon(source);
+            ok(&d, "default", "act", restart(true)).await;
+            assert_eq!(launches(&fake), 2);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_launch_that_does_not_restart_the_app_is_not_repeated() {
+        let (source, fake) = calculator();
+        fake.fail_launches(vec![gone()]);
+        let (d, _home) = daemon(source);
+        let e = err(&d, "default", "act", restart(false)).await;
+        assert_eq!(e.code, -32003, "{e:?}");
+        assert_eq!(launches(&fake), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_tap_is_not_repeated() {
+        let (source, fake) = android(FakeDevice::new(vec![tree(&["One"])]));
+        fake.fail_gestures(vec![gone()]);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let e = err(&d, "default", "act", tap_point(10.0, 10.0)).await;
+        assert_eq!(e.code, -32003, "{e:?}");
+        assert_eq!(fake.calls().len(), 1, "{:?}", fake.calls());
+    }
+
+    /// Takes the one device off the list, and puts it back after `after`.
+    fn away(source: &Arc<FakeSource>, after: Option<Duration>) {
+        let device = source.devices.lock().unwrap().remove(0);
+        let source = source.clone();
+        if let Some(after) = after {
+            tokio::spawn(async move {
+                tokio::time::sleep(after).await;
+                source.devices.lock().unwrap().push(device);
+            });
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_device_in_use_that_adb_stops_listing_is_waited_for() {
+        for params in [json!({"device": "emulator-5554"}), json!({})] {
+            let (source, _fake) = android(FakeDevice::new(vec![tree(&["One"])]));
+            let (d, _home) = daemon(source.clone());
+            ok(&d, "default", "snapshot", params.clone()).await;
+            away(&source, Some(Duration::from_secs(2)));
+            let began = tokio::time::Instant::now();
+            ok(&d, "default", "snapshot", params.clone()).await;
+            assert!(began.elapsed() >= Duration::from_secs(2), "{params}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_device_that_stays_away_is_waited_for_once() {
+        let (source, _fake) = android(FakeDevice::new(vec![tree(&["One"])]));
+        let (d, _home) = daemon(source.clone());
+        ok(&d, "default", "snapshot", json!({})).await;
+        away(&source, None);
+        let began = tokio::time::Instant::now();
+        err(&d, "default", "snapshot", json!({})).await;
+        assert!(
+            began.elapsed() >= Duration::from_secs(10),
+            "{:?}",
+            began.elapsed()
+        );
+        assert!(
+            began.elapsed() < Duration::from_secs(12),
+            "{:?}",
+            began.elapsed()
+        );
+        let again = tokio::time::Instant::now();
+        err(&d, "default", "snapshot", json!({})).await;
+        assert!(
+            again.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            again.elapsed()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_device_never_used_is_not_waited_for() {
+        let (source, _fake) = android(FakeDevice::new(vec![]));
+        away(&source, None);
+        let (d, _home) = daemon(source);
+        let began = tokio::time::Instant::now();
+        for params in [json!({"device": "emulator-5554"}), json!({})] {
+            err(&d, "default", "snapshot", params).await;
+        }
+        assert!(
+            began.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            began.elapsed()
         );
     }
 }

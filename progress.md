@@ -8177,6 +8177,21 @@ Whole run on the merged tree (7382579d) on win-pc: 2828 passed, 0 failed, 104 ig
 At the last check the testbed was running again. Android logs a start from recents at 20:16:56 UTC, three minutes after the cleanup, right after a swipe on the navigation bar, with the shell user as caller. This work ran nothing on the phone then, and what did is not known. No touch was logged afterwards; the testbed was force-stopped again, home screen, unlocked, no agent file.
 - beam and deepsight2 merged at 9bfa95d6: farm-test beamds green: win-pc 403/1426/186/17/433/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 409/1449/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean; privacy grep empty.
 
+## hunt-ios round 14: the iOS Simulator after v0.2.0 1e5e6b90 and 5a0819c6 (2026-12-02, D669, D691 to D694, D712)
+
+Mac mini `pd-v3-demo` (iOS 26.5) and the MacBook's `pd-mb-1` (iOS 27.0), binaries built on the mini; beam's other end was emulator-5562 over an SSH adb tunnel.
+
+Found and fixed, each with a test red first:
+
+- `heatmap` drew a tap over a screen it had not landed on (D691).
+- `replay --screens` reported the home indicator as a changed region on the same build (D692).
+- A session was idle from when its last call began: a 35 s `wait` lost the device the moment it ended (D693).
+- With a `--secret` registered, an opened address holding it stood whole in `runner/<udid>.log` and the result bundle (D694, a lead from the beam agent). `--test all e2e_ios::a_secret_in_an_opened_address_is_never_written_down` red then green on pd-v3-demo; on pd-mb-1 no file under the home and no unified-log line held it.
+- `open example.com` answered `connection error` with a hint to run `doctor` (D669).
+- A second `beam url` right after the first failed, 3 rounds of 3 on iOS 27.0: Safari dropped the one tap on its bar (D712, amended). With the fix 9 of 9 back to back, 3 of 3 of a scrolled article and 10 of 10 in a row.
+
+Checked on iOS 27.0 and found as documented: tap, type, `type --secret`, `press backspace`, the five bad addresses, `snapshot --layout` on the testbed's planted bugs (every one named, `frozen` after `Update total`), the changed-window refusal (a system dialog raced against the check, delays 0.35, 0.5 and 0.7 s), six built-in recipes and their refusals, beam `url` both ways, `clipboard` both ways, `screenshot` to the emulator, the screenshot, same-device and secret refusals, no typed secret in the system log and XCTest's log setting back after `daemon stop`.
+
 ## 2026-12-02: `lanes2`, the third and fourth account: not shipped (D623, D624)
 
 - **What was tried.** API 37 emulators on win-pc, the two-account scene's lane and typing path, per-user `run-as` reads, only user 0 left after each counted run.
@@ -8187,12 +8202,205 @@ At the last check the testbed was running again. Android logs a start from recen
 - **One sitting on a wrong emulator.** `emu lock any` gave a serial that another agent had started as an API 26 AVD. Every `profile new` was refused, no user was made, nothing was counted; the testbed there was reinstalled and its data and logcat cleared. The gate script now checks `emu avd name` and the API level before it touches anything.
 - **Leftovers.** After each crash the users were still on the emulator's disk; each was removed after a restart under lock (`pm remove-user`, `pm list users`: user 0 only). The daemon that idled out while the emulator was down logged `Android user 12 of ... could not be removed and is still on the device`, as D616 says.
 
+- Dependabot #78/#77 applied as 18a60aa2 (clap 4.6.10, interprocess 2.4.10, rmcp 3.12.0, plist 1.10.5, taiki-e/install-action 2.90.11): farm-test deps green: win-pc 403/1426/186/17/433/7/30/33 passed 0 failed, clippy clean, SDK 4/56/57; mini 409/1449/333/6 passed 0 failed, clippy clean; packaging 20/20.
+
 
 ## 2026-12-02: `type --secret` on Android (D737)
 
 - `AndroidDevice` declared `Capabilities::all()`, so D625's `FIELD_SET` sent every secret down the Simulator's path and nothing was typed. It now names each capability.
 - Red: `cargo test -p phonedriver-android --lib android_declares` failed with `FIELD_SET` in the declared list. Green: 187 passed, 0 failed.
 - Live, API 37 emulator (win-pc): `type --secret --into password` -> `ok typed into @e9 · verified`; testbed `"field":"password","len":14`; reply, daemon home and logcat hold the secret 0 times; plain `type` into the field refused.
+
+
+## 2026-12-02 v5/layout: the Pixel home screen's search widget (D709)
+
+- **Cause**, from a dump of the widget's frames: the four overlaps were not the named buttons, which lie exactly inside the pill. They were four unnamed clickable `FrameLayout`s, 56dp tall and drawing nothing, over a 48dp tappable `ImageView`, reaching 4pt above and below it. An exemption for elements wholly inside the image, as first described, would have exempted nothing.
+- **Fix**: an element with no label that lies on a tappable image and reaches 8pt or less past it is no overlap. A named control there, and an unnamed one reaching further, still are.
+- **Red then green** (win-pc): `unnamed_touch_targets_a_little_past_a_tappable_background_image_do_not_cover_it` first listed the live lines (48x48, 208x48, 48x48, 48x48), then passed; 15 layout and contrast tests ok.
+- **Live, API 37 emulator, one sitting**: home screen, a build without the two calls: 4 findings; with them: `nothing drawn wrong found`. `drawn`: the planted overlaps `Pay now`/`Cancel order` 76x24pt and `Delivery estimate`/`Arrives Thursday` 83x14pt still found.
+- **D589 over a permission dialog, live**: `cmd notification post` posts at default importance and shows no heads-up. An expired Clock timer does. With it over the location dialog on `map`: a build without the dialog fallback, 2 findings (`Stop` and `Add 1 min` overlapped); this build, none, before and after. The reply's hint does not name that window over a dialog; reference.md says so. Timer dismissed, shell notification removed.
+- **Reference**: stock iOS controls' contrast findings are written down as expected.
+- ghost2 item 0 (D737) and layout follow-up (D709) merged: farm-test capslayout: win-pc 1426 cli passed, android lib 1 timing flake (still running after 3 ms vs 0) fixed in the test, then android lib 5x 187 passed, clippy clean; other suites 0 failed; mini 409/1449/333/6 passed 0 failed, clippy clean.
+
+## 2026-12-02: `ci2`, a listing asks only the devices the call is about (D696)
+
+- **Red, then green.** win-pc, the new tests against the old sources: `adb_source::a_device_the_allow_list_does_not_admit_is_asked_nothing`, `devices_naming_one_device_asks_no_other_and_unnamed_marks_the_silent_one` and the unknown-name test failed; `device_list::devices_asks_nothing_about_what_could_be_started_when_the_list_hides_what_is_connected` failed before its fix (`left: 1, right: 0`). After: `cargo test -p phonedriver` 1394 passed and 1 failed, a new test of mine that looked for AVDs through a remote adb server, which has none; it became an in-process test (`an_avd_s_name_costs_a_silent_emulator_one_wait_and_no_other_name_asks_it`), then `adb_source`, `assert` and `dx` 42 of 42, `device_list`, `adb_source` and `start` 40 of 40. The unit and CLI numbers are from before the merge of anything newer; the whole run is recorded below.
+- **Live, a paused emulator** (emulator-5558, API 37, win-pc, held by me; the allow list admitted only it; `emu avd pause`, a plain `adb shell` got nothing in 8 s). `devices` on a fresh daemon 7.3 s, 3 of 3 (2.4 s of that with the emulator answering is the daemon's start), the next in the same daemon 0.22 to 0.28 s; it printed `not answering` and `android:emulator-5558 is not answering: emulator-5558 did not answer `adb shell` within 5 s and is not asked again for 30 s`. `snapshot --device nope` 2.3 s on a fresh daemon and 0.24 to 0.31 s after; `devices --device nope` 0.23 s. `snapshot --device Pixel_Tablet_API_37` (an AVD that is off) 7.3 to 7.6 s first, then 2.3 s and 0.24 to 0.34 s. Resumed: `devices` 2.4 s with `Android 17 (API 37)`.
+- **The 2 s some calls take there.** With `ADB_SERVER_SOCKET` pointing at a closed port, five calls took 4.0 s each in the daemon: Windows takes about 2 s to refuse a connect, and an unknown name also asks the iOS source, whose usbmux port is closed there. Not an emulator probe, and not changed.
+- **Seen live, then fixed.** With an allow list that admitted nothing, `devices --device nope` waited 5 s on the paused emulator: with nothing to show it asked what could be started.
+
+## 2026-12-02: `ci2`, the header of a batch that only reads (D698)
+
+- **Red, then green.** win-pc, against the old `commands.rs`: `check Total: ok 1 step · not settled after 0ms` and the unit test on the header failed; after, both pass (`ok 1 step`, `ok 1 step · new screen`, and `not settled after 3000ms` still said).
+
+## 2026-12-02: `ci2`, the SDK tests that never exited on Windows (D699)
+
+- **Red, then green.** New in both SDKs: a start slower than the call limit still connects; a connect that fails leaves no server running. Both failed before in both. On this Mac the old TypeScript run was still alive after 90 s with a `fake-phonedriver.mjs mcp` process left.
+- **win-pc.** With the old `transport.ts` and the new tests: the two tests failed and `npm test` was still running when `timeout` ended it at 90 s. With the fix: `npm test` 10 of 10 exit 0, 58 of 58, 7.8 to 8.3 s each, and no `fake-phonedriver` or `dist-test` process after any run, mine or anyone's.
+
+
+## 2026-12-02: `ci2`, a connection adb drops (D697)
+
+- **Cause on GitHub, as far as it goes.** Run 46923529668's `replay-android` artifact and job log: the type had landed, the next screenshot took 2.3 s, the one after failed 0.7 s in with `adb refused host:transport:emulator-5554: device offline`. The emulator process was alive at the end of the job. No `*.adb.txt` was uploaded: the D656 block asked `command -v adb`, and adb is not on that step's PATH. Why adb marked it offline is not known. The action now looks in `ANDROID_HOME` and copies the emulator's log; the old block wrote nothing with adb only there, the new one wrote both files (run locally with a fake adb).
+- **Red, then green.** win-pc. `daemon::dropped` and `adb_source` against the old daemon: 7 failed (retry of a read and of a restarting launch, waiting for an unlisted device, waiting for one gone once, the connect refused as offline, its 10 s bound); the guards that hold on both (a tap and a non-restarting launch are not repeated, another refusal and a never-used device are not waited for) passed. After: 23 of 23.
+- **Live, before.** emulator-5562 (API 37, held), the build before the fix, a four-step replay of `testbeds/android/runs/text.steps` with kept screens, `adb -s <serial> reconnect` forced during it: 8 of 8 failed, at step 1, 2 or 3, as `disconnected`, `device '<serial>' not found` or `no device ... none is connected`. The transport was absent for about 0.3 s.
+- **Live, after.** emulator-5566 (API 37, held), 0271e001. First 16 resets between 0.6 and 14.9 s: 8 replays passed; 2 failed with `disconnected` while a type was in flight; 6 reported a screen difference. Without any reset the step-3 difference then showed 6 of 6, so those screens had been kept before the keyboard settled (the one at step 1 was an open notification shade; six more resets at the same moment passed and it did not return, its cause not found). After three warm-up replays: 4 of 4 controls passed first (1 of 2 later ones reported a step-3 difference), resets between 1.3 and 10.5 s passed 7 of 7, and the one at 11.8 s caught the type in flight.
+- **Live, the CI case.** A reset 0 to 1.2 s after the trace showed the type, six runs: every replay got its step-3 screenshot after waiting; 1 passed and 5 reported a screen difference. Four of the five list Android's "pasted from your clipboard" bubble missing (one pair of pictures looked at: the bubble is the only difference); the fifth lists keyboard keys over 31% of the screen and its picture was overwritten before I looked. Resets just after the tap: 2 of 2 passed.
+- **The 20 dx runs (D696).** win-pc, `cargo test -p phonedriver --test all dx::` twenty times with the real adb server up (4 devices): 20 of 20, 6 passed each, 4.4 to 4.8 s, other agents' compilers running beside 18 of them, no daemon of mine left after any.
+- **Whole run** on 0271e001 (v0.2.0 c8dd4ef9 merged), win-pc, `phonedriver`, `-core`, `-android`, `-video`: 397, 1422, 186, 17, 422, 7, 30, 33 passed, 0 failed; clippy `--workspace --all-targets -D warnings` clean; `generate.mjs --check` exit 0; `cargo fmt --all --check` clean.
+- **Whole run on the tip**, 117a4f57 (v0.2.0 fbc7ad4b merged), win-pc, the same four packages: 404, 1444, 187, 17, 433, 7, 30, 33 passed, 0 failed, 100 ignored; clippy `--workspace --all-targets -D warnings` clean; `generate.mjs --check` exit 0; `cargo fmt --all --check` clean. The live resets and the dx runs above were on 0271e001; the merge in between touched `actor.rs` and `mod.rs` without conflict.
+- ci2 merged at d60c4a9a: farm-test ci2b green: win-pc 404/1444/187/17/434/7/30/33 passed 0 failed, clippy clean, SDK 4/58/59; mini 410/1467/333/6 passed 0 failed, clippy clean; packaging 20/20.
+
+Whole run on de357448 (this branch with v0.2.0 at cd4d9751): win-pc 2542 passed, 0 failed, 100 ignored; Mac mini 2202 passed, 0 failed, 123 ignored; packaging 20 of 20; `cargo fmt --all --check` clean; the plugin's `SKILL.md` equals the root one. Clippy first failed on both over one test of this round (`fetch_update`, deprecated in newer Rust); after 7e3b0750 clippy `-D warnings` was clean on both (win-pc default and stable) and the 19 beam tests passed on both.
+
+Not exercised: a physical iPhone or iPad (so D677, and D694 and D712 on a phone), a live Android heatmap beside a Simulator's (D667), beam between two Simulators.
+
+Seen on the machines: emulator-5562 exited during this round's cleanup (its log ends `DisplaySurfaceGlContextHelper context was preempted`; no `nvlddmkm` event in the 15 minutes) and was restarted with `pdv2 emu restart`.
+- hunt-ios r14 merged at 28366533: farm-test hios14 green: win-pc 405/1448/187/17/434/7/30/33 passed 0 failed, clippy clean, SDK 4/58/59; mini 411/1471/333/6 passed 0 failed, clippy clean; packaging 20/20; fmt clean.
+
+## deepsight3: iOS `perf` and `drain`, and D677 on the test iPhone (2026-12-02, D719 to D722)
+
+`perf` reads memory and `drain` CPU time on a Simulator, an iPhone and an iPad; frame times, wake locks and power are named as not read. Binaries built on the Mac mini; the testbed's log is the witness. New testbed screens `-tab perf` (`Grow` holds 24 MB, `Smooth`) and `-tab drain` (`Burn in background`, 4.00 s of CPU).
+
+Red first on win-pc: 3 core tests, 3 of the meters tests, 4 daemon tests (`perf`, `drain`, `ghost`) and later the message-shape test of the process monitor. Green: those, clippy `-D warnings`.
+
+Counts (`tap <ref> --expect perf --json`, `drain dev.phonedriver.testbed --idle 8 --json`):
+
+- iOS 27.0 Simulator `pd-mb-1`: smooth flagged 0 of 100, grow 20 of 20 (+24 to +25 MB; log 110 smooth with 10 unmeasured, 20 grow, held 480 MB); drain 4.06 to 4.07 s for 5 burns, 0.55 to 1.18 s for 5 rests; not running and restarted both named.
+- The test iPhone (13 Pro Max, iOS 27.0.1, USB), runner tier: smooth 0 of 30, grow 10 of 10 (+24 MB; log 40 smooth with 10 unmeasured, 10 grow, held 240 MB); drain 4.07 to 4.21 s for 5 burns, 0.09 to 0.14 s for 5 rests; restarted named. No-install tier: one grow tap +24 MB, one drain window. A tap with the order took 4.6 to 5.5 s median against 2.4 s without.
+- Found on the phone: idevice's `SysmontapClient` dropped the process list (12 samples without it), so the channel's messages are read directly; a failed instruments read said `device disconnected`, it now names the step.
+
+D677 on the phone: order, keys and backspace pass; the `--no-settle` gain does not show (628 → 650 ms p50). `input` fell 461 → 286 ms and the read before the next tap rose 176 → 300 ms. Table under D677.
+
+Not run: `ghost` and `diff-builds` on a physical iPhone; `perf` over Wi-Fi.
+
+Whole runs: win-pc 2904 passed, 0 failed, 104 ignored; Mac mini 2949 passed, 0 failed, 153 ignored. Both then failed clippy on one needless `drop` in `meters.rs`; removed, clippy `-D warnings` clean on both, the iOS crate's tests again 330 and 337, `cargo fmt --all --check` clean.
+- deepsight2 iPhone batch merged at 85e5ca26: tree equals 492e3dab; agent whole runs win-pc 2904 passed 0 failed, mini 2949 passed 0 failed; clippy clean both after a needless drop removed (iOS crate 330/337 rerun); fmt clean; privacy grep empty.
+
+## 2026-12-02 v5/layout: stock iOS controls' contrast findings are counted in one line (D746)
+
+- **What**: on iOS, `snapshot --layout` and `matrix --layout` list the app's own findings first and count the contrast findings on buttons, and in system bars, alerts and action sheets, in one line with the lowest ratio. `--all` lists them; `--json` holds them all, marked `stock_ratio`. A button inside a web view is the app's own.
+- **Red then green** (win-pc): `contrast_on_stock_ios_controls_is_counted_after_the_apps_own_findings` (core) and `contrast_on_stock_ios_controls_is_counted_once_under_the_runs_findings` (matrix) failed with the old listing behind the new names, then passed.
+- **Live, pd-mb-1 (iOS 27.0 Simulator, read through simio), build of 1396054d made on the mini**: `drawn` lists the five planted findings, then `+ 8 contrast findings on iOS buttons and bars, lowest 3.2:1 (iOS's own tints are under AA): --all lists them`; the layout block is 597 bytes, 1,595 with `--all` (13 findings). `faint`: its three planted texts, then 7 counted. `taps`: `nothing else drawn wrong found`, 30 counted. Settings: 1 counted. After `Update total` the frozen total is listed above the count. `matrix --font 1,2 --layout`: 18 findings and 16 counted; with `--all` 34. `snapshot --all` without `--layout` is refused.
+- **Android, API 37 emulator**: Settings `nothing drawn wrong found`; Contacts opened on its request to send notifications (not answered), nothing found there. The Contacts and Clock screens read 0 contrast findings earlier today. Nothing is counted apart on Android.
+- **Whole runs** on 1396054d: win-pc `--workspace` 17 binaries, 2881 passed, 0 failed, 104 ignored, clippy `-D warnings` clean; Mac mini `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` 16 binaries, 2916 passed, 0 failed, 152 ignored; the iOS testbed builds.
+- **Limits**: the element tree gives an app's own button the class of one in Apple's colours, so a badly coloured one is counted too, and only the lowest ratio shows it. The testbed's own tab bar is counted as buttons. The web-view and system-bar rules are proven by the unit test only; no live screen with a system tab bar was run, and the runner's tree was not run.
+- layout fold D746 merged at 35ac65d6: farm-test layout3 green: win-pc 407/1451/187/17/438/7/30/33 passed 0 failed, clippy clean, SDK 4/58/59; mini 413/1474/337/6 passed 0 failed, clippy clean.
+
+
+## 2026-12-02: hunt-android, D562 and D580
+
+- **D562, red then green** (win-pc): on the old code `device::barrier_tests` (a closed stream with and without a header, a lit screen with a quiet stream, a late frame), `device::home_tests` and `aimed::the_app_the_device_reports_as_its_home_is_named_the_home_screen` failed (5); with the change `phonedriver-android --lib` 154 of 154.
+- **D562 live** (API 37 emulators on win-pc): a lit screen gives its first frame within 2.1 s of `connect`, a hidden display within 3.1 s; with the screen off neither gave one in 20 s. The HOME resolver's launcher is named in the header (`app com.google.android.apps.nexuslauncher (the home screen)`) and, with Home pressed during `scroll down --until` on the testbed, `another app took the screen (the home screen); nothing more was sent`, 2 of 2.
+- **D580, found while probing D562**: a fresh daemon on a phone with its screen off failed `snapshot` and `tap` after 33 to 35 s with `device … disconnected`; the live test failed the same way on the old agent. Instrumented agent: on a connection made after the screen went off each `getWindows()` took 5,003 ms and returned nothing, 11 for one `state`; a connection made before answered in 11 ms. v0.1.8 has the same loop.
+- **D580 live, the fixed build**, a fresh daemon on a dark screen, 2 of 2: `snapshot` rc 0 in 7.9 to 8.1 s ending `hint: the screen is off, so there is nothing to list; any action wakes it first, such as \`press home\``; `screenshot` refused in the same words; `tap Gmail` woke the screen and tapped (10.5 and 21 s; the 21 s run answered `no change seen, but the video was at least 4,510 ms behind` and no element list).
+- **D580 limit**: after the wake the live test's one screenshot failed with `DeviceGone` 2 of 6 and 1 of 14 runs; the instrumented agent showed only repeat frames after the wake with the measured lag growing 900 to 3,121 ms, so the barrier was not reached in the host's 3.4 s. Not changed (D142's wait); the test takes the picture again.
+- **Not mine, seen**: `two_lanes_of_one_phone_take_their_own_taps_at_the_same_time` fails on a loaded guest (load 8 to 14, emulator-5566): old build 1 of 9 passed, new build 1 of 9. With the screenshot retried, 4 of 4 passed and the reconnected lane's first picture came 9.6 to 17 s after the launch. A hidden lane connected while the phone's screen is off draws nothing and was not made to.
+
+## 2026-12-02: hunt-android, D581 (a start right after another)
+
+- Found by running the ignored `agent_live` file: 1 to 4 of 13 tests per pass failed with `AutomationConflict` and nothing else on the device (3 of 3 passes), and later with `the agent exited with code 1 … NullPointerException … AccessibilityServiceInfo.flags`.
+- Red: `agent_lifecycle_live::a_start_outlives_a_registration_that_ends_a_moment_later` failed 3 of 3 on the old agent (`AutomationConflict`). 60 raw restarts of the old agent jar: 13 refused, 1 NullPointerException. With the first retry (refusals only), 60 restarts: 0 refused, 2 NullPointerException.
+- Cause in logcat: `Registering UiTestAutomationService` then, 4 to 16 ms later, the dead agent's `UiAutomation service owner died`, which drops the new registration.
+- Green (API 37, emulator-5566, win-pc): 200 raw restarts of the fixed jar: 200 ready and registered, 0 refused, 0 crashed, 15 recovered from a dropped registration; `agent_lifecycle_live` 8 of 8, 4 passes.
+- `another_ui_automation_client_is_reported_as_a_conflict` then failed 3 of 3 in its module: its `uiautomator events` started 36 ms after the previous test's agent exited, was refused itself and died. The test now checks the holder is registered before it starts an agent.
+
+## 2026-12-02: hunt-android, D582 (an agent jar with no bytes)
+
+- Found on the API 33 lead (own AVD on win-pc's D:, cold boots after `taskkill` of the emulator): 12 of 12 replays failed at step 1 with `the agent exited with code 134 before it was ready:`; the jar at its path was 0 bytes.
+- Red: `agent_lifecycle_live::a_jar_that_lost_its_bytes_is_pushed_again` on that guest, same error. Green: 3 of 3; the lifecycle file 9 of 9, 2 passes; `replay taps.steps` 3 of 3 on the guest that held the empty jar; later cold boots that came up with a 0-byte jar pushed it again. `agent::tests::only_a_jar_with_all_its_bytes_passes_the_check` passes on Linux (WSL; `phonedriver-android --lib` 160 of 160).
+
+## 2026-12-02: hunt-android, D583 (listing the apps on a phone just started)
+
+- The tree agent's lead, `replay taps` failing once at step 1 on a minutes-old API 33 guest: with D582 in, the first replay after a cold boot failed at step 1 with `device … disconnected` in 2 of 4 boots with the guest held, and the replays after it passed. Instrumented agent: `op 2 apps took 26276 ms`, `tree` 3 to 5 ms.
+- Red: `device::app_list_tests::a_phone_still_starting_is_given_time_to_list_its_apps` (Linux) and `agent_live::listing_the_apps_does_not_hold_back_the_request_after_it` (API 33: `apps` answered first). Green: `phonedriver-android --lib` 160 of 160 on Linux; the live test 3 of 3.
+- End to end with the fix, 2 cold boots that finished: one passed step 1; one failed step 1 after 122 s (the listing was longer than its 120 s) and its snapshot answered. Two later boots to time the listing did not finish booting (guest load 18 at the second). Not pursued.
+- After step 1, those boots stop at step 2 on `Pixel Launcher isn't responding`, which the reply names: the guest.
+- The own AVD, its scheduled task and `system-images;android-33` are deleted.
+
+## 2026-12-02: hunt-android, D584 (a gesture Android took only part of)
+
+- The tree agent's lead, `scroll down` on the testbed `form` after typing on `text`, on an API 26 emulator: 2 of 2 `connection error: the agent could not run gesture: java.lang.IllegalStateException: the system rejected an input event`. The testbed had crashed on the `form` tab (`NoSuchMethodError setStateDescription`, API 30) and the swipe closed the crash dialog under itself: `Asynchronous input event injection failed`, then the lift was refused. With the dialog up, 3 of 3.
+- Red then green: `map::tests::a_gesture_android_took_only_part_of_is_said_in_words_and_not_as_a_lost_connection`; the map tests 14 of 14.
+- Live (API 26, emulator-5566, guest load 0.45): the two-screen steps 2 of 2 with no crash and `ok scrolled down` (the form fits the screen, screenshot looked at; the `list` tab moved to rows 12 and on); `am crash` then `scroll down` 3 of 3 `Android did not take the whole gesture: the window under it closed or changed on the way …`, exit 1; 0 `Cannot associate a display id` lines in logcat after the two runs.
+
+## 2026-12-02: hunt-android, the ignored Android emulator tests
+
+Every ignored test of `phonedriver-android` and `phonedriver` that needs an Android emulator, one file at a time on API 37 emulators on win-pc. `pixels` (2) needs macOS and was not run.
+
+| Test | Before | Cause | After |
+|---|---|---|---|
+| `agent_live` (several) | 1 to 4 of 13 a pass `AutomationConflict` or the agent dead with a `NullPointerException` | product (D581) | file 14 of 14 |
+| `agent_lifecycle_live::another_ui_automation_client_is_reported_as_a_conflict` | 3 of 3 failed once D581 was in | test: its holder started 36 ms after an agent exited and was refused itself | file 9 of 9 |
+| `testbed_live::every_tab_logs_its_selection` | `web` failed on a first boot | test: 3 s for the tab's event, the first WebView took 4.9 s | passed on a fresh boot |
+| `actions::typing_into_a_field_returns_a_value_line` | 4 of 4 failed | test: D87 leaves a verified replace's new value out | rewritten (append still prints it); file 35 of 35 |
+| `actions::open_a_deep_link_…`, `actions::opening_pages_…` | failed on an AVD whose Chrome was never opened | test: Chrome's first run and its notifications prompt were not answered | both passed from `pm clear com.android.chrome` (cleared again after) |
+| `settle::a_tap_that_does_nothing_…` | 5 of 5 `settle_ms` about 1,320 | test: older than D296's late wait | range 1,200 to 1,800; file 5 of 5, 3 times |
+| `settle::a_400_ms_animation_…`, `e2e::a_busy_screen_…` | `no element matches "Animate"`; the `taps` tab instead of `busy` | test helper: Android 17 starts an updated app that was in front, without its extras, after `pm install -r` | the testbed is stopped before the install: the shell steps left the asked tab 10 of 10 (0 of 10 clean before) |
+
+Passed unchanged: `adb_live` 1, `device_live` 9, `coverage` 9, `e2e` 10, `states` 9. `device_live::text_clipboard_…` (paste keys arrived, no text) and `…_hidden_display_…` (no `b1`) failed once each right after an install, the shape of the line above but not proven, and 9 of 9 on the rerun.
+
+Not counted, host CPU 68 to 91% and guest load 4 to 14 at the end: settle timings (3), `device_live` screenshot with `DeviceGone` and `two_lanes_…` with no first picture, `agent_live` `tap_gesture_…` with an empty log, `video_header_…`, `the_shade_kick_…`, `accessibility_tree_…` keeping a status bar window with no root, `e2e::a_busy_screen_…` over its 100 ms and 600 ms, `e2e::a_secure_screen_…`.
+
+The product's own `apps install` over the testbed in front, then `open` of a deep link at once: the link's tab, 5 of 5, and no second start in the app's log.
+
+## 2026-12-02: hunt-android, coverage pass on the merged tree
+
+Merged `v0.2.0` (dd294351); in `crates/android/src/device.rs` the connect keeps D562 and D580's wait for a first picture with the lane and user of D615, and `screenshot` keeps D656's ended stream as `DeviceGone` with the dark screen's words (D580). `phonedriver-android --lib` 194 of 194.
+
+On API 37 emulators: native and Flutter testbeds, an MCP stdio session, `open notaurl` (`no app on this device opens that link`), a notification with no title and no text (`com.android.shell · now`), a saved `apps install` step (listed and replayed), clipboard with unicode, `type --secret` on CLI and MCP (0 hits under the home), `snapshot --layout`, `network`, `location`, `listen`, `camera show` (refused on an emulator not booted by phonedriver, in those words), `page`. The React Native testbed APK in the tree's scratch needs Metro, so React Native was not covered.
+
+Seen, not fixed:
+- `apps install` over the app in front answers `ok installed` while Android 17 shows `Updating...` and then starts the app again; the `tap` right after failed on that screen 2 of 3.
+- `… · another app (unknown) is over the screen` after tapping `Clear all notifications`, on the `press home` after it, and once on a `launch --restart`, on guests at load 5 to 12; 0 of 23 on a rested guest, so the window behind it was not captured.
+- `secure content hidden` on a screen with no secure window: 1 of 30 replies at load 6.5 to 12 (the video frame black, the tree new).
+- On emulator-5554 SystemUI stopped answering and was restarted by Android mid-session (guest 52 % iowait); the calls in that window said `The device is locked`, and a first `launch` waited 11 s for a screen.
+- hunt-android merged at 0d7a5f06: farm-test handr green: win-pc 407/1453/194/17/438/7/30/33 passed 0 failed, clippy clean, SDK 4/58/59; mini 413/1476/337/6 passed 0 failed, clippy clean; packaging 20/20.
+
+## 2026-12-02: `watchphone`, `watch-phone` (#62, D729 to D736)
+
+**What.** `phonedriver watch-phone --on notification[:text]|text:<words>|app:<name> --run <program> [-- args]` (`crates/cli/src/watchphone.rs`), over a new daemon read `sense` that takes no lease (`daemon/actor/sense.rs`). Notifications on an iOS Simulator are read from its files (`crates/ios/src/simnotify.rs`), which also lights `notifications` and `wait notification:` there. CLI only; the MCP tool list is unchanged.
+
+**Red, then green.** win-pc. `watch-phone` did not exist: 8 CLI tests and 5 unit tests failed on `unrecognized subcommand`. `simnotify`: 3 tests failed against a stub, 3 pass. Android parser: `a_later_line_of_a_text_is_part_of_it_whatever_it_looks_like` failed with `Some("first (a")`. App in front: the three tests that show an app by its tree failed against the `foreground()` read. A failed look's trace line held the words looked for. Mac mini: the follower test failed with `the helper outlived the connection`; the queued-look test failed with `waited 2.2 s for the wait before it on this device` printed after the last line.
+
+**Found by the live runs, then fixed.** (1) A two-line notification text was listed cut at a line ending in `)` (D735; in v0.2.0 before this). (2) `--on app:` fired 1 time in 10: the Android agent answers no app in front for about 1.3 s after a launch (D734). (3) Every release of an iOS Simulator left a `simio ... frames` helper running until the daemon stopped: 4 helpers after 4 `snapshot` and `release` (in v0.2.0 before this, since the follower's task was never aborted); after, 0 after each of 3 releases and 3 watches. (4) A look that queued behind another call added a line after the watch's last line.
+
+**Live, API 37 emulators on win-pc.** Final emulator sitting (emulator-5558, guest load 0.3 to 2.3): `cmd notification post` to the program's first line 20 of 20, median 0.769 s, best 0.427 s, worst 1.562 s; one tag posted twice, 2 runs; text on a testbed tab 10 of 10, median 0.585 s, worst 0.655 s, testbed log 10 selections; testbed to the front 10 of 10, median 0.984 s, worst 1.341 s, window focus 10 of 10. A title and text of `$(id)`, backticks, `; & | > <`, quotes, `%PATH%` ran the program once and arrived equal byte for byte; no `wp-pwned` file on the guest or the PC. `netstat -ano`, 259 samples over 25 s with 22 firings: the daemon to `127.0.0.1:5037` only. Another session's `snapshot` while watching: exit 0. Ctrl-Break: exit 0 in 0.31 s. `--run hook.bat` refused with the reason.
+
+**Live, iOS 26.5 Simulator on the Mac mini** (`pd-v2-watchphone`, final binary but for the queued-look line, Mac load 10 to 20). `simctl push` started to the program's first line 10 of 10, median 0.320 s, worst 0.632 s (an earlier run: 0.377 and 0.559); a silent push 0 runs; a push to the app in front 1 run. Text by relaunching the testbed on the tab that shows it 10 of 10, median 1.720 s, worst 2.745 s, testbed log 10 tab events (earlier: 1.462 and 2.610). Testbed launched 10 of 10, median 0.841 s, worst 1.107 s. Shell metacharacters and two lines intact, run once. `lsof -i`, 228 samples over 25 s with 23 firings: no internet socket (the same listing shows a control socket). `notifications` lists the pushes; `wait notification:wpcode` answered `ok a notification from Testbed is up`. SIGINT and SIGTERM: exit 0 in 0.31 s.
+
+**Whole runs.** v0.2.0 at ba77a4b0 merged. win-pc, `phonedriver`, `-core`, `-android`, `-video`: 2578 passed, 0 failed, 100 ignored; clippy `--workspace --all-targets -D warnings` clean. Mac mini with `-ios`, after the follower fix: 2960 passed, 0 failed, 153 ignored; clippy clean. After the queued-look fix, Mac mini: `watchphone::`, `secret_property::`, `farm::every_command` 17 passed, lib `watchphone::` and `late` 11 passed, clippy clean. `secret_property::` break B1 failed as it should on win-pc.
+
+**Not proven.** A physical Android phone, a physical iPhone, a farm host's device. Packets were not captured.
+- 23:30 merge: watch-phone (#62, D729-D736) into v0.2.0; whole runs win-pc and mini green (cli 1463/1488 passed, 0 failed), clippy, fmt, sdk.
+
+## 2026-12-02: `lanes2`, three accounts ship; on Windows with an NVIDIA card the emulator needs the software renderer (D623, D624)
+
+- **What changed.** A second lane's `profile new` makes a work (managed) profile when Android refuses another clone; the reply says `a work profile made now` and carries `managed` (D623). Reference, CHANGELOG and SKILL say three accounts, and the reference says what a Windows computer with an NVIDIA card needs.
+- **The gate** (win-pc `Pixel_API_37_b`, API 37, testbed `8638c9bc0f8c0051` installed by me): `profile new` on `+b` and `+c`, the 20-step scene (`replay chat3.steps --as alice=<e>+a --as bob=<e>+b --as carol=<e>+c`), `run-as` reads per user, `release`. A passed round: user 0 `Alice tNNN`, inbox empty; `+b` (clone) `Bob tNNN`, inbox `hi from alice tNNN` and `olá de carol ñ 😀 tNNN`; `+c` (work) `Carol é漢字 tNNN`, inbox empty; `removed Android user N` twice; only user 0 after. `replay --profile bob=… --profile carol=…` of the same scene is the second kind of run. Host faults (`nvlddmkm`, NVIDIA OpenGL, qemu Application Error) read after each round.
+- **`-gpu host -feature -Vulkan`** (binary `54ab2fac144324e2` from `d8e03b88`): 5 of 5 rounds (replay 48 to 85 s, 1-minute guest load at start 2.5 to 9.1), 3 of 3 replay runs (209 to 227 s), 0 host faults 21:05 to 22:01; one more replay run was cut off by my script's 600 s limit, and the profile it had made was gone when the emulator was next read. Then on the final binary `5afbb5de1dffcff9` (`9b2d7ba4`): 1 of 1 round, and the replay run lost the emulator at 22:27:25, NVIDIA kernel exception in the same qemu process; `replay` ended `step 12 of 20 ... disconnected` and named both users as still on the device with the `profile rm` lines.
+- **`-gpu swangle_indirect`** added to the AVD's flags file under my lock (qemu line `-gpu host ... -feature -Vulkan -gpu swangle_indirect`, guest `GLES:` SwiftShader 4.0.0.1; binary `5afbb5de1dffcff9`): 5 of 5 rounds (replay 59 to 76 s; four in one part, then the fifth after my script's 1500 s limit cut a round between them, which recorded no result and no fault), 1 of 1 replay run (190 s), 0 host faults 22:32 to 23:07. Flags file restored byte for byte and the emulator restarted: `GLES:` NVIDIA again, only user 0, no daemon.
+- **Whole run** (win-pc, `9b2d7ba4`, v0.2.0 `dd294351` merged in; later commits are docs): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2558 passed, 0 failed, 100 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo fmt --all --check` clean; SDK generate check silent, SDK tools 4, TypeScript 58, Python 59, packaging 20, all passed; `target` 4.9 GB. No Mac mini run: nothing iOS or macOS changed.
+- 23:41 merge: lanes2-third (242d66ca, a second lane gets a work profile; three accounts proven 5/5 on swangle_indirect) into v0.2.0; whole runs win-pc and mini green (cli 1464/1489 passed, 0 failed), clippy, fmt.
+
+## 2026-12-02: hunt-ios round 15 (D747 to D753)
+
+**Started** on v0.2.0 at ba77a4b0; 58645735 (watch-phone, hunt-android, layout fold) merged before the whole runs (2fe5fd13; conflicts only in `CHANGELOG.md` and `docs/decisions.md`).
+
+**Found and fixed.** An attached iPhone was described by commands about other devices (D747). A flow made with `save` could not be pulled as a recipe (D748). A step holding a `--secret` in a link was saved masked and replayed with the mask (D749). A pulled recipe could grant photos and microphone (D750). A `shot` name in a steps file could put `store-shots`' picture anywhere (D751). A dead `simio` failed every tap and screenshot until the daemon stopped (D752). The first input after the XCTest runner died said the Simulator had been shut down (D753). `ghost` was refused as `teach` (D653 amended).
+
+**Red, then green.** Each against the old source, on win-pc (D747, D749, `ghost`, D751) or the Mac mini (D748, D750, D751, D752, D753). D751's first two tests passed the path check for the wrong reason (no pixels on the fake); with a picture the old code wrote `escaped.png` outside the folder.
+
+**Live, iOS 26.5 Simulators on the Mac mini.** D749: the saved run stops at the manual step and the testbed received no address with dots; no file under the home or the saved files held the secret. D748, D750: a saved flow pulled and replayed, the testbed logged the tap; the granting recipe refused. D751, `ghost`: refused as written. D752: `simio` killed, the next tap reached the testbed. D753: runner killed, the next `open` says the runner stopped, the call after works. `beam` between two Simulators (the second, `pd-v2-hunt-b`, created and deleted here): url both ways and back to back, clipboard, screenshot refused, a secret refused; the first url to the new Simulator took 38 s. `heatmap` over one daemon driving `pd-v3-demo` and emulator-5562 through a tunnel from the mini: each device's taps on its own screens (picture read). Leases after a 33 s failing batch, a release and a killed client held as documented. A `recipe pull` of `ext::`, a proxy command, a bare path and names with `..` refused.
+
+**Seen, not fixed.** `save` lists `open <url> --app X` without the url. `ghost --stop` on a Simulator says nothing is being taught. `--device` takes ids, not the Simulator name `devices` shows. `replay --screens` reports a region when a tap's highlight is still fading (it passes).
+
+**Whole runs** on 2fe5fd13. win-pc (`phonedriver`, `-core`, `-android`, `-video`): 2598 passed, 0 failed, 104 ignored; clippy `-D warnings` clean on the default and on stable; `breaks.py B1-replies-are-not-masked` failed the secrets property as it should. Mac mini (`phonedriver`, `-ios`): 2258 passed, 0 failed, 123 ignored; clippy `--workspace` clean. `cargo fmt --all --check` clean, the plugin's `SKILL.md` equal, packaging tests 20 of 20.
+
+**A slip.** A test script removed the home of a daemon it had just started, which left three daemons of mine running and XCTest's log off on `pd-v3-demo`. The daemons were ended by pid and the log reset; the Simulator reads as its baseline.
+
+**Not exercised.** A physical iPhone or iPad (D747 is held by a unit test with a made-up phone only). The iOS 27 Simulator on the MacBook: another agent held its lock for the rest of the round. A landscape app (the testbed does not turn). `ios` e2e tests.
+- 23:57 merge: hunt-ios round 15 (8c49627f, D747-D753) into v0.2.0; whole runs win-pc and mini green (cli 1466/1491 passed, 0 failed), clippy, fmt, sdk.
 
 - Same audit: Android had also claimed `LIVE_TREE` (D257 gives it to the CoreDevice tier only). Left out (D738). Red: the pinned list failed with `LIVE_TREE`; green: 187 passed. API 37, `tap "Smooth total"`, 30 each in turn: 787 ms median without, 752 ms with; 30/30 replies correct both ways.
 
@@ -8206,3 +8414,5 @@ At the last check the testbed was running again. Android logs a start from recen
 - Whole run on win-pc: 2548 passed, 0 failed, 100 ignored (13 binaries), clippy `-D warnings` and `cargo fmt --all --check` clean.
 - Seen on old and new build alike, not fixed: on two emulators a letter tapped 4 s after a field took focus was listed `a touch at …, where the screen showed nothing; not saved` (the keyboard was not yet in the screen teach had read); the typed text was still saved.
 - Lesson: stopping a local `pdv2 win run` left the remote test tree and its build lock; kill the tree by its `ghost.run.<n>.sh` and remove the lock only if its owner is yours.
+
+- Merged local v0.2.0 (a13cf4de) into `v5/ghost2`; kept this branch's reason for a hidden display and both sides' docs. Whole run on the merged tree, win-pc: 2613 passed, 0 failed, 104 ignored (14 binaries), clippy `-D warnings` and `cargo fmt --all --check` clean.

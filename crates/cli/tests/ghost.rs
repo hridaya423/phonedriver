@@ -150,6 +150,7 @@ fn frames(frames: u32, slow_ui: u32, worst_ms: u32) -> Reading {
         memory_kb: None,
         stall_ms: None,
         emulator: true,
+        frames_unread: None,
     }
 }
 
@@ -193,6 +194,38 @@ async fn a_doubled_post_and_a_late_frame_run_are_each_named_with_their_step() {
         reads, 4,
         "the start, the first touch with no window open, and each window"
     );
+}
+
+#[tokio::test]
+async fn a_device_that_keeps_no_frame_times_is_watched_without_them_and_the_summary_says_so() {
+    let fake = device(tree(&["Add to cart"]));
+    fake.queue_perf(phonedriver_core::perf::Reading {
+        memory_kb: Some(40_000),
+        emulator: true,
+        frames_unread: Some("this device keeps no frame times per app"),
+        ..Default::default()
+    });
+    let mut g = ghost(fake, json!({"ghost": true})).await;
+    g.tap(130.0).await;
+    g.show(tree(&["Add to cart", "Added 1"])).await;
+    let fake = g.fake.clone();
+    let (done, ..) = g.stop().await;
+    assert!(
+        !done["signals"].to_string().contains("frame times"),
+        "{done}"
+    );
+    assert!(
+        done["missing"]
+            .to_string()
+            .contains("frame times: this device keeps no frame times per app"),
+        "{done}"
+    );
+    let reads = fake
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Perf(..)))
+        .count();
+    assert_eq!(reads, 1, "a device with no frame times is asked once");
 }
 
 #[tokio::test]
@@ -803,9 +836,9 @@ async fn a_device_with_no_touches_of_its_own_is_refused_by_what_ghost_needs() {
         .unwrap_err()
         .message;
     assert!(
-        said.starts_with("ghost is not supported")
-            && said.contains("ghost watches the phone's own touches")
-            && !said.contains("teach"),
+        said.starts_with(
+            "ghost is not supported on this device: ghost watches the phone's own touches"
+        ) && !said.contains("teach"),
         "{said}"
     );
 }

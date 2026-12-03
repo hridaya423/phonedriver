@@ -19,8 +19,11 @@ pub struct Reading {
     /// The longest a frame waited, after it was due, for the app's UI thread to begin it, in whole milliseconds on
     /// the device's own clock; `None` where the device lists no frames.
     pub stall_ms: Option<u32>,
-    /// The device is an emulator, whose software renderer janks at rest: it has its own thresholds.
+    /// The device is an emulator or a Simulator. An Android emulator's software renderer janks at rest, so it has its
+    /// own thresholds.
     pub emulator: bool,
+    /// Why this device gives no frame times, where it gives none; the frame counts are then zero.
+    pub frames_unread: Option<&'static str>,
 }
 
 /// What one action did to the app, as numbers. This is what `assert perf` compares and what `--json` carries.
@@ -30,8 +33,11 @@ pub struct Sample {
     pub app: String,
     #[serde(default)]
     pub named: bool,
+    #[serde(default)]
     pub frames: u32,
+    #[serde(default)]
     pub janky: u32,
+    #[serde(default)]
     pub worst_ms: u32,
     #[serde(default)]
     pub slow_ui: u32,
@@ -42,6 +48,9 @@ pub struct Sample {
     pub mem_after_mb: Option<u32>,
     #[serde(default)]
     pub emulator: bool,
+    /// [`Reading::frames_unread`]. The reply's object then has no frame counts: they were not zero, they were not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames_unread: Option<String>,
 }
 
 /// An emulator's action is notable when the app's UI thread ran late in at least this many frames and this percent of
@@ -73,6 +82,7 @@ impl Sample {
             mem_before_mb: before.memory_kb.map(mb),
             mem_after_mb: after.memory_kb.map(mb),
             emulator: after.emulator,
+            frames_unread: after.frames_unread.map(str::to_string),
         }
     }
 
@@ -112,6 +122,9 @@ impl Sample {
             let d = i64::from(b) - i64::from(a);
             parts.push(format!("memory {a} to {b} MB ({d:+})"));
         }
+        if self.frames_unread.is_some() {
+            parts.push("frame times not read".to_string());
+        }
         let mut line = parts.join(", ");
         if self.named {
             line.push_str(&format!(" ({})", self.app));
@@ -122,6 +135,11 @@ impl Sample {
     /// The reply's `perf` field: the numbers, whether they are notable, and the line the CLI prints when they are.
     pub fn to_value(&self) -> Value {
         let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
+        if let (Some(_), Value::Object(fields)) = (&self.frames_unread, &mut v) {
+            for count in ["frames", "janky", "worst_ms", "slow_ui"] {
+                fields.remove(count);
+            }
+        }
         v["notable"] = json!(self.notable());
         v["line"] = json!(self.line());
         v
@@ -197,6 +215,14 @@ impl Log {
         if let Some(w) = worst {
             out["worst_ms"] = json!(w.sample.worst_ms);
             out["worst_step"] = json!(w.step);
+        }
+        if let Some(why) = self
+            .entries
+            .iter()
+            .rev()
+            .find_map(|e| e.sample.frames_unread.as_ref())
+        {
+            out["frames_unread"] = json!(why);
         }
         if let (Some(a), Some(b)) = (first, last) {
             out["mem_first_mb"] = json!(a);
@@ -309,6 +335,31 @@ mod tests {
         );
         assert_eq!(quiet(66, 21), true);
         assert_eq!(on_phone(15, 0, 150_000, 175_000), true, "memory");
+    }
+
+    #[test]
+    fn a_device_with_no_frame_times_says_so_and_its_reply_holds_no_frame_counts() {
+        let why = "this device keeps no frame times per app";
+        let after = Reading {
+            emulator: true,
+            frames_unread: Some(why),
+            ..read(0, 0, 0, 67_584)
+        };
+        let s = Sample::new("com.example", false, &read(0, 0, 0, 40_960), &after);
+        let v = s.to_value();
+        for absent in ["frames", "janky", "worst_ms", "slow_ui"] {
+            assert!(v.get(absent).is_none(), "{absent} was not read: {v}");
+        }
+        assert_eq!(v["notable"], true, "26 MB more");
+        assert_eq!(v["line"], "memory 40 to 66 MB (+26), frame times not read");
+        assert_eq!(v["frames_unread"], why);
+        assert_eq!(Sample::from_reply(&json!({"perf": v})), Some(s.clone()));
+        let mut log = Log::default();
+        log.record("tap Grow", Some(s));
+        assert_eq!(log.summary()["frames_unread"], why);
+        let mut read_all = Log::default();
+        read_all.record("tap Smooth", Some(on_emulator(12, 2, 100_000, 100_000)));
+        assert!(read_all.summary().get("frames_unread").is_none());
     }
 
     #[test]

@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use phonedriver_core::device::{Device, DisplayMode};
 use phonedriver_core::error::{DeviceSummary, Error};
 
-use super::{Booted, DeviceSource, Forked, Listed};
+use super::{Asked, Booted, DeviceSource, Forked, Listed};
 
 /// A machine with no `xcrun` has no Simulators to ask, and one that is not a Mac has no iPhone service to ask: neither
 /// is a source that could not be asked (decision D350).
@@ -23,15 +23,19 @@ impl DeviceSource for Sources {
     /// The union of every source that answered. A source that fails (no adb server, no Xcode) is left out,
     /// unless every source failed; then the first error is the answer.
     async fn list(&self) -> Result<Vec<Listed>, Error> {
-        self.list_except(&[]).await
+        self.list_asking(&|_| false, Asked::All).await
     }
 
-    async fn list_except(&self, denied: &[String]) -> Result<Vec<Listed>, Error> {
+    async fn list_asking(
+        &self,
+        refused: &(dyn for<'x> Fn(&'x str) -> bool + Sync),
+        asked: Asked<'_>,
+    ) -> Result<Vec<Listed>, Error> {
         let mut out = Vec::new();
         let mut first_error = None;
         let mut answered = false;
         for (_, source) in &self.0 {
-            match source.list_except(denied).await {
+            match source.list_asking(refused, asked).await {
                 Ok(list) => {
                     answered = true;
                     out.extend(list);
@@ -128,6 +132,21 @@ impl DeviceSource for Sources {
             out.extend(source.off().await);
         }
         out
+    }
+
+    async fn off_named(&self, name: &str) -> Vec<DeviceSummary> {
+        let mut out = Vec::new();
+        for (_, source) in &self.0 {
+            out.extend(source.off_named(name).await);
+        }
+        out
+    }
+
+    fn unanswered(&self, id: &str) -> Option<String> {
+        self.0
+            .iter()
+            .find(|(prefix, _)| id.starts_with(prefix))
+            .and_then(|(_, s)| s.unanswered(id))
     }
 
     async fn boot(&self, name: &str) -> Result<Option<Booted>, Error> {

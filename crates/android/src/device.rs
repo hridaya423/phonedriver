@@ -34,6 +34,9 @@ use crate::profile;
 use crate::settings;
 
 const FIRST_FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+/// How much longer a lit screen's first frame is waited for. A software encoder on a loaded API 37 emulator gave its
+/// first frame up to 5 s late.
+const LATE_FRAME_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 /// An agent that has not answered a barrier within this is gone. On a loaded API 37 emulator it answered within
 /// 323 ms.
 const BARRIER_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
@@ -103,7 +106,9 @@ fn console_failed(detail: String) -> Error {
 
 impl AndroidDevice {
     /// Deploys and starts the agent on `serial`, connects both streams, and starts decoding video. It returns
-    /// once the first frame has been decoded (or after 2 s), so settle and screenshots have a picture from the start.
+    /// once the first frame has been decoded, so settle and screenshots have a picture from the start. A screen
+    /// that is off and a hidden display may draw nothing: there it returns after 2 s without one. Otherwise a
+    /// stream that closes, or stays quiet for 10 s, is an error (D562).
     /// `info().screen` is the size at connect time; a later rotation arrives as `DeviceEvent::DisplayChanged`.
     /// Dropping the device closes the agent's shell stream, which ends the agent within about a second.
     /// With a `lane`, the device works on a hidden display of its own beside the device's other lanes, and its id is
@@ -129,13 +134,11 @@ impl AndroidDevice {
         let (events, _) = broadcast::channel(EVENT_BACKLOG);
         let screen_long_pt = hello.display.w.max(hello.display.h) as f32 / density;
         let video = VideoStream::spawn(video, FrameStore::fitted(screen_long_pt));
-        let mut first = video.store.subscribe();
-        let _ = tokio::time::timeout(FIRST_FRAME_WAIT, first.wait_for(|f| f.seq > 0)).await;
         let has = match lane {
             Some(lane) => profile::of_lane(&shell_of(adb, serial), lane).await?,
             None => None,
         };
-        Ok(AndroidDevice {
+        let device = AndroidDevice {
             lane: lane.map(str::to_string),
             profile: std::sync::Mutex::new(has),
             adb: adb.clone(),
@@ -165,7 +168,24 @@ impl AndroidDevice {
             settings: tokio::sync::OnceCell::new(),
             net: devtools::Follower::default(),
             trees: Default::default(),
-        })
+        };
+        let hidden = device.hidden_display.is_some();
+        first_picture(
+            &device.video,
+            &device.info.id,
+            FIRST_FRAME_WAIT,
+            LATE_FRAME_WAIT,
+            async { Ok(hidden || !device.screen_state().await?.on) },
+        )
+        .await
+        .inspect_err(|_| {
+            eprintln!(
+                "the screen stream of {} did not start; the agent said: {}",
+                device.info.id,
+                video_lines(&device.log.recent()).join(" | ")
+            )
+        })?;
+        Ok(device)
     }
 
     /// The Android user a lane's own apps run as: its profile's, or the main user's. `None` off a lane, where an app
@@ -619,14 +639,23 @@ impl Device for AndroidDevice {
     async fn screenshot(&self, _q: Quality) -> Result<Image> {
         let store = &self.video.store;
         if let Err(e) = watchable(&self.video, &self.info.id, FIRST_FRAME_WAIT).await {
-            if matches!(e, Error::DeviceGone { .. }) {
-                // Observed on GitHub's Linux runner (2026-11-17, 2026-11-24): the stream ended while the keyboard
-                // came up, and nothing kept why. The agent prints the reason; the daemon's log is where it is read.
-                eprintln!(
-                    "the video stream of {} ended; the agent said: {}",
-                    self.info.id,
-                    video_lines(&self.log.recent()).join(" | ")
-                );
+            match e {
+                Error::DeviceGone { .. } => {
+                    // Observed on GitHub's Linux runner (2026-11-17, 2026-11-24): the stream ended while the
+                    // keyboard came up, and nothing kept why. The agent prints the reason; the daemon's log is
+                    // where it is read.
+                    eprintln!(
+                        "the video stream of {} ended; the agent said: {}",
+                        self.info.id,
+                        video_lines(&self.log.recent()).join(" | ")
+                    );
+                }
+                Error::Timeout { .. } if self.screen_state().await.is_ok_and(|s| !s.on) => {
+                    return Err(Error::Refused {
+                        detail: "no picture: the screen is off, which draws nothing; any action wakes it first, such as `press home`".into(),
+                    });
+                }
+                _ => {}
             }
             return Err(e);
         }
@@ -776,7 +805,7 @@ impl Device for AndroidDevice {
     }
 
     async fn apps(&self) -> Result<Vec<App>> {
-        let reply = self.simple(Op::Apps, json!({"op": "apps"})).await?;
+        let reply = app_list(&self.control).await?;
         Ok(reply["apps"]
             .as_array()
             .map(|apps| {
@@ -1362,6 +1391,12 @@ impl Device for AndroidDevice {
     async fn foreground(&self) -> Result<Option<AppId>> {
         let reply = self.simple(Op::Foreground, json!({"op": "state"})).await?;
         Ok(reply["foreground"].as_str().map(|p| AppId(p.to_string())))
+    }
+
+    async fn home_app(&self) -> Result<Option<AppId>> {
+        let resolve = "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME";
+        let out = self.adb.shell(&self.serial, resolve).await?;
+        Ok(resolved_home(&out.stdout_text()))
     }
 
     async fn screen_state(&self) -> Result<ScreenState> {
@@ -1986,6 +2021,62 @@ where
     }
 }
 
+/// The package in `cmd package resolve-activity --brief` for the HOME intent. `android` is the platform's chooser,
+/// which answers when several launchers are installed and none is the default.
+fn resolved_home(out: &str) -> Option<AppId> {
+    let line = out.lines().rev().find(|l| !l.trim().is_empty())?;
+    let (package, _) = line.trim().split_once('/')?;
+    (package != "android").then(|| AppId(package.to_string()))
+}
+
+/// The first picture of a stream just opened (D562). A stream that closes without one fails the connection, and so
+/// does a lit screen of the phone's own that gives none in `soon` and `late` together. Where `may_be_blank` says that
+/// nothing may be drawn, a stream that stays open and quiet is taken after `soon`.
+async fn first_picture(
+    video: &VideoStream,
+    id: &str,
+    soon: std::time::Duration,
+    late: std::time::Duration,
+    may_be_blank: impl std::future::Future<Output = Result<bool>>,
+) -> Result<()> {
+    let failed = |why: String| Error::Transport {
+        detail: format!("the screen stream of {id} did not start: {why}"),
+    };
+    let closed = || failed("it closed before a picture came".into());
+    match picture_within(video, soon).await {
+        Some(true) => return Ok(()),
+        Some(false) => return Err(closed()),
+        None => {}
+    }
+    if may_be_blank.await? {
+        return Ok(());
+    }
+    match picture_within(video, late).await {
+        Some(true) => Ok(()),
+        Some(false) => Err(closed()),
+        None => Err(failed(format!(
+            "no picture came in {} s with the screen on",
+            (soon + late).as_secs()
+        ))),
+    }
+}
+
+/// Whether a picture came within `limit`: `Some(false)` when the stream closed without one, `None` while it is open
+/// and quiet.
+async fn picture_within(video: &VideoStream, limit: std::time::Duration) -> Option<bool> {
+    let mut frames = video.store.subscribe();
+    let first = async { frames.wait_for(|f| f.seq > 0).await.is_ok() };
+    tokio::time::timeout(limit, async {
+        tokio::select! {
+            _ = first => {}
+            () = video.finished() => {}
+        }
+        video.store.latest().is_some()
+    })
+    .await
+    .ok()
+}
+
 /// The agent's own lines about its video stream and encoder. Its other lines stay out of the daemon's log.
 fn video_lines(log: &[String]) -> Vec<&str> {
     log.iter()
@@ -1994,6 +2085,52 @@ fn video_lines(log: &[String]) -> Vec<&str> {
             l.starts_with("stream V ") || l.starts_with("video") || l.starts_with("encoder ")
         })
         .collect()
+}
+
+/// Android loads a label for every app: 26 s on an API 33 emulator a few minutes after its boot, and past 30 s the
+/// link was taken for dead (D583).
+const APPS_RUNS_FOR: std::time::Duration = std::time::Duration::from_secs(90);
+
+async fn app_list(control: &Control) -> Result<Value> {
+    control
+        .request(Op::Apps, json!({"op": "apps"}), APPS_RUNS_FOR)
+        .await
+}
+
+#[cfg(test)]
+mod app_list_tests {
+    use std::time::Duration;
+
+    use serde_json::json;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::broadcast;
+
+    use super::app_list;
+    use crate::agent::{read_frame, write_frame};
+    use crate::control::Control;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_phone_still_starting_is_given_time_to_list_its_apps() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (mut agent, _) = listener.accept().await.unwrap();
+        let (events, _) = broadcast::channel(4);
+        let control = Control::new("android:x".into(), host, 2.0, events);
+        let _agent = tokio::spawn(async move {
+            let asked = read_frame(&mut agent).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(45)).await;
+            write_frame(
+                &mut agent,
+                &json!({"id": asked["id"], "ok": true, "apps": []}),
+            )
+            .await
+            .unwrap();
+            agent
+        });
+        app_list(&control).await.unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -2019,6 +2156,27 @@ mod video_log_tests {
 }
 
 #[cfg(test)]
+mod home_tests {
+    use super::resolved_home;
+    use phonedriver_core::device::AppId;
+
+    #[test]
+    fn the_home_screen_is_the_package_the_resolver_names_and_its_own_chooser_is_none() {
+        let api37 = "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\r\n\
+                     com.google.android.apps.nexuslauncher/.NexusLauncherActivity\r\n";
+        assert_eq!(
+            resolved_home(api37),
+            Some(AppId("com.google.android.apps.nexuslauncher".into()))
+        );
+        let chooser = "priority=0 preferredOrder=0 match=0x0 specificIndex=-1 isDefault=false\n\
+                       android/com.android.internal.app.ResolverActivity\n";
+        assert_eq!(resolved_home(chooser), None);
+        assert_eq!(resolved_home("No activity found\n"), None);
+        assert_eq!(resolved_home(""), None);
+    }
+}
+
+#[cfg(test)]
 mod barrier_tests {
     use std::time::Duration;
 
@@ -2028,7 +2186,7 @@ mod barrier_tests {
     use serde_json::json;
     use tokio::io::{AsyncWriteExt, DuplexStream};
 
-    use super::{caught_up, newest_png, watchable};
+    use super::{caught_up, first_picture, newest_png, watchable};
 
     const LIMIT: Duration = Duration::from_millis(300);
     /// A barrier reaches `passed` through the decoder's own thread, which tokio's paused clock does not wait for, and
@@ -2055,6 +2213,68 @@ mod barrier_tests {
         h.extend_from_slice(&64u32.to_be_bytes());
         h.extend_from_slice(&64u32.to_be_bytes());
         h
+    }
+
+    async fn refused(video: &VideoStream, wait: Duration) -> String {
+        first_picture(video, "android:x", wait, wait, async { Ok(false) })
+            .await
+            .expect_err("a connection without a picture")
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_closes_before_a_picture_fails_the_connection_whatever_the_screen() {
+        for started in [false, true] {
+            let (mut agent, video) = open_stream();
+            if started {
+                agent.write_all(&header()).await.unwrap();
+            }
+            drop(agent);
+            let said = first_picture(&video, "android:x", PATIENT, PATIENT, async { Ok(true) })
+                .await
+                .expect_err("a closed stream")
+                .to_string();
+            assert!(
+                said.contains("the screen stream of android:x did not start: it closed"),
+                "{said}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lit_screen_that_gives_no_picture_fails_the_connection() {
+        let (_agent, video) = open_stream();
+        let said = refused(&video, LIMIT).await;
+        assert!(
+            said.contains("the screen stream of android:x did not start: no picture"),
+            "{said}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_screen_that_draws_nothing_may_stay_quiet() {
+        let (_agent, video) = open_stream();
+        first_picture(&video, "android:x", LIMIT, PATIENT, async { Ok(true) })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_picture_that_comes_late_on_a_lit_screen_is_waited_for() {
+        let (_agent, video) = open_stream();
+        let store = video.store.clone();
+        let late = tokio::spawn(async move {
+            tokio::time::sleep(LIMIT + Duration::from_millis(200)).await;
+            store.publish(frame(1));
+        });
+        first_picture(&video, "android:x", LIMIT, PATIENT, async { Ok(false) })
+            .await
+            .unwrap();
+        assert!(
+            video.store.latest().is_some(),
+            "taken before the picture came"
+        );
+        late.await.unwrap();
     }
 
     /// Observed on the API 37 emulator under four busy loops (2026-12-02): the agent dropped a new connection's video

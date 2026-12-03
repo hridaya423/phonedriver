@@ -190,9 +190,9 @@ async fn clipboard(client: &mut Client, ends: &Ends<'_>) -> Result<(Value, Strin
 /// Why `to` takes no picture, before anything is read.
 fn takes_no_picture(from: &str, to: &str) -> Option<String> {
     if to.starts_with("sim:") {
-        // Seen on a new iOS 26.5 Simulator, Xcode 27, 2026-12-02, as on 2026-11-25.
+        // Seen on a new iOS 26.5 Simulator, Xcode 27, 2026-12-02, as on 2026-11-25, and on an iOS 27.0 one.
         return Some(format!(
-            "a screenshot cannot be put on {to}: `xcrun simctl addmedia` fails on the iOS 26.5 Simulator (PHPhotosErrorDomain 3301), and phonedriver has no other way into its photos. `screenshot shot.png --device {from}` saves it on this computer"
+            "a screenshot cannot be put on {to}: `xcrun simctl addmedia` fails on the iOS 26.5 and 27.0 Simulators (PHPhotosErrorDomain 3301), and phonedriver has no other way into its photos. `screenshot shot.png --device {from}` saves it on this computer"
         ));
     }
     if to.starts_with("android:") && !to.starts_with("android:emulator-") {

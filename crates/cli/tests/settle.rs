@@ -39,7 +39,7 @@ async fn a_screen_that_opens_700_ms_after_the_tap_is_in_the_reply_with_a_wider_f
 
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn a_tap_that_does_nothing_says_so_within_the_first_change_window() {
+async fn a_tap_that_does_nothing_says_so_once_a_late_sheet_has_had_its_time() {
     let rig = Rig::new().await;
     rig.tab("settle").await;
     let r = rig.json(&["tap", "Do nothing"]);
@@ -47,7 +47,7 @@ async fn a_tap_that_does_nothing_says_so_within_the_first_change_window() {
     assert_eq!(r["changed"], false, "{r}");
     assert_eq!(r["settled"], true, "{r}");
     let ms = r["settle_ms"].as_u64().unwrap();
-    assert!((450..=600).contains(&ms), "{r}");
+    assert!((1_200..=1_800).contains(&ms), "{r}");
 }
 
 #[tokio::test]

@@ -111,6 +111,13 @@ impl Traces {
         {
             line["changed"] = json!(changed);
         }
+        if matches!(method, "act" | "batch" | "wait")
+            && let Ok(v) = result
+            && v["changed"] == true
+            && v["observation"]["kind"] == "full"
+        {
+            line["new_screen"] = json!(true);
+        }
         let (remarks, settles): (Vec<&Value>, Vec<&Value>) =
             settles.iter().partition(|v| v.get("remark").is_some());
         if !remarks.is_empty() {
@@ -264,6 +271,13 @@ pub(super) fn sanitize(method: &str, params: &Value, full: bool) -> Value {
                     hide_condition(&mut step["condition"], full);
                 } else {
                     hide_action(step, full);
+                }
+            }
+        }
+        "sense" if !full => {
+            for at in ["/look/text/text", "/look/notification/pattern"] {
+                if let Some(s) = p.pointer_mut(at) {
+                    *s = length("text_len", s);
                 }
             }
         }
