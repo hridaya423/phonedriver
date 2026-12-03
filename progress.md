@@ -8471,3 +8471,14 @@ Seen, not fixed:
 - **API 26** (`Pixel_API_26` on port 5562, `-gpu swangle_indirect -feature -Vulkan`, tip's binary): ANR with the tap in flight named 10 of 10, 0.067 to 0.085 s after `am_anr`, 2.25 to 2.32 s before the hang ended; 0 `WATCHDOG KILLING SYSTEM PROCESS`.
 - **Machines.** `Pixel_API_26` is stopped, holds emulator-5562's testbed (d3df411cbb832f0f) and no phonedriver file. emulator-5562 (`pdemu3`) is back, testbed d3df411cbb832f0f. The first restore of that testbed was lost to `emu kill` before it reached the disk; found after the restart, installed again and `sync`ed.
 - 01:03 merge: push (3d298b95; #4 crash/ANR push opt-in PHONEDRIVER_CRASH_PUSH=1, D683 tap p50 675->604 ms, D684 removed, D685) into v0.2.0; whole runs win-pc and mini green (cli 1489/1514 passed, 0 failed), clippy, fmt, sdk.
+
+## 2026-12-03: `watchphone` on the Honor X8, and two app-to-front faults (D785 to D787)
+
+**Fault 1, found on the Honor.** With `PHONEDRIVER_APP_SCOPE` set to the testbed, `--on app:` fired 0 of 10: the scope withholds the launcher's window, so the look counted as unread (D785). Red: the scoped test failed with `no run of the program`. Green after.
+
+**Fault 2, found on an emulator.** On the D785 code the emulator gate fired the app 1 of 10 (3 of 10 under a scope) on one guest, after 10 of 10 on two others. A log of every look showed the first read of the home screen taking 1.5 to 1.9 s, so a 2 s absence held one look (D786). Red: the unit test on one look a second later failed. Green after. On the same guest: 10 of 10 and 10 of 10.
+
+**Live, on the final code.** Honor X8, testbed only: notification 10/10 (median 0.826 s, worst 1.045), app to front 10/10 (0.574, 0.782), text 5/5 (0.367, 0.533), metacharacters intact, daemon to `127.0.0.1:5037` only, no other app's notification text or package in any file of the daemon's home or the run, permission revoked and the phone back on its launcher. API 37 emulator: notification 20/20 (0.650, 0.850), text 10/10, app 10/10, app under a scope 10/10, metacharacters intact. iOS 26.5 Simulator: notification 10/10 (0.363, 0.479), text 10/10, app 10/10. The emulator gate also ran whole on the merged tip 58645735 before D785: 20/20, 10/10, 10/10, sockets to `127.0.0.1:5037` only, and a watch with no scope left no notification text in the daemon's home.
+
+**Tests on the final code.** win-pc: `watchphone::`, `secret_property::`, `farm::every_command`, `app_scope::` 47 passed, lib `watchphone::` 6 passed, clippy `--workspace --all-targets -D warnings` clean. Mac mini: `watchphone::` 13 passed, lib 6 passed, clippy clean. No whole run after 58645735's.
+- 01:04 merge: watchphone (bab190c3, D785-D787: app-to-front arms under an app scope and re-arms on slow guests; Honor X8 gate met) into v0.2.0; whole runs taken together with the next merge (hunt-android r3).

@@ -8511,3 +8511,37 @@ The testbed logged the 20 taps of each block in the order sent.
 **Limits.** That touch is lost to the steps. Until an axis it lacks changes, the touches after it are lost too: a console mouse repeating one pixel never sends it.
 
 **Proof.** `touches::tests::a_first_touch_whose_position_was_not_sent_is_not_placed_at_the_screens_edge`, red then green. Live on an API 37 emulator, one console pixel pressed before the watch and twice in it, 2 sessions each: the old build read both at 0,0, the new one says both are not saved, and the next tap elsewhere is saved.
+
+## D785. Under an app scope, another app in front is a read, not a blank (2026-12-02, #62, amends D734)
+
+**Seen** on an Honor X8 with `PHONEDRIVER_APP_SCOPE` set to the testbed: `watch-phone --on app:` fired 0 times in 10, while notifications and text fired every time. The emulator runs before it had no app scope.
+
+**Why.** The scope withholds the windows of other apps (D102) and lists them apart. With the launcher in front the tree had no application window, which D734 counts as unread, so the first look that could be read was the one with the testbed already in front, and that is the start of a watch, not a firing.
+
+**Choice.** A tree with no front window counts as unread only when the scope withheld no window of a named app. With one withheld, something else is in front.
+
+**Evidence.** The test with a scoped daemon and an app outside the scope in front failed with `no run of the program`, and passes.
+
+## D786. An app is gone after one look at another app, once a second has passed (2026-12-03, #62, amends D732)
+
+**Seen** on an API 37 emulator on a Windows PC: `watch-phone --on app:` fired 1 time in 10 (3 in 10 under an app scope), the testbed leaving for the home screen for 2 s each time. Logging every look showed why: the first read of the home screen took 1.5 to 1.9 s, so the absence held one look, and D732 asks for two. The same run had fired 10 times in 10 on two other emulators, whose reads were quick.
+
+**Choice.** For an app, a look that finds another app in front is enough to fire again, once a second or more has passed since yours was last seen. Two looks in a row still do at any time. A text keeps the two looks.
+
+**Why the difference.** A look at the app in front that is not unread names something else there. A text that is not found may only be a window caught while it opens and lists nothing.
+
+**Evidence.** The unit test of this rule failed before it and passes. Live results are under D787.
+
+## D787. `watch-phone` runs on a physical Android phone: proven on an Honor X8 (2026-12-03, #62, amends D736)
+
+**Choice.** A physical Android phone is not refused. It is claimed as proven on one: an Honor X8 (Android 13). Other makes and releases have not been tried.
+
+**Evidence.** The phone on USB to a Mac, the binary at the D786 commit's code, every watch with `PHONEDRIVER_APP_SCOPE` set to the testbed and notification watches with `--app` set to it too. The testbed posted its own notifications. Timed from the `am start` to the program's first line: a notification 10 of 10, median 0.83 s, worst 1.05 s; the testbed brought to the front from the launcher 10 of 10, median 0.57 s, worst 0.78 s; a text on a testbed tab 5 of 5, median 0.37 s, worst 0.53 s, with 5 tab selections in the testbed's log. A notification of three lines with `$(…)`, backticks, quotes, `;`, `&`, `>`, `%PATH%` and lines ending in `)` ran the program once and arrived equal, and `dumpsys notification` of that release parsed. `lsof -i` over the watch and the daemon, 147 samples with 8 firings: the daemon's connection to the adb server on `127.0.0.1:5037` only.
+
+**Other apps' notifications.** The phone held its owner's. After the runs, every title and text and every package of another app that had one up, and every package the owner had installed, was searched for in the daemon's home and the run's own files: 0 found, and the same search found the testbed's text. No trace line was a `sense` call. Without a scope the daemon reads the whole list to filter it; on an API 37 emulator, a watch with no `--app` and no scope left the text of neither another app's notification already up nor one that fired in any of 13 files under the daemon's home.
+
+**The testbed's notification permission** was granted with `pm grant` for the run and revoked after it.
+
+**Emulators, on the D786 code.** An API 37 emulator on a Windows PC: `cmd notification post` to the program 20 of 20, median 0.65 s, worst 0.85 s; a text 10 of 10; the testbed to the front 10 of 10 without a scope and 10 of 10 with one (that guest's load passed 5 during those two blocks, so their times are not quoted). An iOS 26.5 Simulator: `simctl push` 10 of 10, median 0.36 s, worst 0.48 s; a text 10 of 10; the testbed to the front 10 of 10 (the Mac's load rose from 14 to 90 during that block).
+
+**Not counted.** One socket block on an emulator fired 25 times for 28 posts: the shell held 50 notifications, Android's cap, and refused the rest. Cleared, 31 posts fired 31 times.
