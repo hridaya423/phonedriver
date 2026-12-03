@@ -8222,7 +8222,7 @@ A restarted app said so on both; a baseline of an app that was not running said 
 
 **Observed** (API 37 emulator, guest load 5 to 12). After `Clear all notifications`, `press home` and `launch --restart`, replies said `another app (unknown) is over the screen`. "unknown" is a window with no package: its accessibility root was null. Nothing kept said which window it was, and it did not come back in 23 tries with a probe at low load.
 
-**Choice.** Each such claim (an act's reply, a snapshot's hint, a touch given up on) writes the window list it was made on to the trace as `over`, in every trace, masked as remarks are: package, kind, layer, bounds, node count, and, for a window with no package, the title the Android agent now sends. The claim itself is unchanged until a trace names the window.
+**Choice.** Each such claim (an act's reply, a snapshot's hint, a touch given up on) writes the window list it was made on to the trace under `claims`, in every trace, masked as remarks are: package, kind, layer, bounds, node count, and, for a window with no package, the title the Android agent now sends. The claim itself is unchanged until a trace names the window.
 
 **Proof.** `--test all trace::a_claim_that_a_window_is_over_the_screen_is_traced_with_the_window_list`, red then green.
 
@@ -8235,3 +8235,12 @@ A restarted app said so on both; a baseline of an app that was not running said 
 **Limits.** A SIM PIN with no screen lock reads the same way: it now waits 20 s and the error names it. A device with a PIN still reports locked while System UI restarts.
 
 **Proof.** `--test all daemon::an_assumed_lock`, two tests, red then green. Live, API 37: `am crash` then three `press home`, 12 of 12 ok; a swipe lock is still swiped away and a PIN lock still reports locked.
+
+## D779. A claim of hidden secure content is traced too (2026-12-03)
+
+**Observed** (API 37 emulator, guest load 6.5 to 12). One reply in 30 said `secure content hidden` on a screen with no secure window (also seen on the launcher and the testbed's text tab); the next read said no. The claim comes from the newest video frame being black under a window that has text, with nothing tying that frame to the tree read.
+
+**Choice.** A call that makes the claim writes it to the trace under `claims` once, with the window list and the video frame's number and how long ago the device had shown it. The claim is unchanged until a trace shows which frame it read.
+
+**Proof.** `--test all trace::a_claim_of_hidden_secure_content`, red then green. Not reproduced in the 30 load loops of D777.
+

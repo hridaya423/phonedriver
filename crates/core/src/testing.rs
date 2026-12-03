@@ -186,6 +186,7 @@ pub struct FakeDevice {
     tree_takes: Duration,
     stall: Mutex<Duration>,
     notice: Option<&'static str>,
+    secure_hidden: std::sync::atomic::AtomicBool,
     networks: Mutex<Vec<NetworkView>>,
     notices: Mutex<Vec<Notices>>,
     names: Mutex<Option<crate::calendar::CalendarNames>>,
@@ -329,6 +330,7 @@ impl FakeDevice {
             tree_takes: Duration::ZERO,
             stall: Mutex::new(Duration::ZERO),
             notice: None,
+            secure_hidden: Default::default(),
             networks: Mutex::new(Vec::new()),
             notices: Mutex::new(Vec::new()),
             names: Mutex::new(Some(english_names())),
@@ -784,6 +786,12 @@ impl FakeDevice {
         *lock(&self.stall) = takes;
     }
 
+    /// Whether `secure_content_hidden` answers yes from now on.
+    pub fn set_secure_hidden(&self, hidden: bool) {
+        self.secure_hidden
+            .store(hidden, std::sync::atomic::Ordering::SeqCst);
+    }
+
     pub fn with_notice(mut self, notice: &'static str) -> FakeDevice {
         self.notice = Some(notice);
         self
@@ -1118,6 +1126,10 @@ impl Device for FakeDevice {
 
     fn notice(&self) -> Option<&'static str> {
         self.notice
+    }
+
+    fn secure_content_hidden(&self, _tree: &RawTree) -> bool {
+        self.secure_hidden.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn call_begins(&self, only_looks: bool) {

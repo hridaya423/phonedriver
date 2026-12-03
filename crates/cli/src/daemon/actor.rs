@@ -442,6 +442,7 @@ pub fn spawn(
         settles: Vec::new(),
         shown: Mutex::new(None),
         secret_seen: Mutex::new(None),
+        claims: Mutex::new(Vec::new()),
         guard_view: None,
         front_seen: Mutex::new(None),
         aimed: None,
@@ -719,6 +720,8 @@ struct Actor {
     shown: Mutex<Option<RawTree>>,
     /// When a password, code or card-code field was last on a screen that was read.
     secret_seen: Mutex<Option<Instant>>,
+    /// Claims made while a screen was rendered, for the call's trace line (decision D779).
+    claims: Mutex<Vec<Value>>,
     names: Arc<Mutex<HashMap<String, String>>>,
     recording: Option<Taping>,
     ended_by_release: Option<Value>,
@@ -876,6 +879,8 @@ impl Actor {
                         other => other,
                     };
                     let phases = std::mem::take(&mut self.phases);
+                    let claims = std::mem::take(&mut *self.claims.lock().unwrap_or_else(|e| e.into_inner()));
+                    self.settles.extend(claims);
                     if let Ok(device) = self.device() {
                         let remarks = device.take_remarks();
                         self.settles.extend(remarks.into_iter().map(|r| json!({"remark": r})));

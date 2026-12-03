@@ -125,12 +125,13 @@ impl Traces {
             super::secrets::hide_value(&mut said, secrets);
             line["remarks"] = said;
         }
-        let (claims, settles): (Vec<&Value>, Vec<&Value>) =
-            settles.into_iter().partition(|v| v.get("over").is_some());
+        let (claims, settles): (Vec<&Value>, Vec<&Value>) = settles
+            .into_iter()
+            .partition(|v| v.get("claimed").is_some());
         if !claims.is_empty() {
-            let mut kept = json!(claims.iter().map(|v| &v["over"]).collect::<Vec<_>>());
+            let mut kept = json!(claims.iter().map(|v| &v["claimed"]).collect::<Vec<_>>());
             super::secrets::hide_value(&mut kept, secrets);
-            line["over"] = kept;
+            line["claims"] = kept;
         }
         let (touches, settles): (Vec<&Value>, Vec<&Value>) =
             settles.into_iter().partition(|v| v.get("touch").is_some());

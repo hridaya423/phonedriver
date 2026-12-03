@@ -157,13 +157,53 @@ fn a_claim_that_a_window_is_over_the_screen_is_traced_with_the_window_list() {
             "{r}"
         );
         for line in lines(home.path()) {
-            assert_eq!(line["over"][0]["claim"], "another app (unknown)", "{line}");
             assert_eq!(
-                line["over"][0]["windows"][1],
+                line["claims"][0]["claim"], "another app (unknown)",
+                "{line}"
+            );
+            assert_eq!(
+                line["claims"][0]["windows"][1],
                 r#"- application layer 2 [0,0,360,80] 0 nodes "Splash Screen com.example""#,
                 "{line}"
             );
         }
+    })
+}
+
+/// So is a claim that a secure window hid its pixels, with the video frame the claim read (D779).
+#[test]
+fn a_claim_of_hidden_secure_content_is_traced_with_the_windows_and_the_frame() {
+    run(async {
+        let home = tempfile::tempdir().unwrap();
+        let fake = Arc::new(FakeDevice::new(vec![tree(&["One"])]));
+        fake.set_secure_hidden(true);
+        let d = Daemon::with_trace(
+            Arc::new(OneDevice(fake)),
+            Config {
+                home: home.path().to_path_buf(),
+            },
+            TraceOptions::default(),
+        );
+        let r = d.call("s", "snapshot", json!({})).await.unwrap();
+        assert!(
+            r["text"]
+                .as_str()
+                .unwrap()
+                .contains("secure content hidden"),
+            "{r}"
+        );
+        let l = lines(home.path());
+        let claims = l[0]["claims"].as_array().expect("claims");
+        assert_eq!(claims.len(), 1, "{l:?}");
+        assert_eq!(claims[0]["claim"], "secure content hidden", "{l:?}");
+        assert!(
+            claims[0]["windows"][0]
+                .as_str()
+                .unwrap()
+                .contains("application"),
+            "{l:?}"
+        );
+        assert!(claims[0]["frame"]["seq"].is_u64(), "{l:?}");
     })
 }
 

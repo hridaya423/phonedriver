@@ -347,7 +347,7 @@ impl Actor {
     /// with no package can only be named from that afterwards (decision D777).
     pub(super) fn claimed(&mut self, words: &str, windows: Vec<String>) {
         self.settles
-            .push(json!({"over": {"claim": words, "windows": windows}}));
+            .push(json!({"claimed": {"claim": words, "windows": windows}}));
     }
 
     /// The error of a call whose touch the device could not put in: when another app or a call has the screen by

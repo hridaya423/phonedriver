@@ -360,6 +360,25 @@ impl Actor {
         Some(ended)
     }
 
+    /// Keeps the claim that a secure window hid its pixels with the windows and the video frame it was read from, for
+    /// the trace: the claim has been made where no window was secure (decision D779).
+    fn claim_hidden(&self, tree: &RawTree) {
+        let mut claims = self.claims.lock().unwrap_or_else(|e| e.into_inner());
+        if !claims.is_empty() {
+            return;
+        }
+        let frame = self.live.as_ref().and_then(|l| l.device.frames()).map(|f| {
+            let f = f.borrow();
+            let ago = f.shown_by.map(|at| at.elapsed().as_millis() as u64);
+            json!({"seq": f.seq, "shown_ms_ago": ago})
+        });
+        claims.push(json!({"claimed": {
+            "claim": "secure content hidden",
+            "windows": tree.window_list(),
+            "frame": frame,
+        }}));
+    }
+
     /// Waits for the app in front that an install replaced, and says what became of it (decision D776): Android stops
     /// a replaced app, and Android 17 starts it again behind an "Updating..." screen, where a touch is lost.
     async fn after_replacement(&mut self, device: &dyn Device, app: &AppId) -> String {
@@ -1502,6 +1521,9 @@ impl Actor {
             cut: tree.cut,
             unread: tree.unread,
         };
+        if header.secure_hidden {
+            self.claim_hidden(tree);
+        }
         let built = Rendered::build(nodes, &refs, header);
         if built
             .elements
