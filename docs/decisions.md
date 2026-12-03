@@ -8660,3 +8660,91 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Choice.** The Android hint says it too, and names `snapshot`.
 
+## D757. The no-install tier stamps its HID reports in the device's ticks (2026-12-02, amends D144)
+
+**Question.** idevice stamps the keyboard's and the touchscreen's reports with the wall clock in nanoseconds, and the tier sent keys 25 ms apart because 10 ms dropped the character after a Shift (spike I1). What unit does the device read?
+
+**Choice.** Mach ticks of 24 MHz, counted from when the device was connected, in the 48 bits a report holds (`crates/ios/src/hid.rs`). Touch reports pass the stamp to `send_multitouch`; the keyboard's report is built here and sent to the surface that appeared when the keyboard was made, since idevice keeps that id to itself. Keys go 12 ms apart. Buttons go through Indigo, carry no stamp, and keep their 25 ms. A connection's first keyboard is given 800 ms to attach before its first report; every later one keeps D144's 300 ms.
+
+**Why.** Mach ticks are the unit the device counts in. DIYgod/pinky (Apache-2.0, `docs/notes/ios.md`, iPhone 13 mini, iOS 27): with nanoseconds every interval looked 41.7 times longer, a 12 ms key press opened the press-and-hold accent menu and swallowed the rest of the text; stamping in ticks fixed it.
+
+**Rejected.** A change to the idevice fork for a stamp on the keyboard report: a push for 20 lines that the public `send_report` already allows.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib -- hid:: the_keyboard_just_made` on the Mac mini: a second is 24,000,000 ticks, the report holds the pressed usages and the stamp where idevice puts them, and the new keyboard's surface is the one not listed before.
+
+**On the test iPhone** (13 Pro Max, iOS 27.0.1, 2026-12-02 and 03), against a build of v0.2.0 at ba77a4b0. A throwaway build that stamped in nanoseconds and sent keys 12 ms apart typed 10 of 10 texts, so the accent menu Pinky saw did not show there. Replacing a 24-character text in a third-party field with `type --mode keys`: median 3.15 s over 10, against 4.60 s, 10 of 10 verified on both. Three scrolls reached the same rows within one, and three fast swipes, run four more times on each build in turns, ended at rows 134 to 153 against 130 to 142: no difference to be told from the spread. A held touch lasted about 29 ms in the testbed's `UITouch` times on both builds, so iOS does not seem to read a touch's length from the stamp.
+
+**The first keyboard.** With the daemon stopped before each round, the first text typed came out as `HELLO World! ...` in 7 of 20 rounds on v0.2.0 (each reply said `NOT verified`) and in 4 of 18 on this branch with 300 ms: Shift stayed down until the next Shift. With a 800 ms wait 10 of 10 typed exactly and with 1500 ms 9 of 9; with the change as built, 20 of 20. With the daemon kept, the later keyboards of a connection did not latch at 300 ms, so only the first waits longer. The unit test (`the_first_keyboard_of_a_connection_is_given_longer_to_attach`) holds the two waits; the failure itself shows only on a device.
+
+**Limits.** One iPhone. Why a first keyboard is slower was not found; a daemon that connects again waits 800 ms again.
+
+## D758. A Mac decodes the iOS display stream with VideoToolbox (2026-12-02, amends D3)
+
+**Observed.** On the capture of an iPad's display stream that the tests keep (`crates/video/tests/fixtures/ipad_testbed_h264.rtp`, High profile, level 5.2), `openh264` gave pictures that differ from ffmpeg 8's from the third picture on, and the differences stayed until the capture ended: the spinning arrows on the testbed's busy screen came out broken into specks. Spike I3 had checked that `openh264` decodes the stream, not that the pictures are right. VideoToolbox gives ffmpeg's pictures on all 95, byte for byte. On the Android agent's stream (Constrained Baseline) `openh264` and VideoToolbox give the same pictures.
+
+**Choice.** On a Mac `decode_stream` decodes with `VTDecompressionSession` (`crates/video/src/vt.rs`): the parameter sets make the format description, each access unit goes in as length-prefixed NAL units and is decoded before the call returns, and the bi-planar 4:2:0 buffer is split into the three planes a `Frame` holds. A decode that fails drops the session, so the next keyframe makes a new one, and is counted and answered with a keyframe request as before. Android's stream stays on `openh264`. Linux and Windows keep `openh264` for the iOS stream too.
+
+**Rejected.** Falling back to `openh264` when VideoToolbox fails: no failure has been seen, and its pictures of this stream are wrong. Asking the device for a lower profile: the offer's fields for it are not known.
+
+**Evidence.** `cargo test --locked -p phonedriver-video` on the Mac mini: `vt::tests` compares every plane of the 95 pictures with a hash of ffmpeg's, compares VideoToolbox with `openh264` on the agent stream, and checks that a picture before its parameter sets and a broken slice are errors the next keyframe recovers from. The first run of the comparison failed on the third picture of the iOS capture with VideoToolbox's right. Decoding the capture eight times over on a MacBook (Apple Silicon, load 2 to 7), 760 pictures of 2736 by 2064: `openh264` 3.1 ms a picture at the median, 2.4 s of CPU, 126 MB at most resident; VideoToolbox 3.3 ms, 1.4 s, 36 to 39 MB. The first picture of a VideoToolbox session cost 74 ms.
+
+**Limits.** Off a Mac the pictures of the no-install tier (remote pairing, D103) are decoded by `openh264` and drift from the third picture after a keyframe wherever the screen changes: screenshots, OCR and settle there read those pictures. This was seen with the iPad's capture on a Mac; it was not run on Linux or Windows, whose `openh264` is the same code. Decoding at a load of 20 was not measured.
+
+
+## D759. The element tree the device pushes is not used (2026-12-03)
+
+**Question.** The device sends whole tree dumps over the accessibility connection by itself. DIYgod/pinky reads those instead of walking the tree. Would that make this tier's reads faster?
+
+**Choice.** No. Reads keep walking the tree.
+
+**Measured** (iPhone 13 Pro Max, iOS 27.0.1, testbed, 2026-12-03, `PHONEDRIVER_TRACE_FULL=1`). Five taps that only changed a label, each followed by 8 s of quiet and a `snapshot`: no tree dump arrived, neither before the read nor during it. Five taps that switched tabs: two dumps each (about 32 and 118 KB, or 52 and 193 KB), found waiting at the start of the next read. The walk of those screens took 0.37 to 0.75 s.
+
+**Why.** After most actions there is no dump, so the walk is still needed; and since a change without a dump leaves the last one in place, a reply built on it could name elements that are no longer there. Pinky's rule for trusting a dump (at least 1 s after input, at most 6 s old) would make a reply after an action wait longer than the walk takes.
+
+**Rejected.** A dump used only for an idle `snapshot`: none arrived in the idle case measured.
+
+**Reopen if.** A request that makes the device send a dump for the screen as it is now is found.
+
+## D760. `press landscape` and `press portrait` on the no-install tier turn the screen through `devicecontrol` (2026-12-03, amends D78)
+
+**Choice.** `com.apple.coredevice.devicecontrol` (idevice's `OrientationServiceClient`) turns the device a quarter left or right and answers how it then lies. Landscape is landscape left, as on the runner. The turns are left once, then right up to three times; for portrait the other way round, so the usual case takes one turn and every start is reached within four. A device with rotation lock on is refused, and one that lists no such service answers unsupported.
+
+**Why.** The service has no read without a turn, so a device already the asked way is turned a quarter and back. The orientation without face up and face down is the one compared, since a phone lying on a table answers those.
+
+**Rejected.** Skipping the turn when the screen already has the asked shape: an app that stays upright keeps a portrait screen while the device lies in landscape, so the screen does not tell how the device lies.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib` on the Mac mini (`the_turns_reach_portrait_and_landscape_from_every_way_the_device_can_lie`, `a_flat_device_lies_as_its_orientation_without_the_faces`): 341 passed. On the test iPhone (13 Pro Max, iOS 27.0.1, lying face down) in Calculator: one left turn from portrait answered `landscapeLeft`; the screenshot was upright at 812 by 375, and a tap by ref on `7` showed 7. `press landscape` twice and `press portrait` twice in turns ended each time in the asked shape.
+
+**Limits.** Rotation lock was off; the refusal was not run on a device, since turning the lock on is a setting of the owner's. Not run on an iPad.
+
+## D761. The runner stays the default on iOS 27 (2026-12-03, keeps D145)
+
+**Question.** Should an iOS 27 device be driven with nothing installed by default? The bar: the jobs the runner tier passes also pass with nothing installed, and where both pass, the reply of a tap, a `snapshot`, typing and `press home` are at least as fast.
+
+**Measured.** One phone (iPhone 13 Pro Max, iOS 27.0.1, cable), the build at 2af37559 and again at bcafd7d7 with v0.2.0 at c0da817f merged, `PHONEDRIVER_IOS_TIER=coredevice` against `runner`. Wall time of the command, medians.
+
+| job | nothing installed | runner |
+|---|---|---|
+| `tap @ref`, 20 buttons, each logged once by the testbed | 20/20 in each of 3 runs, 1.65, 1.41 and 1.65 s | 20/20 in each of 3 runs, 1.37, 1.48 and 1.35 s |
+| `snapshot`, testbed buttons, 20 | 36 elements, 0.73 and 0.72 s | 35 elements, 0.22, 0.27 and 0.24 s |
+| `snapshot`, Settings' first page, 10 | 11 elements, 0.37 s (twice) | 18 elements, 0.26, 0.33 and 0.28 s |
+| `press home`, 10 | 10/10, 2.76 and 2.77 s | 10/10, 2.17 and 2.14 s |
+| `type` (its default mode), non-ASCII into a field | verified, 2.2 s | verified, 2.2 s |
+| `type --mode paste` | verified, 1.6 s | verified, 2.3 s and 2.7 s |
+| `type --mode keys` of text with a lower-case letter that starts a sentence | `NOT verified`: iOS capitalised it, as it does for a hardware keyboard | verified |
+| `type --secret` | verified, the secret in no file of the home | the same |
+| alert shown and dismissed, 3 | 3/3 | 3/3 |
+| keyboard shown, `press hide-keyboard` | pass | pass |
+| `scroll down --until "Row 60"`, 3 | 3/3, 12.6 s | 3/3, 11.1 s |
+| `launch --restart`, 10 | 10/10, a new process each time, 5.5 s | replied `restarted` 10/10, the testbed logged no new process |
+| `press landscape` and `portrait` (D760) | pass | not run |
+
+**Choice.** No change to D145: the runner when it can be had, nothing installed when it cannot.
+
+**Why.** `snapshot` takes two to three times as long, `press home` 0.6 s longer, and `--mode keys` does not keep lower case at the start of a sentence. The tap's reply is slower too, though one of its three runs fell inside the runner's range. The tree of Settings also lacks the scrolling list's own element and the page title.
+
+**Rejected.** Making it the default for what it does better (no 7-day signing expiry, paste, a real restart): an agent pays for the slower read after every action.
+
+**Limits.** One phone; Wi-Fi was not run (it needs the switch `ios wifi on` sets). The runner's rows that start from a fresh app restarted it with `devicectl device process launch --terminate-existing`, because of the last row. On the runner tier `launch --restart` of a physical iPhone cannot stop the app (`app_op` is for Simulators, and the daemon ignores that error); this predates the branch and is not changed here.
+
+**Reopen if.** The walk of the tree stops costing a round trip per attribute (the 36-element screen took about 45 messages and 0.4 to 0.6 s).

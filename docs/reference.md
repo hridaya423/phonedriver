@@ -1788,6 +1788,8 @@ device sim:E02FE8A6-5F1E-405E-A263-2E828218BE5F · iPhone 17 · iOS 26.5 · 874x
 
 An app that supports one orientation only stays as it is, and so does an iPhone's home screen. On Android both keys turn auto-rotate off (`accelerometer_rotation`), because Android ignores a set rotation while it is on; turn it on again in the quick settings or with `setting`. A lane keeps the shape it was made with. Decision D78.
 
+On an iPhone driven with nothing installed the same two keys work through the device's own service. With rotation lock on they are refused. That service cannot be asked how the device lies without turning it, so `press portrait` on a device that is already upright turns it a quarter and back, which can show for a moment. Decision D760.
+
 ### Recording the screen
 
 On Android and on the iOS Simulator, `phonedriver record start` begins a video of the screen and `phonedriver record stop` finishes it and prints the file:

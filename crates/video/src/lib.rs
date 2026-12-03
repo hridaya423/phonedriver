@@ -9,3 +9,5 @@ pub mod receive;
 pub mod record;
 pub mod rtp;
 pub mod stream;
+#[cfg(target_os = "macos")]
+pub mod vt;
