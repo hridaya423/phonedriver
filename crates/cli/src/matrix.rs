@@ -29,6 +29,8 @@ pub struct Args {
     pub personas: Vec<String>,
     /// Check each screen as `snapshot --layout` does (D586).
     pub layout: bool,
+    /// With `layout`: list the contrast findings on stock iOS controls too (D746).
+    pub all: bool,
 }
 
 #[derive(Clone)]
@@ -46,6 +48,8 @@ pub struct Seen {
     pub clipped: Vec<Clipped>,
     /// The layout findings, each a kind and its line without refs, which differ from run to run.
     pub drawn: Vec<(&'static str, String)>,
+    /// The contrast findings on stock iOS controls (D746), each its line and ratio.
+    pub stock: Vec<(String, f32)>,
     /// Why the layout check of this screen could not be made, whole or in part.
     pub unchecked: Option<String>,
 }
@@ -84,6 +88,7 @@ impl Probe {
                         texts: Vec::new(),
                         clipped: Vec::new(),
                         drawn: Vec::new(),
+                        stock: Vec::new(),
                         unchecked: Some(why),
                     });
                 }
@@ -120,7 +125,7 @@ impl Probe {
         } else {
             Vec::new()
         };
-        let drawn = drawn(&snap["layout"]);
+        let (drawn, stock) = drawn(&snap["layout"]);
         if !drawn.is_empty()
             && let Some((_, bytes)) = self.picture(client, with).await
         {
@@ -131,6 +136,7 @@ impl Probe {
             texts,
             clipped,
             drawn,
+            stock,
             unchecked: unchecked(&snap["layout"]),
         });
     }
@@ -206,7 +212,11 @@ fn moved(layout: &Value) -> bool {
     unchecked(layout).is_some_and(|why| why == LAYOUT_WINDOW_CHANGED)
 }
 
-fn drawn(layout: &Value) -> Vec<(&'static str, String)> {
+/// A screen's findings: the app's own, each a kind and its line, and the contrast findings on stock iOS controls, each
+/// its line and ratio.
+type Split = (Vec<(&'static str, String)>, Vec<(String, f32)>);
+
+fn drawn(layout: &Value) -> Split {
     let unref = |line: &str| {
         line.split(' ')
             .filter(|w| {
@@ -217,19 +227,25 @@ fn drawn(layout: &Value) -> Vec<(&'static str, String)> {
             .collect::<Vec<_>>()
             .join(" ")
     };
-    layout
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|f| {
-            let kind = DRAWN.iter().find(|k| f["kind"] == **k)?;
-            let mut line = unref(f["line"].as_str()?);
-            if let Some(fix) = f["fix"].as_str() {
-                line.push_str(&format!(" ({fix})"));
-            }
-            Some((*kind, line))
-        })
-        .collect()
+    let mut own = Vec::new();
+    let mut stock = Vec::new();
+    for f in layout.as_array().into_iter().flatten() {
+        let Some(kind) = DRAWN.iter().find(|k| f["kind"] == **k) else {
+            continue;
+        };
+        let Some(line) = f["line"].as_str() else {
+            continue;
+        };
+        let mut line = unref(line);
+        if let Some(fix) = f["fix"].as_str() {
+            line.push_str(&format!(" ({fix})"));
+        }
+        match f["stock_ratio"].as_f64() {
+            Some(ratio) => stock.push((line, ratio as f32)),
+            None => own.push((*kind, line)),
+        }
+    }
+    (own, stock)
 }
 
 struct Outcome {
@@ -549,6 +565,8 @@ struct Finding {
     key: String,
     what: String,
     cells: Vec<String>,
+    /// The ratio of a contrast finding on a stock iOS control (D746).
+    stock_ratio: Option<f32>,
 }
 
 fn findings(args: &Args, results: &[(Option<String>, Outcome)]) -> Vec<Finding> {
@@ -564,6 +582,7 @@ fn findings(args: &Args, results: &[(Option<String>, Outcome)]) -> Vec<Finding> 
             key,
             what,
             cells: vec![cell.to_string()],
+            stock_ratio: None,
         }),
     };
     for (_, o) in results {
@@ -588,6 +607,27 @@ fn findings(args: &Args, results: &[(Option<String>, Outcome)]) -> Vec<Finding> 
                     format!("\"{}\" shows \"{}\"", c.label, c.shows),
                     &o.cell.id,
                 );
+            }
+        }
+    }
+    let mut stock: Vec<Finding> = Vec::new();
+    for (_, o) in results {
+        for s in &o.seen {
+            for (line, ratio) in &s.stock {
+                match stock
+                    .iter_mut()
+                    .find(|f| f.step == s.step && &f.key == line)
+                {
+                    Some(f) => f.cells.push(o.cell.id.clone()),
+                    None => stock.push(Finding {
+                        kind: "contrast",
+                        step: s.step,
+                        key: line.clone(),
+                        what: line.clone(),
+                        cells: vec![o.cell.id.clone()],
+                        stock_ratio: Some(*ratio),
+                    }),
+                }
             }
         }
     }
@@ -623,6 +663,7 @@ fn findings(args: &Args, results: &[(Option<String>, Outcome)]) -> Vec<Finding> 
             }
         }
     }
+    out.extend(stock);
     out
 }
 
@@ -643,7 +684,15 @@ fn report(
 ) -> String {
     let failed: Vec<&(Option<String>, Outcome)> =
         results.iter().filter(|(_, o)| o.failed.is_some()).collect();
-    let found = findings(args, results);
+    let mut found = findings(args, results);
+    let folded: Vec<f32> = if args.all || json_out {
+        Vec::new()
+    } else {
+        found.iter().filter_map(|f| f.stock_ratio).collect()
+    };
+    if !folded.is_empty() {
+        found.retain(|f| f.stock_ratio.is_none());
+    }
     let mut shape: Vec<String> = args
         .axes
         .iter()
@@ -678,7 +727,10 @@ fn report(
         ));
     }
     if args.layout {
-        let drawn = found.iter().filter(|f| DRAWN.contains(&f.kind)).count();
+        let drawn = found
+            .iter()
+            .filter(|f| DRAWN.contains(&f.kind) && (args.all || f.stock_ratio.is_none()))
+            .count();
         head.push_str(&format!(" · {}", plural(drawn as u64, "layout finding")));
         let mut steps: Vec<usize> = found
             .iter()
@@ -698,7 +750,13 @@ fn report(
         return json!({
             "runs": all.len(),
             "failed": failed.iter().map(|(d, o)| json!({"run": o.cell.id, "device": d, "why": o.failed, "screenshot": o.shot})).collect::<Vec<_>>(),
-            "findings": found.iter().map(|f| json!({"kind": f.kind, "step": f.step, "what": f.what, "runs": f.cells})).collect::<Vec<_>>(),
+            "findings": found.iter().map(|f| {
+                let mut one = json!({"kind": f.kind, "step": f.step, "what": f.what, "runs": f.cells});
+                if let Some(ratio) = f.stock_ratio {
+                    one["stock_ratio"] = json!((f64::from(ratio) * 10.0).round() / 10.0);
+                }
+                one
+            }).collect::<Vec<_>>(),
         })
         .to_string();
     }
@@ -735,6 +793,7 @@ fn report(
             some(&f.cells)
         ));
     }
+    lines.extend(phonedriver_core::layout::stock_line(&folded));
     lines.join("\n")
 }
 
@@ -809,6 +868,7 @@ mod tests {
                 .collect(),
             personas: personas.iter().map(|p| p.to_string()).collect(),
             layout: false,
+            all: false,
         }
     }
 
@@ -864,6 +924,58 @@ mod tests {
         );
         assert!(
             check_personas(&persona_args(secret, &["leap-day"], &[("email", "a@b.c")])).is_ok()
+        );
+    }
+
+    #[test]
+    fn contrast_on_stock_ios_controls_is_counted_once_under_the_runs_findings() {
+        let run = |id: &str| {
+            let seen = Seen {
+                step: 1,
+                texts: Vec::new(),
+                clipped: Vec::new(),
+                drawn: vec![("contrast", "text \"Offer\": contrast 1.9:1".to_string())],
+                stock: vec![
+                    ("button \"Show alert\": contrast 3.4:1".to_string(), 3.4),
+                    ("button \"Library\": contrast 3.2:1".to_string(), 3.2),
+                ],
+                unchecked: None,
+            };
+            let cell = Cell {
+                id: id.to_string(),
+                pairs: Vec::new(),
+                locale: None,
+                persona: None,
+            };
+            let outcome = Outcome {
+                cell,
+                failed: None,
+                shot: None,
+                seen: vec![seen],
+            };
+            (None, outcome)
+        };
+        let results = [run("light"), run("dark")];
+        let cells: Vec<Cell> = results.iter().map(|(_, o)| o.cell.clone()).collect();
+        let mut args = persona_args(PathBuf::from("a.steps"), &[], &[]);
+        args.axes = vec![("theme", vec!["light".into(), "dark".into()])];
+        args.layout = true;
+        let said = report(&args, &cells, &[None], &results, false);
+        assert!(
+            said.contains(" 1 layout finding\n")
+                && said.ends_with(
+                    "\n+ 2 contrast findings on iOS buttons and bars, lowest 3.2:1 (iOS's own tints are under AA): --all lists them"
+                )
+                && !said.contains("Show alert"),
+            "{said}"
+        );
+        args.all = true;
+        let said = report(&args, &cells, &[None], &results, false);
+        assert!(
+            said.contains(" 3 layout findings\n")
+                && said.find("Offer").unwrap() < said.find("Show alert").unwrap()
+                && !said.contains("--all"),
+            "{said}"
         );
     }
 

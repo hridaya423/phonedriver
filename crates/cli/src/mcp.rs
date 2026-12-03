@@ -2827,6 +2827,7 @@ impl Mcp {
             pixels: a.pixels.unwrap_or(false),
             audit: a.audit.unwrap_or(false),
             layout: false,
+            all: false,
             source: a.source.unwrap_or(false),
             save_fixture: None,
             fixture_dir: None,

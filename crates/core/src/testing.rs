@@ -108,6 +108,7 @@ pub struct FakeDevice {
     calls: Mutex<Vec<Call>>,
     clipboard: Mutex<Option<String>>,
     foreground: Mutex<Option<AppId>>,
+    home: Mutex<Option<AppId>>,
     url_handler: Mutex<Option<AppId>>,
     running: Mutex<Vec<AppId>>,
     quits_at_launch: std::sync::atomic::AtomicBool,
@@ -142,10 +143,12 @@ pub struct FakeDevice {
     motion: Option<std::sync::Arc<crate::motion::Tracker>>,
     requests: Option<std::sync::Arc<crate::requests::Requests>>,
     perf: Option<Mutex<std::collections::VecDeque<crate::perf::Reading>>>,
+    drawn: Mutex<crate::perf::Reading>,
     storage: Option<Mutex<crate::storage::Snapshot>>,
     drain: Option<Mutex<std::collections::VecDeque<crate::drain::Reading>>>,
     routes: Option<crate::routes::Routes>,
     profiles: bool,
+    work_profile: bool,
     profile: Mutex<Option<crate::device::Profile>>,
     profile_takes: Mutex<std::time::Duration>,
     on_open: Mutex<Option<OpenHook>>,
@@ -242,6 +245,7 @@ impl FakeDevice {
             calls: Mutex::new(Vec::new()),
             clipboard: Mutex::new(None),
             foreground: Mutex::new(None),
+            home: Mutex::new(None),
             url_handler: Mutex::new(None),
             running: Mutex::new(Vec::new()),
             quits_at_launch: Default::default(),
@@ -281,10 +285,12 @@ impl FakeDevice {
             motion: None,
             requests: None,
             perf: None,
+            drawn: Mutex::default(),
             storage: None,
             drain: None,
             routes: None,
             profiles: false,
+            work_profile: false,
             profile: Mutex::new(None),
             profile_takes: Mutex::default(),
             on_open: Mutex::new(None),
@@ -484,6 +490,12 @@ impl FakeDevice {
         self
     }
 
+    /// The profile it makes is a managed one, as a device gives a second lane.
+    pub fn with_work_profiles(mut self) -> FakeDevice {
+        self.work_profile = true;
+        self.with_profiles()
+    }
+
     /// How long making a profile takes, as on an emulator that is busy.
     pub fn set_profile_new_takes(&self, takes: std::time::Duration) {
         *lock(&self.profile_takes) = takes;
@@ -523,6 +535,11 @@ impl FakeDevice {
     /// The app in front, as `foreground` reports it until a launch changes it.
     pub fn set_foreground(&self, app: Option<AppId>) {
         *lock(&self.foreground) = app;
+    }
+
+    /// The app `home_app` reports as the system's home.
+    pub fn set_home(&self, app: Option<AppId>) {
+        *lock(&self.home) = app;
     }
 
     /// The app `open_url` reports as handling a link that names no app.
@@ -956,7 +973,7 @@ impl FakeDevice {
     }
 
     /// The same device that reads performance: each read answers with the next reading `queue_perf` gave, then with
-    /// an empty one.
+    /// what was `drawn` since the last read that reset the counts.
     pub fn with_perf(mut self) -> FakeDevice {
         self.perf = Some(Mutex::default());
         self
@@ -1026,6 +1043,16 @@ impl FakeDevice {
         self.with_watched_launches()
     }
 
+    /// Frames the app drew now: every read counts them until one resets the counts.
+    pub fn draw(&self, frames: crate::perf::Reading) {
+        let mut drawn = lock(&self.drawn);
+        drawn.frames += frames.frames;
+        drawn.janky += frames.janky;
+        drawn.slow_ui += frames.slow_ui;
+        drawn.worst_ms = drawn.worst_ms.max(frames.worst_ms);
+        drawn.emulator = frames.emulator;
+    }
+
     pub fn request_log(&self) -> std::sync::Arc<crate::requests::Requests> {
         self.requests
             .clone()
@@ -1081,6 +1108,7 @@ impl Device for FakeDevice {
             .get_or_insert_with(|| crate::device::Profile {
                 user: 10,
                 name: "phonedriver-fake".into(),
+                managed: self.work_profile,
             })
             .clone();
         Ok((profile, made))
@@ -1189,7 +1217,15 @@ impl Device for FakeDevice {
             });
         };
         self.record(Call::Perf(app.clone(), reset))?;
-        Ok(lock(queue).pop_front().unwrap_or_default())
+        if let Some(queued) = lock(queue).pop_front() {
+            return Ok(queued);
+        }
+        let mut drawn = lock(&self.drawn);
+        Ok(if reset {
+            std::mem::take(&mut *drawn)
+        } else {
+            *drawn
+        })
     }
 
     async fn stream_current(&self) -> Option<Result<Option<u64>>> {
@@ -1857,6 +1893,10 @@ impl Device for FakeDevice {
             }
         }
         Ok(lock(&self.foreground).clone())
+    }
+
+    async fn home_app(&self) -> Result<Option<AppId>> {
+        Ok(lock(&self.home).clone())
     }
 
     async fn install(&self, path: &std::path::Path) -> Result<Vec<AppId>> {

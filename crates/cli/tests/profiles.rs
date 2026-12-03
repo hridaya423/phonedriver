@@ -118,6 +118,18 @@ async fn a_profile_made_on_a_lane_is_named_in_the_reply_and_in_the_device_list()
 }
 
 #[tokio::test]
+async fn a_profile_reply_says_when_it_is_a_work_profile() {
+    let carol = Arc::new(
+        FakeDevice::new(vec![tree(&["Chat"])])
+            .on_hidden_display(8)
+            .with_work_profiles(),
+    );
+    let (d, _home) = daemon(vec![("fake:1+c", carol)]);
+    let made = new_profile(&d, "one", "fake:1+c").await;
+    assert_eq!(made["managed"], true, "{made}");
+}
+
+#[tokio::test]
 async fn release_by_the_lanes_holder_removes_its_profile_and_nobody_elses_release_does() {
     let bob = lane("Chat");
     let (d, _home) = daemon(vec![("fake:1+b", bob.clone())]);

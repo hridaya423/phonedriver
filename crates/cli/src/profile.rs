@@ -49,8 +49,13 @@ pub(crate) async fn verb(
                 .filter_map(Value::as_str)
                 .collect();
             let how = if r["made"] == true {
+                let kind = if r["managed"] == true {
+                    "work"
+                } else {
+                    "clone"
+                };
                 format!(
-                    "{device} runs as Android user {}, a clone profile made now ({}), with {}",
+                    "{device} runs as Android user {}, a {kind} profile made now ({}), with {}",
                     r["user"],
                     r["name"].as_str().unwrap_or_default(),
                     apps.join(", ")

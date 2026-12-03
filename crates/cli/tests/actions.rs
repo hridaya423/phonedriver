@@ -23,6 +23,20 @@ fn text(r: &serde_json::Value) -> &str {
     r["observation"]["text"].as_str().unwrap()
 }
 
+/// A browser nobody has opened yet asks to sign in or to accept its terms before it shows a page.
+fn past_first_run(rig: &Rig, screen: &str) {
+    for first_run in [
+        "Stay signed out",
+        "ACCEPT & CONTINUE",
+        "NO THANKS",
+        "No thanks",
+    ] {
+        if screen.contains(first_run) {
+            rig.ok(&["tap", first_run]);
+        }
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn tapping_a_row_that_opens_another_screen_returns_a_full_snapshot() {
@@ -71,16 +85,28 @@ async fn toggling_a_switch_returns_one_changed_line() {
 
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn typing_into_a_field_returns_a_value_line() {
+async fn a_verified_type_leaves_the_new_value_to_its_first_line_and_an_append_prints_it() {
     let rig = Rig::new().await;
     rig.tab("text").await;
     let r = rig.json(&["type", "hello", "--into", "plain"]);
-    let changed: Vec<&str> = text(&r).lines().filter(|l| l.starts_with("~ @e")).collect();
+    assert_eq!(r["verified"], true, "{r}");
+    assert!(!text(&r).contains("\"hello\""), "{r}");
+    let r = rig.json(&["type", " there", "--into", "plain", "--append"]);
     assert!(
-        changed
-            .iter()
-            .any(|l| l.contains("textbox") && l.contains("\"hello\"")),
+        text(&r)
+            .lines()
+            .any(|l| l.starts_with("~ @e") && l.contains("\"hello there\"")),
         "{r}"
+    );
+    let log = testbed::wait_for_log(&rig.adb, &rig.serial, 3000, |l| {
+        l.iter()
+            .any(|e| e["field"] == "plain" && e["value"] == "hello there")
+    })
+    .await;
+    assert!(
+        log.iter()
+            .any(|e| e["field"] == "plain" && e["value"] == "hello there"),
+        "{log:?}"
     );
 }
 
@@ -613,11 +639,7 @@ async fn open_a_deep_link_shows_that_row_and_a_web_link_shows_the_page() {
             rig.ok(&["tap", "Chrome"]);
             rig.ok(&["tap", "JUST ONCE"]);
         }
-        for first_run in ["ACCEPT & CONTINUE", "NO THANKS"] {
-            if t.contains(first_run) {
-                rig.ok(&["tap", first_run]);
-            }
-        }
+        past_first_run(&rig, t);
         shown = t.contains("Example Domain");
     }
     assert!(shown, "{r}");
@@ -851,7 +873,16 @@ async fn opening_pages_one_after_another_reuses_one_browser_tab() {
             .map(str::to_string)
     };
     rig.ok(&["open", "https://example.com"]);
-    let first = tabs(&rig.ok(&["snapshot"]));
+    let mut first = None;
+    for _ in 0..8 {
+        let screen = rig.ok(&["snapshot"]);
+        first = tabs(&screen);
+        if first.is_some() {
+            break;
+        }
+        past_first_run(&rig, &screen);
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
     rig.ok(&["open", "https://example.org"]);
     rig.ok(&["open", "https://example.net"]);
     let after = tabs(&rig.ok(&["snapshot"]));

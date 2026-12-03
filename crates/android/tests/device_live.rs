@@ -307,6 +307,63 @@ async fn screenshots_keep_working_while_the_screen_is_idle_and_no_frames_arrive(
     assert!(image.is_ok(), "{image:?}");
 }
 
+/// D580: on a connection made while the screen was off, every window list waited 5 s in Android and came back empty,
+/// the retries outlasted the 30 s a reply may take, and the call ended as a disconnected device.
+#[tokio::test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
+async fn a_connection_made_while_the_screen_is_off_answers_and_wakes_it() {
+    let _g = raw::exclusive().await;
+    let (adb, serial) = (support::adb(), support::serial());
+    adb.shell(&serial, "input keyevent KEYCODE_SLEEP")
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let device = AndroidDevice::connect(
+        &adb,
+        &serial,
+        phonedriver_core::device::DisplayMode::Main,
+        None,
+    )
+    .await;
+    let answered = async {
+        let device = device.as_ref().map_err(|e| e.to_string())?;
+        let started = std::time::Instant::now();
+        let state = device.screen_state().await.map_err(|e| e.to_string())?;
+        device.tree().await.map_err(|e| e.to_string())?;
+        let took = started.elapsed();
+        let blind = device.screenshot(Quality(90)).await.map(|i| i.bytes.len());
+        Ok::<_, String>((state.on, took, blind))
+    }
+    .await;
+    adb.shell(
+        &serial,
+        "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; input keyevent KEYCODE_HOME",
+    )
+    .await
+    .unwrap();
+    let (on, took, blind) = answered.expect("a dark phone answers");
+    println!("dark: state and tree in {took:?}, screenshot {blind:?}");
+    assert!(!on, "the screen was off");
+    assert!(
+        took < Duration::from_secs(15),
+        "state and tree took {took:?}"
+    );
+    if let Err(e) = blind {
+        assert!(e.to_string().contains("the screen is off"), "{e}");
+    }
+    let device = device.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(device.screen_state().await.unwrap().on);
+    let woken = std::time::Instant::now();
+    while let Err(e) = device.screenshot(Quality(90)).await {
+        assert!(
+            woken.elapsed() < Duration::from_secs(30),
+            "no picture once the screen is on: {e}"
+        );
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn connect_returns_once_the_first_frame_has_arrived() {

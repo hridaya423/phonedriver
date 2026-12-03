@@ -113,6 +113,7 @@ pub const ACTOR_METHODS: &[&str] = &[
     "posture",
     "listen",
     "beam_read",
+    "sense",
 ];
 
 pub use farm::routed_to_a_host;
@@ -492,6 +493,12 @@ impl Daemon {
             self.tell_unread_once(session, reply);
         }
         let secrets = self.secrets.with(carried);
+        if matches!(method, "journal" | "teach")
+            && let Ok(reply) = &mut result
+            && let Some(steps) = reply.get_mut("steps")
+        {
+            secrets::left_to_a_person(steps, &secrets);
+        }
         secrets::hide(&mut result, &secrets);
         if let Some(seen) = &mut seen {
             seen.remarks = settles
@@ -503,17 +510,20 @@ impl Daemon {
         if let Some(seen) = seen {
             self.finish(session, method, &params, &result, seen, &secrets);
         }
-        self.traces.record(
-            session,
-            method,
-            &params,
-            device.as_deref(),
-            &result,
-            started.elapsed(),
-            &phases,
-            &settles,
-            &secrets,
-        );
+        // `watch-phone` looks a few times a second for as long as it runs; only a look that failed is worth a line.
+        if method != "sense" || result.is_err() {
+            self.traces.record(
+                session,
+                method,
+                &params,
+                device.as_deref(),
+                &result,
+                started.elapsed(),
+                &phases,
+                &settles,
+                &secrets,
+            );
+        }
         self.touch();
         result
     }
@@ -863,6 +873,7 @@ impl Daemon {
                     "network" => Call::Network(rpc::params(params)?),
                     "camera" => Call::Camera(rpc::params(params)?),
                     "beam_read" => Call::BeamRead(rpc::params(params)?),
+                    "sense" => Call::Sense(rpc::params(params)?),
                     "location" => Call::Location(rpc::params(params)?),
                     "posture" => Call::Posture(rpc::params(params)?),
                     "listen" => Call::Listen(rpc::params(params)?),

@@ -33,6 +33,7 @@ pub fn parse(output: &str, reset: bool, emulator: bool) -> Reading {
         memory_kb: memory(mem),
         emulator,
         stall_ms: stall(gfx),
+        frames_unread: None,
     }
 }
 

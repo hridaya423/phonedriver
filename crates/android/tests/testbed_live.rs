@@ -21,10 +21,10 @@ async fn every_tab_logs_its_selection() {
     ] {
         testbed::clear_log(&adb, &serial).await;
         testbed::open_tab(&adb, &serial, tab).await;
-        let log = testbed::wait_for_log(&adb, &serial, 3000, |l| !l.is_empty()).await;
-        assert!(
-            log.iter().any(|e| e["ev"] == "tab" && e["name"] == tab),
-            "{tab}: {log:?}"
-        );
+        let shown =
+            |l: &[serde_json::Value]| l.iter().any(|e| e["ev"] == "tab" && e["name"] == tab);
+        // The first WebView of a freshly booted guest loads before the tab is logged: 4.9 s on API 33.
+        let log = testbed::wait_for_log(&adb, &serial, 20_000, shown).await;
+        assert!(shown(&log), "{tab}: {log:?}");
     }
 }

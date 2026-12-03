@@ -425,6 +425,7 @@ mod tests {
             mem_before_mb: None,
             mem_after_mb: mem,
             emulator: true,
+            frames_unread: None,
         };
         let janky = Window {
             frames: Some(frames(27, 25, None)),
@@ -456,6 +457,7 @@ mod tests {
                 mem_before_mb: None,
                 mem_after_mb: None,
                 emulator: true,
+                frames_unread: None,
             }),
             ..tap(step, "Go", step as u64 * 5000)
         };
