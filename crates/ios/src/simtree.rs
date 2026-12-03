@@ -129,6 +129,13 @@ const KEYS_OF_A_KEYBOARD: usize = 10;
 const KEYBOARD_TOP_PAD: f64 = 7.0;
 const KEYBOARD_BOTTOM_PAD: f64 = 10.0;
 
+/// `UIAccessibilityTraitKeyboardKey`.
+const KEYBOARD_KEY: u64 = 0x20;
+
+/// The trait bit of the keyboard's word suggestions: `0x220000000` on an iOS 26.5 Simulator and `0x220000001` on iOS
+/// 27.0, set on no other of 336 elements in earlier dumps. AutoFill's `Passwords` beside them lacks it.
+const SUGGESTION: u64 = 0x2000_0000;
+
 /// The system alert's box around its text and buttons, in points on each side.
 const ALERT_PADDING: f64 = 16.0;
 
@@ -169,6 +176,7 @@ struct Node {
     selected: bool,
     focused: bool,
     at: Option<[f64; 2]>,
+    traits: u64,
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -205,6 +213,7 @@ fn parse(read: &Value) -> Result<Vec<Node>, Unfit> {
             at: n["a"]
                 .as_array()
                 .and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?])),
+            traits: n["k"].as_u64().unwrap_or(0),
         });
     }
     Ok(out)
@@ -604,24 +613,44 @@ pub fn translate(read: &Value) -> Result<Translated, Unfit> {
         });
     let keys_bottom = keyboard.map_or(0.0, |k| k[1] + k[3] - KEYBOARD_BOTTOM_PAD);
     let on_keyboard = |n: &Node| {
-        n.kind == KEY || (n.kind == BUTTON && n.parent == 0 && n.frame[1] >= keys_bottom - 5.0)
+        n.kind == KEY
+            || (n.kind == BUTTON
+                && n.parent == 0
+                && (n.frame[1] >= keys_bottom - 5.0
+                    || n.traits & KEYBOARD_KEY != 0 && n.frame[1] + n.frame[3] > keys_bottom))
     };
-    // The keyboard's own bar (predictions, AutoFill's "Passwords") came as children of the app ending on the
-    // keyboard's top edge, with no field to tell them from an app's controls there; the runner reads the bar in the
-    // keyboard's window and leaves it out (iPhone 17 Pro Simulator, iOS 26.5, decision D322).
-    if let Some(frame) = keyboard
-        && nodes.iter().skip(1).any(|n| {
-            n.kind != KEY && !on_keyboard(n) && (n.frame[1] + n.frame[3] - frame[1]).abs() <= 1.0
-        })
-    {
+    // The keyboard's own bar (suggestions, AutoFill's "Passwords") comes as children of the app ending on the
+    // keyboard's top edge, and the runner reads it in the keyboard's window and leaves it out (iPhone 17 Pro
+    // Simulator, iOS 26.5, decision D322). Only a bar of word suggestions can be told from an app's controls there.
+    let on_the_edge: Vec<usize> = keyboard.map_or_else(Vec::new, |frame| {
+        (1..nodes.len())
+            .filter(|&i| {
+                let n = &nodes[i];
+                n.kind != KEY
+                    && !on_keyboard(n)
+                    && (n.frame[1] + n.frame[3] - frame[1]).abs() <= 1.0
+            })
+            .collect()
+    });
+    if on_the_edge.iter().any(|&i| {
+        let n = &nodes[i];
+        n.traits & SUGGESTION == 0 || n.id.is_some() || nodes.iter().any(|c| c.parent == i as i64)
+    }) {
         return Err(Unfit::Why(
             "something sits on the keyboard's top edge, where the keyboard's own bar and an app's controls look alike",
         ));
     }
+    let bar_top = on_the_edge
+        .iter()
+        .map(|&i| nodes[i].frame[1])
+        .min_by(f64::total_cmp);
     let mut out: Vec<Value> = Vec::with_capacity(nodes.len() + 1);
     let mut place = vec![0_i64; nodes.len()];
     let mut keyboard_at = None;
     for (i, n) in nodes.iter().enumerate() {
+        if on_the_edge.contains(&i) {
+            continue;
+        }
         if let Some(frame) = keyboard
             && keyboard_at.is_none()
             && on_keyboard(n)
@@ -644,6 +673,20 @@ pub fn translate(read: &Value) -> Result<Translated, Unfit> {
             );
             k.insert("f".into(), "vVe".into());
             out.push(Value::Object(k));
+            if let Some(top) = bar_top {
+                out.push(json!({
+                    "p": keyboard_at,
+                    "cls": "XCUIElementTypeOther",
+                    "id": "inputView",
+                    "b": [
+                        hundredths(frame[0]),
+                        hundredths(top),
+                        hundredths(frame[0] + frame[2]),
+                        hundredths(screen[1] + screen[3])
+                    ],
+                    "f": "vVe",
+                }));
+            }
         }
         let parent = if n.parent < 0 {
             -1
@@ -791,19 +834,75 @@ mod tests {
         nodes
     }
 
-    /// Seen on `pd-v3-demo` (decision D322): the keyboard's own bar, predictions and AutoFill, comes as children of
-    /// the app sitting on the keyboard's top edge, with nothing that tells it from the app's own controls.
+    fn suggestion(label: &str, x: f64) -> Value {
+        let mut n = node(0, 0, label, [x, 539.0, 133.0, 44.0]);
+        n["k"] = 0x2_2000_0000_u64.into();
+        n
+    }
+
+    /// The word suggestions on the keys, which the runner leaves out of the app's list: the keyboard reaches over
+    /// them (decisions D886, D894).
+    #[test]
+    fn the_keyboards_word_suggestions_are_left_out_and_the_keyboard_reaches_over_them() {
+        let mut nodes = vec![app(), node(0, 49, "", [32.0, 112.0, 338.0, 22.0])];
+        nodes.extend([("“he”", 0.0), ("hey", 133.0), ("he", 266.0)].map(|(l, x)| suggestion(l, x)));
+        let t = translate(&read("dev.phonedriver.testbed", with_keys(nodes))).unwrap();
+        assert!(!t.wire.to_string().contains("hey"), "{}", t.wire);
+        let tree = crate::map::raw_tree(
+            &t.wire,
+            phonedriver_core::geometry::Size { w: 400.0, h: 800.0 },
+        )
+        .unwrap();
+        let keyboard = tree
+            .windows
+            .iter()
+            .find(|w| w.kind == "input_method")
+            .unwrap();
+        assert_eq!(keyboard.bounds.y, 539.0);
+    }
+
+    /// On iOS 27.0 the keyboard's Emoji and Dictate started 5 points higher over its last keys than the rule that
+    /// put them under it allowed, and were listed as the app's (decision D894).
+    #[test]
+    fn a_button_with_the_keyboard_key_trait_under_the_keys_is_the_keyboards() {
+        let key_button = |label: &str, x: f64| {
+            let mut n = node(0, 9, label, [x, 745.0, 68.0, 55.0]);
+            n["k"] = 0x2_0000_0021_u64.into();
+            n
+        };
+        let nodes = vec![
+            app(),
+            key_button("Emoji", 8.0),
+            key_button("Dictate", 325.0),
+        ];
+        let t = translate(&read("dev.phonedriver.testbed", with_keys(nodes))).unwrap();
+        let tree = crate::map::raw_tree(
+            &t.wire,
+            phonedriver_core::geometry::Size { w: 400.0, h: 800.0 },
+        )
+        .unwrap();
+        assert!(
+            tree.nodes
+                .iter()
+                .all(|n| n.label.as_deref() != Some("Emoji")),
+            "{:?}",
+            tree.nodes
+        );
+    }
+
+    /// Seen on `pd-v3-demo` (decision D322): AutoFill's bar, like an app's own control there, comes as a child of the
+    /// app sitting on the keyboard's top edge, with nothing that tells the two apart.
     #[test]
     fn a_node_on_the_keyboards_top_edge_sends_the_screen_to_the_runner() {
         let field = node(0, 49, "", [32.0, 112.0, 338.0, 22.0]);
-        let predictions = vec![
-            node(0, 0, "“hello”", [0.0, 539.0, 133.0, 44.0]),
-            node(0, 0, "hey", [133.0, 539.0, 133.0, 44.0]),
-            node(0, 0, "he", [266.0, 539.0, 134.0, 44.0]),
+        let unmarked = vec![node(0, 0, "hey", [133.0, 539.0, 133.0, 44.0])];
+        let beside_a_control = vec![
+            suggestion("hey", 0.0),
+            node(0, 9, "Send", [350.0, 539.0, 36.0, 44.0]),
         ];
         let passwords = vec![node(0, 9, "Passwords", [30.0, 539.0, 342.0, 44.0])];
         let taller = vec![node(0, 9, "Use a suggestion", [30.0, 511.0, 342.0, 72.0])];
-        for bar in [predictions, passwords, taller] {
+        for bar in [unmarked, beside_a_control, passwords, taller] {
             let mut nodes = vec![app(), field.clone()];
             nodes.extend(bar);
             let r = read("dev.phonedriver.testbed", with_keys(nodes));

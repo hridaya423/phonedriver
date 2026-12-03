@@ -67,11 +67,14 @@ impl Rect {
         p.x >= self.x && p.y >= self.y && p.x <= self.x + self.w && p.y <= self.y + self.h
     }
 
+    /// Whether `other` lies in this rect, give or take what turning pixels into points rounds off: on a screen of
+    /// 2.625 pixels to the point, an element and a window that end on the same pixel column came out apart.
     pub fn contains(&self, other: Rect) -> bool {
-        other.x >= self.x
-            && other.y >= self.y
-            && other.x + other.w <= self.x + self.w
-            && other.y + other.h <= self.y + self.h
+        const ROUNDING: f32 = 0.01;
+        other.x >= self.x - ROUNDING
+            && other.y >= self.y - ROUNDING
+            && other.x + other.w <= self.x + self.w + ROUNDING
+            && other.y + other.h <= self.y + self.h + ROUNDING
     }
 }
 

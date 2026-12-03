@@ -70,6 +70,20 @@ impl Actor {
         }
     }
 
+    /// `started`, or when the device made a gesture it had held back: what the screen did before that is not the
+    /// gesture's doing, and the app's time to answer it begins there (decision D882).
+    fn since_the_touch(&mut self, started: Duration) -> Duration {
+        let Some(held) = self.device().ok().and_then(|d| d.gesture_held_until()) else {
+            return started;
+        };
+        let touched = self.now().saturating_sub(held.elapsed());
+        if touched <= started {
+            return started;
+        }
+        self.during.retain(|(at, _)| *at >= touched);
+        touched
+    }
+
     pub(super) async fn settle(&mut self, cfg: Config, started: Duration) -> State {
         self.settle_probing(cfg, started, false, None).await.0
     }
@@ -121,6 +135,7 @@ impl Actor {
         probe: bool,
         ready: Option<(&mut Session, &crate::wire::Next, bool)>,
     ) -> (State, Option<Probe>) {
+        let started = self.since_the_touch(started);
         let (mut fed, mut drawn) = (Vec::new(), Vec::new());
         let out =
             Box::pin(self.settle_reading(cfg, started, probe, ready, &mut fed, &mut drawn)).await;

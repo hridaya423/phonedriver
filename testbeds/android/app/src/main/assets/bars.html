@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Testbed bars</title></head>
+<body style="margin:0;height:200vh">
+<input aria-label="Open field" style="position:absolute;top:8vh;left:16px;width:260px;height:40px">
+<input aria-label="Under keys field" style="position:absolute;top:70vh;left:16px;width:260px;height:40px">
+<input aria-label="Under bar field" style="position:absolute;top:calc(100vh - 60px);left:16px;width:260px;height:40px">
+<div style="position:fixed;bottom:0;left:0;right:0;height:72px;background:#ffe3b0">
+<button style="height:72px;width:50%" onclick="log('tap','Home')">Home</button><button style="height:72px;width:50%" onclick="log('tap','Search')">Search</button>
+</div>
+<script>
+function log(kind, name, value) {
+  Testbed.log(JSON.stringify({ev: 'bars', kind: kind, name: name, value: value}));
+}
+document.querySelectorAll('input').forEach(function (i) {
+  i.addEventListener('input', function () { log('input', i.getAttribute('aria-label'), i.value); });
+});
+</script>
+</body>
+</html>

@@ -667,6 +667,35 @@ async fn a_lease_expires_after_ten_minutes_without_calls() {
     ok(&d, "y", "snapshot", json!({})).await;
 }
 
+/// A banner over a touch holds it back (decisions D357, D879). What the screen did meanwhile is not the app's answer:
+/// the wait for that starts when the touch is made, or the reply reads the app in the middle of its answer (D882).
+#[tokio::test(start_paused = true)]
+async fn a_tap_the_device_held_back_is_settled_from_when_it_was_made() {
+    let rows = |first: &str| tree(&[first, "Bread", "Milk", "Eggs", "Tea", "Rice"]);
+    let (source, fake) = FakeSource::with(vec![rows("Open")]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.hold_gestures(Duration::from_secs(2));
+    fake.on_gesture(move |_| Some(vec![rows("Sliding")]));
+    let feeder = fake.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        feeder.push_frame(big_frame(1));
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        feeder.push_frame(big_frame(2));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        feeder.set_trees(vec![rows("Opened")]);
+        feeder.push_frame(big_frame(3));
+    });
+    let r = ok(&d, "default", "act", tap_point(10.0, 10.0)).await;
+    assert!(
+        r["observation"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("Opened") && !t.contains("Sliding")),
+        "{r}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_settled_tap_reads_the_tree_while_the_screen_is_quiet_not_after_it() {
     let (source, fake) = FakeSource::with(vec![
@@ -9762,6 +9791,7 @@ struct Reel {
     tall: f32,
     strip: bool,
     stretch: f32,
+    page: bool,
     late: Mutex<Vec<(usize, f32)>>,
     drags: Mutex<usize>,
     at: Mutex<f32>,
@@ -9780,6 +9810,7 @@ impl Reel {
             tall,
             strip: false,
             stretch: 0.0,
+            page: false,
             late: Mutex::new(Vec::new()),
             drags: Mutex::new(0),
             at: Mutex::new(at),
@@ -9795,6 +9826,7 @@ impl Reel {
             tall: 80.0,
             strip: false,
             stretch,
+            page: false,
             late: Mutex::new(Vec::new()),
             drags: Mutex::new(0),
             at: Mutex::new(0.0),
@@ -9809,6 +9841,23 @@ impl Reel {
             tall: 80.0,
             strip: true,
             stretch: 0.0,
+            page: false,
+            late: Mutex::new(Vec::new()),
+            drags: Mutex::new(0),
+            at: Mutex::new(0.0),
+            pulled: Mutex::new(0.0),
+            shortest: Mutex::new(f32::MAX),
+        })
+    }
+
+    /// A web page over a fixed bar, whose fields have a hint and no label, far enough apart that no two show at once.
+    fn page() -> Arc<Reel> {
+        Arc::new(Reel {
+            rows: 3,
+            tall: 500.0,
+            strip: false,
+            stretch: 0.0,
+            page: true,
             late: Mutex::new(Vec::new()),
             drags: Mutex::new(0),
             at: Mutex::new(0.0),
@@ -9838,7 +9887,11 @@ impl Reel {
             r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#
                 .to_string(),
             format!(
-                r#"{{"p":0,"w":1,"n":"list","cls":"androidx.recyclerview.widget.RecyclerView","b":[0,100,360,700],"f":"vVeS","a":[{}]}}"#,
+                r#"{{"p":0,"w":1,"n":"list","cls":"{}","b":[0,100,360,700],"f":"vVeS","a":[{}]}}"#,
+                match self.page {
+                    true => "android.webkit.WebView",
+                    false => "androidx.recyclerview.widget.RecyclerView",
+                },
                 actions.join(",")
             ),
         ];
@@ -9851,9 +9904,27 @@ impl Reel {
             if to - from < 1.0 {
                 continue;
             }
-            nodes.push(format!(
-                r#"{{"p":1,"w":1,"n":"row{row}","cls":"android.widget.Button","text":"Row {row}","b":[0,{from},360,{to}],"f":"vVe","a":["tap"]}}"#
-            ));
+            nodes.push(match self.page {
+                true => format!(
+                    r#"{{"p":1,"w":1,"n":"row{row}","cls":"android.widget.EditText","hint":"Field {row}","b":[0,{from},360,{}],"f":"vVeE","a":["tap","set_text"]}}"#,
+                    to.min(from + 48.0)
+                ),
+                false => format!(
+                    r#"{{"p":1,"w":1,"n":"row{row}","cls":"android.widget.Button","text":"Row {row}","b":[0,{from},360,{to}],"f":"vVe","a":["tap"]}}"#
+                ),
+            });
+        }
+        if self.page {
+            let bar = nodes.len() - 1;
+            nodes.push(r#"{"p":1,"w":1,"n":"bar","cls":"android.view.View","b":[0,640,360,700],"f":"vVe"}"#.to_string());
+            for (i, name) in ["Home", "Account"].iter().enumerate() {
+                nodes.push(format!(
+                    r#"{{"p":{},"w":1,"n":"bar{i}","cls":"android.widget.Button","text":"{name}","b":[{},640,{},700],"f":"vVe","a":["tap"]}}"#,
+                    bar + 1,
+                    180 * i,
+                    180 * (i + 1)
+                ));
+            }
         }
         if self.strip {
             nodes.push(
@@ -10062,6 +10133,24 @@ async fn a_way_back_that_falls_far_short_is_measured_against_the_screens_the_loo
 /// Six drags of 80% show as much of a list as the eight of 60% that the first build made, and a miss on the
 /// testbed's 1,000 rows took 20.6 s with those eight, the drags back, and a look along the row of tabs after them
 /// (API 37 emulator).
+/// The testbed's web page over a fixed bar (API 37 emulator): the bar's buttons were the only rows with a name, so a
+/// look that had left the page at its end read them as not having moved and said it had gone back.
+#[tokio::test(start_paused = true)]
+async fn a_look_does_not_take_a_pages_fixed_bar_for_rows_that_stayed_put() {
+    let reel = Reel::page();
+    let (d, _fake, _home) = reel.daemon().await;
+    let e = err(&d, "default", "act", tap_text("Zebra")).await;
+    assert_eq!(e.data["code_name"], "not_found", "{e:?}");
+    let hint = e.data["hint"].as_str().unwrap();
+    assert!(reel.at() > 0.5, "{hint}");
+    assert!(
+        hint.starts_with(
+            "Scrolled down to the end without finding it. The screen is where that left it."
+        ),
+        "{hint}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_tap_on_text_gives_up_after_six_drags_and_names_the_scroll_that_looks_further() {
     let reel = Reel::with_strip(200);
