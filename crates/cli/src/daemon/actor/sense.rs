@@ -5,7 +5,7 @@ use phonedriver_core::taken;
 use phonedriver_core::text::fold;
 
 use super::*;
-use crate::watchphone::{Look, SenseParams, Sensed, Sighting};
+use crate::watchphone::{Look, SenseParams, Sensed, Sighting, Unheard};
 
 impl Actor {
     pub(super) async fn sense(&mut self, p: SenseParams) -> Result<Value, Error> {
@@ -59,6 +59,15 @@ impl Actor {
                 }
                 sensed.of = package.as_deref().map(name);
                 sensed.now_ms = up.now_ms;
+                sensed.withheld = up
+                    .withheld
+                    .iter()
+                    .filter(|_| package.is_none())
+                    .map(|w| Unheard {
+                        app: w.package.clone(),
+                        why: w.why(&name(&w.package)),
+                    })
+                    .collect();
                 sensed.seen = up
                     .notices
                     .into_iter()

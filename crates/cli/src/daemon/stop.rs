@@ -22,6 +22,7 @@ use phonedriver_core::geometry::{Point, Rect, Size};
 use phonedriver_core::network::{LogWait, LogWaited, NetworkView};
 use phonedriver_core::notice::Notices;
 use phonedriver_core::raw::RawTree;
+use phonedriver_core::render::app_label;
 use phonedriver_core::settings::{SettingOp, SettingReply};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -260,7 +261,8 @@ impl Stops {
 }
 
 /// A device that refuses every input once its device is stopped. Reads go on, so a call that was running can still
-/// say what the screen shows.
+/// say what the screen shows. Every device of the daemon's is one, so an app's name is made safe to print here, where it
+/// comes in (decision D991).
 pub struct Stoppable {
     inner: Arc<dyn Device>,
     stops: Arc<Stops>,
@@ -461,7 +463,11 @@ impl Device for Stoppable {
         self.inner.clipboard(op).await
     }
     async fn apps(&self) -> Result<Vec<App>> {
-        self.inner.apps().await
+        let mut apps = self.inner.apps().await?;
+        for app in &mut apps {
+            app.name = app_label(&app.name, &app.id.0);
+        }
+        Ok(apps)
     }
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
         self.gate()?;

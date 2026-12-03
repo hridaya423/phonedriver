@@ -153,6 +153,10 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-03, D942 and D943: `off_screen` gained `hid_keyboard`, a flag, and `not_found` gained `held`, the rendered line of a text field whose value is the missed text; it leaves through `Daemon::call` and its mask like `similar`. A password field is never matched (`daemon::a_miss_on_text_a_field_holds_names_the_field`). The property's taps by label reach a note field's text, so a held line can repeat it; `--test all secret_property::` ran in the whole run on both machines. The sync commit is not moved.
 
+2026-12-03, an addition read again after its tap (D959, the `Type` arm of `act_now`): a secret is still set on the field as one value, now built from what the field read after the tap, and a plain addition on a Simulator takes the same route without the secret flag. The new refusal is a fixed sentence and a ref; the new hint quotes nothing. Live on a Simulator, the closed-bar secret append left no 4-character piece in a reply or a file of the home.
+
+2026-12-03, watch-phone forgery fixes (D991 to D998): `secrets.rs` masks the form `render::escaped` writes, which a quoted string, a snapshot and a comparison now use, so a secret with a tab or a direction character is not printed by being escaped (unit test `a_secret_with_a_tab_or_a_direction_mark_is_masked_as_a_quoted_string_writes_it`); app names are quoted where they enter the daemon (`daemon/stop.rs`), and `--json` output passes `render::json_safe` after the mask. On win-pc at 7b99bfca: `secret_property::` and `--lib secrets` passed, B1 failed three of the four as it should. The sync commit is not moved.
+
 ## Run
 
 ```

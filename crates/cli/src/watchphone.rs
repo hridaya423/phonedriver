@@ -2,7 +2,7 @@
 //! person's each time the condition comes true. Looking is the daemon's `sense` read; deciding that something is new
 //! is here.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use phonedriver_core::notice::Notice;
-use phonedriver_core::render::{plural, quote};
+use phonedriver_core::render::{json_safe, plural, quote};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
@@ -79,40 +79,52 @@ pub struct Sensed {
     /// The device could not say, so this look counts for nothing.
     pub unread: bool,
     pub seen: Vec<Sighting>,
+    /// The apps a look at every notification cannot hear.
+    #[serde(default)]
+    pub withheld: Vec<Unheard>,
 }
 
-type Identity = (String, u64, Option<String>, Option<String>);
-
-/// An ongoing notification (a download, a call) rewrites itself, so it is new once; any other is new again with
-/// another time or other words.
-fn identity(s: &Sighting) -> Identity {
-    match s.ongoing {
-        true => (s.key.clone(), 0, None, None),
-        false => (s.key.clone(), s.posted_ms, s.title.clone(), s.text.clone()),
-    }
+/// An app with notifications up whose words are withheld (decision D858).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unheard {
+    pub app: String,
+    pub why: String,
 }
 
 /// Tells what is new from one look to the next, so a condition fires once each time it comes true.
 #[derive(Debug, Default)]
 pub struct Edges {
-    up: Option<HashSet<Identity>>,
+    began_ms: Option<u64>,
+    /// Every post seen, by its key and the time the device gave it.
+    had: HashSet<(String, u64)>,
+    /// The keys up at the last look, each with its app.
+    up: HashMap<String, String>,
     armed: Option<bool>,
     missed: u32,
     seen_at: Option<Instant>,
 }
 
 impl Edges {
-    /// The notifications of this look that were not up at the last one, oldest first. What is up at the first look is
-    /// not new.
-    pub fn notices(&mut self, seen: &[Sighting]) -> Vec<Sighting> {
-        let new = self.up.as_ref().map_or_else(Vec::new, |was| {
-            seen.iter()
-                .rev()
-                .filter(|s| !was.contains(&identity(s)))
-                .cloned()
-                .collect()
-        });
-        self.up = Some(seen.iter().map(identity).collect());
+    /// The notifications of this look that were posted since the first one and have not been seen, oldest first. A post
+    /// is new once, however often it leaves the list and comes back: on Android 8 and 9 one app can have another's
+    /// notifications withheld and then listed again (decision D994). An ongoing notification (a download, a call) posts
+    /// itself over and over, so it is new only when its key was not up.
+    pub fn notices(&mut self, sensed: &Sensed) -> Vec<Sighting> {
+        let first = self.began_ms.is_none();
+        let began = *self.began_ms.get_or_insert(sensed.now_ms);
+        let mut new = Vec::new();
+        for s in sensed.seen.iter().rev() {
+            let unseen = self.had.insert((s.key.clone(), s.posted_ms));
+            let rewritten = s.ongoing && self.up.contains_key(&s.key);
+            if !first && unseen && s.posted_ms >= began && !rewritten {
+                new.push(s.clone());
+            }
+        }
+        // Whether a withheld app's notifications are still up cannot be told, so they count as up.
+        self.up
+            .retain(|_, app| sensed.withheld.iter().any(|w| w.app == *app));
+        self.up
+            .extend(sensed.seen.iter().map(|s| (s.key.clone(), s.app.clone())));
         new
     }
 
@@ -311,6 +323,24 @@ fn print(line: &str) {
     let _ = out.flush();
 }
 
+fn print_event(event: &Value) {
+    print(&json_safe(&event.to_string()));
+}
+
+/// Says each app that has become one the watch cannot hear since the last look: it is never passed off as silent.
+fn say_unheard(sensed: &Sensed, said: &mut HashSet<String>, json_out: bool) {
+    for w in &sensed.withheld {
+        if said.contains(&w.app) {
+            continue;
+        }
+        match json_out {
+            true => print_event(&json!({"event": "withheld", "app": w.app, "why": w.why})),
+            false => print(&format!("withheld · {} · nothing of it fires", w.why)),
+        }
+    }
+    *said = sensed.withheld.iter().map(|w| w.app.clone()).collect();
+}
+
 fn watching_line(look: &Look, first: &Sensed, run: &str) -> String {
     let of = first.of.as_deref();
     let (what, already) = match look {
@@ -406,9 +436,7 @@ async fn run_each(
         progress.running.store(0, Ordering::SeqCst);
         if let Some(failed) = failed {
             match json_out {
-                true => {
-                    print(&json!({"event": "failed", "n": firing.n, "why": failed}).to_string())
-                }
+                true => print_event(&json!({"event": "failed", "n": firing.n, "why": failed})),
                 false => print(&format!("firing {}: {} {failed}", firing.n, args.run)),
             }
         }
@@ -501,14 +529,16 @@ impl Watched {
         let one_miss_tells = matches!(watched, Look::App(_));
         let notifications = matches!(watched, Look::Notification(_));
         if notifications {
-            edges.notices(&first.seen);
+            edges.notices(&first);
         } else {
             edges.level(&first, Instant::now(), one_miss_tells);
         }
         match json_out {
-            true => print(&json!({"event": "watching", "device": id, "on": args.on}).to_string()),
+            true => print_event(&json!({"event": "watching", "device": id, "on": args.on})),
             false => print(&watching_line(&watched, &first, &args.run)),
         }
+        let mut unheard = HashSet::new();
+        say_unheard(&first, &mut unheard, json_out);
         self.watching = true;
         let kind = match watched {
             Look::Notification(_) => "notification",
@@ -538,8 +568,9 @@ impl Watched {
                 sensed => sensed?,
             };
             unanswered = None;
+            say_unheard(&sensed, &mut unheard, json_out);
             let new = match notifications {
-                true => edges.notices(&sensed.seen),
+                true => edges.notices(&sensed),
                 false => edges
                     .level(&sensed, Instant::now(), one_miss_tells)
                     .into_iter()
@@ -558,7 +589,7 @@ impl Watched {
                     found,
                 };
                 match json_out {
-                    true => print(&firing.event().to_string()),
+                    true => print_event(&firing.event()),
                     false => print(&firing.line(sensed.now_ms)),
                 }
                 let _ = firings.send(firing);
@@ -611,7 +642,7 @@ pub async fn run(
             None => Ok(stopped.to_string()),
             Some(failed) => {
                 stopped["error"] = json!(failed.message());
-                print(&stopped.to_string());
+                print_event(&stopped);
                 Err(failed)
             }
         };
@@ -664,44 +695,69 @@ mod tests {
         found.into_iter().filter_map(|s| s.text).collect()
     }
 
+    fn listed(seen: &[Sighting]) -> Sensed {
+        Sensed {
+            now_ms: 100,
+            seen: seen.to_vec(),
+            ..Sensed::default()
+        }
+    }
+
     #[test]
     fn what_is_up_at_the_first_look_never_fires_and_each_new_notification_fires_once() {
         let mut edges = Edges::default();
-        let old = notice("a", "old", 1);
-        assert!(edges.notices(std::slice::from_ref(&old)).is_empty());
-        let two = [
-            notice("c", "second", 3),
-            notice("b", "first", 2),
-            old.clone(),
-        ];
+        let old = notice("a", "old", 90);
+        assert!(
+            edges
+                .notices(&listed(std::slice::from_ref(&old)))
+                .is_empty()
+        );
+        let two = listed(&[notice("c", "second", 103), notice("b", "first", 102), old]);
         assert_eq!(texts(edges.notices(&two)), ["first", "second"]);
         assert!(edges.notices(&two).is_empty());
         assert!(edges.notices(&two).is_empty());
     }
 
     #[test]
-    fn a_notification_posted_again_under_its_key_fires_again_and_so_does_one_that_left_and_came_back()
-     {
+    fn a_post_fires_once_however_often_it_leaves_the_list_and_comes_back() {
         let mut edges = Edges::default();
-        edges.notices(&[]);
-        assert_eq!(texts(edges.notices(&[notice("a", "one", 1)])), ["one"]);
-        assert_eq!(texts(edges.notices(&[notice("a", "two", 2)])), ["two"]);
-        assert_eq!(texts(edges.notices(&[notice("a", "two", 3)])), ["two"]);
-        assert!(edges.notices(&[]).is_empty());
-        assert_eq!(texts(edges.notices(&[notice("a", "two", 3)])), ["two"]);
+        edges.notices(&listed(&[]));
+        let mut fired = |seen: &[Sighting]| texts(edges.notices(&listed(seen)));
+        assert_eq!(fired(&[notice("a", "one", 101)]), ["one"]);
+        assert_eq!(fired(&[notice("a", "two", 102)]), ["two"]);
+        assert_eq!(fired(&[notice("a", "two", 103)]), ["two"]);
+        assert!(fired(&[]).is_empty());
+        assert!(fired(&[notice("a", "two", 103)]).is_empty());
+        assert!(
+            fired(&[notice("v", "from before the watch", 99)]).is_empty(),
+            "up when the watch began, and withheld then"
+        );
     }
 
     #[test]
-    fn an_ongoing_notification_that_rewrites_itself_fires_once() {
+    fn an_ongoing_notification_that_rewrites_itself_fires_once_and_again_when_it_comes_anew() {
         let mut edges = Edges::default();
-        edges.notices(&[]);
+        edges.notices(&listed(&[]));
         let at = |text: &str, posted_ms| Sighting {
             ongoing: true,
             ..notice("dl", text, posted_ms)
         };
-        assert_eq!(texts(edges.notices(&[at("10 %", 1)])), ["10 %"]);
-        assert!(edges.notices(&[at("20 %", 2)]).is_empty());
-        assert!(edges.notices(&[at("30 %", 3)]).is_empty());
+        let withheld = Sensed {
+            withheld: vec![Unheard {
+                app: "com.chat".into(),
+                why: String::new(),
+            }],
+            ..listed(&[])
+        };
+        assert_eq!(texts(edges.notices(&listed(&[at("10 %", 101)]))), ["10 %"]);
+        assert!(edges.notices(&listed(&[at("20 %", 102)])).is_empty());
+        assert!(edges.notices(&withheld).is_empty());
+        assert!(edges.notices(&listed(&[at("30 %", 103)])).is_empty());
+        assert!(edges.notices(&listed(&[])).is_empty());
+        assert_eq!(
+            texts(edges.notices(&listed(&[at("again", 104)]))),
+            ["again"]
+        );
     }
 
     fn look(there: bool) -> Sensed {

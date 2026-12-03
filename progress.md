@@ -9536,6 +9536,16 @@ Whole runs on `c82aa21b` (D950 with local v0.2.0 `895a7bde` merged): win-pc `-p 
 - **Left on the Honor X8:** the updated testbed, the Settings search history entry named above, and probably test strings in the keyboard's clipboard suggestions. Daemon stopped, agent jar and its two marker files removed, home screen in front, upright.
 - **Gates for D939** (win-pc): `cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0; the same for `-p phonedriver --no-default-features` exit 0; `cargo test --locked -p phonedriver-android --lib` 244 passed, 0 failed, 1 ignored; `cargo fmt --all --check` clean. No whole run here.
 
+## 2026-12-03: hunt-android round 10 (emulator-5562, API 37)
+
+- **Compose `snapshot --source`** (testbed `compose`, `treecompose`; build of v0.2.0 `11aa1030`): lines held with a focused field, after typing, after a scroll and across a recomposition. No fault seen.
+- **`--append` to a focused field (D947)** on a local page in Chrome: textarea, contenteditable, email, `maxlength`, emoji, a reformatting field and an empty field with a hint all took the text after their last character.
+- **Covered elements (D951)** (build of `bff2ede8`): 127 taps by ref on 25 testbed tabs and 22 on the Flutter and React Native testbeds, then taps by name on those two and 7 tabs. The refusals were the guard's and the covered buttons the testbed plants, apart from two script errors (refs and switch values that were gone or not names). A Settings sweep was not valid (the script left Settings on its search) and says nothing.
+- **Chrome number input:** `type` answers `NOT verified` with the label as the field's text while the page logs the typed value. The same on 0.1.8, so not new in 0.2.0. Written as a limit; not fixed.
+- Also seen, not chased: a `type` with no target into a field whose caret is not at the end lands at the caret and answers `NOT verified`.
+- emulator-5562 left `adb devices` while it was being tidied, with no crash record; restarted with `pdv2 emu restart`.
+
+
 ## hunt-ios round 23: popups close by name; D952 run live (D953, 2026-12-03, branch v7/hunt-ios)
 
 Done. (1) `tap "dismiss popup"` on an iOS sheet or popover goes to the far left edge, above or below what the popup lists (`core::aim::beside_popup`, D953); it aimed at the middle and the popup stayed. (2) The hint for a covered target says to close the cover where nothing scrolls. New testbed screen: iOS `-tab offers`.
@@ -9558,6 +9568,38 @@ On the test iPhone (13 Pro Max, iOS 27.0.1, cable, nothing installed but the tes
 - D925 against `e72e45c7`, judged by the testbed's log: D925 20 of 20 steps exactly right, v0.2.0 14 of 14; focused filled replace or `clear` tapped 0 of 10 against 8 of 8, median 3.22 s against 7.08 s. The sitting ended on v0.2.0's `clear` in the second round: `focus moved to the home screen; nothing more was sent`, and the phone showed "Face Not Recognised"; nothing was touched after it.
 - The phone had no free storage: the testbed would not reinstall (1.4 MB free of the 2.7 MB needed). A Release build of it (668 KB) did, with its log also written to stdout for this sitting (not committed) and read through `devicectl ... launch --console`, because copying the log file from the phone timed out. The testbed's earlier log went with the reinstall.
 - Not done: the stuck-Shift count on the Simulator.
+
+**2026-12-03, matching stops at the deadline; Compose lines switched off for 0.2.0 (D899, D908 amended).** Branch v5/match-deadline from v0.2.0 11aa1030.
+
+*Timing fix.* CI run 47154480646 failed `sight::a_source_read_slow_to_match_ends_within_the_limit_and_the_device_answers_after` on all three systems: the snapshot answered at 5 s, but matching went on in `spawn_blocking` and the next call waited for a core. `sight::annotate` now takes the deadline (`Before.began + SIGHT_LIMIT`) and returns `None` once it passes; `sight_then` hands it to the work. Test and bounds unchanged. Proof on win-pc's WSL Ubuntu with the test binary pinned to core 0 (`taskset -c 0`) beside busy loops on the same core: v0.2.0 code, 1 busy loop: 2 of 5 failed; 2 busy loops: 10 of 10 failed. This code, 1 busy loop: 20 of 20 passed, 5.29 to 5.47 s; 2 busy loops: 17 of 20 passed, 3 failed (one at 9.99 s, two "the device answers again at once"), the snapshot's own work on 2,000 elements outside matching. A smaller screen with more calls (1,000 and 60,000) passed on the old code as well (10 of 10 under 2 busy loops), so the test keeps its merged size. Mini: the test passed 3 of 3 (5.91 s), core `sight::` 12/12, daemon `sight::` 14/14, android `native::` 9/9.
+
+*Compose fallback.* Re-check 3 found wrong lines with nothing recomposing on screens that move by themselves (74 of 857 on 1.12.1, 76 of 784 on 1.9.4). The accessibility tree can lag a whole row and land on the neighbour's boxes, so no geometry check sees it; the real fix (each call's drawn text from the semantics tree, compared with the element's) did not fit before 19:30. Handed in the fallback: `native::COMPOSE_LINES = false`. A Compose app gets its layout lines only, with the closing line `Compose source lines are not in this release, so a layout view with no id is left out: it may be a Compose node`; `launch --source` is refused on Android. Flutter, React Native and layout lines unchanged. CHANGELOG, reference, `launch --source` help and D908 say so. Not run live on the emulator.
+
+*Checks.* `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo clippy --locked -p phonedriver --no-default-features --all-targets -- -D warnings` clean on the mini; `cargo fmt --all --check` clean. Whole runs skipped (owner's deadline). Guard and secrets paths not touched.
+
+**2026-12-03, combined run before the last fixes** (hunt-ios rounds 22 to 24, D939 and the Honor proofs, coredevice-8, the cover hint) on aa71f291: `bash .context/v2/farm-test.sh pre1930`: win-pc 2,915 passed, 0 failed (both clippys, SDK tools 4/0, sdk-ts 59/0, sdk-py 60); mini 2,520 passed, 0 failed, clippy clean; packaging 20/0; fmt clean. Merged after it: D925 (agent: ios lib 356/0, daemon 425/0, both clippys) and the Compose deadline with Compose source lines switched off for 0.2.0 (agent: sight and native tests, both clippys); the final combined run covers them.
+
+## 2026-12-03: beam B1, an addition through Safari's closed address bar (branch v5/beam-append, D959)
+
+`type --append` into the closed bar left only the typed text in the field and answered `verified`. The field is now read again after the tap, a Simulator's append into a native field is set on the field as the old text and the new, a field its tap changed gets nothing where that cannot be done, and an addition is verified only as old text then new.
+
+Red then green. win-pc, first six `opened_fields::` tests against the code before: 6 failed, 1 control passed (`left: "ZZ"`; `verified: true` for a replaced address). Mac mini, one iOS 26.5 Simulator this run created and deleted, closed bar, a local server counting what arrived. Before (v0.2.0 e72e45c7): 100 and 633 characters, `verified: true`, the field read 2 characters; `--submit` never reached the server; the `--secret` form was refused (`could not be set`). After (the branch, 4f9bc35f): 100 characters, plain verified with the server asked for the address and `ZZ`; `--submit` the same request; `--secret` verified, asked for the address and the secret. 633 characters, all three refused, 0 requests, the field kept, Enter then asked for all of it. No 4-character piece of the secret in 50 replies or in the home's files (the runner's build folder left out).
+
+Tried and dropped: moving the caret. Through the runner, left, right and down arrows, with and without Command, and one or two taps at the field's end left Safari's selection as it was.
+
+Not run: a physical device, Chrome's omnibox on Android, an already opened and selected field live (the fake device holds it).
+
+Checks on ec106552, Mac mini (win-pc had no build slot for 30 minutes): targeted `phonedriver --test all -- append type secret opened_fields cut_values daemon:: beam:: set::` 586 passed, 0 failed, 11 ignored; `--lib` of `phonedriver` 439 and `phonedriver-ios` 378 passed; `breaks.py B10` failed `secret_property::` as it should (3 of 4); workspace clippy and `-p phonedriver --no-default-features` clippy `-D warnings` clean.
+
+The same checks on bfde6c0d (local v0.2.0 68464f5a merged), Mac mini: 586 passed, 0 failed, 11 ignored; `--lib` 439 and 379 passed; both clippys and `cargo fmt --all --check` clean.
+
+**2026-12-03, macOS CI timing tests measured against themselves (D899).** Branch v5/ci-mac from v0.2.0 0962eac1. CI run 47177666126 (macos-latest) failed the growth test (43 ms for 2,500, 1.61 s for 10,000) and the slow-match test ("the device answers again at once").
+
+*Growth.* The mini shows no superlinear step on macOS: 10 interleaved rounds, 2,500 groups 8.15 to 18.2 ms (fastest 8.15), 10,000 groups 36.5 to 37.8 ms (fastest 36.5), 4.5 times. The test now runs small and large in turns, 5 rounds, and compares the fastest of each; the factor stays under 8. Starved on win-pc's WSL (core 0, 2 busy loops, 20 runs): new 20 passed, old 20 passed. A steady load slows both sizes alike, so this setup does not reproduce CI's failure; the change guards against a neighbour that loads the runner during only the large runs.
+
+*Slow match.* The plain snapshot after the limit is held to the same snapshot's time taken before the source read (after one warm-up snapshot), plus 1 s, instead of a fixed 2 s. Starved, 20 runs each on this code: new test 20 passed, 0 failed; the merged test 10 passed, 10 failed ("the device answers again at once"). Under starvation the plain snapshot is slow before the read as well, so nothing holds the actor after the deadline. Mini: 3 of 3 passed (6.59 s), android `compose::` 17 passed.
+
+*Checks.* Both clippys clean on the mini; `cargo fmt --all --check` clean.
 
 ## 2026-12-03: fresh-Android findings (D976 to D989), branch v6/fresh-android-fix
 
