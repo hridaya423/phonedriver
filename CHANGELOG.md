@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`ghost` says what it could not watch after a touch it did not save** (D885): an app that crashed after such a touch left the result at `0 findings` with no gap named.
 - **A refused `profile new` reads as a sentence** (Android, D884): the reason Android gave came with `Error: android.os.ServiceSpecificException:` in front of it.
 - **`type --into` and `clear` reach a field half under a system bar** (Android, D833): both tapped the field's middle, under the status bar or on the navigation bar, and refused (`did not take focus`, `another app took the screen`). The tap now keeps out of the gesture areas as `tap` does.
 - **A blinking text cursor no longer fails `replay --screens`** (D854, Android): the focused field's cursor is painted over in the picture that drew it, and the step's line says `caret`.

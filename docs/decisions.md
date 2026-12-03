@@ -9397,3 +9397,14 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Not changed.** The refused lane stays leased to the session, with its hidden display, until `release` or the lease lapses, as after any other refused call on a lane.
 
 **Proof.** `-p phonedriver-android --lib profile::` with the fake saying what API 37 says, 2 red, then 8 passed. Live, API 37, the build before and after: the clone refusal and the both-slots refusal read `… profile: Cannot add more …`.
+
+## D885. A ghost says it did not watch what a lost touch led to (2026-12-03, amends D811 and D230)
+
+**Observed** (API 37 emulator, round 4). A touch on Crash at the console's last pixel was not saved (D811), the app crashed, and `ghost --stop` said `0 findings` with nothing about the gap but the `not saved` line among the steps.
+
+**Choice.** Any touch a ghost cannot save adds `not watched: what a touch that was not saved led to, a crash included` to its result.
+
+**Rejected.** A finding with no step for a crash read at the end: a finding names the step that led to it, and D811 holds that what follows a lost touch is no earlier step's.
+
+**Proof.** `--test all ghost::what_follows_a_touch_that_could_not_be_placed_is_no_earlier_steps`, red then green.
+
