@@ -9123,3 +9123,9 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 
 - Red on the Mac mini, unfixed tree: `adb_fake_server::an_install_the` 54 of 200 runs passed (ten at a time), with GitHub's message; `wireless::tests::a_failing_adb_ends` 168 of 200.
 - After: each of the three install tests and the pairing test 200 of 200 alone and 200 of 200 ten at a time (Mac mini). win-pc: `cargo test -p phonedriver-android` 233 and 27 passed, 40 ignored; `-p phonedriver --lib wireless::` 11 passed; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean.
+
+## 2026-12-03: `hunt-android` round 6 (a), API 26 `press lock` (D888)
+
+- Reproduced on the API 26 emulator, booted in a locked shared slot and put back after: `press volume-up`, `press lock` answered `another app (unknown) is over the screen`; its trace showed the volume panel's window in the read taken with the screen off.
+- Test `trace::nothing_is_claimed_to_hide_or_cover_a_screen_that_is_off`: red on win-pc (`pressed lock · another app (unknown) is over the screen`, `secure content hidden`), green with the fix (16 `trace::` tests, win-pc; 34 `profiles::`, `trace::` and `phonedriver-core` 450 + 7 on the Mac mini).
+- Not yet run: the live check on API 26. win-pc's emulators stopped booting before it, and the machine was rebooted.

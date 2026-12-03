@@ -854,6 +854,9 @@ async fn next_signal(live: &mut Option<Live>) -> Signal {
 /// from its pixels either (a game, a canvas, or a host with no text recognition).
 /// A snapshot of a screen that is off has no picture to fall back on (decision D580).
 const DARK_SCREEN: &str = "hint: the screen is off, so there is nothing to list; any action wakes it first, such as `press home`";
+/// Android 8 goes on listing the app's elements once the screen is off (decision D888).
+const LISTED_IN_THE_DARK: &str =
+    "hint: the screen is off; any action wakes it first, such as `press home`";
 
 fn nothing_to_act_on(s: &Session) -> bool {
     s.last.as_ref().is_some_and(|last| {
@@ -1583,6 +1586,11 @@ impl Actor {
         seen.is_some_and(|at| s.opened.is_none_or(|opened| at >= opened))
     }
 
+    fn shown_screen_off(&self) -> bool {
+        let shown = self.shown.lock().unwrap_or_else(|e| e.into_inner());
+        shown.as_ref().is_some_and(|tree| tree.screen_off)
+    }
+
     async fn dispatch(&mut self, s: &mut Session, call: Call) -> Result<Value, Error> {
         s.opened.get_or_insert_with(Instant::now);
         if !self.env_checked && !matches!(call, Call::Env(_)) && self.device().is_ok() {
@@ -1596,6 +1604,9 @@ impl Actor {
                     seen.empty = false;
                     seen.text.push('\n');
                     seen.text.push_str(DARK_SCREEN);
+                } else if self.shown_screen_off() {
+                    seen.text.push('\n');
+                    seen.text.push_str(LISTED_IN_THE_DARK);
                 }
                 to_value(seen)
             }

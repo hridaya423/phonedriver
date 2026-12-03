@@ -10242,6 +10242,7 @@ async fn a_tap_on_text_a_pager_does_not_show_leaves_the_pager_alone() {
 async fn a_screen_an_app_gave_no_elements_for_says_why_once_for_each_app() {
     use phonedriver_core::raw::{RawWindow, Unread};
     let unread = |package: &str, why: Unread| RawTree {
+        screen_off: false,
         windows: vec![RawWindow {
             title: None,
             id: 0,

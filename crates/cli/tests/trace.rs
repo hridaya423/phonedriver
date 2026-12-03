@@ -170,6 +170,40 @@ fn a_claim_that_a_window_is_over_the_screen_is_traced_with_the_window_list() {
     })
 }
 
+/// A screen that is off draws every window black and has nothing over it. On API 26 the volume panel was still
+/// listed, its package gone, in the read after `press lock` (D888).
+#[test]
+fn nothing_is_claimed_to_hide_or_cover_a_screen_that_is_off() {
+    run(async {
+        let home = tempfile::tempdir().unwrap();
+        let mut off = under_a_window_with_no_package();
+        off.screen_off = true;
+        let fake = Arc::new(FakeDevice::new(vec![off]));
+        fake.set_secure_hidden(true);
+        let d = Daemon::with_trace(
+            Arc::new(OneDevice(fake)),
+            Config {
+                home: home.path().to_path_buf(),
+            },
+            TraceOptions::default(),
+        );
+        let lock = json!({"action": {"kind": "press", "key": "lock"}});
+        let r = d.call("s", "act", lock).await.unwrap();
+        let summary = r["summary"].as_str().unwrap();
+        assert!(!summary.contains("over the screen"), "{r}");
+        let r = d.call("s", "snapshot", json!({})).await.unwrap();
+        let text = r["text"].as_str().unwrap();
+        assert!(!text.contains("secure content hidden"), "{text}");
+        assert!(
+            text.contains("hint: the screen is off; any action wakes it first"),
+            "{text}"
+        );
+        for line in lines(home.path()) {
+            assert!(line.get("claims").is_none(), "{line}");
+        }
+    })
+}
+
 /// So is a claim that a secure window hid its pixels, with the video frame the claim read (D779).
 #[test]
 fn a_claim_of_hidden_secure_content_is_traced_with_the_windows_and_the_frame() {

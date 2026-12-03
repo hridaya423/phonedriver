@@ -9567,3 +9567,13 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Rejected.** A client with no limit for tests: a way to switch the limit off that only tests would use. Waiting the 10 s and 30 s out: 40 s on every run.
 
 **Proof.** Mac mini: each of the three install tests and the pairing test passed 200 of 200 alone and 200 of 200 ten at a time. `-p phonedriver-android` 260 passed, 0 failed, 40 ignored, and `-p phonedriver --lib wireless::` 11 passed (win-pc); workspace clippy is clean.
+
+## D888. A screen that is off is claimed to hide nothing and to have nothing over it (2026-12-03)
+
+**Found.** On the API 26 emulator (lock screen disabled), `press volume-up` and then `press lock` answered `ok pressed lock · another app (unknown) is over the screen`, in another run `(System UI)`, and a `snapshot` after any `press lock` said `secure content hidden` of the home screen.
+
+**Cause.** Android 8 goes on listing the app's windows with the screen off. The volume panel was still listed while it closed, once without its package. A screen that is off draws every window black, which `secure content hidden` is read from.
+
+**Choice.** The agent's `tree` reply carries `off: true` while the phone's own screen is off, except on a hidden display, which draws without it. On such a tree nothing is claimed to lie over the app or to be hidden, and a `snapshot` that lists elements adds `hint: the screen is off; any action wakes it first, such as `press home``.
+
+**Rejected.** Dropping the claim for `press lock` alone: the `snapshot` after it was as wrong. Ignoring windows with no package: a real overlay can have none (D777). Asking for the screen's state in a second request on every claim.
