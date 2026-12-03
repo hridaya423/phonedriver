@@ -61,6 +61,11 @@ fn first_line(said: &str) -> &str {
         .unwrap_or("nothing")
 }
 
+fn why_not(said: &str) -> &str {
+    let line = first_line(said);
+    line.split_once("Exception: ").map_or(line, |(_, why)| why)
+}
+
 fn refused(detail: String) -> Error {
     Error::Refused { detail }
 }
@@ -166,7 +171,7 @@ async fn create<F: Fn(String) -> R, R: Future<Output = Result<String>>>(
     {
         return Err(refused(format!(
             "Android would not make a clone profile: {}. A device holds one; one made by something else stays that thing's to remove",
-            first_line(&said)
+            why_not(&said)
         )));
     }
     let said = ask("--managed").await?;
@@ -192,7 +197,7 @@ async fn create<F: Fn(String) -> R, R: Future<Output = Result<String>>>(
         .collect();
     Err(refused(format!(
         "Android would not make another profile: {}. A device holds one clone and one work profile, and phonedriver's here: {}. {} removes one",
-        first_line(&said),
+        why_not(&said),
         lanes.join(" and "),
         removals.join(" or ")
     )))
@@ -318,7 +323,7 @@ mod tests {
                     let refused = (self.clone_refused && flags == "1010")
                         || users.iter().any(|(_, _, f)| *f == flags);
                     if refused {
-                        "Error: android.os.ServiceSpecificException: Cannot add more profiles (code 6)\n"
+                        "Error: android.os.ServiceSpecificException: Cannot add more users of type android.os.usertype.profile.MANAGED. Maximum number of that type already exists. (code 6)\n"
                             .into()
                     } else {
                         let id = users.iter().map(|(id, ..)| *id).max().unwrap_or(0).max(9) + 1;
@@ -352,6 +357,16 @@ mod tests {
                 .filter(|c| c.starts_with(start))
                 .count()
         }
+    }
+
+    fn said_why_without_the_exception(e: &str) {
+        assert!(
+            e.contains(": Cannot add more users of type")
+                && e.contains("(code 6)")
+                && !e.contains("Exception")
+                && !e.contains("Error:"),
+            "{e}"
+        );
     }
 
     fn apps() -> Vec<AppId> {
@@ -437,7 +452,7 @@ mod tests {
             .await
             .unwrap_err()
             .to_string();
-        assert!(e.contains("code 6"), "{e}");
+        said_why_without_the_exception(&e);
         assert!(
             e.contains("phonedriver profile rm --device emulator-5554+b")
                 && e.contains("phonedriver profile rm --device emulator-5554+c"),
@@ -484,7 +499,7 @@ mod tests {
             .await
             .unwrap_err()
             .to_string();
-        assert!(e.contains("code 6"), "{e}");
+        said_why_without_the_exception(&e);
         assert_eq!(phone.ran("pm create-user"), 1);
     }
 

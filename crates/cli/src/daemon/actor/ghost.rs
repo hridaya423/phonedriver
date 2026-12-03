@@ -461,6 +461,11 @@ impl Actor {
 }
 
 impl Watch {
+    pub(super) fn lost_a_touch(&mut self) {
+        self.missing
+            .insert("what a touch that was not saved led to, a crash included".into());
+    }
+
     fn saw(&mut self, signal: &'static str) {
         if !self.signals.contains(&signal) {
             self.signals.push(signal);

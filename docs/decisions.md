@@ -9442,6 +9442,48 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Limits.** Android only: an iOS caret is not named. A field that gives no places for its characters is not painted; web page and Flutter fields were not tried, nor a right-to-left field. A difference narrower than the strip and lying wholly under it is hidden. In an empty field any single upright mark up to 8 pixels wide counts as the caret. A screen kept by an earlier version records no caret and is painted at the replay's.
 
+## D833. The tap that focuses a field for `type --into` and `clear` keeps out of the gesture areas (2026-12-03, amends D264)
+
+**Asked** (after D851 on iOS): does a field half under the status bar or the navigation bar get the text meant for it, and can a reply say `verified` when it went elsewhere?
+
+**Observed** (API 37 emulator, 1080x2424 at 2.625; the testbed's `tab/edgebars` screen, edge to edge, a field and a button 48 dp tall with 30 dp under each bar). `tap` landed on every field and button, since D264 moves its point. `type --into` and `clear` tapped the element's middle. Gesture navigation, top field: refused, `did not take focus`, and the app got no touch. Three-button navigation: the same for the top field, and for the bottom one `another app took the screen (the home screen); nothing was sent`, the point being on the navigation bar's window. No text went to another field, and no reply said `verified` when it had. The iOS fault is not on Android: Android reports no system bars to the daemon, and a touch a bar takes reaches no view of the app.
+
+**Choice.** `Actor::focus_point` puts the point of both taps through `gesture::tap_clear`, as `tap` does, before the approval guard sees it. Where nothing of the element is outside an area, the point is kept and not refused as `tap` refuses it: in gesture navigation an app still gets a tap in the bottom area (the bottom field took its tap there before this change), and a field that does not take focus is already refused with nothing typed.
+
+**Limits.** `tap x,y` goes where it was told. A field wholly under the status bar is still refused as not taking focus, without saying that the bar covers it. iOS reports no gesture areas, so nothing changes there; D851 is its fix.
+
+**Proof.** `--test all daemon::text_and_clear_tap_a_field_half_under_a_system_bar_where_a_tap_would`, red first (`Point { x: 180.0, y: 30.0 }`). Live, gesture and three-button navigation, the build before and after on the same screen, judged by the app's own log of touches and of each field's text: the new build typed into and cleared the top and bottom fields (touch at y 182, and 2319 or 2274 px), `verified`; the old one refused the top field in both modes and the bottom field and its `clear` in three-button navigation. The old refusals repeated in a second pass. Guest load in the passes was 6 to 13; each result was the same below 8 and above 10.
+
+## D884. A refused `profile new` says Android's reason without the Java exception (2026-12-03)
+
+**Observed** (API 37 emulator, a profile slot held by something else, and both held by phonedriver's). Both refusals quoted `pm create-user` whole: `Error: android.os.ServiceSpecificException: Cannot add more users of type …`.
+
+**Choice.** `profile::why_not` drops everything through `Exception: ` from the line the refusal quotes. Android's reason and its `(code 6)` stay.
+
+**Not changed.** The refused lane stays leased to the session, with its hidden display, until `release` or the lease lapses, as after any other refused call on a lane.
+
+**Proof.** `-p phonedriver-android --lib profile::` with the fake saying what API 37 says, 2 red, then 8 passed. Live, API 37, the build before and after: the clone refusal and the both-slots refusal read `… profile: Cannot add more …`.
+
+## D885. A ghost says it did not watch what a lost touch led to (2026-12-03, amends D811 and D230)
+
+**Observed** (API 37 emulator, round 4). A touch on Crash at the console's last pixel was not saved (D811), the app crashed, and `ghost --stop` said `0 findings` with nothing about the gap but the `not saved` line among the steps.
+
+**Choice.** Any touch a ghost cannot save adds `not watched: what a touch that was not saved led to, a crash included` to its result.
+
+**Rejected.** A finding with no step for a crash read at the end: a finding names the step that led to it, and D811 holds that what follows a lost touch is no earlier step's.
+
+**Proof.** `--test all ghost::what_follows_a_touch_that_could_not_be_placed_is_no_earlier_steps`, red then green.
+
+## D886. `clear` takes the same care to reach its field as `type --into` (2026-12-03, amends D851 and D852)
+
+**Observed** (API 37 emulator, v0.2.0 with D852). With the keyboard up and the middle field focused, `clear "Bottom field"`, which the keyboard covered, tapped a key and set the focused field to nothing: `NOT verified`, and the middle field's text was gone. `clear` did not hide the keyboard first, and, unlike `type --into`, did not wait to see that its tap had moved focus.
+
+**Choice.** `clear` hides the keyboard as `tap` and `type --into` do (D852) and says `hid the keyboard, then cleared`. After its tap it goes through the focus check of `type --into`, now `Actor::focused_by_tap` for both: a web page is followed to the field it focuses (D851), and where focus stayed on another field nothing is sent and the reply says `nothing was cleared`.
+
+**Proof.** `--test all daemon::clearing_a_field_under_the_keyboard_hides_it_first` and `daemon::nothing_is_cleared_when_the_tap_left_focus_on_another_field`, both red first. Live, API 37, gesture navigation, the app's own log: the covered field was cleared with a touch on it and the focused field's text stayed; a field above the keyboard and the focused field were cleared too.
+
+**Limits.** An iOS field that is not in a web page is not waited for, as with `type --into`. The web path of `clear` was not run live.
+
 ## D887. The startup app-list test runs on a real clock while a frame is on its way (2026-12-03, amends the test of D583)
 
 **Observed.** GitHub's `test (macos-latest)` on main `943a1b66` (run 47052061032) failed `a_phone_still_starting_is_given_time_to_list_its_apps` 0.07 s after it started, on `DeviceGone`. On the Mac mini it failed 3 of 200 runs alone and 17 of 200 ten at a time.
