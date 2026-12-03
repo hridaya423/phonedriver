@@ -9484,3 +9484,17 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Limits.** An iOS field that is not in a web page is not waited for, as with `type --into`. The web path of `clear` was not run live.
 
+## D887. The startup app-list test runs on a real clock while a frame is on its way (2026-12-03, amends the test of D583)
+
+**Observed.** GitHub's `test (macos-latest)` on main `943a1b66` (run 47052061032) failed `a_phone_still_starting_is_given_time_to_list_its_apps` 0.07 s after it started, on `DeviceGone`. On the Mac mini it failed 3 of 200 runs alone and 17 of 200 ten at a time.
+
+**Cause.** The test paused tokio's clock and talked over real loopback TCP. A paused clock jumps to the next timer whenever the runtime is idle, and the runtime is idle while the kernel still holds a frame. With the failing runs instrumented, each ended at exactly 120 s on tokio's clock, the request's own limit (90 s and the 30 s reply margin), after under 1 ms of real time: some with the request not yet read by the agent, some with the reply not yet read by the host.
+
+**Not a product fault.** On a real clock the limit is 120 real seconds from the write, and no other path called the device gone: the stream had not ended.
+
+**Choice.** The test reads the request on a real clock, pauses it, advances 45 s, resumes, checks that the request is still waiting, and only then writes the reply.
+
+**Proof.** Mac mini: 200 of 200 alone and 200 of 200 ten at a time. With `APPS_RUNS_FOR` set to zero, 0 of 400 pass (`given up on within 45 s`). `-p phonedriver-android` 265 passed, 0 failed, 40 ignored; its clippy is clean.
+
+**Looked at, left.** The three `adb_fake_server::an_install_*` tests also pair a paused clock with real TCP: 0 failures in 600 runs, 200 each ten at a time.
+

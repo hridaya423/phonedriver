@@ -9071,3 +9071,8 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 - **Found** testing D852 on Android after it landed (v0.2.0 `d2e40da7` merged, `ee34aa27`). `type --into` a field under the keyboard: `hid the keyboard, then typed`, verified in the app's log. `clear` of the same field with `keepme` in the focused one: `NOT verified`, and the app logged the focused field's text becoming empty.
 - **Red, then green.** win-pc: the two new `daemon::` tests failed; `--test all daemon:: guard secret_property:: -- --test-threads=4` after: 516 passed, 0 failed, 1 ignored.
 - **Live, the build after** (emulator-5554, API 37, guest load 0.5 to 3.6, testbed `tab/edgebars`): `clear "Bottom field"` under the keyboard, empty and with `deep` in it, `hid the keyboard, then cleared`, a touch at 223,2319, the middle field still `keepme`; `clear "Top field"` with the keyboard up and `clear "Middle field"` while focused, verified. Testbed put back.
+
+## 2026-12-03: `hunt-android`, the macOS CI failure in the startup app-list test (D887)
+
+- **Reproduced** (Mac mini, v0.2.0 `a2d82d55`): `device::app_list_tests::a_phone_still_starting_is_given_time_to_list_its_apps`, 197 of 200 alone and 183 of 200 ten at a time, the failures `DeviceGone` as on CI.
+- **Fixed, a test fault.** 200 of 200 alone, 200 of 200 ten at a time; with `APPS_RUNS_FOR` zero all 400 fail; `cargo test --locked -p phonedriver-android` 238 + 27 passed, 40 ignored; `clippy --locked -p phonedriver-android --all-targets -- -D warnings` clean.
