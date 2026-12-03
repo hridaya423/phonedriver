@@ -1088,7 +1088,7 @@ Which of two elements is on top comes from Android's drawing order, or on an iOS
 
 ### Closing an iOS sheet or popover
 
-An iOS sheet or popover is listed with a `dismiss popup` element that covers the screen, the popup included. `tap "dismiss popup"` closes it: the touch goes to the far left edge at 20% of the height, or at 80% when the popup lists something higher up. On a sheet that fills the screen, or where the popup leaves no room above or below what it lists, the reply says nothing changed; use its own close button or `press back`. On an iOS Simulator a tap outside a date picker's popover also reaches what lies under it there. Decision D953.
+An iOS popover, or a sheet that leaves the page showing behind it, is listed with a `dismiss popup` element that covers the screen, the popup included. `tap "dismiss popup"` closes it: the touch goes to the far left edge at 20% of the height, or at 80% when the popup lists something higher up. A sheet that fills the screen is not listed with one: use its own close button. Where the popup leaves no room above or below what it lists, the reply says nothing changed. On an iOS Simulator a tap outside a date picker's popover also reaches what lies under it there. Decision D953.
 
 ### When a tap finds nothing
 
@@ -1138,7 +1138,7 @@ An order is `dismiss:"<label>"` (tap the control with exactly that label) or `al
 
 An order is tapped only when the screen is an interruption the action did not ask for, and the control is in it:
 
-- a system alert, a dialog window of the app, or a sheet (iOS);
+- a system alert, a dialog window of the app, or, on iOS, a sheet or popover listed with `dismiss popup`. A sheet that fills the screen and a full-screen cover are listed like any page, so no order taps on them except as the first screen of a launch (D954);
 - the first screen of a `launch` or `open` that started the app, where a first-run page is the interruption; an app that was already running shows the page it was left on, and nothing on it is tapped (run on Android; the iOS Simulator follows the same rule and was not run live; an iPhone cannot tell yet);
 - never when the next step of the batch or path wants that control: the step taps it itself.
 - in a `batch` or `then` chain that began with a launch that started the app, at a step that cannot find its target: a first-run page that came up late is dismissed and the step tried again, `dismissed "No thanks" (standing orders), then tapped @e96 "Search Google or type URL"`;

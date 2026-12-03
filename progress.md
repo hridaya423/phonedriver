@@ -9544,3 +9544,9 @@ Evidence: red then green on win-pc, `daemon::a_tap_on_the_view_that_closes_a_pop
 - iOS 26.5 Simulator (the build before the merge): the same four popup closes at the same two points, and `-tab offers` once per kind with the same results.
 - Whole run on 0d162597 (local v0.2.0 e72e45c7 merged), win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2914 passed, 0 failed, 111 ignored; both clippys clean; SDK tools 4, TypeScript 59, Python 60. The Mac mini whole run was not done: 3.8 GB free there, under the 4 GB floor.
 
+## hunt-ios round 24: the merges since round 21, and full-screen sheets (D954, 2026-12-03, branch v8/hunt-ios)
+
+Done: documents corrected only (D954): a standing order does not run on an iOS sheet that fills the screen, which the reference had implied. No code changed. iOS `-tab offers` gained `tall`, `tall-hidden` and `cover`.
+
+Evidence, one binary from local v0.2.0 ae5cc65e, iOS 27.0 (`pd-mb-1`) and 26.5 Simulators: orders on `tall`, `tall-hidden` and `cover` tapped nothing, the `plain` control fired; `tap "Not now"` logged `Not now` on `tall` and `cover` and was refused on `tall-hidden` with nothing logged. D946 on iOS 27.0: four retypes into Settings' search (1.0 to 1.3 s each) and four into Contacts' (about 0.7 s) answered with the screen a read 2.5 s later showed. No build or whole run on this docs change. D939, D947 to D950 change Android paths only (read in the diff).
+

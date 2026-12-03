@@ -10324,5 +10324,15 @@ Before and after in one sitting, the build without this change against this one:
 
 **D952 on a live screen** (same Simulator, testbed `-tab offers`, orders `dismiss:"Not now"`). With "Not now" below a `Subscribe · $9.99` button, on a card that is that button, or half under it, only `Not now` was logged (2 of 2 for the last two). Wholly under it, nothing was logged and no approval was asked: `the order to tap "Not now" failed: @e80 is under the Subscribe · $9.99 button`.
 
-**Limits.** An iOS date popover lets a tap outside it reach the page: a full-width row or control at the left edge there would get the touch too. A sheet that fills the screen has no room beside it. Not run on a physical iPhone, an iPad or in landscape.
+**Limits.** An iOS date popover lets a tap outside it reach the page: a full-width row or control at the left edge there would get the touch too. A sheet that fills the screen is not listed with `dismiss popup` (D954). Not run on a physical iPhone, an iPad or in landscape.
+
+## D954. A full-height iOS sheet is a page to a standing order (2026-12-03, corrects D150 and D953)
+
+**Found** (testbed `-tab offers`, `tall`, `tall-hidden` and `cover`; iOS 27.0 and 26.5 Simulators, the Simulator's own reader). A SwiftUI sheet at the large height and a full-screen cover list only their own contents: no `dismiss popup`, and no element for the sheet. `tap "Offer tall" --expect 'dismiss:"Not now"'` taps no order and says nothing of it, where the half-height sheet's order fires. The reference had said orders run on "a sheet (iOS)".
+
+**Choice.** The documents say which sheets an order runs on. No rule is added: nothing in the tree tells such a sheet from a page, and D150 does not tap a matching label on a page.
+
+**Held on the same screens.** `tap "Not now"` on the clear sheet and cover logged `Not now`; on `tall-hidden` it was refused `is under the Subscribe · $9.99 button` and nothing was logged (D951).
+
+**Limits.** The XCTest reader and a physical iPhone were not read. A sheet that carries a `Sheet Grabber` (Contacts' New Contact) was not given an order of its own.
 
