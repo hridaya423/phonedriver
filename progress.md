@@ -8738,6 +8738,8 @@ Found, older than the mark, same on both builds, not fixed (QUEUE): `type --secr
 Whole runs on 4c313453 (v0.2.0 01299c29 merged): win-pc (`phonedriver`, `-core`, `-android`, `-video`) 2699 passed, 0 failed, 107 ignored; Mac mini (`phonedriver`, `-ios`) 2349 passed, 0 failed, 123 ignored; clippy `-D warnings` clean on both; `cargo fmt --all --check` clean; node 29 of 29.
 
 Not run: any physical device, so no iPhone's value was measured.
+- 02:47 merge: beam cut marking (a1ea1f5f, D802: an iOS value of 512 UTF-16 units is marked cut, so a secret split by the cut is masked; property case and break B19) into v0.2.0; tree equals the branch head, whose whole runs passed on 01299c29 (win-pc 2699, mini 2349, 0 failed).
+
 - 02:47 merge: beam cut marking (a1ea1f5f, D802: an iOS value of 512 UTF-16 units is marked cut, so a secret split by the cut is masked; property case and break B19) into v0.2.0; tree equals the branch head, whose whole runs passed on 01299c29 (win-pc 2699, mini 2308+, 0 failed).
 
 ## 2026-12-03: `ci2`, a kept Simulator that does not boot says why
@@ -8766,3 +8768,4 @@ Not run: any physical device, so no iPhone's value was measured.
 - **Live, emulator-5562 (API 37, held).** `agent_li` 26 of 26. `text.steps` kept once, 20 of 20 exit 0 with 4 screens matched; `taps.steps` kept, 5 of 5; **no replay of the 25 noted a changed region**; `hello from CI` planted as `CJ` failed at step 3. Guest load rose from 1.8 to 7.1 over the run, so its times are not claimed.
 - **Banner, live.** A one-step `wait` run: kept without a banner, replayed under one 3 of 3 times, `screen compared without: notification`; kept under a banner, replayed without, the same. Both kept pictures were looked at.
 - **A slow emulator.** The first D744 diagnostic ran on emulator-5554, where screenshots took 3 to 11 s, acts up to 21 s (host CPU 79%) and 4 of 8 replays failed at step 3; the one failing pair read had keyboards masked on both. That run was stopped and its processes ended by PID; the cause was not found.
+- 03:19 merge: ci2 batch (d96032d9, D744-D745, D853: still screen before keeping, heads-up banner band masked, older agents' held fingers cancelled, CI prints boot.log) into v0.2.0; tree equals the branch head except progress.md, whose win-pc whole run passed (2704, 0 failed); nothing under crates/ios changed.
