@@ -8738,4 +8738,4 @@ Found, older than the mark, same on both builds, not fixed (QUEUE): `type --secr
 Whole runs on 4c313453 (v0.2.0 01299c29 merged): win-pc (`phonedriver`, `-core`, `-android`, `-video`) 2699 passed, 0 failed, 107 ignored; Mac mini (`phonedriver`, `-ios`) 2349 passed, 0 failed, 123 ignored; clippy `-D warnings` clean on both; `cargo fmt --all --check` clean; node 29 of 29.
 
 Not run: any physical device, so no iPhone's value was measured.
-- 02:47 merge: beam cut marking (a1ea1f5f, D802: an iOS value of 512 UTF-16 units is marked cut, so a secret split by the cut is masked; property case and break B19) into v0.2.0; tree equals the branch head, whose whole runs passed on 01299c29 (win-pc 2699, mini 2308+, 0 failed).
+- 02:47 merge: beam cut marking (a1ea1f5f, D802: an iOS value of 512 UTF-16 units is marked cut, so a secret split by the cut is masked; property case and break B19) into v0.2.0; tree equals the branch head, whose whole runs passed on 01299c29 (win-pc 2699, mini 2349, 0 failed).
