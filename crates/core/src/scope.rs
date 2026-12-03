@@ -181,6 +181,12 @@ fn is_chooser(tree: &RawTree, w: &RawWindow) -> bool {
         })
 }
 
+pub(crate) fn is_bottom_bar(w: &RawWindow, screen: Size) -> bool {
+    w.bounds.w >= 0.98 * screen.w
+        && w.bounds.h <= BAR_HEIGHT * screen.w.max(screen.h)
+        && w.bounds.y + w.bounds.h >= screen.h - 0.5
+}
+
 pub(crate) fn is_bar(w: &RawWindow, screen: Size) -> bool {
     w.kind == "system"
         && w.package.as_deref() == Some(SYSTEM_UI)

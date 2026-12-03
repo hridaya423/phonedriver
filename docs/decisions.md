@@ -8768,3 +8768,13 @@ The testbed logged the 20 taps of each block in the order sent.
 **Limits.** A crash after which the app shows the very same screen is still not read. The reply of a crash between two calls still says `during this action` when it was under 2 s before. A launch's own read at start is not filtered by process.
 
 **Proof.** `--test all daemon::a_tap_that_crashes_back_to_a_screen` and `daemon::a_crash_one_reply_has_named`, red then green; `-p phonedriver-android --lib logs::`. Live, emulator-5558, crash push off: the old binary named it on the tap 0 of 2 times it came back to a seen screen and claimed it on the next `open` both times; the new one named it on the tap 3 of 3 and on no `open`.
+
+## D784. A lane's taskbar is not said to be over the app (2026-12-03)
+
+**Observed** (API 37 emulator, lanes). 3 of 3 lane launches answered `ok restarted ... another app (the home screen) is over the screen`, and 4 of 5 in a sitting at guest load 5 to 7. The traced window list (D777) shows the launcher's `system` window along the bottom 50 to 56 pt, holding `id/back`, `id/home` and `id/recent_apps`: the taskbar Android 17 draws on a second display for a few seconds after a launch. 8 s later it was gone. A third instance of it held one node.
+
+**Choice.** A bar along the bottom that holds Back and Home, or nothing to read or act on, is not named as a cover. A tap aimed into it is still refused, as before: it would press the bar and not the app.
+
+**Limits.** API 37 emulator only. A tablet's taskbar is the same window and is no longer named either. A launcher window along the bottom with its own controls and no Back and Home is still named.
+
+**Proof.** `-p phonedriver-core --lib taken::tests::the_taskbar_a_second_display_gets`, red without the rule and green with it. Live, emulator-5558 with software rendering, lane `+a`, old and new binary in turn: the old one named the home screen on 3 of 3 launches and the tap after each, the new one on 0 of 3.
