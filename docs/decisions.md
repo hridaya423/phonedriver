@@ -8476,6 +8476,8 @@ A restarted app said so on both; a baseline of an app that was not running said 
 
 **Proof.** `daemon::ios::tests::a_request_about_another_device_asks_an_attached_iphone_nothing`, red (`DeviceGone` for a phone that is not there) then green. No physical iPhone was used.
 
+**Bounds (2026-12-03, hunt-ios).** `devices_naming_one_device_asks_no_other_and_unnamed_marks_the_silent_one` gave the plain `devices` 9 s: the one wait of 5 s for the silent device and 4 s for the rest. It failed once in a whole run on win-pc beside other load and passed 3 of 3 alone. What the 9 s stood for is that the silent device is waited for once and not twice, which its requests show without a clock: the test now requires exactly one (red with the listing made to read it a second time), and bounds each timed call that starts the program at 20 s, which still shows it does not wait for an adb exchange's own limit of 60 s (D855). The product's wait did not drift: the plain call took 5.0 s on an idle Mac mini and 7.1 s on a loaded win-pc.
+
 ## D748. A saved step's screen is not a device (2026-12-02, amends D591)
 
 **Found.** A flow made with `save`, committed to a repository and pulled, was refused with `names a device: a recipe runs on the one you give it`. D591 refused the key `on`, which is not a device: `save` writes it on a tap or typed text as the screen the step was saved on (D128), and a replay only refuses on it.

@@ -353,6 +353,11 @@ async fn a_device_that_answers_no_shell_says_so_and_why() {
     assert_eq!(source.unanswered("android:emulator-5554"), None);
 }
 
+/// A call on the command line, with a silent device attached, is back within this: one wait for it is 5 s, and the
+/// rest is room for a loaded host to start the program. That the silent device is waited for once is shown by how
+/// often it was asked, not by the clock.
+const BACK: Duration = Duration::from_secs(20);
+
 struct Cli {
     home: tempfile::TempDir,
     socket: std::path::PathBuf,
@@ -412,12 +417,14 @@ async fn devices_naming_one_device_asks_no_other_and_unnamed_marks_the_silent_on
         let said = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(out.status.success(), "{out:?}");
         assert!(said.contains("android:emulator-5566"), "{said}");
-        assert!(took < Duration::from_secs(5), "{took:?}: {said}");
+        assert!(took < BACK, "{took:?}: {said}");
         assert_eq!(asked_of_the_silent(&requests), 0, "{requests:?}");
         let (out, took) = cli.run(&["devices"]);
         let said = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(out.status.success(), "{out:?}");
-        assert!(took < Duration::from_secs(9), "{took:?}: {said}");
+        assert!(took < BACK, "{took:?}: {said}");
+        assert_eq!(asked_of_the_silent(&requests), 1, "{requests:?}");
+        println!("devices with a silent device attached took {took:?}");
         assert!(
             said.contains("android:emulator-5566 is not answering"),
             "{said}"
@@ -438,7 +445,7 @@ async fn a_name_no_device_has_asks_none() {
         let cli = Cli::started(&addr);
         let (out, took) = cli.run(&["snapshot", "--device", "nope"]);
         assert_eq!(out.status.code(), Some(4), "{out:?}");
-        assert!(took < Duration::from_secs(5), "{took:?}");
+        assert!(took < BACK, "{took:?}");
         assert_eq!(asked_of_the_silent(&requests), 0, "{requests:?}");
     })
     .await
