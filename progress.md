@@ -9118,3 +9118,8 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 
 **Not proven.** Compose 1.12.1 live (the slot index API was read from its jar, where the gap buffer is the default; the review app was built on 1.9.4); a branch added after the last call of an inline lambda gets no line (D900's limit); a physical phone.
 - compose-fix merged (ad11a216): win-pc whole run 2800 passed, 1 failed (adb_source devices-silent 9 s bound under full-suite load, line 420); adb_source:: alone 3x15/15; clippy clean. A fresh re-check of D899-D903 is running.
+
+## 2026-12-03: `hunt-android`, the install tests that failed on GitHub's macOS (D889)
+
+- Red on the Mac mini, unfixed tree: `adb_fake_server::an_install_the` 54 of 200 runs passed (ten at a time), with GitHub's message; `wireless::tests::a_failing_adb_ends` 168 of 200.
+- After: each of the three install tests and the pairing test 200 of 200 alone and 200 of 200 ten at a time (Mac mini). win-pc: `cargo test -p phonedriver-android` 233 and 27 passed, 40 ignored; `-p phonedriver --lib wireless::` 11 passed; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean.
