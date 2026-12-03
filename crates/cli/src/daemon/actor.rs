@@ -301,6 +301,30 @@ impl Call {
         matches!(self, Call::Wait(_))
     }
 
+    /// Nothing of the call reaches the app: what a session may still ask of a device a ghost watches. A call to
+    /// `teach` goes on to say itself why it is refused.
+    fn only_reads(&self) -> bool {
+        self.only_looks()
+            || matches!(
+                self,
+                Call::Check(_)
+                    | Call::Heal(_)
+                    | Call::Apps
+                    | Call::Logs(_)
+                    | Call::Journal(_)
+                    | Call::Jumps(_)
+                    | Call::Build(_)
+                    | Call::Routes(_)
+                    | Call::Memory(_)
+                    | Call::Storage(_)
+                    | Call::Perf
+                    | Call::Health
+                    | Call::Mark(_)
+                    | Call::Teach(_)
+            )
+            || matches!(self, Call::Network(p) if p.profile.is_none() && !p.clear)
+    }
+
     /// Nothing is done to the device, so a tree read may rest on an earlier walk (decision D640).
     fn only_looks(&self) -> bool {
         matches!(
@@ -1247,7 +1271,7 @@ impl Actor {
         if let Call::Teach(p) = &call
             && p.stop
         {
-            return self.teach_end(p.discard, None).await;
+            return self.teach_stop(p).await;
         }
         if matches!(call, Call::Resume) {
             if let Some(device) = self.live.as_ref().map(|l| l.device.clone()) {
@@ -1329,6 +1353,16 @@ impl Actor {
                 return sent;
             }
             _ => {}
+        }
+        if let Some(watching) = self.teaching.as_ref().filter(|t| t.ghost.is_some())
+            && !call.only_reads()
+        {
+            return Err(Error::Refused {
+                detail: format!(
+                    "a ghost is watching this device (session {}), so nothing but reading is done to it: `phonedriver ghost --stop` ends the watching",
+                    watching.session
+                ),
+            });
         }
         self.acquire(&session, terminal, share)?;
         self.busy = true;

@@ -2513,7 +2513,9 @@ async fn execute_verb(
             Ok(stopped_words(r["steps"].as_u64().unwrap_or(0)))
         }
         Verb::Ghost { stop: true, .. } => {
-            let r = client.call("teach", with(json!({"stop": true}))).await?;
+            let r = client
+                .call("teach", with(json!({"stop": true, "ghost": true})))
+                .await?;
             if g.json {
                 return Ok(r.to_string());
             }
@@ -3751,21 +3753,28 @@ async fn ghost(
     app: Option<String>,
     json_out: bool,
 ) -> Result<String, Failure> {
+    writable(out)?;
+    if let Some(file) = &save {
+        writable(file)?;
+    }
     let mut steps = Vec::new();
     if let Some(app) = &app {
+        client
+            .call("teach", with(json!({"check": true, "ghost": true})))
+            .await?;
         steps = launched(client, with, app).await?;
     }
     let ask = json!({"ghost": true, "from": steps.len()});
-    let mut r = watched(client, with, ask, "ghost").await?;
+    let mut r = watched(client, with, ask, "ghost", json_out).await?;
     let touched = r["steps"].as_array().cloned().unwrap_or_default();
     let save_to = save.as_ref().filter(|_| !touched.is_empty());
     let steps_path = save_to.map(|file| file.display().to_string());
     let text = crate::ghost::report(&r, steps_path.as_deref());
-    let unwritten = |e| Failure::Local(format!("cannot write {}: {e}", out.display()));
-    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).map_err(unwritten)?;
-    }
-    stage(out, text.as_bytes()).map_err(unwritten)?;
+    let written = out
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| stage(out, text.as_bytes()));
     let saved = match &save {
         Some(file) if !touched.is_empty() => {
             steps.extend(touched);
@@ -3777,6 +3786,13 @@ async fn ghost(
         )),
         None => None,
     };
+    if let Err(e) = written {
+        return Err(Failure::Local(format!(
+            "cannot write {}: {e}\n{}",
+            out.display(),
+            ghost_words(&r, "not written", saved.as_deref())
+        )));
+    }
     if json_out {
         let found = r["findings"].take();
         return Ok(json!({"path": out, "steps": steps_path, "findings": found}).to_string());
@@ -3786,6 +3802,20 @@ async fn ghost(
         &out.display().to_string(),
         saved.as_deref(),
     ))
+}
+
+/// Refuses a file that cannot be written before anything is watched, so that a session is not lost at its end.
+fn writable(file: &std::path::Path) -> Result<(), Failure> {
+    let dir = file
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let tried = if file.is_dir() {
+        Err(std::io::Error::other("it is a folder"))
+    } else {
+        std::fs::create_dir_all(dir).and_then(|()| tempfile::tempfile_in(dir).map(drop))
+    };
+    tried.map_err(|e| Failure::Local(format!("cannot write {}: {e}", file.display())))
 }
 
 /// Saves a watch's steps as `teach` does. A watch is long and the landmark needs the device once more, so when that
@@ -3865,11 +3895,13 @@ async fn teach(
     app: Option<String>,
     json_out: bool,
 ) -> Result<String, Failure> {
+    writable(&file)?;
     let mut steps = Vec::new();
     if let Some(app) = &app {
+        client.call("teach", with(json!({"check": true}))).await?;
         steps = launched(client, with, app).await?;
     }
-    let r = watched(client, with, json!({}), "teach").await?;
+    let r = watched(client, with, json!({}), "teach", json_out).await?;
     steps.extend(r["steps"].as_array().cloned().unwrap_or_default());
     save_taught(client, with, &file, steps, &r, json_out).await
 }
@@ -3898,6 +3930,7 @@ async fn watched(
     with: &(dyn Fn(Value) -> Value + Sync),
     ask: Value,
     verb: &str,
+    json_out: bool,
 ) -> Result<Value, Failure> {
     use std::io::{IsTerminal, Write};
     let mut watcher = Client::connect_as(client.session().to_string(), "teach").await?;
@@ -3917,7 +3950,11 @@ async fn watched(
         format!("do it on the phone; `phonedriver {verb} --stop` ends it")
     };
     let print = |line: &str| {
-        let mut out = std::io::stdout().lock();
+        let mut out: Box<dyn Write> = if json_out {
+            Box::new(std::io::stderr().lock())
+        } else {
+            Box::new(std::io::stdout().lock())
+        };
         let _ = if line.starts_with("watching ") {
             writeln!(out, "{line} · {ends}")
         } else {
@@ -3934,11 +3971,11 @@ async fn watched(
             r = &mut call => return r,
             Some(()) = enter.recv(), if !stopping => {
                 stopping = true;
-                client.call("teach", with(json!({"stop": true}))).await?;
+                client.call("teach", with(json!({"stop": true, "ghost": !discards}))).await?;
             }
             Ok(()) = tokio::signal::ctrl_c(), if !stopping => {
                 stopping = true;
-                client.call("teach", with(json!({"stop": true, "discard": discards}))).await?;
+                client.call("teach", with(json!({"stop": true, "discard": discards, "ghost": !discards}))).await?;
             }
         }
     }

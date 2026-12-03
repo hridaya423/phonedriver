@@ -68,8 +68,7 @@ const CAPABILITIES: Capabilities = Capabilities::TREE
     .union(Capabilities::LAUNCH)
     .union(Capabilities::FOREGROUND)
     .union(Capabilities::SHELL)
-    .union(Capabilities::POWER_EVENTS)
-    .union(Capabilities::LIVE_TREE);
+    .union(Capabilities::POWER_EVENTS);
 
 pub struct AndroidDevice {
     adb: Adb,
@@ -2714,7 +2713,6 @@ mod tests {
                 "FOREGROUND",
                 "SHELL",
                 "POWER_EVENTS",
-                "LIVE_TREE",
             ]
         );
     }

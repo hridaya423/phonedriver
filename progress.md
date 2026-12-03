@@ -8412,6 +8412,23 @@ Seen, not fixed:
 - **Whole run and lints**, `v0.2.0` as of `a13cf4de` merged in (head `8b916705`): win-pc `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2600 passed, 0 failed, 104 ignored; Mac mini `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios` 2261 passed, 0 failed, 123 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean on both and with the stable toolchain on win-pc; `cargo fmt --all --check` clean. The ignored iOS daemon tests were not run.
 - 00:22 merge: runner3 (c861059d, D771-D772: runner waiting time traced; iOS 27 Simulator no longer rewrites AutomationEnabled before every read, snapshot --no-settle 404->56 ms, settled tap 1316->324 ms) into v0.2.0; tree equals the branch head whose whole runs passed at a13cf4de (win-pc 2600, mini 2261, 0 failed).
 
+- Same audit: Android had also claimed `LIVE_TREE` (D257 gives it to the CoreDevice tier only). Left out (D807). Red: the pinned list failed with `LIVE_TREE`; green: 187 passed. API 37, `tap "Smooth total"`, 30 each in turn: 787 ms median without, 752 ms with; 30/30 replies correct both ways.
+
+## 2026-12-02: Ghost review findings (`v5/ghost2`, D808 to D811)
+
+- Jank between steps (D808): a touch that finds no window open drops the frames drawn since the last one, beside the screen read.
+- Keyboard action key (D809): on Gboard, `key_pos_ime_action` becomes `type … --submit` or `press enter`, in `teach` and `ghost`; other keyboards get a `not watched` line.
+- While a ghost watches, calls that act are refused (D810); `ghost --app`/`teach --app` check first; `--stop` ends only its own kind; `--json` progress on stderr; `--out`/`--steps` checked at the start and steps saved though the findings file fails.
+- Touch read at 0,0 (D811): reachable on any slotted touchscreen, since the kernel lists 0 for per-slot positions. Such a touch is now reported as not saved.
+- Red then green: `--test all ghost::`, `-p phonedriver-android --lib touches::`. Live, API 37 emulators on win-pc, old build against new: see each decision.
+- Whole run on win-pc: 2548 passed, 0 failed, 100 ignored (13 binaries), clippy `-D warnings` and `cargo fmt --all --check` clean.
+- Seen on old and new build alike, not fixed: on two emulators a letter tapped 4 s after a field took focus was listed `a touch at …, where the screen showed nothing; not saved` (the keyboard was not yet in the screen teach had read); the typed text was still saved.
+- Lesson: stopping a local `pdv2 win run` left the remote test tree and its build lock; kill the tree by its `ghost.run.<n>.sh` and remove the lock only if its owner is yours.
+
+- Merged local v0.2.0 (a13cf4de) into `v5/ghost2`; kept this branch's reason for a hidden display and both sides' docs. Whole run on the merged tree, win-pc: 2613 passed, 0 failed, 104 ignored (14 binaries), clippy `-D warnings` and `cargo fmt --all --check` clean.
+- ghost2 decisions renumbered D738-D742 -> D807-D811 at merge (ci2 holds D738-D745).
+- 00:35 merge: ghost2 (2539e5c2; D807-D811, renumbered from D738-D742) into v0.2.0; whole runs win-pc and mini green (cli 1477/1502 passed, 0 failed), clippy, fmt, sdk.
+
 
 ## 2026-12-02: `hunt-android` round 3, fix 5: request paths after a password field (D775)
 
