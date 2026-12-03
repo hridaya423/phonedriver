@@ -807,6 +807,96 @@ async fn replay_with_screens_leaves_out_the_keyboard_and_toasts_and_says_so() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn replay_with_screens_does_not_fail_on_the_blink_of_a_text_caret() {
+    let word = (40, 296, 96, 20);
+    let at_the_end = (140, 296, 2, 20);
+    let letter = at_the_end;
+    let after_the_letter = (146, 296, 2, 20);
+    let caret = |(x, y, w, h): (usize, usize, usize, usize)| {
+        (
+            "caret",
+            phonedriver_core::geometry::Rect {
+                x: x as f32,
+                y: y as f32,
+                w: w as f32,
+                h: h as f32,
+            },
+        )
+    };
+    let fake = Arc::new(
+        phonedriver_core::testing::FakeDevice::new(vec![keyboard_up()])
+            .lacking(phonedriver_core::device::Capabilities::FRAMES)
+            .with_screenshot(blocks(&[word, at_the_end])),
+    );
+    fake.set_overlays(vec![caret(at_the_end)]);
+    let (home, socket) = fake_daemon_on(fake.clone()).await;
+    let steps = home.path().join("run.steps");
+    let tap =
+        json!({"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "One"}}}});
+    std::fs::write(&steps, format!("{tap}\n")).unwrap();
+    let shots = home.path().join("shots");
+    let (file, dir) = (steps.to_str().unwrap(), shots.to_str().unwrap());
+    let replay = ["replay", file, "--screens", dir];
+    let first = cli(&home, &socket, &replay).await;
+    assert!(first.contains("kept 1 screen"), "{first}");
+
+    // The caret is in the other half of its blink.
+    fake.set_screenshot(blocks(&[word]));
+    let off = cli(&home, &socket, &replay).await;
+    assert!(
+        off.contains("1 screen matched")
+            && off.contains("screen compared without: keyboard, caret")
+            && !off.contains("changed"),
+        "{off}"
+    );
+
+    // A narrow letter stands where the kept screen's caret stood, and the caret after it.
+    fake.set_overlays(vec![caret(after_the_letter)]);
+    for drawn in [
+        blocks(&[word, letter, after_the_letter]),
+        blocks(&[word, letter]),
+    ] {
+        fake.set_screenshot(drawn);
+        let longer = cli(&home, &socket, &replay).await;
+        assert!(longer.contains("1 region changed, no text"), "{longer}");
+    }
+
+    // An empty focused field names no place for its caret: one thin upright bar in it is the caret, more is not.
+    let field = |name| {
+        let (x, y, w, h) = (24usize, 280usize, 300usize, 48usize);
+        let mut area = caret((x, y, w, h));
+        area.0 = name;
+        area
+    };
+    std::fs::remove_file(shots.join("01.png")).unwrap();
+    fake.set_overlays(vec![field("empty field")]);
+    fake.set_screenshot(blocks(&[(40, 292, 2, 24)]));
+    cli(&home, &socket, &replay).await;
+    fake.set_screenshot(blocks(&[]));
+    let blinked = cli(&home, &socket, &replay).await;
+    assert!(
+        blinked.contains("1 screen matched") && !blinked.contains("changed"),
+        "{blinked}"
+    );
+    fake.set_screenshot(blocks(&[(40, 292, 2, 24), (60, 292, 40, 24)]));
+    let wider = cli(&home, &socket, &replay).await;
+    assert!(wider.contains("1 region changed, no text"), "{wider}");
+
+    // A picture kept before carets were noted holds one nobody pointed out.
+    std::fs::remove_file(shots.join("01.png")).unwrap();
+    fake.set_overlays(Vec::new());
+    fake.set_screenshot(blocks(&[word, at_the_end]));
+    cli(&home, &socket, &replay).await;
+    fake.set_overlays(vec![caret(at_the_end)]);
+    fake.set_screenshot(blocks(&[word]));
+    let older = cli(&home, &socket, &replay).await;
+    assert!(
+        older.contains("1 screen matched") && !older.contains("changed"),
+        "{older}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn snapshot_audit_adds_the_screens_accessibility_problems() {
     let (home, socket) = fake_daemon(vec![fakes::tree(&["One", ""])]).await;
     let out = cli(&home, &socket, &["snapshot", "--audit"]).await;

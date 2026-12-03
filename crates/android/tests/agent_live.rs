@@ -342,6 +342,65 @@ async fn paste_types_unicode_exactly_and_restores_the_clipboard() {
     assert_eq!(clip["text"], "OLD-CLIP");
 }
 
+/// Asks for the caret until `wanted` accepts it beside the plain field's bounds of the same moment: the field moves
+/// while the keyboard opens.
+async fn caret_when(
+    c: &mut RawControl,
+    what: &str,
+    wanted: impl Fn(&Value, &[i64]) -> bool,
+) -> Value {
+    let mut last = String::new();
+    for _ in 0..40 {
+        let caret = c.ok(json!({"op":"caret"})).await;
+        let field = px(&find_node(c, ":id/plain").await["b"]);
+        if wanted(&caret, &field) {
+            return caret;
+        }
+        last = format!("{caret} beside the field {field:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no caret {what}: {last}");
+}
+
+fn in_field(caret: &Value, field: &[i64], right_of: f64) -> bool {
+    let at = |key: &str| caret[key].as_f64().unwrap_or(f64::NAN);
+    at("x") > right_of
+        && at("x") < field[2] as f64
+        && at("top") >= field[1] as f64
+        && at("bottom") <= field[3] as f64
+}
+
+#[tokio::test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
+async fn the_caret_of_the_focused_field_is_placed_where_its_text_ends() {
+    let (raw, mut c, _g) = start().await;
+    testbed::open_tab(&raw.adb, &raw.serial, "text").await;
+    // A tap on an app that is still starting reaches no field.
+    for _ in 0..5 {
+        let (x, y) = center(&find_node(&mut c, ":id/plain").await);
+        tap(&mut c, x, y).await;
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let plain = find_node(&mut c, ":id/plain").await;
+        if plain["f"].as_str().is_some_and(|f| f.contains('F')) {
+            break;
+        }
+    }
+    caret_when(&mut c, "of the empty field", |v, field| {
+        v["empty"].is_array() && px(&v["empty"]) == field
+    })
+    .await;
+
+    c.ok(json!({"op":"text","mode":"keys","text":"iiii"})).await;
+    let short = caret_when(&mut c, "after iiii", |v, field| {
+        in_field(v, field, field[0] as f64)
+    })
+    .await;
+    let end = short["x"].as_f64().unwrap();
+    c.ok(json!({"op":"text","mode":"keys","text":"mm"})).await;
+    let long = caret_when(&mut c, "after mm", |v, field| in_field(v, field, end)).await;
+    eprintln!("after iiii {short} after mm {long}");
+}
+
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn set_and_keys_modes_type_and_keys_reports_unmappable_characters() {

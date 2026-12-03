@@ -149,9 +149,10 @@ describe("the process", () => {
     await assert.rejects(connect({ bin: "phonedriver-that-is-not-here" }), (e: unknown) => e instanceof ServerError && /pass `bin`/.test(e.message));
   });
 
-  test("a start slower than callTimeoutMs still connects", async () => {
-    const phone = await connect({ bin, callTimeoutMs: 200, env: { FAKE_START_MS: "600" } });
-    await phone.close();
+  test("a start slower than callTimeoutMs connects, and only the hung call times out", async (t) => {
+    const phone = await connect({ bin, callTimeoutMs: 300, env: { FAKE_START_MS: "1000" } });
+    t.after(() => phone.close());
+    await assert.rejects(phone.call("hang"), /tools\/call got no answer in 300 ms/);
   });
 
   test("a connect that fails leaves no server running", async () => {

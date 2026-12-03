@@ -699,6 +699,14 @@ pub trait Device: Send + Sync {
             reason: "this device hears no app's requests from a launch",
         })
     }
+    /// Stops `app` and starts it again with phonedriver's Compose reader in it, so a source read names each Compose
+    /// element's file and line (decision D865).
+    async fn launch_sourced(&self, _app: &AppId) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::Launch,
+            reason: "only an Android app built with Jetpack Compose starts with source lines; launch without `--source`",
+        })
+    }
     /// Whether `app` has a process now, so a launch can tell a cold start from bringing a running app to the
     /// front. `None` when the platform cannot tell.
     async fn running(&self, _app: &AppId) -> Result<Option<bool>> {

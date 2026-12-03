@@ -483,3 +483,77 @@ async fn an_audit_finding_on_a_placed_element_gets_its_fix_only_when_the_source_
         "{text}"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_compose_call_drawn_where_an_element_is_gives_its_line_and_the_closing_line_names_compose()
+ {
+    let (d, fake, _home) = setup("com.example.shop", None);
+    let mut s = sight();
+    s.framework = "Compose and Android layouts".into();
+    s.made.push(Made {
+        widget: "Button".into(),
+        file: "CheckoutScreen.kt".into(),
+        line: 40,
+        column: 0,
+        bounds: Some(phonedriver_core::geometry::Rect {
+            x: 0.0,
+            y: 417.0,
+            w: 360.0,
+            h: 54.0,
+        }),
+        boxed: true,
+        ..Made::default()
+    });
+    fake.show_sight(FakeSight::Answer(s));
+    let r = ok(&d, "snapshot", json!({"source": true})).await;
+    let text = r["text"].as_str().unwrap();
+    assert!(
+        text.contains("@e6 button \"Pay\"  ← CheckoutScreen.kt:40\n"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("\nsource: Compose and Android layouts, 6 of 6 elements"),
+        "{text}"
+    );
+    let w = ok(&d, "where", json!({"target": {"text": "Pay"}})).await;
+    assert_eq!(w["line"], "CheckoutScreen.kt:40  Button", "{w}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn launch_with_source_starts_the_app_again_with_its_reader_and_refuses_a_shortcut() {
+    let (d, fake, _home) = setup("com.example.shop", None);
+    fake.install(&[("com.example.shop", "Shop")]);
+    fake.set_launch_takes(0);
+    let r = ok(
+        &d,
+        "act",
+        json!({"action": {"kind": "launch", "app": "Shop", "source": true}}),
+    )
+    .await;
+    assert!(
+        r["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("restarted Shop with its Compose reader"),
+        "{r}"
+    );
+    let shop = phonedriver_core::device::AppId("com.example.shop".into());
+    let calls = fake.calls();
+    assert!(calls.contains(&Call::LaunchSourced(shop)), "{calls:?}");
+    assert!(
+        !calls
+            .iter()
+            .any(|c| matches!(c, Call::Launch(_) | Call::Relaunch(_) | Call::AppOp(..))),
+        "the device's own start stops the app, after its checks: {calls:?}"
+    );
+    let e = err(
+        &d,
+        "act",
+        json!({"action": {"kind": "launch", "app": "Shop", "source": true, "jump": "Cart"}}),
+    )
+    .await;
+    assert!(
+        format!("{e:?}").contains("launch without `--jump`"),
+        "{e:?}"
+    );
+}

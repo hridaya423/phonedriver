@@ -1019,6 +1019,7 @@ impl Actor {
                 grant,
                 restart,
                 jump,
+                source,
             } => {
                 self.need(
                     Capabilities::LAUNCH,
@@ -1031,6 +1032,12 @@ impl Actor {
                         reason: "this device's requests cannot be seen: an iPhone or iPad is read from its packets, which Apple lets through only on the cable; connect it by cable, or launch without `net`",
                     });
                 }
+                if source && (jump.is_some() || every_request(&p.expect)) {
+                    return Err(Error::Refused {
+                        detail: "`--source` starts the app itself, with its Compose reader: launch without `--jump` and `--expect net`".into(),
+                    });
+                }
+                let restart = restart || source;
                 let t = Instant::now();
                 let found = self.app_named(&*device, &app).await?;
                 self.lap("apps", t);
@@ -1098,7 +1105,7 @@ impl Actor {
                     self.lap("running", t);
                 }
                 let started = self.begin_action();
-                if restart {
+                if restart && !source {
                     let t = Instant::now();
                     // A device with no way of its own to end an app ends it as it launches it afresh.
                     match device.app_op(AppOp::Stop, &found.id).await {
@@ -1149,6 +1156,7 @@ impl Actor {
                                 device.foreground().await?.as_ref() == Some(&found.id);
                             device.start_shortcut(&found.id, &shortcut.id).await
                         }
+                        None if source => device.launch_sourced(&found.id).await,
                         None if watch => device.launch_watched(&found.id).await,
                         None => device.launch(&found.id, restart).await,
                     }
@@ -1176,6 +1184,9 @@ impl Actor {
                     summary.push_str(&format!(" (granted {})", grant.join(", ")));
                 }
                 summary.push_str(&as_the_profile(&*device));
+                if source {
+                    summary.push_str(" with its Compose reader");
+                }
                 if watch {
                     summary.push_str(if restart_to_watch {
                         " to watch its requests"
