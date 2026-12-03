@@ -750,7 +750,7 @@ async fn replay_with_screens_leaves_out_the_keyboard_and_toasts_and_says_so() {
             .lacking(phonedriver_core::device::Capabilities::FRAMES)
             .with_screenshot(blocks(&[toast, key])),
     );
-    fake.set_toasts(vec![bubble]);
+    fake.set_overlays(vec![("toast", bubble)]);
     let (home, socket) = fake_daemon_on(fake.clone()).await;
     let steps = home.path().join("run.steps");
     let tap =
@@ -763,7 +763,7 @@ async fn replay_with_screens_leaves_out_the_keyboard_and_toasts_and_says_so() {
     assert!(first.contains("kept 1 screen"), "{first}");
 
     // The bubble the kept screen shows is gone, and another key is lit.
-    fake.set_toasts(Vec::new());
+    fake.set_overlays(Vec::new());
     fake.set_screenshot(blocks(&[other_key]));
     let again = cli(&home, &socket, &replay).await;
     assert!(
@@ -781,12 +781,28 @@ async fn replay_with_screens_leaves_out_the_keyboard_and_toasts_and_says_so() {
     std::fs::remove_file(shots.join("01.png")).unwrap();
     fake.set_screenshot(blocks(&[key]));
     cli(&home, &socket, &replay).await;
-    fake.set_toasts(vec![bubble]);
+    fake.set_overlays(vec![("toast", bubble)]);
     fake.set_screenshot(blocks(&[key, toast]));
     let now = cli(&home, &socket, &replay).await;
     assert!(
         now.contains("screen compared without: keyboard, toast") && !now.contains("changed"),
         "{now}"
+    );
+
+    // A heads-up notification comes down over the kept screen.
+    let banner = phonedriver_core::geometry::Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 400.0,
+        h: 200.0,
+    };
+    fake.set_overlays(vec![("notification", banner)]);
+    fake.set_screenshot(blocks(&[key, (16, 80, 360, 96)]));
+    let under = cli(&home, &socket, &replay).await;
+    assert!(
+        under.contains("screen compared without: keyboard, notification")
+            && !under.contains("changed"),
+        "{under}"
     );
 }
 

@@ -8903,7 +8903,39 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Proof.** `--test all agent_live::a_finger_left_down_by_an_ended_agent_is_lifted_by_the_next_one` (one finger, then two; the agent killed mid-hold), red then green 3 of 3.
 
-**Limits.** API 37 only. Fingers left by an agent from an earlier version leave no file; restarting the device clears them. A key held down by an ended agent was not examined.
+**Limits.** API 37 only. Fingers left by an agent from an earlier version leave no file (see D853). A key held down by an ended agent was not examined.
+
+## D744. `replay --screens` waits out a tapped button's shading (2026-12-03, amends D89 and D510)
+
+**Observed** (API 37 emulator, `testbeds/android/runs/text.steps`, kept once). 13 of 14 replays noted `1 region changed, no text` at step 2. The pair differs only in the `Text` button just tapped: unshaded on the kept screen, shaded on the replay's. A `tap --no-settle` showed the shading in screenshots up to 0.9 s after the reply and gone from 1.0 s; a settled tap can answer before it is gone. A difference with no text returned at once, without a second look, and a screen was kept after two equal looks 250 ms apart, which the shading can also give.
+
+**Choice.** A difference with no text is looked at again as a difference in text is (D89's 3 s still or 5 s in all) and noted only if it stays. A screen is kept once it has stayed as the first look of the run for 1.5 s, or after 5 s. Nothing is masked.
+
+**Rejected.** A longer settle after every tap: it would slow every command for the sake of a picture. Masking the tapped element: a real change to it would go unseen.
+
+**Cost.** Keeping a screen takes about 1.25 s longer per step. A step whose pixels differ for good takes up to 5 s longer; one that matches costs nothing more.
+
+**Proof.** `--lib` `a_press_shading_that_clears_leaves_no_region_note`, `a_region_with_no_text_that_stays_changed_is_noted_once_it_has_been_still`, `a_screen_is_not_kept_while_a_press_shading_is_on_it`, red then green; live counts in `progress.md`.
+
+## D745. `replay --screens` leaves out a heads-up notification (2026-12-03, amends D739)
+
+**Observed** (API 37 emulator, the testbed posting a notification of high importance). The banner has no window of its own and no accessibility window names it. Android draws it inside the shade's window (`ty=NOTIFICATION_SHADE`, full screen), which is visible then and takes touches in `SkRegion((42,0,1038,363))`, the top down to the card's bottom. With no banner the same window is hidden, with a region that is the status bar's whole width; an open shade takes touches everywhere. The card's shadow was seen to 406 px, 43 px below the region, and to both edges.
+
+**Choice.** A visible shade window whose touch region has a rect from the top, narrower than the screen and ending in its upper half, is a heads-up notification. The band of the screen's width from the top to that rect's bottom plus 18 pt is left out, as a toast is, under the kind `notification`.
+
+**Limits.** API 37, portrait, one banner without a picture. A banner taller than half the screen, or a skin that draws banners in a window of its own, is not seen. Everything in the band goes uncompared while it is down. A replay step aimed under a banner still touches the banner.
+
+**Proof.** `-p phonedriver-android --lib overlays` (the shade's window as the emulator printed it, and six screens that are no banner), `--test all replay_with_screens_leaves_out`, red then green; live in `progress.md`.
+
+## D853. The first agent on a device asks Android for fingers nobody noted (2026-12-03, amends D743)
+
+**Question.** An agent from before D743 leaves no note, so a finger it left down stays until the device restarts.
+
+**Choice.** An agent that finds neither the note nor `/data/local/tmp/phonedriver-fingers-asked` runs `dumpsys input`, takes the pointers `DeviceId(-1)`, the device of injected touches, holds on display 0 in the first touch state it prints (a later one belongs to the last ANR), cancels them as it cancels noted ones, and writes the second file. So the dump, 33 to 44 ms (API 37), is read once per device and not at every start.
+
+**Limits.** Only the format API 37 prints was seen; where it prints another, nothing is found and nothing is cancelled. A device that went back to an older version after a newer one is not asked again. Another injector holding a finger at that one moment would have it cancelled.
+
+**Proof.** `--test all agent_live::a_finger_left_down_by_an_agent_that_kept_no_note_is_lifted_by_the_next_one` (the files removed after the kill), red then green 3 of 3, one finger and two.
 
 ## D788. Android's notifications are read as the notification service's objects (2026-12-03, #62, #52, amends D117, replaces D735)
 

@@ -4,6 +4,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A finger an older version left down is lifted too** (D853, Android): the first new agent on a device asks Android once which fingers injected touches still hold.
+- **A heads-up notification no longer fails `replay --screens`** (D745, Android): its band at the top is left out of the comparison and the step's line says `notification`.
+- **A tapped button's shading no longer shows up as a changed region in `replay --screens`** (D744): a difference with no text is looked at again like any other, and a screen is kept only once it has stayed the same for 1.5 s. A step whose pixels really differ takes up to 5 s longer.
 - **A secret that iOS cut in two no longer shows** (D802): iOS hands over the first 512 characters of a value and says nothing of the rest, so `--json snapshot` printed the part of a `--secret` that came before the cut. Such a value now ends with `…`, and the secret is masked up to it.
 - **A Simulator you shut down stays shut down** (D797): with the daemon holding it, `simctl shutdown` was followed within 5 s by phonedriver booting it again for its XCTest runner.
 - **A Simulator just booted stays on the fast reads** (D795): its first read found no app in front yet, and the whole session moved to XCTest, about 15 s more before the first reply.

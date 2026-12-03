@@ -615,9 +615,10 @@ pub trait Device: Send + Sync {
     async fn gesture_zones(&self) -> Vec<Rect> {
         Vec::new()
     }
-    /// Where the system draws a toast over the app right now, in points, with its shadow: Android's own "pasted from
-    /// your clipboard" bubble is one. Empty where the platform names none.
-    async fn toasts(&self) -> Vec<Rect> {
+    /// What the system draws over the app for a moment right now, in points, with its shadow: each Android toast
+    /// (`toast`), such as the "pasted from your clipboard" bubble, and a heads-up notification (`notification`). Empty
+    /// where the platform names none.
+    async fn overlays(&self) -> Vec<(&'static str, Rect)> {
         Vec::new()
     }
     async fn key(&self, k: Key) -> Result<()>;
