@@ -1244,6 +1244,14 @@ impl Device for AndroidDevice {
 
     async fn launch_sourced(&self, app: &AppId) -> Result<()> {
         self.main_user_only("starting an app with its Compose reader")?;
+        if !crate::native::COMPOSE_LINES {
+            return Err(Error::Refused {
+                detail: format!(
+                    "Compose source lines are not in this release, so `launch {} --source` has nothing to start; launch it without `--source`",
+                    app.0
+                ),
+            });
+        }
         crate::compose::launch(&self.adb, &self.serial, app).await
     }
 
