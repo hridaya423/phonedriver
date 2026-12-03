@@ -2,7 +2,9 @@
 
 Every release of phonedriver, newest first. Binaries and checksums for each version are on [GitHub Releases](https://github.com/hridaya423/phonedriver/releases).
 
-## Unreleased
+## 0.2.0
+
+Released 3 December 2026.
 
 - **A web checkbox near a side edge is no longer answered with a scroll that cannot help** (Android, gesture navigation, D976): following the hint pulled Chrome to refresh and emptied the form. The refusal names the `tap x,y` that works, and no search drags on.
 - **`type --into` aimed at a line that is no field sends nothing** (Android, D977): the text could be added to whichever field had focus. A button whose tap leaves focus where it was is no longer typed past.
