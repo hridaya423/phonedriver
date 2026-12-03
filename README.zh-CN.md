@@ -125,7 +125,7 @@ ok tapped @e24 "Dark theme"
 
 这项检查能读取英语、西班牙语、葡萄牙语、法语、德语、意大利语、荷兰语、日语、中文（简体）、韩语和印地语的按钮标签。它检测不到只有图标的付款按钮，也检测不到用其他语言标注的按钮。默认情况下，它会询问付款和删除账户。若想对更多操作进行询问，可以把 `PHONEDRIVER_ASK` 设为 `send`（Send、Reply、Post、Share）、`delete`（Delete、Remove、Clear all）和 `install`（Install、Uninstall）中的任意几项，例如 `PHONEDRIVER_ASK=send,delete`。提示会说明这次点击属于哪一类。
 
-模型不能向密码字段或一次性验证码字段输入明文。它会收到一条错误，提示它改用 `secret`，这样文本不会进入日志和跟踪记录。
+模型不能向密码字段或一次性验证码字段输入明文。它会收到一条错误，提示它改用 `secret`，这样文本不会进入日志和跟踪记录。在 iOS 模拟器上，网页中的密码字段只有在守护进程以 `PHONEDRIVER_SIM_SECRET_KEYS=1` 运行时才能接收 secret，这时以按键方式输入。
 
 ## 支持的设备
 

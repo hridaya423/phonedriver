@@ -21,6 +21,8 @@ struct Node {
     at: [f32; 4],
     flags: String,
     tap: bool,
+    /// A row of the list drawn last before it.
+    in_list: bool,
 }
 
 fn node(key: impl Into<String>, class: &'static str, at: [f32; 4]) -> Node {
@@ -34,6 +36,7 @@ fn node(key: impl Into<String>, class: &'static str, at: [f32; 4]) -> Node {
         at: [at[0], at[1], at[0] + at[2], at[1] + at[3]],
         flags: String::new(),
         tap: true,
+        in_list: false,
     }
 }
 
@@ -60,6 +63,10 @@ impl Node {
     }
     fn inert(mut self) -> Node {
         self.tap = false;
+        self
+    }
+    fn in_list(mut self) -> Node {
+        self.in_list = true;
         self
     }
 }
@@ -89,12 +96,17 @@ fn drawn_ios(nodes: &[Node]) -> RawTree {
     let mut all = vec![
         json!({"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 360, 800], "f": "vVe"}),
     ];
+    let mut list = 0;
     for n in nodes {
-        let mut one = json!({"p": 0, "cls": n.class, "text": n.text, "b": n.at, "f": format!("vVe{}", n.flags)});
+        let parent = if n.in_list { list } else { 0 };
+        let mut one = json!({"p": parent, "cls": n.class, "text": n.text, "b": n.at, "f": format!("vVe{}", n.flags)});
         if !n.value.is_empty() {
             one["sd"] = json!(n.value);
         }
-        if n.class != WHEEL {
+        if n.class == LIST {
+            list = all.len();
+            one["a"] = json!(["scroll_up", "scroll_down"]);
+        } else if n.class != WHEEL {
             one["a"] = json!(["tap"]);
         }
         if !n.id.is_empty() {
@@ -1443,6 +1455,7 @@ async fn a_clock_that_names_one_half_as_the_device_does_has_the_other_half_besid
 
 const WHEEL: &str = "XCUIElementTypePickerWheel";
 const IOS_BUTTON: &str = "XCUIElementTypeButton";
+const LIST: &str = "XCUIElementTypeCollectionView";
 
 /// An iPhone's pickers: a compact date picker that opens a calendar in a popover (its arrows and its year button
 /// named by id, its days without a year, a month wheel and a year wheel behind the year button, and a region over
@@ -1460,6 +1473,11 @@ struct Phone {
     tabbar: bool,
     /// Time wheels at the end of a form, shown only as far as the screen's bottom (97 of 291 points on the test iPhone) under a tab bar.
     cut: bool,
+    /// Time wheels in a window of their own over a form, as Contacts' birthday wheels are.
+    floating: bool,
+    opened: bool,
+    /// A drag that misses its mark turns the minute wheel a row.
+    slips: bool,
     lift: f32,
     stuck: bool,
     /// The first read after a wheel's touch shows the wheel a row before where it stops, as a turning one does.
@@ -1480,6 +1498,9 @@ impl Phone {
             halves,
             tabbar: false,
             cut: false,
+            floating: false,
+            opened: false,
+            slips: false,
             lift: 0.0,
             stuck: false,
             turning: false,
@@ -1509,6 +1530,9 @@ impl Phone {
     }
 
     fn wheels(&self) -> Vec<(&'static str, [f32; 4], String)> {
+        if self.floating && !self.opened {
+            return vec![];
+        }
         if self.popover && self.years {
             let month = self.names.months[self.shown.1 as usize - 1][0].clone();
             return vec![
@@ -1544,7 +1568,10 @@ impl Phone {
             all.push(("half", [250.0, 420.0, 50.0, 290.0], half.clone()));
         }
         for w in &mut all {
-            if self.cut {
+            if self.floating {
+                w.1[1] = 430.0;
+                w.1[3] = 370.0;
+            } else if self.cut {
                 w.1[1] = 710.0 - self.lift;
                 w.1[3] = (90.0 + self.lift).min(290.0);
             } else {
@@ -1560,7 +1587,21 @@ impl World for Phone {
 
     fn draw(&self) -> Vec<Node> {
         let mut all = Vec::new();
-        if self.popover {
+        if self.floating {
+            all.push(node("Done", IOS_BUTTON, [290.0, 40.0, 60.0, 40.0]));
+            all.push(
+                node("form", LIST, [0.0, 0.0, 360.0, 800.0])
+                    .text("")
+                    .inert(),
+            );
+            for (i, row) in ["birthday", "add birthday", "add date", "add profile"]
+                .into_iter()
+                .enumerate()
+            {
+                let at = [20.0, 360.0 + 90.0 * i as f32, 320.0, 52.0];
+                all.push(node(row, "XCUIElementTypeCell", at).in_list());
+            }
+        } else if self.popover {
             all.push(
                 node("dismiss", IOS_BUTTON, [0.0, 0.0, 360.0, 800.0])
                     .text("dismiss popup")
@@ -1655,6 +1696,8 @@ impl World for Phone {
         if let Some((key, _, _)) = self.wheel_at(from) {
             self.step(key, ((from.y - to.y) / 34.0).round() as i32);
             self.drags += 1;
+        } else if self.slips {
+            self.step("minute", 1);
         } else if !self.stuck {
             self.lift += from.y - to.y;
         }
@@ -1698,6 +1741,7 @@ impl World for Phone {
         };
         match key.split_once(' ') {
             _ if key == "Date Picker" => self.popover = true,
+            _ if key == "birthday" => self.opened = true,
             _ if key == "dismiss" => (self.popover, self.years) = (false, false),
             _ if key == "years" => self.years = !self.years,
             _ if key == "back" => self.shown = step(self.shown, -1),
@@ -1795,6 +1839,55 @@ async fn time_wheels_cut_off_by_the_screens_bottom_under_a_tab_bar_are_dragged_c
     let e = rig.select("Time wheel", "19:45").await.unwrap_err();
     assert!(e.contains("a drag did not move them clear"), "{e}");
     assert_eq!(rig.taps(), ["drag"]);
+}
+
+#[tokio::test]
+async fn wheels_that_float_over_a_form_are_turned_with_no_drag_at_the_rows_behind_them() {
+    let mut phone = Phone::new(english_names(), false);
+    (phone.floating, phone.stuck) = (true, true);
+    let rig = picker(phone);
+    let r = rig.select("birthday", "19:45").await;
+    let r = r.unwrap_or_else(|e| panic!("{e} {:?}", rig.taps()));
+    assert_eq!(rig.world.lock().unwrap().time, (19, 45), "{r}");
+    let taps = rig.taps();
+    let turned = rig.world.lock().unwrap().drags;
+    assert_eq!(
+        taps.iter().filter(|t| *t == "drag").count(),
+        turned,
+        "every drag turned a wheel: {taps:?}"
+    );
+    assert!(!taps.iter().any(|t| t == "Done"), "{taps:?}");
+    let shown = r["observation"]["text"].as_str().unwrap();
+    assert!(
+        shown.contains("45 minutes") && !shown.contains("05 minutes"),
+        "{shown}"
+    );
+    assert!(
+        r["summary"]
+            .as_str()
+            .unwrap()
+            .contains("it shows no button that confirms it"),
+        "{r}"
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_after_the_wheels_turned_says_what_changed_and_shows_the_screen() {
+    let mut phone = Phone::new(english_names(), false);
+    (phone.tabbar, phone.slips) = (true, true);
+    let rig = picker(phone);
+    let e = rig.select("Time wheel", "19:45").await.unwrap_err();
+    assert!(e.contains("a drag did not move them clear"), "{e}");
+    assert!(e.contains("05 minutes") && e.contains("06 minutes"), "{e}");
+    assert!(e.contains(r#""changed": Bool(true)"#), "{e}");
+    assert!(e.contains(r#""screen": String("#), "{e}");
+
+    let mut phone = Phone::new(english_names(), false);
+    (phone.tabbar, phone.stuck) = (true, true);
+    let rig = picker(phone);
+    let e = rig.select("Time wheel", "19:45").await.unwrap_err();
+    assert!(e.contains(r#""changed": Bool(false)"#), "{e}");
+    assert!(e.contains(r#""screen": String("#), "{e}");
 }
 
 #[tokio::test]

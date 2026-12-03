@@ -86,6 +86,7 @@ typedef struct {
     NSInteger maxDepth;
     NSInteger reads;
     BOOL cut;
+    __unsafe_unretained NSMutableArray *elements;
 } PUWalk;
 
 static id<XCElementSnapshot> PURead(id<XCAccessibilityElement> element, NSInteger maxDepth, NSError **error);
@@ -142,6 +143,7 @@ static void PUFlatten(id<XCElementSnapshot> s, NSInteger parent, NSInteger level
     if (flags.length) n[@"f"] = flags;
     if (PUIsTappable(type)) n[@"a"] = @[@"tap"];
     [out addObject:n];
+    [walk->elements addObject:(id)s.accessibilityElement ?: NSNull.null];
 
     for (id<XCElementSnapshot> child in s.children) {
         PUFlatten(child, index, level + 1, screen, walk, out);
@@ -254,6 +256,56 @@ static id<XCElementSnapshot> PURead(id<XCAccessibilityElement> element, NSIntege
     return root;
 }
 
+// The element of each node of the last snapshot, in its order.
+static NSMutableArray *PUKept(void)
+{
+    static NSMutableArray *kept;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ kept = [NSMutableArray array]; });
+    return kept;
+}
+
+// XCTest's visibility attribute is false for an element the app draws nothing of, such as a row of a list it has put
+// a view over. It costs about 7 ms an element, so it is read only for the nodes asked about.
+static NSNumber *PUElementShown(id<XCAccessibilityElement> element, NSError **error)
+{
+    NSMutableDictionary *params = [PUClient().defaultParameters mutableCopy];
+    params[@"maxDepth"] = @1;
+    id result = [PUClient() requestSnapshotForElement:element attributes:@[@"XC_kAXXCAttributeIsVisible"] parameters:params error:error];
+    NSDictionary *more = [[result valueForKey:@"_rootElementSnapshot"] valueForKey:@"additionalAttributes"];
+    // Beside the answer comes the element's class name, a string.
+    for (id value in more.allValues) {
+        if ([value isKindOfClass:NSNumber.class]) return value;
+    }
+    if (error && !*error) *error = PUError(PURunnerErrorFailed, @"XCTest did not say whether the element is visible");
+    return nil;
+}
+
+NSDictionary *PUShown(NSArray *nodes, NSError **error)
+{
+    if (![nodes isKindOfClass:NSArray.class]) {
+        if (error) *error = PUError(PURunnerErrorBadRequest, @"nodes must be a list of node numbers");
+        return nil;
+    }
+    NSMutableArray *shown = [NSMutableArray arrayWithCapacity:nodes.count];
+    for (id number in nodes) {
+        id element = nil;
+        @synchronized(PUKept()) {
+            if ([number isKindOfClass:NSNumber.class] && [number unsignedIntegerValue] < PUKept().count) {
+                element = PUKept()[[number unsignedIntegerValue]];
+            }
+        }
+        if (!element || element == NSNull.null) {
+            if (error) *error = PUError(PURunnerErrorBadRequest, @"no such node in the last snapshot");
+            return nil;
+        }
+        NSNumber *answer = PUElementShown(element, error);
+        if (!answer) return nil;
+        [shown addObject:@(answer.boolValue)];
+    }
+    return @{@"shown": shown};
+}
+
 NSDictionary *PUSnapshot(NSInteger maxDepth, NSError **error)
 {
     id<XCAccessibilityElement> element = PUActiveElement(error);
@@ -266,9 +318,13 @@ NSDictionary *PUSnapshot(NSInteger maxDepth, NSError **error)
     id<XCElementSnapshot> root = PURead(element, maxDepth, error);
     if (!root) return nil;
 
-    PUWalk walk = {.maxDepth = maxDepth};
     NSMutableArray *nodes = [NSMutableArray arrayWithCapacity:256];
+    NSMutableArray *elements = [NSMutableArray arrayWithCapacity:256];
+    PUWalk walk = {.maxDepth = maxDepth, .elements = elements};
     PUFlatten(root, -1, 0, root.frame, &walk, nodes);
+    @synchronized(PUKept()) {
+        [PUKept() setArray:elements];
+    }
     NSMutableDictionary *reply = [@{@"app": @{@"bundle_id": app.bundleID ?: @"", @"pid": @(pid)}, @"nodes": nodes} mutableCopy];
     if (walk.cut) reply[@"cut"] = @YES;
     NSArray *alerts = PUSpringboardAlerts();

@@ -10421,3 +10421,73 @@ Before and after in one sitting, the build without this change against this one:
 **Choice.** A record's time is taken only when its block holds one `mUpdateTimeMs` line, the list ends once, and it holds as many records as the protobuf named, so that no line of a sender's that opens a record or ends the list can cut the real one off. Otherwise the time is 0, printed `time unknown`: it never answers a wait and never fires a watch.
 
 **Limits.** An app can still make its own notification's time unknown. A post or removal between the two dumps does the same for that app for one read.
+
+## D960. A delete verb with the thing it deletes is held as delete (2026-12-03, extends D31)
+
+**Found** on an iOS 26.5 Simulator: with `PHONEDRIVER_ASK=delete`, `tap "Delete Contact"` answered `ok tapped` and the contact was gone; the confirm sheet's button was not held either, and over MCP no question was asked.
+**Choice.** On a committing role, a label of two or three words that starts with `delete`, `remove` or `erase` is category delete. `Delete key` (the keyboard's erase key) is not. Account deletion keeps its own category, asked by default.
+**Rejected.** A list of nouns: an app names anything. Longer phrases: `Remove the item from your cart` reads as a sentence, and the false positives grow with length.
+**Proof.** Red then green: `guard::tests::delete_with_the_thing_it_deletes_is_held_as_delete`. Live on Contacts: the form's `Delete Contact` and the sheet's both exit 5 by CLI, and over MCP both raise an elicitation; declined, nothing was tapped and the sheet stayed up.
+**Limits.** English only; the other languages' lists are unchanged. A menu item is not a committing role, as before.
+
+## D961. `daemon stop` speaks of a killed daemon only for runners it did not start (2026-12-03)
+
+**Found.** After ordinary runner sessions `daemon stop` said it `ended 1 iOS runner a daemon that was killed had left running`: it counted the runner the stopped daemon had just started.
+**Choice.** The parents of the recorded runners are read before the daemon stops; only runners whose parent was not that daemon get a line, worded `an earlier daemon had left running`.
+**Proof.** Red then green: `ios::runner::tests::only_a_runner_the_stopped_daemon_did_not_start_was_left_behind`. Live: the old build printed the line after a runner session, the new one does not.
+
+## D962. What a row off the screen holds is off the screen (2026-12-03, iOS)
+
+**Found.** Settings > Add Language listed 2,161 elements of 43 pages as visible: XCTest marks an off-screen cell invisible and places its children at the list's top left, marked visible. `scroll down --until "Zulu"` answered `already on screen`.
+**Choice.** In the runner's tree, the descendants of a cell with area but no part on the screen lose their visible marks.
+**Proof.** Red then green: `ios::map::tests::what_a_row_off_the_screen_holds_is_off_the_screen`. Live: the snapshot is 19 lines, `assert text "Zulu"` fails at the top, and `scroll down --until "Zulu" --max 60` finds it after 32 scrolls.
+
+## D963. `doctor --device` reads the device as every command does, and `--json` is JSON (2026-12-03)
+
+**Found.** `doctor --device <a Simulator's name | an unknown name | an unknown UUID | a Simulator that is off>` printed only the host lines and exited 0. `--json doctor` printed text.
+**Choice.** The name is resolved through the daemon as any command's is; an unknown or off device is refused with the same words and exit 4. An `android:` id that adb does not list keeps its `fail` line and exit 1. `--json` prints `{ok, checks}` and offers nothing; `--install-adb` with it is refused.
+**Proof.** Red then green: `cli::doctor_refuses_a_device_nothing_lists_as_every_command_does`, `cli::doctor_with_json_prints_json`. Live: name in capitals probes that Simulator; `nosuchphone` and an unknown UUID exit 4; a Simulator that is off says `is off`, exit 4.
+
+## D964. Rows an app hides under its own view are asked about (2026-12-03, iOS runner)
+
+**Found.** Under Settings' `No Results`, the runner's tree still listed the whole root list as visible: `check "General"` passed and `tap` changed nothing. The Simulator's accessibility translator leaves those rows out; XCTest's snapshot does not.
+**Choice.** When a list has text lying over its rows, the daemon asks the runner (`shown`) for XCTest's visibility attribute of the text, and then of the first, middle and last row. Only when the text is shown and all three rows are not does the list lose its visible marks.
+**Rejected.** Reading the attribute for every element: about 7 ms each, 281 elements 2 s and 2,710 elements 14 s.
+**Proof.** `ios::covered` tests against a recorded runner tree. Live with `PHONEDRIVER_SIM_RUNNER=1`: under `No Results` the rows are gone, `check`, `assert text` and `tap "General"` fail.
+**Limits.** Proven on a Simulator only. A list with one shown row among the three keeps all its rows.
+
+## D965. A lane on iOS is refused as a lane (2026-12-03, extends D250)
+
+**Found.** `--device sim:<udid>+a snapshot` said to leave out `--display hidden`, which nobody passed.
+**Choice.** The daemon refuses `+name` on a Simulator or iPhone in words about lanes.
+**Proof.** Red then green: `lanes::a_lane_on_an_ios_device_is_refused_as_a_lane`.
+
+## D966. Safari's schemeless address is an `http` address (2026-12-03, extends D715)
+
+**Found.** Safari's open field shows `localhost:8765/form.html` for `http://localhost:8765/form.html`, and `beam` refused it as not a web address. An `https` address is shown whole.
+**Choice.** A value without spaces whose host is `localhost`, or dotted with a port or a path, gets `http://`. Anything else is refused as before.
+**Proof.** Red then green: `beam::an_address_safari_shows_without_a_scheme_is_a_http_page`. Live: the daemon's address read answered `localhost:8765/form.html` before and `http://localhost:8765/form.html` after. The second half of a beam was not run: it needs two devices, and the mini's disk allowed one Simulator.
+
+## D967. `start` suggests only a label one element answers to (2026-12-03)
+
+**Found.** `start` suggested `tap "Maps"` on a home screen where a widget and an icon are both `Maps`.
+**Proof.** Red then green: `start::the_tap_it_suggests_is_not_one_two_elements_answer_to`.
+
+## D968. A list behind floating wheels does not cover them, and the page's own Done is not the picker's (2026-12-03, extends D126)
+
+**Found.** Contacts' birthday wheels are in a window of their own over the form. The form's rows under them counted as covering them, the drag meant to clear them turned the day from 22 to 11, and the call failed. With that fixed, the form's `Done`, which saves the contact, would have been taken for the picker's button.
+**Choice.** A scrolling list that spans a whole wheel without holding it is behind the wheel with all it holds. A `Done`, `OK` or `Set` that was on the screen before a tap brought the wheels up is not the picker's.
+**Proof.** Red then green: `pickers::wheels_that_float_over_a_form_are_turned_with_no_drag_at_the_rows_behind_them`. Live: `tap "#birthday" --select 1990-05-01` set 1 May 1990, and `Done` was left alone.
+
+## D969. A picker refusal says what changed and carries the screen (2026-12-03, amends D122)
+
+**Found.** The refusal said nothing was confirmed after the day had changed, and its hint named a screen below that was not printed.
+**Choice.** `not_picked` carries the screen as it was left. When the wheels show something else than at first, the detail gives both; when they also have no confirming button, `changed` is true and the hint says the values are kept.
+**Proof.** Red then green: `pickers::a_refusal_after_the_wheels_turned_says_what_changed_and_shows_the_screen`.
+
+## D970. A tap on a system alert counts once the alert has closed (2026-12-03, amends D151)
+
+**Found.** `launch Calendar --expect alerts:deny` reported three denials with the notifications alert still up: the first tap on each alert, while it was still coming up, did nothing.
+**Choice.** After the tap the alert is read again. Still up, it is tapped again after 600 ms; after three taps the summary says it is still up. Only a closed alert is counted.
+**Proof.** Red then green: `expect::a_denial_is_counted_only_once_its_alert_has_closed`, `expect::an_alert_that_stays_up_is_said_to_be_up_and_no_denial_is_claimed`. Live on a fresh Calendar: `denied "Don't Allow", "Don't Allow"` and no alert left.
+**Limits.** Two alerts with the same owner and title one behind the other would read as one that did not close.

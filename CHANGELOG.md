@@ -4,6 +4,17 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`Delete Contact` and its like are asked about when `delete` is** (D960): with `PHONEDRIVER_ASK=delete`, `tap "Delete Contact"` deleted the contact and answered `ok tapped`. A button that says `delete`, `remove` or `erase` and one or two more words is now held.
+- **A date on wheels that float over a form is set** (iOS, D968): `tap "#birthday" --select` on a Contacts birthday failed after turning the day. The form behind the wheels no longer counts as covering them, and the form's own `Done`, which saves the contact, is not taken for the picker's.
+- **A date or time that could not be set says what changed and shows the screen** (D969): the error said nothing was confirmed after the wheels had moved, and named a screen it did not print.
+- **Rows iOS lists but does not show are no longer counted as shown** (D962, D964): Settings' Add Language list had all 43 pages on screen at once, and under `No Results` a search still passed `check "General"`.
+- **`doctor --device` checks the device it names, and `doctor --json` prints JSON** (D963): a Simulator's name, an unknown name and a Simulator that is off printed only the host lines and exited 0.
+- **A denial under `alerts:deny` is counted only once its alert has closed** (D970): Calendar's launch reported three denials with the notifications alert still up.
+- **`beam` takes an `http` address that Safari shows without its scheme**, such as `localhost:8765/form` (D966).
+- **A lane on a Simulator or an iPhone is refused as a lane** (D965), not as a hidden display nobody asked for.
+- **`daemon stop` no longer says it ended a runner a killed daemon left** when it ended the one it had started itself (D961).
+- **`start` suggests a tap that works**: not a label two elements answer to (D967).
+- Known limits on an iOS Simulator: a tap in the bottom strip under Safari's collapsed toolbar only expands the toolbar and says `ok tapped`; Contacts can keep an empty section after a contact is deleted; `why` and `bug` can say a crash report is not written yet when it is. A password field in a web page takes `--secret` only with `PHONEDRIVER_SIM_SECRET_KEYS=1`.
 - **`type --append` no longer replaces what a field holds when its tap selects it all** (D959): through Safari's closed address bar an addition left only the new text in the field and answered `verified`, and with `--submit` Safari searched for it. The field is read again after the tap, and an addition is verified only when the field reads the old text and then the new. On a Simulator an append into a native field writes both onto the field; where that cannot be done, an iPhone included, a field its tap changed gets nothing. Outside a Simulator's own fields, a field that was already open with all its text selected is still typed over; the reply then says `NOT verified`.
 - **`tap "dismiss popup"` closes an iOS sheet or popover** (D953): the touch went to the middle of the screen, which lies on a half-height sheet or on a date popover, and it stayed open. The touch now goes to the far left edge, above or below what the popup lists. The hint for a covered target also says to close the cover where nothing scrolls.
 - **A standing order taps the button it names or nothing** (D952): an order whose button lay under `Place order` asked to approve `Place order`, and Allow pressed it. It now taps nothing there and says so in the summary.

@@ -1,9 +1,14 @@
+use phonedriver_core::alert::AlertLine;
 use phonedriver_core::orders::{self, Order};
 
 use super::*;
 use crate::wire::Dismissed;
 
 const MOST: usize = 3;
+/// A SpringBoard alert that was still coming up took no tap: of three taps under `alerts:deny` on Calendar's two
+/// permission alerts one closed an alert (iOS 26.5 Simulator, decision D970).
+const ALERT_TAPS: usize = 3;
+const ALERT_PAUSE: Duration = Duration::from_millis(600);
 
 pub(super) struct Standing {
     pub orders: Vec<Order>,
@@ -38,6 +43,15 @@ struct Dismissals {
     ran_out: bool,
     failed: Option<String>,
     latest: Option<ActionResult>,
+}
+
+fn still_up(label: &str, alert: &AlertLine, taps: usize) -> String {
+    format!(
+        "{} on {} did not close the alert: {} is still up",
+        phonedriver_core::render::plural(taps as u64, "tap"),
+        quote(label),
+        quote(alert.title.as_deref().unwrap_or(&alert.package))
+    )
 }
 
 fn said(done: &[Dismissed], ran_out: bool, failed: Option<String>) -> String {
@@ -164,8 +178,13 @@ impl Actor {
         let mut done: Vec<Dismissed> = Vec::new();
         let (mut ran_out, mut failed) = (false, None);
         let mut latest: Option<ActionResult> = None;
+        let mut unclosed: Option<(AlertLine, usize, Dismissed)> = None;
         loop {
             let (tree, nodes, now) = self.read_for_orders(s).await?;
+            if let Some((_, _, answer)) = unclosed.take_if(|(a, ..)| !now.header.alerts.contains(a))
+            {
+                done.push(answer);
+            }
             let expected = st
                 .next
                 .as_ref()
@@ -207,19 +226,50 @@ impl Actor {
                 expect: Vec::new(),
             };
             self.guarded_out |= st.approval == Some(Approval::Autonomous);
+            let alert = (pick.layer == orders::Layer::Alert)
+                .then(|| now.header.alerts.first().cloned())
+                .flatten();
             self.obeying = true;
             let sent = self.act_now(s, tap).await;
             self.obeying = false;
             match sent {
                 Ok(r) => {
-                    done.push(Dismissed {
+                    latest = Some(r);
+                    let answer = Dismissed {
                         label: pick.label,
                         did: pick.did.to_string(),
-                    });
-                    latest = Some(r);
+                    };
+                    let up = match alert {
+                        Some(a) => {
+                            let after = self.read_for_orders(s).await?.2;
+                            after.header.alerts.contains(&a).then_some(a)
+                        }
+                        None => None,
+                    };
+                    let Some(alert) = up else {
+                        unclosed = None;
+                        done.push(answer);
+                        continue;
+                    };
+                    let taps = 1 + unclosed
+                        .take()
+                        .filter(|(a, ..)| *a == alert)
+                        .map_or(0, |(_, taps, _)| taps);
+                    if taps == ALERT_TAPS {
+                        failed = Some(still_up(&answer.label, &alert, taps));
+                        break;
+                    }
+                    unclosed = Some((alert, taps, answer));
+                    tokio::time::sleep(ALERT_PAUSE).await;
                 }
                 Err(e @ (Error::NeedsApproval { .. } | Error::DeviceGone { .. })) => return Err(e),
                 Err(e) => {
+                    if let Some((a, _, answer)) = unclosed.take()
+                        && !self.read_for_orders(s).await?.2.header.alerts.contains(&a)
+                    {
+                        done.push(answer);
+                        continue;
+                    }
                     failed = Some(format!(
                         "the order to tap {} failed: {e}",
                         quote(&pick.label)
@@ -227,6 +277,9 @@ impl Actor {
                     break;
                 }
             }
+        }
+        if let Some((alert, _, answer)) = unclosed {
+            failed.get_or_insert_with(|| still_up(&answer.label, &alert, 1));
         }
         Ok(Dismissals {
             done,
@@ -238,7 +291,12 @@ impl Actor {
 
     /// The reply's observation is against what the agent last saw before the call, not against the interruption the
     /// call dealt with in between.
-    fn rebase(&self, s: &Session, baseline: Option<&Rendered>, result: &mut ActionResult) {
+    pub(super) fn rebase(
+        &self,
+        s: &Session,
+        baseline: Option<&Rendered>,
+        result: &mut ActionResult,
+    ) {
         let Some(now) = &s.last else {
             return;
         };

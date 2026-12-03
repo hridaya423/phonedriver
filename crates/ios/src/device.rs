@@ -29,6 +29,7 @@ use idevice::ReadWrite;
 use idevice::provider::IdeviceProvider;
 use idevice::services::installation_proxy::InstallationProxyClient;
 
+use crate::covered;
 use crate::map;
 use crate::meters::{self, Used};
 use crate::pasteboard::{self, Pasteboard};
@@ -1062,16 +1063,33 @@ impl IosDevice {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .map(|at| at.elapsed());
-        let reply = read_when_the_app_registers(
+        let mut reply = read_when_the_app_registers(
             read_wait(launched_ago),
             || self.request(Op::Tree, json!({"op": "snapshot", "max_depth": max_depth})),
             || self.an_app_started_just_now(),
         )
         .await?;
+        self.leave_out_covered(&mut reply).await;
         self.activity
             .keyboard
             .store(lists_a_keyboard(&reply), Ordering::Relaxed);
         Ok(reply)
+    }
+
+    /// Asks the runner about the rows of a list that text lies over (decision D964). A runner that cannot say leaves
+    /// the list as it was read.
+    async fn leave_out_covered(&self, reply: &mut Value) {
+        for cover in covered::covers(reply) {
+            let asked = json!({"op": "shown", "nodes": cover.ask()});
+            let Ok(said) = self.request(Op::Tree, asked).await else {
+                continue;
+            };
+            let shown: Vec<bool> = said["shown"]
+                .as_array()
+                .map(|a| a.iter().map(|v| v != false).collect())
+                .unwrap_or_default();
+            covered::hide(reply, &cover, &shown);
+        }
     }
 
     /// Keeps where SpringBoard's status bar ends at this width, once a read says: the runner's `bar`, or simio's hit

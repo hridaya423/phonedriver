@@ -233,6 +233,15 @@ pub fn classify(role: Role, label: &str) -> Option<Category> {
         .iter()
         .find(|(_, exact, _)| exact.contains(&phrase.as_str()))
         .map(|(c, _, _)| *c)
+        .or_else(|| deletes_a_thing(&words, &phrase).then_some(Category::Delete))
+}
+
+/// A delete verb and the one or two words that name what goes: `Delete Contact`, `Remove from List` (decision D960).
+/// `Delete key` is the keyboard's erase key.
+fn deletes_a_thing(words: &[String], phrase: &str) -> bool {
+    (2..=3).contains(&words.len())
+        && matches!(words[0].as_str(), "delete" | "remove" | "erase")
+        && phrase != "delete key"
 }
 
 fn text_of(e: &Element) -> Option<&str> {
@@ -1232,6 +1241,51 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn delete_with_the_thing_it_deletes_is_held_as_delete() {
+        let held = [
+            (Role::Button, "Delete Contact"),
+            (Role::Button, "Delete Reminder"),
+            (Role::Button, "Delete Note"),
+            (Role::Button, "Delete Event"),
+            (Role::Cell, "Delete Contact"),
+            (Role::Text, "Delete Contact"),
+            (Role::Button, "Delete 3 Items"),
+            (Role::Button, "Remove from List"),
+            (Role::Button, "Remove Member"),
+            (Role::Button, "Erase iPhone"),
+            (Role::Button, "Delete SSH Key"),
+        ];
+        let not_held = [
+            (Role::TextField, "Delete Contact"),
+            (Role::SearchField, "Delete Contact"),
+            (Role::Heading, "Delete Contact"),
+            (Role::Tab, "Remove Background"),
+            (Role::Button, "Delete key"),
+            (Role::Button, "Deleted Contacts"),
+            (Role::Button, "Recently Deleted Contacts"),
+            (Role::Button, "How to delete contacts"),
+            (Role::Button, "Remove the item from your cart"),
+            (Role::Button, "Delete #4821"),
+            (Role::Button, "Cancel delete"),
+        ];
+        let missed: Vec<_> = held
+            .iter()
+            .filter(|(r, l)| classify(*r, l) != Some(Category::Delete))
+            .collect();
+        let false_alarms: Vec<_> = not_held
+            .iter()
+            .filter(|(r, l)| classify(*r, l).is_some())
+            .collect();
+        assert!(missed.is_empty(), "not held: {missed:?}");
+        assert!(false_alarms.is_empty(), "held by mistake: {false_alarms:?}");
+        assert!(!by_default(Role::Button, "Delete Contact"));
+        assert_eq!(
+            classify(Role::Button, "Delete account"),
+            Some(Category::Account)
+        );
     }
 
     #[test]

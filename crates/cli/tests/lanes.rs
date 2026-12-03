@@ -210,3 +210,45 @@ async fn a_launch_on_a_lane_that_stays_empty_says_nothing_is_in_front() {
         "{summary}"
     );
 }
+
+struct Apple(&'static str);
+
+#[async_trait]
+impl DeviceSource for Apple {
+    async fn list(&self) -> Result<Vec<Listed>, Error> {
+        Ok(vec![Listed {
+            id: self.0.into(),
+            model: "iPhone".into(),
+            os: None,
+            tier: "fake".into(),
+            capabilities: phonedriver_core::device::Capabilities::empty(),
+        }])
+    }
+
+    async fn connect(&self, id: &str) -> Result<Arc<dyn Device>, Error> {
+        panic!("the daemon connected {id} for a lane iOS does not have")
+    }
+}
+
+#[tokio::test]
+async fn a_lane_on_an_ios_device_is_refused_as_a_lane() {
+    for id in ["sim:00000000-ABC", "ios:00008110-ABC"] {
+        let home = tempfile::tempdir().unwrap();
+        let d = Daemon::new(
+            Arc::new(Apple(id)),
+            Config {
+                home: home.path().to_path_buf(),
+            },
+        );
+        for asked in [format!("{id}+a"), "+a".to_string()] {
+            let refused = d
+                .call("one", "snapshot", json!({"device": asked}))
+                .await
+                .expect_err(&asked);
+            let said = format!("{} {:?}", refused.message, refused.data);
+            assert!(said.contains("lane"), "{asked}: {said}");
+            assert!(said.contains(id), "{asked}: {said}");
+            assert!(!said.contains("display"), "{asked}: {said}");
+        }
+    }
+}

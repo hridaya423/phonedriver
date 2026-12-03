@@ -261,6 +261,21 @@ async fn with_nothing_connected_it_starts_the_first_device_boot_lists_and_ends_o
 }
 
 #[tokio::test]
+async fn the_tap_it_suggests_is_not_one_two_elements_answer_to() {
+    let shelf = Arc::new(Shelf {
+        device: Arc::new(FakeDevice::new(vec![tree(&["Maps", "Maps", "Photos"])])),
+        ..Arc::into_inner(Shelf::new(true)).unwrap()
+    });
+    let run = start(shelf, &Scripted::default(), false, "").await;
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(
+        run.text.contains("phonedriver tap \"Photos\""),
+        "{}",
+        run.text
+    );
+}
+
+#[tokio::test]
 async fn with_a_device_connected_and_the_agents_set_up_it_says_ready_in_three_lines_under_2_s() {
     let machine = Scripted {
         tools: vec![xcode()],

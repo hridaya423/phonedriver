@@ -36,13 +36,35 @@ fn address_in(tree: &RawTree) -> Option<(String, bool)> {
     Some((url.to_string(), field.flags.contains(NodeFlags::CUT_VALUE)))
 }
 
+/// The address of `field` as a web address: Safari's open field shows `localhost:8765/form` for
+/// `http://localhost:8765/form` (iOS 26.5 Simulator, decision D966), where it shows `https://` in full. Words without a
+/// host's shape, such as a search, are left as they are.
+fn with_scheme(field: String) -> String {
+    let end = field.find(['/', '?', '#']).unwrap_or(field.len());
+    let (host, rest) = field.split_at(end);
+    let (name, port) = match host.rsplit_once(':') {
+        Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+            (name, true)
+        }
+        _ => (host, false),
+    };
+    let label = |l: &str| !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '-');
+    let local = name == "localhost" || name.ends_with(".localhost");
+    let dotted = name.contains('.') && name.split('.').all(label);
+    if !field.contains(char::is_whitespace) && (local || dotted && (port || !rest.is_empty())) {
+        format!("http://{field}")
+    } else {
+        field
+    }
+}
+
 /// What Safari's open field held. Of a value that may have been cut nothing is handed on: its end is unknown, and a
 /// secret that the cut split would pass the check for the whole of it.
 fn safaris((url, cut): (String, bool), opened: bool) -> Value {
     if cut || url.encode_utf16().count() >= IOS_VALUE_UNITS {
         json!({"cut": true, "app": "Safari", "opened": opened})
     } else {
-        json!({"url": url, "app": "Safari", "opened": opened})
+        json!({"url": with_scheme(url), "app": "Safari", "opened": opened})
     }
 }
 
