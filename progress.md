@@ -9123,3 +9123,19 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 
 - Red on the Mac mini, unfixed tree: `adb_fake_server::an_install_the` 54 of 200 runs passed (ten at a time), with GitHub's message; `wireless::tests::a_failing_adb_ends` 168 of 200.
 - After: each of the three install tests and the pairing test 200 of 200 alone and 200 of 200 ten at a time (Mac mini). win-pc: `cargo test -p phonedriver-android` 233 and 27 passed, 40 ignored; `-p phonedriver --lib wireless::` 11 passed; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean.
+
+## 2026-12-03: hunt-ios round 19 (D879, D880, D881, D886 on iOS, D747's bounds)
+
+**D879, the first touch near the top.** A touch in the top 200 points asked the XCTest runner whether a banner covered it, and the first one of a session started the runner. simio's hit test answers it now. iOS 27.0 Simulator, `tap` at 200,130 in 10 fresh sessions each: median 6.25 s (5.92 to 7.33, `still animating after ~6 s`) before, 0.63 s (0.62 to 0.70) after, no runner. A tap that raises the keyboard still starts the runner to read the keyboard (7.42 s against 6.44 s). Banner pushed 1, 4, 6.8, 7.2, 7.4, 7.6, 7.7, 7.8 and 7.9 s before a tap under it: the app got each; 7.5 s was swallowed (once more in one of two reruns). `cargo test --locked -p phonedriver-ios --lib banner` on the mini, 4 red then green.
+
+**D880, banners in `replay --screens` on a Simulator.** `overlays` names the banner's band. Live, iOS 27.0: three testbed steps with a banner pushed during the replay stopped the old build and matched on this one; two steps in Safari held sideways matched with a banner up (screenshot checked). `--lib banner` red then green for the band, no banner, and the sideways point.
+
+**D886 on iOS.** `clear` of a field under the keyboard was already hidden-first there (D852). Two bars still took the tap: the suggestions on the keys (`clear` took a suggestion into the focused field) and Safari's form bar. The keyboard now reaches from the top of its `inputView`; `type --into` and `clear` hide the keyboard for a field under it or a bar on it, and refuse a field under a bar that stays. `--test all daemon::a_field_under_*` and `map::tests::the_keyboard_window_reaches_up_over_its_bar_of_suggestions` red then green on win-pc. Live, iOS 27.0, a local page: 16 of 16 calls changed only the field named. A first version keyed on `SystemInputAssistantView` missed the bar in 3 of 5 live calls: that identifier read `inputAssistantView` in another dump.
+
+**D881, turning in Safari.** Found while checking D880 sideways: `press landscape` after `open` took 60.4 s, also on the build this round started from. 0.7 to 0.8 s now, live on iOS 27.0. The new live test passes with the old runner on iOS 26.5, so it did not reproduce there.
+
+**D747's bounds** (orchestrator's item, `0a7cd534`). The test now counts that the silent device is asked once, and bounds the calls at 20 s. Red on the mini with the listing made to read it a second time (two asks in the log).
+
+**Whole run, win-pc** (tree f13a7cfb, `--test-threads=4`, packages `phonedriver`, `-core`, `-android`, `-video`, `-ios`, 08:00:57 to 08:10:51): 3,159 passed, 0 failed, 114 ignored; `clippy --workspace --all-targets -D warnings` clean. The D747 test ran 50 times in a loop beside it: 50 of 50 passed, plain `devices` 7.047 to 7.091 s with system handles at 16.7M.
+
+**Whole run, Mac mini** (head fbfaee30, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios`): 2,421 passed, 0 failed, 124 ignored, `secret_property` and `guard_property` among them; `clippy --workspace --all-targets -D warnings` clean; `e2e_ios::` on a Simulator 18 of 18. The two daemons and temporary homes the e2e run left were stopped and removed by PID and path.

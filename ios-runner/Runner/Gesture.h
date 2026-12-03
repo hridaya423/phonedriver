@@ -11,9 +11,6 @@ BOOL PUGesture(NSArray *pointers, BOOL early, NSError **error);
 /// event may be given before: XCTest fails an event given while another plays.
 BOOL PUDrain(NSError **error);
 
-/// Whether a notification banner covers the point, for a touch the host sends through the Simulator's HID port.
-BOOL PUBannerAt(CGPoint point);
-
 @class XCSynthesizedEventRecord;
 
 BOOL PUSpinUntil(BOOL (^done)(void), NSTimeInterval timeout);

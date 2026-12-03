@@ -8476,6 +8476,8 @@ A restarted app said so on both; a baseline of an app that was not running said 
 
 **Proof.** `daemon::ios::tests::a_request_about_another_device_asks_an_attached_iphone_nothing`, red (`DeviceGone` for a phone that is not there) then green. No physical iPhone was used.
 
+**Bounds (2026-12-03, hunt-ios).** `devices_naming_one_device_asks_no_other_and_unnamed_marks_the_silent_one` gave the plain `devices` 9 s: the one wait of 5 s for the silent device and 4 s for the rest. It failed once in a whole run on win-pc beside other load and passed 3 of 3 alone. What the 9 s stood for is that the silent device is waited for once and not twice, which its requests show without a clock: the test now requires exactly one (red with the listing made to read it a second time), and bounds each timed call that starts the program at 20 s, which still shows it does not wait for an adb exchange's own limit of 60 s (D855). The product's wait did not drift: the plain call took 5.0 s on an idle Mac mini and 7.1 s on a loaded win-pc.
+
 ## D748. A saved step's screen is not a device (2026-12-02, amends D591)
 
 **Found.** A flow made with `save`, committed to a repository and pulled, was refused with `names a device: a recipe runs on the one you give it`. D591 refused the key `on`, which is not a device: `save` writes it on a tap or typed text as the screen the step was saved on (D128), and a replay only refuses on it.
@@ -9442,6 +9444,20 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Limits.** Android only: an iOS caret is not named. A field that gives no places for its characters is not painted; web page and Flutter fields were not tried, nor a right-to-left field. A difference narrower than the strip and lying wholly under it is hidden. In an empty field any single upright mark up to 8 pixels wide counts as the caret. A screen kept by an earlier version records no caret and is painted at the replay's.
 
+## D879. A touch near the top asks simio whether a banner covers it, not XCTest (2026-12-03, amends D357 and D877)
+
+**Found** (iOS 27.0 Simulator, iPhone 17 Pro). A touch in the top 200 points was given to the XCTest runner to look for a notification banner, which HID would land on. The first such touch of a session started the runner: the tap's reply took a median 6.25 s (5.92 to 7.33, 10 fresh sessions) and said `still animating after ~6 s`.
+
+**Choice.** simio asks the accessibility translator what is at that point (`banner`): the banner is SpringBoard's `NotificationShortLookView`, and the hit test finds it over whatever app is in front, in 2 to 15 ms (43 ms for the first after a launch). While it covers the point the host looks again every 100 ms for up to 8 s, waits 0.5 s once it is gone, and then touches over HID. The runner is asked only when simio cannot say. A banner that stays 8 s is an error and nothing is touched. The runner's own `banner` op is gone; D877's wait stays for gestures the runner makes.
+
+**Measured.** The same tap, 10 fresh sessions each: median 0.63 s (0.62 to 0.70) and no runner; the second tap 0.64 s against 0.59 s. On a screen where the tap raises the keyboard the first reply still starts the runner, to read the keyboard's screen (7.42 s against 6.44 s, without `still animating`), so nothing is gained there.
+
+**Rejected.** Starting the runner ahead of time: every Simulator session would pay for it, also the ones that never touch the top. Narrowing the 200 point band: a banner is up to 80 points tall and starts below the island, and the hit test costs milliseconds.
+
+**Proof.** `device::tests::banner` (four tests against a stand-in simio, red then green). Live, a tap at a point under a banner pushed 1, 4, 6.8, 7.2, 7.4, 7.6, 7.7, 7.8 and 7.9 s before reached the app and did not open the banner.
+
+**Limits.** A touch whose first look falls just after the hit test has lost a leaving banner (about 7.75 s after it appeared) can still be swallowed: the touch pushed 7.5 s after was, and one of two reruns. iOS takes touches there for under 0.3 s more. The check that used XCTest lost the banner earlier still (D877). Measured on iOS 27.0 only.
+
 ## D833. The tap that focuses a field for `type --into` and `clear` keeps out of the gesture areas (2026-12-03, amends D264)
 
 **Asked** (after D851 on iOS): does a field half under the status bar or the navigation bar get the text meant for it, and can a reply say `verified` when it went elsewhere?
@@ -9453,6 +9469,20 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Limits.** `tap x,y` goes where it was told. A field wholly under the status bar is still refused as not taking focus, without saying that the bar covers it. iOS reports no gesture areas, so nothing changes there; D851 is its fix.
 
 **Proof.** `--test all daemon::text_and_clear_tap_a_field_half_under_a_system_bar_where_a_tap_would`, red first (`Point { x: 180.0, y: 30.0 }`). Live, gesture and three-button navigation, the build before and after on the same screen, judged by the app's own log of touches and of each field's text: the new build typed into and cleared the top and bottom fields (touch at y 182, and 2319 or 2274 px), `verified`; the old one refused the top field in both modes and the bottom field and its `clear` in three-button navigation. The old refusals repeated in a second pass. Guest load in the passes was 6 to 13; each result was the same below 8 and above 10.
+
+## D880. `replay --screens` leaves out an iOS Simulator's notification banner (2026-12-03, amends D739 and D745)
+
+**Found.** An Android heads-up notification was left out of a kept screen's comparison (D745); an iOS banner was not, so a notification that came by during `replay --screens` stopped the replay.
+
+**Choice.** On an iOS Simulator `overlays` asks simio's `banner` op (D879) at the middle of the screen, 70 pt down, which now answers the card's frame, and names the band over the screen's width from the top to 8 pt below the card as a `notification`. The hit test takes points of the screen held upright: sideways, the middle top of what is seen is asked for along that screen's right side, where the card was [328, 159, 66, 556] with the card 8 to 74 pt down the picture.
+
+**Measured** (iOS 27.0 Simulator, iPhone 17 Pro). The card was at [8, 59, 386, 66]. Screenshots with and without it differed below the status bar down to y 126 on a white screen and 125 on a gray one: no shadow reached further.
+
+**Rejected.** Asking the XCTest runner, which sees the banner too: it takes about 10 s to start, and a session that never needed it would.
+
+**Proof.** `device::tests::banner` (the band, no banner, no answer, a sideways screen), red then green. Live, iOS 27.0: `replay --screens` of three testbed steps with a banner pushed during it stopped the build this round started from and matched with this one (`screen compared without: notification`); two steps in Safari held sideways matched with a banner up (`keyboard, notification`).
+
+**Limits.** An iPhone or iPad itself is not asked. A banner away from the middle of the screen at 70 pt down (an iPad's, one dragged taller) was not measured, nor the other landscape side, which `press landscape` does not turn to. A banner leaving when the picture is taken can be gone to the hit test and still drawn; the replay looks again until the screen holds still (D854).
 
 ## D884. A refused `profile new` says Android's reason without the Java exception (2026-12-03)
 
@@ -9483,6 +9513,14 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Proof.** `--test all daemon::clearing_a_field_under_the_keyboard_hides_it_first` and `daemon::nothing_is_cleared_when_the_tap_left_focus_on_another_field`, both red first. Live, API 37, gesture navigation, the app's own log: the covered field was cleared with a touch on it and the focused field's text stayed; a field above the keyboard and the focused field were cleared too.
 
 **Limits.** An iOS field that is not in a web page is not waited for, as with `type --into`. The web path of `clear` was not run live.
+
+**iOS (2026-12-03).** An iOS device has no `TEXT_SET`, so `clear` there is a `type` of nothing into the field, which hid the keyboard since D852. On an iOS 27.0 Simulator in Safari two bars on the keyboard still took its tap. The bar of suggestions on the keys (y 546 to 590, keys from 590) lay mostly outside the keyboard's rect, which started at 572: `clear` of a field under it, with another field focused, took a suggestion, which was typed into the focused field (`keeptop` became `keep Topping `), and answered that focus had not moved. The keyboard window now starts at the top of the keyboard's `inputView`, which holds that bar (539 over keys from 583 on iOS 26.5, 546 over 590 on iOS 27.0; without a bar, 566 over 583, as the glass was). The bar's own identifier is not used: it read `SystemInputAssistantView` in one dump and `inputAssistantView` in the next, and a first version keyed to it missed the bar in 3 of 5 live calls. Safari's form bar (y 488 to 536) refused a `tap` but not `type --into` or `clear`, which tapped it. Both now go through `Actor::uncovered`, Android's `clear` too: the keyboard is hidden for a field it or a bar on it covers (`hid the keyboard, then cleared`), and a bar that stays is the `tap` error with nothing sent. A bar over the part above the keyboard counts also when the field's middle is under the keyboard.
+
+**Live (iOS 27.0).** Safari, another field focused, sixteen `type --into` and `clear` calls on fields under the form bar, under the suggestions, half under both, below the keyboard and in the open: each changed only the field named (the page's own input events).
+
+**Proof (iOS).** `map::tests::the_keyboard_window_reaches_up_over_its_bar_of_suggestions` (the iOS 27.0 reads' shape), `--test all daemon::a_field_under_the_keyboards_bar_is_reached_once_the_keyboard_is_hidden` and `daemon::a_field_under_a_bar_that_floats_is_not_tapped_by_type_or_clear`, each red first.
+
+**Limits (iOS).** Measured with Apple's keyboard on an iPhone Simulator held upright. A keyboard without an `inputView` identifier keeps the 18 pt of glass above its keys. `tap` of a field under a bar on the keyboard still refuses and says to scroll.
 
 ## D887. The startup app-list test runs on a real clock while a frame is on its way (2026-12-03, amends the test of D583)
 
@@ -9567,3 +9605,15 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Rejected.** A client with no limit for tests: a way to switch the limit off that only tests would use. Waiting the 10 s and 30 s out: 40 s on every run.
 
 **Proof.** Mac mini: each of the three install tests and the pairing test passed 200 of 200 alone and 200 of 200 ten at a time. `-p phonedriver-android` 260 passed, 0 failed, 40 ignored, and `-p phonedriver --lib wireless::` 11 passed (win-pc); workspace clippy is clean.
+
+## D881. The runner turns the device without waiting for the app to go idle (2026-12-03, amends D78)
+
+**Found** (iOS 27.0 Simulator, Safari after `phonedriver open` of a page). `press landscape` and `press portrait` each took 60.4 s and answered `still animating after 60089ms`; the runner's log said `Wait for com.apple.mobilesafari to idle`. The release this round started from did the same. Settings, the testbed and a Safari just restarted turned in 1 to 2 s.
+
+**Choice.** The runner calls the daemon proxy's `_XCT_updateDeviceOrientation:completion:`, under `XCUIDevice`'s setter, and waits up to 10 s for its answer. The host's settle already waits for the screen.
+
+**Rejected.** Replacing XCTest's idle wait for every call, as WebDriverAgent does: it reaches far past the turn.
+
+**Proof.** Live, iOS 27.0, three pages opened and turned both ways: 0.7 to 0.8 s each, where the same turns took 60.3 to 60.5 s; `type --into` on the turned page verified. On an iOS 26.5 Simulator the new `device_live::a_device_turns_without_waiting_for_a_page_safari_opened_to_go_idle` passed with the old runner too, so it did not reproduce the wait there; D78's `landscape_turns_an_app_that_can_turn_and_portrait_turns_it_back` and `a_tap_lands_in_an_upright_app_on_a_device_turned_on_its_side` pass with the new turn.
+
+**Limits.** Not run on a physical iPhone or iPad. Another call that XCTest makes wait for an idle app was not looked for.

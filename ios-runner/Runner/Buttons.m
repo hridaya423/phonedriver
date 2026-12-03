@@ -4,6 +4,28 @@
 #import "Json.h"
 #import "XCTestPrivate.h"
 
+// XCUIDevice's orientation setter waits for the app in front to go idle, and Safari after it opened a page did not:
+// each turn took 60 s (iOS 27.0 Simulator). The daemon proxy only turns the device, and the host waits for the screen.
+static BOOL PUTurn(UIDeviceOrientation orientation, NSError **error)
+{
+    __block BOOL finished = NO;
+    __block NSError *failure = nil;
+    [XCTRunnerDaemonSession.sharedSession.daemonProxy _XCT_updateDeviceOrientation:orientation
+                                                                        completion:^(NSError *turnError) {
+                                                                            failure = turnError;
+                                                                            finished = YES;
+                                                                        }];
+    if (!PUSpinUntil(^BOOL { return finished; }, 10)) {
+        if (error) *error = PUError(PURunnerErrorFailed, @"the system did not answer the request to turn the device");
+        return NO;
+    }
+    if (failure && error) {
+        *error = PUError(PURunnerErrorFailed,
+                         [NSString stringWithFormat:@"Failed to turn the device: %@", failure.localizedDescription]);
+    }
+    return !failure;
+}
+
 BOOL PUButton(NSString *name, NSError **error)
 {
     XCUIDevice *device = XCUIDevice.sharedDevice;
@@ -19,9 +41,9 @@ BOOL PUButton(NSString *name, NSError **error)
         [device pressButton:[name isEqualToString:@"volume_up"] ? XCUIDeviceButtonVolumeUp : XCUIDeviceButtonVolumeDown];
 #endif
     } else if ([name isEqualToString:@"landscape"]) {
-        device.orientation = UIDeviceOrientationLandscapeLeft;
+        return PUTurn(UIDeviceOrientationLandscapeLeft, error);
     } else if ([name isEqualToString:@"portrait"]) {
-        device.orientation = UIDeviceOrientationPortrait;
+        return PUTurn(UIDeviceOrientationPortrait, error);
     } else {
         if (error) *error = PUError(PURunnerErrorBadRequest, [NSString stringWithFormat:@"unknown button %@", name]);
         return NO;
