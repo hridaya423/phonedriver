@@ -17,12 +17,18 @@ impl DeviceSource for Devices {
         Ok(self
             .ids
             .iter()
-            .map(|id| Listed {
-                id: (*id).into(),
-                model: format!("Model {id}"),
-                os: None,
-                tier: "fake".into(),
-                capabilities: Capabilities::all(),
+            .map(|given| {
+                let (id, model) = match given.split_once('=') {
+                    Some((id, model)) => (id, model.to_string()),
+                    None => (*given, format!("Model {given}")),
+                };
+                Listed {
+                    id: id.into(),
+                    model,
+                    os: None,
+                    tier: "fake".into(),
+                    capabilities: Capabilities::all(),
+                }
             })
             .collect())
     }
@@ -68,6 +74,33 @@ async fn a_wrong_device_id_is_named_and_the_connected_ones_are_listed() {
             .unwrap()
             .contains("sim:A, android:B")
     );
+}
+
+/// `devices` prints a Simulator's name beside its id, and `boot` and `fork` take it (decision D793).
+#[tokio::test]
+async fn a_booted_simulator_is_named_by_what_devices_calls_it() {
+    let (d, _home) = daemon(
+        &[
+            "sim:A=pd-demo",
+            "sim:B=iPhone 17",
+            "sim:C=iPhone 17",
+            "android:D=Pixel",
+        ],
+        &[],
+    );
+    let said = async |name: &str| {
+        d.call("s", "snapshot", json!({"device": name}))
+            .await
+            .unwrap_err()
+    };
+    for name in ["pd-demo", "PD-Demo", "A"] {
+        assert_eq!(said(name).await.message, "device sim:A disconnected");
+    }
+    assert_eq!(
+        said("iPhone 17").await.message,
+        "2 Simulators are called \"iPhone 17\": sim:B, sim:C; name one by its id"
+    );
+    assert_eq!(said("Pixel").await.code, -32001);
 }
 
 #[tokio::test]

@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use phonedriver_core::device::{Device, DisplayMode, lane_of};
 use phonedriver_core::error::{DeviceSummary, Error};
 
-use super::{Asked, Booted, DeviceSource, Forked, Listed, named, names};
+use super::{Asked, Booted, DeviceSource, Forked, Listed, called, named, names};
 
 const ID_PREFIXES: [&str; 3] = ["android:", "ios:", "sim:"];
 
@@ -358,7 +358,7 @@ impl DeviceSource for Gated {
         };
         match self.inner.list_for(requested).await {
             Ok(mut list) => {
-                list.retain(|l| names(&l.id, lane_of(wanted).0));
+                list.retain(|l| names(&l.id, lane_of(wanted).0) || called(l, lane_of(wanted).0));
                 self.visible(list).await
             }
             Err(Error::NoDevice {

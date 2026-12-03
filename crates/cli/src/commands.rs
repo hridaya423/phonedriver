@@ -78,7 +78,7 @@ Example:
     next_help_heading = "Global options"
 )]
 pub struct Cli {
-    /// The device to use: an id from `phonedriver devices` such as `android:emulator-5554` or `sim:<udid>`, or just the part after the colon. With one device connected it is the default.
+    /// The device to use: an id from `phonedriver devices` such as `android:emulator-5554` or `sim:<udid>`, or just the part after the colon; a booted Simulator's name works too. With one device connected it is the default.
     #[arg(long, global = true, env = "PHONEDRIVER_DEVICE")]
     device: Option<String>,
     /// A name for this agent's refs, diff baselines and device lease. Give each agent that shares a daemon its own.
@@ -2509,7 +2509,9 @@ async fn execute_verb(
             Ok(stopped_words(r["steps"].as_u64().unwrap_or(0)))
         }
         Verb::Ghost { stop: true, .. } => {
-            let r = client.call("teach", with(json!({"stop": true}))).await?;
+            let r = client
+                .call("teach", with(json!({"stop": true, "ghost": true})))
+                .await?;
             if g.json {
                 return Ok(r.to_string());
             }
@@ -5605,11 +5607,14 @@ impl Replay {
             }
             "act" => {
                 let kind = action["kind"].as_str().unwrap_or("act");
-                let what = ["app", "url", "key", "direction"]
-                    .iter()
-                    .find_map(|f| action[*f].as_str())
-                    .map(|v| format!(" {v}"))
-                    .unwrap_or_default();
+                let what = match (action["url"].as_str(), action["app"].as_str()) {
+                    (Some(url), Some(app)) => format!(" {url} --app {app}"),
+                    _ => ["app", "url", "key", "direction"]
+                        .iter()
+                        .find_map(|f| action[*f].as_str())
+                        .map(|v| format!(" {v}"))
+                        .unwrap_or_default(),
+                };
                 let typed = match (action["secret_env"].as_str(), action["text"].as_str()) {
                     (Some(name), _) => format!(" secret ${name}"),
                     (None, Some(t)) => format!(" \"{t}\""),
@@ -7948,6 +7953,19 @@ mod tests {
             false,
         );
         assert!(!saved.contains("reads back"), "{saved}");
+    }
+
+    #[test]
+    fn an_open_that_names_an_app_is_described_with_its_address() {
+        let open = |app: Value| {
+            Replay::describe(&json!({"method": "act",
+                "params": {"action": {"kind": "open", "url": "putb://tab/list", "app": app}}}))
+        };
+        assert_eq!(
+            open(json!("dev.example")),
+            "open putb://tab/list --app dev.example"
+        );
+        assert_eq!(open(Value::Null), "open putb://tab/list");
     }
 
     #[test]

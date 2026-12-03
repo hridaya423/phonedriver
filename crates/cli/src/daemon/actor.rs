@@ -1234,6 +1234,11 @@ impl Actor {
         if let Call::Teach(p) = &call
             && p.stop
         {
+            if p.ghost && self.teaching.is_none() {
+                return Err(Error::Refused {
+                    detail: format!("nothing is being watched on {}", self.id),
+                });
+            }
             return self.teach_end(p.discard, None).await;
         }
         if matches!(call, Call::Resume) {

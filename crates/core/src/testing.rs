@@ -165,6 +165,7 @@ pub struct FakeDevice {
     on_field: Mutex<Option<FieldHook>>,
     late_next: std::sync::atomic::AtomicBool,
     late: std::sync::atomic::AtomicBool,
+    tree_failures: Mutex<Vec<Error>>,
     text_failures: Mutex<Vec<Error>>,
     on_gesture: Mutex<Option<GestureHook>>,
     on_launch: Mutex<Option<LaunchHook>>,
@@ -306,6 +307,7 @@ impl FakeDevice {
             on_field: Mutex::new(None),
             late_next: std::sync::atomic::AtomicBool::new(false),
             late: std::sync::atomic::AtomicBool::new(false),
+            tree_failures: Mutex::new(Vec::new()),
             text_failures: Mutex::new(Vec::new()),
             on_gesture: Mutex::new(None),
             on_launch: Mutex::new(None),
@@ -390,6 +392,11 @@ impl FakeDevice {
     /// The next `launch()` calls fail with these errors, in order, before one succeeds.
     pub fn fail_launches(&self, errors: Vec<Error>) {
         *lock(&self.launch_failures) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `tree()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_trees(&self, errors: Vec<Error>) {
+        *lock(&self.tree_failures) = errors.into_iter().rev().collect();
     }
 
     /// The next `text()` calls fail with these errors, in order, before one succeeds.
@@ -1130,6 +1137,9 @@ impl Device for FakeDevice {
     async fn tree(&self) -> Result<RawTree> {
         lock(&self.order).push("tree");
         lock(&self.reads_may_rest).push(self.looking.load(std::sync::atomic::Ordering::SeqCst));
+        if let Some(e) = lock(&self.tree_failures).pop() {
+            return Err(e);
+        }
         self.tree_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         for event in lock(&self.during_tree).drain(..) {
