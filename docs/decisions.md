@@ -10126,3 +10126,13 @@ Median of a retype into a focused field on an API 37 emulator, build before and 
 **Limits.** API 37 emulator only. An element wholly inside a lane's bar is refused as under a gesture area. A point given as `x,y` is not moved.
 
 **Proof.** `-p phonedriver-android --lib zones::tests::a_hidden_displays_own_status_bar`, red then green. Live, emulator-5558, lane `+a`, the testbed's `edgebars`: after, `tap "Top button"` reached the app by its log 5 of 5 and `type --into "Top field"` 5 of 5 verified and logged.
+
+## D936. Turning is refused on a lane (2026-12-03, amends D73)
+
+**Observed** (API 37 emulator). `press landscape` on a lane turned the phone's own screen, left auto-rotate off there, and answered `ok pressed landscape · no change` with the hint that the screen did not turn.
+
+**Choice.** `press landscape` and `press portrait` are refused on a hidden display, naming the phone's own screen as what the key would turn.
+
+**Rejected.** Turning the lane's display: nothing here was shown to do that without also writing the phone's rotation settings.
+
+**Proof.** `-p phonedriver --test all hidden_display::turning_a_hidden_display_is_refused`, red then green. Live, emulator-5558, lane `+a`: both keys refused, `accelerometer_rotation` stayed 1 and the main display unturned.

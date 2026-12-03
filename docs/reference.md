@@ -458,7 +458,7 @@ android:emulator-5554+a  sdk_gphone64_x86_64  Android 17 (API 37)  agent  one (i
 android:emulator-5554+b  sdk_gphone64_x86_64  Android 17 (API 37)  agent  two (idle 3s)  hidden (display 12)
 ```
 
-For MCP, give each agent its own lane in its config: `"env": { "PHONEDRIVER_DEVICE": "emulator-5554+a" }`. With one device connected, `+a` is enough. The name is 1 to 8 lowercase letters or digits. A lane closes, and the apps on it with it, when its session releases it (`phonedriver release`) or has made no call for ten minutes.
+For MCP, give each agent its own lane in its config: `"env": { "PHONEDRIVER_DEVICE": "emulator-5554+a" }`. With one device connected, `+a` is enough. The name is 1 to 8 lowercase letters or digits. `press landscape` and `press portrait` are refused on a lane: they turn the phone's own screen (D936). A lane closes, and the apps on it with it, when its session releases it (`phonedriver release`) or has made no call for ten minutes.
 
 On an emulator a lane's video is two pixels a point at 15 frames a second, because an emulator's encoder is software and falls behind at full size; screenshots and text read from pixels are the same as on the main screen, and a recording of a lane is that size.
 

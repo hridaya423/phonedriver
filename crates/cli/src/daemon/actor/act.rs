@@ -1700,6 +1700,14 @@ impl Actor {
                 Ok(result)
             }
             Action::Press { key } => {
+                if matches!(key.as_str(), "landscape" | "portrait")
+                    && device.hidden_display().is_some()
+                {
+                    return Err(Error::Unsupported {
+                        op: Op::Button,
+                        reason: "a hidden display does not turn, and this key turns the phone's own screen; send it to the device with no lane",
+                    });
+                }
                 let approved = if key == "enter" {
                     self.guard_enter(s, &consent).await?
                 } else {
