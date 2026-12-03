@@ -121,6 +121,8 @@ Three unit tests in `daemon/secrets.rs` cover what the property's fixed secrets 
 
 2026-12-03, `roaming` (D817 to D823): new reply words are connection names (`also`, `over`, `moved`, and the move added to an `interrupted` error), all inside `Daemon::call`; the actor keeps a copy of a call's params in memory for one rerun, with the secrets the first run carried, and writes nothing new but `daemon.log` lines that name connections and a connect error. A rerun happens only when nothing had been sent (or the call types nothing). On win-pc, merged with b2464cdd: `secret_property::` 4 passed, `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed (129 s), `--lib secrets` 7 passed, and break B1 failed the check as it should. The property drops no connection. The sync commit is not moved.
 
+2026-12-03, D977: the `Type` and `Clear` arms refuse a target that only shows text, naming the focused field by its line; the refusal leaves through `Daemon::call` and its mask like the other focus refusals. On win-pc: `secret_property::` 4 passed, `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed once (163 s), and break B10 failed the property and the fixed sessions (`the password field was given text that was not marked secret`). The sync commit is not moved.
+
 When you finish a change, run:
 
 ```
