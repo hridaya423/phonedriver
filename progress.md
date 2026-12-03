@@ -9286,3 +9286,14 @@ Evidence, all this session:
 - win-pc emulator-5554 (API 37), the build before (35855691) against this one, judged by the testbed's `PUTB` log and the screen after. Before: `leave_away` 9 of 9 `ok typed into`, the text in Settings' search. Now: 9 of 9 `focus moved to com.google.android.settings.intelligence; nothing more was sent`; `leave_held --submit` 3 of 3 refused; no `--into` after `APP_SEARCH_SETTINGS` 6 of 6 refused; `Search Settings` 3 of 3 typed and verified; ordinary fields no worse than before.
 - Open: `leave_held` in keys mode still landed in the search 3 of 3 (D924's first limit).
 
+
+## coredevice batch 4: whole runs, and what waits for the test iPhone (2026-12-03, branch v5/coredevice-3)
+
+The branch was replayed onto d471139e, whose tree is the same as the 20418e12 it started from (`git diff` between the heads before and after: empty).
+
+Evidence, on aabf4855:
+- win-pc: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios`: 3196 passed, 0 failed, 114 ignored; workspace clippy and `-p phonedriver --no-default-features` clippy with `-D warnings` clean; SDK: tools 4, TypeScript 59, Python 60 passed.
+- Mac mini: the same tests without `-p phonedriver-android`: 2988 passed, 0 failed, 124 ignored; both clippies clean.
+- `cargo fmt --all --check` clean; packaging tests 20 passed.
+
+Not done: nothing was run on the test iPhone. It answered `devicectl` over the local network only, with no cable, and phonedriver did not list it; the Wi-Fi switch is a setting and was not turned on. Waiting for it: installing the updated testbed (built, not installed), provoking D891's refusal 8 times on `-tab leaving`, timing a retype before D891, with D891 and now, and the proof of D925 (on branch v5/coredevice-d925: the no-install tier's long erase selects all, so a filled field that had focus needs no tap either).
