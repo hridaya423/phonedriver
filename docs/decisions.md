@@ -9935,7 +9935,11 @@ A text that replaces what a field holds is now sent once the field reads empty. 
 
 Red then green: `daemon::an_android_field_that_has_focus_is_typed_into_without_a_tap`, `daemon::an_android_refusal_for_a_field_typed_without_a_tap_says_nothing_was_sent`, `daemon::text_that_replaces_a_set_value_is_sent_once_the_field_reads_empty`; that the other cases are still tapped: `daemon::an_android_field_that_may_not_get_the_keys_without_a_tap_is_tapped_first`.
 
-Median of a retype into a focused field on an API 37 emulator, build before and this one in one sitting: a web view field 1.75 to 0.74 s (keys 1.44 to 0.66 s, clear 1.41 to 0.76 s); plain 0.38 to 0.36 s; multiline 0.37 to 0.27 s; Compose 0.40 to 0.38 s; a search action field 1.97 to 1.80 s; Settings' search box 2.09 to 2.21 s.
+Median of a retype into a focused field on an API 37 emulator, build before and this one in one sitting: a web view field 1.75 to 0.74 s (keys 1.44 to 0.66 s, clear 1.41 to 0.76 s); plain 0.38 to 0.36 s; multiline 0.37 to 0.27 s; Compose 0.40 to 0.38 s; a search action field 1.97 to 1.80 s; Settings' search box 2.09 to 2.21 s (both wait for results, D946).
+
+**Behind a dialog, and two fields that read as focused (2026-12-03, emulator).** Android reports no window that a modal dialog covers, so a field behind one is not in the tree: `type --into` by its old ref or by its name was refused 12 of 12 and the testbed's field kept its text, and the dialog's own field, the only one that read as focused, took 15 of 15 sends with no tap. A dialog that lets touches through (`FLAG_NOT_TOUCH_MODAL`, the testbed's `beside_name`) leaves both fields in the tree, and `uiautomator dump --windows` showed both as focused: every send into the dialog's field was tapped and landed there, 9 of 9.
+
+**Limit.** Behind such a dialog the field cannot take the keys at all: Android keeps input focus on the window above, whatever is tapped. A `type` aimed at it is tapped, then writes into the dialog's focused field and answers `verified: false` (6 of 6; an `--append` left the dialog's field holding the other field's text and the addition, through D278's second try). With nothing focused in the dialog it is refused with nothing typed (`no focused input field`). It is the tap path, which this work did not change; the daemon cannot tell, because the tree does not say which window has input focus.
 
 ## D922. `type` without `--into` checks the app and the focus right before its keys (2026-12-03, amends D891)
 
@@ -9963,5 +9967,24 @@ Median of a retype into a focused field on an API 37 emulator, build before and 
 
 **Evidence.** Red then green: `daemon::android_text_is_not_sent_to_an_app_that_has_taken_the_keys`, `daemon::android_text_and_enter_are_meant_for_the_app_that_holds_the_field`, `keys::tests::keys_follow_a_screen_of_another_package_only_within_the_apps_task`. On the emulator: the field without focus 9 of 9 refused (paste, keys, `--submit`) with the text in neither app; the focused field with `--submit` 3 of 3 refused; Settings' search opened after the snapshot, then `type` with no `--into`, 6 of 6 refused. `type --into "Search Settings"` still typed into the search screen, 3 of 3 verified, and the home screen's search bar answered as before. The testbed's plain, multiline, web view and Compose fields and its send and search fields answered no worse than on the build before.
 
-**Limits.** A field that had focus before its tap, when that tap itself brings another app up, can pass the check before focus has moved: of 6 such sends on the emulator, the 3 in keys mode landed in the other app, of the 3 pastes 1 reached the testbed and 2 nowhere. D921 now types such a field without the tap; an addition still taps it, as does a field that is not the only one that reads as focused. D517 already refuses a tap that a new window has got under. The check is made once for each send, so focus that moves in the middle of a long keys text is not seen. `press enter` names no app. A permission dialog the app raises is in its task and counts as the app.
+**Limits.** A field that had focus before its tap, when that tap itself brings another app up, can pass the check before focus has moved: of 6 such sends on the emulator, the 3 in keys mode landed in the other app, of the 3 pastes 1 reached the testbed and 2 nowhere. D921 now types such a field without the tap, and D947 adds to one the same way; a field that is not the only one that reads as focused is still tapped. D517 already refuses a tap that a new window has got under. The check is made once for each send, so focus that moves in the middle of a long keys text is not seen. `press enter` names no app. A permission dialog the app raises is in its task and counts as the app.
 
+## D946. A search field that already held a search is answered by one changed row (2026-12-03)
+
+**Why.** A retype into Settings' search box with text that matches nothing took 2.2 to 2.4 s against 0.5 to 0.7 s elsewhere. The reply waits up to 1.5 s for a search field's results and took one changed element for no answer yet, because a field that was empty gains its clear button with the text. A field that already held a search has the button, and a new search there can change one row: `"No results for again1" → "No results for again2"`.
+
+**Choice.** One changed element besides the field and the keyboard is an answer when the field held text before; an empty field still needs two.
+
+**Evidence.** Red then green: `daemon::actor::tests::a_search_field_waits_for_its_results_and_a_form_field_does_not`. API 37 emulator, old and new build in one sitting, five retypes of `againN` into Settings' search: median 2.40 s before, 0.62 s after; each reply held every line of the screen read 1.5 s later. Searches that change many rows took 0.8 to 1.6 s on both builds. The testbed's `search_field` shows no results at all, so it still waits the 1.5 s (1.9 s a retype).
+
+**Limit.** An app that first changes one row into a placeholder, with the results after it, is now answered with the placeholder.
+
+## D947. On Android an addition to a focused field moves the caret instead of tapping (2026-12-03, amends D921)
+
+**Why.** An addition still tapped a field that had focus, to put the caret at its end, so it was the one send left that D924's check could lose to its own tap.
+
+**Choice.** Where D921 would type without a tap, an `--append` asks the agent for `caret_end`: `ACTION_SET_SELECTION` at the field's length, in the field that has input focus in the aimed app, and a read of the field's selection back. When the field does not report the caret there within 500 ms, or the focus is in another app, the field is tapped as before. iOS has no such call and still taps.
+
+**Evidence.** Red then green: `daemon::an_android_addition_to_a_focused_field_moves_the_caret_instead_of_tapping`. API 37 emulator, with the caret first moved to the start and shown there by a typed `Q`: 30 of 30 additions (paste and keys; plain, multiline, web view, Compose and search fields) landed after the last character with no tap. On the testbed's `leave_held`, whose tap opens Settings' search, 12 of 12 additions (paste, keys, `--submit`) landed in the testbed.
+
+Before and after in one sitting, the build without this change against this one: on `leave_held` the old build tapped 12 of 12 times and the testbed got nothing: 4 pastes were lost (`verified: false`), 4 keys texts were typed into the Settings search the tap opened and answered `verified: true` for its field, and 4 `--submit` were refused (D924). Median addition: web view field 1.94 to 0.95 s; plain 0.75 to 0.84 s; multiline 0.74 to 0.57 s; Compose 0.65 to 0.52 s; search field 2.21 to 2.05 s; 30 of 30 right on both builds where the tap leaves nothing.
