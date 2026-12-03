@@ -9129,3 +9129,7 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 - Reproduced on the API 26 emulator, booted in a locked shared slot and put back after: `press volume-up`, `press lock` answered `another app (unknown) is over the screen`; its trace showed the volume panel's window in the read taken with the screen off.
 - Test `trace::nothing_is_claimed_to_hide_or_cover_a_screen_that_is_off`: red on win-pc (`pressed lock · another app (unknown) is over the screen`, `secure content hidden`), green with the fix (16 `trace::` tests, win-pc; 34 `profiles::`, `trace::` and `phonedriver-core` 450 + 7 on the Mac mini).
 - Not yet run: the live check on API 26. win-pc's emulators stopped booting before it, and the machine was rebooted.
+
+## 2026-12-03: `hunt-android` round 6 (c), a refused `profile new` (D890)
+
+- Test `profiles::a_refused_profile_new_lets_go_of_the_lane_it_took`: red on the Mac mini with the release taken out (`device fake:1+a is leased by session one`), green with it (34 `profiles::` and `trace::` tests). Other refused calls keep the device (D890 says why).

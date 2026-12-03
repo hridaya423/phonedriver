@@ -1392,6 +1392,9 @@ impl Actor {
                 ),
             });
         }
+        let taken_for_a_profile = self.lease.is_none()
+            && self.live.is_none()
+            && matches!(&call, Call::Profile(p) if matches!(p.action, crate::wire::ProfileAction::New));
         self.acquire(&session, terminal, share)?;
         self.busy = true;
         self.publish();
@@ -1429,6 +1432,9 @@ impl Actor {
         }
         // A session is idle from when its call ends: a 35 s `wait` had left the device to be taken at once (D693).
         self.busy = false;
+        if taken_for_a_profile && result.is_err() {
+            self.drop_lease();
+        }
         if let Some(l) = self
             .lease
             .as_mut()

@@ -5,6 +5,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 ## Unreleased
 
 - **Android 8 no longer reports another app over a locked screen** (D888): after `press volume-up`, `press lock` answered `another app (unknown) is over the screen`, and a `snapshot` of the dark screen said `secure content hidden`. With the screen off neither is claimed, and the `snapshot` says the screen is off.
+- **A refused `profile new` no longer leaves its lane held** (D890).
 - **`clear` no longer empties a different field** (D886): on a field under the keyboard it tapped a key and cleared whatever had focus. It now hides the keyboard first, and refuses when its tap did not move focus.
 - **`ghost` says what it could not watch after a touch it did not save** (D885): an app that crashed after such a touch left the result at `0 findings` with no gap named.
 - **A refused `profile new` reads as a sentence** (Android, D884): the reason Android gave came with `Error: android.os.ServiceSpecificException:` in front of it.
