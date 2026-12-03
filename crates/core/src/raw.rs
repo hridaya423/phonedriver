@@ -37,6 +37,8 @@ pub struct RawWindow {
     pub package: Option<String>,
     pub layer: i32,
     pub bounds: Rect,
+    /// The window's title, which the Android agent sends only for a window with no package.
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -180,6 +182,7 @@ struct WireWindow {
     #[serde(default)]
     layer: i32,
     bounds: [f32; 4],
+    title: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -323,6 +326,29 @@ impl RawTree {
         Self::from_wire(wire, scale, Platform::Android)
     }
 
+    /// A line per window, for the trace: package, kind, layer, bounds, how many nodes were read in it, and its title
+    /// where the device sent one.
+    pub fn window_list(&self) -> Vec<String> {
+        self.windows
+            .iter()
+            .map(|w| {
+                let nodes = self.nodes.iter().filter(|n| n.window == w.id).count();
+                let title = w.title.as_ref().map(|t| format!(" {t:?}"));
+                format!(
+                    "{} {} layer {} [{:.0},{:.0},{:.0},{:.0}] {nodes} nodes{}",
+                    w.package.as_deref().unwrap_or("-"),
+                    w.kind,
+                    w.layer,
+                    w.bounds.x,
+                    w.bounds.y,
+                    w.bounds.x + w.bounds.w,
+                    w.bounds.y + w.bounds.h,
+                    title.unwrap_or_default()
+                )
+            })
+            .collect()
+    }
+
     /// Parses a runner `snapshot` reply. Bounds are already points.
     pub fn from_ios_json(json: &str) -> Result<RawTree, ParseError> {
         let wire: WireTree = serde_json::from_str(json)?;
@@ -337,6 +363,7 @@ impl RawTree {
                 id: w.id,
                 kind: w.kind,
                 package: w.package,
+                title: w.title,
                 layer: w.layer,
                 bounds: ltrb(w.bounds, scale),
             })

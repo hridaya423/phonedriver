@@ -181,6 +181,7 @@ pub struct FakeDevice {
     files: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     file_times: Mutex<std::collections::BTreeMap<String, u64>>,
     logs: Mutex<Option<LogReply>>,
+    faults: Option<watch::Sender<crate::fault::Faults>>,
     exit: Mutex<Option<AppExit>>,
     log_lines: Mutex<Option<Vec<String>>>,
     log_wait_takes: Mutex<Duration>,
@@ -188,6 +189,7 @@ pub struct FakeDevice {
     tree_takes: Duration,
     stall: Mutex<Duration>,
     notice: Option<&'static str>,
+    secure_hidden: std::sync::atomic::AtomicBool,
     networks: Mutex<Vec<NetworkView>>,
     notices: Mutex<Vec<Notices>>,
     names: Mutex<Option<crate::calendar::CalendarNames>>,
@@ -200,6 +202,8 @@ pub struct FakeDevice {
     follows: bool,
     installs: Mutex<Vec<AppId>>,
     installed_at: Mutex<Option<String>>,
+    replaces_front: Mutex<Option<Option<usize>>>,
+    updates: Mutex<u32>,
     app_build: Mutex<Option<String>>,
     builds_asked: Mutex<Vec<AppId>>,
     hardware_serial: Mutex<Option<String>>,
@@ -260,6 +264,7 @@ impl FakeDevice {
                 locked: false,
                 secure: false,
                 focused: true,
+                assumed: false,
             }),
             apps: Mutex::new(Vec::new()),
             shortcuts: Mutex::new(None),
@@ -323,6 +328,7 @@ impl FakeDevice {
             files: Mutex::default(),
             file_times: Mutex::default(),
             logs: Mutex::new(None),
+            faults: None,
             exit: Mutex::new(None),
             log_lines: Mutex::new(None),
             log_wait_takes: Mutex::new(Duration::ZERO),
@@ -330,6 +336,7 @@ impl FakeDevice {
             tree_takes: Duration::ZERO,
             stall: Mutex::new(Duration::ZERO),
             notice: None,
+            secure_hidden: Default::default(),
             networks: Mutex::new(Vec::new()),
             notices: Mutex::new(Vec::new()),
             names: Mutex::new(Some(english_names())),
@@ -342,6 +349,8 @@ impl FakeDevice {
             follows: false,
             installs: Mutex::new(vec![AppId("com.example.installed".into())]),
             installed_at: Mutex::new(None),
+            replaces_front: Mutex::new(None),
+            updates: Mutex::new(0),
             app_build: Mutex::new(None),
             builds_asked: Mutex::new(Vec::new()),
             hardware_serial: Mutex::new(None),
@@ -628,6 +637,12 @@ impl FakeDevice {
         *lock(&self.installed_at) = Some(stamp.into());
     }
 
+    /// Each install from now on replaces the app in front: it comes back only at the `returns`th `foreground()` call
+    /// after the install, with `com.android.systemui` in front until then, or with `None` the home app takes its place.
+    pub fn set_replaces_front(&self, returns: Option<usize>) {
+        *lock(&self.replaces_front) = Some(returns);
+    }
+
     /// The apps whose build was asked for, in order.
     pub fn builds_asked(&self) -> Vec<AppId> {
         lock(&self.builds_asked).clone()
@@ -754,6 +769,28 @@ impl FakeDevice {
         }
     }
 
+    /// The same device, which tells of crashes and unanswering apps from the start, as an Android device whose
+    /// crash watch registered.
+    pub fn telling_faults(mut self) -> FakeDevice {
+        let mut faults = crate::fault::Faults::default();
+        faults.watch(true);
+        self.faults = Some(watch::channel(faults).0);
+        self
+    }
+
+    /// The device stops or starts telling of faults.
+    pub fn watch_faults(&self, on: bool) {
+        if let Some(f) = &self.faults {
+            f.send_modify(|f| f.watch(on));
+        }
+    }
+
+    pub fn fault(&self, app: &str, kind: crate::fault::Kind, what: &str) {
+        if let Some(f) = &self.faults {
+            f.send_modify(|f| f.hear(AppId(app.into()), kind, what.into()));
+        }
+    }
+
     /// What `logs()` answers from now on; without it the device has no logs.
     pub fn answer_logs(&self, reply: LogReply) {
         *lock(&self.logs) = Some(reply);
@@ -781,6 +818,12 @@ impl FakeDevice {
     /// Every tree read from now on takes this long, as on a device that has stopped answering promptly.
     pub fn stall_trees(&self, takes: Duration) {
         *lock(&self.stall) = takes;
+    }
+
+    /// Whether `secure_content_hidden` answers yes from now on.
+    pub fn set_secure_hidden(&self, hidden: bool) {
+        self.secure_hidden
+            .store(hidden, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn with_notice(mut self, notice: &'static str) -> FakeDevice {
@@ -1128,6 +1171,10 @@ impl Device for FakeDevice {
 
     fn notice(&self) -> Option<&'static str> {
         self.notice
+    }
+
+    fn secure_content_hidden(&self, _tree: &RawTree) -> bool {
+        self.secure_hidden.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn call_begins(&self, only_looks: bool) {
@@ -1694,6 +1741,10 @@ impl Device for FakeDevice {
         }))
     }
 
+    fn faults(&self) -> Option<watch::Receiver<crate::fault::Faults>> {
+        self.faults.as_ref().map(watch::Sender::subscribe)
+    }
+
     fn crash_report_delay(&self) -> std::time::Duration {
         lock(&self.late_reports).map_or(std::time::Duration::ZERO, |(_, delay)| delay)
     }
@@ -1899,8 +1950,23 @@ impl Device for FakeDevice {
         Ok(lock(&self.home).clone())
     }
 
+    async fn updated_at(&self, _app: &AppId) -> Result<Option<String>> {
+        Ok(Some(lock(&self.updates).to_string()))
+    }
+
     async fn install(&self, path: &std::path::Path) -> Result<Vec<AppId>> {
         self.record(Call::Install(path.to_path_buf()))?;
+        let front = lock(&self.foreground).clone();
+        if let (Some(returns), Some(app)) = (*lock(&self.replaces_front), front) {
+            *lock(&self.updates) += 1;
+            match returns {
+                Some(reads) => {
+                    *lock(&self.foreground) = Some(AppId("com.android.systemui".into()));
+                    *lock(&self.slow_launch) = Some((reads, app));
+                }
+                None => *lock(&self.foreground) = lock(&self.home).clone(),
+            }
+        }
         Ok(lock(&self.installs).clone())
     }
 

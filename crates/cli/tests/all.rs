@@ -51,6 +51,8 @@ mod expose;
 mod fakes;
 #[path = "farm.rs"]
 mod farm;
+#[path = "faults.rs"]
+mod faults;
 #[path = "files.rs"]
 mod files;
 #[path = "files_mcp.rs"]

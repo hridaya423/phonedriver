@@ -1199,6 +1199,7 @@ impl Device for CoreDevice {
                 Unread::Service => phonedriver_core::raw::Unread::Service,
             }),
             windows: vec![RawWindow {
+                title: None,
                 id: 0,
                 kind: "application".into(),
                 package,

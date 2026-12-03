@@ -35,18 +35,43 @@ impl Actor {
             .info()
             .capabilities
             .contains(Capabilities::FRAMES);
+        let hung = self.until_unanswering(self.working_on.as_deref());
         let next = self.ready.take().filter(|_| verify.is_none() && frames);
-        let ready = next
-            .as_ref()
-            .map(|(next, arrives)| (&mut *s, next, *arrives));
-        let (st, probe) = self.settle_probing(cfg, started, true, ready).await;
-        self.lap("settle", t);
-        // Frames that follow the screen were heard from the input on, so only the input's own failure is left to ask.
-        if follows {
-            device.landed().await?;
-        }
-        let next = next.as_ref().map(|(next, _)| next);
-        self.report(s, st, probe, summary, via, verify, next).await
+        let said = summary.clone();
+        let observed = {
+            let observe = Box::pin(async {
+                let ready = next
+                    .as_ref()
+                    .map(|(next, arrives)| (&mut *s, next, *arrives));
+                let (st, probe) = self.settle_probing(cfg, started, true, ready).await;
+                self.lap("settle", t);
+                // Frames that follow the screen were heard from the input on, so only the input's own failure is left to
+                // ask.
+                if follows {
+                    device.landed().await?;
+                }
+                let next = next.as_ref().map(|(next, _)| next);
+                self.report(s, st, probe, summary, via, verify, next).await
+            });
+            tokio::select! {
+                biased;
+                heard = hung => Err(heard),
+                result = observe => Ok(result),
+            }
+        };
+        // Android declared the app unanswering while its screen was being waited for: nothing more of that screen
+        // is read, because a read of it does not return until the app answers (decision D682).
+        observed.unwrap_or_else(|(app, what)| {
+            s.unsure = true;
+            let mut result = delivered(s, said, via);
+            result.crashed = Some(Crashed {
+                app,
+                what,
+                not_responding: true,
+                earlier: false,
+            });
+            Ok(result)
+        })
     }
 
     /// The accessibility tree can lag the pixels: a dialog or an expanding card appears a moment after the screen went

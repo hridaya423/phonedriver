@@ -18,7 +18,9 @@ const CHANGING: [&str; 4] = ["POST", "PUT", "PATCH", "DELETE"];
 /// action rule does not carry over: a window runs for seconds, so smooth frames either side dilute a share, and a few
 /// frames dropped by a loaded host fill one.
 const STALL: (u32, u32) = (16, 25);
-const HIDDEN: &str = "(path left out: a password or code was on screen)";
+pub(crate) const PATH_LEFT_OUT: &str = "(path left out)";
+pub(crate) const PATHS_NOTE: &str = "paths left out: a password or code field was on screen; `logs` with `net` and `paths` shows them";
+pub(crate) const HIDDEN: &str = "(path left out: a password or code was on screen)";
 
 /// One step and what was seen while it was the newest touch.
 #[derive(Debug, Clone, Default)]
