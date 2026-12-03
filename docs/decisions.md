@@ -8718,7 +8718,7 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Question.** idevice stamps the keyboard's and the touchscreen's reports with the wall clock in nanoseconds, and the tier sent keys 25 ms apart because 10 ms dropped the character after a Shift (spike I1). What unit does the device read?
 
-**Choice.** Mach ticks of 24 MHz, counted from when the device was connected, in the 48 bits a report holds (`crates/ios/src/hid.rs`). Touch reports pass the stamp to `send_multitouch`; the keyboard's report is built here and sent to the surface that appeared when the keyboard was made, since idevice keeps that id to itself. Keys go 12 ms apart. Buttons go through Indigo, carry no stamp, and keep their 25 ms. A connection's first keyboard is given 800 ms to attach before its first report; every later one keeps D144's 300 ms.
+**Choice.** (The 800 ms wait is removed by D838.) Mach ticks of 24 MHz, counted from when the device was connected, in the 48 bits a report holds (`crates/ios/src/hid.rs`). Touch reports pass the stamp to `send_multitouch`; the keyboard's report is built here and sent to the surface that appeared when the keyboard was made, since idevice keeps that id to itself. Keys go 12 ms apart. Buttons go through Indigo, carry no stamp, and keep their 25 ms. A connection's first keyboard is given 800 ms to attach before its first report; every later one keeps D144's 300 ms.
 
 **Why.** Mach ticks are the unit the device counts in. DIYgod/pinky (Apache-2.0, `docs/notes/ios.md`, iPhone 13 mini, iOS 27): with nanoseconds every interval looked 41.7 times longer, a 12 ms key press opened the press-and-hold accent menu and swallowed the rest of the text; stamping in ticks fixed it.
 
@@ -9143,17 +9143,20 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Limits.** Proven on one iPad capture. Not run on Linux; its `openh264` is the same source.
 
-## D838. `--mode keys` on the no-install tier leads a word's first lower-case letter with a Shift (2026-12-03)
+## D838. `--mode keys` on the no-install tier types the case that was asked for (2026-12-03, amends D757)
 
-**Found** on the test iPhone (13 Pro Max, iOS 27.0.1): `type "Keys 42! ok@host" --mode keys` left `Ok@host`, and `first line` into an empty field left `First line`. iOS capitalizes for the virtual keyboard as for a hardware one.
+**Found** on the test iPhone (13 Pro Max, iOS 27.0.1). `type "Keys 42! ok@host" --mode keys` left `Ok@host`, and `first line` into an empty field left `First line`: iOS capitalizes for the virtual keyboard as for a hardware one. And a Shift could stay down: `HELLO World` for `Hello World` in 7 of 20 new daemons on v0.2.0 before D757, 4 of 18 at D757's 300 ms for later keyboards, and now and then on a later keyboard of one daemon, once for a whole line (`HELLO WORLD! AB@! OK:(:`).
 
-**Choice.** A Shift pressed and released on its own goes before each lower-case letter that does not follow a letter (`touch::chords`). With it the letter stays lower case at the start of a field and after `. `, `! ` and `? `; where nothing was to be capitalized it changes nothing; a capital typed after it stays a capital. No keyboard setting is read or changed.
+**Choice.** Three parts, none of which reads or changes a keyboard setting.
+- A Shift pressed and released on its own goes before each lower-case letter that does not follow a letter. With it the letter stays lower case at the start of a field and after `. `, `! ` and `? `; where nothing was to be capitalized it changes nothing; a capital typed after it stays a capital.
+- The first Shift a new keyboard hears is followed by one of its own (`touch::keystrokes`), which lets it go. D757's longer wait of 800 ms for a connection's first keyboard is removed: every keyboard waits 300 ms.
+- A keys text, not secret and not submitted, that the field on an iPhone shows with some characters as a held Shift types them is erased with as many backspaces and typed once more, and the reply says `(a Shift stayed down: typed again)`. A difference a Shift cannot make is reported, not typed again.
 
-**Rejected.** Typing a spare letter first and deleting it with the arrow keys: it worked, and sends five keys where one Shift does, into fields that may act on each. Caps Lock around the letter: it did not stop the capital.
+**Rejected.** Typing a spare letter first and deleting it with the arrow keys: it worked, and sends five keys where one Shift does, into fields that may act on each. Caps Lock around the letter: it did not stop the capital. A longer wait alone: it covers only the first keyboard, and costs every new daemon half a second.
 
-**Evidence.** `cargo test --locked -p phonedriver-ios --lib` (`a_lower_case_letter_that_starts_a_word_is_led_by_a_shift_of_its_own`). By hand first, with a throwaway build that sent chosen keys. EVIDENCE838
+**Evidence.** Red then green: `cargo test --locked -p phonedriver-ios --lib` (`a_lower_case_letter_that_starts_a_word_is_led_by_a_shift_of_its_own`, `the_first_shift_of_a_new_keyboard_is_followed_by_one_of_its_own`) and `daemon::keys_an_iphone_shows_shifted_are_erased_and_typed_once_more` with `daemon::keys_shown_wrong_in_another_way_are_not_typed_again`. On the test iPhone, read from the testbed's log: with the daemon stopped before each round, 58 first texts that reached the field were exact (20 starting `Hello`, 18 starting `hello world. ok@x;`, 20 `hello N`); two more rounds failed before typing with `no element matches "Plain"`, which 20 rounds run to catch it did not repeat. 15 of 15 first pastes were exact at 300 ms. Before the retype, a later keyboard latched in 4 of 60 texts on one daemon. With it, 80 of 80 on one daemon were verified with no retype needed, and in the case list one append latched, was typed again and read back `Done. ok`. A secret typed as keys read back verified at its length, with no occurrence in phonedriver's home.
 
-**Limits.** A field that capitalizes every character was not tried (the testbed has none): letters inside a word get no Shift. iOS still turns `'` into `’` as it does for a hardware keyboard, which the reply reports as `NOT verified`. A later keyboard of a daemon latched Shift once in this work (`HELLO World`, reported `NOT verified`) and in none of 80 typings run to catch it, so only a connection's first keyboard waits 800 ms.
+**Limits.** A secret typed as keys cannot be checked for case, since a password field reads as dots, so a Shift stuck in one is not seen. Why a later keyboard latches was not found. A field that capitalizes every character shows what a held Shift would, so its text is typed twice and reported `NOT verified`; letters inside a word get no Shift of their own there. iOS still turns `'` into `’` as it does for a hardware keyboard, which the reply reports as `NOT verified`. `--submit` is not retyped, since Enter has already gone. One iPhone.
 
 ## D839. On a physical iPhone the runner ends an app, and a restart that cannot end it fails (2026-12-03)
 

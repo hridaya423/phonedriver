@@ -1485,6 +1485,71 @@ async fn a_letter_typed_as_keys_and_handled_twice_reads_not_verified_with_the_do
     assert!(shown.contains(TEXT_TWICE), "{r}");
 }
 
+/// iOS can leave the first Shift of a new hardware keyboard down (decision D838): what is shown is then what was
+/// asked with some of it shifted, and the typed characters are erased and typed once more.
+#[tokio::test(start_paused = true)]
+async fn keys_an_iphone_shows_shifted_are_erased_and_typed_once_more() {
+    for (append, before, shifted, wanted) in [
+        (false, "", "HI! ok@1", "Hi! ok@1"),
+        (true, "to ", "to BO@!", "to bo@1"),
+    ] {
+        let text = &wanted[before.len()..];
+        let (source, fake) = FakeSource::of(
+            FakeDevice::new(vec![two_fields_tree(before, true)]).with_id("ios:00000000-FAKE"),
+        );
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        fake.on_text(move |_| {
+            let first = tries.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+            Some(vec![two_fields_tree(
+                if first { shifted } else { wanted },
+                true,
+            )])
+        });
+        let params = json!({"action": {"kind": "type", "text": text, "mode": "keys", "append": append,
+            "into": {"text": "Email"}}});
+        let r = ok(&d, "default", "act", params).await;
+        assert_eq!(r["verified"], true, "{r}");
+        let keys: Vec<Call> = fake
+            .calls()
+            .into_iter()
+            .filter(|c| matches!(c, Call::Text(_)))
+            .collect();
+        let again = format!("{}{text}", "\u{8}".repeat(text.len()));
+        assert!(
+            matches!(keys.last(), Some(Call::Text(TextInput::Keystrokes(k))) if *k == again),
+            "{keys:?}"
+        );
+    }
+}
+
+/// A difference a stuck Shift cannot make is reported, not typed again.
+#[tokio::test(start_paused = true)]
+async fn keys_shown_wrong_in_another_way_are_not_typed_again() {
+    for (id, shown) in [
+        ("ios:00000000-FAKE", "it’s"),
+        ("ios:00000000-FAKE", "IT'S!"),
+        ("android:emulator-5554", "IT'S"),
+    ] {
+        let (source, fake) =
+            FakeSource::of(FakeDevice::new(vec![two_fields_tree("", true)]).with_id(id));
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        fake.on_text(move |_| Some(vec![two_fields_tree(shown, true)]));
+        let params = json!({"action": {"kind": "type", "text": "it's", "mode": "keys",
+            "into": {"text": "Email"}}});
+        let r = ok(&d, "default", "act", params).await;
+        assert_eq!(r["verified"], false, "{r}");
+        let typed = fake
+            .calls()
+            .iter()
+            .filter(|c| matches!(c, Call::Text(TextInput::Keystrokes(k)) if k.ends_with("it's")))
+            .count();
+        assert_eq!(typed, 1, "{id} {shown}: {:?}", fake.calls());
+    }
+}
+
 /// A `type --submit` whose Enter the keyboard was slow to answer says the text may have arrived twice.
 #[tokio::test(start_paused = true)]
 async fn a_submit_the_keyboard_was_slow_to_answer_says_so() {
