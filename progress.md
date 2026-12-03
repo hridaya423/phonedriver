@@ -9198,6 +9198,25 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 - Red on the Mac mini, unfixed tree: `adb_fake_server::an_install_the` 54 of 200 runs passed (ten at a time), with GitHub's message; `wireless::tests::a_failing_adb_ends` 168 of 200.
 - After: each of the three install tests and the pairing test 200 of 200 alone and 200 of 200 ten at a time (Mac mini). win-pc: `cargo test -p phonedriver-android` 233 and 27 passed, 40 ignored; `-p phonedriver --lib wireless::` 11 passed; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `cargo fmt --all --check` clean.
 
+## 2026-12-03: `hunt-android` round 6 (a), API 26 `press lock` (D888)
+
+- Reproduced on the API 26 emulator, booted in a locked shared slot and put back after: `press volume-up`, `press lock` answered `another app (unknown) is over the screen`; its trace showed the volume panel's window in the read taken with the screen off.
+- Test `trace::nothing_is_claimed_to_hide_or_cover_a_screen_that_is_off`: red on win-pc (`pressed lock · another app (unknown) is over the screen`, `secure content hidden`), green with the fix (16 `trace::` tests, win-pc; 34 `profiles::`, `trace::` and `phonedriver-core` 450 + 7 on the Mac mini).
+- Not yet run: the live check on API 26. win-pc's emulators stopped booting before it, and the machine was rebooted.
+
+## 2026-12-03: `hunt-android` round 6 (c), a refused `profile new` (D890)
+
+- Test `profiles::a_refused_profile_new_lets_go_of_the_lane_it_took`: red on the Mac mini with the release taken out (`device fake:1+a is leased by session one`), green with it (34 `profiles::` and `trace::` tests). Other refused calls keep the device (D890 says why).
+
+## 2026-12-03: `hunt-android` round 6 (b), crash push; (a) and (c) live
+
+- (a) live: on the API 26 emulator `press lock` after `press volume-up` claims nothing over the screen, and the `snapshot` of the dark screen says `hint: the screen is off`; the same on API 37. The slot was put back to its API 37 image.
+- (c) live (API 37): a `profile new` refused for want of a lane left the device free for another session at once.
+- **Not reproduced:** a crash unnamed after the daemon was killed and replaced (8 of 8 named).
+- **A crash claimed twice by `open`:** reproduced, 4 of 4 with the push, 0 of 4 without. Fixed (D911): test `faults::a_pushed_crash_the_tap_named_is_not_claimed_by_the_link_opened_next` red then green; live 4 of 4 clean with the push on and off.
+- **13 s on a link that crashes its app at start:** reproduced, 11 to 13 s with the push on and off. Fixed (D912): test `faults::a_link_whose_app_crashes_as_it_starts_is_not_waited_for_to_draw` red then green; live 3.0 s, 3 of 3 each way; a good link to a force-stopped app 1.7 to 2.4 s.
+- **31 s under `am monitor`:** reproduced (the tap answered `device disconnected` after 30.7 s). Not phonedriver's: the guest's watchdog logged `Blocked in monitor com.android.server.am.ActivityManagerService` for 66 s and restarted the system server, and with no phonedriver agent running, `am monitor` holding a crash left the window and activity dumps unanswered and the system server was restarted again. Nothing changed.
+
 ## 2026-12-03: hunt-ios round 19 (D879, D880, D881, D886 on iOS, D747's bounds)
 
 **D879, the first touch near the top.** A touch in the top 200 points asked the XCTest runner whether a banner covered it, and the first one of a session started the runner. simio's hit test answers it now. iOS 27.0 Simulator, `tap` at 200,130 in 10 fresh sessions each: median 6.25 s (5.92 to 7.33, `still animating after ~6 s`) before, 0.63 s (0.62 to 0.70) after, no runner. A tap that raises the keyboard still starts the runner to read the keyboard (7.42 s against 6.44 s). Banner pushed 1, 4, 6.8, 7.2, 7.4, 7.6, 7.7, 7.8 and 7.9 s before a tap under it: the app got each; 7.5 s was swallowed (once more in one of two reruns). `cargo test --locked -p phonedriver-ios --lib banner` on the mini, 4 red then green.
@@ -9215,3 +9234,8 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 **Whole run, Mac mini** (head fbfaee30, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios`): 2,421 passed, 0 failed, 124 ignored, `secret_property` and `guard_property` among them; `clippy --workspace --all-targets -D warnings` clean; `e2e_ios::` on a Simulator 18 of 18. The two daemons and temporary homes the e2e run left were stopped and removed by PID and path.
 - **Whole run** on `7a28ae2b` (v0.2.0 `d30b06bd` merged, with `1a3380b5`'s and `564c6dc9`'s merges before it): win-pc after its reboot, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -- --test-threads=4` 2825 passed, 0 failed, 110 ignored; `-p phonedriver-ios` 356 passed, 0 failed, 4 ignored; `clippy --locked --workspace --all-targets -- -D warnings` exit 0; `cargo fmt --all --check` clean. The Mac mini and Linux were not run on this tree.
 - **Emulators.** Before the reboot no emulator would start: `dwm.exe` restarted at 07:18:10 win-pc time, and the shell a `pdemu*` task started after it stayed at one thread and no CPU. `emulator-5570` had exited at 05:39 after `Failed to import external memory`. The reboot and the five restarts over ssh were the orchestrator's.
+
+## 2026-12-03: `hunt-android` round 6, gates
+
+- **Whole run** on `5c98b1ad` (v0.2.0 `aaa59d22` merged): win-pc, the four packages with `--test-threads=4`: 2829 passed, 0 failed, 110 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0; `cargo fmt --all --check` clean. Linux not run: nothing changed here depends on the host.
+- **Looked at, left:** every command of `profile new` runs under D855's 60 s of silence. Not reproduced as a failure: on an idle API 37 emulator each took 1 to 11 s (`am wait-for-broadcast-idle` the 11), and with the guest at load 22 to 87 `profile new` took 148 s in all and succeeded. Nothing changed.

@@ -163,7 +163,7 @@ final class Accessibility {
     }
 
     /** The phone's own screen is off or dozing, whichever display this lane draws on. */
-    private static boolean dark() {
+    static boolean dark() {
         return !ServiceManager.getPowerManager().isScreenOn(0);
     }
 

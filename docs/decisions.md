@@ -9701,6 +9701,39 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Proof.** Mac mini: each of the three install tests and the pairing test passed 200 of 200 alone and 200 of 200 ten at a time. `-p phonedriver-android` 260 passed, 0 failed, 40 ignored, and `-p phonedriver --lib wireless::` 11 passed (win-pc); workspace clippy is clean.
 
+## D888. A screen that is off is claimed to hide nothing and to have nothing over it (2026-12-03)
+
+**Found.** On the API 26 emulator (lock screen disabled), `press volume-up` and then `press lock` answered `ok pressed lock · another app (unknown) is over the screen`, in another run `(System UI)`, and a `snapshot` after any `press lock` said `secure content hidden` of the home screen.
+
+**Cause.** Android 8 goes on listing the app's windows with the screen off. The volume panel was still listed while it closed, once without its package. A screen that is off draws every window black, which `secure content hidden` is read from.
+
+**Choice.** The agent's `tree` reply carries `off: true` while the phone's own screen is off, except on a hidden display, which draws without it. On such a tree nothing is claimed to lie over the app or to be hidden, and a `snapshot` that lists elements adds `hint: the screen is off; any action wakes it first, such as `press home``.
+
+**Rejected.** Dropping the claim for `press lock` alone: the `snapshot` after it was as wrong. Ignoring windows with no package: a real overlay can have none (D777). Asking for the screen's state in a second request on every claim.
+
+## D890. A refused `profile new` lets go of the lane it took (2026-12-03)
+
+**Found.** A `profile new` refused by Android's limit of users left its lane leased to the caller with a hidden display on the device.
+
+**Choice.** When `profile new` was the call that took a device and connected it, and it is refused, the daemon releases the device. Every other refused call keeps it, as before: an agent that is refused usually corrects and calls again, a new connection costs seconds, another session could take the device in between, and an idle lease ends by itself (a command line's yields after 30 s, an MCP server's ends with `release` or its connection). A refused `profile new` leaves nothing to go on with: the lane is for the account that was not made.
+
+
+## D911. A crash a reply has named is not claimed again by a log read the push answered (2026-12-03)
+
+**Found.** With `PHONEDRIVER_CRASH_PUSH=1` on an API 37 emulator, a tap crashed the testbed and named the crash, and the `open` sent right after said `stopped during this action` with the same crash: 4 of 4. With the push off, 0 of 4. A 3 s pause between the two hid it.
+
+**Cause.** A read of the log reaches 2 s back before its call. While the watch covers it, it is answered from what was pushed, and such an answer names no process, which is how one crash is told from the next.
+
+**Choice.** For an answer with no process, the newest crash pushed of that app in the same words is looked up. If a reply has said it, the read names nothing; else it is marked as said. A later crash in the same words is a newer push and is named.
+
+## D912. An `open` stops waiting for an app to draw once the log says it crashed (2026-12-03, amends D511)
+
+**Found.** On an API 37 emulator, a link that crashes its app at start answered in 11 to 13 s, with the crash push on or off: the `open` waited the 10 s the handling app has to draw, then read the log.
+
+**Choice.** While that app has drawn nothing, the log is asked once a second whether it crashed since the link was sent. A crash ends the wait, and the reply no longer says that the app has not drawn yet and that a `snapshot` will read it once it has. Not on a Simulator, whose crash report comes late (D393), or an iPhone.
+
+**Seen.** 3.0 s, 3 of 3 with the push on and 3 of 3 with it off; a good link to a force-stopped app, 1.7 to 2.4 s.
+
 ## D881. The runner turns the device without waiting for the app to go idle (2026-12-03, amends D78)
 
 **Found** (iOS 27.0 Simulator, Safari after `phonedriver open` of a page). `press landscape` and `press portrait` each took 60.4 s and answered `still animating after 60089ms`; the runner's log said `Wait for com.apple.mobilesafari to idle`. The release this round started from did the same. Settings, the testbed and a Safari just restarted turned in 1 to 2 s.

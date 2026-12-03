@@ -667,6 +667,7 @@ impl Device for AndroidDevice {
         let reply = self.simple(Op::Tree, request).await?;
         self.zones.hear(&reply);
         let mut tree = self.trees.accept(held, &reply, self.density)?;
+        tree.screen_off = reply["off"].as_bool().unwrap_or(false);
         if self.hidden_display.is_some() {
             phonedriver_core::taken::leave_out_taskbar(&mut tree);
         }
