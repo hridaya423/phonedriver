@@ -9460,3 +9460,27 @@ Whole runs on `2477bd07` (local v0.2.0 `314cfcf6` merged): win-pc `-p phonedrive
 - **No fault seen:** `record` (double start, stop with none, `release` during one); `replay --screens`, 4 screens matched twice; Flutter and React Native testbeds in three-button mode (type, replace, append, clear, secret, submit, dialogs), by their logs; `profile new` and `profile rm`. The removed user's screen stays on the lane for under 5 s after `profile rm` answers.
 - A fix of mine for text with no focused field (D937) was reverted: D949, merged meanwhile, covers it.
 - **Whole run** on `69be76f3` (v0.2.0 `ba538dce` merged): win-pc, the four packages with `--test-threads=4`: 2898 passed, 0 failed, 111 ignored; both clippy commands and the SDK check exit 0. Mac mini: `phonedriver-ios` 386 passed, 0 failed, 34 ignored, its clippy exit 0. Live check of that build on emulator-5558: lane tap and `type --into` 3 of 3 each by the log, turning refused with auto-rotate left on, 0 of 5 pairs of three-button snapshots after navigation read from pixels. The first whole run of the round failed one test, a path with `..` that D938 had given the name rule; fixed in `1344982b`.
+
+## 2026-12-03 v5/claims3: the Japanese, Korean and Chinese READMEs carry the narrowed claims
+
+Six sentences in each of `README.ja.md`, `README.ko.md` and `README.zh-CN.md` now say what the English README says since the v5/claims2 pass: the 0.1.0 measurement behind 6.9x (M1), the 0.1.1 speed figures not re-measured (M2), the devices 0.2.0 ran on (M5), the tap times (M6) and the outbound connections (M7). They have no counterpart of the simulator-use paragraph (M3), `start` (M4, C25) or the free Apple ID sentence (R5), and none was added.
+
+A script found the versions, numbers, flags, file names and device names in the changed lines of all three files; 18 lines changed, each file still 196 lines.
+
+## 2026-12-03: CI timing tests, the second re-check's blockers (D899, D904, D908 amended), branch v5/timing-tests from v0.2.0 66cebcfa
+
+**Growth (D899).** `made` was quadratic in moved groups: 1k/2k/5k/10k reversed groups took 13/42/252/964 ms on win-pc. `put` cloned its list, scanned it, and rebuilt every parent per move; `file_at` scanned the parent's list per call. Now parents are kept as groups move, a place is found by halving, the nearest unmoved groups come from the run's anchor, and list ranks are counted once: 5k/10k in 21/46 ms. Equivalence: `made` output of 998 recorded replies (stress 1.9.4/1.12.1 recordings, H3, the review app, the re-check's screen 31, the fixtures), 24,659 lines, byte-identical to 66cebcfa. Test `groups_out_of_place_are_put_back_in_time_that_grows_with_their_number` (10,000 under 8x 2,500, least of 3): passes here; on the old repair it fails 3 of 3 (61-62 ms vs 854-889 ms).
+
+**Slow-matching test (D899).** The old test could not fail: with the limit lifted it took 5.19 s (bound 5.6 s). Now a 3 s read and 30,000 calls over 2,000 elements on one box: 5.34 s on win-pc; mutation (limit lifted) 12.37 s, red. Mac mini, 50 runs each: growth 50/50, slow matching 50/50 at 5.29-5.44 s.
+
+**Loops (D904).** `return@forEach` dealt `*Text, Text` rounds alternately. Now a loop is dealt only if its calls split into rounds one way, with cuts only where no later call of the round holds the earlier as an argument (offsets). Red: `calls_of_a_loop_that_returns_early_get_no_line` on 66cebcfa gave `689, 691` alternately; green here. The testbed switches (`*remember, remember, Switch`) keep `:73`.
+
+**Self-scrolling list (D908).** The reader fingerprints placed layout boxes; `changes` answers `count:layout`, the tree reply's header carries the pair it saw, the daemon compares the front app's before-pair with it, and the limit starts before the count. Daemon test covers differing count, differing layout, agreeing pair and an old reader.
+
+**Live, emulator-5566** (re-check's `prop.py`, `fuzzrec.py`): adv screens 0-33, steps `+-j.v^`, 238 snapshots: 1.9.4 1,275/1,875, 1.12.1 1,284/1,873, 0 wrong both. Screen 32 `+..........`: step 0 16/16 lines, then 0 lines with the closing line on each, both runtimes (re-check: 55 wrong). Stress 20 screens: 1,259/1,698, 0 wrong, both runtimes. Review app: 21/22, 25/25, 27/27, 36/36, 30/31, rows identical to the verified run. `where "Early head"` → the new message; `where "Very last"` → `Cond.kt:56`. Speed, review cond screen, 20 a side twice: base 186-189 ms, new 163-180 ms. Apps I installed were uninstalled; lock released.
+
+**Whole runs.** win-pc `--test-threads=4`: 3,244 passed, 0 failed, 115 ignored; fmt clean; clippy found 3 lints in compose.rs and 1 in sight.rs, fixed; then `clippy --workspace --all-targets -D warnings` clean on win-pc and on the mini, `-p phonedriver-android --lib` 242 and `sight::` 14 passed again. Mac mini `cargo test --workspace --no-fail-fast`: 3,312 passed, 0 failed, 165 ignored.
+
+**Not done.** `snapshot --source` is 20 ms faster than with the first D908 check, not back to before it: the listing shell call and one socket round trip remain before the tree read.
+
+**2026-12-03, compose timing merged.** `bash .context/v2/farm-test.sh ctime`: win-pc 2,900 passed, 0 failed (clippy workspace and no-android clean, SDK tools 4/0, sdk-ts 59/0, sdk-py 60); mini 2,511 passed, 0 failed, clippy clean; packaging 20/0; fmt clean. The translated READMEs now give the run counts the English one gives (three per job with phonedriver, two with the others).

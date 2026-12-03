@@ -355,6 +355,7 @@ fn reduce(fibers: &Fibers, at: &[Option<usize>], sites: &[Option<Site>]) -> Opti
     Some(Sight {
         framework: "React Native dev build".into(),
         note: None,
+        drawn: None,
         root,
         made,
     })

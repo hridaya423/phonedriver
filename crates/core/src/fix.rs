@@ -254,6 +254,7 @@ mod tests {
                 ),
             ],
             note: None,
+            drawn: None,
         }
     }
 
@@ -317,6 +318,7 @@ mod tests {
                 ],
             )],
             note: None,
+            drawn: None,
         };
         let f = &crate::audit::audit(&r)[0];
         assert_eq!(
@@ -353,6 +355,7 @@ mod tests {
                 call("Button", 80, [20., 300., 44., 324.]),
             ],
             note: None,
+            drawn: None,
         };
         let got: Vec<Option<String>> = crate::audit::audit(&r)
             .iter()
@@ -405,6 +408,7 @@ mod tests {
                 call("BasicTextField", 95, [20., 400., 380., 460.], false),
             ],
             note: None,
+            drawn: None,
         };
         let got: Vec<Option<String>> = crate::audit::audit(&r)
             .iter()
