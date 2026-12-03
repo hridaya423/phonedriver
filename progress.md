@@ -8794,3 +8794,7 @@ Not run: any physical device, so no iPhone's value was measured.
 
 **The sittings.** Two, on emulator-5570 then emulator-5566, each restored to its API 37 image. The second restore did not boot in 320 s (the emulator's log ends at `Windows Hypervisor Platform accelerator is operational`, no error); the next `emu restart` booted in 40 s. The testbed stays installed on the `Pixel_API_26` AVD.
 
+
+**Whole run, win-pc, `73266302`** (v0.2.0 `14b2790e` merged; the conflicts were two appends). `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 2728 passed, 0 failed, 109 ignored; `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo fmt --all --check` clean. Nothing was run on the Mac mini: the one line under `crates/ios` fills the new field.
+
+**Android 10 and later with the changed listener**, emulator-5566 (API 37, held): `--test all notifications_live --ignored`, seeds 788 and 1, passed.
