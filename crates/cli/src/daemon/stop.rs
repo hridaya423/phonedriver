@@ -531,6 +531,9 @@ impl Device for Stoppable {
     async fn installed_at(&self, app: &AppId) -> Result<Option<String>> {
         self.inner.installed_at(app).await
     }
+    async fn updated_at(&self, app: &AppId) -> Result<Option<String>> {
+        self.inner.updated_at(app).await
+    }
     async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
         self.inner.app_build(app).await
     }

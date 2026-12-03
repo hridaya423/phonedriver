@@ -133,6 +133,8 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-02, `prvisuals` (D700 to D706): two new doors, both outside the daemon. `diff-builds --out` writes `summary.md` and `step-<n>.png`, and `action/pr_visuals.py` posts that Markdown as a pull request comment and writes it to the job summary. The Markdown is made from lines `diff-builds` already masks (D613); the pictures are the screens. The property drives the daemon and generates neither. `--test all replay::the_markdown_report_of_diff_builds_masks_a_secret_a_build_shows_back` replays a build that shows a typed secret back and asserts the mask is in `summary.md` and the secret in no output; `action/test_pr_visuals.py` asserts the Action's step replaces every `PHONEDRIVER_SECRET…` value in the comment and the summary, and fails when the replacement is removed (run by hand). D706 adds no text to a reply: a number, `status_bar`, in a screenshot's.
 
+2026-12-02, request paths (D775): once a password or code field was on a screen of the session, request lines show `(path left out)`; `logs` takes `paths` to print them. The fake screen here has a password field, so the property's `Step::Requests` now also calls `logs` with `net` and `paths`, which is where a path holding a secret still leaves. On win-pc the whole `-p phonedriver -p phonedriver-core` run passed; a break that makes the mask skip `requests` failed `secret_property::a_secret_reaches` with `step 1 (requests): the reply holds the secret Sn0mW4zR8nB3c`. The property does not check that paths are left out; `--test all requests::` does. The sync commit is not moved.
+
 ## Run
 
 ```
@@ -213,7 +215,7 @@ Found on the first run, 2026-11-15, and fixed in the sync commit (decision D70 h
 
 - Pixels: a screenshot, a recording, and the screenshot copies of `--trace-screens` show what the phone shows.
 - A secret under four characters after its own call; a secret the device prints back changed (escaped, wrapped, cut short); a later call that itself carries the same text without `secret`.
-- A password a person typed on the phone or the live page that the app then puts in a request path: `logs --net`, `wait request:` and an action's `net` lines show it, since phonedriver never read it.
+- A password a person typed on the phone or the live page that the app then puts in a request path, when the field was on no screen phonedriver read in the session (D775), or when the caller asks with `logs --net --paths`.
 - The CLI and the MCP server: how they read the secret (stdin, `PHONEDRIVER_SECRET`), their own error text, the refusal of a secret on argv and in a batch on the command line, and how the MCP server passes a `type` step's `secret` in a `batch` or before a `then`. `tests/e2e.rs` and `tests/mcp.rs` have example tests for those; the daemon's side of a secret batch step is in the property.
 - The on-device agent (Java) and what Android or iOS log about a paste; the clipboard after a secret paste.
 - What XCTest and the iOS runner write under the home: the fake device has neither. One Simulator test covers an opened address (D694), one a typed secret (`e2e_ios::a_secret_from_stdin_is_typed_and_never_written_down`). The result bundle's compressed parts are not searched.

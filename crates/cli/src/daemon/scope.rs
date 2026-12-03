@@ -567,6 +567,10 @@ impl Device for ScopedDevice {
         self.inner.installed_at(app).await
     }
 
+    async fn updated_at(&self, app: &AppId) -> Result<Option<String>> {
+        self.inner.updated_at(app).await
+    }
+
     async fn hardware_serial(&self) -> Result<Option<String>> {
         self.inner.hardware_serial().await
     }

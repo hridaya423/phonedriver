@@ -121,7 +121,13 @@ impl Request {
 
     /// `POST /api/checkout 422 in 310 ms`, or `None` for a URL that is not on the network (`data:`, `blob:`).
     pub fn line(&self, now: Instant) -> Option<String> {
-        let path = shown(&self.url, &self.page)?;
+        self.line_as(None, now)
+    }
+
+    /// `line`, with `instead` where the host, path and query would be.
+    pub fn line_as(&self, instead: Option<&str>, now: Instant) -> Option<String> {
+        let shown = shown(&self.url, &self.page)?;
+        let path = instead.map_or(shown, str::to_string);
         let time = took(self.length(now));
         let method = &self.method;
         Some(match self.outcome {
@@ -150,7 +156,7 @@ fn took(d: Duration) -> String {
 
 /// The lines for the requests of one action. By default only the ones that explain something: the failed, then
 /// the ones still running. With `all`, every one, the slowest first. At most `SHOWN`, then a count of the rest.
-pub fn lines(requests: &[Request], all: bool, now: Instant) -> Vec<String> {
+pub fn lines(requests: &[Request], all: bool, instead: Option<&str>, now: Instant) -> Vec<String> {
     let mut picked: Vec<&Request> = requests
         .iter()
         .filter(|r| shown(&r.url, &r.page).is_some())
@@ -162,7 +168,10 @@ pub fn lines(requests: &[Request], all: bool, now: Instant) -> Vec<String> {
         picked.sort_by_key(|r| !r.failed());
     }
     let rest = picked.split_off(picked.len().min(SHOWN));
-    let mut out: Vec<String> = picked.iter().filter_map(|r| r.line(now)).collect();
+    let mut out: Vec<String> = picked
+        .iter()
+        .filter_map(|r| r.line_as(instead, now))
+        .collect();
     if !rest.is_empty() {
         let n = rest.len();
         out.push(if all {
@@ -483,8 +492,8 @@ mod tests {
             req("TLS", url, Outcome::Opaque(1), Some(1)),
             req("TLS", url, Outcome::Lost(Lost::Reset), Some(1)),
         ];
-        assert_eq!(lines(&all, false, now).len(), 1);
-        assert_eq!(lines(&all, true, now).len(), 2);
+        assert_eq!(lines(&all, false, None, now).len(), 1);
+        assert_eq!(lines(&all, true, None, now).len(), 2);
     }
 
     #[test]
@@ -513,7 +522,7 @@ mod tests {
             req("GET", "https://cdn.example/x.js", Outcome::Failed, Some(12)),
         ];
         assert_eq!(
-            lines(&all, false, now),
+            lines(&all, false, None, now),
             [
                 "POST /api/checkout 422 in 310 ms",
                 "GET cdn.example/x.js failed in 12 ms",
@@ -531,7 +540,7 @@ mod tests {
             })
             .collect();
         assert_eq!(
-            lines(&many, false, now),
+            lines(&many, false, None, now),
             [
                 "GET /0 500 in 1.5 s",
                 "GET /1 500 in 1.5 s",
@@ -539,7 +548,7 @@ mod tests {
                 "+2 more failed"
             ]
         );
-        assert!(lines(&all[..1], false, now).is_empty());
+        assert!(lines(&all[..1], false, None, now).is_empty());
     }
 
     #[test]
@@ -567,7 +576,7 @@ mod tests {
             ),
         ];
         assert_eq!(
-            lines(&all, true, now),
+            lines(&all, true, None, now),
             [
                 "GET /b 200 in 900 ms",
                 "GET /d 304 in 60 ms",

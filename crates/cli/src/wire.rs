@@ -772,6 +772,9 @@ pub struct LogsParams {
     /// With `net`, only the requests that failed.
     #[serde(default)]
     pub failed: bool,
+    /// With `net`, show paths even after a password or code field was on screen (decision D775).
+    #[serde(default)]
+    pub paths: bool,
 }
 
 /// The notifications the device shows (`docs/protocol.md`, `notifications`).

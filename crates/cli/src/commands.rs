@@ -959,6 +959,10 @@ pub(crate) enum Verb {
         /// With `--net`, only the requests that failed.
         #[arg(long, requires = "net")]
         failed: bool,
+        /// With `--net`, show paths even after a password or code field was on screen: what a person typed there may be
+        /// in them, and it cannot be masked.
+        #[arg(long, requires = "net")]
+        paths: bool,
     },
     /// Put a picture in front of an Android emulator's camera (an emulator `phonedriver boot` started): `camera show
     /// qr:phonedriver://login/ab12` a QR code, `camera show shot.png` a PNG, `camera show --from <device>` what
@@ -2820,12 +2824,13 @@ async fn execute_verb(
             since,
             net,
             failed,
+            paths,
         } => {
             let r = client
                 .call(
                     "logs",
                     with(
-                        json!({"app": app, "grep": grep, "head": head, "since_s": since, "net": net, "failed": failed}),
+                        json!({"app": app, "grep": grep, "head": head, "since_s": since, "net": net, "failed": failed, "paths": paths}),
                     ),
                 )
                 .await?;
@@ -6910,6 +6915,9 @@ pub(crate) fn show_requests(result: &Value, failed: bool) -> String {
         out.push(format!("… {n} earlier requests (set head to 0 for all)"));
     }
     out.extend(lines.iter().map(|l| l.to_string()));
+    if result["paths_left_out"] == true {
+        out.push(crate::ghost::PATHS_NOTE.to_string());
+    }
     out.join("\n")
 }
 
@@ -7369,7 +7377,8 @@ pub(crate) fn show_perf(result: &Value) -> String {
         );
     }
     let mut head = format!(
-        "perf {measured} actions measured, {} notable",
+        "perf {} measured, {} notable",
+        plural(measured, "action"),
         notable.len()
     );
     if unread > 0 {
@@ -8786,6 +8795,8 @@ mod tests {
             sum,
             "perf 14 actions measured, 1 notable\n  step 7 tapped \"Jank\": 29 frames, 26 slow ui\nmemory 108 to 131 MB over the session, worst frame 150 ms (step 7)"
         );
+        let one = show_perf(&json!({"measured": 1, "unmeasured": 0, "notable": []}));
+        assert_eq!(one, "perf 1 action measured, 0 notable");
     }
 
     #[test]

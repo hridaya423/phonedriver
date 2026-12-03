@@ -8545,3 +8545,64 @@ The testbed logged the 20 taps of each block in the order sent.
 **Emulators, on the D786 code.** An API 37 emulator on a Windows PC: `cmd notification post` to the program 20 of 20, median 0.65 s, worst 0.85 s; a text 10 of 10; the testbed to the front 10 of 10 without a scope and 10 of 10 with one (that guest's load passed 5 during those two blocks, so their times are not quoted). An iOS 26.5 Simulator: `simctl push` 10 of 10, median 0.36 s, worst 0.48 s; a text 10 of 10; the testbed to the front 10 of 10 (the Mac's load rose from 14 to 90 during that block).
 
 **Not counted.** One socket block on an emulator fired 25 times for 28 posts: the shell held 50 notifications, Android's cap, and refused the rest. Cleared, 31 posts fired 31 times.
+
+## D775. A request's path is left out once a password or code field was on screen (2026-12-02)
+
+**Observed.** `logs --net` printed a path that held a password a person had typed on the phone. phonedriver never reads such text (the field shows dots), so D70's mask cannot know it. D651 closed this for `ghost` only.
+
+**Choice.** From the first screen of a session with a password, code or card-code field on it, empty or not, every reply line that would show a request's path shows `(path left out)` instead of host, path and query: `logs --net`, an action's `net` lines, `wait request:`, and `assert net clean` / `net seen`. The method, status and time stay, and matching still reads the whole path. `logs --net --paths` (MCP `paths`, hidden like `net`) prints them. A list that left paths out ends with a line that says so. The orchestrator asked for `logs --net`; the other three print the same line from the same log, so leaving them would have kept the leak.
+
+**Limits.** As D651: a field seen before the session opened, or only while no screen was read (a person typing during a takeover), does not count.
+
+**Proof.** `--test all requests::once_a_password_field_was_on_screen_request_paths_are_left_out_unless_asked`, red then green.
+
+## D776. An install over the app in front answers once the app is back (2026-12-02)
+
+**Observed** (API 37 emulator). `apps install` over the app in front answered `ok installed` after about 1 s while Android 17 had `com.android.wm.shell.packageupdate.PackageUpdateActivity` ("Updating...") on the screen; it started the app again about 1 s later, without the extras it was launched with, and the window of the update screen lay over it until about 2.5 s after `pm install` returned. The next `tap` failed in 2 of 3 runs.
+
+**Choice.** The daemon notes the app in front (never the home app) and its `updated_at` token (`lastUpdateTime` on Android; other devices have none). When the install changed that token, it waits until the app is in front with its window on top and the screen has settled, and the reply says Android stopped and started it, without the extras or link it was opened with. With another app or the home screen in front for 4 s the reply says the app closed; after 20 s it says it was not back. The session's last screen is dropped.
+
+**Limits.** The closed and not-back replies are proven on the fake only: the shared emulators are API 37, which starts the app again. An install over an app that is not in front is unchanged.
+
+**Proof.** `--test all daemon::an_install_over_the_app_in_front`, three tests, red then green. Live, API 37: the tap right after `apps install` reached the testbed (its event log) in 3 of 3 runs, 1 of 3 before.
+
+## D777. A claim that something is over the screen is traced with the window list (2026-12-02)
+
+**Observed** (API 37 emulator, guest load 5 to 12). After `Clear all notifications`, `press home` and `launch --restart`, replies said `another app (unknown) is over the screen`. "unknown" is a window with no package: its accessibility root was null. Nothing kept said which window it was, and it did not come back in 23 tries with a probe at low load.
+
+**Choice.** Each such claim (an act's reply, a snapshot's hint, a touch given up on) writes the window list it was made on to the trace under `claims`, in every trace, masked as remarks are: package, kind, layer, bounds, node count, and, for a window with no package, the title the Android agent now sends. The claim itself is unchanged until a trace names the window.
+
+**Proof.** `--test all trace::a_claim_that_a_window_is_over_the_screen_is_traced_with_the_window_list`, red then green.
+
+## D778. A lock screen Android only assumes is waited out (2026-12-02)
+
+**Observed** (API 37 emulator, lock disabled). After a System UI ANR restart, calls failed with `The device is locked`. `am crash com.android.systemui` reproduced it 9 of 9: while the new System UI has not answered, WindowManager reports the keyguard shown and secure (`dumpsys window policy` shows `showing=true` for about 2 s).
+
+**Choice.** When Android reports a secure keyguard, the agent asks the trust service (`ITrustManager.isDeviceSecure`, which reads the lock settings) whether a PIN, pattern or password is set. With none, the reply says `lock_assumed` and the host waits up to 20 s for it to go, swipes nothing, and only then fails, saying Android reports a lock screen though none is set. A touch refused mid call says System UI restarted. An agent that cannot ask answers as before.
+
+**Limits.** A SIM PIN with no screen lock reads the same way: it now waits 20 s and the error names it. A device with a PIN still reports locked while System UI restarts.
+
+**Proof.** `--test all daemon::an_assumed_lock`, two tests, red then green. Live, API 37: `am crash` then three `press home`, 12 of 12 ok; a swipe lock is still swiped away and a PIN lock still reports locked.
+
+## D779. A claim of hidden secure content is traced too (2026-12-03)
+
+**Observed** (API 37 emulator, guest load 6.5 to 12). One reply in 30 said `secure content hidden` on a screen with no secure window (also seen on the launcher and the testbed's text tab); the next read said no. The claim comes from the newest video frame being black under a window that has text, with nothing tying that frame to the tree read.
+
+**Choice.** A call that makes the claim writes it to the trace under `claims` once, with the window list and the video frame's number and how long ago the device had shown it. The claim is unchanged until a trace shows which frame it read.
+
+**Proof.** `--test all trace::a_claim_of_hidden_secure_content`, red then green. Not reproduced in the 30 load loops of D777.
+
+## D780. A request made after the agent's stream ended fails at once (2026-12-03)
+
+**Observed** (API 37 emulator). `adb -s <serial> reconnect` 0.2 to 0.5 s into `press home`: the key landed, and the call failed after 30.3 to 30.7 s, 3 of 5. The agent's control stream had ended and reported the device gone; the settle's next tree read then joined the waiting list, its write into the half-closed socket succeeded, and it waited out the 30 s reply margin (`PROBE Tree 30006 answered=false`).
+
+**Choice.** The waiting list closes when the reader ends, so a later request fails with `DeviceGone` without writing.
+
+**Proof.** `-p phonedriver-android --lib control::tests::a_request_made_after_the_agents_stream_ended`, red then green. Live: see D781.
+
+## D781. A dropped Android device says the call may have acted (2026-12-03)
+
+**Observed.** The same drop during `tap b3`: the testbed logged the tap, and the reply was `device ... disconnected`, hint `Reconnect the device`. An agent that runs it again taps twice. The Simulator's hint already says a call that was running may have acted.
+
+**Choice.** The Android hint says it too, and names `snapshot`.
+

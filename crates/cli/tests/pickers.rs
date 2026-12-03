@@ -104,6 +104,7 @@ fn drawn_ios(nodes: &[Node]) -> RawTree {
     }
     let mut tree = RawTree::from_ios_json(&json!({"nodes": all}).to_string()).unwrap();
     tree.windows.push(phonedriver_core::raw::RawWindow {
+        title: None,
         id: 0,
         kind: "application".into(),
         package: Some("com.example".into()),

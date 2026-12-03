@@ -120,6 +120,9 @@ impl Actor {
                 state = device.screen_state().await?;
             }
         }
+        if state.locked && state.assumed {
+            state = self.until_lock_known().await?;
+        }
         if state.locked {
             if matches!(action, Action::Press { key } if key == "fingerprint" || key == "wrong-fingerprint")
             {
@@ -168,6 +171,26 @@ impl Actor {
         }
         self.awake = Some(self.now());
         Ok((woke, unlocked))
+    }
+
+    /// Waits out a lock screen the device only assumes (decision D778): nothing is swiped, and nothing says it is
+    /// locked.
+    async fn until_lock_known(&self) -> Result<ScreenState, Error> {
+        let device = self.device()?;
+        let started = Instant::now();
+        loop {
+            let state = device.screen_state().await?;
+            if !(state.locked && state.assumed) {
+                return Ok(state);
+            }
+            if started.elapsed() >= ASSUMED_LOCK_WAIT {
+                return Err(Error::Timeout {
+                    waited_ms: started.elapsed().as_millis() as u32,
+                    condition: "System UI to come back: Android reports a lock screen though no PIN, pattern or password is set, as it does while System UI restarts (a SIM PIN does too)".into(),
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
     }
 
     /// Waits while System UI shows the screen it puts over an app it has just updated (API 37). About 2 s after an
@@ -365,10 +388,12 @@ impl Actor {
             && let Ok(state) = self.device()?.screen_state().await
             && (!state.on || state.locked)
         {
-            return Err(self.refusal(if state.on {
-                "the screen locked during the search".to_string()
-            } else {
+            return Err(self.refusal(if !state.on {
                 "the screen turned off during the search".to_string()
+            } else if state.assumed {
+                format!("{ASSUMED_LOCK} during the search")
+            } else {
+                "the screen locked during the search".to_string()
             }));
         }
         let mut result = acted?;

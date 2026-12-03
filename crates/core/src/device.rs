@@ -409,6 +409,9 @@ pub struct ScreenState {
     pub locked: bool,
     /// The keyguard needs a PIN, pattern or password, not just a swipe.
     pub secure: bool,
+    /// `locked` is the system's guess: it reports a lock screen on a device with none set, as Android does while
+    /// System UI restarts (decision D778).
+    pub assumed: bool,
     /// A window has input focus; input sent before that is rejected right after a wake or an unlock.
     pub focused: bool,
 }
@@ -842,6 +845,11 @@ pub trait Device: Send + Sync {
     async fn installed_at(&self, _app: &AppId) -> Result<Option<String>> {
         Ok(None)
     }
+    /// A token that changes when the app's package is replaced, which stops the app. `None` where the device has no
+    /// such token.
+    async fn updated_at(&self, _app: &AppId) -> Result<Option<String>> {
+        Ok(None)
+    }
     /// The installed app's version as its store shows it, with its build number: `4.37.1 (437001)`. `None` where
     /// the device cannot tell.
     async fn app_build(&self, _app: &AppId) -> Result<Option<String>> {
@@ -923,6 +931,7 @@ pub trait Device: Send + Sync {
             locked: false,
             secure: false,
             focused: true,
+            assumed: false,
         })
     }
     async fn wake(&self) -> Result<()> {

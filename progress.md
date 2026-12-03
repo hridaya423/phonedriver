@@ -8482,3 +8482,37 @@ Seen, not fixed:
 
 **Tests on the final code.** win-pc: `watchphone::`, `secret_property::`, `farm::every_command`, `app_scope::` 47 passed, lib `watchphone::` 6 passed, clippy `--workspace --all-targets -D warnings` clean. Mac mini: `watchphone::` 13 passed, lib 6 passed, clippy clean. No whole run after 58645735's.
 - 01:04 merge: watchphone (bab190c3, D785-D787: app-to-front arms under an app scope and re-arms on slow guests; Honor X8 gate met) into v0.2.0; whole runs taken together with the next merge (hunt-android r3).
+
+
+## 2026-12-02: `hunt-android` round 3, fix 5: request paths after a password field (D775)
+
+- **Reproduced** (win-pc, red): `--test all requests::` with the new test and the changed secret-URL test: `left: ["POST /api/cart 401 in 80 ms"]` where `(path left out)` was wanted; 17 passed, 2 failed.
+- **Changed**: `Actor::secret_seen` is set in `rendered` when a screen holds a password, code or card-code field; `paths_hidden(session)` makes `logs --net`, action `net` lines, `wait request:` and `assert net` show the method, status and time only; `logs --net --paths` (MCP `paths`) prints paths. `Request::line_as` in core.
+- **Evidence** (win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core` 406, 1454 (69 ignored), 437, 7 passed, 0 failed; after the last wording change, the same filtered to `requests secret mcp lean`: 35, 185 (3 ignored), 13 passed; `clippy -p phonedriver -p phonedriver-core --all-targets -- -D warnings` clean. Break: the mask skipping `requests` fails the secrets property (`step 1 (requests): the reply holds the secret`).
+- **Not done**: no device run; the lines are formed in the daemon from the same log on every platform.
+
+## 2026-12-02: `hunt-android` round 3, fix 1: `apps install` over the app in front (D776)
+
+- **Reproduced** (win-pc, emulator-5562, Pixel_API_37_c, load 0.7 to 2.9): launch the testbed, `apps install` its own APK, `tap b3` at once. With the binary of 8d510da9: `error: no element matches "b3"` in 2 of 3. Probe with adb (emulator-5554): focus was `PackageUpdateActivity` from the install's return to about 1.1 s, its window left the list between 2.0 and 2.5 s.
+- **Test first**: the three `daemon::an_install_over_the_app_in_front*` tests failed with the old summary.
+- **Changed**: `Device::updated_at` (Android: `lastUpdateTime`; fake; forwarded by `stop` and `scope`); `Actor::after_replacement` in `daemon/actor/ops.rs`.
+- **Evidence**: `--test all daemon::` 360 passed; `-p phonedriver-android --lib` 194 passed. Live, new binary: 3 of 3 `tapped @e11 "b3"` with the testbed's `"ev":"tap","id":"b3"` each time; install took 3.1 to 3.3 s (0.9 to 1.0 s before).
+- **Not exercised**: the closed and not-back replies (no emulator below API 37 in the shared set); iOS has no `updated_at` and is unchanged.
+
+## 2026-12-02/03: `hunt-android` round 3, fixes 2 and 4 (D777, D778)
+
+- **Fix 2, `another app (unknown) is over the screen`**: not reproduced in 30 loops of Clear all notifications, `press home`, `launch --restart` and `snapshot` on emulator-5570 at guest load 3 to 23 (the load is above the counting limit, so this is a hunt, not a count). Each claim now writes `over` to the trace with the window list, node counts, and a title for a window with no package. `--test all trace::a_claim_that_a_window` red then green; whole `-p phonedriver -p phonedriver-core -p phonedriver-android` 406, 1458 (69 ignored), 194, 17 (34 ignored), 437, 7 passed; clippy clean.
+- **Fix 4, false `The device is locked`**: reproduced with the 8d510da9 binary on emulator-5566, `locksettings get-disabled` true: `am crash com.android.systemui`, then `press home`, 9 of 9 `The device is locked`. After: 12 of 12 `ok pressed home` at load 0.3 to 3.3. Real locks on the same guest: swipe lock `swiped the lock screen away first`; PIN lock `The device is locked`, also while System UI restarts. Guest left with lock disabled and no PIN. `daemon::an_assumed_lock*` red (wait disabled) then green; whole run 406, 1460 (69 ignored), 194, 17, 437, 7 passed; clippy clean.
+- A note on my scripts: copies of the binary under `r3/` were not matched by the old stop filter; two such daemons on emulator-5566 (my lock) were stopped by path.
+- **Fix 3, false `secure content hidden`**: not reproduced (same 30 loops grep it). The claim now goes to the trace with the window list and the frame's number and age (D779). `--test all trace::a_claim_of_hidden` red then green; `-- trace:: why:: heatmap` 32 passed; `clippy -p phonedriver -p phonedriver-core` clean.
+
+## 2026-12-03: `hunt-android` round 3, free hunt on Android (merged b8d7461b, after ghost2)
+
+- **Dropped adb connection** (win-pc, emulator-5558, `adb -s <serial> reconnect` mid-call; build eb2b8910): `snapshot`, `screenshot`, `wait`, `launch --restart` came back by D697. `tap b3` answered `disconnected` with the tap in the testbed's log. `press home` and `launch --restart` 0.2 to 0.5 s in took 30 to 35 s. Probe build: `PROBE Tree 30006 answered=false`, 3 of 5. Fixed: D780, D781. After: `press home` fails in 553 to 743 ms, 6 of 6; both tap drops carry the new hint.
+- **`apps install` during a drop**: `adb refused ... device 'emulator-5558' not found` (nothing installed) or `pm install -r ... ended without an exit code` (unknown whether it installed), both with the `doctor` hint. Not changed.
+- **`perf`**: `perf 1 actions measured`; fixed, test red then green.
+- **`snapshot --layout`** (Settings, testbed taps tab): nothing flagged, nothing wrong seen. **`drain`**, **`drain --idle 5`**: answers as documented. **MCP** (rmcp 3.12): 21 tools, launch, tap, secret type, logs, batch, press; the secret in no file under the home.
+- **`ghost`** (testbed `ghost` tab, touches through the emulator console, load 1.6): jank, dead tap, duplicate request, unshown 422 and crash found; smooth, add to cart and the shown 422 not flagged; typed password in no file; paths and the crash message left out. Replay ran steps 1 to 10; step 11 needed a screen I had reached with `adb am start`, which is no touch.
+- **Gate** (e3b565f6, win-pc): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2,621 passed, 0 failed, 104 ignored; `clippy --locked --workspace --all-targets -- -D warnings` clean; `fmt --check` clean. No Linux run: nothing here depends on the host OS, and WSL was shut down at the owner's request.
+
+- 01:14 merge: hunt-android round 3 (3bb352a7, D775-D781) into v0.2.0 on top of the watchphone merge; whole runs win-pc and mini green for both (cli 1498/1523 passed, 0 failed), clippy, fmt, sdk.
