@@ -4,6 +4,10 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`files` says why a name cannot be pulled, and counts the files a listing leaves out for their names** (Android, D938).
+- **`press landscape` on a lane no longer turns the phone's own screen** (Android, D936): it also left auto-rotate off there while saying nothing had turned. It is refused.
+- **A tap on a lane no longer lands in the lane's status bar** (Android, D920): a button or field half under it answered `ok` or failed to take text, and the app got nothing.
+- **A snapshot right after a screen change no longer answers with the old screen read from pixels** (D919): in Android three-button navigation, `snapshot --no-settle` after opening or leaving a screen listed only `(ocr)` lines, 23 of 24 times on a loaded emulator. It now waits up to 2 s for the app's elements, so a screen that never has any takes that long with `--no-settle` too.
 - **A second connection that came back reaching another device is no longer taken for the first** (Android, D928): an allowed payment could land on another device, and after an emulator restart one device showed as two, with two leases. A connection now has to show again which device it reaches after any drop.
 - **An approval is refused when the agent it was asked on has been replaced** (D929).
 - **A second drop while reconnecting no longer ends the agent that survived the first** (Android, D930): both lanes came back as an empty home screen with no word of it. A reply now says when the agent was replaced.

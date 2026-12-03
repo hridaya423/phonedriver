@@ -2101,6 +2101,7 @@ impl Device for FakeDevice {
     async fn file_list(&self, folder: Option<&str>) -> Result<crate::files::Listing> {
         lock(&self.calls).push(Call::FileList(folder.map(str::to_string)));
         let times = lock(&self.file_times);
+        let mut unnamed = 0;
         let files = lock(&self.files)
             .iter()
             .filter_map(|(path, bytes)| {
@@ -2114,6 +2115,10 @@ impl Device for FakeDevice {
                             .is_some_and(|rest| rest.starts_with('/'))
                     }),
                 };
+                if inside && crate::files::shared(path).is_err() {
+                    unnamed += 1;
+                    return None;
+                }
                 inside.then(|| crate::files::Entry {
                     path: path.to_string(),
                     bytes: bytes.len() as u64,
@@ -2127,6 +2132,7 @@ impl Device for FakeDevice {
         Ok(crate::files::Listing {
             now: Self::FILES_NOW,
             files,
+            unnamed,
         })
     }
 

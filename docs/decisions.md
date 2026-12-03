@@ -10208,3 +10208,45 @@ Before and after in one sitting, the build without this change against this one:
 **Choice.** The agent answers `no_focus`, and the call is refused: `no field has input focus, so the text had nowhere to go; tap the field, then type; nothing [more] was sent`.
 
 **Evidence.** Red then green: `daemon::android_text_with_no_field_in_focus_is_refused_in_plain_words`. API 37 emulator, a field that holds text and takes no focus (testbed `-tab opens`, `dead_field`): `type --into` and `clear` were refused with these words and the testbed logged nothing.
+
+## D919. A snapshot waits out a tree that lists nothing, settled or not (2026-12-03, amends D374)
+
+**Observed** (API 37 emulator). In three-button navigation, `tap` or `press back` with `--no-settle` and then `snapshot --no-settle` answered with lines read from pixels, often the screen being left: 8 of 8 after Back at rest, 1 of 8 in gesture navigation. For about 350 ms after the navigation the read held no application window, one with no root, or one whose root had no children. The agent reads an empty tree again before answering, but counts nodes across all windows, and the launcher's taskbar has nodes. The same reply was seen once while a keyboard slid in under load.
+
+**Choice.** A snapshot of a screen that is on reads again every 100 ms while nothing in the tree would be listed, for up to 2 s, before it reads pixels. This was done only for a settled snapshot, and only when no node had a label or an action, listed or not.
+
+**Rejected.** Having the agent leave the taskbar out of its count: its retry also opens and closes the notification shade, once per connection, which a slow app launch would then meet in three-button navigation too. Remembering per app that its screen never lists anything: the settled snapshot and every action's reply already wait on such a screen.
+
+**Limits.** `snapshot --no-settle` of a screen that never lists anything (a game, a canvas) takes 2 s longer. A screen that stays unlisted longer than 2 s is read from pixels as before, and the lines are marked `(ocr)`. `find` and `check` are not changed.
+
+**Proof.** `-p phonedriver --test all daemon::a_snapshot_waits_for_a_tree_that_lists_nothing_for_a_moment` and `daemon::a_snapshot_of_a_screen_that_stays_unlisted_answers_after_a_few_seconds`, red then green. Live, emulator-5558, guest load 9 to 15 from busy loops, old and new build in turn, snapshots right after opening and leaving the testbed's second activity: three-button navigation 23 of 24 read from pixels before, 0 of 24 after (mean after Back 2.7 s before, 0.8 s after); gesture navigation 0 of 32 either way.
+
+## D920. A tap on a lane keeps out of the lane's own status bar (2026-12-03, amends D264)
+
+**Observed** (API 37 emulator, a lane). A lane's display shows a status bar of its own, 52 points high, which takes a touch. `tap "Top button"` on a button half under it answered `ok … no change` and the app got nothing, 3 of 3; a point at y 53 reached the app and one at y 50 did not. `type --into` the field beside it failed 8 of 8, since its tap never focused it. On the phone's own screen the same taps are moved below the bar by the gesture areas (D264); a lane reported none.
+
+**Choice.** A hidden display's gesture area is the status bar the agent reports with its tree (`bar`), across the top.
+
+**Limits.** API 37 emulator only. An element wholly inside a lane's bar is refused as under a gesture area. A point given as `x,y` is not moved.
+
+**Proof.** `-p phonedriver-android --lib zones::tests::a_hidden_displays_own_status_bar`, red then green. Live, emulator-5558, lane `+a`, the testbed's `edgebars`: after, `tap "Top button"` reached the app by its log 5 of 5 and `type --into "Top field"` 5 of 5 verified and logged.
+
+## D936. Turning is refused on a lane (2026-12-03, amends D73)
+
+**Observed** (API 37 emulator). `press landscape` on a lane turned the phone's own screen, left auto-rotate off there, and answered `ok pressed landscape · no change` with the hint that the screen did not turn.
+
+**Choice.** `press landscape` and `press portrait` are refused on a hidden display, naming the phone's own screen as what the key would turn.
+
+**Rejected.** Turning the lane's display: nothing here was shown to do that without also writing the phone's rotation settings.
+
+**Proof.** `-p phonedriver --test all hidden_display::turning_a_hidden_display_is_refused`, red then green. Live, emulator-5558, lane `+a`: both keys refused, `accelerometer_rotation` stayed 1 and the main display unturned.
+
+## D938. `files` says what is wrong with a name, and how many it left out for theirs (2026-12-03, amends D119 and D129)
+
+**Observed** (API 37 emulator). `files pull "Download/pd9 dev's.txt"` answered that the path was not under Download, Pictures or DCIM, which it was. A listing left the same file out without a word, so a folder holding only such files read `no files`.
+
+**Choice.** A pull under one of the three folders that names such a file says `cannot be pulled` and the rule it breaks. A listing counts the files it left out for their names and prints `left out for their names: N`.
+
+**Limits.** Hidden files are still not listed or counted. The count is Android's; the Simulator's photo library lists camera names only.
+
+**Proof.** `-p phonedriver-core --lib files::tests::a_pull_of_a_name`, `-p phonedriver --test all files::a_listing_says_how_many` and `--lib commands::tests::a_listing_names`, red then green. Live, emulator-5558: both replies as above.

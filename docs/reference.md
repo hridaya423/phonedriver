@@ -458,7 +458,7 @@ android:emulator-5554+a  sdk_gphone64_x86_64  Android 17 (API 37)  agent  one (i
 android:emulator-5554+b  sdk_gphone64_x86_64  Android 17 (API 37)  agent  two (idle 3s)  hidden (display 12)
 ```
 
-For MCP, give each agent its own lane in its config: `"env": { "PHONEDRIVER_DEVICE": "emulator-5554+a" }`. With one device connected, `+a` is enough. The name is 1 to 8 lowercase letters or digits. A lane closes, and the apps on it with it, when its session releases it (`phonedriver release`) or has made no call for ten minutes.
+For MCP, give each agent its own lane in its config: `"env": { "PHONEDRIVER_DEVICE": "emulator-5554+a" }`. With one device connected, `+a` is enough. The name is 1 to 8 lowercase letters or digits. `press landscape` and `press portrait` are refused on a lane: they turn the phone's own screen (D936). A lane closes, and the apps on it with it, when its session releases it (`phonedriver release`) or has made no call for ten minutes.
 
 On an emulator a lane's video is two pixels a point at 15 frames a second, because an emulator's encoder is software and falls behind at full size; screenshots and text read from pixels are the same as on the main screen, and a recording of a lane is that size.
 
@@ -800,7 +800,7 @@ A VPN app asks for consent the first time it starts a connection: a "Connection 
 
 ### Screens with no element list
 
-A web view with accessibility off, a Flutter screen or a game gives no list of elements. phonedriver then reads the screenshot's text on the machine the daemon runs on and adds the lines it finds, marked `(ocr)`; `tap "Send"` taps one. `snapshot --pixels` asks for this on any screen. macOS and Windows use the text recognition the system ships. Linux uses Tesseract when the `tesseract` program is on the `PATH` (`apt install tesseract-ocr`); without it, `--pixels` answers that pixels cannot be read and names the package. Decisions D61, D64 and D65.
+A web view with accessibility off, a Flutter screen or a game gives no list of elements. A `snapshot`, with or without `--no-settle`, first reads such a screen again for up to 2 s, since an app between two screens lists nothing for a moment (D919). phonedriver then reads the screenshot's text on the machine the daemon runs on and adds the lines it finds, marked `(ocr)`; `tap "Send"` taps one. `snapshot --pixels` asks for this on any screen. macOS and Windows use the text recognition the system ships. Linux uses Tesseract when the `tesseract` program is on the `PATH` (`apt install tesseract-ocr`); without it, `--pixels` answers that pixels cannot be read and names the package. Decisions D61, D64 and D65.
 
 ### A web page that is not in the tree yet
 
@@ -2037,7 +2037,7 @@ phonedriver files list                                 # the 10 newest files of 
 phonedriver files list DCIM/Camera                     # the 50 newest of one folder
 ```
 
-Each transfer copies one file and prints a receipt: `ok copied cat.jpg to /sdcard/Pictures/cat.jpg, where the gallery shows it · 48213 bytes · sha256 ac40…`. A listing prints a line a file, newest first, `Download/invoice.pdf · 48213 bytes · 3m ago`, then how many older files it left out. The contents are never in a reply, a trace or a saved step.
+Each transfer copies one file and prints a receipt: `ok copied cat.jpg to /sdcard/Pictures/cat.jpg, where the gallery shows it · 48213 bytes · sha256 ac40…`. A listing prints a line a file, newest first, `Download/invoice.pdf · 48213 bytes · 3m ago`, then how many files it left out for a name that cannot be pulled (a quote, `$`, a control character, over 200 bytes) and how many older ones. The contents are never in a reply, a trace or a saved step.
 
 Android. An iOS Simulator lists and pulls its photo library (`files list`, `files pull DCIM/100APPLE/IMG_0005.JPG`) and takes no push; a physical iPhone answers `unsupported`.
 

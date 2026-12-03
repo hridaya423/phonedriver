@@ -7259,6 +7259,58 @@ async fn a_field_that_left_the_screen_or_stays_hidden_is_not_waited_for_for_long
     }
 }
 
+/// What an API 37 emulator in three-button navigation reads for a few hundred milliseconds after a navigation: an
+/// application window whose root has not come, or has no children yet.
+fn windows_between_screens() -> [RawTree; 2] {
+    let read = |nodes: &str| {
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","bounds":[0,0,360,800]}}],"nodes":[{nodes}]}}"#
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    [
+        read(""),
+        read(r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}"#),
+    ]
+}
+
+fn unseen_tree(labels: &[&str]) -> RawTree {
+    let mut unseen = tree(labels);
+    for node in &mut unseen.nodes {
+        node.flags
+            .remove(phonedriver_core::raw::NodeFlags::VISIBLE_TO_USER);
+    }
+    unseen
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_waits_for_a_tree_that_lists_nothing_for_a_moment() {
+    let [no_root, empty_root] = windows_between_screens();
+    for between in [no_root, empty_root, unseen_tree(&["Loaded"])] {
+        for no_settle in [true, false] {
+            let mut trees = vec![tree(&["Before"])];
+            trees.extend(std::iter::repeat_n(between.clone(), 6));
+            trees.push(tree(&["Loaded"]));
+            let (source, _fake) = FakeSource::with(trees);
+            let (d, _home) = daemon(source);
+            ok(&d, "default", "snapshot", json!({"no_settle": true})).await;
+            let r = ok(&d, "default", "snapshot", json!({"no_settle": no_settle})).await;
+            assert!(r["text"].as_str().unwrap().contains("Loaded"), "{r}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_of_a_screen_that_stays_unlisted_answers_after_a_few_seconds() {
+    let [no_root, _] = windows_between_screens();
+    let (source, _fake) = FakeSource::with(vec![no_root]);
+    let (d, _home) = daemon(source);
+    let began = tokio::time::Instant::now();
+    ok(&d, "default", "snapshot", json!({"no_settle": true})).await;
+    let took = began.elapsed();
+    assert!(took.as_millis() >= 1500 && took.as_secs() < 4, "{took:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn clear_on_a_device_that_cannot_set_values_taps_the_field_and_backspaces_what_it_holds() {
     let (source, fake) = FakeSource::of(
