@@ -1221,6 +1221,50 @@ async fn an_order_between_fields_never_taps_what_the_guard_would_ask_about() {
     assert_eq!(rig.taps(), ["dark"]);
 }
 
+/// D178 and D1010: the MCP `set` takes `expect` and `keep` as `batch` does.
+#[tokio::test]
+async fn a_set_over_mcp_takes_standing_orders_for_the_call_and_keeps_them_when_asked() {
+    use rmcp::ServiceExt;
+    for keep in [false, true] {
+        let mut form = Form::new();
+        form.asks = Some("dark");
+        let rig = rig(form);
+        let socket = crate::guard_rig::test_socket(rig._home.path(), "daemon.sock");
+        let listener = phonedriver::daemon::socket::listen(&socket).await.unwrap();
+        tokio::spawn(rig.daemon.clone().serve_on(listener));
+        let (client_io, server_io) = tokio::io::duplex(1 << 20);
+        let mcp = phonedriver::mcp::Mcp::new(Some(socket.clone()), "mcp-set".into());
+        tokio::spawn(async move {
+            let running = mcp.serve(server_io).await.unwrap();
+            let _ = running.waiting().await;
+        });
+        let client = ().serve(client_io).await.unwrap();
+        let args = json!({
+            "fields": [{"field": "Dark theme", "value": "on"}, {"field": "Accept terms", "value": "on"}],
+            "expect": "dismiss:\"Not now\"",
+            "keep": keep,
+        });
+        let r = client
+            .call_tool(
+                rmcp::model::CallToolRequestParams::new("set")
+                    .with_arguments(args.as_object().unwrap().clone()),
+            )
+            .await
+            .unwrap();
+        assert_ne!(r.is_error, Some(true), "{r:?}");
+        assert_eq!(rig.taps(), ["dark", "dialog not now", "terms"], "{r:?}");
+        let mut c = phonedriver::client::Client::connect_to(&socket, "mcp-set")
+            .await
+            .unwrap();
+        let held = c.call("expect", json!({})).await.unwrap();
+        assert_eq!(
+            held.to_string().contains("Not now"),
+            keep,
+            "kept {keep}: {held}"
+        );
+    }
+}
+
 /// D279: React Native's form names a switch, a slider and a picker by a `Text` beside them.
 #[tokio::test]
 async fn a_switch_a_slider_and_a_picker_are_set_by_the_text_beside_them() {

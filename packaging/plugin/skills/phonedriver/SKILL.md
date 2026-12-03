@@ -5,13 +5,13 @@ description: "Use when the task needs a phone, tablet, iPhone, iPad, Android dev
 
 # phonedriver
 
-phonedriver shows an Android or iOS screen as text and operates it, through MCP tools or `phonedriver <verb>`. Each tool's description and each error's hint hold the details. This file holds what they leave out.
+phonedriver shows an Android or iOS screen as text and operates it, through MCP tools or `phonedriver <verb>`. Tool descriptions and error hints hold the details; this file holds the rest.
 
 ## One call
 
-Every call costs a model turn, so put what you can predict in one call.
+Every call costs a model turn: put what you can predict in one.
 
-- The loop: `launch` an app by name, with no `devices` call first, and read the screen it returns, lines like `@e4 button "Save"`. Act on a ref (`tap @e4`) and read the reply, which is what changed. `snapshot` only when you need the whole screen again: straight after an action it repeats the reply. `the screen before the last one is back` or `screen from 4 calls ago ("Alarms") is back` means that screen's lines and refs hold again, apart from the changes listed.
+- The loop: `launch` an app by name, with no `devices` call first, and read the screen it returns, lines like `@e4 button "Save"`. Act on a ref (`tap @e4`) and read the reply, which is what changed. `snapshot` only for the whole screen again; straight after an action it repeats the reply. `the screen before the last one is back` or `screen from 4 calls ago ("Alarms") is back` means that screen's lines and refs hold again, apart from the changes listed.
 - A path of taps: `tap {"target":"More options","then":["Settings","Dark theme"]}` taps each text on the screens that follow, and `type {"text":"Paris","then":["Paris, France"]}` picks the suggestion. Name every step you expect, even on screens you have not seen: a missing text stops there and returns that screen, so a wrong guess costs one call.
 - Other steps in a row (tap a field, type, press enter): one `batch`. A `check` step reads a value on the way, and with `equals` it stops the batch when the screen says anything else: `{"tool":"check","target":"Total","equals":"€24.99"}`.
 - A form: one `set` with every field, `{"field":"Dark theme","value":"on"}` (`on`/`off` for a switch or checkbox, else the text to type). It reads each back, skips one already set, and stops at the first that fails; the ones before it stay set.
@@ -20,12 +20,12 @@ Every call costs a model turn, so put what you can predict in one call.
 - The code behind a screen (a Flutter or React Native debug build, or an Android app's layout views; Compose lines are not in 0.2.0): `snapshot` with `source: true` ends each line with the file and line that made it (`← lib/main.dart:118`); add `audit` for the one-line fix of a layout's missing name or small target. On the command line, `phonedriver bug` writes a bug report folder (replayable steps, screen, screenshot) to hand on.
 - A list: `scroll` with `until` reaches a known row, and with `collect: 60` returns every row it passed.
 - A setting: `setting` with `find` for the keys, then `values` to write them. Where it is unsupported, `shell`, which also reaches an emulator's console (`emu geo fix <lon> <lat>`, `emu sms send <number> <text>`).
-- A task you will be asked again: `replay` with `save: true` writes your steps, and `replay` runs the file in one call. A file whose steps name people (`"as"`) is a scene: `replay` takes `as: {"alice":"<device>","bob":"<device>"}`, and `save: true` with `as` writes one.
+- A task you will be asked again: `replay` with `save: true` writes your steps; `replay` runs them in one call. A file whose steps name people (`"as"`) is a scene: `replay` takes `as: {"alice":"<device>","bob":"<device>"}`, and `save: true` with `as` writes one.
 - A test of the app: `assert` holds the screen to a condition and fails, naming what it shows instead; it is saved with the run. Over MCP it is a `batch` step, `{"tool":"assert","that":"text","text":"Order placed"}`. On the command line, `phonedriver assert text|value|screen|pixels|net` exits 6, `replay --heal` follows a renamed control, and `bisect run.steps old.apk new.apk` finds the first build that fails the run.
 
-Calls go one at a time, because they share one screen. Actions already wait for the screen; `wait` is for what loads later.
+Calls go one at a time on the shared screen. Actions already wait for it; `wait` is for what loads later.
 
-On the command line a parameter is a flag (`--select 19:45`, `--collect 60`, `--until "Row 640"`), `page`, `notifications` and `save <file>` are verbs, and a path of taps is a `batch`. `phonedriver <verb> --help` has the rest. An Android app's shortcuts are command line only: `launch` ends with `jumps: New alarm · New timer`, and `phonedriver launch Clock --jump "New alarm"` lands there in one call.
+On the command line a parameter is a flag (`--select 19:45`, `--collect 60`, `--until "Row 640"`), `page`, `notifications` and `save <file>` are verbs, and a path of taps is a `batch`. `phonedriver <verb> --help` has the rest. An Android app's shortcuts are command line only: `launch` lists them (`jumps: New alarm · New timer`), and `phonedriver launch Clock --jump "New alarm"` opens one.
 
 ## Reading the screen
 
@@ -34,7 +34,7 @@ On the command line a parameter is a flag (`--select 19:45`, `--collect 60`, `--
 - `button #share` is a control with no label, named by its id: `tap '#share'` (quoted, or a shell drops it).
 - `alert <package>: "<question>"` in the header is a system dialog, and its buttons are in the list.
 - `under-keyboard` lines are behind the keyboard; `tap` hides it first.
-- A screen with no lines (a map, a game, a drawing): `screenshot` with `marks`, and look at the image before tapping a point.
+- What lines cannot say (a map, a game, a drawing, bare icons): `screenshot` with `unexplained` (just what has no text) or `unlabeled` (just unnamed controls); a whole one with `marks` only if those miss it. Look before tapping a point.
 - `crashed:` holds the exception of an app that stopped during that action. Report a crash you were not asked to cause.
 
 ## The user's part
@@ -48,8 +48,8 @@ On the command line a parameter is a flag (`--select 19:45`, `--collect 60`, `--
 
 ## Less common
 
-- A fingerprint prompt on an emulator or Simulator: `press fingerprint`, once a fingerprint is enrolled (enroll in Settings with the same key). If an iOS app says Face ID is not set up, press it once and ask again.
-- A device on another machine appears in `devices` as `host/device` once the person has run `phonedriver up`; use that name as any other. Paths you give are on this machine. `host winbox is down` (exit 4) comes back by itself: run the call again, or tell the user to run `phonedriver status`.
+- A fingerprint prompt on an emulator or Simulator: `press fingerprint` (first enroll one in Settings with the same key). If an iOS app says Face ID is not set up, press it once and ask again.
+- Once the person has run `phonedriver up`, `devices` lists another machine's as `host/device`; use it as any other. Paths you give are on this machine. `host winbox is down` (exit 4) comes back by itself: run the call again, or tell the user to run `phonedriver status`.
 - A device another session holds: wait, or on Android 13 and later work beside it on a lane (`devices`), in a different app than that session uses.
 - More accounts of one app on an Android emulator: `phonedriver profile new --device <id>+b --app <package>` (command line) gives lane `+b` an Android user of its own, and `+c` a second; `release` removes it and its data.
 - A page, copied text or a picture of one device on another: `phonedriver beam --from <device> --to <device> [url|clipboard|screenshot]` (command line), where `url` is the page Safari or Chrome shows.

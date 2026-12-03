@@ -593,15 +593,28 @@ async fn the_tool_list_every_turn_re_reads_fits_a_budget_and_hides_what_agents_n
         })
         .sum();
     assert!(
-        total < 7_410,
-        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; 8,331 with 0.2.0's `unlabeled`, standing orders, `checkpoint`, `wait`'s `human` and `set`, 7,327 after the cuts of D195, and 7,404 with `devices`' `resume` and `autonomous`, D255); every turn re-reads it, so raise this only for a tool or argument worth its cost"
+        total <= 7_391,
+        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; 8,331 with 0.2.0's `unlabeled`, standing orders, `checkpoint`, `wait`'s `human` and `set`, 7,327 after the cuts of D195, 7,406 with `devices`' `resume` and `autonomous`, D255, and 7,391 with those two hidden and `snapshot`'s words back, D1010); every turn re-reads it, so raise this only for a tool or argument worth its cost"
     );
     for t in &tools {
         let text = serde_json::to_string(&*t.input_schema).unwrap();
-        for hidden in ["\"device\"", "\"max_lines\"", "\"role\"", "\"distance\""] {
+        for hidden in [
+            "\"device\"",
+            "\"max_lines\"",
+            "\"role\"",
+            "\"distance\"",
+            "\"resume\"",
+            "\"autonomous\"",
+        ] {
             assert!(!text.contains(hidden), "{}: {hidden}", t.name);
         }
     }
+    let snapshot = tools.iter().find(|t| t.name == "snapshot").unwrap();
+    let words = snapshot.description.as_deref().unwrap_or_default();
+    assert!(
+        words.contains("refs name elements for other tools") && words.contains("accessibility"),
+        "{words}"
+    );
     let r = rig
         .call("snapshot", json!({"max_lines": 2, "interactive": true}))
         .await;
@@ -1669,9 +1682,10 @@ async fn an_unexplained_screenshot_is_the_parts_without_text_and_their_top_left(
     );
     let text = texts(&r).join("\n");
     assert!(
-        text.starts_with("1 part the snapshot has no text for\nat 32,292 · 172x132 px · "),
-        "{text}"
+        text.starts_with("1 part the snapshot has no text for\nat 32,292 · 172x132 px\n"),
+        "no file of the host's is named: {text}"
     );
+    assert!(!text.contains(".png"), "{text}");
     assert!(text.ends_with("hint: a pixel is its part's top left plus the pixel: 86,66 in the first is `tap 118,358`"), "{text}");
     for args in [
         json!({"unexplained": true, "marks": true}),
@@ -2523,7 +2537,7 @@ async fn setting_finds_reads_and_writes_a_setting_by_key() {
     assert_eq!(
         texts(&r),
         [format!(
-            "released\nsettings phonedriver changed and has not put back: {KEY} = true (was false)\n`setting restore` writes them back; leave them when the change was the task"
+            "released\nsettings phonedriver changed and has not put back: {KEY} = true (was false)\n`setting` with `restore: true` writes them back; leave them when the change was the task"
         )]
     );
     let r = rig.call("setting", json!({"restore": true})).await;
@@ -3562,4 +3576,165 @@ async fn the_call_after_the_daemon_stopped_goes_to_the_one_started_since() {
     tokio::task::spawn_blocking(move || second.shutdown_timeout(std::time::Duration::from_secs(5)))
         .await
         .unwrap();
+}
+
+/// The instructions are in every turn's static prefix beside the tool list, so they have a budget too (D1010). What
+/// only one platform needs is in the reply that meets it: `logs` with `net` and a `wait` for a request say how an iOS
+/// Simulator app is watched.
+#[tokio::test]
+async fn the_instructions_fit_a_budget_and_leave_one_platform_s_detail_to_the_reply_that_needs_it()
+{
+    let rig = rig(vec![tree(&["One"])]).await;
+    let text = rig
+        .client
+        .peer_info()
+        .unwrap()
+        .instructions
+        .clone()
+        .unwrap();
+    assert!(
+        text.chars().count() <= 1_100,
+        "{} characters: {text}",
+        text.chars().count()
+    );
+    assert!(!text.contains("iOS Simulator"), "{text}");
+    assert!(
+        text.contains("request:<path>") && text.contains("`net: true`"),
+        "{text}"
+    );
+}
+
+async fn refused(rig: &Rig, tool: &'static str, args: Value) -> String {
+    let r = rig.call(tool, args.clone()).await;
+    assert_eq!(r.is_error, Some(true), "{tool} {args}: {r:?}");
+    texts(&r).join("\n")
+}
+
+#[tokio::test]
+async fn a_snapshot_of_two_kinds_at_once_is_refused_not_half_read() {
+    let rig = rig(vec![tree(&["One"])]).await;
+    let said = refused(
+        &rig,
+        "snapshot",
+        json!({"notifications": true, "page": true}),
+    )
+    .await;
+    assert!(
+        said.contains("`notifications`") && said.contains("`page`"),
+        "{said}"
+    );
+    for args in [
+        json!({"find": "One", "diff": true}),
+        json!({"find": "One", "interactive": "true"}),
+        json!({"page": true, "within": "@e1"}),
+        json!({"notifications": true, "pixels": true}),
+        json!({"find": "One", "max_lines": 3}),
+        json!({"page": true, "max_lines": 3}),
+    ] {
+        let said = refused(&rig, "snapshot", args.clone()).await;
+        assert!(said.contains("leave"), "{args}: {said}");
+    }
+    for args in [
+        json!({"find": "One", "diff": false}),
+        json!({"notifications": false, "max_lines": 3}),
+    ] {
+        let r = rig.call("snapshot", args.clone()).await;
+        assert_ne!(r.is_error, Some(true), "{args}: {r:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_screenshot_of_two_kinds_at_once_is_refused_not_half_taken() {
+    let fake = Arc::new(
+        phonedriver_core::testing::FakeDevice::new(vec![tree(&["One"])])
+            .with_screenshot(whole_screen()),
+    );
+    fake.with_recorder();
+    let rig = rig_with(fake.clone()).await;
+    for args in [
+        json!({"record": "start", "marks": true}),
+        json!({"record": "start", "within": "One"}),
+        json!({"record": "start", "compare": true}),
+        json!({"record": "start", "unexplained": "true"}),
+    ] {
+        let said = refused(&rig, "screenshot", args.clone()).await;
+        assert!(said.starts_with("`record` makes a video"), "{args}: {said}");
+    }
+    let said = refused(&rig, "screenshot", json!({"compare": true, "marks": true})).await;
+    assert!(said.contains("`marks`"), "{said}");
+    let r = rig
+        .call("screenshot", json!({"record": "start", "marks": false}))
+        .await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+}
+
+#[tokio::test]
+async fn devices_does_one_thing_a_call() {
+    let rig = rig(vec![tree(&["One"])]).await;
+    for args in [
+        json!({"use": "fake:1", "release": true}),
+        json!({"boot": "fake", "release": true}),
+        json!({"boot": "fake", "use": "fake:1"}),
+        json!({"resume": true, "release": true}),
+        json!({"resume": "true", "use": "fake:1"}),
+    ] {
+        let said = refused(&rig, "devices", args.clone()).await;
+        assert!(said.contains("one in a call"), "{args}: {said}");
+    }
+    let r = rig
+        .call("devices", json!({"use": "fake:1", "release": false}))
+        .await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+}
+
+/// D572: an MCP `launch` lists no shortcuts, so it does not ask the daemon for them.
+#[tokio::test]
+async fn a_launch_over_mcp_asks_the_daemon_for_no_shortcuts() {
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![tree(&[
+        "Calculator",
+    ])]));
+    fake.install(&[("com.android.calculator2", "Calculator")]);
+    let rig = rig_with(fake).await;
+    let r = rig.call("launch", json!({"app": "Calculator"})).await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    let text = texts(&r).join("\n");
+    assert!(!text.contains("jumps:"), "{text}");
+    let traced: String = std::fs::read_dir(rig.home.path().join("traces"))
+        .unwrap()
+        .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
+        .collect();
+    assert!(traced.contains(r#""kind":"launch""#), "{traced}");
+    assert!(!traced.contains(r#""method":"jumps""#), "{traced}");
+}
+
+#[tokio::test]
+async fn plain_text_into_a_password_field_is_refused_briefly_in_the_tool_s_words() {
+    let rig = rig(vec![field_tree("", true)]).await;
+    rig.call("snapshot", json!({})).await;
+    let said = refused(&rig, "type", json!({"text": "x", "into": "Field"})).await;
+    assert!(said.contains("hint: Use `secret: true`."), "{said}");
+    assert!(
+        said.contains("test value you make up needs no asking"),
+        "{said}"
+    );
+    assert!(!said.contains("--") && !said.contains("MCP"), "{said}");
+    let first = said.lines().take(2).collect::<Vec<_>>().join("\n");
+    assert!(
+        first.chars().count() <= 190,
+        "{}: {first}",
+        first.chars().count()
+    );
+}
+
+#[tokio::test]
+async fn the_unlabeled_hint_is_told_once_a_session_not_on_every_snapshot() {
+    let rig = rig(vec![bar_tree()]).await;
+    let hint = "with no label: `screenshot` with `unlabeled` shows them";
+    let first = texts(&rig.call("snapshot", json!({})).await).join("\n");
+    assert!(first.contains(hint), "{first}");
+    let again = texts(&rig.call("snapshot", json!({})).await).join("\n");
+    assert!(
+        !again.contains(hint) && again.contains("@e2 button"),
+        "{again}"
+    );
 }

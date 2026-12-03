@@ -510,7 +510,7 @@ pub enum Error {
         details: Vec<String>,
     },
     #[error(
-        "@{} is {}: plain text is not typed into it. Use `--secret` (MCP: the `secret` input) so the text is masked and never logged. For the user's own password or code, ask the user first; a test value you make up needs no asking",
+        "@{} is {}: plain text is not typed into it. The user's own password or code needs their word; a test value you make up needs no asking",
         r#ref,
         kind.what()
     )]
@@ -1053,7 +1053,7 @@ impl Error {
             Error::UnknownKey { valid, .. } => {
                 format!("Use one of these keys: {}.", valid.join("; "))
             }
-            Error::SecretField { .. } => "Use `--secret` (the text on stdin or in PHONEDRIVER_SECRET). A batch on the command line cannot carry secret text: run that `type` on its own.".into(),
+            Error::SecretField { .. } => "Use `--secret` (stdin or PHONEDRIVER_SECRET) on a `type` of its own.".into(),
             Error::NeedsApproval { .. } => "Ask the user in chat whether to do it; run the same command again with `--autonomous` only when they say yes or have granted full autonomy.".into(),
             Error::NoApp { similar, .. } if !similar.is_empty() => {
                 format!("Use one of these installed apps: {}.", similar.join("; "))
@@ -1216,7 +1216,13 @@ mod tests {
             kind: SecretKind::Password,
         };
         let text = format!("{e} {}", e.hint());
-        assert!(text.contains("`secret`"), "{text}");
+        assert_eq!(text.matches("`--secret`").count(), 1, "{text}");
+        assert!(!text.contains("MCP"), "{text}");
+        assert!(
+            text.chars().count() <= 260,
+            "{}: {text}",
+            text.chars().count()
+        );
         assert!(
             text.contains("test value you make up needs no asking"),
             "{text}"

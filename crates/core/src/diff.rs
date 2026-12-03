@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
 use crate::element::{Element, ElementState, Ref, Role};
-use crate::render::{Plan, Rendered, list_size, quote, shown_hint, shown_value, state_words};
+use crate::render::{
+    Plan, Rendered, list_size, quote, shown_hint, shown_value, state_words, unlabeled_hint,
+};
 
 /// Above this share of changed refs the agent is on a new screen and gets a full snapshot.
 const NEW_SCREEN_SHARE: f32 = 0.6;
@@ -400,6 +402,7 @@ impl DiffOrFull {
             }
         }
         let plan = next.inline_plan(&added);
+        let mut bare = 0;
         for c in changes {
             match c {
                 Change::Removed(r) => {
@@ -436,6 +439,9 @@ impl DiffOrFull {
                 }
                 Change::Added(r) => {
                     if let Some(i) = next.index_of(*r) {
+                        if next.is_unlabeled(i) && next.shown_id(&next.elements[i]).is_none() {
+                            bare += 1;
+                        }
                         match &plan[i] {
                             Plan::Own => lines.push(format!("+ {}", next.line(&next.elements[i]))),
                             Plan::Line(l) => lines.push(format!("+ {l}")),
@@ -526,6 +532,9 @@ impl DiffOrFull {
                 continue;
             }
             lines.push(format!("~ {} {from} → {to}", at(&refs)));
+        }
+        if bare > 0 {
+            lines.push(unlabeled_hint(bare, "new control"));
         }
         lines.join("\n")
     }
@@ -637,6 +646,46 @@ mod tests {
         assert_eq!(
             diff(&a, &b).text(&b),
             "+ @e3 text \"Qualcomm announced it was developing the [Scorpion @e4] CPU in November 2007.\""
+        );
+    }
+
+    #[test]
+    fn controls_that_appear_with_no_label_are_pointed_at_the_strip_of_them() {
+        let mut t = RefTable::default();
+        let bare = |slot: usize, id: &str| {
+            node(
+                slot,
+                id,
+                "android.widget.ImageButton",
+                r#""f":"vVe","a":["tap"]"#,
+            )
+        };
+        let rows = buttons(&["A", "B", "C", "D"]);
+        let a = screen(&mut t, &rows);
+        let mut next = rows.clone();
+        next.push(bare(20, "x"));
+        next.push(bare(21, "y"));
+        let b = screen(&mut t, &next);
+        assert_eq!(
+            diff(&a, &b).text(&b),
+            "+ @e5 button\n+ @e6 button\nhint: 2 new controls with no label: `phonedriver screenshot --unlabeled` shows them"
+        );
+        let mut one = rows.clone();
+        one.push(bare(20, "x"));
+        let mut t = RefTable::default();
+        let a = screen(&mut t, &rows);
+        let b = screen(&mut t, &one);
+        assert_eq!(
+            diff(&a, &b).text(&b),
+            "+ @e5 button\nhint: 1 new control with no label: `phonedriver screenshot --unlabeled` shows them"
+        );
+        let mut changed = one.clone();
+        changed[0] = buttons(&["Z"]).remove(0);
+        let c = screen(&mut t, &changed);
+        let said = diff(&b, &c).text(&c);
+        assert!(
+            !said.contains("with no label"),
+            "a bare control the agent was already shown is not told again: {said}"
         );
     }
 
