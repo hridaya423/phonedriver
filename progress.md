@@ -9550,3 +9550,15 @@ Done: documents corrected only (D954): a standing order does not run on an iOS s
 
 Evidence, one binary from local v0.2.0 ae5cc65e, iOS 27.0 (`pd-mb-1`) and 26.5 Simulators: orders on `tall`, `tall-hidden` and `cover` tapped nothing, the `plain` control fired; `tap "Not now"` logged `Not now` on `tall` and `cover` and was refused on `tall-hidden` with nothing logged. D946 on iOS 27.0: four retypes into Settings' search (1.0 to 1.3 s each) and four into Contacts' (about 0.7 s) answered with the screen a read 2.5 s later showed. No build or whole run on this docs change. D939, D947 to D950 change Android paths only (read in the diff).
 
+
+## 2026-12-03 v6/roaming-fix2: the re-check's blocker, an allowed payment on the wrong guest (D935)
+
+**Red first.** On `11aa1030` with only the new tests, four `roaming::` tests failed: a connect held at its first stream over A1 while A2 was taken up reaching another boot opened over A2 (`test result: FAILED. 0 passed; 4 failed`). Later in the batch, red on the tree before each fix: `roaming::a_call_is_not_carried_to_what_is_not_shown_to_be_the_running_device_it_was_on`, `a_device_is_tended_while_it_is_held`, `a_second_connection_taken_up_again_is_proven_again_while_nothing_asks`, `a_push_cut_on_the_only_connection_says_what_to_look_at` and the two `adb_fake_server::a_new_file_*`.
+
+**Live**, win-pc, emulator-5554 and emulator-5570 behind two proxies (the re-check's `new1.py`, only its tree path changed), binary of `00c87193`'s product code before the hint's first word changed: `devices:order devices:back lane:order none:order`, 3 trials each, 12 trials: orders B=0 and clicks B=0 in all. The 3 `back` trials tapped A once and the later tap by the same id went to A. In the 9 `order` trials the script brings A1 back only once the question is asked, so the daemon waited 10 s for it, sent nothing anywhere and failed. A variant that brings A1 back after 4 s (`devices`, `lane`, `none`, one trial each): asked once, orders A=1 B=0, the later tap on A. Before the fix the re-check had B=1 in `devices:order` and `lane:order`, 2 of 2. Guests restored (testbed hashes as saved) and unlocked.
+
+**Items 2 and 3.** A held device asks a returning connection who it is every 2 s; a connection cut before that has happened still loses the lanes, which the reference now says. `files push` writes beside the name and moves; a push cut on the only connection is `interrupted` and names `files list`; the `interrupted` hint no longer says to run the call again. Not run live.
+
+**Item 4.** Tests added for the surviving breaks M2, M4 to M8 and for D932's pull that runs again; M1's code is deleted. The re-check's `mutate.py` was not rerun.
+
+**Seen, not changed.** With three connections of one device, which address it is named after depends on which proof finishes first (a test of mine failed on it once). The MCP hint of a transport error reads `Ask the user to ask the user to run phonedriver doctor`.
