@@ -19,6 +19,11 @@ use crate::device::package_name;
 const SOCKET: &str = "phonedriver_compose_";
 /// The largest reply read. The testbed's busiest Compose screen gave 90 KB.
 const REPLY_LIMIT: u64 = 16 << 20;
+/// The `oom_score_adj` from which Android counts an app as cached and may freeze it.
+const CACHED: i32 = 900;
+/// How long a reader is given to say its count. On 2026-12-03 a frozen app's reader took the connection and never
+/// answered, and the daemon waited for good; an app can still be frozen between the listing and the ask.
+const ASK_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
 /// `WindowInspector`, which lists the app's windows to the reader, came in Android 10.
 const MIN_API: u32 = 29;
 const TMP: &str = "/data/local/tmp";
@@ -724,29 +729,49 @@ pub(crate) fn made(reply: &str, own: &HashSet<String>) -> std::result::Result<Ve
 /// order (decision D908); `None` when no reader answers.
 pub(crate) async fn changes(adb: &Adb, serial: &str) -> Option<String> {
     let listed = adb
-        .shell(serial, &format!("grep -o '{SOCKET}[0-9]*' /proc/net/unix"))
+        .shell(
+            serial,
+            &format!(
+                "for s in $(grep -o '{SOCKET}[0-9]*' /proc/net/unix | sort -u); do echo $s $(cat /proc/${{s#{SOCKET}}}/oom_score_adj); done"
+            ),
+        )
         .await
         .ok()?
         .stdout_text();
-    let mut pids: Vec<&str> = listed
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix(SOCKET))
-        .collect();
-    pids.sort_unstable();
-    pids.dedup();
     let mut words = Vec::new();
-    for pid in pids {
-        let Ok(mut s) = adb.open_abstract(serial, &format!("{SOCKET}{pid}")).await else {
-            continue;
+    for pid in awake(&listed) {
+        let ask = async {
+            let mut s = adb
+                .open_abstract(serial, &format!("{SOCKET}{pid}"))
+                .await
+                .ok()?;
+            s.write_all(b"changes\n").await.ok()?;
+            let mut reply = Vec::new();
+            (&mut s).take(64).read_to_end(&mut reply).await.ok()?;
+            Some(reply)
         };
-        let mut reply = Vec::new();
-        if s.write_all(b"changes\n").await.is_ok()
-            && (&mut s).take(64).read_to_end(&mut reply).await.is_ok()
-        {
+        if let Ok(Some(reply)) = tokio::time::timeout(ASK_LIMIT, ask).await {
             words.push(format!("{pid}={}", String::from_utf8_lossy(&reply).trim()));
         }
     }
     (!words.is_empty()).then(|| words.join(" "))
+}
+
+/// The pids of the readers listed as `<socket> <oom_score_adj>` whose app is not cached. Android freezes a cached
+/// app, and its reader then takes a connection and never answers (decision D908).
+fn awake(listed: &str) -> Vec<&str> {
+    let mut pids: Vec<&str> = listed
+        .lines()
+        .filter_map(|l| {
+            let mut words = l.split_whitespace();
+            let pid = words.next()?.strip_prefix(SOCKET)?;
+            let adj = words.next().and_then(|a| a.parse::<i32>().ok());
+            adj.is_none_or(|a| a < CACHED).then_some(pid)
+        })
+        .collect();
+    pids.sort_unstable();
+    pids.dedup();
+    pids
 }
 
 /// What the reader in `app` sends now, or `None` when no reader runs there (the app was not started with
@@ -1065,6 +1090,72 @@ mod tests {
             (placed, total, wrong) = (placed + p, total + t, wrong + w.len());
         }
         println!("TOTAL placed {placed} of {total}, wrong {wrong}");
+    }
+
+    /// A device whose readers are one that answers (pid 101), one in a cached app (202) and one that takes the
+    /// connection and never answers (303); the abstract sockets asked are kept.
+    async fn readers() -> (Adb, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                let asked = kept.clone();
+                tokio::spawn(async move {
+                    let mut held = Vec::new();
+                    loop {
+                        let mut len = [0u8; 4];
+                        if s.read_exact(&mut len).await.is_err() {
+                            break;
+                        }
+                        let n =
+                            usize::from_str_radix(std::str::from_utf8(&len).unwrap(), 16).unwrap();
+                        let mut req = vec![0u8; n];
+                        s.read_exact(&mut req).await.unwrap();
+                        let req = String::from_utf8(req).unwrap();
+                        s.write_all(b"OKAY").await.unwrap();
+                        if req.starts_with("shell,v2,raw:") {
+                            let out = "phonedriver_compose_101 0\nphonedriver_compose_202 900\nphonedriver_compose_303 0\n";
+                            for (id, data) in [(1u8, out.as_bytes()), (3, &[0u8][..])] {
+                                let mut m = vec![id];
+                                m.extend_from_slice(&(data.len() as u32).to_le_bytes());
+                                m.extend_from_slice(data);
+                                s.write_all(&m).await.unwrap();
+                            }
+                            break;
+                        }
+                        if let Some(name) = req.strip_prefix("localabstract:") {
+                            asked.lock().unwrap().push(name.to_string());
+                            let mut line = [0u8; 8];
+                            let _ = s.read_exact(&mut line).await;
+                            if name.starts_with("phonedriver_compose_101") {
+                                let _ = s.write_all(b"7\n").await;
+                            } else {
+                                held.push(s);
+                                std::future::pending::<()>().await;
+                            }
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        (Adb::with_addr(&addr), asked)
+    }
+
+    #[tokio::test]
+    async fn a_reader_in_a_cached_app_is_not_asked_and_a_silent_one_is_not_waited_for() {
+        let (adb, asked) = readers().await;
+        let counted = tokio::time::timeout(
+            std::time::Duration::from_secs(4),
+            changes(&adb, "emulator-5554"),
+        )
+        .await
+        .expect("the count waited on a reader that never answers");
+        assert_eq!(counted.as_deref(), Some("101=7"));
+        let asked = asked.lock().unwrap().clone();
+        assert!(!asked.iter().any(|a| a.contains("202")), "{asked:?}");
     }
 
     #[test]

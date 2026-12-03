@@ -263,14 +263,16 @@ fn sight_of(
 /// Why a Compose app's calls were not read (decision D910): a debuggable build was not started with its reader, or a
 /// release build cannot have one.
 fn compose_note(app: &str, debuggable: bool) -> String {
-    let how = if debuggable {
-        format!("Compose lines need the app started with `phonedriver launch {app} --source`")
+    const LEFT_OUT: &str = "a layout view with no id is left out: it may be a Compose node";
+    if debuggable {
+        format!(
+            "Compose lines need the app started with `phonedriver launch {app} --source`, so {LEFT_OUT}"
+        )
     } else {
         format!(
-            "{app} is not a debuggable build, so it has no Compose reader and gives no Compose lines; a debug build (`./gradlew installDebug`) started with `phonedriver launch {app} --source` does"
+            "{app} is not a debuggable build, so it has no Compose reader and {LEFT_OUT}; a debug build (`./gradlew installDebug`) started with `phonedriver launch {app} --source` gives Compose lines"
         )
-    };
-    format!("{how}, so a layout view with no id is left out: it may be a Compose node")
+    }
 }
 
 #[cfg(test)]

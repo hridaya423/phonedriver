@@ -9695,7 +9695,7 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Seen after.** The same 240 recorded states read offline: 1,262 placed, 0 wrong. Recorded again live on Compose 1.12.1 (`stress-2026.09.00`): 1,262 of 1,698 placed, 0 wrong. A test reads four recorded states (one for each kind of fault); on the merged tree it fails with `t108 got Edge.kt:36` and `t101 got Edge.kt:23`.
 
-**Limits.** 436 of the 1,698 reads get no line, among them every call after a dropped made-up group, and the calls of a function that returned early (an early `return` and a dropped group leave the same count).
+**Limits.** 436 of the 1,698 reads get no line, among them every call after a dropped made-up group, and the calls of a function that returned early (an early `return` and a dropped group leave the same count). Giving a short list that the repair never touched its leading entries put `t1238` and `t1239` on `Fuzz.kt:713`, the inner `Column` whose lambda's group Compose dropped (8 wrong on each runtime), so the rule stays. The review app's condition screen therefore places 21 of 22 at first: `Early(n)` returns after `Text("Early head")` while `n` is 0, and that text gets no line.
 
 ## D905. A moved group's file comes from where its calls are (2026-12-03, amends D904)
 
@@ -9735,6 +9735,8 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Limits.** An app that recomposes for an unrelated reason during the read (a clock, a timer) gets no lines for that snapshot. A change drawn without recomposing (a scroll, an animated offset) is not counted.
 
+**Then seen.** The first live gate run hung at screen 8: the review app, started with `--source` earlier and since sent to the background, was cached (`oom_score_adj` 900) and frozen (`isFrozen=true`), and its reader took the count's connection and never answered. The count ran outside the 5 s limit, so the daemon waited for good. Now only readers of apps that are not cached are asked (an unreadable score is asked), each for at most 1 s. A test with three readers (one answers, one cached, one silent) gets `101=7` in about 1 s and never asks the cached one; on the old code it waited past 4 s. Live, with the review app still frozen, `snapshot --source` of the stress app took 153 to 157 ms. The rerun then placed 1,255 of 1,698 on Compose 1.9.4 and 1,262 on 1.12.1, 0 wrong on both; the 7 fewer on 1.9.4 are one snapshot that recomposed while it was read and said so.
+
 ## D909. A source read past its limit cannot keep the old daemon alive, and `daemon stop` waits for the process on Windows (2026-12-03, fixes D899)
 
 **Seen.** After a source read timed out on win-pc, `daemon stop` reported success while the old process kept a core busy for 11 to 17 s, and a call in that window started a second daemon. `compose::made` ran on the actor's thread, outside D899's limit (5,000 moved groups took 4.06 s). The runtime's drop waits for blocking work, so the daemon closed its socket and lived on, and on Windows `daemon stop` did not wait for the process at all.
@@ -9747,7 +9749,9 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Seen.** On a release build of the stress app, `snapshot --source` closed with `Compose lines need the app started with \`phonedriver launch … --source\``, and that command then refused the app as not debuggable.
 
-**Choice.** When a Compose app's reader does not answer, `run-as` decides the line: a debuggable app keeps the line that names `launch --source`, and one that is not gets `<app> is not a debuggable build, so it has no Compose reader and gives no Compose lines; a debug build (\`./gradlew installDebug\`) started with \`phonedriver launch <app> --source\` does`.
+**Choice.** When a Compose app's reader does not answer, `run-as` decides the line: a debuggable app keeps the line that names `launch --source`, and one that is not gets `<app> is not a debuggable build, so it has no Compose reader and a layout view with no id is left out: it may be a Compose node; a debug build (\`./gradlew installDebug\`) started with \`phonedriver launch <app> --source\` gives Compose lines`.
+
+**Seen after.** On emulator-5566, the stress app's release build (`dev.review.stress.rel`) launched without `--source`: `snapshot --source` closed with that line, and `launch dev.review.stress.rel --source` refused it with `is not a debuggable build (run-as: package not debuggable: dev.review.stress.rel)`.
 
 ## D889. The install and pairing tests that talk over loopback do not leave the clock paused (2026-12-03, amends D782 and the "left" of D887)
 
