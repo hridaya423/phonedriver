@@ -719,22 +719,31 @@ fn hide_repeats(
 
 /// Siblings whose vertical centers fall in the same band this tall, in points, read as one row.
 const ROW_BAND_PT: f32 = 8.0;
+/// Siblings whose tops line up within `ROW_BAND_PT` also read as one row while neither is this much taller.
+const ROW_HEIGHT_RATIO: f32 = 1.5;
 
-/// Orders `(id, center y, x)` items top to bottom, then left to right inside a row. A row starts at the first item
-/// whose center is more than `ROW_BAND_PT` below the row's first center; fixed bands would split two controls
-/// whose centers straddle a band edge.
-fn rows_then_columns(mut items: Vec<(usize, f32, f32)>) -> Vec<usize> {
-    items.sort_by(|a, b| a.1.total_cmp(&b.1));
+/// Orders `(id, bounds)` items top to bottom, then left to right inside a row. A row starts at the first item whose
+/// center is more than `ROW_BAND_PT` below the row's first center, unless it is a tile of about the same height whose
+/// top lines up with the first's (decision D878); fixed bands would split two controls whose centers straddle a band
+/// edge.
+fn rows_then_columns(mut items: Vec<(usize, Rect)>) -> Vec<usize> {
+    let center = |r: &Rect| r.y + r.h / 2.0;
+    items.sort_by(|a, b| center(&a.1).total_cmp(&center(&b.1)));
     let mut ordered = Vec::with_capacity(items.len());
-    let mut row: Vec<(usize, f32, f32)> = Vec::new();
+    let mut row: Vec<(usize, Rect)> = Vec::new();
     for item in items {
-        if row.first().is_some_and(|f| item.1 - f.1 > ROW_BAND_PT) {
-            row.sort_by(|a, b| a.2.total_cmp(&b.2));
+        if row.first().is_some_and(|(_, first)| {
+            let r = &item.1;
+            let level = (r.y - first.y).abs() <= ROW_BAND_PT
+                && r.h.max(first.h) <= ROW_HEIGHT_RATIO * r.h.min(first.h);
+            center(r) - center(first) > ROW_BAND_PT && !level
+        }) {
+            row.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
             ordered.extend(row.drain(..).map(|r| r.0));
         }
         row.push(item);
     }
-    row.sort_by(|a, b| a.2.total_cmp(&b.2));
+    row.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
     ordered.extend(row.into_iter().map(|r| r.0));
     ordered
 }
@@ -759,10 +768,7 @@ fn reading_order(tree: &RawTree, children: &[Vec<usize>]) -> Vec<usize> {
         let kids = rows_then_columns(
             children[i]
                 .iter()
-                .map(|&k| {
-                    let b = tree.nodes[k].bounds;
-                    (k, b.y + b.h / 2.0, b.x)
-                })
+                .map(|&k| (k, tree.nodes[k].bounds))
                 .collect(),
         );
         stack.extend(kids.into_iter().rev());
@@ -833,10 +839,50 @@ mod tests {
 
     #[test]
     fn controls_whose_centers_straddle_a_band_edge_still_read_left_to_right() {
-        let row = vec![(7, 186.7, 104.4), (5, 190.5, 0.0), (6, 186.7, 52.2)];
+        let at = |center: f32, x: f32| Rect {
+            x,
+            y: center - 20.0,
+            w: 40.0,
+            h: 40.0,
+        };
+        let row = vec![
+            (7, at(186.7, 104.4)),
+            (5, at(190.5, 0.0)),
+            (6, at(186.7, 52.2)),
+        ];
         assert_eq!(rows_then_columns(row), [5, 6, 7]);
-        let two_rows = vec![(1, 300.0, 0.0), (2, 100.0, 200.0), (3, 100.0, 10.0)];
+        let two_rows = vec![
+            (1, at(300.0, 0.0)),
+            (2, at(100.0, 200.0)),
+            (3, at(100.0, 10.0)),
+        ];
         assert_eq!(rows_then_columns(two_rows), [3, 2, 1]);
+    }
+
+    /// Maps' Map Modes sheet in landscape on an iOS 26.5 Simulator: the two-line `Public Transport` put its center 9
+    /// pt below the row's first, and it read after `Satellite`, which is to its right (decision D878).
+    #[test]
+    fn a_tile_made_taller_by_a_second_line_still_reads_in_its_row() {
+        let json = r#"{"density":1.0,"windows":[],"nodes":[
+            {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,874,402],"f":"vVe"},
+            {"p":0,"w":1,"cls":"android.widget.Button","text":"Explore","b":[31,225,112,313],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.widget.Button","text":"Driving","b":[100,224,192,313],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.widget.Button","text":"Satellite","b":[249,224,341,313],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.widget.Button","text":"Public Transport","b":[174,224,266,331],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.widget.Button","text":"Below","b":[31,340,112,400],"f":"vVe","a":["tap"]}
+        ]}"#;
+        let nodes = prune(&RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap());
+        let labels: Vec<&str> = nodes.iter().filter_map(|n| n.label.as_deref()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Explore",
+                "Driving",
+                "Public Transport",
+                "Satellite",
+                "Below"
+            ]
+        );
     }
 
     #[test]

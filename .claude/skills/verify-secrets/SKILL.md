@@ -145,6 +145,8 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-03, one or two characters before an iOS cut (D860): the mask for a cut text starts at 3 characters, so `Step::Cut` now draws 1 to 15 characters before the cut, with a fixed session at 1 and 2, and the oracle searches them with the padding in front (`---C`), since one or two characters alone are in any reply. Before the change the property failed (`the reply holds the secret ---C`); B21 fails it again. The new refusals (D803, D859) send nothing and reply fixed sentences and a ref. On win-pc: `secret_property::` 4 passed.
 
+2026-12-03, D851 and D852: the `Type` arm changed where the field is aimed and focused (a touch below the status bar, the keyboard hidden first through `out_from_under_keyboard`, a web page that kept focus elsewhere refused). No new reply field or file holds typed text; the new refusal names two refs. The `secret_field` refusal and `withhold` are unchanged and run after the new steps. `secret_property::` passed in the whole runs on the Mac mini and win-pc. The fake phone has no status bar or keyboard, so the property does not generate these paths, and no break was run. The sync commit is not moved.
+
 
 ## Run
 
