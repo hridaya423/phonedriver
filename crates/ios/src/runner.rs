@@ -1533,7 +1533,8 @@ mod tests {
             client.request(Op::Tree, json!({"op": "snapshot"}))
         );
         crate::rax::log_exchanges(false);
-        (shot.unwrap(), tree.unwrap());
+        shot.unwrap();
+        tree.unwrap();
         let written = crate::rax::written();
         let timed = |op: &str| -> (u128, u128) {
             let said = format!(" runner {op} ");
