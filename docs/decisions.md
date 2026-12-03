@@ -10355,3 +10355,12 @@ Before and after in one sitting, the build without this change against this one:
 **Choice.** The reader still withholds the package for any such line. The other package is named only when it is written as one (`[A-Za-z0-9_.]`, at most 255) and the protobuf listed it with a record up; else the line says `another app`.
 
 **Rejected.** Reading such a line as the sender's words when its package is not one: a header printed another way by some Android would then let a foreign record into a block. A stricter indentation: the reader already takes only the dump's four spaces, and a sender writes those too.
+
+## D998. On Android 8 and 9 a time two lines claim is unknown (2026-12-03, #62, #52, amends D996)
+
+**Seen** on API 26, during the live check of D991 to D997: a channel named with a line `mUpdateTimeMs=0` dated its own notification 1970. The text dump prints the channel after the record's own time and the sort key before it, and the reader took the last such line.
+
+**Choice.** A record's time is taken only when its block holds one `mUpdateTimeMs` line, the list ends once, and it holds as many records as the protobuf named, so that no line of a sender's that opens a record or ends the list can cut the real one off. Otherwise the time is 0, printed `time unknown`: it never answers a wait and never fires a watch.
+
+**Limits.** An app can still make its own notification's time unknown. A post or removal between the two dumps does the same for that app for one read.
+

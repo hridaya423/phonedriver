@@ -12,7 +12,7 @@ pub struct Notice {
     pub package: String,
     pub title: Option<String>,
     pub text: Option<String>,
-    /// When it was posted, in milliseconds of the device's clock.
+    /// When it was posted, in milliseconds of the device's clock; 0 when the platform's record of it cannot be trusted.
     pub posted_ms: u64,
     /// The app keeps it up (a call, a download, playback) and the user cannot swipe it away.
     pub ongoing: bool,
@@ -68,7 +68,10 @@ impl Notice {
             line.push_str(&quote(part));
         }
         line.push_str(" · ");
-        line.push_str(&age(now_ms.saturating_sub(self.posted_ms)));
+        match self.posted_ms {
+            0 => line.push_str("time unknown"),
+            at => line.push_str(&age(now_ms.saturating_sub(at))),
+        }
         if self.ongoing {
             line.push_str(" · ongoing");
         }

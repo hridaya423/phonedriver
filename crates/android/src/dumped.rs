@@ -122,17 +122,32 @@ pub fn words(dump: &str, package: &str, records: &[Record]) -> Result<Vec<Notice
         .zip(ends)
         .map(|(&from, to)| format!("{}\n", listed[from..to].join("\n")))
         .collect();
+    // A sender's strings are printed on both sides of a record's time, and can open a record or end the list, so a
+    // time is taken only where nothing else claims to be any of the three (decision D998).
+    let ends_once = lines[list + 1..]
+        .iter()
+        .filter(|l| l.starts_with(LIST_END))
+        .count()
+        == 1;
+    let counted = ends_once && opens.len() == records.len();
     Ok(records
         .iter()
         .filter_map(|record| {
             let own = format!("\n      key={}\n", record.key);
-            let block = blocks.iter().find_map(|b| b.split_once(&own))?.1;
-            notice(record, package, block)
+            let (whole, after) = blocks
+                .iter()
+                .find_map(|b| Some((b, b.split_once(&own)?.1)))?;
+            let mut times = whole.split('\n').filter_map(|l| l.strip_prefix(UPDATED));
+            let posted_ms = match (times.next(), times.next()) {
+                (Some(time), None) if counted => time.parse().unwrap_or(0),
+                _ => 0,
+            };
+            notice(record, package, after, posted_ms)
         })
         .collect())
 }
 
-fn notice(record: &Record, package: &str, block: &str) -> Option<Notice> {
+fn notice(record: &Record, package: &str, block: &str, posted_ms: u64) -> Option<Notice> {
     let lines: Vec<&str> = block.split('\n').collect();
     let extras = lines.iter().position(|l| *l == EXTRAS);
     let extras = extras.map_or_else(Vec::new, |at| entries(&lines[at + 1..]));
@@ -143,11 +158,6 @@ fn notice(record: &Record, package: &str, block: &str) -> Option<Notice> {
     };
     let title = value("android.title");
     let text = value("android.text").or_else(|| value("android.bigText"));
-    let posted_ms = lines
-        .iter()
-        .rev()
-        .find_map(|l| l.strip_prefix(UPDATED)?.parse().ok())
-        .unwrap_or(0);
     let empty_summary = record.flags & GROUP_SUMMARY != 0 && title.is_none() && text.is_none();
     (!empty_summary).then(|| Notice {
         key: record.key.clone(),
@@ -312,6 +322,28 @@ mod tests {
                 ongoing: false,
             }]
         );
+    }
+
+    #[test]
+    fn a_sender_cannot_date_its_own_notification() {
+        let by = records(RECORDS_26).unwrap();
+        let forged = "      mUpdateTimeMs=4102444800000\n";
+        let ranking = "      mRankingTimeMs=";
+        let own_header = format!(
+            "{HEADER}1: pkg={TESTBED} user=UserHandle{{0}} id=9 tag=null key=0|{TESTBED}|9|null|10079 channel=x"
+        );
+        // A channel's name is printed after the record's own time, a sort key before it.
+        for dump in [
+            TESTBED_26.replace("mName=Testbed,", &format!("mName=x\n{forged}      y,")),
+            TESTBED_26.replace(ranking, &format!("{forged}{ranking}")),
+            TESTBED_26.replace(ranking, &format!("{forged}{own_header}\n{ranking}")),
+        ] {
+            assert_ne!(dump, TESTBED_26);
+            let got = words(&dump, TESTBED, &by[TESTBED]).unwrap();
+            assert_eq!(got.len(), 1, "{dump}");
+            assert_eq!(got[0].posted_ms, 0, "{dump}");
+            assert!(got[0].line("Testbed", 5).ends_with("· time unknown"));
+        }
     }
 
     #[test]
@@ -542,6 +574,10 @@ mod tests {
                     .all(|n| n.package == "com.a" && mine.iter().any(|r| r.key == n.key)),
                 "run {run}: {got:#?}"
             );
+            assert!(
+                got.iter().all(|n| n.posted_ms == 7 || n.posted_ms == 0),
+                "run {run}: {got:#?}"
+            );
             let imitates = sent.iter().any(|(s, tag)| {
                 [&s.title, &s.text, tag]
                     .iter()
@@ -567,7 +603,10 @@ mod tests {
                                 "run {run}: {dump}"
                             );
                             assert_eq!(n.text.as_deref(), Some(s.text.trim()), "run {run}: {dump}");
-                            assert_eq!(n.posted_ms, 7, "run {run}");
+                            let dates = [&s.title, &s.text]
+                                .iter()
+                                .any(|w| w.contains("\n      mUpdateTimeMs="));
+                            assert_eq!(n.posted_ms, if dates { 0 } else { 7 }, "run {run}");
                         }
                     }
                 }
