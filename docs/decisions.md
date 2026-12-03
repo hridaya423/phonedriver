@@ -8114,3 +8114,9 @@ A password reads as dots, so equal counts say nothing about which characters the
 
 A tap cannot be read back, so it is never repeated. It used to fail as `device_gone`, whose hint was to reconnect, which says nothing about the tap. It now fails `interrupted` (-32033, exit code 4): the message says the action may or may not have landed, and the hint says to look first. A replay, whose own hint would be to do the step by hand and could tap twice, says instead which `--from` runs the step again and which skips it. A `launch --restart` is still repeated (D697).
 
+## D742. The agent waits 2 s for the accessibility bridge (2026-12-03)
+
+Observed on an API 37 emulator: the first call after a forced `adb reconnect` failed 2 times in 5 before a tap and 1 time in 30 before a snapshot, as `another UiAutomation client ... owns the accessibility bridge` or a `NullPointerException` on the new agent's missing service info. The system had not yet let go of the agent the reset ended. A replay in that moment failed with nothing wrong on the device.
+
+The agent now asks again every 100 ms for up to 2 s, and treats a connection with no service info the same way, after disconnecting it. A real second client (Appium, `uiautomator`) is still reported, 2 s later than before. Waiting in the daemon instead would have needed it to know that a drop came before, which it does not for a reset between two calls.
+

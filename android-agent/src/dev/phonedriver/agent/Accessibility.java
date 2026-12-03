@@ -39,9 +39,28 @@ final class Accessibility {
     private static boolean afterWake;
     private static final java.util.Set<String> waitedWebViews = new java.util.HashSet<>();
     private static final int WEBVIEW_WAIT_MS = 2500;
+    private static final int BRIDGE_WAIT_MS = 2000;
+    private static final int BRIDGE_ASK_MS = 100;
 
 
+    // The system lets go of an ended agent's bridge a moment after the agent is gone: right after an `adb reconnect`
+    // the next one was told "already registered", or got no service info (API 37, 2 of 5 taps and 1 of 30 reads).
     static void connect() throws Exception {
+        long until = SystemClock.uptimeMillis() + BRIDGE_WAIT_MS;
+        while (true) {
+            try {
+                register();
+                return;
+            } catch (IllegalStateException e) {
+                if (SystemClock.uptimeMillis() >= until) {
+                    throw e;
+                }
+                SystemClock.sleep(BRIDGE_ASK_MS);
+            }
+        }
+    }
+
+    private static void register() throws Exception {
         HandlerThread thread = new HandlerThread("uiautomation");
         thread.start();
         Object connection = Class.forName("android.app.UiAutomationConnection")
@@ -54,12 +73,20 @@ final class Accessibility {
         try {
             connect.invoke(automation, UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
         } catch (java.lang.reflect.InvocationTargetException e) {
+            thread.quit();
             if (e.getCause() instanceof IllegalStateException) {
                 throw (IllegalStateException) e.getCause();
             }
             throw e;
         }
         AccessibilityServiceInfo info = automation.getServiceInfo();
+        if (info == null) {
+            Method disconnect = UiAutomation.class.getDeclaredMethod("disconnect");
+            disconnect.setAccessible(true);
+            disconnect.invoke(automation);
+            thread.quit();
+            throw new IllegalStateException("UiAutomation connected and gave no service info");
+        }
         info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
                 | AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
                 | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;

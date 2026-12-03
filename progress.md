@@ -8290,3 +8290,10 @@ Seen on the machines: emulator-5562 exited during this round's cleanup (its log 
 - **An owed Enter, red then green.** The first version sent the Enter of a recovered `--submit` without asking the approval guard: `an_enter_still_owed_is_asked_about_on_the_screen_that_came_back` came back with a Pay button and the call succeeded. After: 21 of 21 `dropped`, clippy clean. Found by writing the test while recording the guard check, not by the live runs.
 - **Secrets and the guard.** `--test all property::` and `--lib secrets`: see the record lines in the two verify skills.
 
+## 2026-12-03: `ci2`, the first call after a drop (D742)
+
+- **Seen.** In the D740 live run, 2 of 5 taps made just after a reset failed (`another UiAutomation client`, and a `NullPointerException` in `Accessibility.connect`); a loop of `adb reconnect` then `snapshot` failed 1 of 30.
+- **Red, then green.** win-pc, emulator-5554 (API 37, held). `an_agent_waits_for_a_bridge_its_holder_is_letting_go_of` (`uiautomator events` holds the bridge and is killed 1.2 s into the start): with the old agent it failed `AutomationConflict` 2 of 2; with the new one it and `another_ui_automation_client_is_reported_as_a_conflict` passed 3 of 3.
+- **Live.** The same loop with the new agent: 40 of 40. The tap trials' 6 resets before the call all passed.
+- **A leak in the old conflict test.** `uiautomator events` outlives its adb stream: one from this test had run 11 minutes on the shared emulator, holding the bridge. Both tests now end holders and agents before and after.
+

@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **The call right after a dropped connection no longer fails on the accessibility bridge** (D742): the new Android agent could find it still held by the one just ended (`another UiAutomation client`), so it now waits up to 2 s. A real second client is reported 2 s later than before.
 - **A connection that drops during a `type` or a tap says where things stand** (D740, D741): a `type` reads its field once the device is back, goes on if the text landed, types once more if the field is as it was, and never retypes a password. A tap is never repeated: it fails `interrupted` (a new error, exit code 4) saying it may or may not have landed, and a replay says which `--from` to run.
 - **`replay --screens` leaves out the keyboard and Android's toasts** (D739): a replay with nothing wrong failed on the "pasted from your clipboard" bubble or on a key lit differently. The step's line says what was left out. A toast of the app's own that changes no longer fails a replay, and screens kept before record no areas, so delete them to keep them again.
 - **The notification shade is no longer left open when a connection drops** (D738): the Android agent opens and closes the shade once to repair a broken accessibility connection, and an agent that ended in between left it over the next launch. The next agent now closes it.
