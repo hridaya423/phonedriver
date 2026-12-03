@@ -7309,7 +7309,8 @@ pub(crate) fn show_perf(result: &Value) -> String {
         );
     }
     let mut head = format!(
-        "perf {measured} actions measured, {} notable",
+        "perf {} measured, {} notable",
+        plural(measured, "action"),
         notable.len()
     );
     if unread > 0 {
@@ -8715,6 +8716,8 @@ mod tests {
             sum,
             "perf 14 actions measured, 1 notable\n  step 7 tapped \"Jank\": 29 frames, 26 slow ui\nmemory 108 to 131 MB over the session, worst frame 150 ms (step 7)"
         );
+        let one = show_perf(&json!({"measured": 1, "unmeasured": 0, "notable": []}));
+        assert_eq!(one, "perf 1 action measured, 0 notable");
     }
 
     #[test]
