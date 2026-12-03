@@ -415,17 +415,6 @@ export interface CameraOptions {
   clear?: boolean;
 }
 
-export interface ListenOptions {
-  /** Listen this long. */
-  seconds?: number;
-  /** Start listening. */
-  start?: boolean;
-  /** Stop and report. */
-  stop?: boolean;
-  /** Send the sound as `wav_b64`. */
-  wav?: boolean;
-}
-
 export interface EnvOptions {
   /** What to do; default list. */
   action?: "set" | "restore";
@@ -1003,27 +992,6 @@ export const SPECS: Readonly<Record<string, VerbSpec>> = {
       "clear"
     ]
   },
-  "posture": {
-    "tool": "posture",
-    "reply": "text",
-    "positional": 1,
-    "options": false,
-    "takes": [
-      "state"
-    ]
-  },
-  "listen": {
-    "tool": "listen",
-    "reply": "text",
-    "positional": 0,
-    "options": true,
-    "takes": [
-      "seconds",
-      "start",
-      "stop",
-      "wav"
-    ]
-  },
   "env": {
     "tool": "env",
     "reply": "text",
@@ -1328,16 +1296,6 @@ export abstract class Verbs {
   /** What the emulator's camera sees. */
   camera(options: CameraOptions = {}): Promise<Reply> {
     return this.run("camera", {  }, options) as Promise<Reply>;
-  }
-
-  /** Fold or unfold a foldable emulator. */
-  posture(state: string): Promise<Reply> {
-    return this.run("posture", { "state": state }, {}) as Promise<Reply>;
-  }
-
-  /** Hear what the device plays. */
-  listen(options: ListenOptions = {}): Promise<Reply> {
-    return this.run("listen", {  }, options) as Promise<Reply>;
   }
 
   /** Pin or restore what the device reports (locale, time zone, font scale). */

@@ -1,5 +1,5 @@
 //! The picture an Android emulator's camera shows (decision D480). `phonedriver boot` starts an emulator with
-//! `-camera-back imagefile:<home>/camera/<serial>.png`; `camera show` rewrites that file, and the emulator reads it
+//! `-camera-back imagefile:<home>/camera/<serial>.png`; `sensor camera show` rewrites that file, and the emulator reads it
 //! the next time an app opens the camera. The frame is the shape the P11b probe proved: a white 4:3 landscape canvas
 //! with a 360 px QR code in a box at x=180, y=300, which a scanner decodes whole from the portrait viewfinder. What
 //! an app's frame holds was read from a frame the testbed's scanner saved (decision D481): the file turned a quarter
@@ -42,7 +42,7 @@ fn encode(rgb: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The frame with nothing in it: what the camera shows after `camera clear` and before any `camera show`.
+/// The frame with nothing in it: what the camera shows after `sensor camera clear` and before any `sensor camera show`.
 pub fn blank() -> Vec<u8> {
     encode(&white())
 }
@@ -50,7 +50,9 @@ pub fn blank() -> Vec<u8> {
 /// The frame that shows `text` as a QR code.
 pub fn qr_frame(text: &str) -> Result<Vec<u8>, String> {
     if text.is_empty() {
-        return Err("a QR code needs text: `camera show qr:phonedriver://login/ab12`".into());
+        return Err(
+            "a QR code needs text: `sensor camera show qr:phonedriver://login/ab12`".into(),
+        );
     }
     let code = qrcode::QrCode::new(text.as_bytes()).map_err(|e| {
         format!(

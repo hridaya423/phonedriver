@@ -59,7 +59,7 @@ async fn a_place_is_told_to_the_device_and_the_step_is_kept() {
         .unwrap();
     assert_eq!(
         said["summary"],
-        "location 37.77490,-122.41940 · undo with `location clear`"
+        "location 37.77490,-122.41940 · undo with `sensor location clear`"
     );
     assert_eq!(fake.calls(), [fix(37.7749, -122.4194)]);
     let j = d.call("s", "journal", json!({})).await.unwrap();
@@ -78,7 +78,7 @@ async fn a_walk_tells_the_device_each_place_of_the_route_in_order() {
     .unwrap();
     assert_eq!(
         said["summary"],
-        "walked 3 places, 200 m in 0 s at 100000 m/s · now at 0.00090,0.00090 · undo with `location clear`"
+        "walked 3 places, 200 m in 0 s at 100000 m/s · now at 0.00090,0.00090 · undo with `sensor location clear`"
     );
     assert_eq!(
         fake.calls(),

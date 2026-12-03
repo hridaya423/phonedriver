@@ -50,7 +50,6 @@ use super::session::{Resolved, Session};
 use super::shell;
 use super::verify::{Expect, Verdict, Verify};
 use super::{collect, guard, secret_field};
-use crate::ghost::{HIDDEN, PATH_LEFT_OUT, PATHS_NOTE};
 use crate::wire::{
     ActParams, Action, ActionResult, Animating, AppParams, Approval, Approved, BatchParams,
     BatchResult, BuildParams, CheckParams, ClipboardParams, Crashed, FindParams, JournalParams,
@@ -59,6 +58,7 @@ use crate::wire::{
     ShellResult, SnapshotParams, Step, StepFailure, StepResult, Target, Transient, TypeMode,
     VpnState, WaitCondition, WaitParams,
 };
+use crate::wire::{HIDDEN, PATH_LEFT_OUT, PATHS_NOTE};
 
 pub const LEASE_TTL: Duration = Duration::from_secs(600);
 /// A session of command lines gives the device to another session once it has been idle this long. A person tries
@@ -258,8 +258,6 @@ pub enum Call {
     Setting(SettingParams),
     Logs(LogsParams),
     Network(crate::wire::NetworkParams),
-    Posture(crate::wire::PostureParams),
-    Listen(crate::wire::ListenParams),
     Camera(crate::wire::CameraParams),
     Location(crate::wire::LocationParams),
     Perf,
@@ -292,9 +290,6 @@ pub enum Call {
     Teach(crate::wire::TeachParams),
     /// A person lifted the stop (decision D238): the device is told it may take input again.
     Resume,
-    BeamRead(crate::wire::BeamReadParams),
-    /// One look of `watch-phone` (decision D730).
-    Sense(crate::watchphone::SenseParams),
 }
 
 impl Call {
@@ -311,30 +306,6 @@ impl Call {
     /// A call that only watches: nothing of it has reached the device, so it ends when its client goes away (D354).
     fn only_watches(&self) -> bool {
         matches!(self, Call::Wait(_))
-    }
-
-    /// Nothing of the call reaches the app: what a session may still ask of a device a ghost watches. A call to
-    /// `teach` goes on to say itself why it is refused.
-    fn only_reads(&self) -> bool {
-        self.only_looks()
-            || matches!(
-                self,
-                Call::Check(_)
-                    | Call::Heal(_)
-                    | Call::Apps
-                    | Call::Logs(_)
-                    | Call::Journal(_)
-                    | Call::Jumps(_)
-                    | Call::Build(_)
-                    | Call::Routes(_)
-                    | Call::Memory(_)
-                    | Call::Storage(_)
-                    | Call::Perf
-                    | Call::Health
-                    | Call::Mark(_)
-                    | Call::Teach(_)
-            )
-            || matches!(self, Call::Network(p) if p.profile.is_none() && !p.clear)
     }
 
     /// What shows whether a call of this kind that was cut took effect.
@@ -379,7 +350,6 @@ impl Call {
                 | Call::Assert(_)
                 | Call::Find(_)
                 | Call::Where(_)
-                | Call::Sense(_)
         )
     }
 }
@@ -921,12 +891,10 @@ mod aim;
 mod approval;
 mod appsight;
 mod assert;
-mod beam;
 mod checkpoint;
 pub mod demo;
 pub mod env;
 mod faults;
-mod ghost;
 mod jumps;
 mod layout;
 mod linked;
@@ -940,7 +908,6 @@ pub mod pick;
 mod press;
 mod profile;
 mod report;
-mod sense;
 mod sensor;
 pub mod set;
 mod sight;
@@ -1641,9 +1608,6 @@ impl Actor {
             }
             return Ok(json!({}));
         }
-        if let Call::Sense(p) = &call {
-            return self.sense(p.clone()).await;
-        }
         if matches!(call, Call::Attach) {
             if self.lease.is_none() {
                 self.lease = Some(Lease {
@@ -1710,21 +1674,9 @@ impl Actor {
                 if self.teaching.is_some() {
                     self.teach_person(&input).await;
                 }
-                let sent = self.person(input).await.map(|()| json!({}));
-                self.watch_read_out().await;
-                return sent;
+                return self.person(input).await.map(|()| json!({}));
             }
             _ => {}
-        }
-        if let Some(watching) = self.teaching.as_ref().filter(|t| t.ghost.is_some())
-            && !call.only_reads()
-        {
-            return Err(Error::Refused {
-                detail: format!(
-                    "a ghost is watching this device (session {}), so nothing but reading is done to it: `phonedriver ghost --stop` ends the watching",
-                    watching.session
-                ),
-            });
         }
         let taken_for_a_profile = self.lease.is_none()
             && self.live.is_none()
@@ -2175,10 +2127,7 @@ impl Actor {
             }
             Call::Logs(p) => self.logs(s, p).await?,
             Call::Network(p) => self.network_call(s, p).await?,
-            Call::Posture(p) => self.posture(s, p).await?,
-            Call::Listen(p) => self.listen(p).await?,
             Call::Camera(p) => self.camera(s, p).await?,
-            Call::BeamRead(p) => Box::pin(self.beam_read(s, p)).await?,
             Call::Location(p) => self.location(s, p).await?,
             Call::Perf => self.perf_summary(s).await?,
             Call::Memory(p) => {
@@ -2190,9 +2139,8 @@ impl Actor {
             Call::Routes(p) => self.routes(s, p).await?,
             Call::Notifications(p) => self.notifications(p).await?,
             Call::Files(p) => {
-                let unsaved = p.unsaved;
                 let done = self.files(s, p).await?;
-                if let Some(name) = done["pushed"].as_str().filter(|_| !unsaved) {
+                if let Some(name) = done["pushed"].as_str() {
                     s.journal.push(journal::call(
                         "files",
                         json!({"push": name, "to": done["to"]}),
@@ -2220,8 +2168,7 @@ impl Actor {
             | Call::Resume
             | Call::HandBack
             | Call::Person(_)
-            | Call::Teach(_)
-            | Call::Sense(_) => json!({}),
+            | Call::Teach(_) => json!({}),
         };
         Ok(value)
     }
@@ -2242,10 +2189,7 @@ fn acts(call: &Call) -> bool {
             | Call::Files(_)
             | Call::Checkpoint(_)
             | Call::Camera(_)
-            | Call::BeamRead(_)
             | Call::Location(_)
-            | Call::Posture(_)
-            | Call::Listen(_)
     )
 }
 

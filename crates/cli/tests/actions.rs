@@ -420,54 +420,6 @@ async fn a_long_press_of_800_ms_logs_down_and_up_800_ms_apart() {
     assert!((770.0..=830.0).contains(&(u - d)), "{} ms", u - d);
 }
 
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn a_two_finger_pinch_logs_two_pointer_ids_and_pointer_down_and_up_on_schedule() {
-    let rig = Rig::new().await;
-    let (_, cx, cy) = surface(&rig).await;
-    let g = serde_json::json!({"fingers": [
-        [{"x": cx - 20.0, "y": cy, "t_ms": 0}, {"x": cx - 5.0, "y": cy, "t_ms": 150}, {"x": cx - 60.0, "y": cy, "t_ms": 400}],
-        [{"x": cx + 20.0, "y": cy, "t_ms": 0}, {"x": cx + 5.0, "y": cy, "t_ms": 150}, {"x": cx + 60.0, "y": cy, "t_ms": 400}]
-    ]});
-    rig.ok(&["gesture", &g.to_string()]);
-    let log = touches(&rig, "ACTION_UP").await;
-    let all = serde_json::Value::Array(log.clone());
-    let ids: std::collections::BTreeSet<i64> = log
-        .iter()
-        .flat_map(|e| e["ptrs"].as_array().unwrap().iter())
-        .map(|p| p["id"].as_i64().unwrap())
-        .collect();
-    assert_eq!(ids.len(), 2, "{all}");
-    assert!(
-        log.iter().any(|e| e["action"]
-            .as_str()
-            .unwrap()
-            .starts_with("ACTION_POINTER_DOWN")),
-        "{all}"
-    );
-    assert!(
-        log.iter().any(|e| e["action"]
-            .as_str()
-            .unwrap()
-            .starts_with("ACTION_POINTER_UP")),
-        "{all}"
-    );
-    let first = log[0]["t"].as_f64().unwrap();
-    let last = log.last().unwrap()["t"].as_f64().unwrap();
-    assert!(
-        ((last - first) - 400.0).abs() <= 20.0,
-        "{} ms",
-        last - first
-    );
-    let mid = log
-        .iter()
-        .filter(|e| e["action"] == "ACTION_MOVE")
-        .map(|e| e["t"].as_f64().unwrap() - first)
-        .find(|t| (100.0..=200.0).contains(t))
-        .expect("a move near 150 ms");
-    assert!((mid - 150.0).abs() <= 20.0, "{mid}");
-}
-
 fn app_id(r: &serde_json::Value) -> String {
     r["observation"]["header"]["app"]["id"]
         .as_str()

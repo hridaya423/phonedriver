@@ -1,4 +1,4 @@
-//! `phonedriver up`, `down` and `status` (decision D408).
+//! `phonedriver farm up`, `down` and `status` (decision D408).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -234,7 +234,7 @@ pub fn status() -> ExitCode {
     };
     rt.block_on(async {
         let Ok(mut client) = running().await else {
-            println!("the farm is not up: no daemon is running; run `phonedriver up`");
+            println!("the farm is not up: no daemon is running; run `phonedriver farm up`");
             return ExitCode::from(1);
         };
         match client.call("farm_status", json!({})).await {
@@ -247,7 +247,7 @@ pub fn status() -> ExitCode {
                     ExitCode::from(u8::from(!all_up))
                 }
                 None => {
-                    println!("the farm is not up; run `phonedriver up`");
+                    println!("the farm is not up; run `phonedriver farm up`");
                     ExitCode::from(1)
                 }
             },

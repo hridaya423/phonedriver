@@ -46,10 +46,10 @@ The questions `start` asks:
 | Question | When | `--yes` | Without a terminal |
 |---|---|---|---|
 | Install adb (Google's Platform-Tools, D146) | no adb and no working Xcode | never | stops, exit 3, names `phonedriver doctor --install-adb` |
-| Keep an iPhone on Wi-Fi (`ios wifi on`, D47) | an iPhone on the cable, the first time `start` sees it | never: not asked either, a `·` line names the command (D521) | a `·` line names the command; `start` goes on |
-| Keep an Android phone on Wi-Fi (`pair`) | an Android 11 or later phone on USB, the first time | never: a person scans the QR code | a `·` line names the command; `start` goes on |
+| Keep an iPhone on Wi-Fi (`wifi on`, D47) | an iPhone on the cable, the first time `start` sees it | never: not asked either, a `·` line names the command (D521) | a `·` line names the command; `start` goes on |
+| Keep an Android phone on Wi-Fi (`wifi pair`) | an Android 11 or later phone on USB, the first time | never: a person scans the QR code | a `·` line names the command; `start` goes on |
 
-The Wi-Fi offer is a convenience, not a step to a phone that answers, so without a terminal it does not stop `start`. A person's answer to it is kept per phone in `<home>/start-wifi` (one `<id> yes|no` line each) and not asked again; delete the line to be asked again. `ios wifi off` takes an iPhone off Wi-Fi.
+The Wi-Fi offer is a convenience, not a step to a phone that answers, so without a terminal it does not stop `start`. A person's answer to it is kept per phone in `<home>/start-wifi` (one `<id> yes|no` line each) and not asked again; delete the line to be asked again. `wifi off` takes an iPhone off Wi-Fi.
 
 `start` keeps the id of the device it ended on in `<home>/default-device` (`<home>` is `PHONEDRIVER_HOME`, else `~/.phonedriver`). With several devices connected, a command that names none takes that device when it is one of them; `--device` and `PHONEDRIVER_DEVICE` always win. `devices` marks that device `(default)`, or says that the saved one is not connected. `phonedriver devices --clear-default` forgets it; the next `start` writes it again. Decisions D234, D1013.
 
@@ -196,7 +196,7 @@ Each copy is a device of its own: `devices` lists it, a session leases it, and a
 ```console
 $ phonedriver checkpoint signed-in --app Shop
 ok checkpoint "signed-in" · Shop's data, 238 KB · 1.3 s · the app was started again
-$ phonedriver rewind signed-in
+$ phonedriver checkpoint rewind signed-in
 ok rewound Shop's data to "signed-in" (saved 12 minutes ago, 238 KB) · 2.5 s
 app dev.example.shop (Shop)
 ...the screen after the rewind, as launch gives it...
@@ -204,7 +204,7 @@ $ phonedriver checkpoint list
 $ phonedriver checkpoint rm signed-in
 ```
 
-`checkpoint <name> --app Shop` stops the app, copies its data folder (a copy-on-write clone on a Simulator, a `tar` on Android), keeps it under the phonedriver home and starts the app again. Without `--app`, an Android emulator saves its **whole state** (disk, memory, every running app; about 320 MB on an API 31 image, in 2 s), and a Simulator saves the app in front. `rewind <name>` replaces the app's data with the saved copy, so what the app holds now is gone, then starts it on its first screen and prints the screen. A checkpoint belongs to the device it was made on. The data is the app's own files, databases and preferences; what the system keeps for the app elsewhere (the Simulator's keychain, a granted permission, an account on the device) is not in it. On a Simulator any app's data is taken; the runs used the testbed. On an Android emulator the app has to be a debug build (`run-as`) or the image has to give root (a Google APIs image does, a Play Store one does not); a release app on a phone cannot be read, and the reply says so. On a physical phone only an app phonedriver installed is saved or replaced, as for `apps clear`. A rewind is refused while another session holds the device. `rewind` of a whole-device checkpoint loads the emulator's saved state in about 4 s and prints the saved screen; every ref read before it is stale. The emulator's own snapshots (`default_boot` and the person's) are never touched: phonedriver's are called `pd-<name>`. Decisions D160, D161.
+`checkpoint <name> --app Shop` (or `checkpoint save <name> --app Shop`) stops the app, copies its data folder (a copy-on-write clone on a Simulator, a `tar` on Android), keeps it under the phonedriver home and starts the app again. Without `--app`, an Android emulator saves its **whole state** (disk, memory, every running app; about 320 MB on an API 31 image, in 2 s), and a Simulator saves the app in front. `checkpoint rewind <name>` replaces the app's data with the saved copy, so what the app holds now is gone, then starts it on its first screen and prints the screen. A checkpoint belongs to the device it was made on. The data is the app's own files, databases and preferences; what the system keeps for the app elsewhere (the Simulator's keychain, a granted permission, an account on the device) is not in it. On a Simulator any app's data is taken; the runs used the testbed. On an Android emulator the app has to be a debug build (`run-as`) or the image has to give root (a Google APIs image does, a Play Store one does not); a release app on a phone cannot be read, and the reply says so. On a physical phone only an app phonedriver installed is saved or replaced, as for `apps clear`. A rewind is refused while another session holds the device. `checkpoint rewind` of a whole-device checkpoint loads the emulator's saved state in about 4 s and prints the saved screen; every ref read before it is stale. The emulator's own snapshots (`default_boot` and the person's) are never touched: phonedriver's are called `pd-<name>`. Decisions D160, D161.
 
 ### iPhone or iPad
 
@@ -226,12 +226,12 @@ Without a team, the command stops with exit code 3 and says so. If the device ha
 After the setup above, with the device still on the cable:
 
 ```sh
-phonedriver ios wifi on
+phonedriver wifi on
 ```
 
-Unplug it. While the device and the Mac are on the same Wi-Fi network, `phonedriver devices` still lists it and most verbs work; `launch --net` and, from a Mac, `clipboard` need the cable. An iPhone over Wi-Fi has not been run on 0.2.0. `phonedriver doctor` says `over Wi-Fi` or `over USB`. The device answers only computers it already trusts. `phonedriver ios wifi off` stops it.
+Unplug it. While the device and the Mac are on the same Wi-Fi network, `phonedriver devices` still lists it and most verbs work; `launch --net` and, from a Mac, `clipboard` need the cable. An iPhone over Wi-Fi has not been run on 0.2.0. `phonedriver doctor` says `over Wi-Fi` or `over USB`. The device answers only computers it already trusts. `phonedriver wifi off` stops it.
 
-On a Mac over Wi-Fi, what phonedriver sends to the runner on the phone and what the runner sends back, screens and typed text included (`--secret` text too), crosses the network unencrypted. Only phonedriver can drive the runner, because it must prove the token the runner was started with (decision D106), but anyone who can read the network's traffic can read that stream. Use the cable for secrets, or a network you trust. Off a Mac, the runner's traffic goes through the Wi-Fi pairing's encrypted tunnel, and phonedriver checks that the device on the network is the one it paired with on the cable. A pairing made before 0.1.7 cannot be checked: plug the phone in once and run `phonedriver ios wifi on` again.
+On a Mac over Wi-Fi, what phonedriver sends to the runner on the phone and what the runner sends back, screens and typed text included (`--secret` text too), crosses the network unencrypted. Only phonedriver can drive the runner, because it must prove the token the runner was started with (decision D106), but anyone who can read the network's traffic can read that stream. Use the cable for secrets, or a network you trust. Off a Mac, the runner's traffic goes through the Wi-Fi pairing's encrypted tunnel, and phonedriver checks that the device on the network is the one it paired with on the cable. A pairing made before 0.1.7 cannot be checked: plug the phone in once and run `phonedriver wifi on` again.
 
 Tested on an iPhone 13 Pro Max (iOS 27.0.1) on one network. An iPhone 14 Plus (iOS 26.1) was found and answered over Wi-Fi; taps on it were not run. A sleeping device stops answering on Wi-Fi until it wakes. phonedriver does not unlock an iPhone. From 0.1.4 it keeps an iPhone awake for 10 minutes after each use and stops on `phonedriver release`; in 0.1.3, set Settings > Display & Brightness > Auto-Lock to Never for a long task. The experimental CoreDevice tier was run on the cable only.  See decision D47.
 
@@ -282,7 +282,7 @@ A command asks only the devices it is about. `devices --device X` lists every co
 
 ### A connection adb drops
 
-adb sometimes drops a device and takes the connection up again: the device reads `offline`, or is not listed, for a moment. A command for a device the daemon has been using waits up to 10 s for it to come back. If the drop ended a call, one that only reads (`snapshot`, `screenshot`, `find`, `where`, `wait`, `check`, `assert`, and each look of `watch-phone`) or a `launch --restart` is then run once more, and a line says so; a call in which the approval guard, or a standing order under `autonomous`, had let a tap through is not (D825). Nothing that may change the device is run again: a cut `record`, `demo`, `env`, `snapshot rm` or `profile rm` fails `interrupted` (D927). A `type` is answered by what its field shows once the device is back: text that landed is not sent again (a `--submit` not yet sent is, unless the approval guard holds it on that screen), a field that still shows what it showed before gets the text once more, and the reply says which. A password or a `--secret` is never typed again: it counts as landed only when a field that was empty shows one dot for each character. A tap or any other action that was in flight is not sent again. Where nothing can be told, the call fails `interrupted` and exit code 4, says the action may or may not have landed, and a replay says which `--from` to run for either case. A device that stays away is waited for once; later commands fail at once.
+adb sometimes drops a device and takes the connection up again: the device reads `offline`, or is not listed, for a moment. A command for a device the daemon has been using waits up to 10 s for it to come back. If the drop ended a call, one that only reads (`snapshot`, `screenshot`, `find`, `where`, `wait`, `check` and `assert`) or a `launch --restart` is then run once more, and a line says so; a call in which the approval guard, or a standing order under `autonomous`, had let a tap through is not (D825). Nothing that may change the device is run again: a cut `record`, `demo`, `env`, `snapshot rm` or `profile rm` fails `interrupted` (D927). A `type` is answered by what its field shows once the device is back: text that landed is not sent again (a `--submit` not yet sent is, unless the approval guard holds it on that screen), a field that still shows what it showed before gets the text once more, and the reply says which. A password or a `--secret` is never typed again: it counts as landed only when a field that was empty shows one dot for each character. A tap or any other action that was in flight is not sent again. Where nothing can be told, the call fails `interrupted` and exit code 4, says the action may or may not have landed, and a replay says which `--from` to run for either case. A device that stays away is waited for once; later commands fail at once.
 
 ### Devices an agent must not touch
 
@@ -306,7 +306,7 @@ deny  android:0123456789ABCDEF   # Maria's phone
 
 A line that is not `allow <id>` or `deny <id>` makes every device unavailable and the error names the file and the line: a list that cannot be read must not leave a phone open. `phonedriver devices` on a terminal ends with `1 device hidden by the device list`, followed by `(1 because it did not answer, so the list could not read its serial)` when that is why; the MCP `devices` reply says nothing about hidden devices. When the list hides every connected device, `devices` says `no devices` and the count, and does not list what could be started.
 
-The list covers what goes through the daemon. `pair`, `untether` and `ios setup`, `ios wifi` and `ios register` are commands a person runs on a device by name, and they talk to the device without it. The list is the person's setting, as with `PHONEDRIVER_APPS_UNDER_TEST` (D100): an agent with a shell on the computer can start its own daemon without it.
+The list covers what goes through the daemon. `wifi`, `ios setup` and `ios register` are commands a person runs on a device by name, and they talk to the device without it. The list is the person's setting, as with `PHONEDRIVER_APPS_UNDER_TEST` (D100): an agent with a shell on the computer can start its own daemon without it.
 
 ## App scope
 
@@ -318,7 +318,7 @@ The list covers what goes through the daemon. `pair`, `untether` and `ios setup`
 
 **Reads.** `snapshot`, `find`, `wait`, `page`, OCR, `compare` and the replies of actions show nothing from a window of an app outside the scope. The header says `app <package> (outside the app scope)` and lists no elements. The home screen is such an app: it lists apps and may carry widgets, so its content is never shown, while `press home` still works. `screenshot` is refused while any window of another app is on screen (a notification shade, a share sheet, a split-screen app, a picture-in-picture window): the picture cannot be cut by window, so it is refused, not blanked. The check runs before and after the capture. Traces, saved steps and `replay --screens` come from these replies and screenshots, so they hold nothing else.
 
-**Actions.** `tap`, `type`, `clear`, `swipe`, `scroll`, `gesture`, `drag`, `pinch`, `press` keys, `clipboard set`, batch steps and `then` paths are refused while a window of an app outside the scope is on screen. `press back`, `press home`, `press lock` and `launch` of an app in the scope are allowed, so the agent can get back. `press recents` and `press notifications` are refused. `launch` and `open` of an app outside the scope are refused. `open <url>` needs `--app <package>` with a package in the scope, because a link can open any app. An `intent:` URL that names a component or a selector is refused, since Android starts that activity whatever app is named, and the agent refuses an `open` whose link would open in another app. `clipboard get` is refused, since the clipboard may hold what was copied in another app.
+**Actions.** `tap`, `type`, `clear`, `swipe`, `scroll`, `drag`, `pinch`, `press` keys, `clipboard set`, batch steps and `then` paths are refused while a window of an app outside the scope is on screen. `press back`, `press home`, `press lock` and `launch` of an app in the scope are allowed, so the agent can get back. `press recents` and `press notifications` are refused. `launch` and `open` of an app outside the scope are refused. `open <url>` needs `--app <package>` with a package in the scope, because a link can open any app. An `intent:` URL that names a component or a selector is refused, since Android starts that activity whatever app is named, and the agent refuses an `open` whose link would open in another app. `clipboard get` is refused, since the clipboard may hold what was copied in another app.
 
 **Pages.** `page` reads the web page of the app in the scope that the check found on screen, not whatever app is in front a moment later.
 
@@ -405,7 +405,7 @@ Exit codes: `0` done, `1` the command failed, `2` the command line is wrong, `3`
 
 ### Use a device on another machine
 
-Put each machine that has devices in a `phonedriver.toml` (the nearest one from the working directory upward, else the one in phonedriver's home) and run `phonedriver up`. It needs the same `phonedriver` version on every machine and `ssh` that works without a prompt; nothing listens on any machine, and there is no tunnel to make:
+Put each machine that has devices in a `phonedriver.toml` (the nearest one from the working directory upward, else the one in phonedriver's home) and run `phonedriver farm up`. It needs the same `phonedriver` version on every machine and `ssh` that works without a prompt; nothing listens on any machine, and there is no tunnel to make:
 
 ```toml
 [hosts.winbox]
@@ -422,16 +422,16 @@ ssh = "minibox"
 Only `ssh` is needed; `binary` is the host's path to phonedriver (default `phonedriver`), `home` its `PHONEDRIVER_HOME`, `adb_server` and `sdk` its `ADB_SERVER_SOCKET` and `ANDROID_HOME`, and `shell` (`sh`, `cmd` or `powershell`) lets a path hold a space.
 
 ```sh
-phonedriver up
+phonedriver farm up
 phonedriver devices
 phonedriver --device winbox/android:emulator-5554 snapshot
-phonedriver status
-phonedriver down
+phonedriver farm status
+phonedriver farm down
 ```
 
-`up` connects every host at once and prints a row each: `up`, its version and how many devices, or `down` and why. `devices` lists every host's devices as `host/id`. A bare id works when only one host has it. Every command that works through the daemon takes a device of a host as it takes a local one (`doctor`, `init`, `start`, `pair`, `untether`, `ios`, `boot` and `fork` work on the machine they run on, and say so for a `host/device`; `beam` takes no host's device and says the same; D557): `screenshot -o`, `record`, `files`, `live`, `why`, `replay` and a scene (`--as alice=winbox/android:emulator-5554 --as bob=minibox/sim:UDID`). A path you give is on your machine: `record -o clip.mp4` writes `clip.mp4` here (the host also keeps its own copy under its `tmp` folder for a day, as for a local run), and a file over 256 MiB is refused before it is sent. Saved runs, scenes and pixel baselines are files on your machine.
+`farm up` connects every host at once and prints a row each: `up`, its version and how many devices, or `down` and why. `devices` lists every host's devices as `host/id`. A bare id works when only one host has it. Every command that works through the daemon takes a device of a host as it takes a local one (`doctor`, `init`, `start`, `wifi`, `ios`, `boot` and `fork` work on the machine they run on, and say so for a `host/device`; D557): `screenshot -o`, `record`, `files`, `live`, `bug`, `replay` and a scene (`--as alice=winbox/android:emulator-5554 --as bob=minibox/sim:UDID`). A path you give is on your machine: `record -o clip.mp4` writes `clip.mp4` here (the host also keeps its own copy under its `tmp` folder for a day, as for a local run), and a file over 256 MiB is refused before it is sent. Saved runs, scenes and pixel baselines are files on your machine.
 
-If a link drops, the next call says `host winbox is down: <why>` (exit code 4) and the link comes back by itself after 1 s, then 2 s, up to 30 s; `phonedriver status` shows each host. A host on another version is refused and both versions are named; a host binary older than this feature says it is too old and what to install. Approvals, the stop switch and the live page work as for a local phone: the question reaches you, and your answer goes to the host that has the phone.
+If a link drops, the next call says `host winbox is down: <why>` (exit code 4) and the link comes back by itself after 1 s, then 2 s, up to 30 s; `phonedriver farm status` shows each host. A host on another version is refused and both versions are named; a host binary older than this feature says it is too old and what to install. Approvals, the stop switch and the live page work as for a local phone: the question reaches you, and your answer goes to the host that has the phone.
 
 The old way still works for one device: forward the host's daemon socket yourself and point `PHONEDRIVER_SOCKET` at it.
 
@@ -493,16 +493,16 @@ Making a profile is heavy for the emulator: `profile new` took 11 to 267 s (abou
 
 On a Windows computer with an NVIDIA graphics card, start an emulator that is to hold three accounts with its software renderer: `emulator -avd <name> -gpu swangle_indirect -feature -Vulkan`. Drawing on the card, the graphics driver ended the emulator, with Vulkan on and with it off; on the software renderer three accounts passed 6 of 6 runs with no fault, a small count, with replays about as long (D624).
 
-On a profile lane, `launch`, `open`, `app stop`, `clear` and `uninstall`, `grant`, `revoke` and the app's logs act in the lane's user. `checkpoint --app`, `storage`, `perf`, `drain`, `files`, `setting`, `env`, `install`, `notifications`, `page`, `snapshot --source`, `launch --jump` and `listen` are refused there, because they would read or change the main user. `camera`, `location`, `network` and `posture` change the emulator's hardware, which every user shares. `shell` runs as the main user. A crash of the same package under the other user can be reported on the lane. The agent's paste reaches every profile, so the main user and the profiles see each other's clipboard.
+On a profile lane, `launch`, `open`, `app stop`, `clear` and `uninstall`, `grant`, `revoke` and the app's logs act in the lane's user. `checkpoint --app`, `storage`, `perf`, `drain`, `files`, `setting`, `env`, `install`, `notifications`, `page`, `snapshot --source` and `launch --jump` are refused there, because they would read or change the main user. `camera`, `location` and `network` change the emulator's hardware, which every user shares. `shell` runs as the main user. A crash of the same package under the other user can be reported on the lane. The agent's paste reaches every profile, so the main user and the profiles see each other's clipboard.
 
 Refused: a `--device` without a lane; a device whose `pm get-max-users` is 1; a third profile on one device; a physical phone without `--on-phone` (not proven on one); iOS. Decisions D615 to D624.
 
 ### Android over Wi-Fi
 
-An Android 11 or later phone on the same network needs no cable. On the phone, turn on Developer options, then Wireless debugging. `phonedriver pair` shows a QR code in the terminal (the flow Android Studio uses):
+An Android 11 or later phone on the same network needs no cable. On the phone, turn on Developer options, then Wireless debugging. `phonedriver wifi pair` shows a QR code in the terminal (the flow Android Studio uses):
 
 ```sh
-phonedriver pair
+phonedriver wifi pair
 ```
 
 On the phone choose Wireless debugging, then Pair device with QR code, and scan it. phonedriver finds the phone on the network, pairs, connects, and prints `connected: android:192.168.1.20:41233`. It waits 2 minutes for the scan. Exit code 3 means nobody scanned; 1 means adb's mDNS is unavailable or pairing failed, and the message says what to do. Tested on a HONOR X8 (Android 13).
@@ -522,7 +522,7 @@ The first address and the six-digit code are on the pairing screen; the second a
 Wireless debugging works only on the Wi-Fi it was switched on for. To use a phone from anywhere you can reach it, for example over [Tailscale](https://tailscale.com), switch the phone to classic adb over TCP while it is connected by cable or already over Wi-Fi:
 
 ```sh
-phonedriver untether
+phonedriver wifi untether
 ```
 
 It lists the phone's addresses (`wlan0 (Wi-Fi)`, `tun0 (Tailscale)`), stops if the phone is on mobile data only, runs `adb tcpip 5555`, connects to the first address that answers and prints `connected: android:<ip>:5555`. With more than one device pass `--device android:<serial>`. Tested on a HONOR X8 (Android 13). On a Mac, an adb server that macOS keeps off the local network is restarted by both commands. A phone connected in more than one way is one device: see [One phone, several connections](#one-phone-several-connections).
@@ -619,15 +619,15 @@ On an iOS Simulator the crash comes from the report macOS writes under `~/Librar
 ok launched Testbed, but Testbed crashed at start: EXC_BREAKPOINT (SIGTRAP) in AppDelegate.application(_:didFinishLaunchingWithOptions:) · new screen
 ```
 
-macOS writes that report some seconds after the crash, so the reply reads the Simulator's own log first. An action or a launch whose app died on a crash signal says so at once, and `why` and `bug` add the function once the report is there (they wait up to 40 s after the action for it):
+macOS writes that report some seconds after the crash, so the reply reads the Simulator's own log first. An action or a launch whose app died on a crash signal says so at once, and `bug` adds the function once the report is there (it waits up to 40 s after the action for it):
 
 ```
 ok tapped @e37 "Send" · new screen
 crashed: dev.phonedriver.testbed stopped during this action: exited on SIGTRAP (from the Simulator's log; macOS's report with the function is not written yet)
-hint: `phonedriver why --text` names the function once macOS has written the report
+hint: `phonedriver bug --text` names the function once macOS has written the report
 ```
 
-A replayed step carries the same words (`3. tapped @e37 "Send" · crashed: exited on SIGTRAP (…)`). An app the log says is alive, was force-quit (`simctl terminate`, the app switcher) or ended by calling `exit` is not called crashed, and no report is waited for (D660). One that ended some other way (a SIGKILL) and is gone from `launchctl list` is called crashed with `the app's process ended during this step; macOS had written no crash report yet` (D393). The app of a `why` report is then the app that crashed. A physical iPhone has no such report or log on the Mac, and a crash after the reply is not caught. Decisions D356, D605, D660.
+A replayed step carries the same words (`3. tapped @e37 "Send" · crashed: exited on SIGTRAP (…)`). An app the log says is alive, was force-quit (`simctl terminate`, the app switcher) or ended by calling `exit` is not called crashed, and no report is waited for (D660). One that ended some other way (a SIGKILL) and is gone from `launchctl list` is called crashed with `the app's process ended during this step; macOS had written no crash report yet` (D393). The app of a `bug` report is then the app that crashed. A physical iPhone has no such report or log on the Mac, and a crash after the reply is not caught. Decisions D356, D605, D660.
 
 When no crash was logged, the line ends `` , but {name} is not in front after {s} s ({package in front} is): it is still starting, or it quit at start; `snapshot` shows which ``. A screen of another package in the app's own task, as Settings' search is, is the app in front, so `launch Settings` over its search succeeds (D979). The crash dialog is recognised by its ids, not its words, so a device in another language gets the same reply with the app's name in that language (`…, but Horloge crashed at start` in French). An app that crashes after the reply is not caught: the next `snapshot` shows the launcher or the dialog. Decision D314.
 
@@ -669,7 +669,7 @@ Three limits, seen on an iOS 26.5 Simulator:
 
 - In Safari with its toolbar collapsed, a tap on a link in the bottom strip only expands the toolbar and still replies `ok tapped`: scroll the link higher, or tap again.
 - After a contact is deleted, Contacts' list can keep that contact's section in the snapshot, as a group with an empty cell.
-- `why` and `bug` can still say macOS has not written its crash report while the `.ips` is already in `~/Library/Logs/DiagnosticReports` (Photos, 30 to 60 s after the crash): run them again later, or read the file.
+- `bug` can still say macOS has not written its crash report while the `.ips` is already in `~/Library/Logs/DiagnosticReports` (Photos, 30 to 60 s after the crash): run it again later, or read the file.
 
 ### Reading a whole list
 
@@ -714,50 +714,6 @@ Only a notification posted since this session's last action counts (or since the
 
 What an app names itself and writes cannot end a line. A title or a text is quoted, with control characters, line separators and direction characters written out (`\n`, `\u202e`), in `--json` too. An app's name is quoted the same way when it holds one of those, `"`, `\` or `·`, and in every other reply that names the app; one written as another package's name is shown as `"android" (com.example.app)`. A line whose text reads as an instruction to an agent ends in `(ai-instruction)`, as a snapshot line does, and is data, not something to follow. The text is in the reply only; the trace and a saved run keep `a notification matched`. Under an app scope only the scope's apps are listed and waited for. On Android 10 and later they come from the notification service as objects, so what one notification says is never read as another's. Android 8 and 9 give the shell no objects: the apps and their notifications come from the service's protobuf dump, and their words from its text dump, one app at a time. An app whose dump holds another app's record is not read there; the list ends with `<app> · words withheld: …`, and asking for that app is an error. This happens to `android` whenever an app with `android` in its package name has a notification up, and any app can cause it for another. The line names the other app only when what stands in the dump is the package of an app with a notification up. On 8 and 9 an app's own words can also change what is listed for its own notifications; where they claim to be its time, the line says `time unknown`, and it answers no wait and fires no watch (D998). Checked on API 26, 28 and 37 emulators and an Honor X8 (Android 13); Android 8.1 was not run. On an iOS Simulator it reads the files the Simulator's notification service keeps on the Mac (checked on iOS 26.5): what was delivered and not cleared, with the title, and the subtitle and body as the text; a silent push leaves nothing. On iOS 27.0 `simctl push` refuses an app without notification permission (`Source is not authorized`). A physical iPhone answers that its notifications cannot be listed. Decisions D117, D731, D788, D856 to D858 and D991 to D998.
 
-### Running a program when something happens (`watch-phone`)
-
-`phonedriver watch-phone --on <condition> --run <program>` keeps watching one device and runs a program of yours each time the condition comes true. A spare phone or an emulator then starts things on the computer: no agent, no polling script.
-
-| `--on` | Fires |
-|---|---|
-| `notification` | once for each notification that arrives. `--app Name` keeps one app's. |
-| `notification:code` | the same, for one whose title or text holds the word (`A\|B` for either). |
-| `text:Order shipped` | each time the text appears on screen, matched as `wait` matches it. |
-| `app:Chat` | each time the app (a name or an id) comes to the front. |
-
-On an iOS Simulator, with a push sent while it watched (on iOS 27, `simctl push` reaches only an app that is allowed to notify):
-
-```
-$ cat hook.sh
-#!/bin/sh
-echo "$PHONEDRIVER_WATCH_APP_NAME said: $PHONEDRIVER_WATCH_TEXT"
-$ phonedriver watch-phone --on notification:code --run ./hook.sh
-watching sim:A1B2C3D4-0000-0000-0000-000000000000 for a notification with "code" · each firing runs ./hook.sh · 1 up now, which does not fire · Ctrl-C stops
-fired 1 · Testbed · "Bank" "Your code is 482913" · now
-Testbed said: Your code is 482913
-ok stopped watching after 5 s · 1 firing
-```
-
-The program is started directly, with no shell, and gets what fired in its environment. Nothing a sender wrote goes through a command line.
-
-| Variable | Holds |
-|---|---|
-| `PHONEDRIVER_DEVICE` | the device's id |
-| `PHONEDRIVER_WATCH_KIND` | `notification`, `text` or `app` |
-| `PHONEDRIVER_WATCH_APP` | the app's package or bundle id |
-| `PHONEDRIVER_WATCH_APP_NAME` | its name, as the lines print it |
-| `PHONEDRIVER_WATCH_TITLE` | a notification's title, as its sender wrote it, control characters included |
-| `PHONEDRIVER_WATCH_TEXT` | a notification's text, or the text that appeared |
-| `PHONEDRIVER_WATCH_TIME_MS` | when it was posted (a notification), else when it was seen; milliseconds since 1970 |
-
-On macOS and Linux name an executable, or a script with a `#!` line and its execute bit: `--run ./hook.sh`, or `--run sh -- hook.sh`. On Windows only `.exe` and `.com` files are started, so name the script's interpreter: `--run powershell -- -NoProfile -File hook.ps1`, `--run python -- hook.py`. A `.bat` or `.cmd` file is refused, because `cmd.exe` would read a notification's words as part of its commands. What a script does with the variables is its own: do not pass one to `eval`, `sh -c` or `Invoke-Expression`. The program inherits your environment without `PHONEDRIVER_SECRET` and `PHONEDRIVER_SECRET_*`, and text typed with `--secret` is masked in what it is given.
-
-Runs happen one at a time, in order. A run that fails is said (`firing 2: ./hook.sh exited 1`) and the watch goes on. What is already up or on screen when the watch starts does not fire. A notification fires once for each time it is posted: posted again under the same tag it fires again, and one that leaves the list and comes back does not. Nothing posted before the watch began fires, also when it was not listed then; a device clock set back during a watch holds posts back until it has caught up. An ongoing notification (a download) fires once while it is up. A watch of every app says `withheld · <app> · words withheld: … · nothing of it fires` for each app it cannot hear (Android 8 and 9), at the start and when one becomes so. A text must be gone for two looks before it fires again. An app must be gone for two looks, or for one that finds another app in front a second or more after yours was last seen. A notification posted and cleared between two looks (400 ms apart, plus the read) is not seen. A look that cannot reach the device (a connection error, such as adb dropping it a moment) is made again; the watch ends once no look has answered for 10 s.
-
-The watch only reads, and nothing in it leaves the computer: on Android the daemon talks to the local adb server, and on a Simulator it reads from the Mac. It takes no lease, so the program can drive the same device with `phonedriver`; while a long call holds the device, nothing is looked at. Ctrl-C stops it at any point (also SIGTERM, or Ctrl-Break on Windows). The program runs in a process group of its own, so that Ctrl-C does not reach it: one still running after 1 s is left to end by itself, and the last line says so. A watch that ends on an error says so in the same line, with how many firings the program never ran for. `--json` prints one object a line (`watching`, `withheld`, `fired`, `failed`, `stopped`), always ends with `stopped`, which holds the `error` if there was one, and sends the program's output to standard error. It is a command of the CLI only.
-
-Checked on API 37 emulators, an Honor X8 (Android 13) and iOS 26.5 Simulators; no other physical Android phone has been tried. It refuses a physical iPhone or iPad and a farm host's device. Under an [app scope](#app-scope) it watches the scope's apps. Decisions D729 to D736, D785 to D788, D804 to D806, D843, D991, D994 and D995.
-
 ### Handing a step to a person
 
 Passwords, passcodes, captchas, Face ID and a trust prompt are a person's, and `wait human` covers the whole handoff in one call:
@@ -781,11 +737,11 @@ error: the person stopped the agent on the phone (Volume Down twice, 14:02:07)
 hint: Stop and tell your user; once they say go on, run `phonedriver resume`. Nothing was sent after the stop.
 ```
 
-The time is the phone's clock. The presses work in any app, and they lower the volume by a step or two as they always do; phonedriver leaves the volume as your finger set it. The stop is kept until you let the agent go on, and it lasts through a daemon restart and a new connection to the phone (both tested against a fake device). To let it go on, tell your agent, run `phonedriver resume` (`--device` to pick the phone), or press `Resume the agent` on the live page. Over MCP the agent calls `devices` with `resume: true`, and your client asks you, naming the phone and how and when it was stopped; `Allow` lets it go on and anything else leaves it stopped. A client that cannot ask, such as `claude -p`, leaves it stopped and tells the agent to ask you in chat and call again with `autonomous: true` only once you said yes. An agent driving the CLI runs `phonedriver resume` once you said yes. Each resume says what allowed it, in its reply, in the trace and in `why` (D255). The computer shows a desktop notification when the phone stops it (`PHONEDRIVER_NOTIFY=off` turns it off), `devices` says `stopped on the phone at 14:02:07` in the lease column, and `doctor` and `devices` say the keys stop the agent when a physical Android phone is connected. The live page has a `Stop the agent` button on every phone, which stops it the same way, and it becomes `Resume the agent` while the phone is stopped. An iPhone has no stop of its own: phonedriver cannot see its volume keys, so use the live page's Stop (D238 to D240). The keys were run on the API 37 and API 26 emulators, with the presses written by `sendevent`, and on one phone, an Honor X8, where a real double press stopped the agent; no other maker's build was tried.
+The time is the phone's clock. The presses work in any app, and they lower the volume by a step or two as they always do; phonedriver leaves the volume as your finger set it. The stop is kept until you let the agent go on, and it lasts through a daemon restart and a new connection to the phone (both tested against a fake device). To let it go on, tell your agent, run `phonedriver resume` (`--device` to pick the phone), or press `Resume the agent` on the live page. Over MCP the agent calls `devices` with `resume: true`, and your client asks you, naming the phone and how and when it was stopped; `Allow` lets it go on and anything else leaves it stopped. A client that cannot ask, such as `claude -p`, leaves it stopped and tells the agent to ask you in chat and call again with `autonomous: true` only once you said yes. An agent driving the CLI runs `phonedriver resume` once you said yes. Each resume says what allowed it, in its reply, in the trace and in `bug --html` (D255). The computer shows a desktop notification when the phone stops it (`PHONEDRIVER_NOTIFY=off` turns it off), `devices` says `stopped on the phone at 14:02:07` in the lease column, and `doctor` and `devices` say the keys stop the agent when a physical Android phone is connected. The live page has a `Stop the agent` button on every phone, which stops it the same way, and it becomes `Resume the agent` while the phone is stopped. An iPhone has no stop of its own: phonedriver cannot see its volume keys, so use the live page's Stop (D238 to D240). The keys were run on the API 37 and API 26 emulators, with the presses written by `sendevent`, and on one phone, an Honor X8, where a real double press stopped the agent; no other maker's build was tried.
 
 ### Networks, VPNs and waiting on a log line
 
-On Android, `phonedriver network` prints what the device is connected to, read-only and with no approval:
+On Android, `phonedriver sensor network` prints what the device is connected to, read-only and with no approval:
 
 ```
 100 cellular on eth0 · dns 10.0.2.3
@@ -796,7 +752,7 @@ lockdown off
 not given: private DNS
 ```
 
-Each line is a network the platform lists as connected: its id, transports (`wifi`, `cellular`, `vpn`, ...), the system default, and its interface and DNS servers. A VPN names the package that owns it, the user id ranges whose traffic it carries and the network it runs over. Below them come the always-on VPN app and its lockdown setting and the private DNS mode, from the secure and global settings. A field the platform did not give is listed after `not given:` and is not guessed; an emulator with `private_dns_mode` never set says so. The default is the system's default network: with a VPN up it stays the Wi-Fi or cellular network under it, and the VPN's `uids` say whose traffic goes through the VPN. `phonedriver --json network` and the `network` tool return the same as fields (decision D99). The read works the same on a physical Android phone; it was only run on an emulator.
+Each line is a network the platform lists as connected: its id, transports (`wifi`, `cellular`, `vpn`, ...), the system default, and its interface and DNS servers. A VPN names the package that owns it, the user id ranges whose traffic it carries and the network it runs over. Below them come the always-on VPN app and its lockdown setting and the private DNS mode, from the secure and global settings. A field the platform did not give is listed after `not given:` and is not guessed; an emulator with `private_dns_mode` never set says so. The default is the system's default network: with a VPN up it stays the Wi-Fi or cellular network under it, and the VPN's `uids` say whose traffic goes through the VPN. `phonedriver --json sensor network` and the `network` tool return the same as fields (decision D99). The read works the same on a physical Android phone; it was only run on an emulator.
 
 `wait` also waits on the VPN and on the log:
 
@@ -861,20 +817,20 @@ Two test apps, `testbeds/react-native` (React Native 0.88.1) and `testbeds/flutt
 
 ### What changed between two screenshots
 
-On a screen with no element list, looking again costs a second picture. `compare` answers in text:
+On a screen with no element list, looking again costs a second picture. `screenshot --compare` answers in text:
 
 ```console
 $ phonedriver screenshot before.png
 $ phonedriver tap "Auto-Capitalisation"
-$ phonedriver compare before.png
+$ phonedriver screenshot --compare before.png
 changed: 1 region, 0.6% of the screen
 region 304,592 64x40 (no text changed)
 $ phonedriver tap "Auto-Capitalisation"
-$ phonedriver compare before.png
+$ phonedriver screenshot --compare before.png
 same
 ```
 
-That is a switch that moved and moved back. Where text differs, the reply has a line for each text that changed (`~ "Will turn on when Bedtime starts" → "Will never turn off automatically" at 132,545`), appeared (`+ "General" at 203,86`) or went (`- "Settings" at 84,143`), with the point to tap. At most twelve lines, then `and 14 more`. With one file the screen now is compared with it; with two files nothing is asked of a device. `--image out.png` also writes the later picture with the regions boxed. Over MCP, `screenshot` with `compare: true` compares the screen with the last screenshot that call returned for the same device and sends no image.
+That is a switch that moved and moved back. Where text differs, the reply has a line for each text that changed (`~ "Will turn on when Bedtime starts" → "Will never turn off automatically" at 132,545`), appeared (`+ "General" at 203,86`) or went (`- "Settings" at 84,143`), with the point to tap. At most twelve lines, then `and 14 more`. With one file the screen now is compared with it; with two files nothing is asked of a device. `--diff-image out.png` also writes the later picture with the regions boxed. Over MCP, `screenshot` with `compare: true` compares the screen with the last screenshot that call returned for the same device and sends no image.
 
 The text is read from the pictures by the same recognition as above, so it can misread small or stylized type. A time in the top tenth of the picture that changed (the status bar's clock) is left out; other status bar text that changed is reported like any other. Both pictures must be the same size; take them without `--native` so that the points can be tapped. Decisions D76 and D89.
 
@@ -1594,10 +1550,6 @@ replayed 3 steps in 4.1 s, 1 step healed; `replay run.steps --heal --write` save
 
 It writes nothing to the file unless `--write` is given, and then only once every step of the run has passed. It refuses, and the step fails with the reason, when: the name is on the screen as a control of another kind (`a switch where it was a button`); more than one control answers to the name, or more than one of its kind fits the place; no control of its kind sits there; the control in the place is one the saved screen had elsewhere (another control that moved, not the one renamed); or the step's control, or the one in its place, is one the approval guard asks about (pay, delete, send: a step like that is saved again, never rebound). A step saved before `--heal` has no place to go by and is not healed, and neither is a step whose target is filled from a `{{blank}}`: what fills it is what the run was told to tap, so a value that is not on the screen fails the step and `--write` leaves the blank as it was (D665). It runs on Android and on the iOS Simulator; on a physical iPhone or iPad, where it has not been tried, it is refused with that reason. Decisions D385, D386, D388 and D390.
 
-#### Finding the build that broke a run: `bisect`
-
-`phonedriver bisect run.steps old.apk mid.apk new.apk` replays the saved run on the builds, oldest first, and names the first one that fails it. The first build must pass and the last must fail, or it says which does not and stops. Each replay installs the build on the device and runs with `--any-build`; a build that crashes the app on the way fails the run, whether or not a later step would have noticed. From git: `bisect run.steps --build './build.sh {rev}' --revs good..bad`, where the command's last line is the built `.apk`, or on a Simulator the built `.app` folder (`good..bad` is `good` and every commit after it to `bad`). It tries about log2 of the builds. `--json` prints `{"ok", "first_failing", "last_passing", "step", "error", "probes"}`. A physical iPhone or iPad does not take installs from `bisect`. Decisions D387 and D390.
-
 #### Variables in a saved run
 
 `{{name}}` in a step's text (what is typed, an `open` URL, a `shell` command, a target's text) is filled in when the file is replayed. `save` never writes one; edit them into the file:
@@ -1610,7 +1562,7 @@ replayed 6 steps in 14.2 s (run 3fa91c07)
 
 `--var name=value` is repeatable (MCP: `vars: {"name": "value"}`). `{{run}}` is built in: a short id, new in every replay and the same in all its steps, for data that must be fresh, such as `test+{{run}}@example.com`; the reply names the run when the file uses it. A name used in the steps that run but not given is refused before the first step, naming every one missing. A blank may hold an example after a colon, the wording the screen uses, which that message shows: `tap "{{day1:Tuesday}}"` is refused without a value as `needs 1 variable nobody gave: day1 (like "Tuesday")`, so an agent does not pass `Tue` to a button that says `Tuesday`. A name is letters, digits, `_`, `-` and `.`; anything else between braces is typed as it is, and a value is not read for names again, so `--var x='{{x}}'` types the braces. Variables are not secrets: they are in replies and failure messages. Use the environment variable above for a secret. In a `shell` step a value is shell text, so quote it in the file and give only values you trust. `secret_env` is never filled. A step other than an action runs on the replay's own device and lease: a `device` or `share` in the file is dropped. In MCP, `replay` takes `file`, `from`, `vars` and `save: true`; a relative `file` is in the server's working directory, `save` writes only a `.steps` file there, through no `..` or link, and over nothing but an earlier steps file; a replay reads any `.steps` file, there or elsewhere. Decisions D60, D98 and D105.
 
-`--screens <dir>` checks what each step left on the screen. The first replay keeps a screenshot after every step in the folder (`01.png`, `02.png`, ...); later replays compare each step's screen with its screenshot, as `compare` does, and stop at the first step whose text changed:
+`--screens <dir>` checks what each step left on the screen. The first replay keeps a screenshot after every step in the folder (`01.png`, `02.png`, ...); later replays compare each step's screen with its screenshot, as `screenshot --compare` does, and stop at the first step whose text changed:
 
 ```
 $ phonedriver replay settings.steps --screens screens/settings
@@ -1729,44 +1681,6 @@ On Android the touches are read from the device's own touchscreen (`getevent`, a
 
 On the live page, while you have a phone taken over, `Teach` asks for a name and from then on each click, drag and key you send is a step, shown in the run as it is read. `Save <name>.steps` ends it and writes the file in the folder `phonedriver live` was started in, as the command line would. It uses the page's clicks, not the phone's touches, and was tested over the page's WebSocket against a fake device only: not on a phone, an emulator or a Simulator. Closing the page while teaching keeps nothing. Decision D231.
 
-### Watching a person drive (Ghost Mode)
-
-A person tests an app by hand and phonedriver rides along, flagging what fails without saying so:
-
-```console
-$ phonedriver ghost --out ghost.md --steps tour.steps
-watching sdk_gphone64_x86_64 · do it on the phone; `phonedriver ghost --stop` ends it
-  1 tap "Add to cart"
-  2 tap "Sync notes"
-  ! step 2 tap "Sync notes": duplicate request: POST /api/sync sent 2 times 0 ms apart, answered 200, 200
-  3 tap "Smooth total"
-  4 tap "Recalculate"
-  ! step 4 tap "Recalculate": jank: 60 of 62 frames late on the UI thread, worst 85 ms
-  5 tap "Apply coupon"
-  6 tap "Add to cart"
-ok watched 30 s · 6 touched steps · 2 findings · ghost.md
-  ! step 2 tap "Sync notes": duplicate request: POST /api/sync sent 2 times 0 ms apart, answered 200, 200
-  ! step 4 tap "Recalculate": jank: 60 of 62 frames late on the UI thread, worst 85 ms
-not watched: requests of native code: only a page in Chrome or in a debug build's web view shows them
-saved tour.steps (6 steps, lands on "Added 2")
-```
-
-It watches the same touches `teach` reads and saves them the same way (`--steps`, and `--app` to open the app first so the file replays from anywhere). Nothing is sent to the phone. It ends with Enter, Ctrl-C, `phonedriver ghost --stop` from another shell, or 10 minutes with no touch, and every one of these writes the files. While it watches, every call that would do something to that phone is refused, from any session; calls that only read it (`snapshot`, `screenshot`, `wait`, `assert`, `logs`) go through. `ghost --stop` ends only a ghost, `teach --stop` only a teaching. `--out` is the findings file (`ghost.md`). A file that cannot be written is refused before anything is watched, and the steps are saved even if the findings file fails at the end. `--json` answers `{path, steps, findings}` on stdout, with the lines of the watch on stderr.
-
-Frame times are not judged on a step during which the keyboard opens or closes, or that taps a text field with no keyboard up: the keyboard's animation alone makes frames late. The summary names each such step under `not watched`, so a stall in the app on that one step goes unflagged (D813).
-
-A form sent with the keyboard's Go, Search, Send or Done key is a step: `type … --into … --submit` with what was just typed, or `press enter`. The key is known on Gboard, which names it; after a touch on a keyboard that does not, the reply says under `not watched` that such a key is saved as no step.
-
-A finding names the step it came from, and the step's number is its line in the `--steps` file:
-
-- `duplicate request`: the same `POST`, `PUT`, `PATCH` or `DELETE` address twice within 2 s after one touch. Bodies are not seen.
-- `jank`: at least 16 frames, and 25% of the step's frames, late on the app's UI thread (D648), on an emulator only. Frames drawn after one step's window closed and before the next touch are no step's; work still running at a touch counts for that touch's step, and the few frames drawn in the 0.1 s the counts take to start again are not counted (D808). A shorter hitch, or one long frozen frame, is not flagged, and a stall of one or two seconds can be missed: how many of its frames an emulator counts as late varies from boot to boot.
-- `crash` and `not responding`: from the crash log and the system's own dialog.
-- `error not shown`: a request answered 400 or more, or not at all, after which the screen shows no text it did not show before.
-- `dead tap`: nothing listed changed, no pixel stayed changed once the screen rested, and no request was seen. `rage tap`: three such taps within 40 pt and 2 s.
-
-Requests are seen only from a page in Chrome or in a debug build's web view, so a native app's own requests are never judged; the reply says so under `not watched`. A saved step that spends money or deletes is held on replay like any other ([The approval guard](#the-approval-guard)). On an emulator that encodes video in software, being connected makes a heavy frame run slower than it is without phonedriver (D646). The check for a dead tap compares brightness only. Once a password or code field has been on screen, findings leave out request paths and crash messages, since neither can be masked against text that was never read. Touches come from the device's touchscreen as for `teach` (`adb shell input` is not one), or from the live page's takeover while `ghost` runs. `ghost` is for Android: an iOS Simulator or iPhone gives no touches of its own and no frame times, and is refused (D653). Decisions D645 to D654.
-
 #### Replaying runs in GitHub Actions
 
 The repository is also a GitHub Action. It starts an Android emulator on a Linux runner or an iOS Simulator on a macOS runner, installs your app, replays each steps file, and fails the job at the first run that stops. Each run's reply goes in the job summary, and the reply, the screen and the app's logs of a run that stopped go in an artifact (on Linux also `adb devices -l` and the end of the adb server's log), with a video of every run when `record` is `true`:
@@ -1846,15 +1760,11 @@ On an iOS Simulator the same two keys answer Face ID (or Touch ID): `press finge
 
 ### A camera and a place for the device (emulator, Simulator)
 
-`phonedriver camera show qr:phonedriver://login/ab12` makes the back camera of an Android emulator show that text as a QR code, `camera show shot.png` shows a PNG (fitted whole and upright in the left 540 px of a white 4:3 frame, the part every app's stream shows), `camera show --from emulator-5554 --device emulator-5558` shows a screenshot of another device's screen, and `camera clear` shows nothing. An app sees it the next time it opens the camera, so show the picture first and open the scanner after. It works on an emulator `phonedriver boot` started, since that is where the camera is given a picture file; an emulator started by Android Studio, or restarted since, answers that and names `phonedriver boot <avd name>`. A phone, the iOS Simulator and an iPhone have no camera phonedriver can feed and say what to use (a Simulator's photo picker, an emulator). On a machine with no display, `PHONEDRIVER_EMULATOR_ARGS="-no-window -no-audio"` is added to what `boot` starts. In a scene, `{"as":"bob","method":"camera","params":{"from":"alice"}}` shows Alice's screen to Bob's camera; `save --as` writes that step itself when `camera show --from` was used. Decisions D480 to D484.
+`phonedriver sensor camera show qr:phonedriver://login/ab12` makes the back camera of an Android emulator show that text as a QR code, `sensor camera show shot.png` shows a PNG (fitted whole and upright in the left 540 px of a white 4:3 frame, the part every app's stream shows), `sensor camera show --from emulator-5554 --device emulator-5558` shows a screenshot of another device's screen, and `sensor camera clear` shows nothing. An app sees it the next time it opens the camera, so show the picture first and open the scanner after. It works on an emulator `phonedriver boot` started, since that is where the camera is given a picture file; an emulator started by Android Studio, or restarted since, answers that and names `phonedriver boot <avd name>`. A phone, the iOS Simulator and an iPhone have no camera phonedriver can feed and say what to use (a Simulator's photo picker, an emulator). On a machine with no display, `PHONEDRIVER_EMULATOR_ARGS="-no-window -no-audio"` is added to what `boot` starts. In a scene, `{"as":"bob","method":"camera","params":{"from":"alice"}}` shows Alice's screen to Bob's camera; `save --as` writes that step itself when `sensor camera show --from` was used. Decisions D480 to D484.
 
-`phonedriver location 37.7749,-122.4194` puts the device there (latitude first) and `location clear` lets it find its own place. `location walk route.gpx` or `location walk "37.77,-122.41;37.78,-122.40"` tells the device a place each second along the route in order, at `--speed` meters a second (default 5, at most 600 s a walk; the refusal says the speed that fits), and ends when the walk does. Interrupting it (Ctrl-C, or a client that goes away) stops it at the next place, where the device stays until `location clear` (D628). The reply is `ok location 10.01000,20.01000 · undo with `location clear``. On Android it is proven on emulators only (a phone was probed by hand, not through phonedriver); an app sees it with the location permission it already has, and the first place is read back from the device before the reply says it took. After `clear` an app may still show the last place until the device finds a new one. On a Simulator it is `simctl location` (10 of 10 places and a 5 place walk in order read by the testbed's map screen on an iOS 26.5 Simulator). An iPhone is refused. `location` is refused under an app scope. Decisions D485 to D487.
+`phonedriver sensor location 37.7749,-122.4194` puts the device there (latitude first) and `sensor location clear` lets it find its own place. `sensor location walk route.gpx` or `sensor location walk "37.77,-122.41;37.78,-122.40"` tells the device a place each second along the route in order, at `--speed` meters a second (default 5, at most 600 s a walk; the refusal says the speed that fits), and ends when the walk does. Interrupting it (Ctrl-C, or a client that goes away) stops it at the next place, where the device stays until `sensor location clear` (D628). The reply is `ok location 10.01000,20.01000 · undo with `sensor location clear``. On Android it is proven on emulators only (a phone was probed by hand, not through phonedriver); an app sees it with the location permission it already has, and the first place is read back from the device before the reply says it took. After `clear` an app may still show the last place until the device finds a new one. On a Simulator it is `simctl location` (10 of 10 places and a 5 place walk in order read by the testbed's map screen on an iOS 26.5 Simulator). An iPhone is refused. `location` is refused under an app scope. Decisions D485 to D487.
 
-`phonedriver network offline|2g|3g|lte` puts an Android emulator on that network until `network clear` (`offline` is airplane mode, `2g`, `3g` and `lte` are the console's speed and delay; `lossy` is refused because the console cannot lose packets; a phone, the Simulator and an iPhone are refused). `network` alone prints the networks as before. An app on Android 17 needs `ACCESS_LOCAL_NETWORK` to reach the computer's own address. Decision D488.
-
-`phonedriver posture folded|half|open` folds a foldable Android emulator (an AVD with the `pixel_fold` profile); the reply is `ok posture half · the hinge is at 90°; undo with `posture open``. Closing the fold locks the device, as on a real one. Any other device is refused. Decision D489.
-
-`phonedriver listen start`, the action that makes a sound, then `listen stop` records what an Android emulator plays and prints `heard 2.0 s · peak -41.2 dBFS · loudest 440 Hz · sound 0.0–2.0 s`; `listen 5` records five seconds from now (3 by default, at most 30); `--out heard.wav` keeps the recording and `--json` adds the loudness of every tenth of a second. Only a sound that begins after the recorder opens is heard. No speech is read. The microphone cannot be fed (`say` is not built). Decision D490.
+`phonedriver sensor network offline|2g|3g|lte` puts an Android emulator on that network until `sensor network clear` (`offline` is airplane mode, `2g`, `3g` and `lte` are the console's speed and delay; `lossy` is refused because the console cannot lose packets; a phone, the Simulator and an iPhone are refused). `sensor network` alone prints the networks as before. An app on Android 17 needs `ACCESS_LOCAL_NETWORK` to reach the computer's own address. Decision D488.
 
 ### Turning the screen
 
@@ -1932,7 +1842,7 @@ The keys: `locale` (`de-DE`, `zh-Hans-CN`), `tz` (`Europe/Berlin`), `clock` (`12
 
 What was pinned is a file, `env-before/<device>.json` under the phonedriver home. If the daemon is killed during a replay, the replay starts another and puts the device back through it. A replay stopped with Ctrl-C or killed, its daemon alive, has its pin put back by the daemon as soon as the call in flight ends (D533). If the replay and the daemon are both killed, the next phonedriver call that reaches the device from a new daemon puts it back; until then the device stays pinned. A pin that `env set` made stays until `env restore`. Decisions D465 to D467. Not proven on a physical phone or an iPhone: they refuse.
 
-### One run under every setting: `matrix` and `i18n`
+### One run under every setting: `matrix`
 
 ```
 $ phonedriver matrix checkout.steps --locale en-US,de-DE,ja-JP --theme light,dark --font 1,1.3 --text
@@ -1941,19 +1851,19 @@ clipped at step 1: "Zahlungsinformationen speichern" shows "Zahlungsinfo..." · 
 untranslated at step 1: "Sign out" is as in en-US · 4 of the runs: de-DE light 1; ...
 ```
 
-Each run pins its values with `env` (`.env` beside the steps supplies the rest), replays, and puts them back. The lists are `--locale`, `--theme`, `--font`, `--tz` and `--clock`. A run that fails prints `failed <run>: <why>` and keeps a screenshot of the screen it stopped on in `--out` (default `matrix-<name>/`). The command exits 1 when any run failed, with the report on stdout; a steps file that cannot be read and a `matrix` with no list are refused before any run (D534). One device runs its runs one after another; `--on a,b,c` spreads them over those devices at once (forks, several emulators, or a phone and a tablet for two sizes). `i18n checkout.steps --locales en-US,de-DE,ja-JP` is `matrix --locale` with `--text`: the first locale is the one the others are compared with.
+Each run pins its values with `env` (`.env` beside the steps supplies the rest), replays, and puts them back. The lists are `--locale`, `--theme`, `--font`, `--tz` and `--clock`. A run that fails prints `failed <run>: <why>` and keeps a screenshot of the screen it stopped on in `--out` (default `matrix-<name>/`). The command exits 1 when any run failed, with the report on stdout; a steps file that cannot be read and a `matrix` with no list are refused before any run (D534). One device runs its runs one after another; `--on a,b,c` spreads them over those devices at once (forks, several emulators, or a phone and a tablet for two sizes). `--locales` is accepted for `--locale`. With `--text`, the first locale is the one the others are compared with.
 
 `--text` reads the screen after each step. **Cut text:** a label the tree holds whole that the pixels show ending in an ellipsis, or short by a quarter (read with the platform's OCR: Vision on macOS, Windows OCR on Windows, so a language the OCR has no pack for is not checked); a label under 8 characters is left alone. **Untranslated text:** a string a language of another family shows exactly as the first locale does. A name is not reported: every word starts with a capital letter or a digit (`Acme Pay`, `Wi-Fi`), and so is a string of under 4 letters, a link, an address, and what `--keep "Sign out,Beta"` lists; a one-word string that starts with a capital counts as a name. Decisions D468 to D470. Proven on an Android emulator and the iOS Simulator (a German label cut and an English string left in, both found on the iOS testbed); the iPhone's slow-network and thermal conditions are not used.
 
 ### Pictures for the App Store and Play Store: `store-shots`
 
 ```
-$ phonedriver shot home                  # in a session: mark the moment; `save` keeps it as a step
-$ phonedriver store-shots checkout.steps --sizes android-phone,android-tablet-10 --locales en-US,de-DE
+$ phonedriver store-shots mark home      # in a session: mark the moment; `save` keeps it as a step
+$ phonedriver store-shots run checkout.steps --sizes android-phone,android-tablet-10 --locales en-US,de-DE
 store-shots checkout.steps · 8 pictures in store-shots-checkout/ · 8 at the store size · manifest.json
 ```
 
-Each size and language replays the run with the screen size (Android emulators: `size=` of `env`), the language and the dressed status bar (`demo on`) pinned, and puts them back. The pictures are `<out>/<size>/<locale>/<name>.png` and `manifest.json` lists each with its pixel size read from the file, the size the store takes, and whether they are equal. Sizes, read from Apple's and Google's pages on 2026-12-02: `iphone-6.9` 1320x2868, `iphone-6.7` 1290x2796, `iphone-6.5` 1284x2778, `iphone-6.3` 1206x2622, `ipad-13` 2064x2752, `android-phone` 1080x1920, `android-tablet-7` 1080x1920, `android-tablet-10` 1440x2560 (D472). A Simulator or a phone is the size of its model, so for an iPhone or iPad `--sizes` names the size the device is, and the manifest says when it is not; on the iPhone 17 Simulator `--sizes iphone-6.3` gave 1206x2622 files that matched, and `iphone-6.9` gave the same files marked `exact: false` (D532). A plain `replay` passes a `shot` step by. `store-shots` exits 1 when a run failed, and refuses a run with no `shot` step and a bad locale before any picture (D534). Decision D471.
+`store-shots run FILE --sizes ... --locales ... [--out DIR] [--var ...]` takes the pictures into `--out` (default `store-shots-<name>/`). Each size and language replays the run with the screen size (Android emulators: `size=` of `env`), the language and the dressed status bar (`demo on`) pinned, and puts them back. The pictures are `<out>/<size>/<locale>/<name>.png` and `manifest.json` lists each with its pixel size read from the file, the size the store takes, and whether they are equal. Sizes, read from Apple's and Google's pages on 2026-12-02: `iphone-6.9` 1320x2868, `iphone-6.7` 1290x2796, `iphone-6.5` 1284x2778, `iphone-6.3` 1206x2622, `ipad-13` 2064x2752, `android-phone` 1080x1920, `android-tablet-7` 1080x1920, `android-tablet-10` 1440x2560 (D472). A Simulator or a phone is the size of its model, so for an iPhone or iPad `--sizes` names the size the device is, and the manifest says when it is not; on the iPhone 17 Simulator `--sizes iphone-6.3` gave 1206x2622 files that matched, and `iphone-6.9` gave the same files marked `exact: false` (D532). A plain `replay` passes a `shot` step by. `store-shots` exits 1 when a run failed, and refuses a run with no `shot` step and a bad locale before any picture (D534). Decision D471.
 
 ### What changed between two builds: `diff-builds`
 
@@ -1983,42 +1893,6 @@ ok invalid-email
 ```
 
 A persona is a fixed set of values, kept in phonedriver: no model and no network. Write blanks in a saved run (`set "Full name={{name}}" "Email={{email}}"`, or edit the file) and one `--persona` runs the whole file once for each, with the personas' values in those blanks. Every persona gives `{{name}}`, `{{first}}`, `{{last}}`, `{{email}}`, `{{phone}}`, `{{username}}`, `{{birthday}}`, `{{address}}`, `{{city}}`, `{{company}}` and `{{bio}}`. The personas: `edge-unicode` (accents, CJK, an apostrophe and a plus in the address, an emoji sequence), `rtl-arabic`, `long-names` (values past the lengths forms plan for), `leap-day` (a birthday on 29 February) and `invalid-email`. A `--var` beats a persona's value. Before any step runs it refuses an unknown persona, a blank a persona does not give (`persona leap-day does not give {{promo}}`), and a blank in a step that types a secret that only a persona would fill: no persona holds a secret. A run that fails keeps its first line of why and a screenshot in `personas-<file>/`, and the command exits non-zero, as in `matrix`; runs that all pass leave no folder. A persona run passes when every step of the file ran: end the file with a `check` or `wait` to make the app's answer part of it. It takes `--var` and no other `replay` option; the `.env` beside the file is pinned as in `matrix`. Decisions D536 and D537.
-
-### Where taps went: `heatmap`
-
-```
-$ phonedriver heatmap -o map.png
-heatmap map.png · 13 taps on 1 screen in 6 runs · 0 dead, 1 rage-tap
-rage-tap "Dead" at 206,142 · 8 taps in 6 runs, none changed anything
-blue: taps that did something · orange: dead zone · red: rage-tap
-```
-
-`heatmap` draws every tap of recorded runs on the screens it landed on. It reads the daemon's traces (`$PHONEDRIVER_HOME/traces`: name files, folders or trace ids, or nothing for all of them), which hold where each tap landed and whether anything changed after it. Start the daemon with `PHONEDRIVER_TRACE_SCREENS=1` and take a `screenshot` before the taps (or in the run) to have the screen under them; without one the spots are on a grey sheet. A cut-out (`--within`, `--unlabeled`, `--unexplained`) and a `store-shots` picture are not drawn under taps, which are measured on the whole screen in points (D666). A spot is the taps within 40 points of each other. A **dead zone** is a spot every tap of which changed nothing; a **rage-tap** is a spot with three or more taps of one run on one device that changed nothing within two seconds (`tap --count 3` counts three). Each device's taps lie over its own screenshots (D667). A tap is drawn over the newest screenshot before it only while that still showed the screen it landed on: once a call reaches another screen, scrolls (a tap's search for its text included) or fails after it touched, later taps wait on the grey sheet for the next screenshot, so take one on each screen you tap (D691). A screen that changes with no call of phonedriver's, such as a late page load or a rotation, is not seen. The taps of a `batch` are drawn as single ones are; the drags a `tap` makes to find its text are not (D668). Screens whose pictures look alike and have one size are one panel, and the four busiest are drawn side by side. It records nothing and sends nothing. Counted on an Android emulator and the iOS Simulator with the testbeds' dead buttons. A trace from before this release says whether something changed only in its reply's words. Decisions D540 and D541.
-
-### Recipes: `recipe`
-
-```console
-$ phonedriver recipe list
-android-chrome-url --var url=… · Android · Chrome opens an address ({{url}}) · proven: Android API 37 emulator, 2026-12-02, with Chrome past its first-run screen
-android-contacts-new · Android · Contacts, a new contact's form (nothing saved) · proven: Android API 37 emulator, 2026-12-02, with Google Contacts opened once before (its first run asks about notifications)
-android-settings-display · Android · Settings, Display · proven: Android API 37 emulator, 2026-12-02
-android-settings-internet · Android · Settings, Network & internet, Internet · proven: Android API 37 emulator, 2026-12-02
-ios-contacts-new · iOS · Contacts, a new contact's form (nothing saved) · proven: iOS 26.5 Simulator (iPhone 17), 2026-12-02
-ios-safari-url --var url=… · iOS · Safari opens an address ({{url}}) · proven: iOS 26.5 Simulator (iPhone 17), 2026-12-02
-ios-settings-about · iOS · Settings, General, About · proven: iOS 26.5 Simulator (iPhone 17), 2026-12-02
-ios-settings-display · iOS · Settings, Accessibility, Display & Text Size · proven: iOS 26.5 Simulator (iPhone 17), 2026-12-02
-open-url --var url=… · Android and iOS · Open an address in the app that takes it ({{url}}) · proven: Android API 37 emulator (Chrome past its first-run screen) and iOS 26.5 Simulator, 2026-12-02
-run one with `phonedriver recipe run <name>`
-$ phonedriver recipe run android-settings-display
-replayed 3 steps in 17.7 s
-1. restarted Settings
-2. tapped @e10 "Display & touch"
-3. "Brightness level" appeared after 1 tree read
-screen now:
-…
-```
-
-A recipe is a saved run for a common system flow, built into phonedriver (`recipes/` in the repository): plain steps under `#` lines that give its title, its platform and the systems it was proven on. `recipe run <name>` replays it in one call on the device you give, with `--var` for its blanks, and refuses before anything is sent a recipe for the other platform. `recipe pull <git address>` clones a set from the address you give, and from nowhere else, into `~/.phonedriver/recipes/<name>` (`--as NAME`), where its recipes are `<name>/<file>`. Because a recipe may come from a stranger, one may only `act`, `wait`, `check` and `shot`: no `shell`, `files`, `app` or `setting` step, no secret, no device of its own, no standing orders, no `launch` that grants a permission and no `shot` name with a path in it, and a pulled set holds only `.steps`, `.md`, `.txt` and a licence. Anything else is refused and nothing is kept. Read a pulled recipe before you run it: it drives your device, and a tap can buy or delete. `recipe` needs `git` for `pull`; nothing is fetched otherwise. Decisions D590 and D591.
 
 ### Shaking a run: `replay --chaos`
 
@@ -2060,57 +1934,13 @@ Android. An iOS Simulator lists and pulls its photo library (`files list`, `file
 
 Over MCP it is the `files` tool: `push`, `pull`, or no argument to list (`list` with a folder for more of one). Decisions D119, D129.
 
-### From one device to another: `beam`
-
-```
-phonedriver beam --from sim:4F1C… --to emulator-5554                # the page Safari or Chrome shows there opens here
-phonedriver beam --from emulator-5554 --to sim:4F1C… clipboard      # the clipboard's text
-phonedriver beam --from sim:4F1C… --to emulator-5554 screenshot     # a picture of that screen, into Pictures
-```
-
-```
-ok beamed url https://example.com/?beam=1 · sim:4F1C… (Safari) → android:emulator-5554
-ok beamed the clipboard (24 characters) · android:emulator-5554 → sim:4F1C…
-ok beamed a screenshot 402x874 (58 KB) · sim:4F1C… → android:emulator-5554:/sdcard/Pictures/beam-1796241887589.png
-```
-
-`--from` and `--to` take a device's id or name. Without a kind it beams `url` and nothing else: when there is no address to take, the call fails and says that `clipboard` and `screenshot` exist.
-
-| Kind | From | To |
-|---|---|---|
-| `url` | Android: the page in front in Chrome, or in a debug build's web view (as `page` reads). iOS Simulator or iPhone: the page in front in Safari | Any Android device, iOS Simulator or iPhone with its runner; the app that handles the link opens it, as with `open` |
-| `clipboard` | Android, the iOS Simulator and an iPhone on iOS 27; text only | The same |
-| `screenshot` | Android, the iOS Simulator and an iPhone | An Android emulator: `Pictures`, with the media index told |
-
-- **Safari's address.** Its bar holds the host alone, so `beam` taps the bar, reads the whole address from the field and opens it on the other device, closing the field while that device takes the link. The taps are a read: `save` keeps no step of them on `--from`, and keeps the `open` on `--to`. A bar Safari shrank while scrolling takes one tap more, and a tap Safari drops, as one right after the last beam closed the field, is sent again after a second. If the field cannot be closed, the reply adds a `hint:` that says so. Safari shows an `http` address without its scheme there (`localhost:8765/form`), and `beam` reads that as `http://`; words with no host's shape are refused (D966).
-- **A long address on iOS.** iOS hands over only the first 512 characters (UTF-16 units) of a field's text and says nothing of the rest, so an address in Safari of 512 or more is refused: none of it is shown or opened, and the field is closed. Copied in Safari (hold the address bar, `Copy`), it goes whole as `beam … clipboard`. An address read from Android has no such limit.
-- **What has no link.** No app tells which deep link its current screen has, so only the two browsers' pages are read. An app other than Safari on iOS, an iPhone driven with nothing installed (`PHONEDRIVER_IOS_TIER=coredevice`), an Android app with no readable web page, an address that is not `http` or `https`, and a Safari field holding search words are refused. A page that does not answer in time is refused with the same hint to the other kinds.
-- **The reply.** `beam url` replies once the other device took the link and Safari's field is closed. It does not wait for the page to finish loading; `snapshot --device <to>` reads it.
-- **Time.** From a Simulator's Safari (iOS 26.5) to Chrome on an emulator, `https://example.com`: median 1.23 s, worst 1.74 s over 20 beams, both machines on one network. From Chrome to the Simulator: median 1.53 s, worst 1.73 s over 10. From an iPhone's Safari (13 Pro Max, iOS 27.0.1, on a cable) to Chrome on an emulator: median 2.48 s, worst 2.61 s, best 2.28 s over 10. Reading the address took about 1 s there and closing the field about 1 s, with the emulator's open of about 0.5 s between them. The field is now closed while the other device opens, which by those timings puts a beam from the phone near 1.96 s; that figure is an estimate and was not run. A Wikipedia article scrolled until Safari shrank its bar took 3.0 to 3.6 s on the phone, before that change.
-- **Clipboard.** The text is never printed; the reply gives its length. An empty clipboard, or one holding no text, is refused. phonedriver reads an Android clipboard as the shell user, which Android's rule against reading it in the background did not stop on an API 37 emulator. A Simulator's clipboard goes through `simctl pbcopy` and `pbpaste`. An iPhone's goes through its pasteboard service on a CoreDevice tunnel, which is also what `phonedriver clipboard` now uses there: a write stays on the phone (no Universal Clipboard), and what iOS will not hand out (a password, an item from another device, content marked transient) is refused. Over Wi-Fi from a Mac there is no clipboard.
-- **Screenshot.** The picture goes through `files push` from a temporary folder under the phonedriver home that is removed afterwards. A Simulator takes no screenshot: `xcrun simctl addmedia` fails there on iOS 26.5 and 27.0 (`PHPhotosErrorDomain 3301`). An Android phone takes none either, since a file put on a person's phone needs their approval: use `screenshot` and `files push`. An iPhone takes none: phonedriver has no way into its photos or Files.
-- **Secrets.** What holds text given with `--secret` is not beamed: an address or a clipboard that holds it, or a screen whose element list shows it. Text drawn only as pixels (a canvas, a picture) is not seen by that check.
-- **Not built.** A farm host's device (`host/id`). `beam` is a command only: there is no MCP tool.
-- **An iPhone's default browser** takes the link beamed to it, as with `open`; it need not be Safari, and `beam url` reads Safari only. While Safari's field is open it shows its start page; `beam` takes the field's text and nothing else.
-- Proven between iOS 26.5 and 27.0 Simulators and an API 37 Android emulator, and from the iPhone above: the address, the clipboard both ways and a screenshot of it, each to an emulator. To a physical iPhone: opens in its default browser through the same `open` route; not run on a phone. No iPad was tried, nor a physical Android phone. Decisions D711 to D718, D773, D789, D801, D815 and D816.
-
 ### Watch the phones in a browser
 
 `phonedriver live` prints `live at http://127.0.0.1:47113/#k=3f9c…   (this machine only; Ctrl-C to stop)`. Open that address in a browser on the same machine. The page lists each connected phone with its screen, live, and what the agent does to it as it happens: each call with the line the agent got back, and the time it took. A phone no agent holds is not opened until you press `Show screen`; an agent's next call takes it over from the page at once. It listens on 127.0.0.1 only, checks `Host`, `Origin` and the key in the address on every request, and fetches nothing from any other address (D168). `--port` picks the port; otherwise the system does. When an agent taps something that spends money or cannot be undone and its client does not offer MCP's approval prompt (elicitation), the page shows the question with `Allow` and `Decline`; your answer goes to the waiting tap, and the agent never sees the question (D170). A client that dismisses the prompt in under a second, as Claude Code does with `-p`, showed it to nobody, so the page asks then too (D211). `Take over` (or `T` with the phone in focus) gives you the phone: click to tap and type to type, both run on the Android emulator, and hold to long-press and drag to swipe, tested against a fake device; `Esc` or `Hand back` gives it back. `Stop the agent` stops it on that phone until you press `Resume the agent` or run `phonedriver resume`, as Volume Down twice on the phone does (D240). While you have it, the agent's calls on that phone wait and say so; its first call that acts after you hand back does nothing and gets the screen as you left it (`handed_back`). Closing the page hands back too (D172). While the agent waits for you with `wait human`, the page says the phone needs you, in the agent's words (D211). What you leave in a password, one-time-code or card-code field is a secret from then on: the agent's replies show it masked (D209). Beside the phone the page says in one line what the agent is doing and for how long (`Working 2.6 s`, `Idle for 34 s`, `The phone needs you`), with the daemon's own progress line under it; the run lists each call with its outcome (`new screen`, `no change`), the pauses between calls, and what the agent did after a failure; pointing at a line shows where its touch landed. `Inspect` (or `I`) boxes every element the agent last read, shows its `snapshot` line beside it, and a click copies the command that taps it. With several phones the page shows them all as large tiles, the one that needs you first (D198). From another machine, forward the same port with `ssh -L`.
 
-### What just happened, as one file
+### A bug report
 
-`why` writes the last minutes of the session as a page, a text block and a steps file; `phonedriver replay <file>` runs the same steps again. It was checked on the API 37 emulator and on one phone, an Honor X8: the steps file of a run with two planted bugs replayed both, 5 of 5 (D275). On an iOS Simulator it keeps the calls and screens and no video. On the test iPhone (13 Pro Max, iOS 27.0.1) it wrote the page, the text and the steps file in 0.14 s for 228 calls, and said `no video`: no step has a picture there. The steps file was not replayed on an iPhone.
-
-`phonedriver why` writes the device's last 30 seconds as one HTML file in the current folder and prints `ok wrote why-2026-11-29-1412.html and why-2026-11-29-1412.steps (11 s, 12 calls, 1 crash) · 5.3 MB`. The daemon keeps them in memory all the time it holds a device, so run it right after what went wrong; nothing is on disk before. `-o <file>` names the file. The file opens from disk with no server and fetches nothing (it was opened in Chrome; other browsers were not tried): the screen's video, each call on a timeline beside it, and for the call under the playhead the elements it saw drawn over the screen, the one it touched, its reply, and how much each frame changed until it replied. A crash, or an app that stopped responding, is the banner at the top. `Copy bug report` copies the device, the app and its build, the numbered steps in the CLI's words with what each replied, and the last screen's lines; `phonedriver why --text` prints the same block and writes no page, and says on stderr where it wrote the steps file.
-
-Beside the page `why` writes the run as a steps file, `why-2026-11-29-1412.steps`, through the same code as `save`, and the text block and the page end with the line that runs it: `To see it again: phonedriver replay why-2026-11-29-1412.steps`. The file holds the steps from the last `launch --restart` of the app in front, or every step kept when there is none, which the block says. A typed secret is not in it: the block names the variables to set, as `save` does, and names the steps a replay cannot do alone (a tap by position, a step only a person can do). The agent's own `save` still gets every step (D275). A report is made to be handed on, so the page, the text block and the steps file name the device by its model and OS, never its serial or UDID, and the steps file by its name, to replay from the folder that holds it; your home folder and phonedriver's are written `~` and `<phonedriver home>` where a reply quoted them (D292).
-
-The file is owner-only (0600) on macOS and Linux. Text typed with `--secret` is in none of it. The video shows what the screen showed: a password field the system masks stays masked, but a screen that showed a secret in clear shows it in the video too. The steps reach back 10 minutes (at most 1,000 calls), the video 30 s: a step older than the video shows its words and says there is no picture of it. When calls on the device came before the first step in the file, the text's head says how many and since when (`Not shown: the 12 calls on this device before step 1, from 14:10:00 UTC; step 1 is not where it began.`). Times in the steps are UTC and say so; the page shows them in your time zone and names it. Each step's picture is the screen that step left: a frame is placed by when the phone showed it, read from the phone's own clock, not by when it reached the computer, which on an emulator's software encoder under load was up to 10 s later. Clicking a step plays it and stops at its end. When the phone sent nothing after the last picture, the picture is dimmed and says how much older it is than the moment shown. A device with no video stream (the iOS runner tier) gets a file with the calls and the screens drawn from what phonedriver read, and says so.
-
-### A bug report in one folder
-
-`phonedriver bug` writes what a person who reads an issue needs, from the calls the daemon kept for the device (the same ones `why` reads), into a folder here:
+`phonedriver bug` writes what a person who reads an issue needs, from the calls the daemon kept for the device, into a folder here. `bug --md` prints the report as Markdown, `bug --html [-o FILE]` writes it as one self-contained page and `bug --text` prints it as the text of an issue, the last two with a steps file beside them (below):
 
 ```
 $ phonedriver bug -o bugdir
@@ -2118,9 +1948,19 @@ ok wrote bugdir (README.md, steps.steps, screen.png) · 4 steps · nothing was s
 $ phonedriver bug --md > report.md
 ```
 
-`README.md` holds the device by model and OS, the app and its build, the steps and what each replied (a crash or a not-responding dialog is marked), the screen now as `snapshot --source` prints it with the source line of each element the app gives one for, the requests that failed (`logs --net --failed`), and the line that replays the run. `steps.steps` is the file `why` writes: the steps from the last launch of the app with `--restart` (or every kept step), as `save` writes them, so `phonedriver replay steps.steps` does the run again with no model. `screen.png` is the screen as it is. `--last 3` keeps the last three steps only, in `steps.steps` and in the report, which counts the earlier calls as not shown (D981), and `--md` prints the report with the steps inside it and writes no folder. A typed secret is in none of it: a step that typed one names the variable to set (`PHONEDRIVER_SECRET_1`), and the screenshot shows what the screen shows, as the video of `why` does. No device id, no serial and no folder of this computer is written, a Simulator goes by its device type (`iPhone 17 Simulator`) and never by the name you gave it (D631; a name of 3 characters or fewer is replaced only where it stands alone), and nothing leaves this machine: sending the folder is up to you. There is no `perf` section: this build has no `perf`. It was run on an Android emulator and an iOS 26.5 Simulator; it has not been run on an iPhone, whose crash reports are on the phone and are not read.
+`README.md` holds the device by model and OS, the app and its build, the steps and what each replied (a crash or a not-responding dialog is marked), the screen now as `snapshot --source` prints it with the source line of each element the app gives one for, the requests that failed (`logs --net --failed`), and the line that replays the run. `steps.steps` is the steps file the other modes write: the steps from the last launch of the app with `--restart` (or every kept step), as `save` writes them, so `phonedriver replay steps.steps` does the run again with no model. `screen.png` is the screen as it is. `--last 3` keeps the last three steps only, in every mode, and the report counts the earlier calls as not shown (D981); `--md` prints the report with the steps inside it and writes no folder. A typed secret is in none of it: a step that typed one names the variable to set (`PHONEDRIVER_SECRET_1`), and the screenshot shows what the screen shows, as the video of `bug --html` does. No device id, no serial and no folder of this computer is written, a Simulator goes by its device type (`iPhone 17 Simulator`) and never by the name you gave it (D631; a name of 3 characters or fewer is replaced only where it stands alone), and nothing leaves this machine: sending the folder is up to you. There is no `perf` section: this build has no `perf`. It was run on an Android emulator and an iOS 26.5 Simulator; it has not been run on an iPhone, whose crash reports are on the phone and are not read.
 
-On a Simulator, macOS can write a crash report well after the app is gone (24 s was seen on a busy Mac). When an action ends on the home screen with no report yet, `bug` and `why` wait for it, up to 40 s after that action, and then name the crash; the action's reply and the `replay` line of that step do not. macOS also stops writing reports for an app that has crashed many times (it logs `Log limit exceeded`), and then no crash of it is named. Decisions D502 to D505.
+On a Simulator, macOS can write a crash report well after the app is gone (24 s was seen on a busy Mac). When an action ends on the home screen with no report yet, `bug` waits for it, up to 40 s after that action, and then names the crash; the action's reply and the `replay` line of that step do not. macOS also stops writing reports for an app that has crashed many times (it logs `Log limit exceeded`), and then no crash of it is named. Decisions D502 to D505.
+
+#### One page or one text block: `bug --html` and `bug --text`
+
+`bug --html` writes the last minutes of the session as a page and `bug --text` as a text block, and both write a steps file; `phonedriver replay <file>` runs the same steps again. It was checked on the API 37 emulator and on one phone, an Honor X8: the steps file of a run with two planted bugs replayed both, 5 of 5 (D275). On an iOS Simulator it keeps the calls and screens and no video. On the test iPhone (13 Pro Max, iOS 27.0.1) it wrote the page, the text and the steps file in 0.14 s for 228 calls, and said `no video`: no step has a picture there. The steps file was not replayed on an iPhone.
+
+`phonedriver bug --html` writes the device's last 30 seconds as one HTML file in the current folder and prints `ok wrote bug-2026-11-29-1412.html and bug-2026-11-29-1412.steps (11 s, 12 calls, 1 crash) · 5.3 MB`. The daemon keeps them in memory all the time it holds a device, so run it right after what went wrong; nothing is on disk before. `-o <file>` names the file, and the steps file takes its name. The file opens from disk with no server and fetches nothing (it was opened in Chrome; other browsers were not tried): the screen's video, each call on a timeline beside it, and for the call under the playhead the elements it saw drawn over the screen, the one it touched, its reply, and how much each frame changed until it replied. A crash, or an app that stopped responding, is the banner at the top. `Copy bug report` copies the device, the app and its build, the numbered steps in the CLI's words with what each replied, and the last screen's lines; `phonedriver bug --text` prints the same block and writes no page, and says on stderr where it wrote the steps file.
+
+Beside the page `bug --html` writes the run as a steps file, `bug-2026-11-29-1412.steps`, through the same code as `save`, and the text block and the page end with the line that runs it: `To see it again: phonedriver replay bug-2026-11-29-1412.steps`. The file holds the steps from the last `launch --restart` of the app in front, or every step kept when there is none, which the block says. A typed secret is not in it: the block names the variables to set, as `save` does, and names the steps a replay cannot do alone (a tap by position, a step only a person can do). The agent's own `save` still gets every step (D275). A report is made to be handed on, so the page, the text block and the steps file name the device by its model and OS, never its serial or UDID, and the steps file by its name, to replay from the folder that holds it; your home folder and phonedriver's are written `~` and `<phonedriver home>` where a reply quoted them (D292).
+
+The file is owner-only (0600) on macOS and Linux. Text typed with `--secret` is in none of it. The video shows what the screen showed: a password field the system masks stays masked, but a screen that showed a secret in clear shows it in the video too. The steps reach back 10 minutes (at most 1,000 calls), the video 30 s: a step older than the video shows its words and says there is no picture of it. When calls on the device came before the first step in the file, the text's head says how many and since when (`Not shown: the 12 calls on this device before step 1, from 14:10:00 UTC; step 1 is not where it began.`). Times in the steps are UTC and say so; the page shows them in your time zone and names it. Each step's picture is the screen that step left: a frame is placed by when the phone showed it, read from the phone's own clock, not by when it reached the computer, which on an emulator's software encoder under load was up to 10 s later. Clicking a step plays it and stops at its end. When the phone sent nothing after the last picture, the picture is dimmed and says how much older it is than the moment shown. A device with no video stream (the iOS runner tier) gets a file with the calls and the screens drawn from what phonedriver read, and says so.
 
 ### Shell
 
@@ -2132,7 +1972,7 @@ On a Simulator, macOS can write a crash report well after the app is gone (24 s 
 
 **Transport.** `connect()` opens the daemon's socket (the named pipe on Windows) and speaks [protocol.md](protocol.md) to it (D1042). When no daemon listens, the binary starts one: `bin`, else `PHONEDRIVER_BIN`, else `phonedriver` on the `PATH`. Each phone is a session of its own, which holds the lease on its device until `close()` runs or the test process dies. The device is `device`, else `PHONEDRIVER_DEVICE`, else the only one connected. Calls on one phone run one at a time; a call with no answer in `callTimeoutMs` (`call_timeout`, 300 s) is a `ServerError`.
 
-**Calls.** One per verb: `launch`, `open`, `snapshot`, `find`, `tap`, `type`, `set`, `clear`, `scroll`, `swipe`, `press`, `back`, `batch`, `wait`, `check`, `screenshot`, `record`, `replay`, `logs`, `shell`, `apps`, `devices`, `release`, `checkpoint`, `rewind`, `fork`, `forkList`, `forkRm`, `clipboard`, `files`, `setting`, `network`, `location`, `camera`, `posture`, `listen`, `env`, `demo`, `where`, `perf`, `storage`, `drain`, `routes`, `expect`, `resume`, the asserts, and `call(name, args)` for a verb by name or any method of the daemon. Calls that act take `timeoutMs` and `noSettle`. TypeScript takes options as an object in camelCase (`maxLines`), Python as keywords in snake_case (`max_lines`, and `in_`, `as_`, `from_` for the Python keywords).
+**Calls.** One per verb: `launch`, `open`, `snapshot`, `find`, `tap`, `type`, `set`, `clear`, `scroll`, `swipe`, `press`, `back`, `batch`, `wait`, `check`, `screenshot`, `record`, `replay`, `logs`, `shell`, `apps`, `devices`, `release`, `checkpoint`, `rewind`, `fork`, `forkList`, `forkRm`, `clipboard`, `files`, `setting`, `network`, `location`, `camera`, `env`, `demo`, `where`, `perf`, `storage`, `drain`, `routes`, `expect`, `resume`, the asserts, and `call(name, args)` for a verb by name or any method of the daemon. Calls that act take `timeoutMs` and `noSettle`. TypeScript takes options as an object in camelCase (`maxLines`), Python as keywords in snake_case (`max_lines`, and `in_`, `as_`, `from_` for the Python keywords).
 
 **Replies are fields.** Every reply has `.text`, a short rendering for people, and `.data`, the daemon's object. `snapshot` has `.elements`, and `find` returns the matching ones: `ref`, `role`, `label`, `value`, `hint`, `id`, `bounds`, `state`, `actions`, `source`. `check` returns a `Reading` (`label`, `value`); with `equals` it throws `NotAsExpected` when the element reads another value, and it touches nothing. `devices`, `apps` and `logs` have their lists and fields, `shell` has `exit`, `stdout` and `stderr` (a nonzero exit is not an error), `batch` has `.steps`, and `screenshot` is a `Screenshot` with `.png`, `.width`, `.height` and `.save(path)`.
 

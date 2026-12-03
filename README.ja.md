@@ -138,7 +138,7 @@ Allow、Allow for this session、Decline から選びます。確認なしでエ
 
 Android にはインストールするアプリはありません。phonedriver は接続時に、adb でヘルパーをプッシュします。iOS では、Mac 上で小さな XCTest ランナーをビルドします。実機の iPhone では、接続して `phonedriver ios setup` を実行します。証明書から署名チームを読み取り、スマートフォンを確認し、ランナーをビルド、インストール、起動するので、チーム ID を調べる必要はありません。
 
-セットアップ後は、ケーブルを外せます。iPhone では、`phonedriver ios wifi on` を実行してからケーブルを抜きます。Mac と同じ Wi-Fi ネットワークにある間は、`phonedriver devices` に表示され続けます。Android スマートフォンでは、`phonedriver pair` または `phonedriver untether` で同じことができます（[Android over Wi-Fi](docs/reference.md#android-over-wi-fi)）。スマートフォンが遠くにある場合、たとえばトンネルやモバイルネットワーク経由のときは、phonedriver は小さめの画面ストリームと圧縮した画面ツリーを送ります。3G に制限した回線では、エミュレーターでのタップの中央値は 1.4 s で、以前は 2.8 s でした。
+セットアップ後は、ケーブルを外せます。iPhone では、`phonedriver wifi on` を実行してからケーブルを抜きます。Mac と同じ Wi-Fi ネットワークにある間は、`phonedriver devices` に表示され続けます。Android スマートフォンでは、`phonedriver wifi pair` または `phonedriver wifi untether` で同じことができます（[Android over Wi-Fi](docs/reference.md#android-over-wi-fi)）。スマートフォンが遠くにある場合、たとえばトンネルやモバイルネットワーク経由のときは、phonedriver は小さめの画面ストリームと圧縮した画面ツリーを送ります。3G に制限した回線では、エミュレーターでのタップの中央値は 1.4 s で、以前は 2.8 s でした。
 
 Android 13 以降では、エージェントは非表示の 2 つ目の画面で作業できます。そのため、あなた自身の画面はそのまま使えます。MCP 設定で `PHONEDRIVER_DISPLAY=hidden` を設定するか、CLI に `--display hidden` を渡します。エミュレーターと HONOR X8（Android 13）でテストしています。スマートフォンのロックは解除しておく必要があります。ロック中は非表示の画面にもロック画面が表示されるため、phonedriver はロックされていると伝え、スマートフォンをスリープのままにします。エージェントが作業している間、phonedriver はスマートフォン自身の画面をオンのままにするため、作業中にロックされることはありません。`phonedriver release` で再びスリープできるようになります。アプリ自身の入力欄への入力は、あなたの画面に何も残しません。Web ページへの入力では、システムのクリップボードの通知が表示され、その後クリップボードは元に戻されます。
 
@@ -177,13 +177,13 @@ code --add-mcp '{"name":"phonedriver","command":"npx","args":["-y","phonedriver"
 
 Android では、phonedriver は adb 経由でスマートフォン上に小さな Java ヘルパーを起動します。ヘルパーは UiAutomation でアクセシビリティツリーを読み取り、画面を H.264 動画としてストリーミングします。これにより、phonedriver は画面の変化が止まったことを知ります。iOS では、XCTest ランナーが同じ役割を果たします。コンピューターで動くデーモンが接続を開いたままにし、どの `@e` 番号がどの要素かを記憶しているため、リストが動いた後でもタップは正しい位置に届きます。MCP サーバーと CLI は、そのデーモンの薄いクライアントです。
 
-phonedriver はテレメトリーを送信しません。GitHub からの最初のダウンロードの後の接続先は、次のものだけです: お使いのデバイス、実機の iPhone のための Apple（Xcode がランナーに署名し、開発者ディスクイメージをマウントするときは Apple がそのイメージに署名します）、`ios setup --download-ddi` で依頼したときにそのイメージを取得する GitHub（1 回）、adb がインストールされておらず、あなたが同意したときに adb を取得する Google（1 回）、`phonedriver.toml` に列挙したファームホスト（`ssh`）、`recipe pull` に渡したアドレス（`git`）。あなたが実行させるコマンド（`bisect` や `dev` のビルド、`watch-phone` のプログラム）は、独自に接続します。macOS のテストの 1 つは、`devices`、`snapshot`、`apps`、`doctor`、`version` と MCP サーバーの `devices` 呼び出しを、代役の adb サーバーを相手に、リモート接続をブロックするサンドボックス内で実行します。設計ノート: [architecture](docs/architecture.md)、[protocol](docs/protocol.md)、[decisions](docs/decisions.md)。
+phonedriver はテレメトリーを送信しません。GitHub からの最初のダウンロードの後の接続先は、次のものだけです: お使いのデバイス、実機の iPhone のための Apple（Xcode がランナーに署名し、開発者ディスクイメージをマウントするときは Apple がそのイメージに署名します）、`ios setup --download-ddi` で依頼したときにそのイメージを取得する GitHub（1 回）、adb がインストールされておらず、あなたが同意したときに adb を取得する Google（1 回）、`phonedriver.toml` に列挙したファームホスト（`ssh`）。`dev` に実行させるビルドコマンドは、独自に接続します。macOS のテストの 1 つは、`devices`、`snapshot`、`apps`、`doctor`、`version` と MCP サーバーの `devices` 呼び出しを、代役の adb サーバーを相手に、リモート接続をブロックするサンドボックス内で実行します。設計ノート: [architecture](docs/architecture.md)、[protocol](docs/protocol.md)、[decisions](docs/decisions.md)。
 
 ## よくある質問
 
 **Claude に Android スマートフォンを操作させるには?** `claude mcp add phonedriver -- npx -y phonedriver mcp` を実行し、USB デバッグを有効にして、スマートフォンを接続します。
 
-**iPhone でも動きますか?** はい。Xcode を入れた Mac から、シミュレーターでも、iPhone や iPad でも動きます。`phonedriver ios setup` が Apple developer team でランナーに署名し、`phonedriver ios wifi on` でケーブルを抜けます。
+**iPhone でも動きますか?** はい。Xcode を入れた Mac から、シミュレーターでも、iPhone や iPad でも動きます。`phonedriver ios setup` が Apple developer team でランナーに署名し、`phonedriver wifi on` でケーブルを抜けます。
 
 **エージェントはこれで買い物ができますか?** あなたの返答なしにはできません。ただし、自律的に実行するよう指示した場合は除きます。[支払う前に確認する](#支払う前に確認する) をご覧ください。
 

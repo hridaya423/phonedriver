@@ -2,7 +2,6 @@
 
 pub mod frame_store;
 pub mod h264;
-pub mod heat;
 pub mod image;
 #[cfg(test)]
 mod ipad;

@@ -1,4 +1,4 @@
-//! The last thirty seconds of each device, kept in memory for `phonedriver why` (decision D218): the H.264 units the
+//! The last thirty seconds of each device, kept in memory for `phonedriver bug --html` (decision D218): the H.264 units the
 //! device already sends, each call that ended with its reply and the screen it left, and the changed area of each
 //! frame the settle measured. Nothing here is written to disk; `why` reads it and the CLI writes the one file.
 
@@ -630,7 +630,7 @@ impl Daemon {
             .call(seen.started, Instant::now(), call, secrets.to_vec());
     }
 
-    /// What the daemon kept of a device's last thirty seconds, for `phonedriver why`.
+    /// What the daemon kept of a device's last thirty seconds, for `phonedriver bug --html`.
     pub(super) async fn why(&self, params: &Value) -> Result<Value, RpcError> {
         let id = self.resolve(params["device"].as_str()).await?;
         let handle = self

@@ -84,7 +84,7 @@ impl Farm {
             RpcError::new(
                 HOST_DOWN,
                 format!("no host {host} in the farm; hosts: {}", known.join(", ")),
-                json!({"code_name": "no_host", "hint": "Name a host from phonedriver.toml, then run `phonedriver up`."}),
+                json!({"code_name": "no_host", "hint": "Name a host from phonedriver.toml, then run `phonedriver farm up`."}),
             )
         })
     }
@@ -175,7 +175,7 @@ fn dropped(host: &str, why: &str, method: &str) -> RpcError {
         HOST_DOWN,
         format!("host {host} dropped during this call: {why}{acted}"),
         json!({"code_name": "host_dropped",
-               "hint": format!("phonedriver reconnects to {host} by itself: run the call again once `phonedriver status` shows it up; if it stays down, the line above says what ssh reported")}),
+               "hint": format!("phonedriver reconnects to {host} by itself: run the call again once `phonedriver farm status` shows it up; if it stays down, the line above says what ssh reported")}),
     )
 }
 
@@ -184,7 +184,7 @@ fn unreachable(host: &str, message: String) -> RpcError {
         HOST_DOWN,
         message,
         json!({"code_name": "host_down",
-               "hint": format!("`phonedriver status` shows each host and why it is down; devices on {host} are not reachable until it is up")}),
+               "hint": format!("`phonedriver farm status` shows each host and why it is down; devices on {host} are not reachable until it is up")}),
     )
 }
 
@@ -370,7 +370,7 @@ fn transfer_failed(host: &str, why: &str) -> RpcError {
         HOST_DOWN,
         format!("a file did not cross the link to {host}: {why}"),
         json!({"code_name": "transfer_failed",
-               "hint": "the host did what was asked, and its copy of the file is still under its phonedriver tmp folder; run the call again, or `phonedriver status` if the host is down"}),
+               "hint": "the host did what was asked, and its copy of the file is still under its phonedriver tmp folder; run the call again, or `phonedriver farm status` if the host is down"}),
     )
 }
 

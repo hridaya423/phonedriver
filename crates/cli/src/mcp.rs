@@ -18,11 +18,11 @@ use rmcp::service::{ElicitationMode, RequestContext};
 use rmcp::{Peer, RoleServer};
 use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use crate::client::{Client, Failure};
-use crate::commands::{Earlier, Globals, Verb, ask_env, execute_with, run_batch};
+use crate::commands::{Earlier, Globals, SensorCommand, Verb, ask_env, execute_with, run_batch};
 use crate::wire::{Approval, Approved, ScreenshotResult};
 
 struct Shot {
@@ -2411,12 +2411,12 @@ fn for_mcp(hint: &str) -> String {
             "`screenshot` with `unexplained`",
         ),
         (
-            "`phonedriver why --text` names the function",
-            "ask the user to run phonedriver why --text, which names the function",
+            "`phonedriver bug --text` names the function",
+            "ask the user to run phonedriver bug --text, which names the function",
         ),
         (
-            "Run `phonedriver why",
-            "Ask the user to run `phonedriver why",
+            "Run `phonedriver bug",
+            "Ask the user to run `phonedriver bug",
         ),
         ("`type --into @", "`type` with `into` `@"),
         ("`wait human`", "`wait` with `human`"),
@@ -2480,7 +2480,7 @@ fn for_mcp(hint: &str) -> String {
         let rest: Vec<&str> = words.collect();
         let shown = if tool == "replay" && rest.contains(&"--as") {
             scene_call(&rest)
-        } else if tool == "doctor" || tool == "why" {
+        } else if tool == "doctor" || tool == "bug" {
             format!("phonedriver {inner}")
         } else if let ("logs", [app]) = (tool.as_str(), &rest[..]) {
             format!("`logs` with `app` {app}")
@@ -2792,8 +2792,10 @@ impl Mcp {
         )
     )]
     async fn network(&self, Parameters(a): Parameters<NetworkArgs>) -> CallToolResult {
-        self.run(a.device, Verb::Network { profile: None }, None)
-            .await
+        let verb = Verb::Sensor {
+            command: SensorCommand::Network { profile: None },
+        };
+        self.run(a.device, verb, None).await
     }
 
     #[tool(
@@ -2967,10 +2969,13 @@ impl Mcp {
         };
         let verb = match a.action.as_str() {
             "save" => name().map(|n| Verb::Checkpoint {
-                args: vec![n],
+                args: vec!["save".into(), n],
                 app: a.app.clone(),
             }),
-            "rewind" => name().map(|name| Verb::Rewind { name }),
+            "rewind" => name().map(|n| Verb::Checkpoint {
+                args: vec!["rewind".into(), n],
+                app: None,
+            }),
             "list" => Ok(Verb::Checkpoint {
                 args: vec!["list".into()],
                 app: None,
@@ -3920,16 +3925,16 @@ mod tests {
                 "Use `secret: true`.",
             ),
             (
-                "this changed nothing 3 times in a row, so do not repeat it: `phonedriver screenshot` shows the screen, or act on another target; a person can run `phonedriver why`",
-                "this changed nothing 3 times in a row, so do not repeat it: `screenshot` shows the screen, or act on another target; a person can run phonedriver why",
+                "this changed nothing 3 times in a row, so do not repeat it: `phonedriver screenshot` shows the screen, or act on another target; a person can run `phonedriver bug --html`",
+                "this changed nothing 3 times in a row, so do not repeat it: `screenshot` shows the screen, or act on another target; a person can run phonedriver bug --html",
             ),
             (
-                "`phonedriver why --text` names the function once macOS has written the report",
-                "ask the user to run phonedriver why --text, which names the function once macOS has written the report",
+                "`phonedriver bug --text` names the function once macOS has written the report",
+                "ask the user to run phonedriver bug --text, which names the function once macOS has written the report",
             ),
             (
-                "Run `phonedriver why` to save the last 30 s.",
-                "Ask the user to run phonedriver why to save the last 30 s.",
+                "Run `phonedriver bug --html` to save the last 30 s.",
+                "Ask the user to run phonedriver bug --html to save the last 30 s.",
             ),
             (
                 "`phonedriver logs com.example` prints its last log lines",

@@ -20,7 +20,7 @@ The guard reads button labels across eleven languages—English, Spanish, Portug
 It covers every way an agent can press such a button:
 
 - `tap` by ref, text, or coordinates—including a tap on a price or icon inside a guarded row.
-- `swipe`, `drag`, `pinch`, and `gesture` when the finger goes down and lifts on the button (the phone treats that as a click), a drag that drops onto it, and any stroke along a `Slide to pay` control.
+- `swipe`, `drag` and `pinch` when the finger goes down and lifts on the button (the phone treats that as a click), a drag that drops onto it, and any stroke along a `Slide to pay` control.
 - `type --into` and `clear` aimed at the button.
 - `type --submit` and `press enter` when the field's form holds a guarded button, even one the form only enables once the field is filled.
 - Every step of a `batch`.
@@ -62,7 +62,7 @@ In clients without elicitation (or headless `claude -p`), nothing is tapped and 
 Only disable the guard when you explicitly want the agent acting without confirmation:
 
 - Set `PHONEDRIVER_GUARD=off` in the environment of `phonedriver mcp` or the CLI (for MCP, the server's environment, where the agent can't modify it).
-- Pass `--autonomous` on a single CLI command (`tap`, `type`, `swipe`, `drag`, `pinch`, `gesture`, `scroll`, `press`, or `clear`). Exit code 5 means the action was held.
+- Pass `--autonomous` on a single CLI command (`tap`, `type`, `swipe`, `drag`, `pinch`, `scroll`, `press`, or `clear`). Exit code 5 means the action was held.
 
 ## What it does not catch
 

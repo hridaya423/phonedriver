@@ -30,6 +30,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// How long `wait human` waits when the call names no time, in milliseconds.
 pub const HANDOFF_TIMEOUT_MS: u64 = 300_000;
 
+pub(crate) const PATH_LEFT_OUT: &str = "(path left out)";
+pub(crate) const PATHS_NOTE: &str = "paths left out: a password or code field was on screen; `logs` with `net` and `paths` shows them";
+pub(crate) const HIDDEN: &str = "(path left out: a password or code was on screen)";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Target {
@@ -775,10 +779,7 @@ pub struct TeachParams {
     /// The touches come from the live page's takeover, so a device that cannot give its own may be taught.
     #[serde(default)]
     pub page: bool,
-    /// Watch for silent bugs beside the teaching, and answer with them too (decision D645).
-    #[serde(default)]
-    pub ghost: bool,
-    /// Only say whether such a watching could begin: nothing is watched and nothing is sent.
+    /// Only say whether a teaching could begin: nothing is watched and nothing is sent.
     #[serde(default)]
     pub check: bool,
     /// The steps already in the file before the ones taught, so that step numbers are the file's lines.
@@ -960,25 +961,6 @@ pub struct NetworkParams {
     pub clear: bool,
 }
 
-/// `listen` records what the device plays for `seconds` (default 3, at most 30) and says what it heard; `wav` also
-/// returns the recording (decision D490).
-#[derive(Clone, Debug, Default, Deserialize)]
-pub struct ListenParams {
-    pub seconds: Option<f64>,
-    #[serde(default)]
-    pub start: bool,
-    #[serde(default)]
-    pub stop: bool,
-    #[serde(default)]
-    pub wav: bool,
-}
-
-/// `posture` puts a foldable emulator's hinge in `state`: `folded`, `half` or `open` (decision D489).
-#[derive(Clone, Debug, Deserialize)]
-pub struct PostureParams {
-    pub state: String,
-}
-
 /// One file to or from the device, or what is there (`docs/protocol.md`, `files`): `push` names a file in `folder`,
 /// `pull` a path under the device's Download, Pictures or DCIM, `list` one of those folders or a folder under one,
 /// and a call with none of them lists all three. `folder` is the one folder the person allowed, from the client's
@@ -994,28 +976,6 @@ pub struct FilesParams {
     pub approval: Option<Approval>,
     #[serde(default)]
     pub approved: Option<Approved>,
-    /// A push that is no step of a saved run: its file is gone once it has landed, as `beam`'s picture is.
-    #[serde(default)]
-    pub unsaved: bool,
-}
-
-/// What `beam` reads from the device it takes from (decision D712).
-#[derive(Clone, Debug, Deserialize)]
-pub struct BeamReadParams {
-    pub what: BeamRead,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BeamRead {
-    /// The address of the web page in front.
-    Url,
-    /// The clipboard's text.
-    Clipboard,
-    /// Whether the screen shows text given with `secret`.
-    Screen,
-    /// Leaves Safari's address field, which `url` opened to read it.
-    Close,
 }
 
 #[derive(Clone, Debug, Deserialize)]

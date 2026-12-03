@@ -513,27 +513,6 @@ SPECS: Dict[str, Dict[str, Any]] = {
       "clear"
     ]
   },
-  "posture": {
-    "tool": "posture",
-    "reply": "text",
-    "positional": 1,
-    "options": False,
-    "takes": [
-      "state"
-    ]
-  },
-  "listen": {
-    "tool": "listen",
-    "reply": "text",
-    "positional": 0,
-    "options": True,
-    "takes": [
-      "seconds",
-      "start",
-      "stop",
-      "wav"
-    ]
-  },
   "env": {
     "tool": "env",
     "reply": "text",
@@ -800,14 +779,6 @@ class Verbs:
     def camera(self, *, qr: Optional[str] = None, image_b64: Optional[str] = None, from_: Optional[str] = None, clear: Optional[bool] = None) -> Reply:
         """What the emulator's camera sees."""
         return self._run("camera", {}, {"qr": qr, "image_b64": image_b64, "from": from_, "clear": clear})  # type: ignore[no-any-return]
-
-    def posture(self, state: str) -> Reply:
-        """Fold or unfold a foldable emulator."""
-        return self._run("posture", {"state": state}, {})  # type: ignore[no-any-return]
-
-    def listen(self, *, seconds: Optional[float] = None, start: Optional[bool] = None, stop: Optional[bool] = None, wav: Optional[bool] = None) -> Reply:
-        """Hear what the device plays."""
-        return self._run("listen", {}, {"seconds": seconds, "start": start, "stop": stop, "wav": wav})  # type: ignore[no-any-return]
 
     def env(self, *, action: Optional[Literal["set", "restore"]] = None, values: Optional[Dict[str, str]] = None, scoped: Optional[bool] = None) -> Reply:
         """Pin or restore what the device reports (locale, time zone, font scale)."""

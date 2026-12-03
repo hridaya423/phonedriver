@@ -55,10 +55,10 @@ fn compare_of_two_files_needs_no_device_and_says_why_a_pair_cannot_be_compared()
     let compare = |a: &PathBuf, b: &PathBuf| {
         let mut c = Command::cargo_bin("phonedriver").unwrap();
         c.env("PHONEDRIVER_HOME", dir.path())
-            .arg("compare")
+            .args(["screenshot", "--compare"])
             .arg(a)
             .arg(b)
-            .arg("--image")
+            .arg("--diff-image")
             .arg(&boxed);
         c.assert()
     };

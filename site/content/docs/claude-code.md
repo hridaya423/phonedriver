@@ -94,7 +94,7 @@ Anthropic's `claude remote-control` lets you steer a Claude Code session on your
 
 ### Can Claude Code control an iPhone?
 
-Yes. Boot the iOS Simulator on a Mac with Xcode and it works immediately. A physical iPhone or iPad works from a Mac (`phonedriver ios setup`) or from Windows signed with a free Apple ID, and wirelessly after `phonedriver ios wifi on` ([iPhone guide](/docs/iphone/)).
+Yes. Boot the iOS Simulator on a Mac with Xcode and it works immediately. A physical iPhone or iPad works from a Mac (`phonedriver ios setup`) or from Windows signed with a free Apple ID, and wirelessly after `phonedriver wifi on` ([iPhone guide](/docs/iphone/)).
 
 ### Does Claude Code need screenshots to use the phone?
 

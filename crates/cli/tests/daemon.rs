@@ -12719,19 +12719,6 @@ mod dropped {
         }
     }
 
-    /// `watch-phone` is looks and nothing else, and runs for hours: one dropped connection ended it (decision D794).
-    #[tokio::test(start_paused = true)]
-    async fn a_look_of_a_watch_is_run_once_more() {
-        for error in [gone(), offline()] {
-            let (source, fake) = android(FakeDevice::new(vec![tree(&["One"])]));
-            let (d, _home) = daemon(source);
-            fake.fail_trees(vec![error]);
-            let look = json!({"look": {"text": {"text": "One", "role": null}}});
-            let r = ok(&d, "default", "sense", look).await;
-            assert_eq!(r["seen"].as_array().unwrap().len(), 1, "{r}");
-        }
-    }
-
     #[tokio::test(start_paused = true)]
     async fn a_step_that_only_looks_is_not_run_a_third_time() {
         let (source, fake) =

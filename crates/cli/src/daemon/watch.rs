@@ -256,10 +256,7 @@ pub fn on_a_device(method: &str) -> bool {
             | "build"
             | "files"
             | "camera"
-            | "beam_read"
             | "location"
-            | "posture"
-            | "listen"
             | "resume"
     )
 }

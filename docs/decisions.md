@@ -10785,3 +10785,17 @@ Each video unit was base64-encoded into a JSON line on the daemon's socket, then
 ## D1043. `check` replies with what it read, and `shell` can keep its streams apart (2026-12-03)
 
 **Choice.** The `check` method's reply has `reading: {label, value}` beside the summary sentence, so no client takes a value out of prose. `shell` takes `streams`; with it the reply has `stdout` and `stderr`, the lines of each that `output` holds under the same `grep` and `head`. Off by default, so no reply an agent reads grows. Both are additions: other callers see no change.
+
+## D1110. Nine features are cut before 0.2.0 (2026-12-03, supersedes D387, D390, D489, D490, D645 to D654, D712, D716, D729 to D736)
+
+**Choice.** `watch-phone`, `beam`, `recipe`, `posture`, `listen`, `heatmap`, `ghost`, `bisect` and the raw `gesture` verb are removed with everything that served only them: the daemon methods `sense`, `beam_read`, `posture` and `listen`, `Device::listen`, `SensorOp::Posture`, the core `audio` module, the Android agent's `audio_*` ops, the video crate's `heat` module, the built-in recipes and the outbound `git` of `recipe pull`, the `ghost` and `check`-for-ghost paths of `teach`, and the SDKs' `posture` and `listen`. Multi-finger gestures stay internal: `swipe`, `scroll`, `drag`, `pinch` and `teach` build them, and a saved `gesture` step still replays.
+
+**Why.** Each verb is paid for on every turn by an agent that reads `--help` or the skill, and each is code the 0.2.0 refactor (splitting `commands.rs`, the actor and `Device`) would otherwise carry. None is on the path an agent takes to drive a phone; each served a demo or a niche the replayable steps, `bug`, `diff-builds` and `teach` cover. With `recipe pull` gone phonedriver makes no `git` connection (D9).
+
+**Rejected.** Keeping them hidden: a hidden verb is still code to refactor and test.
+
+## D1111. Duplicate top-level verbs are folded into one each (2026-12-03, amends D160, D219, D408, D468, D471)
+
+**Choice.** `why` is `bug --html` (the page) and `bug --text`; `--last` trims the steps in every mode, and the page's default name is `bug-<date>-<time>.html`. `i18n` is `matrix --locale ... --text` (`--locales` is an alias). `shot` and `store-shots` are `store-shots mark <name>` and `store-shots run <file>`. `rewind` is `checkpoint rewind <name>` (`checkpoint save <name>` is the long form of `checkpoint <name>`). `compare` is `screenshot --compare BEFORE [AFTER]` with `--diff-image`. `up`, `down` and `status` are `farm up|down|status`. `pair`, `untether` and `ios wifi on|off` are `wifi pair|untether|on|off`. `camera`, `location` and `network` are `sensor camera|location|network`. Top-level verbs go from 84 to 65 (63 shown).
+
+**Kept.** The daemon methods (`why`, `checkpoint` with `rewind`, `camera`, `location`, `network`), the MCP tools (`network`, `screenshot` with `compare`, `checkpoint` with `rewind`) and the SDK methods (`rewind`, `camera`, `location`, `network`) keep their names, so agents and SDK callers see no change; the SDKs' `compare` now runs `screenshot --compare`. Saved steps keep `shot "<name>"`. Replies and hints name the new command lines.

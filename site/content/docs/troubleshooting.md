@@ -47,7 +47,7 @@ phonedriver doctor
 
 **Sparse or empty screen text.** Custom canvases and some WebViews expose empty accessibility trees. phonedriver falls back to OCR (`text "Web form" (ocr)`) and pixel inspection for web checkboxes automatically; for Chrome or a debug WebView on Android, [phonedriver page](/docs/read-a-web-page/) reads the full web page text in one call.
 
-**`text recognition on Linux uses Tesseract, which is not installed`.** Reading text from a screenshot (a screen with no element list, `snapshot --pixels`, `compare`) uses Tesseract on Linux, which the system does not ship: `apt install tesseract-ocr`. macOS and Windows use the text recognition the system ships.
+**`text recognition on Linux uses Tesseract, which is not installed`.** Reading text from a screenshot (a screen with no element list, `snapshot --pixels`, `screenshot --compare`) uses Tesseract on Linux, which the system does not ship: `apt install tesseract-ocr`. macOS and Windows use the text recognition the system ships.
 
 **Slow iOS taps.** Physical iPhones sit around 450–530 ms per tap because of XCTest's event confirmation (not a hang). On the iOS Simulator, 0.1.5 uses native touch input for supported single-finger gestures ([iOS Simulator guide](/docs/ios-simulator/)).
 

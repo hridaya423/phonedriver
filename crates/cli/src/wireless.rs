@@ -1,4 +1,4 @@
-//! `phonedriver pair` and `phonedriver untether`: cable-free Android setup.
+//! `phonedriver wifi pair` and `phonedriver wifi untether`: cable-free Android setup.
 
 use std::io::IsTerminal;
 use std::process::ExitCode;
@@ -78,7 +78,7 @@ fn pick_device(devices: &[AdbDevice], wanted: Option<&str>) -> Result<String, St
         .collect();
     match ready.as_slice() {
         [one] => Ok(one.serial.clone()),
-        [] => Err("no Android device is ready. Plug the phone in with USB debugging on, or run `phonedriver pair` first".into()),
+        [] => Err("no Android device is ready. Plug the phone in with USB debugging on, or run `phonedriver wifi pair` first".into()),
         many => Err(format!(
             "more than one Android device is connected ({}); pass --device with one of them",
             many.iter()
@@ -126,7 +126,7 @@ async fn mdns_services(adb: &Adb) -> Result<Vec<MdnsService>, (u8, String)> {
         Err(e) => Err((
             1,
             format!(
-                "adb could not list the phones it hears over mDNS ({e}). Run `phonedriver pair` again."
+                "adb could not list the phones it hears over mDNS ({e}). Run `phonedriver wifi pair` again."
             ),
         )),
     }
@@ -177,9 +177,11 @@ async fn pair_flow(adb: &Adb) -> Result<String, (u8, String)> {
         }
         tokio::time::sleep(POLL).await;
     };
-    adb.pair(&pairing.addr, &password)
-        .await
-        .map_err(|e| fail(format!("{e}. Run `phonedriver pair` again for a new code.")))?;
+    adb.pair(&pairing.addr, &password).await.map_err(|e| {
+        fail(format!(
+            "{e}. Run `phonedriver wifi pair` again for a new code."
+        ))
+    })?;
     println!("paired with {}", host_of(&pairing.addr));
 
     let deadline = tokio::time::Instant::now() + CONNECT_WINDOW;
@@ -205,7 +207,7 @@ async fn pair_flow(adb: &Adb) -> Result<String, (u8, String)> {
     }
 }
 
-/// `phonedriver pair`: shows a QR code for Android 11+ wireless debugging and connects the phone that scans it.
+/// `phonedriver wifi pair`: shows a QR code for Android 11+ wireless debugging and connects the phone that scans it.
 pub fn pair() -> ExitCode {
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -350,7 +352,7 @@ async fn untether_flow(adb: &Adb, device: Option<&str>) -> Result<String, String
     ))
 }
 
-/// `phonedriver untether`: makes adb on the phone listen on TCP port 5555 and connects to it.
+/// `phonedriver wifi untether`: makes adb on the phone listen on TCP port 5555 and connects to it.
 pub fn untether(device: Option<&str>) -> ExitCode {
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -576,7 +578,7 @@ mod tests {
         assert!(
             pick_device(&[], None)
                 .unwrap_err()
-                .contains("phonedriver pair")
+                .contains("phonedriver wifi pair")
         );
     }
 

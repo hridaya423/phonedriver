@@ -143,8 +143,8 @@ const reachable = (path) =>
 
 function cli(argv) {
   if (env.FAKE_ARGV) appendFileSync(env.FAKE_ARGV, JSON.stringify(argv) + "\n");
-  if (argv[0] === "compare") {
-    process.stdout.write(`~ "Save" → "Saved" at 130,208 (${readFileSync(argv[1]).length} and ${readFileSync(argv[2]).length} bytes)\n`);
+  if (argv[0] === "screenshot" && argv[1] === "--compare") {
+    process.stdout.write(`~ "Save" → "Saved" at 130,208 (${readFileSync(argv[2]).length} and ${readFileSync(argv[3]).length} bytes)\n`);
     return 0;
   }
   const failing = argv.find((a) => a.startsWith("fail"));

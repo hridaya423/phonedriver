@@ -1,6 +1,0 @@
-# Contacts, a new contact's form (nothing saved)
-# platform: ios
-# proven: iOS 26.5 Simulator (iPhone 17), 2026-12-02
-{"method": "act", "params": {"action": {"kind": "launch", "app": "com.apple.MobileAddressBook", "restart": true}, "settle": true}, "summary": "launched com.apple.MobileAddressBook"}
-{"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "Add"}}, "settle": true}, "summary": "tapped \"Add\""}
-{"method": "wait", "params": {"condition": {"appears": {"role": null, "text": "First name"}}, "timeout_ms": 10000}, "summary": "waited for \"First name\""}

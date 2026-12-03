@@ -194,7 +194,7 @@ export class Phone extends Verbs {
       const files = [join(dir, "before.png"), join(dir, "after.png")];
       await writeFile(files[0]!, before);
       await writeFile(files[1]!, shot.png!);
-      const ran = await run(this.binary, ["compare", ...files], CLI_TIMEOUT_MS);
+      const ran = await run(this.binary, ["screenshot", "--compare", ...files], CLI_TIMEOUT_MS);
       if (ran.code !== 0) throw failure(ran);
       const masked = await this.send("mask", { text: ran.stdout.trimEnd() });
       return screenshotOf({ ...(shot.data as object), data_b64: shot.png!.toString("base64") }, masked.text);

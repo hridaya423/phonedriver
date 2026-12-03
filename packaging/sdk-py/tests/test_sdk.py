@@ -534,9 +534,9 @@ def test_screenshot_compare_needs_a_shot_then_compares_the_two_on_this_machine(f
     with pytest.raises(PhonedriverError, match="needs an earlier screenshot"):
         phone.screenshot(compare=True)
     assert '~ "Save" → "Saved"' in phone.screenshot(compare=True).text
-    assert at.argv()[-1][0] == "compare"
+    assert at.argv()[-1][:2] == ["screenshot", "--compare"]
     assert at.sent()[-1][0] == "mask"
-    assert not os.path.exists(at.argv()[-1][1]), "the pictures are removed"
+    assert not os.path.exists(at.argv()[-1][2]), "the pictures are removed"
 
 
 def test_the_sockets_path_is_the_daemons() -> None:

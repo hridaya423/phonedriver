@@ -160,11 +160,11 @@ impl Link {
         let name = &self.0.name;
         match self.state() {
             State::Down { why, .. } => format!(
-                "host {name} is down: {why}. phonedriver reconnects by itself; to see why ssh fails, run `ssh {}`, and `phonedriver status` shows each host",
+                "host {name} is down: {why}. phonedriver reconnects by itself; to see why ssh fails, run `ssh {}`, and `phonedriver farm status` shows each host",
                 self.0.dest
             ),
-            State::Closed => format!("the link to {name} is closed: run `phonedriver up`"),
-            _ => format!("the link to {name} is not up: run `phonedriver up`"),
+            State::Closed => format!("the link to {name} is closed: run `phonedriver farm up`"),
+            _ => format!("the link to {name} is not up: run `phonedriver farm up`"),
         }
     }
 
@@ -227,7 +227,7 @@ impl Link {
         })??;
         if version != VERSION {
             return Err(format!(
-                "phonedriver on {name} is {version} and this machine runs {VERSION}: both machines must run the same version, so update whichever is older, then run `phonedriver up` again"
+                "phonedriver on {name} is {version} and this machine runs {VERSION}: both machines must run the same version, so update whichever is older, then run `phonedriver farm up` again"
             ));
         }
         let (frames, mut queue) = mpsc::unbounded_channel::<Frame>();
@@ -512,7 +512,7 @@ async fn ended(dest: &str, stderr: &Mutex<Vec<String>>, noise: &[String], name: 
         || all.contains("unrecognized option '--stdio'")
     {
         return format!(
-            "phonedriver on {name} is too old for the farm (it does not know `daemon --stdio`): update it to {VERSION}, the version this machine runs, then run `phonedriver up` again"
+            "phonedriver on {name} is too old for the farm (it does not know `daemon --stdio`): update it to {VERSION}, the version this machine runs, then run `phonedriver farm up` again"
         );
     }
     let lines: Vec<&str> = all

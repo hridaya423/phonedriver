@@ -1,4 +1,0 @@
-# Open an address in the app that takes it ({{url}})
-# platform: any
-# proven: Android API 37 emulator (Chrome past its first-run screen) and iOS 26.5 Simulator, 2026-12-02
-{"method": "act", "params": {"action": {"kind": "open", "url": "{{url}}"}, "settle": true}, "summary": "opened {{url}}"}

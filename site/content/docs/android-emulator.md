@@ -98,7 +98,7 @@ The 21-scenario suite passes on API 26 and API 37, and Android 12 (API 31) scree
 
 ## Test a VPN or another network app
 
-`phonedriver network` lists what the emulator is connected to: each network and its transports, which is the default, DNS, and for a VPN its app and the user id ranges it carries, plus always-on VPN and lockdown. `phonedriver wait vpn:up` returns once a VPN is connected, `wait vpn:down` once it is gone, and `wait log:"tunnel up" --app "My VPN"` once the app writes a log line with that text from now on. A wait that times out says the last state it saw.
+`phonedriver sensor network` lists what the emulator is connected to: each network and its transports, which is the default, DNS, and for a VPN its app and the user id ranges it carries, plus always-on VPN and lockdown. `phonedriver wait vpn:up` returns once a VPN is connected, `wait vpn:down` once it is gone, and `wait log:"tunnel up" --app "My VPN"` once the app writes a log line with that text from now on. A wait that times out says the last state it saw.
 
 The first time an app starts a VPN, Android asks "Connection request" in a dialog; phonedriver shows it as an alert and `tap OK` answers it. To never see it on an emulator, authorise the app first:
 

@@ -62,8 +62,7 @@ fn run<F: std::future::Future>(f: F) -> F::Output {
         .block_on(f)
 }
 
-/// `heatmap` draws each tap over its own device's screen, so a line says which device the daemon sent the call to,
-/// named or not (D667).
+/// A line says which device the daemon sent the call to, named or not (D667).
 #[test]
 fn a_line_of_a_call_on_a_device_names_the_device_it_went_to() {
     run(async {
@@ -77,26 +76,8 @@ fn a_line_of_a_call_on_a_device_names_the_device_it_went_to() {
     })
 }
 
-/// The taps of a `batch` are taps of the run: `heatmap` draws them as it draws single ones (D668).
-#[tokio::test(flavor = "multi_thread")]
-async fn heatmap_draws_the_taps_a_batch_made() {
-    let fake = pixel_device(vec![tree(&["One", "Two"])]);
-    let (home, socket) = crate::replay::served_from(Arc::new(OneDevice(fake))).await;
-    let (ok, shown) = crate::replay::run(
-        &home,
-        &socket,
-        &["batch", "tap One", "press back", "tap Two"],
-    )
-    .await;
-    assert!(ok, "{shown}");
-    let out = home.path().join("map.png");
-    let args = ["heatmap", "-o", out.to_str().unwrap()];
-    let (ok, shown) = crate::replay::run(&home, &socket, &args).await;
-    assert!(ok && shown.contains("2 taps"), "{shown}");
-}
-
-/// `heatmap` stops drawing a picture under taps once a call reaches another screen, so the line says it did, and a
-/// `batch` marks the touches made after a step of its own reached one (D691).
+/// A line says when a call reached another screen, and a `batch` marks the touches made after a step of its own
+/// reached one (D691).
 #[test]
 fn a_line_says_when_a_call_reached_another_screen() {
     run(async {

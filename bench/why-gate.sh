@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Plays the testbed's two planted sign-up bugs on one phone, then writes what
-# `phonedriver why` makes of them for a reader who did not watch: the text
+# `phonedriver bug --html` makes of them for a reader who did not watch: the text
 # block, the page, the steps file, three stills of the page, and the prompt to
 # give a reader. Then replays the steps file `--replays` times (each after a
 # fresh install when `--apk` is given) and reads both bugs in the app's log.
@@ -70,8 +70,8 @@ pd tap "I accept the terms"
 pd tap "Create account"
 pd tap "Create account"
 
-"$pd_bin" --device "$device" why --text -o "$out/why.html" > "$out/report.txt"
-"$pd_bin" --device "$device" why -o "$out/why.html" >&2
+"$pd_bin" --device "$device" bug --text -o "$out/why.html" > "$out/report.txt"
+"$pd_bin" --device "$device" bug --html -o "$out/why.html" >&2
 [ -s "$out/why.steps" ] || { echo "why wrote no steps file" >&2; exit 1; }
 
 if grep -q "Corr3ct-horse" "$out/report.txt" "$out/why.html" "$out/why.steps"; then

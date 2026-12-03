@@ -21,7 +21,7 @@ Every call costs a model turn: put what you can predict in one.
 - A list: `scroll` with `until` reaches a known row, and with `collect: 60` returns every row it passed.
 - A setting: `setting` with `find` for the keys, then `values` to write them. Where it is unsupported, `shell`, which also reaches an emulator's console (`emu geo fix <lon> <lat>`, `emu sms send <number> <text>`).
 - A task you will be asked again: `replay` with `save: true` writes your steps; `replay` runs them in one call. A file whose steps name people (`"as"`) is a scene: `replay` takes `as: {"alice":"<device>","bob":"<device>"}`, and `save: true` with `as` writes one.
-- A test of the app: `assert` holds the screen to a condition and fails, naming what it shows instead; it is saved with the run. Over MCP it is a `batch` step, `{"tool":"assert","that":"text","text":"Order placed"}`. On the command line, `phonedriver assert text|value|screen|pixels|net` exits 6, `replay --heal` follows a renamed control, and `bisect run.steps old.apk new.apk` finds the first build that fails the run.
+- A test of the app: `assert` holds the screen to a condition and fails, naming what it shows instead; it is saved with the run. Over MCP it is a `batch` step, `{"tool":"assert","that":"text","text":"Order placed"}`. On the command line, `phonedriver assert text|value|screen|pixels|net` exits 6, and `replay --heal` follows a renamed control.
 
 Calls go one at a time on the shared screen. Actions already wait for it; `wait` is for what loads later.
 
@@ -49,8 +49,7 @@ On the command line a parameter is a flag (`--select 19:45`, `--collect 60`, `--
 ## Less common
 
 - A fingerprint prompt on an emulator or Simulator: `press fingerprint` (first enroll one in Settings with the same key). If an iOS app says Face ID is not set up, press it once and ask again.
-- Once the person has run `phonedriver up`, `devices` lists another machine's as `host/device`; use it as any other. Paths you give are on this machine. `host winbox is down` (exit 4) comes back by itself: run the call again, or tell the user to run `phonedriver status`.
+- Once the person has run `phonedriver farm up`, `devices` lists another machine's as `host/device`; use it as any other. Paths you give are on this machine. `host winbox is down` (exit 4) comes back by itself: run the call again, or tell the user to run `phonedriver farm status`.
 - A device another session holds: wait, or on Android 13 and later work beside it on a lane (`devices`), in a different app than that session uses.
 - More accounts of one app on an Android emulator: `phonedriver profile new --device <id>+b --app <package>` (command line) gives lane `+b` an Android user of its own, and `+c` a second; `release` removes it and its data.
-- A page, copied text or a picture of one device on another: `phonedriver beam --from <device> --to <device> [url|clipboard|screenshot]` (command line), where `url` is the page Safari or Chrome shows.
 - A replay that stops at a step: do that step, then replay from the next one with `from`.

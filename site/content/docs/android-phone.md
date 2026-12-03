@@ -29,8 +29,8 @@ Your phone shows up as `android:<serial>`. The daemon pushes its tiny helper jar
 On Android 11+, you can lose the cable. The quickest path is one QR scan:
 
 ```sh
-phonedriver pair      # scans from Wireless debugging → Pair device with QR code
-phonedriver untether  # switches a USB-plugged phone to adb over TCP (handy for Tailscale)
+phonedriver wifi pair      # scans from Wireless debugging → Pair device with QR code
+phonedriver wifi untether  # switches a USB-plugged phone to adb over TCP (handy for Tailscale)
 ```
 
 Or pair manually through `adb` using the addresses shown under **Developer options → Wireless debugging**:

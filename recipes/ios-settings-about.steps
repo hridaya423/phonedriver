@@ -1,7 +1,0 @@
-# Settings, General, About
-# platform: ios
-# proven: iOS 26.5 Simulator (iPhone 17), 2026-12-02
-{"method": "act", "params": {"action": {"kind": "launch", "app": "com.apple.Preferences", "restart": true}, "settle": true}, "summary": "launched com.apple.Preferences"}
-{"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "General"}}, "settle": true}, "summary": "tapped \"General\""}
-{"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "About"}}, "settle": true}, "summary": "tapped \"About\""}
-{"method": "wait", "params": {"condition": {"appears": {"role": null, "text": "Name"}}, "timeout_ms": 10000}, "summary": "waited for \"Name\""}
