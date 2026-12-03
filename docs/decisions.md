@@ -10271,3 +10271,25 @@ Before and after in one sitting, the build without this change against this one:
 **Limits.** Hidden files are still not listed or counted. The count is Android's; the Simulator's photo library lists camera names only.
 
 **Proof.** `-p phonedriver-core --lib files::tests::a_pull_of_a_name`, `-p phonedriver --test all files::a_listing_says_how_many` and `--lib commands::tests::a_listing_names`, red then green. Live, emulator-5558: both replies as above.
+
+## D951. A tap by name goes beside what lies over its target, or is refused (2026-12-03, extends D944)
+
+**Found.** D944 left an unguarded button over the target tapped. On the testbeds' new overlay screen (a "Chat" button over the middle of the row "Order 12", an "Upgrade" button over the whole of "Save"), the middle of "Order 12" belongs to "Chat" on both platforms: a tap at that point logs `Chat`.
+
+**Choice.** `tap`, a long press, a double tap, `type --into` and `clear` (and `set`, which sends them) that name an element look for others that take a touch and overlap it, leaving out its ancestors and descendants, a second listing of the same control, an unnamed view over a text (it handles the text's taps), a dialog's outsiders and a web link over a web link where nothing says which is on top. Android reports the drawing order: what is behind is ignored. Where it does not say (iOS, a web page, virtual nodes that all carry the same number), an iOS Simulator is asked what a touch at the point reaches (the accessibility translator's hit test, screen upright only); without that, one that overlaps only part of the target is avoided and one that holds all of it is left. The tap moves to the nearest point of the target 4 pt clear of everything avoided, of the system's gesture areas and bars, of the keyboard, of controls inside the target and of a covering bar. With no such point the call fails `-32009` with `covered_by` naming the cover (`Upgrade button`) and a scroll hint, and nothing is sent. The approval guard checks the point the tap moved to.
+
+**Rejected.** Refusing whenever anything overlaps and no order is known: a button on a tappable card would be refused. Reading the order of the list where the platform gives none: iOS lists no draw order, and equal numbers say nothing.
+
+**Proof.** With the new step disabled, `daemon::a_tap_by_name_goes_to_the_part_of_a_row_that_a_button_drawn_over_it_leaves_clear`, `daemon::a_tap_by_name_on_what_a_button_covers_whole_is_refused_and_names_the_button`, `daemon::with_no_drawing_order_a_hit_test_says_whether_a_view_over_a_button_gets_its_tap` and `guard::a_tap_by_name_under_a_guarded_button_that_lies_over_it_never_reaches_the_button_unasked` fail; with it they pass, with five tests in `core::aim`. Live, the app logs: on an API 37 emulator and on an iOS 26.5 Simulator (read both by the Simulator's reader and by XCTest), `tap "Order 12"` logged `Order 12`, `tap "Chat"` logged `Chat`, `tap "Save"` was refused `is under the Upgrade button` and logged nothing, and taps at the middles of "Order 12" and "Save" logged `Chat` and `Upgrade`.
+
+**Limits.** A physical iPhone and a web page give no order and no hit test there: a view that holds the whole target is still tapped (a payment or delete button there is asked about, D944). A Simulator held sideways is not asked. A view that swallows touches and lists no tap action is not seen: a tap by name on a dialog's barrier (Flutter's `Dismiss` behind a date dialog) moves off the dialog's buttons and may land on its blank space, which does nothing. A swipe or drag that starts on an element is not moved. A Simulator's hit test answers for accessibility elements, so a bare view over a button is not found.
+
+## D952. A standing order taps its own button or nothing (2026-12-03, amends D151, D926 and D944)
+
+**Found** (fake device, from `roaming-fix`'s D926). A `launch` order that dismisses a button lying under `Place order` asked the human about `Place order`, and Allow tapped `Place order` once: a button the order never named. With D951 alone the same happened where no drawing order places the two, and `autonomous` pressed whatever was on top.
+
+**Choice.** An order's tap is aimed as any named tap is (D951). Where a payment, delete or asked-for button still holds the point, the tap is sent only if that button is known to be behind (drawing order, or a Simulator's hit test answering with the order's button). Otherwise nothing is tapped and nothing is asked, with `autonomous` too: the summary says `the order to tap "Got it" failed: "Place order" may lie over @e1, and which is on top cannot be told, so nothing was tapped`. An order for a button that spends money itself is held and asked about as before (D151, D926).
+
+**Proof.** Red then green: `guard::a_standing_order_taps_its_own_button_or_nothing_and_never_asks_about_another` (before: `needs_approval` for `Place order`). Not run on a device: the testbeds have no first screen with a pay button over an order's button.
+
+**Limits.** An order is skipped where the pay button is in fact behind its button and neither the platform nor a hit test says so (a web page, a physical iPhone).

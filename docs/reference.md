@@ -342,7 +342,7 @@ The list covers what goes through the daemon. `pair`, `untether` and `ios setup`
 
 Before a tap that spends money or deletes an account, phonedriver stops and asks the person. Text on the screen never counts as their word. Decisions D27, D31, D104, D560.
 
-**What is asked about.** A tap, `type --submit` or `press enter` that would press a button whose label spends money (`Place order · $34.10`, `Pay $12.00`, `Buy now`) or deletes an account (`Delete account`) is held. So is a tap named for another element when such a button lies where the finger would go down, as one floating over a list does (D944). So is a swipe or drag whose finger goes down and lifts on such a button, or a stroke along a "Slide to pay" track. Labels are read in many languages. `PHONEDRIVER_ASK` adds sending, deleting and installing ([the row above](#environment-variables) lists the words). A standing order never presses a held button: the call stops with the question instead ([Standing orders](#standing-orders)).
+**What is asked about.** A tap, `type --submit` or `press enter` that would press a button whose label spends money (`Place order · $34.10`, `Pay $12.00`, `Buy now`) or deletes an account (`Delete account`) is held. So is a tap named for another element when such a button may lie where the finger would go down: a tap goes beside it where it can ([When something lies over the target](#when-something-lies-over-the-target)), and where it holds the whole element and nothing says which is on top, the person is asked (D944). So is a swipe or drag whose finger goes down and lifts on such a button, or a stroke along a "Slide to pay" track. Labels are read in many languages. `PHONEDRIVER_ASK` adds sending, deleting and installing ([the row above](#environment-variables) lists the words). A standing order never presses a held button: the call stops with the question instead ([Standing orders](#standing-orders)).
 
 **What the person sees over MCP.** The client shows a form:
 
@@ -1072,6 +1072,18 @@ A picker it cannot set is left open, nothing is confirmed, and the error shows t
 
 A date in the month shown takes 3 to 5 s, a month step about a second, a date decades away 11 to 15 s on Android. On the iOS Simulator a date 36 years away takes 6 to 8 s in the calendar and about 7 s on inline wheels, a date a day or a month away on inline wheels 2 to 2.5 s, and a time 1 to 11 hours away 3 to 4 s. `save` keeps the step with its value, so a replay sets the same date wherever the picker opens.
 
+### When something lies over the target
+
+A `tap`, `type --into` or `clear` that names an element does not press what lies over it. Where another element that takes a touch covers the middle of the target, the touch goes to a part of the target that is clear. Where none is, the call fails and sends nothing:
+
+```
+$ phonedriver tap "Save"
+error: @e12 is under the Upgrade button
+hint: Scroll first: `phonedriver scroll down` moves the element out from under the Upgrade button.
+```
+
+Which of two elements is on top comes from Android's drawing order, or on an iOS Simulator from a hit test. A physical iPhone and a web page report neither: there the touch still moves off something that covers part of the target, and something that covers all of it is not told apart from something behind it. A tap at an `x,y` goes exactly there. Decision D951.
+
 ### When a tap finds nothing
 
 A `tap`, `type`, `scroll` or `check` whose target is not on the screen, or whose `@ref` is gone, answers with what the screen shows now, as lines against the screen the agent last saw, so the next call can use a ref from the error itself:
@@ -1129,7 +1141,7 @@ The label must equal the control's exactly (case, curly quotes and look-alike ch
 
 `phonedriver save` writes the orders in force (the session's, and its own `--expect`) onto each step of the file, so `replay` and `launch --path` meet the same interruptions the same way; a replay may also be given `--expect`. The dismissals themselves are not steps. Decision D152.
 
-Every tap an order makes is in the summary line, marked `(standing orders)`, and with `--json` in `dismissed`. It goes through the approval guard like any tap: a button that spends money or deletes is never tapped by an order, and the call returns the same question as a tap on it. Decisions D150 and D151.
+Every tap an order makes is in the summary line, marked `(standing orders)`, and with `--json` in `dismissed`. It goes through the approval guard like any tap: a button that spends money or deletes is never tapped by an order, and the call returns the same question as a tap on it. Where such a button may only lie over the order's own and which is on top cannot be told, the order taps nothing and asks nothing, and the summary says so (D952). Decisions D150 and D151.
 
 ### The request behind a tap
 
@@ -1329,8 +1341,8 @@ A tap that changed no line of the screen says why when the device shows it, on t
 ```
 $ phonedriver tap 180,230
 ok tapped at 180,230 · no change: @e9 there is disabled
-$ phonedriver tap "Covered"
-ok tapped @e10 "Covered" · no change: covered by @e11 "Cookie notice", which took the tap
+$ phonedriver tap 180,330
+ok tapped at 180,330 · no change: covered by @e11 "Cookie notice", which took the tap
 $ phonedriver tap "Canvas"
 ok tapped @e14 "Canvas" · no text change, pixels changed in @e14 (3,136 pt²)
 $ phonedriver tap "Dead"

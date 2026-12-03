@@ -19,6 +19,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import android.widget.FrameLayout;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -822,6 +823,29 @@ final class Screens {
         root.addView(ask);
         root.addView(result);
         return root;
+    }
+
+    /** Buttons with others laid over them: "Chat" over the middle of "Order 12", "Upgrade" over the whole of "Save". */
+    static View overlay(Activity a) {
+        FrameLayout root = new FrameLayout(a);
+        for (int i = 0; i < 3; i++) {
+            over(a, root, "Order " + (11 + i), 0, 40 + 120 * i, 0, 100);
+        }
+        over(a, root, "Chat", 90, 180, 90, 60);
+        over(a, root, "Save", 90, 440, 90, 50);
+        over(a, root, "Upgrade", 0, 425, 0, 80);
+        return root;
+    }
+
+    private static void over(Activity a, FrameLayout root, String name, int left, int top, int right, int height) {
+        Button button = new Button(a);
+        button.setText(name);
+        button.setAllCaps(false);
+        button.setOnClickListener(v -> Events.emit(Events.put(Events.event("overlay"), "name", name)));
+        float d = a.getResources().getDisplayMetrics().density;
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-1, (int) (height * d));
+        p.setMargins((int) (left * d), (int) (top * d), (int) (right * d), 0);
+        root.addView(button, p);
     }
 
     static View checkout(Activity a) {

@@ -9484,3 +9484,19 @@ A script found the versions, numbers, flags, file names and device names in the 
 **Not done.** `snapshot --source` is 20 ms faster than with the first D908 check, not back to before it: the listing shell call and one socket round trip remain before the tree read.
 
 **2026-12-03, compose timing merged.** `bash .context/v2/farm-test.sh ctime`: win-pc 2,900 passed, 0 failed (clippy workspace and no-android clean, SDK tools 4/0, sdk-ts 59/0, sdk-py 60); mini 2,511 passed, 0 failed, clippy clean; packaging 20/0; fmt clean. The translated READMEs now give the run counts the English one gives (three per job with phonedriver, two with the others).
+
+## hunt-ios round 22: a tap by name never lands on what lies over its target (D951, D952, 2026-12-03, branch v6/hunt-ios)
+
+Done. (1) A tap, long press, double tap, `type --into` or `clear` that names an element goes to a part of it clear of other elements that take a touch, or is refused naming the cover with a scroll hint (`core::aim`, D951). Android uses its drawing order; an iOS Simulator is asked with a hit test (`hit` in the SimIO helper) where there is none. (2) A standing order taps its own button or nothing, and never asks about another button (D952, after `roaming-fix`'s D926 finding). New testbed screens: `-tab overlay` on both platforms, `--es tab webtopscrolled` on Android.
+
+Evidence, all this session:
+- Red then green: with the new step disabled the three `daemon::` cover tests and `guard::a_tap_by_name_under_a_guarded_button_that_lies_over_it_never_reaches_the_button_unasked` failed; `guard::a_standing_order_taps_its_own_button_or_nothing_and_never_asks_about_another` answered `needs_approval` for `Place order` before the fix.
+- API 37 emulator, `-tab overlay`, app log: `tap "Order 12"` logged `Order 12`, `tap "Chat"` `Chat`, `tap "Order 13"` `Order 13`, `tap "Save"` was refused `is under the Upgrade button` and logged nothing; taps at the middles of `Order 12` and `Save` logged `Chat` and `Upgrade`.
+- iOS 26.5 Simulator, the same screen and the same results, read by the Simulator's reader and again by XCTest.
+- The header refusal of D941, live at last (API 37, `webtopscrolled`, the page lists `scrollable↑↓`): `tap` and `type --into` of a field under the header were refused `is under the page's bar`, nothing logged; after the hinted `scroll up`, `type --into` was verified and the page logged the text.
+- `verify-approval-guard`: all 14 breaks of `breaks.py` caught after D951; after D952 and the merge of `314cfcf6`, B1, B11, B12 and two hand breaks (D944's and D952's steps taken out) caught.
+- False refusals looked for: every element of the recorded screens, about 30 live Android screens (system apps, settings pages, testbed tabs) and iOS 26.5 apps with live hit tests. No refusal. The moves seen were off a link inside a Wikipedia paragraph, off an event over a Calendar hour row, inside a web page's bottom bar, and off a date dialog's buttons for Flutter's full-screen `Dismiss` barrier.
+- Whole runs on 84a823ab (merged v0.2.0 ba538dce): win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2901 passed, 0 failed, 111 ignored, both clippys, SDK tools 4, TypeScript 59, Python 60; Mac mini `-p phonedriver -p phonedriver-ios` 2511 passed, 0 failed, 124 ignored, `e2e_ios` 18/18 on iOS 26.5, clippy clean.
+- After merging v0.2.0 11aa1030 (compose timing, `hunt-android` round 9): win-pc again 2910 passed, 0 failed, 111 ignored, both clippys, SDK tools 4, TypeScript 59, Python 60. The Mac mini was not run on that tree (4.7 GB free after the run before).
+
+Not done: a physical iPhone, an iPad, landscape. D952 was not run on a device. On a physical iPhone and in web pages something that covers the whole target is still tapped (a payment or delete button there is asked about). Swipes and drags that start on an element are not moved. A blank part of a dialog over its barrier is not seen.

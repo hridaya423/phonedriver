@@ -45,6 +45,11 @@ impl Actor {
         found: Option<&Element>,
         at: Point,
     ) -> Result<Option<&'static str>, Error> {
+        if self.obeying
+            && let Some(e) = found
+        {
+            self.keep_to_the_order(s, e, at, &c.ask).await?;
+        }
         if c.approval == Some(Approval::Autonomous) {
             self.still_aimed(s, &[at], found, true).await?;
             return Ok(None);
@@ -54,7 +59,9 @@ impl Actor {
                 let now = self.screen_for_guard(s).await?;
                 match now.index_of(e.r#ref) {
                     Some(i) => guard::receiver(&now, &now.elements[i], &c.ask)
-                        .or_else(|| guard::lying_over(&now, i, at, &c.ask))
+                        .or_else(|| {
+                            guard::lying_over(&now, i, at, &c.ask).filter(|_| !self.obeying)
+                        })
                         .cloned(),
                     None => guard::guarded(e, &c.ask).map(|_| e.clone()),
                 }
@@ -67,6 +74,44 @@ impl Actor {
         };
         self.still_aimed(s, &[at], found, true).await?;
         self.guard_button(s, c, button).await
+    }
+
+    /// A standing order taps its own button or nothing: it is not sent where a payment or delete button may lie over
+    /// it, so no order ends in a question about a button it did not name (decision D952).
+    async fn keep_to_the_order(
+        &mut self,
+        s: &mut Session,
+        e: &Element,
+        at: Point,
+        ask: &[Category],
+    ) -> Result<(), Error> {
+        let now = self.screen_for_guard(s).await?;
+        let Some(i) = now.index_of(e.r#ref) else {
+            return Ok(());
+        };
+        let Some(over) = guard::lying_over(&now, i, at, ask) else {
+            return Ok(());
+        };
+        let screen = self.screen_size();
+        let behind = match now.index_of(over.r#ref).and_then(|j| now.above(j, i)) {
+            Some(above) => !above,
+            None if screen.w <= screen.h => self
+                .device()?
+                .hit(at)
+                .await?
+                .is_some_and(|frame| now.hit_is(i, frame)),
+            None => false,
+        };
+        if behind {
+            return Ok(());
+        }
+        Err(Error::Refused {
+            detail: format!(
+                "\"{}\" may lie over @{}, and which is on top cannot be told, so nothing was tapped",
+                over.label.as_deref().unwrap_or(over.role.name()),
+                e.r#ref
+            ),
+        })
     }
 
     /// Every other touch a verb sends (decision D104): a finger that goes down and lifts on a guarded element, or a

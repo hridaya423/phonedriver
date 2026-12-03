@@ -25,6 +25,7 @@
 //                                                          its middle find in it.
 //   {"op":"banner","x":200,"y":70}                         {"covered","frame":[x,y,w,h]}: whether a notification
 //                                                          banner covers the point, and its card
+//   {"op":"hit","x":200,"y":400}                           {"frame":[x,y,w,h]?}: the element a hit test finds there
 //   {"op":"status_bar"}                                    {"bottom","items"}: where SpringBoard's status bar ends, from
 //                                                          its elements found across the top of the screen held upright
 //   {"op":"screenshot"}                                    {"w","h","png_b64"}: the screen at one pixel per point.
@@ -442,6 +443,29 @@ static NSDictionary *PUBanner(NSDictionary *request)
              @"frame": @[@(f.origin.x), @(f.origin.y), @(f.size.width), @(f.size.height)]};
 }
 
+// The frame of the element of the frontmost app's screen a hit test finds at a point; no frame when it finds none.
+static NSDictionary *PUHit(NSDictionary *request)
+{
+    SEL hitTest = sel_registerName("objectAtPoint:displayId:bridgeDelegateToken:");
+    if (!PUTranslator || ![PUTranslator respondsToSelector:hitTest]) {
+        return @{@"ok": @NO, @"error": @"AXPTranslator lacks -objectAtPoint:displayId:bridgeDelegateToken:"};
+    }
+    NSNumber *x = request[@"x"], *y = request[@"y"];
+    if (![x isKindOfClass:NSNumber.class] || ![y isKindOfClass:NSNumber.class]) {
+        return @{@"ok": @NO, @"error": @"hit takes x and y"};
+    }
+    NSString *token = [NSUUID UUID].UUIDString;
+    id front = ((id (*)(id, SEL, unsigned, id))objc_msgSend)(
+        PUTranslator, sel_registerName("frontmostApplicationWithDisplayId:bridgeDelegateToken:"), 0, token);
+    if (!front) return @{@"ok": @YES};
+    id hit = ((id (*)(id, SEL, CGPoint, unsigned, id))objc_msgSend)(
+        PUTranslator, hitTest, CGPointMake(x.doubleValue, y.doubleValue), 0, token);
+    NSDictionary *a = hit ? PUAXAttributes(hit, token) : nil;
+    if (!a || ![a[@21] respondsToSelector:@selector(rectValue)]) return @{@"ok": @YES};
+    CGRect f = [a[@21] rectValue];
+    return @{@"ok": @YES, @"frame": @[@(f.origin.x), @(f.origin.y), @(f.size.width), @(f.size.height)]};
+}
+
 // SpringBoard's status bar: the elements with the status bar trait that a hit test finds 30, 60 and 90 points in from
 // each side (where the clock and the battery sit: the clock at x 50 to 98 on an iPhone 17 Pro, 25 to 65 on an iPad
 // Pro 11-inch), row by row down the top 52 points of the screen held upright until a row below them finds none, and
@@ -745,6 +769,8 @@ int main(int argc, const char *argv[])
                     answer = PUSetValue(request);
                 } else if ([request[@"op"] isEqual:@"banner"]) {
                     answer = PUBanner(request);
+                } else if ([request[@"op"] isEqual:@"hit"]) {
+                    answer = PUHit(request);
                 } else if ([request[@"op"] isEqual:@"status_bar"]) {
                     answer = PUStatusBar();
                 } else if ([request[@"op"] isEqual:@"screenshot"]) {
