@@ -9171,6 +9171,20 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Proof.** `map::tests::hiding_the_keyboard_taps_done_on_the_taller_bar_of_ios_27` with the observed bounds, red then green; live, `press hide-keyboard` closed it.
 
+## D877. The runner waits a moment after a banner leaves the tree (2026-12-03, amends D357)
+
+**Found** (iOS 27.0 Simulator, the testbed, a pushed banner over a text field at y 123). The runner waits for a banner over a touch to leave, and takes it as gone when its element is. The touch it then made was neither delivered to the app nor did it open the banner: `type --into` the field answered `NOT verified: shows no text` in 4 of 5 tries. Raw touches opened the banner up to 7.1 s after it appeared and reached the app from 7.7 s, with the banner seen blurred and leaving there.
+
+**Choice.** After a banner it waited for is gone from the tree, the runner waits 0.8 s more before it touches.
+
+**Rejected.** Reading the pixels under the banner until they hold still: the app under it may move. Tapping again when the field did not take focus: a tap that opened the banner would be made twice.
+
+**Cost.** 0.8 s on a touch that waited for a banner, nothing otherwise.
+
+**Proof.** Live, with the runner before and after: `type --into` pushed 1, 3 and 5 s after the banner: before, 2 of 3 lost the touch; after, 5 of 5 (1, 3, 5, 6 and 7 s) put the text in the field.
+
+**Limits.** Not measured on a physical iPhone or iOS 26.5. A check made while the banner is already leaving the tree finds no banner and does not wait.
+
 ## D861. A replay keeps the crash of a reply it turns into a failure or sends again (2026-12-03, corrects D835)
 
 **Found.** D835's limits said that a failed step `--heal` finds again drops its crash. That was not so: `--heal` asks about the saved control before the step runs, which is a read, and the step runs once. The loss was elsewhere. A step saved as changing the screen whose successful reply changed nothing became the failure `it changed nothing this time`, and the reply's `crashed`, which the daemon counts as said, went with it. A replay that stops at crashes (`bisect`, `dev`) then took it for a failed step. A tap sent again to a Simulator that had dropped it replaced the first reply the same way.

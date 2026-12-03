@@ -54,6 +54,10 @@ static CGPoint PUPortraitPoint(CGPoint p, long long orientation)
 // for the look at SpringBoard.
 static const CGFloat PUBannerZone = 200;
 static const NSTimeInterval PUBannerWait = 8;
+// The banner leaves the tree while it still takes touches: on an iOS 27.0 Simulator a tap made as soon as it was gone
+// from the tree neither opened it nor reached the app. A touch opened it 7.1 s after it appeared and reached the app
+// from 7.7 s.
+static const NSTimeInterval PUBannerLeaving = 0.8;
 
 static BOOL PUBannerCovers(CGPoint p)
 {
@@ -82,10 +86,12 @@ static BOOL PUClearOfBanner(NSArray *pointers, NSError **error)
         NSNumber *x = [first isKindOfClass:NSDictionary.class] ? first[@"x"] : nil, *y = [first isKindOfClass:NSDictionary.class] ? first[@"y"] : nil;
         if (![x isKindOfClass:NSNumber.class] || ![y isKindOfClass:NSNumber.class] || y.doubleValue > PUBannerZone) continue;
         CGPoint p = CGPointMake(x.doubleValue, y.doubleValue);
+        if (!PUBannerCovers(p)) continue;
         if (!PUSpinUntil(^BOOL { return !PUBannerCovers(p); }, PUBannerWait)) {
             if (error) *error = PUError(PURunnerErrorFailed, @"a notification banner covers this point and did not leave in 8 s; nothing was touched");
             return NO;
         }
+        [NSThread sleepForTimeInterval:PUBannerLeaving];
     }
     return YES;
 }

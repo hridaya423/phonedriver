@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A touch under a leaving iOS banner is no longer lost** (D877): the runner touched as soon as the banner was gone from the tree, while iOS 27 still took the touch, so a `type --into` a field under it typed nothing.
 - **Text no longer goes into the wrong field** (D851, D852): `type --into` a field half under an iPhone Simulator's status bar replaced the text of the field that had focus and answered `verified`, and `type --into` a field under the keyboard pressed a key into it. A tap now lands below the status bar, a field under the keyboard is uncovered first, and a web field that does not take focus is refused with nothing typed.
 - **`press hide-keyboard` closes Safari's keyboard on iOS 27** (D876).
 - **An iOS 27 Simulator read right after it boots stays on the fast reads** (D850): asked too early, its accessibility translator named no app in front until the next boot, and every session read through XCTest, about 25 s before the first reply. phonedriver now restarts the Simulator process that answers it (`CoreSimulatorBridge`) and reads again.
