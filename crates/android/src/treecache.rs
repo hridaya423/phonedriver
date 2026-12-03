@@ -20,6 +20,7 @@ pub(crate) struct TreeMemo {
     held: Mutex<Option<Arc<Held>>>,
     looking: AtomicBool,
     acted: AtomicBool,
+    walk_once: AtomicBool,
     remarks: Mutex<Vec<String>>,
 }
 
@@ -90,13 +91,14 @@ impl TreeMemo {
         self.held.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// A call that can act may have changed what nothing on the device will announce, so the next call that looks
-    /// starts from no held tree (decision D640).
+    /// A call that can act may have changed what nothing on the device will announce, so the next call that looks has
+    /// its reads walked until one is answered (decisions D640, D1102). They still name the tree held, so the answer
+    /// can be `same` or a patch.
     pub(crate) fn call_begins(&self, only_looks: bool) {
         if !only_looks {
             self.acted.store(true, Ordering::SeqCst);
         } else if self.acted.swap(false, Ordering::SeqCst) {
-            *self.held.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            self.walk_once.store(true, Ordering::SeqCst);
         }
         self.looking.store(only_looks, Ordering::SeqCst);
     }
@@ -112,7 +114,7 @@ impl TreeMemo {
         if let Some(held) = held {
             request["have"] = held.generation.into();
         }
-        if !self.looking.load(Ordering::SeqCst) {
+        if !self.looking.load(Ordering::SeqCst) || self.walk_once.load(Ordering::SeqCst) {
             request["fresh"] = true.into();
         }
         if auditing() {
@@ -133,6 +135,7 @@ impl TreeMemo {
         let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
         match taken {
             Ok((tree, new)) => {
+                self.walk_once.store(false, Ordering::SeqCst);
                 if let Some(new) = new
                     && held.as_ref().is_none_or(|h| h.generation < new.generation)
                 {
@@ -344,9 +347,12 @@ mod tests {
         memo.call_begins(true);
         assert_eq!(
             asked(&memo),
-            json!({"op": "tree"}),
-            "after a call that acted"
+            json!({"op": "tree", "have": 4, "fresh": true}),
+            "the first read after a call that acted is walked, and may come as a patch of the tree held"
         );
+        memo.accept(memo.held(), &json!({"gen": 4, "same": true}), 2.0)
+            .unwrap();
+        assert_eq!(asked(&memo), json!({"op": "tree", "have": 4}));
     }
 
     #[test]

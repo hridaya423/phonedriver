@@ -10585,3 +10585,30 @@ A failed `assert` (exit 6) ended `diff-builds` with `step 4 of 6 failed` and no 
 
 **Limits.** Frames that arrive together are fed at the time they arrive, as before; their own times on the device are not used. iOS devices keep the same 128 frames.
 
+
+## D1102. The first look after an acting call is walked, and still names the tree held (2026-12-03, amends D640)
+
+**Choice.** D640 had the first call that only looks, after a call that could act, name no tree held, so its first read came back as a whole tree. It now names the tree held and carries `fresh` until a read is answered: the agent walks, as it did, and answers `same` or a patch against the tree both sides hold instead of the whole tree. A change made past the agent is still read, because the read is walked.
+
+**Proof.** `phonedriver-android treecache::tests::a_read_may_rest_on_an_earlier_walk_only_while_a_call_that_looks_runs`, red on the old code (`{"op": "tree"}` where `{"op": "tree", "have": 4, "fresh": true}` was asked), then green.
+
+**Limits.** A walk that differs from the held tree with no stir counted since makes the agent wait 250 ms to judge a silent change (D637), as every read of an acting call already could.
+
+
+## D1103. Smaller costs on the frame and tree paths (2026-12-03)
+
+**Choice.** Behaviour is unchanged; each is covered by the tests named.
+- `FrameStore::thumb` sums an upright frame row by row (one pass over the luma plane in memory order) instead of tile by tile, and an upright or turned frame is chosen once per frame, not per row. The frame's number and thumbnail are swapped under the store's lock; the change against the previous thumbnail is measured after it is let go (`frame_store::tests`, `video` tests).
+- `Picture::differs_from` and `Tracker::drawn_at` walk the columns and rows a region covers instead of filling a whole-screen `Cells` for it (`motion::tests::a_region_counts_the_samples_it_covers_as_cells_of_the_rect_do`, a property against `Cells::of_rect`). `Frozen::take` marks the regions a frame touched in a fixed array of 16. Whether a sweeping region rested between two changes is a binary search in the times of the frames that left it alone, made once per region, instead of a scan of every frame for every pair of changes.
+- An Android tree reply is parsed from the JSON already read (`RawTree::from_android_value`), not written out and parsed again (`raw::tests::a_reply_read_as_json_parses_as_its_text_does`, every Android fixture). A request frame is written into one buffer.
+- The agent reads the display's size once per walk, not once in `TreeCache` and again in `Accessibility.tree`.
+
+**Not changed, and why.**
+- `reason()`'s tree read after a tap that changed nothing (act.rs): the tree the reply was rendered from is kept only with secret text cut (`without_cut_heads`), and nothing records which frame it was read after, so reusing it needs new bookkeeping to save one walk on a dead tap.
+- `Held` keeping an `Arc<RawTree>`: `Device::tree` returns an owned tree, so a `same` still clones it once.
+- Chroma copied only on demand (`h264.rs`, `vt.rs`): a screenshot reads the newest frame's chroma and the decoder overwrites its own buffer at the next picture, so the planes are copied for every frame that can become the newest. The copy is half the luma's size.
+- MP4 writes off the reader task (`stream.rs`): they happen only while `record` runs, a frame at a time; no stall was seen.
+- `TextInput`'s second `focusedInput` reads: each is the check of D517 right before a send (after the clip is set, before the select-all), not a repeat.
+- No finger file for short taps (`Input.java`, D743): an agent ended between a tap's DOWN and UP leaves every later gesture refused, however short the tap.
+- Caching the navigation settings with a `ContentObserver` (`DeviceState.navigation`): three settings reads per changed walk, about a millisecond, against a hidden API that differs between Android 8 and 17 and was not tried on either.
+

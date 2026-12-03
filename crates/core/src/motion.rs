@@ -43,15 +43,9 @@ impl Cells {
     }
 
     pub fn fill(&mut self, r: Rect) {
-        let s = self.sample_pt;
-        let at = |pt: f32, end: bool, max: usize| {
-            let n = pt / s;
-            ((if end { n.ceil() } else { n.floor() }).max(0.0) as usize).min(max)
-        };
-        let (c0, c1) = (at(r.x, false, self.cols), at(r.x + r.w, true, self.cols));
-        let (r0, r1) = (at(r.y, false, self.rows), at(r.y + r.h, true, self.rows));
-        for row in r0..r1 {
-            for col in c0..c1 {
+        let span = Span::of(self.cols, self.rows, self.sample_pt, r);
+        for row in span.rows.clone() {
+            for col in span.cols.clone() {
                 self.set(col, row);
             }
         }
@@ -114,6 +108,38 @@ impl std::fmt::Debug for Cells {
     }
 }
 
+/// The columns and rows of samples a rectangle in points covers, as `Cells::fill` sets them.
+#[derive(Debug, Clone, PartialEq)]
+struct Span {
+    cols: std::ops::Range<usize>,
+    rows: std::ops::Range<usize>,
+    width: usize,
+}
+
+impl Span {
+    fn of(cols: usize, rows: usize, sample_pt: f32, r: Rect) -> Span {
+        let at = |pt: f32, end: bool, max: usize| {
+            let n = pt / sample_pt;
+            ((if end { n.ceil() } else { n.floor() }).max(0.0) as usize).min(max)
+        };
+        Span {
+            cols: at(r.x, false, cols)..at(r.x + r.w, true, cols),
+            rows: at(r.y, false, rows)..at(r.y + r.h, true, rows),
+            width: cols,
+        }
+    }
+
+    fn has(&self, i: usize) -> bool {
+        self.cols.contains(&(i % self.width)) && self.rows.contains(&(i / self.width))
+    }
+
+    fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.rows
+            .clone()
+            .flat_map(move |row| self.cols.clone().map(move |col| row * self.width + col))
+    }
+}
+
 /// A sample counts as changed when its mean luma moves by more than this many levels (architecture 4.6).
 pub const CHANGED_LEVELS: u8 = 12;
 
@@ -146,9 +172,9 @@ impl Picture {
         {
             return None;
         }
-        let mine = Cells::of_rect(self.cols, self.rows, self.sample_pt, region);
-        let changed = (0..n)
-            .filter(|&i| mine.has(i) && before.luma[i].abs_diff(self.luma[i]) > CHANGED_LEVELS)
+        let changed = Span::of(self.cols, self.rows, self.sample_pt, region)
+            .indices()
+            .filter(|&i| before.luma[i].abs_diff(self.luma[i]) > CHANGED_LEVELS)
             .count();
         Some(changed as f32 * self.sample_pt * self.sample_pt)
     }
@@ -332,7 +358,7 @@ impl Tracker {
         if base.luma.len() != n || now.luma.len() != n || st.last.len() != n {
             return None;
         }
-        let mine = Cells::of_rect(st.cols, st.rows, st.sample_pt, region);
+        let mine = Span::of(st.cols, st.rows, st.sample_pt, region);
         let ambient = |i: usize| {
             st.frozen
                 .as_ref()
@@ -504,27 +530,17 @@ impl State {
             (c0, r0) = (c0.min(i % cols), r0.min(i / cols));
             (c1, r1) = (c1.max(i % cols), r1.max(i / cols));
         }
-        let area = [c0, r0, c1, r1];
-        lasts.last().is_some_and(|l| !self.paused(area, *l, now))
+        let rests: Vec<u32> = self
+            .frames
+            .iter()
+            .filter(|(_, _, b)| {
+                b.is_none_or(|[bc0, br0, bc1, br1]| bc1 < c0 || bc0 > c1 || br1 < r0 || br0 > r1)
+            })
+            .map(|(t, _, _)| *t)
+            .collect();
+        lasts.last().is_some_and(|l| !paused(&rests, *l, now))
             && lasts[lasts.len() - 1] - lasts[0] >= HELD
-            && lasts.windows(2).all(|w| !self.paused(area, w[0], w[1]))
-    }
-
-    /// Whether the region (`area`, its box in samples) rested between two of its changes: a frame came more than
-    /// `RUN_GAP` after the first and changed nothing inside the box, or the two are further apart than `BASELINE`. A
-    /// gap with no such frame in it is the stream's, not the sweep's: the API 37 emulator showed a shimmer at about 8
-    /// frames a second, with single gaps of 300 to 900 ms between the frames that touched it (D197).
-    fn paused(&self, area: [usize; 4], from: u32, to: u32) -> bool {
-        let [c0, r0, c1, r1] = area;
-        let outside = |b: &Option<[usize; 4]>| {
-            b.is_none_or(|[bc0, br0, bc1, br1]| bc1 < c0 || bc0 > c1 || br1 < r0 || br0 > r1)
-        };
-        to - from > BASELINE
-            || (to - from > RUN_GAP
-                && self
-                    .frames
-                    .iter()
-                    .any(|(t, _, b)| *t > from + RUN_GAP && *t < to && outside(b)))
+            && lasts.windows(2).all(|w| !paused(&rests, w[0], w[1]))
     }
 
     fn freeze(&self, now: u32) -> Option<Frozen> {
@@ -606,6 +622,15 @@ impl State {
     }
 }
 
+/// Whether a region rested between two of its changes: a frame came more than `RUN_GAP` after the first and changed
+/// nothing inside the region (`rests`, the times of those frames in order), or the two are further apart than
+/// `BASELINE`. A gap with no such frame in it is the stream's, not the sweep's: the API 37 emulator showed a shimmer at
+/// about 8 frames a second, with single gaps of 300 to 900 ms between the frames that touched it (D197).
+fn paused(rests: &[u32], from: u32, to: u32) -> bool {
+    let after = rests.partition_point(|&t| t <= from + RUN_GAP);
+    to - from > BASELINE || (to - from > RUN_GAP && rests.get(after).is_some_and(|&t| t < to))
+}
+
 impl Frozen {
     fn take(&mut self, changed: &Cells, at: u32, sample_pt: f32) {
         if self.inside.len() != changed.cols * changed.rows {
@@ -613,7 +638,7 @@ impl Frozen {
         }
         let cols = changed.cols;
         let mut inside_n = 0;
-        let mut hit = vec![false; self.regions.len()];
+        let mut hit = [false; MAX_REGIONS];
         for i in changed.ones() {
             let region = self.inside[i];
             if region != u16::MAX {
@@ -633,7 +658,7 @@ impl Frozen {
                 r1 = r1.max(r + 1);
             }
         }
-        for (k, h) in hit.into_iter().enumerate() {
+        for (k, h) in hit.into_iter().take(self.regions.len()).enumerate() {
             if h {
                 self.moved[k] = Some(at);
             }
@@ -679,6 +704,27 @@ mod tests {
             c.fill(*r);
         }
         c
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn a_region_counts_the_samples_it_covers_as_cells_of_the_rect_do(
+            before in proptest::collection::vec(proptest::prelude::any::<u8>(), 12 * 9),
+            after in proptest::collection::vec(proptest::prelude::any::<u8>(), 12 * 9),
+            x in -20f32..60.0, y in -20f32..45.0, w in 0f32..70.0, h in 0f32..50.0,
+        ) {
+            let picture = |luma: Vec<u8>| Picture { cols: 12, rows: 9, sample_pt: 4.0, luma };
+            let (a, b) = (picture(before), picture(after));
+            let region = rect(x, y, w, h);
+            let mine = Cells::of_rect(12, 9, 4.0, region);
+            let naive = (0..12 * 9)
+                .filter(|&i| mine.has(i) && a.luma[i].abs_diff(b.luma[i]) > CHANGED_LEVELS)
+                .count() as f32
+                * 16.0;
+            proptest::prop_assert_eq!(b.differs_from(&a, region), Some(naive));
+            let span = Span::of(12, 9, 4.0, region);
+            proptest::prop_assert!((0..12 * 9).all(|i| span.has(i) == mine.has(i)));
+        }
     }
 
     #[test]
