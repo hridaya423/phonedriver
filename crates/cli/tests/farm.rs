@@ -900,24 +900,35 @@ async fn every_command_either_reaches_a_hosts_device_or_says_to_run_it_on_the_ho
         ("drain", &["com.example", "--begin"]),
         ("routes", &["com.example"]),
     ];
+    let more: &[(&str, &[&str])] = &[
+        ("checkpoint", &["rewind", "home"]),
+        ("sensor", &["camera", "clear"]),
+        ("sensor", &["location", "-33.86,151.20"]),
+        ("store-shots", &["mark", "home"]),
+        ("bug", &["--html"]),
+    ];
     let mut wrong = Vec::new();
-    for command in &commands {
+    let listed = commands.iter().map(|c| (*c, None));
+    let again = more.iter().map(|(c, a)| (*c, Some(*a)));
+    for (command, given) in listed.chain(again) {
+        let command = &command;
         let refused = REFUSED.contains(command);
-        let args: &[&str] = match runs.iter().find(|(n, _)| n == command) {
-            Some((_, a)) => a,
-            None if refused => match *command {
-                "ios" => &["setup"],
-                "wifi" => &["on"],
-                _ => &[],
-            },
-            None if NAMES_NO_DEVICE.contains(command) => continue,
-            None => {
-                wrong.push(format!(
-                    "{command}: not listed; say whether it reaches a host"
-                ));
-                continue;
-            }
-        };
+        let args: &[&str] =
+            match given.or_else(|| runs.iter().find(|(n, _)| n == command).map(|(_, a)| *a)) {
+                Some(a) => a,
+                None if refused => match *command {
+                    "ios" => &["setup"],
+                    "wifi" => &["on"],
+                    _ => &[],
+                },
+                None if NAMES_NO_DEVICE.contains(command) => continue,
+                None => {
+                    wrong.push(format!(
+                        "{command}: not listed; say whether it reaches a host"
+                    ));
+                    continue;
+                }
+            };
         let mut c = std::process::Command::new(assert_cmd::cargo::cargo_bin("phonedriver"));
         c.current_dir(scratch.path())
             .env("HOME", scratch.path())
