@@ -9536,6 +9536,16 @@ Whole runs on `c82aa21b` (D950 with local v0.2.0 `895a7bde` merged): win-pc `-p 
 - **Left on the Honor X8:** the updated testbed, the Settings search history entry named above, and probably test strings in the keyboard's clipboard suggestions. Daemon stopped, agent jar and its two marker files removed, home screen in front, upright.
 - **Gates for D939** (win-pc): `cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0; the same for `-p phonedriver --no-default-features` exit 0; `cargo test --locked -p phonedriver-android --lib` 244 passed, 0 failed, 1 ignored; `cargo fmt --all --check` clean. No whole run here.
 
+## 2026-12-03: hunt-android round 10 (emulator-5562, API 37)
+
+- **Compose `snapshot --source`** (testbed `compose`, `treecompose`; build of v0.2.0 `11aa1030`): lines held with a focused field, after typing, after a scroll and across a recomposition. No fault seen.
+- **`--append` to a focused field (D947)** on a local page in Chrome: textarea, contenteditable, email, `maxlength`, emoji, a reformatting field and an empty field with a hint all took the text after their last character.
+- **Covered elements (D951)** (build of `bff2ede8`): 127 taps by ref on 25 testbed tabs and 22 on the Flutter and React Native testbeds, then taps by name on those two and 7 tabs. The refusals were the guard's and the covered buttons the testbed plants, apart from two script errors (refs and switch values that were gone or not names). A Settings sweep was not valid (the script left Settings on its search) and says nothing.
+- **Chrome number input:** `type` answers `NOT verified` with the label as the field's text while the page logs the typed value. The same on 0.1.8, so not new in 0.2.0. Written as a limit; not fixed.
+- Also seen, not chased: a `type` with no target into a field whose caret is not at the end lands at the caret and answers `NOT verified`.
+- emulator-5562 left `adb devices` while it was being tidied, with no crash record; restarted with `pdv2 emu restart`.
+
+
 ## hunt-ios round 23: popups close by name; D952 run live (D953, 2026-12-03, branch v7/hunt-ios)
 
 Done. (1) `tap "dismiss popup"` on an iOS sheet or popover goes to the far left edge, above or below what the popup lists (`core::aim::beside_popup`, D953); it aimed at the middle and the popup stayed. (2) The hint for a covered target says to close the cover where nothing scrolls. New testbed screen: iOS `-tab offers`.
