@@ -3,12 +3,47 @@
 
 use std::future::Future;
 
-use phonedriver_core::fault::{Faults, Kind};
+use phonedriver_core::error::STOPPED_ANSWERING;
+use phonedriver_core::fault::{Fault, Faults, Kind};
 
 use super::*;
 
 /// How long a fault no reply could say stays worth saying.
 const UNSAID: Duration = Duration::from_secs(60);
+
+fn kept(began: Instant) -> Instant {
+    Instant::now().checked_sub(UNSAID).unwrap_or(began)
+}
+
+fn crashed(fault: &Fault, began: Instant) -> Crashed {
+    Crashed {
+        app: fault.app.0.clone(),
+        not_responding: fault.kind == Kind::NotResponding,
+        earlier: fault.at < began,
+        what: fault.what.clone(),
+    }
+}
+
+/// Why nothing more of a call is read or sent after the app it works on stopped answering: a read of it does not
+/// return until the app answers.
+pub(super) fn left_unread(c: &Crashed) -> Error {
+    Error::Refused {
+        detail: format!(
+            "{} {STOPPED_ANSWERING} during this call, so nothing more of it was read or sent: {}",
+            c.app, c.what
+        ),
+    }
+}
+
+/// Puts the fault a failed step's reply has to say into that step's error.
+pub(super) fn into_error(error: &mut Value, c: &Crashed, simulator: bool) {
+    if let Some(data) = error["data"].as_object_mut() {
+        data.insert("fault".into(), json!(c));
+        if simulator {
+            data.insert("simulator".into(), json!(true));
+        }
+    }
+}
 
 impl Actor {
     fn faults(&self) -> Option<watch::Receiver<Faults>> {
@@ -25,24 +60,79 @@ impl Actor {
         })
     }
 
-    /// What was pushed of `app` that no reply has said: its newest crash, else that it stopped answering. Everything
-    /// heard by now counts as said, whatever its app.
-    pub(super) fn unsaid_fault(&mut self, app: Option<&str>, began: Instant) -> Option<Crashed> {
-        let now = Instant::now();
-        let said = self.faults_said.replace(now);
+    /// What was pushed that no reply has said of the first of `apps` that has any: its newest crash, else that it
+    /// stopped answering. Asking does not say it: [`Actor::said`] does, once a reply holds it.
+    pub(super) fn unsaid_fault(&self, apps: &[String], began: Instant) -> Option<Crashed> {
         let faults = self.faults()?;
         let faults = faults.borrow();
-        let app = AppId(app?.to_string());
-        let kept = now.checked_sub(UNSAID).unwrap_or(began);
-        let after = said.map_or(kept, |s| s.max(kept));
-        let newest = |kind| faults.of(&app, after).rfind(|f| f.kind == kind);
-        let fault = newest(Kind::Crashed).or_else(|| newest(Kind::NotResponding))?;
-        Some(Crashed {
-            app: app.0.clone(),
-            not_responding: fault.kind == Kind::NotResponding,
-            earlier: fault.at < began,
-            what: fault.what.clone(),
+        let after = kept(began);
+        apps.iter().find_map(|app| {
+            let app = AppId(app.clone());
+            let newest = |kind| {
+                faults
+                    .of(&app, after)
+                    .rfind(|f| f.kind == kind && !self.faults_said.contains(f))
+            };
+            let fault = newest(Kind::Crashed).or_else(|| newest(Kind::NotResponding))?;
+            Some(crashed(fault, began))
         })
+    }
+
+    /// A reply holds `c`, so no later one says it. One of the call that began at `since` also stands for what is pushed
+    /// of it since then, as when the log named a crash that the device pushed too.
+    pub(super) fn said(&mut self, c: &Crashed, since: Instant) {
+        let Some(faults) = self.faults() else {
+            return;
+        };
+        let after = kept(since);
+        let kind = match c.not_responding {
+            true => Kind::NotResponding,
+            false => Kind::Crashed,
+        };
+        let app = AppId(c.app.clone());
+        let held: Vec<Fault> = faults
+            .borrow()
+            .of(&app, after)
+            .filter(|f| f.kind == kind && (f.what == c.what || !c.earlier && f.at >= since))
+            .cloned()
+            .collect();
+        self.faults_said.retain(|f| f.at > after);
+        self.faults_said.extend(held);
+    }
+
+    /// The faults heard of a batch's apps since it began that no step's reply has said, each with the step it belongs
+    /// to: the last that had begun by then and asked after that app. Crashes first.
+    pub(super) fn heard_late(
+        &self,
+        steps: &[(Vec<String>, Instant)],
+        began: Instant,
+    ) -> Vec<(usize, Crashed)> {
+        let Some(faults) = self.faults() else {
+            return Vec::new();
+        };
+        let faults = faults.borrow();
+        let mut apps: Vec<&String> = steps.iter().flat_map(|(apps, _)| apps).collect();
+        apps.sort();
+        apps.dedup();
+        let mut late: Vec<(usize, Crashed)> = apps
+            .into_iter()
+            .flat_map(|app| {
+                let id = AppId(app.clone());
+                faults
+                    .of(&id, began)
+                    .filter(|f| !self.faults_said.contains(f))
+                    .filter_map(|f| {
+                        let step = steps
+                            .iter()
+                            .rposition(|(apps, at)| *at <= f.at && apps.contains(app))
+                            .or_else(|| steps.iter().position(|(apps, _)| apps.contains(app)))?;
+                        Some((step, crashed(f, steps[step].1)))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        late.sort_by_key(|(_, c)| c.not_responding);
+        late
     }
 
     /// Resolves with what Android was waiting for once the device says `app` stopped answering, from now on. Never

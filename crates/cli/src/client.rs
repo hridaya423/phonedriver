@@ -107,6 +107,17 @@ impl Failure {
         }
     }
 
+    /// The app that crashed or stopped answering, in the lines a reply says it with, when this failure is the reply
+    /// that does (decision D835).
+    pub fn fault(&self) -> Option<String> {
+        let Failure::Rpc(e) = self else { return None };
+        let crashed = serde_json::from_value(e.data.get("fault")?.clone()).ok()?;
+        Some(crate::commands::fault_lines(
+            &crashed,
+            e.data["simulator"] == true,
+        ))
+    }
+
     /// The screen a failed action came back with, under the heading a failed batch uses.
     pub fn screen(&self) -> Option<String> {
         let Failure::Rpc(e) = self else { return None };

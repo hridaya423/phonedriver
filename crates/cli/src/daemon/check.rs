@@ -10,6 +10,8 @@ use phonedriver_core::text::fold;
 pub struct Reading {
     pub name: String,
     pub value: Option<String>,
+    /// The device cut `value`, which ends with `…`.
+    pub cut: bool,
     /// The label a value was cut from (`Last tap: b4` for `b4`), which an `--equals` may be given whole.
     pub whole: Option<String>,
 }
@@ -46,7 +48,11 @@ impl Reading {
     /// The value equals `expected` once both are folded (case, width, typographic quotes) and their runs of spaces
     /// are one space.
     pub fn equals(&self, expected: &str) -> bool {
-        [self.value.as_deref(), self.whole.as_deref()]
+        let value = self.value.as_deref().map(|v| match v.strip_suffix('…') {
+            Some(read) if self.cut => read,
+            _ => v,
+        });
+        [value, self.whole.as_deref()]
             .into_iter()
             .flatten()
             .any(|v| plain(v) == plain(expected))
@@ -101,7 +107,13 @@ pub fn read(now: &Rendered, i: usize, asked: Option<&str>) -> Result<Reading, &'
             Beside::Nothing => neighbour(now, i).map(|n| n.to_string()),
         },
     };
-    Ok(Reading { name, value, whole })
+    let cut = e.state.contains(ElementState::CUT) && value == e.value;
+    Ok(Reading {
+        name,
+        value,
+        cut,
+        whole,
+    })
 }
 
 /// Of elements that answer to one text and sit inside one another (a settings row and the switch in it), the one a

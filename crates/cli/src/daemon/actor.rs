@@ -15,6 +15,7 @@ use phonedriver_core::device::{
 use phonedriver_core::diff::{Change, DiffOrFull, Field, diff, drop_echo, drop_set};
 use phonedriver_core::element::{Actions, Element, ElementState, Ref, Role, Source};
 use phonedriver_core::error::{Category, Direction, Error, Op, ScrollEnd, UserAction};
+use phonedriver_core::fault::Fault;
 use phonedriver_core::geometry::{Point, Rect, Size};
 use phonedriver_core::gesture;
 use phonedriver_core::network::LogWait;
@@ -481,7 +482,10 @@ pub fn spawn(
         window_heard_at: Vec::new(),
         power_heard: false,
         working_on: None,
-        faults_said: None,
+        faults_said: Vec::new(),
+        asked: Vec::new(),
+        owed: None,
+        stuck: None,
         apps: Arc::default(),
         reshaped: None,
         leaving: None,
@@ -740,8 +744,14 @@ struct Actor {
     power_heard: bool,
     /// The app the action in hand is on, whose ANR ends the wait for its reply.
     working_on: Option<String>,
-    /// Up to when the pushed crashes and ANRs have been said in a reply (decision D682).
-    faults_said: Option<Instant>,
+    /// The pushed faults a reply has held (decision D835).
+    faults_said: Vec<Fault>,
+    /// The apps the last action asked about: the one in front before it, the one it launched, the one in front after.
+    asked: Vec<String>,
+    /// What the failed action just run has to say of a crash, for the reply that prints the failure.
+    owed: Option<Crashed>,
+    /// The app of this call that was declared unanswering: nothing more of its screen is read (decision D834).
+    stuck: Option<Crashed>,
     /// The apps this connection's device listed, kept for names it holds exactly (`app_named`). The list read at
     /// connect for the header's app names fills it.
     apps: Arc<std::sync::Mutex<Option<Vec<App>>>>,
@@ -1251,6 +1261,7 @@ impl Actor {
         display: DisplayMode,
         call: Call,
     ) -> Result<Value, Error> {
+        self.stuck = None;
         if matches!(call, Call::ProfileEnd) {
             let mut reply = json!({});
             self.end_profile(&mut reply).await;
@@ -1594,8 +1605,19 @@ impl Actor {
                     .perf_begin(asks_perf(&p.expect), Some(&p.action))
                     .await?;
                 let mut done = match self.act(s, p).await {
-                    Ok(done) => done,
-                    Err(e) => return Err(self.with_screen(s, e).await),
+                    Ok(done) => {
+                        if let Some(c) = &done.crashed {
+                            self.said(c, began);
+                        }
+                        done
+                    }
+                    Err(e) => {
+                        if let Some(c) = self.owed.take() {
+                            self.said(&c, began);
+                            self.settles.push(json!({"fault": c}));
+                        }
+                        return Err(self.with_screen(s, e).await);
+                    }
                 };
                 done.observation.empty = nothing_to_act_on(s);
                 let mut reply = self.with_requests(s, to_value(done), began, all).await;
@@ -2444,7 +2466,7 @@ fn approved_summary(summary: String, note: Option<&str>) -> String {
 fn field_shows(now: Option<&Rendered>, field: Option<Ref>, text: &str) -> bool {
     now.zip(field)
         .and_then(|(n, r)| n.index_of(r).map(|i| &n.elements[i]))
-        .is_none_or(|e| e.value.as_deref().unwrap_or_default() == text)
+        .is_none_or(|e| e.value_read().unwrap_or_default() == text)
 }
 
 /// The field offers to have its text set and is not in a web page, whose fields keep paste and keys.

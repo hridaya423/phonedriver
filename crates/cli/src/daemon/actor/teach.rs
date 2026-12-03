@@ -72,6 +72,8 @@ struct Typing {
     into: Target,
     secret: bool,
     value: String,
+    /// The device cut the value, so what was typed is not known whole.
+    cut: bool,
     label: String,
     on: Rendered,
 }
@@ -612,7 +614,7 @@ impl Actor {
                 .is_some_and(|t| t.field == typing.field);
             if same {
                 if let Some(t) = self.teaching.as_mut().and_then(|t| t.typing.as_mut()) {
-                    t.value = typing.value;
+                    (t.value, t.cut) = (typing.value, typing.cut);
                 }
             } else {
                 self.flush_typing(None);
@@ -672,7 +674,7 @@ impl Actor {
             )
         } else {
             let name = blank_name(&typing.label, &mut t.blanks);
-            let text = if typing.value.contains("}}") {
+            let text = if typing.cut || typing.value.contains("}}") {
                 format!("{{{{{name}}}}}")
             } else {
                 format!("{{{{{name}:{}}}}}", typing.value)
@@ -728,6 +730,7 @@ fn typed_into(s: &Session, before: &Screen, after: &Screen) -> Vec<Typing> {
                 } else {
                     e.value.clone().unwrap_or_default()
                 },
+                cut: e.state.contains(ElementState::CUT),
                 label: was
                     .label
                     .clone()

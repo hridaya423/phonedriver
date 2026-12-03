@@ -757,12 +757,12 @@ impl Device for AndroidDevice {
         self.zones.get(key, read, self.density).await
     }
 
-    async fn toasts(&self) -> Vec<Rect> {
+    async fn overlays(&self) -> Vec<(&'static str, Rect)> {
         if self.hidden_display.is_some() {
             return Vec::new();
         }
         match self.adb.shell(&self.serial, "dumpsys window windows").await {
-            Ok(out) => crate::toasts::parse(&out.stdout_text(), self.density),
+            Ok(out) => crate::overlays::parse(&out.stdout_text(), self.density),
             Err(_) => Vec::new(),
         }
     }

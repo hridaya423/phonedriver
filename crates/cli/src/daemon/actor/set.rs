@@ -179,7 +179,20 @@ impl Actor {
                     if let Some(acted) = acted {
                         last = Some(acted);
                     }
-                    if !orders.orders.is_empty() {
+                    if let (Some(c), Some(next)) = (self.stuck.clone(), fields.get(i + 1)) {
+                        done.push(field);
+                        stopped = Some(StepFailure {
+                            step: i + 2,
+                            error: faults::left_unread(&c).to_rpc(),
+                            set: Some(SetStop {
+                                done: done.clone(),
+                                field: name(&next.field),
+                                not_tried: fields[i + 2..].iter().map(|f| name(&f.field)).collect(),
+                            }),
+                        });
+                        break;
+                    }
+                    if !orders.orders.is_empty() && self.stuck.is_none() {
                         orders.next = fields.get(i + 1).map(|f| f.field.clone());
                         match self.between_fields(s, &orders, toggled).await {
                             Ok((dismissed, acted)) => {
@@ -270,6 +283,9 @@ impl Actor {
     }
 
     async fn set_read(&mut self, s: &mut Session) -> Result<Rendered, Error> {
+        if let Some(c) = &self.stuck {
+            return Err(faults::left_unread(c));
+        }
         let t = Instant::now();
         let now = self.fresh(s).await;
         self.lap("set_read", t);
@@ -414,8 +430,8 @@ impl Actor {
         if let Some(held) = field
             .as_ref()
             .filter(|e| !secure && !is_secure(e))
-            .and_then(|e| e.value.clone().or(Some(String::new())))
-            .filter(|held| *held == f.value)
+            .filter(|e| e.value_read().unwrap_or_default() == f.value)
+            .map(|e| e.value.clone().unwrap_or_default())
         {
             let result = FieldResult {
                 field: label.to_string(),
@@ -916,6 +932,7 @@ impl Actor {
             check::Reading {
                 name: String::new(),
                 value: Some(shown.to_string()),
+                cut: false,
                 whole: None,
             }
             .equals(&f.value)
