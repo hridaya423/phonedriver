@@ -298,6 +298,7 @@ async fn dev_lands_back_on_the_edited_screen_after_each_build_and_says_what_chan
         crash: Some(
             "java.lang.NullPointerException: no cart at com.example.Cart.onPay(Cart.kt:88)".into(),
         ),
+        pid: None,
     });
     tokio::task::block_in_place(|| build(&at, &[b"build 3"], Duration::ZERO));
     let third = tokio::task::block_in_place(|| dev.until("crashed"));
@@ -312,6 +313,7 @@ async fn dev_lands_back_on_the_edited_screen_after_each_build_and_says_what_chan
     shop.fake.answer_logs(LogReply {
         text: String::new(),
         crash: None,
+        pid: None,
     });
     *shop.first.lock().unwrap() = vec!["Orders"];
     tokio::task::block_in_place(|| build(&at, &[b"build 4"], Duration::ZERO));
@@ -359,6 +361,7 @@ async fn dev_once_does_one_round_and_exits_0_when_the_path_arrived_and_1_when_it
         crash: Some(
             "java.lang.IllegalStateException: boom at com.example.Cart.onPay(Cart.kt:12)".into(),
         ),
+        pid: None,
     });
     let (code, shown) = once(folder.path(), &home, &socket).await;
     assert_eq!(code, Some(1), "{shown}");
@@ -534,6 +537,7 @@ async fn dev_json_gives_each_round_as_one_object() {
         crash: Some(
             "java.lang.IllegalStateException: boom at com.example.Cart.onPay(Cart.kt:12)".into(),
         ),
+        pid: None,
     });
     let mut c = run(true);
     let out = tokio::task::spawn_blocking(move || c.output().unwrap())

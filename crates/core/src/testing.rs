@@ -8,8 +8,8 @@ use tokio::sync::{broadcast, watch};
 
 use crate::device::{
     App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
-    FrameRef, Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState,
-    ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
+    FrameRef, Gesture, Image, Installed, Key, LogReply, LogRequest, Quality, Recorded, Result,
+    ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
 };
 use crate::element::Element;
 use crate::error::{Error, Op};
@@ -114,6 +114,8 @@ pub struct FakeDevice {
     running: Mutex<Vec<AppId>>,
     quits_at_launch: std::sync::atomic::AtomicBool,
     slow_launch: Mutex<Option<(usize, AppId)>>,
+    drops_after_install: Mutex<bool>,
+    foreground_gone: Mutex<bool>,
     launch_reads: std::sync::atomic::AtomicUsize,
     screen: Mutex<ScreenState>,
     screen_reads: std::sync::atomic::AtomicUsize,
@@ -180,6 +182,7 @@ pub struct FakeDevice {
     gesture_failures: Mutex<Vec<Error>>,
     launch_failures: Mutex<Vec<Error>>,
     page_failures: Mutex<Vec<Error>>,
+    app_op_failures: Mutex<Vec<Error>>,
     after_shot: Mutex<Option<Vec<RawTree>>>,
     order: Mutex<Vec<&'static str>>,
     scrolls: std::sync::atomic::AtomicUsize,
@@ -207,6 +210,7 @@ pub struct FakeDevice {
     text_shows: Mutex<Option<(Duration, Duration)>>,
     follows: bool,
     installs: Mutex<Vec<AppId>>,
+    install_cut: Mutex<Option<Option<Vec<AppId>>>>,
     installed_at: Mutex<Option<String>>,
     replaces_front: Mutex<Option<Option<usize>>>,
     updates: Mutex<u32>,
@@ -261,6 +265,8 @@ impl FakeDevice {
             running: Mutex::new(Vec::new()),
             quits_at_launch: Default::default(),
             slow_launch: Mutex::new(None),
+            drops_after_install: Mutex::new(false),
+            foreground_gone: Mutex::new(false),
             launch_reads: Default::default(),
             screen_reads: Default::default(),
             tree_reads: Default::default(),
@@ -333,6 +339,7 @@ impl FakeDevice {
             gesture_failures: Mutex::new(Vec::new()),
             launch_failures: Mutex::new(Vec::new()),
             page_failures: Mutex::new(Vec::new()),
+            app_op_failures: Mutex::new(Vec::new()),
             after_shot: Mutex::new(None),
             order: Mutex::new(Vec::new()),
             scrolls: Default::default(),
@@ -360,6 +367,7 @@ impl FakeDevice {
             text_shows: Mutex::new(None),
             follows: false,
             installs: Mutex::new(vec![AppId("com.example.installed".into())]),
+            install_cut: Mutex::default(),
             installed_at: Mutex::new(None),
             replaces_front: Mutex::new(None),
             updates: Mutex::new(0),
@@ -413,6 +421,11 @@ impl FakeDevice {
     /// The next `gesture()` and `scroll()` calls fail with these errors, in order, after the screen has changed.
     pub fn fail_gestures(&self, errors: Vec<Error>) {
         *lock(&self.gesture_failures) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `app_op()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_app_ops(&self, errors: Vec<Error>) {
+        *lock(&self.app_op_failures) = errors.into_iter().rev().collect();
     }
 
     /// The next `launch()` calls fail with these errors, in order, before one succeeds.
@@ -671,6 +684,19 @@ impl FakeDevice {
     }
 
     /// The apps an `install` adds to the device, none for a file that replaces an app.
+    /// The connection drops right after an install: the first read of the app in front answers that the device is
+    /// gone.
+    pub fn set_drops_after_install(&self) {
+        *lock(&self.drops_after_install) = true;
+    }
+
+    /// Installs from now on lose the connection: `found` is what is installed or replaced once it is back, and
+    /// `None` that nothing shows the install landed.
+    pub fn set_install_cut(&self, found: Option<&[&str]>) {
+        *lock(&self.install_cut) =
+            Some(found.map(|f| f.iter().map(|id| AppId((*id).into())).collect()));
+    }
+
     pub fn set_installs(&self, ids: &[&str]) {
         *lock(&self.installs) = ids.iter().map(|id| AppId((*id).into())).collect();
     }
@@ -1508,6 +1534,7 @@ impl Device for FakeDevice {
             *lock(&self.logs) = Some(LogReply {
                 text: String::new(),
                 crash,
+                pid: None,
             });
         }
         Ok(app.cloned().or_else(|| lock(&self.url_handler).clone()))
@@ -1992,6 +2019,11 @@ impl Device for FakeDevice {
     }
 
     async fn foreground(&self) -> Result<Option<AppId>> {
+        if std::mem::take(&mut *lock(&self.foreground_gone)) {
+            return Err(Error::DeviceGone {
+                id: self.info().id.clone(),
+            });
+        }
         let mut slow = lock(&self.slow_launch);
         if let Some((left, app)) = slow.as_mut() {
             *left -= 1;
@@ -2011,9 +2043,10 @@ impl Device for FakeDevice {
         Ok(Some(lock(&self.updates).to_string()))
     }
 
-    async fn install(&self, path: &std::path::Path) -> Result<Vec<AppId>> {
+    async fn install(&self, path: &std::path::Path) -> Result<Installed> {
         self.record(Call::Install(path.to_path_buf()))?;
         let front = lock(&self.foreground).clone();
+        *lock(&self.foreground_gone) = *lock(&self.drops_after_install);
         if let (Some(returns), Some(app)) = (*lock(&self.replaces_front), front) {
             *lock(&self.updates) += 1;
             match returns {
@@ -2024,7 +2057,16 @@ impl Device for FakeDevice {
                 None => *lock(&self.foreground) = lock(&self.home).clone(),
             }
         }
-        Ok(lock(&self.installs).clone())
+        let new = lock(&self.installs).clone();
+        let cut = match lock(&self.install_cut).clone() {
+            Some(None) => {
+                return Err(Error::Refused {
+                    detail: crate::error::INSTALL_DROPPED.into(),
+                });
+            }
+            cut => cut.flatten(),
+        };
+        Ok(Installed { new, cut })
     }
 
     async fn installed_at(&self, _app: &AppId) -> Result<Option<String>> {
@@ -2041,6 +2083,9 @@ impl Device for FakeDevice {
     }
 
     async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
+        if let Some(e) = lock(&self.app_op_failures).pop() {
+            return Err(e);
+        }
         self.record(Call::AppOp(op, app.clone()))
     }
 

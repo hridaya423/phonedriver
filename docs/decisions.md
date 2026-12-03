@@ -8718,7 +8718,7 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Question.** idevice stamps the keyboard's and the touchscreen's reports with the wall clock in nanoseconds, and the tier sent keys 25 ms apart because 10 ms dropped the character after a Shift (spike I1). What unit does the device read?
 
-**Choice.** Mach ticks of 24 MHz, counted from when the device was connected, in the 48 bits a report holds (`crates/ios/src/hid.rs`). Touch reports pass the stamp to `send_multitouch`; the keyboard's report is built here and sent to the surface that appeared when the keyboard was made, since idevice keeps that id to itself. Keys go 12 ms apart. Buttons go through Indigo, carry no stamp, and keep their 25 ms. A connection's first keyboard is given 800 ms to attach before its first report; every later one keeps D144's 300 ms.
+**Choice.** (The 800 ms wait is removed by D838.) Mach ticks of 24 MHz, counted from when the device was connected, in the 48 bits a report holds (`crates/ios/src/hid.rs`). Touch reports pass the stamp to `send_multitouch`; the keyboard's report is built here and sent to the surface that appeared when the keyboard was made, since idevice keeps that id to itself. Keys go 12 ms apart. Buttons go through Indigo, carry no stamp, and keep their 25 ms. A connection's first keyboard is given 800 ms to attach before its first report; every later one keeps D144's 300 ms.
 
 **Why.** Mach ticks are the unit the device counts in. DIYgod/pinky (Apache-2.0, `docs/notes/ios.md`, iPhone 13 mini, iOS 27): with nanoseconds every interval looked 41.7 times longer, a 12 ms key press opened the press-and-hold accent menu and swallowed the rest of the text; stamping in ticks fixed it.
 
@@ -8742,7 +8742,7 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Evidence.** `cargo test --locked -p phonedriver-video` on the Mac mini: `vt::tests` compares every plane of the 95 pictures with a hash of ffmpeg's, compares VideoToolbox with `openh264` on the agent stream, and checks that a picture before its parameter sets and a broken slice are errors the next keyframe recovers from. The first run of the comparison failed on the third picture of the iOS capture with VideoToolbox's right. Decoding the capture eight times over on a MacBook (Apple Silicon, load 2 to 7), 760 pictures of 2736 by 2064: `openh264` 3.1 ms a picture at the median, 2.4 s of CPU, 126 MB at most resident; VideoToolbox 3.3 ms, 1.4 s, 36 to 39 MB. The first picture of a VideoToolbox session cost 74 ms.
 
-**Limits.** Off a Mac the pictures of the no-install tier (remote pairing, D103) are decoded by `openh264` and drift from the third picture after a keyframe wherever the screen changes: screenshots, OCR and settle there read those pictures. This was seen with the iPad's capture on a Mac; it was not run on Linux or Windows, whose `openh264` is the same code. Decoding at a load of 20 was not measured.
+**Limits.** (Fixed by D840.) Off a Mac the pictures of the no-install tier (remote pairing, D103) are decoded by `openh264` and drift from the third picture after a keyframe wherever the screen changes: screenshots, OCR and settle there read those pictures. This was seen with the iPad's capture on a Mac; it was not run on Linux or Windows, whose `openh264` is the same code. Decoding at a load of 20 was not measured.
 
 
 ## D759. The element tree the device pushes is not used (2026-12-03)
@@ -8802,6 +8802,94 @@ The testbed logged the 20 taps of each block in the order sent.
 **Limits.** One phone; Wi-Fi was not run (it needs the switch `ios wifi on` sets). The runner's rows that start from a fresh app restarted it with `devicectl device process launch --terminate-existing`, because of the last row. On the runner tier `launch --restart` of a physical iPhone cannot stop the app (`app_op` is for Simulators, and the daemon ignores that error); this predates the branch and is not changed here.
 
 **Reopen if.** The walk of the tree stops costing a round trip per attribute (the 36-element screen took about 45 messages and 0.4 to 0.6 s).
+
+## D782. An install the connection dropped out of is settled by the package list (2026-12-03)
+
+**Observed** (API 37 emulator). `adb -s <serial> reconnect` while `apps install` ran: 50 ms into `pm install` the command's stream ended with exit 255 and the app was replaced all the same. The reply was ``connection error: `pm install -r ...` ended without an exit code``, or `adb refused ... device not found`, with a `doctor` hint, for installs that had landed in 5 of 5 tries on the old binary. An `.apk` that does not parse answered ``said:`` with nothing after it: Android prints that reason to stderr. A drop after `pm` had answered, while D776 waited for the replaced app, asked the dead connection for 20 s and said the app was not back, while it was on the screen.
+
+**Choice.** The install reads `pm list packages -f` before and after; Android gives an apk a new path on every install. A stream that ends without `pm`'s answer is followed by reading the list every 500 ms: a changed path means it landed, and the reply is `ok` and says so; no change 10 s after the device answers is refused as not shown to have landed; no answer for 30 s is refused as not known. A failure before `pm install` began says nothing was installed. A refusal by `pm` gives its reason from stdout or stderr. None of these suggests `doctor`. After a drop the daemon connects again before it looks at the app in front, during D776's wait too.
+
+**Limits.** Another package installed or updated in the same seconds would be listed with it; the reply names what it found. An app large enough to still be installing 10 s after the device answers is reported as not shown, which the words say.
+
+**Proof.** `-p phonedriver-android --test all adb_fake_server::an_install_` (five tests), `-p phonedriver --test all daemon::an_install_the_connection_dropped`, `daemon::the_call_after_an_install_that_lost`, `daemon::a_connection_that_drops_while_the_replaced_app`. Live, API 37: with the reconnect 0.9 to 2.0 s into the call the new binary answered `ok installed` and the testbed took the next tap, `lastUpdateTime` changed, 4 of 4; at 0.25 s it answered that nothing was installed and the time had not changed.
+
+## D783. A crash is named by the action that caused it, once (2026-12-03, amends D58)
+
+**Observed** (API 37 emulator, crash push off, the default). The testbed's `ghost` tab, `tap Crash`: the reply was `the screen before the last one is back, unchanged` with no `crashed:`, and the `open` 2 s later, which worked, answered `crashed: ... stopped during this action: ... planted crash`. 2 of 2, then 2 of 3 in a second sitting. D58 reads the log after an action that ends on a new screen; a reply that says an earlier screen is back is a diff, so no read was made, and the next action's read reaches 2 s back.
+
+**Choice.** A screen that is back counts as a new one for the read. `LogReply` carries the crashed process's id where the log names it (Android), and a reply does not name a crash of a process an earlier reply of this device named. A dialog that closes is also a screen that is back, so it now costs the read (70 to 100 ms, D58).
+
+**Limits.** A crash after which the app shows the very same screen is still not read. The reply of a crash between two calls still says `during this action` when it was under 2 s before. A launch's own read at start is not filtered by process.
+
+**Proof.** `--test all daemon::a_tap_that_crashes_back_to_a_screen` and `daemon::a_crash_one_reply_has_named`, red then green; `-p phonedriver-android --lib logs::`. Live, emulator-5558, crash push off: the old binary named it on the tap 0 of 2 times it came back to a seen screen and claimed it on the next `open` both times; the new one named it on the tap 3 of 3 and on no `open`.
+
+## D784. A lane's taskbar is not said to be over the app (2026-12-03)
+
+**Observed** (API 37 emulator, lanes). 3 of 3 lane launches answered `ok restarted ... another app (the home screen) is over the screen`, and 4 of 5 in a sitting at guest load 5 to 7. The traced window list (D777) shows the launcher's `system` window along the bottom 50 to 56 pt, holding `id/back`, `id/home` and `id/recent_apps`: the taskbar Android 17 draws on a second display for a few seconds after a launch. 8 s later it was gone. A third instance of it held one node.
+
+**Choice.** A bar along the bottom that holds Back and Home, or nothing to read or act on, is not named as a cover. A tap aimed into it is still refused, as before: it would press the bar and not the app.
+
+**Limits.** API 37 emulator only. A tablet's taskbar is the same window and is no longer named either. A launcher window along the bottom with its own controls and no Back and Home is still named.
+
+**Proof.** `-p phonedriver-core --lib taken::tests::the_taskbar_a_second_display_gets`, red without the rule and green with it. Live, emulator-5558 with software rendering, lane `+a`, old and new binary in turn: the old one named the home screen on 3 of 3 launches and the tap after each, the new one on 0 of 3.
+
+## D827. A hidden display's taskbar gives no elements (2026-12-03, amends D784)
+
+**Observed** (API 37 emulators, lanes). A flow saved with `+a launch --restart` then `tap b3`, a button that changes nothing on screen, held `"changed":true` in 2 of 3 recordings: the reply's diff was `- @e1 @e2 @e3 @e4 @e5 @e6`, the taskbar going away (Back, Home, Recents, Apps list, Taskbar Divider, a pinned app). `replay` then failed `step 2 of 2 (tap "b3") failed: it changed nothing this time; when it was saved it changed the screen`, once in 3, and a two-lane scene failed the same way earlier in the sitting. It also moved every ref of the app by 6.
+
+**Choice.** A tree read from a hidden display (a lane, or `--display hidden`) loses the nodes of a taskbar as D784 knows it. The window stays in the tree, so a tap aimed into it is still refused. The phone's own display is untouched: a tablet's taskbar there is persistent and holds the person's apps.
+
+**Limits.** The apps pinned on a hidden display's taskbar cannot be named; `launch` opens them. A flow saved before this with a taskbar-only change fails `replay` every time instead of some of the time: save it again.
+
+**Proof.** `-p phonedriver-core --lib taken::tests::a_second_displays_taskbar_gives_no_elements`. Live, emulator-5558, old and new binary in turn at guest load 3.7 to 6.4: right after a lane launch the old one listed the taskbar's elements in 8 of 8, the new one in 0 of 8. The saved tap held `"changed":true` 2 of 3 times with the old binary and one of those flows failed `replay`; the new one saved `false` 3 of 3 and replayed 3 of 3. A tap at 205,895 under the bar was refused by both.
+
+## D828. A wait names a crash that took its app away (2026-12-03, amends D58)
+
+**Observed** (API 37 emulator, `am crash` 4 s into a wait on the testbed). `wait gone:Crash` answered `ok "Crash" is gone after 2 tree reads` and showed the home screen, with no `crashed:`, with crash push on and off, 2 of 2 each. `wait "never shown"` timed out saying `another app took the screen (the home screen)`. D58 reads the log after an action; a wait read nothing.
+
+**Choice.** A screen wait (`settled`, a text or ref to appear or to go) that ends outside the app the session was on reads that app's log, or takes what the device pushed of it (D682), and says the crash: in the reply's `crashed`, or, on a timeout, as a failed action does (D835), in `data.fault`, printed after the hint. The timeout's message is unchanged, since scripts and replay match it. A wait that ends in the same app reads nothing.
+
+**Limits.** A crash after which the same app is in front again is not read. A wait for a log line, a notification, a request, the VPN or a person reads no crash log.
+
+**Proof.** `--test all daemon::a_wait_the_app_crashes_out_of_names_the_crash` (red: `"Loading" is gone` with no `crashed`) and `daemon::a_wait_that_ends_in_the_app_it_began_in_reads_no_crash`. Live, emulator-5566, the testbed's Crash button pressed by `input tap` 4 s into a wait, old and new binary, crash push off and on: `wait gone:Crash` and a timing-out wait named the crash 0 of 4 times on the old binary and 4 of 4 on the new one; with Home pressed instead, neither named anything (4 of 4 new).
+
+## D829. An empty `PHONEDRIVER_SECRET` counts as not set (2026-12-03, amends D16)
+
+**Observed** (API 26 emulator, a script of mine that set the variable to nothing). `type --secret` with `PHONEDRIVER_SECRET=` and the secret on stdin refused: `the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is not set`. Stdin was never read.
+
+**Choice.** An empty variable is read past, and stdin gives the secret. The refusal says `empty or not set`.
+
+**Proof.** `--test all cli::an_empty_phonedriver_secret_leaves_stdin_to_give_the_secret`, red with that refusal and green after; `--test all -- cli:: secret` 91 passed.
+
+## D830. Android 8's connectivity dump is read (2026-12-03, amends D99)
+
+**Observed** (API 26 emulator). `network` answered `no network is up` while `dumpsys connectivity` listed Wi-Fi (the default) and cellular. Android 8 writes `ni{[type: WIFI[], state: CONNECTED/CONNECTED, ...]}` where later releases write `ni{WIFI CONNECTED extra: }`, and the parser took only the later form.
+
+**Choice.** Both forms count as connected. A VPN's owner is cut at the first comma, which the older form would run past.
+
+**Limits.** No VPN was run on API 26: its owner and user ids may be reported as not given.
+
+**Proof.** `-p phonedriver-android --lib network::tests::android_8s_dump`, red `no network`, with the emulator's own dump as the fixture. Live: the old binary `no network is up`, the new one `101 wifi (default) on wlan0` and `100 cellular on radio0`.
+
+## D831. Demo mode is refused where SystemUI does not say it is on (2026-12-03, amends D315)
+
+**Observed** (API 26 emulator). `demo on` answered `connection error: demo: the device said ` and `doctor` as the hint: Android 8's `cmd statusbar` has no `send-disable-flag`. `demo` then said dressing was left on by an earlier daemon, and `demo off` failed the same way. Its SystemUI also prints no `isInDemoMode=`, so `on` could never have been confirmed.
+
+**Choice.** `on` reads the bar first and refuses, with nothing changed and nothing written down, where SystemUI's dump has no `isInDemoMode=` line. The hint now says a newer Android (D315's said any Android device).
+
+**Limits.** Releases between API 26 and 37 were not tried; the rule goes by the line, not by the version.
+
+**Proof.** `-p phonedriver-android --lib demo::tests::a_system_ui_that_does_not_say`. Live, API 26: the new binary refused `demo on` and `env set demo=on`, `sysui_demo_allowed` stayed unset, and a screenshot showed the real status bar.
+
+## D832. A missing `cmd` service is a refusal (2026-12-03, amends D486 and D488)
+
+**Observed** (API 26 emulator). `cmd location` and `cmd connectivity airplane-mode` print `No shell command implementation.` and exit 0. `location 37.7749,-122.4194` first allowed the shell to mock locations, then failed saying the device does not show the place; `network offline` failed `the device did not turn airplane mode on`. Both hinted at `doctor`.
+
+**Choice.** `location` asks `cmd location help` before it changes anything and refuses as unsupported on that line. `network offline` refuses the same way when airplane mode did not change. `network clear` still answers where there is nothing to undo.
+
+**Limits.** `network offline` sets the console's speed to full before the airplane switch is refused. Which releases after 26 have the commands was not tried.
+
+**Proof.** `-p phonedriver-android --lib sensor::tests::a_service_with_no_shell_commands`. Live, API 26, old and new binary: both refusals are `sensor is not supported on this device` with the reason; after the new `location`, `appops` reads `default` (old: `allow` until `location clear`).
 
 ## D791. A saved `open` that names an app is listed with its address (2026-12-02)
 
@@ -9063,7 +9151,7 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Rejected.** Refusing a package whose name is contained in another installed package's: it misses `opPkg`, which was the way through, and it refuses `android` on every phone (93 of 100 packages on the emulator contain the word) whether or not any of them has a notification up.
 
-**Limits.** An app's words can still write the fields of its own notifications, its other ones included, since nothing in the text dump tells where one of its values ends. An app can make another's notifications unreadable, by posting with that app's `opPkg` or, for a package whose name it contains, simply by having a notification up: `android`'s are withheld whenever an app with `android` in its name has one. A sender whose own words copy the first line of another app's record, or the end of the list, hides its own app's notifications.
+**Limits.** An app's words can still write the fields of its own notifications, its other ones included, since nothing in the text dump tells where one of its values ends. An app can make another's notifications unreadable, by posting with that app's `opPkg` or, for a package whose name it contains, simply by having a notification up: `android`'s are withheld whenever an app with `android` in its name has one. A sender whose own words copy the first line of another app's record, or the end of the list, hides its own app's notifications. Posting under another's `opPkg` is within an ordinary app's reach on 9: one that targets API 27 or lower makes the call by reflection with no setting changed (D883).
 
 **Evidence.** Recorded dumps of the emulator are the unit fixtures: the forged one is withheld. A property test builds 20,000 dumps whose titles, texts and tags copy the dump's lines: no notification of another package or of an unnamed key, and exact words wherever none copies a record's first line or the list's end. Live on API 26 (`on_android_8_and_9_no_words_of_a_sender_make_a_record_of_another_app`), seeds 788, 1 and 20261203: 40 notifications read word for word in each, the 5 hostile rounds of each withheld with the system's two notifications unchanged, and the testbed posting a forged system record with `android` as `opPkg` withheld `android`, naming the testbed.
 
@@ -9205,3 +9293,61 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Limits.** A failed step of an app that hangs still reads the screen for its report, so that replay ends when the app answers again (3.84 to 3.95 s after `am_anr` on both builds). A Simulator's second send was not run on a Simulator.
 
+## D874. Android 9 reads notifications as Android 8 does (2026-12-03, #62, #52, amends D856)
+
+**Run** on `Pixel_API_28` (Android 9, google_apis x86_64, `-gpu swangle_indirect -feature -Vulkan`), the merged tree `26d8e0f4`. The shell is refused the objects there too (it holds `EXPAND_STATUS_BAR` and `SUBSTITUTE_NOTIFICATION_APP_NAME` of the notification permissions), so the dumps are read. `on_android_8_and_9_no_words_of_a_sender_make_a_record_of_another_app`, seeds 788, 1 and 20261203: 40 notifications read word for word in each, the 5 hostile rounds of each withheld, and the testbed's forged system record under `android` as `opPkg` withheld `android`, naming the testbed. From the command line: `notifications` and `--app`, a `wait notification:` that met a post made 4 s in after 4.5 s, a `watch-phone --app` that ran its program once, and the refusal of `notifications`, `wait` and `watch-phone` for a withheld `android`.
+
+**What the test needs on a new Android 9 emulator.** A notification of the system's to imitate: a booted, set-up guest had none, and car mode (`IUiModeManager.enableCarMode`, run as the shell) posts one. `settings put global hidden_api_policy_p_apps 1` and `hidden_api_policy_pre_p_apps 1`: without them the testbed's reflection to the call that sets an `opPkg` throws `NoSuchMethodException`, and the test hangs on the crashed app. On its first boot the setup wizard's own notification had `android` withheld, as D857 says it would; setup was finished and the wizard disabled on that emulator.
+
+## D875. Android 8.1 rests on its source (2026-12-03, #62, #52, amends D856)
+
+**Choice.** API 27 takes the same route and was not run: there is no `google_apis` x86_64 image for it (only `x86`), and no emulator of it on the build machines.
+
+**Why it should hold.** In AOSP `android-8.1.0_r1` the protobuf writer, its schema, the `--package` match on package or `opPkg`, the unchecked `opPkg` and the check of a toast's package are as in 8.0. The record's first line drops `channel=` and the record gains `flags=`, `mColorized=` and `mAdjustments=` lines; the reader uses none of the changed ones. 8.0 and 9, on either side of it, were both run.
+
+## D883. On Android 9 an app that targets an older SDK can post under another's `opPkg` (2026-12-03, #62, #52, amends D857 and D874)
+
+**Asked** whether D857's forged `opPkg` is an attack an ordinary app can make on 9, since D874 had opened the hidden API policy for the testbed.
+
+**Run** on `Pixel_API_28` with `hidden_api_policy_p_apps`, `hidden_api_policy_pre_p_apps` and `hidden_api_blacklist_exemptions` unset, read before and after. The testbed as built (`targetSdk` 37) asked for `INotificationManager.enqueueNotificationWithTag` by reflection: Android logged it as `dark greylist` and threw `NoSuchMethodException`. The same sources built with `targetSdk = 27`: the same log line, and the call went through. Its post with `android` as `opPkg` had `notifications` answer `android · words withheld`, naming the testbed. The whole live test then passed with that build, seed 788: 40 notifications read word for word, 5 hostile rounds withheld, the forged system record withheld.
+
+**Answer.** Yes. Any app that targets API 27 or lower, which Android 9 installs, can do it without a permission or a setting. D857's rule covers it, so nothing changes in the code. An app that targets 28 or later was refused through plain reflection; other ways round the hidden API list were not tried, and the rule does not rest on them failing.
+
+## D840. Off a Mac, `openh264` is told the iOS stream is profile 66, and then decodes it right (2026-12-03, amends D758)
+
+**Found.** The stream is High profile with CABAC, and every picture marks itself a long-term reference; two thirds reorder the reference list by long-term number. For a non-66 profile with CABAC, `openh264` 2.6 (`InitRefPicList`) reorders with `WelsReorderRefList2`, which looks a long-term picture up by `uiLongTermPicNum`. A picture that marks itself long-term (memory management operation 6) never has that number set, so the search fails or finds another picture. The third picture of the capture is the first that reorders, and the first that differs. `openh264-sys2` 0.9.10, the newest, carries the same upstream commit.
+
+**Choice.** The decoder of the display stream (`h264::DisplayStream`) rewrites each High profile sequence parameter set to profile 66 before `openh264` reads it, dropping the four fields only the higher profile has (`crates/video/src/sps.rs`). Profile 66 takes `openh264`'s other reorder path, which matches long-term pictures by `LongTermFrameIdx`, as the standard has it for frames. A set that uses anything profile 66 cannot say (another chroma format or bit depth, a scaling matrix) is left alone. The slices, the picture parameter set with its 8x8 transform, and CABAC are untouched, and `openh264` reads them whatever the profile says. Only the display stream goes through it: Android's stream is Baseline already, and a Mac decodes with VideoToolbox.
+
+**Rejected.** A patched copy of `openh264`'s source in the repository (6.4 MB) or a fork of the sys crate, for a one-line fix a parameter set reaches. Rewriting every slice header to use short-term references: much more of the stream rewritten. Refusing the stream off a Mac: it decodes correctly now.
+
+**Evidence.** `cargo test --locked -p phonedriver-video --lib -- pictures_ffmpeg` before the change: `openh264` gave 95 pictures whose hash was not ffmpeg's (the Mac mini). After it, on win-pc and the Mac mini, `h264::tests::openh264_gives_the_pictures_ffmpeg_gives_on_a_capture_of_the_ios_stream` passes: all three planes of all 95 pictures of the iPad capture. A 9.2 MB capture of the test iPhone's stream (13 Pro Max, iOS 27.0.1, not committed, since it holds that phone's screen), decoded on the Mac mini: of 5,260 pictures the rewritten stream differs from VideoToolbox in none, and plain `openh264` in 5,258, from the third picture on.
+
+**Limits.** Proven on one iPad capture and one iPhone capture. Not run on Linux; its `openh264` is the same source.
+
+## D838. `--mode keys` on the no-install tier types the case that was asked for (2026-12-03, amends D757)
+
+**Found** on the test iPhone (13 Pro Max, iOS 27.0.1). `type "Keys 42! ok@host" --mode keys` left `Ok@host`, and `first line` into an empty field left `First line`: iOS capitalizes for the virtual keyboard as for a hardware one. And a Shift could stay down: `HELLO World` for `Hello World` in 7 of 20 new daemons on v0.2.0 before D757, 4 of 18 at D757's 300 ms for later keyboards, and now and then on a later keyboard of one daemon, once for a whole line (`HELLO WORLD! AB@! OK:(:`).
+
+**Choice.** Three parts, none of which reads or changes a keyboard setting.
+- A Shift pressed and released on its own goes before each lower-case letter that does not follow a letter. With it the letter stays lower case at the start of a field and after `. `, `! ` and `? `; where nothing was to be capitalized it changes nothing; a capital typed after it stays a capital.
+- The first Shift a new keyboard hears is followed by one of its own (`touch::keystrokes`), which lets it go. D757's longer wait of 800 ms for a connection's first keyboard is removed: every keyboard waits 300 ms.
+- A keys text, not secret and not submitted, that the field on an iPhone shows with some characters as a held Shift types them is erased with as many backspaces and typed once more, and the reply says `(a Shift stayed down: typed again)`. A difference a Shift cannot make is reported, not typed again.
+
+**Rejected.** Typing a spare letter first and deleting it with the arrow keys: it worked, and sends five keys where one Shift does, into fields that may act on each. Caps Lock around the letter: it did not stop the capital. A longer wait alone: it covers only the first keyboard, and costs every new daemon half a second.
+
+**Evidence.** Red then green: `cargo test --locked -p phonedriver-ios --lib` (`a_lower_case_letter_that_starts_a_word_is_led_by_a_shift_of_its_own`, `the_first_shift_of_a_new_keyboard_is_followed_by_one_of_its_own`) and `daemon::keys_an_iphone_shows_shifted_are_erased_and_typed_once_more` with `daemon::keys_shown_wrong_in_another_way_are_not_typed_again`. On the test iPhone, read from the testbed's log: with the daemon stopped before each round, 58 first texts that reached the field were exact (20 starting `Hello`, 18 starting `hello world. ok@x;`, 20 `hello N`); two more rounds failed before typing with `no element matches "Plain"`, which 20 rounds run to catch it did not repeat. 15 of 15 first pastes were exact at 300 ms. Before the retype, a later keyboard latched in 4 of 60 texts on one daemon. With it, 80 of 80 on one daemon were verified with no retype needed, and in the case list one append latched, was typed again and read back `Done. ok`. A secret typed as keys read back verified at its length, with no occurrence in phonedriver's home.
+
+**Limits.** A secret typed as keys cannot be checked for case, since a password field reads as dots, so a Shift stuck in one is not seen. Why a later keyboard latches was not found. A field that capitalizes every character shows what a held Shift would, so its text is typed twice and reported `NOT verified`; letters inside a word get no Shift of their own there. iOS still turns `'` into `’`, and a SwiftUI multi-line field takes nothing after the first Return; the runner tier on the same phone does both, and each reply says `NOT verified`. `--submit` is not retyped, since Enter has already gone. One iPhone.
+
+## D839. On a physical iPhone the runner ends an app, and a restart that cannot end it fails (2026-12-03)
+
+**Found.** On the runner tier `launch --restart` of the test iPhone answered `ok restarted` 10 times of 10 while the testbed logged no new process, only background and foreground. `Device::app_op` was for Simulators only, and the daemon dropped its error.
+
+**Choice.** The runner has a `terminate` op (`XCUIApplication terminate`, then the app's state is checked), and `app_op(Stop)` on a physical iPhone sends it, so `apps stop` works there too. The daemon fails a restart whose stop failed, saying the app was not restarted; only a device that says it cannot stop apps at all is launched anyway, since the no-install tier ends the app as it launches it. `simctl terminate` of an app that is not running (exit 3) counts as ended.
+
+**Rejected.** Ending it from the host over CoreDevice's app service: the runner tier also drives older iPhones and phones off a cable, and the runner is already on the phone.
+
+**Evidence.** Red then green: `device::tests::lost_runner::stopping_an_app_on_a_phone_asks_the_runner_to_end_it` failed with `Unsupported`, and `daemon::a_restart_whose_stop_fails_does_not_say_the_app_was_restarted` got `restarted Calculator` (win-pc). On the test iPhone (13 Pro Max, iOS 27.0.1), runner tier: 10 of 10 `launch --restart` added a `launch` line to the testbed's log (10 new lines). `apps stop` twice, the second with the app already gone, answered `ok stopped Testbed` both times, and the next `launch` logged a new process.
+
+**Limits.** `apps clear`, `uninstall` and `install` stay unimplemented on a physical iPhone.

@@ -88,6 +88,7 @@ fn crashed() -> LogReply {
     LogReply {
         text: String::new(),
         crash: Some(CRASH.into()),
+        pid: None,
     }
 }
 
@@ -186,6 +187,7 @@ async fn logs_returns_the_last_lines_of_the_app_in_front_and_its_crash() {
         Some(LogReply {
             text,
             crash: Some(CRASH.into()),
+            pid: None,
         }),
     );
     let r = ok(&d, "logs", json!({})).await;

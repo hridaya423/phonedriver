@@ -1047,6 +1047,7 @@ async fn session(
                     fake.answer_logs(LogReply {
                         text: String::new(),
                         crash: Some(format!("java.lang.IllegalStateException: refused {typed}")),
+                        pid: None,
                     });
                 }
                 said.push_str(

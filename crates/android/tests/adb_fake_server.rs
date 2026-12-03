@@ -1,6 +1,9 @@
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use phonedriver_android::adb::{Adb, DeviceState, ShellPacket};
+use phonedriver_android::install::install;
+use phonedriver_core::device::{AppId, Installed};
 use phonedriver_core::error::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -12,6 +15,7 @@ const DEVICES: &str = "emulator-5554          device product:sdk_gphone64_x86_64
 struct Recorded {
     pushes: Vec<(String, Vec<usize>, Vec<u8>)>,
     requests: Vec<String>,
+    scripts: HashMap<String, VecDeque<Answer>>,
 }
 
 struct FakeAdb {
@@ -94,6 +98,18 @@ async fn serve(
     let mut sub = updates.subscribe();
     while let Some(req) = read_request(&mut s).await {
         recorded.lock().unwrap().requests.push(req.clone());
+        let scripted = req
+            .strip_prefix("shell,v2,raw:")
+            .and_then(|cmd| recorded.lock().unwrap().answer(cmd));
+        if let Some((exit, stdout, stderr)) = scripted {
+            s.write_all(b"OKAY").await.unwrap();
+            send_packet(&mut s, 1, stdout.as_bytes()).await;
+            send_packet(&mut s, 2, stderr.as_bytes()).await;
+            if let Some(code) = exit {
+                send_packet(&mut s, 3, &[code]).await;
+            }
+            return;
+        }
         match req.as_str() {
             "host:version" => {
                 s.write_all(b"OKAY").await.unwrap();
@@ -197,7 +213,30 @@ async fn serve(
     }
 }
 
+/// A scripted shell answer: the exit code (`None` ends the stream without one), stdout and stderr.
+type Answer = (Option<u8>, &'static str, &'static str);
+
+impl Recorded {
+    /// The next answer scripted for `cmd`; the last one stays.
+    fn answer(&mut self, cmd: &str) -> Option<Answer> {
+        let left = self.scripts.get_mut(cmd)?;
+        if left.len() > 1 {
+            left.pop_front()
+        } else {
+            left.front().copied()
+        }
+    }
+}
+
 impl FakeAdb {
+    fn script(&self, cmd: &str, answers: &[Answer]) {
+        self.recorded
+            .lock()
+            .unwrap()
+            .scripts
+            .insert(cmd.into(), answers.iter().copied().collect());
+    }
+
     async fn start() -> FakeAdb {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
@@ -461,4 +500,110 @@ async fn tcpip_asks_the_device_to_listen_and_returns_its_answer() {
     let fake = FakeAdb::start().await;
     let answer = fake.adb().tcpip("emulator-5554", 5555).await.unwrap();
     assert_eq!(answer.trim(), "restarting in TCP mode port: 5555");
+}
+
+const LIST: &str = "pm list packages -f";
+const PM: &str = "pm install -r /data/local/tmp/phonedriver-install.apk";
+const RM: &str = "rm /data/local/tmp/phonedriver-install.apk";
+const OLD: &str = "package:/data/app/~~a==/com.example-1==/base.apk=com.example\n";
+const NEW: &str = "package:/data/app/~~b==/com.example-2==/base.apk=com.example\n";
+
+fn listing(text: &'static str) -> Answer {
+    (Some(0), text, "")
+}
+
+/// A stream that ends before the exit code, as when the connection to the device drops.
+const DROPPED: Answer = (None, "", "");
+
+async fn installing(lists: &[Answer], pm: Answer) -> (FakeAdb, Result<Installed, Error>) {
+    let fake = FakeAdb::start().await;
+    fake.script(LIST, lists);
+    fake.script(PM, &[pm]);
+    fake.script(RM, &[listing("")]);
+    let done = install(&fake.adb(), "emulator-5554", b"apk").await;
+    (fake, done)
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_install_the_connection_dropped_out_of_is_looked_up_and_found_installed() {
+    let (_fake, done) = installing(
+        &[listing(OLD), DROPPED, listing(OLD), listing(NEW)],
+        DROPPED,
+    )
+    .await;
+    let done = done.unwrap();
+    assert_eq!(done.cut, Some(vec![AppId("com.example".into())]));
+    assert!(done.new.is_empty(), "it replaced one: {done:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_install_the_connection_dropped_out_of_that_changed_nothing_says_so() {
+    let (_fake, done) = installing(&[listing(OLD)], DROPPED).await;
+    let e = done.unwrap_err();
+    let said = e.to_string();
+    assert!(
+        said.starts_with("the connection to the device dropped during the install")
+            && said.ends_with(
+                "no package had been installed or replaced 10 s after the device answered again"
+            ),
+        "{said}"
+    );
+    assert!(
+        !e.hint().contains("doctor") && e.hint().contains("again"),
+        "{}",
+        e.hint()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_install_the_device_never_came_back_from_says_it_is_not_known() {
+    let (_fake, done) = installing(&[listing(OLD), DROPPED], DROPPED).await;
+    let said = done.unwrap_err().to_string();
+    assert!(
+        said.ends_with("the device has not answered for 30 s: whether it installed is not known"),
+        "{said}"
+    );
+}
+
+#[tokio::test]
+async fn an_install_the_device_refuses_gives_its_reason_from_either_stream() {
+    let broken = (
+        Some(255),
+        "",
+        "\nException occurred while executing 'install':\njava.lang.IllegalArgumentException: Error: Failed to parse APK file: x.apk\n\tat com.android.server.pm.A.b(A.java:1)\n",
+    );
+    let older = (Some(1), "Failure [INSTALL_FAILED_VERSION_DOWNGRADE]\n", "");
+    for (pm, reason) in [
+        (broken, "Failed to parse APK file: x.apk"),
+        (older, "Failure [INSTALL_FAILED_VERSION_DOWNGRADE]"),
+    ] {
+        let (_fake, done) = installing(&[listing(OLD)], pm).await;
+        let e = done.unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            format!("the device refused the install, so nothing was installed: {reason}")
+        );
+        assert!(!e.hint().contains("doctor"), "{}", e.hint());
+    }
+}
+
+#[tokio::test]
+async fn an_install_that_could_not_begin_says_nothing_was_installed() {
+    let (fake, done) = installing(&[DROPPED], listing("Success\n")).await;
+    let e = done.unwrap_err();
+    assert!(
+        e.to_string()
+            .starts_with("nothing was installed: the install did not begin: "),
+        "{e}"
+    );
+    assert!(!e.hint().contains("doctor"), "{}", e.hint());
+    assert!(
+        !fake
+            .recorded
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .any(|r| r.contains("pm install"))
+    );
 }

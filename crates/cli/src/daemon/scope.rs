@@ -8,8 +8,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use phonedriver_core::device::{
     App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
-    Gesture, Image, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState, ShellReply,
-    ShellRequest, Shortcut, TextInput, Url, WebPage,
+    Gesture, Image, Installed, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState,
+    ShellReply, ShellRequest, Shortcut, TextInput, Url, WebPage,
 };
 use phonedriver_core::element::Element;
 use phonedriver_core::error::Error;
@@ -571,7 +571,7 @@ impl Device for ScopedDevice {
         )))
     }
 
-    async fn install(&self, path: &Path) -> Result<Vec<AppId>> {
+    async fn install(&self, path: &Path) -> Result<Installed> {
         self.inner.install(path).await
     }
 

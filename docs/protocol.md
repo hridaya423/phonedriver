@@ -354,7 +354,7 @@ The runner is started with a token, 64 hex characters in its environment (`PHONE
 
 The runner compares the proof in constant time and refuses a nonce it has accepted before. Any other first frame, a wrong proof, or a first frame over 4 KB gets `{"ok":false,"error":{"code":"unauthorized",...}}` and the connection is closed. The daemon uses the runner only when the reply's `proof` checks. The token never crosses the connection. One connection at a time: a new connection that proves the token closes the previous one; one that does not leaves it alone.
 
-After the first frame the runner reads the next one without waiting for its reply, and a reply is matched to its request by `id`, not by order (decision D671). `gesture`, `type`, `key`, `awake`, `button`, `activate`, `open_url` and `landed` run one at a time in the order they came, since XCTest fails an event given while another plays. The other ops only read and are answered at once, also while an input runs. The daemon sends one request at a time.
+After the first frame the runner reads the next one without waiting for its reply, and a reply is matched to its request by `id`, not by order (decision D671). `gesture`, `type`, `key`, `awake`, `button`, `activate`, `terminate`, `open_url` and `landed` run one at a time in the order they came, since XCTest fails an event given while another plays. The other ops only read and are answered at once, also while an input runs. The daemon sends one request at a time.
 
 Every request carries `id` and `op`. A reply echoes `id` and adds `ok: true` plus the op's fields, or `ok: false` and `error: {code, message}` with `code` one of `bad_request` (malformed frame, unknown op, missing or ill-typed field), `unsupported` (the op cannot work here), `failed` (XCTest refused or failed; `message` is XCTest's first line).
 
@@ -370,6 +370,7 @@ Every request carries `id` and `op`. A reply echoes `id` and adds `ok: true` plu
 | `key` | `key` (an `XCUIKeyboardKey` string or a character), `modifiers?` (`"command"`, `"shift"`, `"option"`, `"control"`) | `{}` after the key is delivered |
 | `button` | `name: "home"|"volume_up"|"volume_down"|"lock"|"landscape"|"portrait"` | `{}`; volume is `unsupported` on the Simulator; `landscape` and `portrait` set `XCUIDevice.orientation` (decision D78) |
 | `activate` | `bundle_id` | `{}` |
+| `terminate` | `bundle_id` | `{}`, once the app is not running; an app that is still running is an error |
 | `calendar_names` | none | `{locale, months, am, pm}` as the Android op gives them, from `NSDateFormatter` in the Gregorian calendar: each month's `monthSymbols`, `standaloneMonthSymbols`, `shortMonthSymbols` and `shortStandaloneMonthSymbols` in the system's language and then the same four in English, and `AMSymbol`, `PMSymbol` in both. English is there because an app with no translation for the system's language is drawn in English (decision D126) |
 | `open_url` | `url` | `{}` (XCTest's daemon proxy, `_XCT_openDefaultApplicationForURL:completion:`, so the address is written in no log the runner keeps, decision D694; unlike `simctl openurl`, raises no "Open in …?" confirmation) |
 

@@ -10,8 +10,8 @@ use base64::Engine;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
     App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
-    FrameRef, Gesture, Image, ImageFormat, Key, LogReply, LogRequest, Quality, Recorded, Result,
-    ScreenState, ShellReply, ShellRequest, TextInput, Url, host_shell,
+    FrameRef, Gesture, Image, ImageFormat, Installed, Key, LogReply, LogRequest, Quality, Recorded,
+    Result, ScreenState, ShellReply, ShellRequest, TextInput, Url, host_shell,
 };
 use phonedriver_core::element::{Element, Role};
 use phonedriver_core::error::{Error, Op};
@@ -946,7 +946,7 @@ impl IosDevice {
             Host::Simulator => Ok(()),
             Host::Cable(_) | Host::Network | Host::Tunnel(_) => Err(Error::Unsupported {
                 op: Op::App,
-                reason: "installing, stopping or removing apps on a physical iPhone is not implemented",
+                reason: "installing or removing apps and clearing their data on a physical iPhone is not implemented",
             }),
         }
     }
@@ -2237,7 +2237,7 @@ impl Device for IosDevice {
         Ok(())
     }
 
-    async fn install(&self, path: &Path) -> Result<Vec<AppId>> {
+    async fn install(&self, path: &Path) -> Result<Installed> {
         self.simulator_only()?;
         let app = path.to_string_lossy().into_owned();
         if !path.is_dir() || path.extension().is_none_or(|e| e != "app") {
@@ -2250,7 +2250,10 @@ impl Device for IosDevice {
         simctl(&["install", &self.udid, &app]).await?;
         let plist = format!("{app}/Info.plist");
         let id = crate::simulator::plutil_extract(&plist, "CFBundleIdentifier").await?;
-        Ok(vec![AppId(id)])
+        Ok(Installed {
+            new: vec![AppId(id)],
+            cut: None,
+        })
     }
 
     async fn listen(
@@ -2355,11 +2358,20 @@ impl Device for IosDevice {
     }
 
     async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
+        if matches!(op, AppOp::Stop) && !matches!(self.host, Host::Simulator) {
+            let _busy = Busy::new(&self.activity);
+            self.request(Op::App, json!({"op": "terminate", "bundle_id": app.0}))
+                .await?;
+            return Ok(());
+        }
         self.simulator_only()?;
         match op {
-            AppOp::Stop => {
-                simctl(&["terminate", &self.udid, &app.0]).await?;
-            }
+            AppOp::Stop => match simctl(&["terminate", &self.udid, &app.0]).await {
+                Err(Error::Transport { detail }) if nothing_to_end(&detail) => {}
+                ended => {
+                    ended?;
+                }
+            },
             AppOp::ClearData => {
                 let _ = simctl(&["terminate", &self.udid, &app.0]).await;
                 let dir = simctl(&["get_app_container", &self.udid, &app.0, "data"]).await?;
@@ -2478,6 +2490,7 @@ impl Device for IosDevice {
         Ok(LogReply {
             text: String::new(),
             crash,
+            pid: None,
         })
     }
 
@@ -2976,6 +2989,11 @@ fn names_a_mac_file(url: &str) -> bool {
     url.trim_start()
         .get(..5)
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
+}
+
+/// `simctl terminate` exits 3, "found nothing to terminate", for an app that is not running.
+fn nothing_to_end(simctl_error: &str) -> bool {
+    simctl_error.starts_with("simctl terminate exited with exit status: 3:")
 }
 
 #[cfg(test)]
@@ -3652,6 +3670,18 @@ done
         }
     }
 
+    #[test]
+    fn an_app_that_was_not_running_counts_as_ended_and_other_failures_do_not() {
+        let said = |code| {
+            format!("simctl terminate exited with exit status: {code}: An error was encountered")
+        };
+        assert!(nothing_to_end(&said(3)));
+        assert!(!nothing_to_end(&said(4)));
+        assert!(!nothing_to_end(
+            "cannot run xcrun simctl (is Xcode installed?): no"
+        ));
+    }
+
     mod lost_runner {
         use super::*;
         use crate::runner::{Token, fake};
@@ -3746,6 +3776,17 @@ done
             phone.gesture(tap()).await.unwrap();
             let _ = phone.landed().await;
             assert_eq!(asked(&mut received), ["gesture", "landed"]);
+        }
+
+        #[tokio::test]
+        async fn stopping_an_app_on_a_phone_asks_the_runner_to_end_it() {
+            use phonedriver_core::device::{AppOp, Device};
+            let (phone, mut received, _home) = phone("STOP", "answers").await;
+            phone
+                .app_op(AppOp::Stop, &AppId("com.example".into()))
+                .await
+                .unwrap();
+            assert_eq!(asked(&mut received), ["terminate"]);
         }
 
         #[tokio::test]

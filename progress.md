@@ -8615,6 +8615,61 @@ Not run: any physical device.
 - Seen once, cause not found: one `tap` about 40 s into a daemon, after rotation steps, answered `device ... disconnected` as its touch was sent; the next call worked. 1 of 1101 acts in this session's traces; 0 in 18 more rounds of that sequence and variants of it. The reply and `daemon.log` do not keep the transport's own error.
 - 01:53 merge: coredevice (025fb238; #10, D757-D761: VideoToolbox decode on macOS, 24 MHz HID stamps, first-keyboard Shift latch, press landscape/portrait, runner stays default) into v0.2.0; whole runs win-pc and mini green (cli 1508/1533 passed, 0 failed), clippy, fmt, sdk.
 
+## 2026-12-03: `hunt-android` round 4, `apps install` over a dropped connection (D782)
+
+- **Probe** (win-pc, emulator-5558, plain adb): `adb reconnect` 50 and 150 ms into `pm install -r` ended the command with exit 255 and the package's path and `lastUpdateTime` changed all the same. A cut-off `.apk`: exit 255, nothing on stdout, the reason on stderr.
+- **Old binary** (3bb352a7), reconnect 0.5, 0.75, 1.0, 1.3 s into `apps install`, then 0.9 s: `ended without an exit code` or `adb refused ... not found`, each with the `doctor` hint, while `lastUpdateTime` changed, 5 of 5. Cut-off apk: ``said:`` and nothing.
+- **New binary:** cut-off apk: `the device refused the install, so nothing was installed: Failed to parse APK file: ...`. Reconnect 0.25 s: `nothing was installed: the install did not begin`, time unchanged. 0.9 and 1.3 s: `ok installed ...; the connection dropped during the install, and dev.phonedriver.testbed was found installed once the device was back`, time changed, next tap in the testbed. 1.5 and 2.0 s: `ok installed ... on screen again` in 4.3 to 4.9 s.
+- **Found on the way, in D776:** the 1.3 s run with the first version of the fix, and the old binary, answered `was not back after 20 s` for an app that was on the screen: the wait read the dead connection. `daemon::a_connection_that_drops_while_the_replaced_app_is_waited_for_is_made_again` red (`left: 1, right: 2` connects), then green.
+- **A sitting I threw away:** during the first new-binary runs the guest went to load 25 with `system_server_pre_watchdog` at 01:22 and 01:33 and two `failed to complete startup` ANRs of the testbed; starts failed with `agent did not print ready`. `pdv2 emu restart` at 01:35 (log `C:/pd-v2/emu-crash/emulator-5558-20261203-013455.logcat`); the interleaved runs above are from after it, at load 0.2 to 6. Cause not shown: `sensors-service.multihal` was the busiest process.
+
+## 2026-12-03: `hunt-android` round 4, a crash named by the wrong action (D783), found while hunting with crash push
+
+- **Seen** (emulator-5558, build 02a74b04, `PHONEDRIVER_CRASH_PUSH=0`): `tap Crash` answered `the screen before the last one is back, unchanged`; `open dev.phonedriver.testbed://tab/ghost` 2 s later answered `crashed: ... during this action: ... planted crash`. `am_crash` was logged once, before the `open`.
+- **Red:** `daemon::a_tap_that_crashes_back_to_a_screen_the_agent_has_seen_names_the_crash` and `a_crash_one_reply_has_named_is_not_said_again_by_the_next_action`, 190 passed 2 failed. **Green:** `--test all -- daemon:: logs:: faults::` 385 passed; `-p phonedriver-android --lib logs::` 7; clippy `--workspace --all-targets -D warnings` finished.
+- **Live** (same emulator, crash push off, old and new in turn): old, `tap Crash` silent and the next `open` claimed the crash in 2 of 3 rounds (the third showed the crash dialog, a new screen); new, named on the tap 3 of 3, on no `open`.
+
+## 2026-12-03: `hunt-android` round 4, three accounts on lanes, and a false cover (D784)
+
+- **Three accounts** (emulator-5558 restarted with `-gpu swangle_indirect -feature -Vulkan`, guest load 17 to 36): `+b profile new` (clone, user 10) 25.5 s, `+c profile new` (work, user 11) 38.9 s; a fourth on `+d` and on `+a` refused in 0.6 to 2.2 s, naming both lanes and their removals. All three took launches and taps. `+b profile rm` while `+b wait` ran waited its turn (26 s) and removed the user; `+c profile rm` while `+a wait` ran removed it in 0.25 s and the wait ran its time.
+- **One command of mine ran without `PHONEDRIVER_HOME`:** `+d profile new` started a daemon under the account's default home, which was refused the device. Stopped by path; no file in that home was newer than the sitting.
+- **D784:** old and new binary in turn, `+a launch --restart` then `tap b3`: old named `another app (the home screen)` in 3 of 3 launches and taps, new in 0 of 3. `--lib taken::` red (13 passed 1 failed) without the rule; `-p phonedriver-core --lib` 442 passed with it.
+
+## 2026-12-03: `hunt-android` round 4, a lane's taskbar broke saved flows (D827)
+
+- **Found** by running a two-lane scene again after killing `replay --profile`: it failed `it changed nothing this time` on a tap whose saved change was the taskbar going away.
+- **A first design was wrong:** dropping only a taskbar that holds nothing but navigation. The real one also holds an `Apps list` button and a pinned app, read from a saved lane snapshot. The rule now goes by the display: the Android host drops a taskbar's nodes on a hidden display and keeps the window.
+- **Red/green:** with the call disabled in the first design the element test failed `["Row", "Back", "Home", "Recents"]`; `-p phonedriver-core --lib taken::` 15 passed with the final one.
+- **Live** (emulator-5558, testbed as tb-new, old `m3` and new `m4` in turn): taskbar elements after a launch 8/8 old, 0/8 new, load 3.7 to 6.4. One-lane flow: old saved `changed:true` 2 of 3 and failed one replay; new saved `false` 3 of 3, replayed 3 of 3, load 4.2 to 8.6. emulator-5554 never drew the taskbar's elements (0 of 6 launches, 6 more with a profile), so its runs prove nothing and are not counted.
+
+## 2026-12-03: `hunt-android` round 4, a wait said nothing about a crash (D828); ghost with crash push on
+
+- **Found** with crash push on and off: `am crash` and the testbed's Crash button 4 s into `wait gone:Crash` answered `ok "Crash" is gone`, and a longer wait timed out saying only that the home screen had taken over.
+- **Red:** `--test all daemon::a_wait_` 5 passed, 1 failed (`crashed` null). **Green:** `--test all -- daemon:: faults:: human::` 391 passed.
+- **Live** (emulator-5566, old `m4` and new `m5`, push 0 and 1, load 1.7 to 3.9): old 0 of 4 waits named the crash, new 4 of 4; Home pressed instead of a crash named nothing.
+- **Ghost, no change:** a touch from the emulator console on Crash gave `1 finding`, the crash on its step, with push on and off. A touch at the very place of the one before the watching began was `not saved` (no position from the screen), and that run then reported 0 findings although the app crashed; `adb input tap` is not seen by ghost at all.
+- **Host:** emulator-5558 and 5566 stopped and win-pc reset ssh between 03:45 and 03:58 (git-bash `fork: File too large`); 5566 then booted twice and stopped answering `adb shell` once. No NVIDIA event in the System log. Runs from that window are discarded.
+
+## 2026-12-03: `hunt-android` round 4, an empty `PHONEDRIVER_SECRET` (D829)
+
+- **Red:** `--test all cli::an_empty_phonedriver_secret` failed with `the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is not set`. **Green:** `--test all -- cli:: secret` 91 passed, 3 ignored.
+- **Live** (API 26): the secret from a pipe, from the variable, and into plain and password fields typed and verified; `snapshot` showed `•••`, `shell "echo <it>"` printed `•••`, and `why` and `bug` files held none of the three.
+
+## 2026-12-03: `hunt-android` round 4, `network` on Android 8 (D830)
+
+- **Red:** `-p phonedriver-android --lib network::` 7 passed, 1 failed (`no network`). **Green:** 8 passed.
+- **Live** (`Pixel_API_26` in emulator-5566's place, old and new binary): old `no network is up`; new lists wifi (default) and cellular.
+
+## 2026-12-03: `hunt-android` round 4, `demo on` on Android 8 (D831)
+
+- **Old binary, live** (API 26): `demo on` and `demo off` both `connection error: demo: the device said`, `demo` claimed the bar was dressed.
+- **Green:** `-p phonedriver-android --lib demo::` 12 passed (the new test is of a new function, so it has no red of its own). New binary: refused with the reason, `sysui_demo_allowed` unset, `demo is off`; the screenshot showed the real clock and icons.
+
+## 2026-12-03: `hunt-android` round 4, `location` and `network offline` on Android 8 (D832)
+
+- **Live** (API 26): old `connection error` with a `doctor` hint for both, and `MOCK_LOCATION: allow` left behind; new `sensor is not supported on this device: ... (seen on Android 8)`, `MOCK_LOCATION: default`, airplane mode off, `network 2g` and `clear` unchanged.
+- **Green:** `-p phonedriver-android --lib sensor::` 1 passed.
+
 ## 2026-12-03: hunt-ios round 16 (D791 to D797)
 
 **Started** on v0.2.0 at a13cf4de; dbf16403 (watchphone D785-D787, push, hunt-android round 3) merged before the whole runs. `ghost --stop`'s message had been fixed there meanwhile (D810); its code was kept.
@@ -8848,3 +8903,42 @@ Whole runs on 8540f597 (v0.2.0 025cfe38 merged, which took break number B20, so 
 - **Whole run** on df5ef0fb, win-pc. The first, at default test threads, failed: 1150 passed, 18 failed, and the CLI `all` binary died with `0xc0000409`; the errors read were Windows `os error 1450` (insufficient system resources) and socket error 10055. The System process then held 16.71 million handles, close to the per-process ceiling of 16,777,216, and `netsimd` 4446 TCP sockets; that either one caused the failures is inference. The second, with `--test-threads=4`: 2722 passed, 0 failed, 108 ignored (13 binaries), no 1450 or 10055, clippy `--workspace --all-targets -D warnings` clean. `cargo fmt --all --check` clean, packaging tests 20 of 20, `SKILL.md` copies the same. The machine was not rebooted: other agents' emulators were running.
 - **Left behind:** my `target`, binaries, APKs, jars and daemon homes on win-pc removed (31 GB free on C:); no process from my folder; no emulator lock held. Logs and scripts stay in `C:\pd-v2\push`.
 - 04:25 merge: push D861 (cfec5ff7) into v0.2.0 on top of hunt-ios round 17; whole runs win-pc and mini green for both (cli 1562/1587 passed, 0 failed), clippy, fmt, sdk.
+
+## 2026-12-03: `watchphone`, Android 9 run (D874, D875)
+
+**Emulator.** Image `system-images;android-28;google_apis;x86_64` installed under `D:\Android\Sdk` (license already accepted), AVD `Pixel_API_28` at `D:\avd\Pixel_API_28.avd` (2.8 GB), started on a held slot and stopped after; emulator-5570 is back on `Pixel_API_37_e`. The testbed stays installed on it, its setup wizard disabled; car mode and the hidden API settings were put back.
+
+**Live, binary of `53eb7d57`** (the tree merged as `26d8e0f4` but for one progress line). `--test all notifications_live --ignored`, seeds 788, 1, 20261203: `40 read exactly, 5 rounds withheld`, 2 passed each. Command line: listed, `--app`, `wait` met after 4.5 s, `watch-phone` ran once, a post with `android` as `opPkg` refused for `notifications`, `--app android`, `wait` and `watch-phone`.
+
+**Three starts that failed, and why.** The first run: `android` withheld by the new guest's setup wizard (as D857). After setup: no notification of the system's to imitate. Then the forged post crashed the testbed on the hidden call (`NoSuchMethodException`) and `am start -W` hung; the test passed with the policy open.
+
+**win-pc.** Before the sitting Git Bash forks and `schtasks` failed and emulator-5570 hung; the cause was pdv2's old ssh master (the orchestrator retired it). 5570 was restarted with `emu restart` and booted in 48 s.
+
+- 04:29 merge: watchphone (97e4c4d0, D874-D875: Android 9 proven on Pixel_API_28, 8.1 reasoned from source) into v0.2.0; docs and one ignored live test's message only; the Android 9 live test passed 3 seeds.
+
+## 2026-12-03: `watchphone`, can an ordinary app forge an `opPkg` on Android 9 (D883)
+
+On `Pixel_API_28` (held slot emulator-5570, restored to `Pixel_API_37_e` after), hidden API settings unset. Testbed `targetSdk` 37: `NoSuchMethodException` (`dark greylist`). A copy of `testbeds/android` built with `targetSdk = 27` on win-pc (`gradlew.bat --no-daemon`, sources not changed in the repository): the post went through and `android` was withheld; `on_android_8_and_9_no_words_of_a_sender_make_a_record_of_another_app` seed 788 passed with it, `40 read exactly, 5 rounds withheld`. The `targetSdk` 37 testbed was installed back and car mode turned off.
+
+- 04:37 merge: watchphone (b66900ac, D883: apps targeting API 27 or lower reach the hidden opPkg call on Android 9 with no permission; D857's rule withholds it, shown live) into v0.2.0; docs only.
+
+## coredevice batch 2: keys case, restart on an iPhone, openh264, the pushed tree (D838 to D840, 2026-12-03, branch v5/coredevice-2)
+
+- **Keys case (D838).** A lone Shift leads a word's first lower-case letter; a new keyboard's first Shift is followed by one of its own, which replaces D757's 800 ms first wait; a keys text an iPhone shows shifted is erased and typed once more. Red then green: `cargo test --locked -p phonedriver-ios --lib` (two new chord tests) and `cargo test -p phonedriver --test all daemon::keys_` on win-pc (the retype test got `verified: false` first). On the test iPhone: 58 fresh-daemon first texts exact, 15 of 15 first pastes, 80 of 80 on one daemon verified, one stuck Shift in the case list typed again and read back exact, a secret typed as keys verified with 0 occurrences in phonedriver's home. Mistake on the way: a cleanup `git checkout` after a throwaway build dropped the uncommitted keys change, so one experiment measured nothing and a later build typed 0 of 20; it showed on the phone, was re-applied and committed, and throwaway edits now go only on committed trees.
+- **Restart (D839).** Red: `launch --restart` on the runner tier answered `ok restarted` with no new process (0 of 10, batch 1). Green on the test iPhone: 10 of 10 added a `launch` line to the testbed log; `apps stop` twice answered `ok`.
+- **openh264 (D840).** Red then green on the Mac mini and win-pc against a recorded iPad stream (95 pictures, ffmpeg's hash). On a capture of the test iPhone's stream: 5,260 pictures, 0 differ from VideoToolbox; plain openh264 differs in 5,258.
+- **Pushed tree (D759).** Not built; architecture 7.2 now says so with the numbers.
+- **Seen, not fixed.** `xcrun devicectl device copy from` and `device info files` for the testbed's container began hanging, then failing `The connection to the remote device was interrupted`, late in the batch, with the phone unlocked, the testbed in front and `device info processes` answering; it did not clear when phonedriver's daemon stopped. The runner-tier comparison was read from replies instead.
+
+- **Whole runs at a8feef73** (on v0.2.0 01703383): win-pc 3,099 passed, 0 failed, 113 ignored; the Mac mini (core, ios, video and the CLI) 2,908 passed, 0 failed, 123 ignored; clippy `-D warnings` clean on both, `cargo fmt --all --check` clean, packaging 20 of 20, SDK checks on win-pc passed (tools 4, TypeScript 59, Python 60).
+- 05:11 merge: coredevice batch 2 (01fc35c3, D838-D840) into v0.2.0; whole runs: mini green (cli 1590 passed, 0 failed); win-pc 1555 passed, 10 failed, all 10 in watchphone:: at Command::spawn (process creation failing on win-pc's exhausted handles, as at 04:00), rerun of watchphone:: 17/17 passed; other win packages, clippy, fmt, sdk green.
+
+## 2026-12-03: `hunt-android` round 4, gates on the merged tree (`4d3a3b89`, v0.2.0 `5bec9a0b`)
+
+- **Merge:** v0.2.0 had rewritten pushed faults (D834 to D837). D828 now asks `unsaid_fault` and marks with `said`; its timeout hands the crash to the failed call (`data.fault`) and leaves the message as it was; `Call::Wait` marks and carries it as `Call::Act` does.
+- **win-pc whole run** `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 426, 1570, 222, 23, 446, 7, 30, 33 passed (2757), 109 ignored, 0 failed. `cargo clippy --locked --workspace --all-targets -- -D warnings` finished. `cargo fmt --all --check` clean.
+- **Live on the merged binary** (emulator-5562, testbed Crash pressed by `input tap`, push 0 and 1): `wait gone`, a timing-out `wait`, a failing batch wait step and a passing one each printed `crashed:`; the next action named it in none.
+- **API 26 sweep** (`Pixel_API_26` in emulator-5566's place, software graphics, load 0.1 to 4.2): doctor, devices, snapshot, launch, tap, type with secrets three ways, set, batch, clear, check, find, wait, assert, scroll, swipe, press, screenshot, record, apps, clipboard, notifications, env set and restore, drain, save and replay (2 of 2) answered as expected; lanes, `setting`, `page`, `posture` refused with a reason. The faults found are D829 to D832.
+- **Seen, not changed:** on API 26 `press lock` answers `another app (unknown) is over the screen` and later snapshots say `secure content hidden`. With crash push on in this round: 3 crashes unnamed among about 25 after a daemon was killed and a new one started (17 aimed pairs later all named); once a crash already named was claimed again by the next `open`; `drain` does not say the app crashed in its window; a link that crashes the app at start takes about 13 s to answer; under `am monitor` a tap that crashes answers `device disconnected` after 31 s. A refused fourth `profile new` leaves that lane leased with a hidden display, and its message holds the raw Java `ServiceSpecificException`.
+
+- 05:22 merge: hunt-android round 4 (310bfdbd, D782-D784, D827-D832) into v0.2.0; whole runs win-pc and mini green (cli 1573/1598 passed, 0 failed), clippy, fmt, sdk.
