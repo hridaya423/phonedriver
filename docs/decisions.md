@@ -9759,3 +9759,51 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Found.** D821 runs a cut call again when the input counter did not move. `record start`, `record stop`, `demo`, `env`, `snapshot rm` and `profile rm` reached the device past the counter, as did saving a snapshot or an app's data and `perf` with a reset, so each could be sent twice.
 
 **Choice.** Each of them is counted. They are not made to refuse after a stop, which they did not before: ending a recording or putting an app back has to work then. A test reads the wrapper and fails for any call that is neither counted nor on its list of calls that may be sent again.
+
+## D928. A connection is a device's only while the shell it said so over lasts (2026-12-03, amends D817 and D818)
+
+**Found** by a review over two local TCP proxies and on emulators. What a connection reached was kept under its name and adb transport id. adb takes an address up again under the same transport id, so (a) a proxy repointed at another emulator and cut stayed a connection of the first one, and an allowed `Place order` was tapped on the second; (b) after an emulator restart `127.0.0.1:5571` kept transport id 117 while the boot id changed, and one device showed as two, with two leases and two daemons' agents replacing each other.
+
+**Choice.** A connection is asked who it is in a shell that stays open (`getprop …; echo held; while read _; do echo here; done`). adb ends that shell when the connection goes, also when it takes it up again at once. When it ends, everything learned over the connection is forgotten, and the connection is a device's again only once the witness shows it, with both shells still answering after the witness. Before a connection other than the one the device is named after is used, its shell must answer, and the agent is started over it only on the boot it showed. A command opened over a connection whose shell has ended fails as on a drop. A name that left keeps naming the device only while it is not listed; the id's own name always does. Where it cannot be told, the connection is not used.
+
+**Cost.** One shell and one `sh` on the device for each connection that may share a device. Nothing is held where no connection is over the network.
+
+**Limits.** An id whose own name now reaches another device goes on naming whatever answers under it, as it does for a device with one connection. A drop that has not reached the host's reading of that shell yet, a few milliseconds, is not seen by a command sent in them.
+
+## D929. An answer is acted on only by the agent it was asked about (2026-12-03, amends D27 and D560)
+
+**Choice.** When a call needs the person's answer, the session keeps the name of the agent it ran on, which is random for each start. A call carrying that answer is refused, with nothing sent, when the device is on another agent then: the connection was lost and the agent replaced, and what the person was shown may be gone, or another device's.
+
+**Rejected.** Comparing the screen only (D560): two emulators show the same checkout.
+
+## D930. An agent is replaced only once it is seen to have ended, and a reply says when it was (2026-12-03, amends D820 and D822)
+
+**Found** over two proxies and on plain adb: with two lanes, cutting one connection and then the other as the daemon opened its first stream over it made the daemon forget the agent, start another, whose start command kills the one running, and come back to two empty home screens with no line saying so (6 of 6 through proxies, 2 of 11 on plain adb).
+
+**Choice.** A found agent that does not answer is looked for with `pgrep` over the same connection. When the connection does not say, or reaches another boot, the agent is kept. When it runs, the connect is tried again, for up to 5 s. When it has ended, which is every connect after `release`, since it ends at its goodbye, it is replaced. A connection whose video stream fails to open no longer says goodbye on its way out. A reply says `the agent on <connection> was replaced` when the device came back on another agent that no call had closed, and a move says that the agent did not outlive it.
+
+## D931. A call that names a device waits for that device, not for the others (2026-12-03, amends D696 and D818)
+
+**Found** by the `hunt-android` round: with one device on two connections and a silent `emulator-5570` beside it, `list_for(emulator-5558)` took 5.0 s, again every 30 s; with no network connection anywhere it took 1.2 ms. All connections that might be twins were asked who they are, and all were waited for. A silent `127.0.0.1:5571` was waited for the same way.
+
+**Choice.** The connections the call names and their proven others are waited for, for D695's 5 s. The rest are asked in tasks of their own that outlive the call. One of them is waited for only while a named connection is shown to be no device's yet and the two could be one under a name that matters: the named one is over the network, or the other is over the network and a device has gone by it. That wait is 1 s.
+
+**Limits.** A network connection nothing has gone by yet is found by the call after the one that first asked it. A call that names an unshown network connection beside a silent one waits 1 s for it, once in 30 s.
+
+## D932. A command that talks to adb itself is given up with the connection (2026-12-03, amends D823)
+
+**Found** by the `hunt-android` round: with the connection in use stalled, `files push` of 60 MB waited 61 s and failed on adb's own silence limit, with no move; `files pull` the same. D823 severs the agent's stream, which such a command does not wait on.
+
+**Choice.** A call that has not ended 2 s after its connection was severed is dropped, which closes its streams, and counts as cut: a pull runs again over the other connection, a push fails `interrupted`.
+
+## D933. A cut call names the command that shows whether it landed (2026-12-03, amends D821)
+
+**Found.** A cut `files push` said to `snapshot` before repeating it; a snapshot cannot show a file.
+
+**Choice.** The hint names `files list`, `apps`, `clipboard`, `setting get <key>`, `env`, `checkpoint list` or `record stop` for those calls, and `snapshot` for the rest.
+
+## D934. A cut `batch` says which steps ran (2026-12-03, amends D821)
+
+**Found** by the `hunt-android` round: a `batch` whose connection went during a later step answered only that the connection moved, and with one connection answered `device gone`; neither said which steps had run.
+
+**Choice.** Once a batch has sent anything, losing the device ends it `interrupted` with each step that ran and its summary, the step that was cut (its number and kind, never what it was given), where the rest starts, and `snapshot`. A batch that had sent nothing is run again as before.

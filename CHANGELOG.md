@@ -4,6 +4,12 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A second connection that came back reaching another device is no longer taken for the first** (Android, D928): an allowed payment could land on another device, and after an emulator restart one device showed as two, with two leases. A connection now has to show again which device it reaches after any drop.
+- **An approval is refused when the agent it was asked on has been replaced** (D929).
+- **A second drop while reconnecting no longer ends the agent that survived the first** (Android, D930): both lanes came back as an empty home screen with no word of it. A reply now says when the agent was replaced.
+- **A call about one device no longer waits 5 s for a silent other one** (Android, D931).
+- **A stalled `files push` or `pull` is given up in about 5 s** when another connection answers (Android, D932): it waited 61 s.
+- **A cut call names the command that shows whether it landed** (D933), and **a cut `batch` says which steps ran** (D934).
 - **A cut `record`, `demo`, `env`, `snapshot rm` or `profile rm` is no longer sent again** (D927).
 - **An MCP `launch` whose standing order needs approval now asks you** (D926): it answered `needs the human's approval` without asking. An allow taps that button and does not launch again.
 - **A link whose app crashes at start answers in about 3 s** (Android, D912): `open` waited the 10 s that app is given to draw, then named the crash.

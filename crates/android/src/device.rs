@@ -134,7 +134,7 @@ impl AndroidDevice {
         display: DisplayMode,
         lane: Option<&str>,
     ) -> Result<AndroidDevice> {
-        AndroidDevice::connect_as(adb, serial, serial, display, lane).await
+        AndroidDevice::connect_as(adb, serial, serial, display, lane, None).await
     }
 
     /// `connect` over the connection `serial` to a device whose id names `named`, which may be another of its
@@ -145,6 +145,7 @@ impl AndroidDevice {
         named: &str,
         display: DisplayMode,
         lane: Option<&str>,
+        boot: Option<&str>,
     ) -> Result<AndroidDevice> {
         let Agent {
             farewell,
@@ -153,7 +154,7 @@ impl AndroidDevice {
             hello,
             log,
             launched,
-        } = Agent::start_as(adb, serial, named, display, lane).await?;
+        } = Agent::start_as(adb, serial, named, display, lane, boot).await?;
         let density = hello.density;
         let id = match lane {
             Some(lane) => format!("android:{named}+{lane}"),
@@ -618,6 +619,10 @@ impl Device for AndroidDevice {
     fn sever(&self) {
         self.control.sever();
     }
+    fn agent(&self) -> Option<String> {
+        Some(self._launched.name.clone())
+    }
+
     fn hidden_display(&self) -> Option<u32> {
         self.hidden_display
     }

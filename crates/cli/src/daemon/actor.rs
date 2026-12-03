@@ -329,6 +329,31 @@ impl Call {
             || matches!(self, Call::Network(p) if p.profile.is_none() && !p.clear)
     }
 
+    /// What shows whether a call of this kind that was cut took effect.
+    fn shows_what_landed(&self) -> &'static str {
+        match self {
+            Call::Files(_) => "`files list`",
+            Call::App(_) => "`apps`",
+            Call::Clipboard(_) => "`clipboard`",
+            Call::Setting(_) => "`setting get <key>`",
+            Call::Env(_) => "`env`",
+            Call::Checkpoint(_) => "`checkpoint list`",
+            Call::Record(_) => "`record stop`, which names the file if one is running,",
+            _ => "`snapshot`",
+        }
+    }
+
+    /// Whether the person answered a question for this call.
+    fn carries_an_answer(&self) -> bool {
+        let approval = match self {
+            Call::Act(p) => p.approval,
+            Call::Batch(p) => p.approval,
+            Call::Files(p) => p.approval,
+            _ => None,
+        };
+        matches!(approval, Some(Approval::Once | Approval::Session))
+    }
+
     /// Running it twice ends the same, whatever of it reached the device the first time (D697).
     fn same_twice(&self) -> bool {
         self.only_looks()
@@ -570,6 +595,17 @@ struct Lease {
     person: bool,
 }
 
+/// What a device was last opened over, and what was opened.
+struct Opened {
+    over: String,
+    display: DisplayMode,
+    hidden: Option<u32>,
+    agent: Option<String>,
+}
+
+/// How long a call whose connection was given up on is waited for to fail by itself.
+const SEVERED: Duration = Duration::from_secs(2);
+
 struct Live {
     device: Arc<dyn Device>,
     display: DisplayMode,
@@ -669,7 +705,7 @@ struct Actor {
     /// The calls that may change the device and were let through to it, over every connection of this actor.
     inputs: Arc<AtomicU64>,
     /// The connection the device was last opened on, the display it worked on and the hidden display's number.
-    opened_on: Option<(String, DisplayMode, Option<u32>)>,
+    opened_on: Option<Opened>,
     /// What the next reply says of a move to another connection (decision D822).
     moved: Option<String>,
     /// The Android user of this lane as last seen: it outlives the lease and the connection, so that the user can
@@ -1050,6 +1086,7 @@ impl Actor {
     }
 
     fn drop_lease(&mut self) {
+        self.forget_the_agent();
         self.lease = None;
         self.live = None;
         self.unobserved = None;
@@ -1230,7 +1267,9 @@ impl Actor {
         if self.live.as_ref().is_some_and(|l| l.display == display) {
             return Ok(());
         }
-        self.live = None;
+        if self.live.take().is_some() {
+            self.forget_the_agent();
+        }
         self.awake = None;
         self.guard_view = None;
         self.forget_apps();
@@ -1245,7 +1284,14 @@ impl Actor {
             &self.id,
             self.inputs.clone(),
         ));
-        self.note_the_connection(display, device.hidden_display());
+        if let Some(over) = self.source.over(&self.id) {
+            self.note_the_connection(Opened {
+                over,
+                display,
+                hidden: device.hidden_display(),
+                agent: device.agent(),
+            });
+        }
         let frames = device
             .frames()
             .unwrap_or_else(|| watch::channel(FrameRef::default()).1);
@@ -1286,29 +1332,50 @@ impl Actor {
         Ok(())
     }
 
-    /// Remembers the connection just opened, and has the next reply say so when it is not the last one.
-    fn note_the_connection(&mut self, display: DisplayMode, hidden: Option<u32>) {
-        let Some(over) = self.source.over(&self.id) else {
-            return;
-        };
-        if let Some((was, _, had)) = &self.opened_on
-            && *was != over
-        {
-            let mut line = format!("moved from {was} to {over}");
-            if had.is_some() && *had != hidden {
-                line.push_str(
-                    "; the agent did not outlive the move, so the hidden screen is new and empty",
-                );
-            }
-            self.moved = Some(line);
+    /// Remembers what was just opened, and has the next reply say so when it is over another connection, or on
+    /// another agent where the last one was not closed by a call.
+    fn note_the_connection(&mut self, now: Opened) {
+        if let Some(was) = &self.opened_on {
+            let moved = was.over != now.over;
+            let replaced = was.agent.is_some() && was.agent != now.agent;
+            let emptied = was.hidden.is_some() && (replaced || (moved && was.hidden != now.hidden));
+            let line = match (moved, replaced || emptied) {
+                (true, true) if emptied => Some(format!(
+                    "moved from {} to {}; the agent did not outlive the move, so the hidden screen is new and empty",
+                    was.over, now.over
+                )),
+                (true, true) => Some(format!(
+                    "moved from {} to {}; the agent did not outlive the move",
+                    was.over, now.over
+                )),
+                (true, false) => Some(format!("moved from {} to {}", was.over, now.over)),
+                (false, true) if emptied => Some(format!(
+                    "the agent on {} was replaced, so the hidden screen is new and empty",
+                    now.over
+                )),
+                (false, true) => Some(format!("the agent on {} was replaced", now.over)),
+                (false, false) => None,
+            };
+            self.moved = line.or(self.moved.take());
         }
-        self.opened_on = Some((over, display, hidden));
+        self.opened_on = Some(now);
+    }
+
+    /// A call is about to close or restart the agent, so another one afterwards is no news.
+    fn forget_the_agent(&mut self) {
+        if let Some(opened) = &mut self.opened_on {
+            (opened.agent, opened.hidden) = (None, None);
+        }
+    }
+
+    fn agent(&self) -> Option<String> {
+        self.live.as_ref().and_then(|l| l.device.agent())
     }
 
     /// Opens a held device again over another of its connections as soon as one is lost, inside the time its agent
     /// keeps its screens (decisions D820, D821).
     async fn follow(&mut self) {
-        let Some((_, display, _)) = self.opened_on else {
+        let Some(display) = self.opened_on.as_ref().map(|o| o.display) else {
             return;
         };
         if self.live.is_some() || self.lease.is_none() || !self.source.can_move(&self.id).await {
@@ -1344,22 +1411,40 @@ impl Actor {
 
     /// `dispatch`, giving up the connection if it stops answering while the call waits on it (decision D823).
     async fn watched(&mut self, s: &mut Session, call: Call) -> Result<Value, Error> {
+        if call.carries_an_answer()
+            && let Some(asked) = &s.asked_of
+            && *asked != self.agent()
+        {
+            return Err(Error::Refused {
+                detail: format!(
+                    "the connection to {} was lost and its agent replaced since the person was asked, so their answer is not acted on and nothing was sent: look again and ask again",
+                    self.id
+                ),
+            });
+        }
         let held = self.live.as_ref().map(|l| Arc::downgrade(&l.device));
         let source = self.source.clone();
         let id = self.id.clone();
-        let mut running = std::pin::pin!(self.dispatch(s, call));
         let Some(device) = held else {
-            return running.await;
+            return self.dispatch(s, call).await;
         };
-        tokio::select! {
-            result = &mut running => result,
-            () = source.stalled(&id) => {
-                if let Some(device) = device.upgrade() {
-                    device.sever();
+        let ended = {
+            let mut running = std::pin::pin!(self.dispatch(s, call));
+            tokio::select! {
+                result = &mut running => Some(result),
+                () = source.stalled(&id) => {
+                    if let Some(device) = device.upgrade() {
+                        device.sever();
+                    }
+                    // A command of its own over adb is not ended by that, and waits out adb's 60 s of silence.
+                    tokio::time::timeout(SEVERED, &mut running).await.ok()
                 }
-                running.await
             }
-        }
+        };
+        ended.unwrap_or_else(|| {
+            s.unsure = true;
+            Err(Error::DeviceGone { id: id.to_string() })
+        })
     }
 
     /// One more run of a call whose connection went, over whichever of the device's connections answers: when
@@ -1370,6 +1455,7 @@ impl Actor {
         call: Call,
         display: DisplayMode,
     ) -> Result<Value, Error> {
+        let look = call.shows_what_landed();
         let spare = self.source.can_move(&self.id).await.then(|| call.clone());
         let sent = self.inputs.load(Ordering::SeqCst);
         let result = self.watched(s, call).await;
@@ -1404,7 +1490,7 @@ impl Actor {
             detail: match e {
                 Error::Interrupted { detail } => format!("{detail}; {since}"),
                 _ => format!(
-                    "{since} while this call was being carried out ({e}). What it sent may or may not have landed: `snapshot` before repeating it"
+                    "{since} while this call was being carried out ({e}). What it sent may or may not have landed: {look} before repeating it"
                 ),
             },
         })
@@ -1561,6 +1647,7 @@ impl Actor {
             self.publish();
             return Err(e);
         }
+        let look = call.shows_what_landed();
         let mut s = self.sessions.remove(&session).unwrap_or_default();
         let result = if let Call::Teach(p) = &call {
             self.teach_start(&mut s, &session, p).await
@@ -1569,6 +1656,9 @@ impl Actor {
         } else {
             self.carry(&mut s, call, display).await
         };
+        if matches!(result, Err(Error::NeedsApproval { .. })) {
+            s.asked_of = Some(self.agent());
+        }
         let result = result.map(|mut done| {
             if let (Some(moved), Value::Object(fields)) = (self.moved.take(), &mut done) {
                 if let Some(Value::String(summary)) = fields.get_mut("summary") {
@@ -1612,7 +1702,7 @@ impl Actor {
         match result {
             Err(e) if self.guarded_out && super::dropped(&e) => Err(Error::Interrupted {
                 detail: format!(
-                    "the connection to {} dropped after the guard let an input of this call through ({e}): it may or may not have landed, and nothing of the call is run again; `snapshot` to see",
+                    "the connection to {} dropped after the guard let an input of this call through ({e}): it may or may not have landed, and nothing of the call is run again; {look} to see",
                     self.id
                 ),
             }),

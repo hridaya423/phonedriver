@@ -486,6 +486,11 @@ pub trait Device: Send + Sync {
     /// Gives up on a connection that has stopped answering: what waits for the device fails at once, as when the
     /// connection drops (decision D823).
     fn sever(&self) {}
+    /// Names the running agent behind this device, where there is one: another name is another agent, whose screens
+    /// are new (decision D930).
+    fn agent(&self) -> Option<String> {
+        None
+    }
     /// The id of the virtual display this device works on, when it works on one.
     fn hidden_display(&self) -> Option<u32> {
         None
