@@ -342,28 +342,32 @@ pub(crate) async fn read(adb: &Adb, serial: &str, app: &str) -> Result<Option<St
 }
 
 /// The native agent for `abi`, from the agent jar.
-fn agent_for(abi: &str) -> Option<Vec<u8>> {
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(crate::agent::JAR)).ok()?;
+fn agent_for(jar: &[u8], abi: &str) -> Option<Vec<u8>> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(jar)).ok()?;
     let mut entry = zip.by_name(&format!("jvmti/{abi}/{AGENT}")).ok()?;
     let mut bytes = Vec::new();
     entry.read_to_end(&mut bytes).ok()?;
     Some(bytes)
 }
 
-/// Stops `app` and starts it again with the reader loaded before its first composition (decision D865). Refused for
-/// an app that is not debuggable, below Android 10, and on an ABI phonedriver has no agent for.
-pub(crate) async fn launch(adb: &Adb, serial: &str, app: &AppId) -> Result<()> {
-    package_name(app)?;
-    let name = &app.0;
-    let probe = adb
-        .shell(
-            serial,
-            &format!(
-                "getprop ro.build.version.sdk; getprop ro.product.cpu.abi; run-as {name} id 2>&1; cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER {name}"
-            ),
-        )
-        .await?
-        .stdout_text();
+/// Whether the agent jar carries native agents: `android-agent/build.sh` leaves them out when it finds no NDK
+/// (decision D871).
+fn has_reader(jar: &[u8]) -> bool {
+    zip::ZipArchive::new(std::io::Cursor::new(jar)).is_ok_and(|zip| {
+        zip.file_names()
+            .any(|n| n.is_ok_and(|n| n.starts_with("jvmti/")))
+    })
+}
+
+/// The agent for the device and the launcher activity to start, from the jar and what the device said to one shell
+/// call: its API level, its processor, `run-as <app> id`, and the resolved launcher activity. Each refusal says why.
+fn checked(jar: &[u8], name: &str, probe: &str) -> Result<(Vec<u8>, String)> {
+    if !has_reader(jar) {
+        return Err(refused(
+            "this build of phonedriver has no Compose reader (built without the Android NDK)"
+                .into(),
+        ));
+    }
     let mut said = probe.lines().map(str::trim);
     let api: u32 = said.next().and_then(|l| l.parse().ok()).unwrap_or(0);
     let abi = said.next().unwrap_or_default().to_string();
@@ -373,8 +377,7 @@ pub(crate) async fn launch(adb: &Adb, serial: &str, app: &AppId) -> Result<()> {
             "Compose source lines need Android 10 (API {MIN_API}) or later, where phonedriver can load its reader into an app; this device runs API {api}"
         )));
     }
-    let debuggable = rest.iter().any(|l| l.starts_with("uid="));
-    if !debuggable {
+    if !rest.iter().any(|l| l.starts_with("uid=")) {
         let why = rest
             .iter()
             .find(|l| l.starts_with("run-as:"))
@@ -394,11 +397,29 @@ pub(crate) async fn launch(adb: &Adb, serial: &str, app: &AppId) -> Result<()> {
             ))
         })?
         .to_string();
-    let agent = agent_for(&abi).ok_or_else(|| {
+    let agent = agent_for(jar, &abi).ok_or_else(|| {
         refused(format!(
             "phonedriver has no Compose reader for this device's processor ({abi}); it has them for arm64-v8a, armeabi-v7a, x86_64 and x86"
         ))
     })?;
+    Ok((agent, component))
+}
+
+/// Stops `app` and starts it again with the reader loaded before its first composition (decision D865). Refused for
+/// an app that is not debuggable, below Android 10, and on an ABI phonedriver has no agent for.
+pub(crate) async fn launch(adb: &Adb, serial: &str, app: &AppId) -> Result<()> {
+    package_name(app)?;
+    let name = &app.0;
+    let probe = adb
+        .shell(
+            serial,
+            &format!(
+                "getprop ro.build.version.sdk; getprop ro.product.cpu.abi; run-as {name} id 2>&1; cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER {name}"
+            ),
+        )
+        .await?
+        .stdout_text();
+    let (agent, component) = checked(crate::agent::JAR, name, &probe)?;
     adb.push(serial, &agent, &format!("{TMP}/{AGENT}"), 0o644)
         .await?;
     adb.push(serial, crate::agent::JAR, &format!("{TMP}/{READER}"), 0o644)
@@ -599,11 +620,71 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_jar_holds_a_native_agent_for_each_processor_and_none_for_others() {
+    fn the_agent_jar_holds_a_native_agent_for_each_processor_or_none_when_built_without_the_ndk() {
+        let jar = crate::agent::JAR;
         for abi in ["arm64-v8a", "armeabi-v7a", "x86_64", "x86"] {
-            let so = agent_for(abi).unwrap_or_else(|| panic!("no agent for {abi}"));
-            assert_eq!(&so[..4], b"\x7fELF", "{abi}");
+            match agent_for(jar, abi) {
+                Some(so) => assert_eq!(&so[..4], b"\x7fELF", "{abi}"),
+                None => assert!(!has_reader(jar), "{abi} alone is missing"),
+            }
         }
-        assert!(agent_for("riscv64").is_none());
+        assert!(agent_for(jar, "riscv64").is_none());
+    }
+
+    fn jar(with_reader: bool) -> Vec<u8> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("classes.dex", options).unwrap();
+        zip.write_all(b"dex").unwrap();
+        if with_reader {
+            zip.start_file(format!("jvmti/x86_64/{AGENT}"), options)
+                .unwrap();
+            zip.write_all(b"\x7fELF").unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    fn probe(api: u32, run_as: &str) -> String {
+        format!("{api}\nx86_64\n{run_as}\npriority=0 preferredOrder=0\ndev.x/.MainActivity\n")
+    }
+
+    #[test]
+    fn android_9_and_older_are_refused_with_the_version_needed() {
+        const DEBUGGABLE: &str = "uid=10123(u0_a123) gid=10123(u0_a123)";
+        for api in [26, 27, 28] {
+            let e = checked(&jar(true), "dev.x", &probe(api, DEBUGGABLE)).unwrap_err();
+            assert_eq!(
+                e.to_string(),
+                format!(
+                    "Compose source lines need Android 10 (API 29) or later, where phonedriver can load its reader into an app; this device runs API {api}"
+                )
+            );
+        }
+        let (agent, component) = checked(&jar(true), "dev.x", &probe(29, DEBUGGABLE)).unwrap();
+        assert_eq!(
+            (&agent[..], component.as_str()),
+            (&b"\x7fELF"[..], "dev.x/.MainActivity")
+        );
+        let e = checked(
+            &jar(true),
+            "dev.x",
+            &probe(37, "run-as: package not debuggable: dev.x"),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("dev.x is not a debuggable build (run-as: package not debuggable: dev.x)"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_jar_built_without_the_ndk_says_so_before_anything_else() {
+        let e = checked(&jar(false), "dev.x", &probe(26, "")).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "this build of phonedriver has no Compose reader (built without the Android NDK)"
+        );
     }
 }

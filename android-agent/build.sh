@@ -14,8 +14,10 @@ WINDOWS=
 EXE=
 case $(uname -s) in MINGW*|MSYS*|CYGWIN*) D8=$BT/d8.bat; SEP=';'; WINDOWS=1; EXE=.exe ;; esac
 NDK_VERSION=27.1.12297006
-NDK=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}
+NDK=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}}
 if [ -z "$NDK" ] && [ -d "$SDK/ndk" ]; then NDK=$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -1); fi
+# GitHub's Windows images set ANDROID_NDK_HOME as C:\Android\...; Git Bash globs only a Unix-style path.
+if [ -n "$WINDOWS" ] && [ -n "$NDK" ]; then NDK=$(cygpath -u "$NDK"); fi
 CLANG=$(ls "$NDK"/toolchains/llvm/prebuilt/*/bin/clang"$EXE" 2>/dev/null | head -1 || true)
 
 problems=()
@@ -33,7 +35,6 @@ else
   [ -f "$AJ" ] || problems+=("- android.jar: platform $PLATFORM_NAME not found at $PLATFORM")
 fi
 command -v javac >/dev/null 2>&1 || problems+=("- javac: no JDK on PATH; install JDK 17")
-[ -n "$CLANG" ] || problems+=("- NDK: no clang under ${NDK:-$SDK/ndk} (it builds the Compose reader's agent)")
 
 if [ ${#problems[@]} -gt 0 ]; then
   {
@@ -45,8 +46,7 @@ if [ ${#problems[@]} -gt 0 ]; then
       echo "ANDROID_HOME is unset, so the SDK defaults to ${ANDROID_SDK_ROOT:-$DEFAULT_SDK}."
     fi
     echo "Do one of these:"
-    echo "  install the tools:   sdkmanager \"build-tools;$BT_VERSION\" \"platforms;$PLATFORM_NAME\" \"ndk;$NDK_VERSION\" (and JDK 17)"
-    echo "  use another NDK:     ANDROID_NDK_HOME=<ndk directory>"
+    echo "  install the tools:   sdkmanager \"build-tools;$BT_VERSION\" \"platforms;$PLATFORM_NAME\" (and JDK 17)"
     echo "  use another SDK:     ANDROID_HOME=<sdk directory>"
     echo "  use other versions:  ANDROID_BUILD_TOOLS=<version> ANDROID_PLATFORM=<android-NN.N>"
     echo "  use a built jar:     PHONEDRIVER_AGENT_JAR=<path to phonedriver-agent.jar> (none is published yet)"
@@ -74,6 +74,10 @@ javac -encoding UTF-8 -bootclasspath "$AJ" -cp "$BT/core-lambda-stubs.jar" -d "$
   -sourcepath "src$SEP$OUT/gen" src/dev/phonedriver/agent/*.java
 (cd "$OUT/classes" && "$D8" --min-api 26 --release --classpath "$AJ" --output ../agent.zip $(find . -name '*.class'))
 mv "$OUT/agent.zip" "$OUT/phonedriver-agent.jar"
+if [ -z "$CLANG" ]; then
+  echo "note: no Android NDK at ${NDK:-$SDK/ndk}, so this jar has no Compose reader and \`launch --source\` refuses; install it with sdkmanager \"ndk;$NDK_VERSION\" or set ANDROID_NDK_HOME" >&2
+  exit 0
+fi
 for pair in aarch64-linux-android29:arm64-v8a armv7a-linux-androideabi29:armeabi-v7a x86_64-linux-android29:x86_64 i686-linux-android29:x86; do
   mkdir -p "$OUT/native/jvmti/${pair#*:}"
   "$CLANG" --target="${pair%%:*}" -shared -fPIC -O2 -s -Wall -Werror -Wl,-z,max-page-size=16384 \

@@ -9244,7 +9244,7 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 ## D869. The native agent is built from source with the NDK, into the agent jar (2026-12-03)
 
-**Choice.** `android-agent/jvmti/compose.c` is about 80 lines. It declares the five JVMTI functions and one event it uses by their place in the JVMTI specification's tables, so no JDK header (GPL with the Classpath exception) is copied. `android-agent/build.sh` builds it with the NDK's clang for `arm64-v8a`, `armeabi-v7a`, `x86_64` and `x86` (API 29, stripped, 16 KB pages for Android 15 devices), 4 to 6 KB each, and adds them to `phonedriver-agent.jar` under `jvmti/<abi>/`, beside the reader's class in `classes.dex`. The binary pushes the one the device's `ro.product.cpu.abi` names. `build.sh` now needs the NDK (`ANDROID_NDK_HOME`, or the newest under the SDK's `ndk/`), and its error says how to install it.
+**Choice.** `android-agent/jvmti/compose.c` is about 80 lines. It declares the five JVMTI functions and one event it uses by their place in the JVMTI specification's tables, so no JDK header (GPL with the Classpath exception) is copied. `android-agent/build.sh` builds it with the NDK's clang for `arm64-v8a`, `armeabi-v7a`, `x86_64` and `x86` (API 29, stripped, 16 KB pages for Android 15 devices), 4 to 6 KB each, and adds them to `phonedriver-agent.jar` under `jvmti/<abi>/`, beside the reader's class in `classes.dex`. The binary pushes the one the device's `ro.product.cpu.abi` names. `build.sh` finds the NDK through `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `ANDROID_NDK_LATEST_HOME` or the newest under the SDK's `ndk/`; without one it builds the jar with no agents (D871).
 
 **Limits.** Only the x86_64 agent has run (API 37 emulator). The arm builds are compiled, not proven on a device.
 
@@ -9255,3 +9255,26 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Seen.** Layout Inspector's extra View data is `View.getAttributeSourceResourceMap()` (Android 10 and later, only while the global setting `debug_view_attributes` is on, which Studio turns on and then restarts the activity): the layout resource each attribute came from, never a line, and nothing for a view made in code. D495 already gives the line of every view a layout declares with an id or a text.
 
 **Choice.** Nothing is built for Views. A view made in code (`new Button(context)`) has no source in any data the platform keeps, in Studio too.
+
+## D871. The NDK stays optional: a jar without it has no Compose reader and says so (2026-12-03, amends D869)
+
+**Choice.** A contributor or a CI job with no NDK still builds the agent jar and phonedriver. `android-agent/build.sh` builds the four native agents only when it finds the NDK's clang, and otherwise prints one line (``note: no Android NDK at …, so this jar has no Compose reader and `launch --source` refuses; install it with sdkmanager "ndk;27.1.12297006" or set ANDROID_NDK_HOME``) and exits 0. `launch --source` with such a jar refuses before it touches the device: `this build of phonedriver has no Compose reader (built without the Android NDK)`. A jar that has agents but none for the device's processor keeps its own refusal.
+
+**Released jars carry the reader.** GitHub's ubuntu-22.04, ubuntu-24.04, windows-2022, windows-2025 and macos-15 images set `ANDROID_NDK_HOME` (NDK 27.3.13750724, read from the runner-images lists on 2026-12-03); on Windows it is a `C:\Android\…` path, which `build.sh` turns into a Git Bash path with `cygpath`. The release workflow's agent-jar job fails when the jar lacks any of `jvmti/{arm64-v8a,armeabi-v7a,x86_64,x86}/libphonedriver-compose.so`, so a release cannot ship without them. The CI and replay-action cache keys include `android-agent/jvmti/**`, so a changed agent is rebuilt. The build farm's jar is built on the MacBook (NDK 27.1) and handed to win-pc and the Mac mini as `PHONEDRIVER_AGENT_JAR` by `pdv2 sync`; it carries the four agents.
+
+**Seen.** On the MacBook, `build.sh` with the NDK: 4 agents in the jar; with `ANDROID_NDK_HOME` and the SDK's `ndk/` hidden: the note once, exit 0, 0 agents. A test reads a jar made without `jvmti/` and gets the refusal above.
+
+## D872. Android 9 and older are refused before anything is copied (2026-12-03)
+
+**Choice.** `launch --source` asks the device in one shell call for its API level, processor, `run-as <app> id` and launcher activity, and refuses below API 29 (`WindowInspector`, which the reader walks, is Android 10) before it pushes or stops anything: `Compose source lines need Android 10 (API 29) or later, where phonedriver can load its reader into an app; this device runs API 26`. The checks are one function of the jar and that answer, tested for API 26, 27 and 28 (refused), 29 (accepted), a release build and a jar without agents.
+
+**Seen.** On `Pixel_API_26` (booted for this on win-pc, port 5580, `-gpu swangle_indirect -feature -Vulkan`, under `api26.lock`, then stopped): with the testbed running as pid 4025, `launch dev.phonedriver.testbed --source` printed that refusal, exit 1, and the testbed was still pid 4025.
+
+## D873. A source read skips the Metro probe for an app process already known to be neither Flutter nor React Native (2026-12-03)
+
+**Question.** `snapshot --source` on an Android app spent about 440 ms before any Compose read (D864's gate): the Flutter log probe, the Metro probe and the APK check. Which of those can a known app skip?
+
+**Choice.** The Flutter log probe now also prints the app's pid. When the log names no Dart VM service and no `libreactnative.so` and no Metro on this machine lists the app, the daemon keeps `serial app pid`; the next read of that same process skips the Metro probe (`adb reverse --list` and a connection to each port, 300 ms each at most). A new pid replaces the entry. The log probe stays on every read: it is the call that tells the pid, and a Flutter engine that an app starts later (add-to-app) still shows there. The APK check stays: it is two short shell calls and catches a reinstall.
+
+**Seen.** Same screen and app process on emulator-5566 (testbed with its reader, compose tab), the old and new builds in turn, 10 reads each after one that fills the cache, guest load 0.32 to 1.79: `snapshot --source` medians 688 and 543 ms before, 264 and 238 ms after, the same `23 of 30 elements` each time; plain `snapshot` 52 to 60 ms in both. The 280 to 420 ms saved is the Metro probe's 300 ms connection wait on win-pc, where nothing listens on 8081.
+
