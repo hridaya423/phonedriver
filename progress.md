@@ -8586,3 +8586,8 @@ Seen, not fixed:
 
 - The `Boot the kept Simulator` step sent the script to `boot.log`, which only the next step prints, and a failed step skips that one (run 46992706148 failed there and kept no reason). The step now prints the log before it fails.
 - **Red, then green.** The step's `run` text, taken from the workflow and run under `bash -e` with a stub script that prints a line and exits 1: before, exit 1 and nothing printed; after, exit 1 and the line printed. A stub that exits 0 prints nothing either way. Not run on GitHub: nothing is pushed from here.
+
+## 2026-12-03: `ci2`, the shading of a tapped button in `replay --screens` (D744)
+
+- **Seen.** emulator-5562 (API 37, held): `text.steps` kept once, then 14 replays; 13 noted `1 region changed, no text` at step 2. Both pictures were looked at: the `Text` button is shaded on the replay's and not on the kept one (crop mean difference 8.6 grey levels). `tap --no-settle`, screenshots after it: differing at 376 to 875 ms, the same as the final screen from 1003 ms, 3 trials of 3.
+- **Red, then green.** win-pc, `--lib`: the three D744 tests failed against the old looking (the keep test against the old rule of two equal looks), then passed with D89's two tests; `--test all replay` 101 passed.

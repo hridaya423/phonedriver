@@ -6657,7 +6657,10 @@ fn is_assertion(step: &Value) -> bool {
 /// Observed on the API 37 emulator, about one replay in seven: a step's screenshot caught a switch's thumb halfway
 /// across (read as "q•") or the app's window still black after a restart, and the same screen matched a moment later.
 /// So a screen that differs is looked at again, every `LOOK_AGAIN`, until it has stayed the same for `STILL_FOR` or
-/// `LOOK_FOR` has passed, and one about to be kept must first look the same twice.
+/// `LOOK_FOR` has passed, and one about to be kept must first stay the same for `KEEP_STILL`.
+///
+/// Observed on the API 37 emulator: a tapped button stays shaded for about 1 s, past the end of the tap's settle, and
+/// two looks 250 ms apart can both show it.
 ///
 /// Observed on GitHub's Linux runner (2026-11-24, run 45499616335): with `STILL_FOR` at 1.5 s a step failed on the
 /// 0.2% of the screen that is the switch it had tapped, the tree said the switch was on, and the picture taken
@@ -6667,6 +6670,7 @@ fn is_assertion(step: &Value) -> bool {
 const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(250);
 const STILL_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 const LOOK_FOR: std::time::Duration = std::time::Duration::from_secs(5);
+const KEEP_STILL: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// Compares the screen after step `n` with the screenshot `dir` keeps for it, or keeps it there when there is none.
 /// The keyboard and the toasts either of the two shows are left out of both (decision D739). A failure comes with the
@@ -6696,19 +6700,9 @@ async fn screen(
             .map_err(|e| local(format!("its screen cannot be compared with itself: {e}")))
     };
     let Some(kept) = kept else {
-        let started = std::time::Instant::now();
-        let mut areas;
-        loop {
-            tokio::time::sleep(LOOK_AGAIN).await;
-            let next = shoot(client, with, true).await?;
-            let settled = still(&first, &next)?;
-            // A toast on both of two equal pictures was up when the first one's areas were asked for.
-            areas = both(&first.transient, &next.transient);
-            first = next;
-            if settled || started.elapsed() >= LOOK_FOR {
-                break;
-            }
-        }
+        let (before, first) = at_rest(first, &mut Phone { client, with }, still).await?;
+        // A toast on both of two equal pictures was up when the first one's areas were asked for.
+        let areas = both(&before.transient, &first.transient);
         std::fs::create_dir_all(dir)
             .and_then(|()| {
                 std::fs::write(&path, crate::compare::with_transient(&first.png, &areas))
@@ -6841,6 +6835,28 @@ impl Shots<Shot, (Failure, Option<String>)> for Phone<'_> {
     }
 }
 
+/// Looks every `LOOK_AGAIN` until a screen about to be kept has stayed the same for `KEEP_STILL`, or `LOOK_FOR` has
+/// passed, and gives the first look of that run and the last one.
+async fn at_rest<S: Send, E>(
+    first: S,
+    shots: &mut (dyn Shots<S, E> + Send),
+    still: impl Fn(&S, &S) -> Result<bool, E>,
+) -> Result<(S, S), E> {
+    let started = tokio::time::Instant::now();
+    let (mut anchor, mut since) = (first, started);
+    loop {
+        tokio::time::sleep(LOOK_AGAIN).await;
+        let next = shots.next().await?;
+        let same = still(&anchor, &next)?;
+        if (same && since.elapsed() >= KEEP_STILL) || started.elapsed() >= LOOK_FOR {
+            return Ok((anchor, next));
+        }
+        if !same {
+            (anchor, since) = (next, tokio::time::Instant::now());
+        }
+    }
+}
+
 /// Looks at the screen again, every `LOOK_AGAIN`, while it differs from the kept one and is still changing.
 async fn look<S: Send, E>(
     mut now: S,
@@ -6854,13 +6870,14 @@ async fn look<S: Send, E>(
         if report.regions.is_empty() {
             return Ok(Looked::Same(now));
         }
-        if report.text.is_empty() && report.unread.is_none() {
-            return Ok(Looked::Silent(now, report.regions.len()));
-        }
+        let silent = report.text.is_empty() && report.unread.is_none();
         let still_since = tokio::time::Instant::now();
         loop {
             if still_since.elapsed() >= STILL_FOR || started.elapsed() >= LOOK_FOR {
-                return Ok(Looked::Different(report, now));
+                return Ok(match silent {
+                    true => Looked::Silent(now, report.regions.len()),
+                    false => Looked::Different(report, now),
+                });
             }
             tokio::time::sleep(LOOK_AGAIN).await;
             let next = shots.next().await?;
@@ -8002,6 +8019,71 @@ mod tests {
         assert_eq!(now, b"halfway");
         assert_eq!(report.regions.len(), 1);
         assert!(began.elapsed() <= super::LOOK_FOR, "{:?}", began.elapsed());
+    }
+
+    /// The tab button just tapped, as an API 37 emulator drew it: shaded for about a second after the tap, then not.
+    async fn shaded_for(ms: u64) -> super::Looked<Vec<u8>> {
+        let button = phonedriver_core::geometry::Rect {
+            x: 88.0,
+            y: 56.0,
+            w: 88.0,
+            h: 40.0,
+        };
+        let compare = |now: &Vec<u8>| -> Result<crate::compare::Report, ()> {
+            Ok(if now == b"kept" {
+                crate::compare::Report::default()
+            } else {
+                crate::compare::Report {
+                    regions: vec![button],
+                    share: 0.009,
+                    ..Default::default()
+                }
+            })
+        };
+        let mut shots = Frozen {
+            began: tokio::time::Instant::now(),
+            for_ms: ms,
+        };
+        super::look(
+            b"halfway".to_vec(),
+            &mut shots,
+            compare,
+            |a: &Vec<u8>, b: &Vec<u8>| Ok(a == b),
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_press_shading_that_clears_leaves_no_region_note() {
+        assert!(matches!(shaded_for(1200).await, super::Looked::Same(_)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_region_with_no_text_that_stays_changed_is_noted_once_it_has_been_still() {
+        let began = tokio::time::Instant::now();
+        let super::Looked::Silent(now, regions) = shaded_for(60_000).await else {
+            panic!("a region that stayed changed was not noted");
+        };
+        assert_eq!((now, regions), (b"halfway".to_vec(), 1));
+        assert!(began.elapsed() >= super::STILL_FOR, "{:?}", began.elapsed());
+        assert!(began.elapsed() <= super::LOOK_FOR, "{:?}", began.elapsed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_screen_is_not_kept_while_a_press_shading_is_on_it() {
+        let mut shots = Frozen {
+            began: tokio::time::Instant::now(),
+            for_ms: 1200,
+        };
+        let (_, kept) = super::at_rest(
+            b"halfway".to_vec(),
+            &mut shots,
+            |a: &Vec<u8>, b: &Vec<u8>| Ok(a == b),
+        )
+        .await
+        .unwrap();
+        assert_eq!(kept, b"kept");
     }
 
     #[test]

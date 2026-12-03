@@ -8648,3 +8648,15 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Limits.** API 37 only. Fingers left by an agent from an earlier version leave no file; restarting the device clears them. A key held down by an ended agent was not examined.
 
+## D744. `replay --screens` waits out a tapped button's shading (2026-12-03, amends D89 and D510)
+
+**Observed** (API 37 emulator, `testbeds/android/runs/text.steps`, kept once). 13 of 14 replays noted `1 region changed, no text` at step 2. The pair differs only in the `Text` button just tapped: unshaded on the kept screen, shaded on the replay's. A `tap --no-settle` showed the shading in screenshots up to 0.9 s after the reply and gone from 1.0 s; a settled tap can answer before it is gone. A difference with no text returned at once, without a second look, and a screen was kept after two equal looks 250 ms apart, which the shading can also give.
+
+**Choice.** A difference with no text is looked at again as a difference in text is (D89's 3 s still or 5 s in all) and noted only if it stays. A screen is kept once it has stayed as the first look of the run for 1.5 s, or after 5 s. Nothing is masked.
+
+**Rejected.** A longer settle after every tap: it would slow every command for the sake of a picture. Masking the tapped element: a real change to it would go unseen.
+
+**Cost.** Keeping a screen takes about 1.25 s longer per step. A step whose pixels differ for good takes up to 5 s longer; one that matches costs nothing more.
+
+**Proof.** `--lib` `a_press_shading_that_clears_leaves_no_region_note`, `a_region_with_no_text_that_stays_changed_is_noted_once_it_has_been_still`, `a_screen_is_not_kept_while_a_press_shading_is_on_it`, red then green; live counts in `progress.md`.
+

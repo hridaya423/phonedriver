@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A tapped button's shading no longer shows up as a changed region in `replay --screens`** (D744): a difference with no text is looked at again like any other, and a screen is kept only once it has stayed the same for 1.5 s. A step whose pixels really differ takes up to 5 s longer.
 - **A connection that drops in the middle of a touch no longer breaks the touches after it** (D743, Android): the finger the ended agent had down stayed down, and every later tap answered `Android did not take the whole gesture`; the next agent now lifts it.
 - **A connection that drops during a `type` or a tap says where things stand** (D740, D741): a `type` reads its field once the device is back, goes on if the text landed, types once more if the field is as it was, and never retypes a password. A tap is never repeated: it fails `interrupted` (a new error, exit code 4) saying it may or may not have landed, and a replay says which `--from` to run.
 - **`replay --screens` leaves out the keyboard and Android's toasts** (D739): a replay with nothing wrong failed on the "pasted from your clipboard" bubble or on a key lit differently. The step's line says what was left out. A toast of the app's own that changes no longer fails a replay, and screens kept before record no areas, so delete them to keep them again.
