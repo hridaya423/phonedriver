@@ -10096,6 +10096,16 @@ Median of a retype into a focused field on an API 37 emulator, build before and 
 
 **Proof.** Red then green: `daemon::a_miss_on_text_a_field_holds_names_the_field`.
 
+## D925. With nothing installed on an iPhone, a long erase selects all, so a filled field that had focus needs no tap (2026-12-03, amends D921)
+
+**Why.** D921 types into a focused field without a tap where the erase does not need the caret at the end. The no-install tier cannot set a value and erased with one backspace a character, so it still tapped a focused field that held text, and a tap there waits for the focus reads (D891).
+
+**Choice.** The tier says `long_erase_empties`, as the runner does: more than `LONG_ERASE` backspaces and nothing else are sent as a bare Shift, Cmd+A and one Backspace. The Shift leads because an app can drop the first modified key it hears. A replace or a `clear` of a focused filled field then sends no tap; the daemon's check of what is left (D625) is unchanged. `--append`, a web page's field and a field without focus are tapped as before.
+
+**Evidence.** Red then green: `touch::tests::more_backspaces_than_a_long_erase_select_all_and_delete_once`. The test iPhone (13 Pro Max, iOS 27.0.1, cable, nothing installed but the testbed), this build against v0.2.0 (`e72e45c7`) taking turns, each field judged by the testbed's log: 20 of 20 steps left the field exactly right (v0.2.0 14 of 14). Replacing or clearing a focused filled field (8 and 39 to 44 characters, paste and `--mode keys`, a password field) tapped 0 of 10 against 8 of 8, median 3.22 s (2.54 to 5.32) against 7.08 s (4.09 to 9.35). In a separate sitting of 10 retypes each into one focused field, the builds taking turns: before D891 2.40 s median, D891 6.54 s, v0.2.0 6.38 s, this build 5.65 s, every reply `verified`.
+
+**Limits.** A retype into a focused field on this tier is still slower than before D891 (5.65 s against 2.40 s in that sitting): the focus and name reads remain. A field that ignores Cmd+A keeps its text and the reply says what it shows. A Simulator does not use this tier.
+
 ## D945. What a bar's hit tests find outside the tree sends the screen to XCTest, and an empty bar over the keys is read again (2026-12-03, amends D898)
 
 **Found** (iOS 27.0 Simulator, a new testbed screen: a SwiftUI number pad with a `Done` keyboard toolbar). Two things. The toolbar is listed about 0.12 s before its `Done`, so the first read after the keyboard saw an empty bar and left the session to XCTest, 7.54 s median of 10. And once it has filled, the translator's walk leaves out the testbed's tab bar, which lies partly under the toolbar: reading it by simio, as D898 alone would, lost nine buttons that XCTest lists and a hit test finds.
