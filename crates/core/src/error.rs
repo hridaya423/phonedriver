@@ -750,6 +750,10 @@ pub const STOPPED_ANSWERING: &str = "stopped answering";
 
 /// Starts a `Refused` from `demo off` that ran and left values not as they were (decision D315).
 pub const NOT_PUT_BACK: &str = "demo off could not put back: ";
+/// How a refusal starts when an install never reached the device's installer.
+pub const INSTALL_NOT_BEGUN: &str = "nothing was installed: the install did not begin";
+/// How a refusal starts when the connection dropped while the device was installing and nothing shows it landed.
+pub const INSTALL_DROPPED: &str = "the connection to the device dropped during the install";
 
 fn ids(devices: &[DeviceSummary]) -> String {
     devices
@@ -1056,7 +1060,7 @@ impl Error {
                 "Use `phonedriver screenshot` for a still of the screen, or record on a device that can (`phonedriver devices` lists them).".into()
             }
             Error::Unsupported { op: Op::Demo, .. } => {
-                "Use an iOS Simulator or an Android device to dress a status bar; nothing was changed on this one.".into()
+                "Use an iOS Simulator or a newer Android to dress a status bar; nothing was changed on this one.".into()
             }
             Error::Unsupported { .. } => {
                 "Run `phonedriver doctor` to see what this device supports.".into()
@@ -1101,6 +1105,8 @@ impl Error {
             Error::Refused { detail } if detail.starts_with("the screen turned off") || detail.starts_with("the screen locked") => "Wake the screen (a PIN lock needs the person), then run the same command again.".into(),
             Error::Refused { detail } if detail.contains(ALREADY_SET) => "Check what the message names before you run the command again: the writes it lists as already set were made, the rest were not.".into(),
             Error::Refused { detail } if detail.starts_with("the emulator console asks for a token") => "phonedriver reads the token from `.emulator_console_auth_token` in its home folder (`HOME`, or `USERPROFILE` on Windows). Copy that file from the home folder of the account that started the emulator, or run phonedriver with `HOME` set to that folder, then run the command again.".into(),
+            Error::Refused { detail } if detail.starts_with(INSTALL_NOT_BEGUN) => "Fix what the message names (`phonedriver devices` lists the devices that are connected), then run the same command again.".into(),
+            Error::Refused { detail } if detail.starts_with(INSTALL_DROPPED) => "Once `phonedriver devices` lists the device, `phonedriver apps` shows what is there; running the same command again is safe.".into(),
             Error::Refused { detail } if detail.starts_with(NOT_PUT_BACK) => "Run `phonedriver demo off` again: what was there before stays written down until each value is back.".into(),
             Error::Refused { detail } if detail.starts_with("no app on this device opens ") => "Use a link an installed app opens, such as `https:`, or `phonedriver launch` an app by name.".into(),
             Error::Refused { detail } if detail.starts_with("no device named") => "Run `phonedriver devices` to see the devices, and `phonedriver boot` for the ones that can be started.".into(),

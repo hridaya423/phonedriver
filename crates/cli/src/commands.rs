@@ -1963,8 +1963,8 @@ fn secret_text(verb: &Verb) -> Result<Option<String>, String> {
 
 fn read_secret() -> Result<String, String> {
     let text = match std::env::var("PHONEDRIVER_SECRET") {
-        Ok(t) => t,
-        Err(_) => {
+        Ok(t) if !t.is_empty() => t,
+        _ => {
             let mut buf = String::new();
             std::io::stdin()
                 .read_to_string(&mut buf)
@@ -1981,7 +1981,7 @@ fn secret_of(text: &str) -> Result<String, String> {
         .or_else(|| text.strip_suffix('\n'))
         .unwrap_or(text);
     if secret.is_empty() {
-        return Err("the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is not set; nothing was typed\nexample: echo -n \"$PW\" | phonedriver type --secret --into @e3".into());
+        return Err("the secret is empty: stdin gave nothing and PHONEDRIVER_SECRET is empty or not set; nothing was typed\nexample: echo -n \"$PW\" | phonedriver type --secret --into @e3".into());
     }
     Ok(secret.to_string())
 }

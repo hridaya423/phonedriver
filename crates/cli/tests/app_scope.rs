@@ -520,6 +520,7 @@ async fn logs_are_read_only_for_apps_in_the_scope() {
     fake.answer_logs(LogReply {
         text: "line from mine".into(),
         crash: None,
+        pid: None,
     });
     fake.answer_log_lines(&["tick"]);
     let e = err(&d, "logs", json!({"app": "Chat"})).await;
@@ -695,6 +696,7 @@ async fn a_whole_session_with_a_chat_app_in_front_lets_none_of_its_text_out() {
     fake.answer_logs(LogReply {
         text: SECRET.into(),
         crash: None,
+        pid: None,
     });
     fake.answer_shell(ShellReply {
         stdout: SECRET.into(),

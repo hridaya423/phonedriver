@@ -358,6 +358,7 @@ impl Actor {
         mut p: ActParams,
     ) -> Result<ActionResult, Error> {
         s.acted_at = Some(self.now());
+        s.came_back = false;
         self.zones = None;
         let reads_before = self.seen_serial();
         let t = Instant::now();
@@ -496,7 +497,7 @@ impl Actor {
             .map(|now| now.id.as_str())
             == front.as_deref();
         let unread = result.crashed.is_none()
-            && result.observation.kind == Kind::Full
+            && (result.observation.kind == Kind::Full || s.came_back)
             && !self.told(began, stayed);
         let was_front = front.clone();
         if let Some(app) = front.filter(|_| !launches && unread) {
@@ -508,7 +509,11 @@ impl Actor {
             };
             let device = self.device()?;
             let simulator = device.info().id.starts_with("sim:");
-            let mut crash = device.logs(&asked).await.ok().and_then(|r| r.crash);
+            let mut crash = device
+                .logs(&asked)
+                .await
+                .ok()
+                .and_then(|r| self.unsaid_crash(&app, r));
             let gone = simulator
                 && !to_home
                 && app != SPRINGBOARD
