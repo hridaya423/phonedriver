@@ -8646,7 +8646,7 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Proof.** `--test all agent_live::a_finger_left_down_by_an_ended_agent_is_lifted_by_the_next_one` (one finger, then two; the agent killed mid-hold), red then green 3 of 3.
 
-**Limits.** API 37 only. Fingers left by an agent from an earlier version leave no file; restarting the device clears them. A key held down by an ended agent was not examined.
+**Limits.** API 37 only. Fingers left by an agent from an earlier version leave no file (see D853). A key held down by an ended agent was not examined.
 
 ## D744. `replay --screens` waits out a tapped button's shading (2026-12-03, amends D89 and D510)
 
@@ -8669,4 +8669,14 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Limits.** API 37, portrait, one banner without a picture. A banner taller than half the screen, or a skin that draws banners in a window of its own, is not seen. Everything in the band goes uncompared while it is down. A replay step aimed under a banner still touches the banner.
 
 **Proof.** `-p phonedriver-android --lib overlays` (the shade's window as the emulator printed it, and six screens that are no banner), `--test all replay_with_screens_leaves_out`, red then green; live in `progress.md`.
+
+## D853. The first agent on a device asks Android for fingers nobody noted (2026-12-03, amends D743)
+
+**Question.** An agent from before D743 leaves no note, so a finger it left down stays until the device restarts.
+
+**Choice.** An agent that finds neither the note nor `/data/local/tmp/phonedriver-fingers-asked` runs `dumpsys input`, takes the pointers `DeviceId(-1)`, the device of injected touches, holds on display 0 in the first touch state it prints (a later one belongs to the last ANR), cancels them as it cancels noted ones, and writes the second file. So the dump, 33 to 44 ms (API 37), is read once per device and not at every start.
+
+**Limits.** Only the format API 37 prints was seen; where it prints another, nothing is found and nothing is cancelled. A device that went back to an older version after a newer one is not asked again. Another injector holding a finger at that one moment would have it cancelled.
+
+**Proof.** `--test all agent_live::a_finger_left_down_by_an_agent_that_kept_no_note_is_lifted_by_the_next_one` (the files removed after the kill), red then green 3 of 3, one finger and two.
 

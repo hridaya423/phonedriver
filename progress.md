@@ -8596,3 +8596,7 @@ Seen, not fixed:
 
 - **Seen.** emulator-5562 (API 37, held), the testbed posting with `headsup`: `screencap` showed the card, and `dumpsys window windows` the shade window visible with `touchable region=SkRegion((42,0,1038,363))`, hidden again 3 s later. `dumpsys accessibility` listed only the status bar and the app.
 - **Red, then green.** win-pc: `overlays` unit test of the banner and the replay test's banner step failed (`screen compared without: keyboard`), then passed; `generate.mjs --check` exit 0.
+
+## 2026-12-03: `ci2`, fingers an older agent left down (D853)
+
+- **Red, then green.** emulator-5562 (API 37, held). With the agent's two files removed after the kill, the next agent's tap was refused (`the system rejected an input event`); with the one-time `dumpsys input` read, that test and D743's passed 3 of 3, and no window held a finger after.

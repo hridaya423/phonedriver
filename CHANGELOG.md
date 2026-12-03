@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A finger an older version left down is lifted too** (D853, Android): the first new agent on a device asks Android once which fingers injected touches still hold.
 - **A heads-up notification no longer fails `replay --screens`** (D745, Android): its band at the top is left out of the comparison and the step's line says `notification`.
 - **A tapped button's shading no longer shows up as a changed region in `replay --screens`** (D744): a difference with no text is looked at again like any other, and a screen is kept only once it has stayed the same for 1.5 s. A step whose pixels really differ takes up to 5 s longer.
 - **A connection that drops in the middle of a touch no longer breaks the touches after it** (D743, Android): the finger the ended agent had down stayed down, and every later tap answered `Android did not take the whole gesture`; the next agent now lifts it.
