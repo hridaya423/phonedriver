@@ -9076,3 +9076,16 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 
 - **Reproduced** (Mac mini, v0.2.0 `a2d82d55`): `device::app_list_tests::a_phone_still_starting_is_given_time_to_list_its_apps`, 197 of 200 alone and 183 of 200 ten at a time, the failures `DeviceGone` as on CI.
 - **Fixed, a test fault.** 200 of 200 alone, 200 of 200 ten at a time; with `APPS_RUNS_FOR` zero all 400 fail; `cargo test --locked -p phonedriver-android` 238 + 27 passed, 40 ignored; `clippy --locked -p phonedriver-android --all-targets -- -D warnings` clean.
+
+## 2026-12-03, ci2: D855, a device that stops answering adb
+
+**Changed.** Every exchange with the adb server has a limit on silence: 60 s (`QUIET_LIMIT`), 300 s for `pm install` and unpacking an app's data. The error names the command and says the device may be stalled. Streams held open (the agent's, `track-devices`) have none.
+
+**Red** (win-pc, `cargo test -p phonedriver-android`, the limit not applied): 22 passed, 2 failed, `still waiting for adb after 5 s`. **Green:** the package's tests pass (223 unit; 27 passed, 40 ignored in `tests/all`), clippy `-D warnings` clean.
+
+**Live**, API 37 emulator, `system_server` stopped with `kill -STOP` and continued 90 s later: `apps stop` failed after 60 s, `emulator-5562 gave `am force-stop com.android.settings` no answer in 60 s, so phonedriver gave up on it: the device may be stalled`; a second `apps stop` sent 5 s in ended `ok stopped Settings · waited 55.0 s for the call before it on this device`; the next one passed. `system_server` kept its pid; System UI was ended once and the launcher was in front again, adbd unrooted. The emulator did not answer when first locked and was restarted with `pdv2 emu restart`.
+
+**Seen.** With the same stall, `launch --restart` ended on the agent's own limit before it reached adb (`the agent did not print `ready` within 10 s`, 41 s).
+
+**D855, whole run on win-pc** (`v0.2.0` `a2d82d55` merged, `9e62041e`). `cargo test --locked --no-fail-fast` of the four packages: 2791 passed, 0 failed, 110 ignored; clippy `-D warnings`, `cargo fmt --all --check` and `generate.mjs --check` clean; TypeScript SDK 59 of 59, Python 60 passed; the testbed APK built. Live on `emulator-5558`: `apps install` of the testbed, `checkpoint --app` (275 KB, 0.8 s) and `rewind` (3.4 s) passed; the ignored tests of `adb_live`, `agent_live`, `agent_lifecycle_live`, `device_live` and `testbed_live`, with `PHONEDRIVER_TESTBED_APK` set (Windows cannot start `gradlew`): 36 passed, 2 failed (`device_live::text_clipboard_keys_buttons_apps_and_events`, `…the_testbed_on_the_hidden_display_gets_the_taps_and_is_a_task_of_that_display`), and both passed when run again alone.
+- Then `v0.2.0` `d6b2af57` (D887, a test change in `device.rs`) merged: `cargo test -p phonedriver-android` on win-pc 233 and 27 passed, 40 ignored; workspace clippy `-D warnings` clean.

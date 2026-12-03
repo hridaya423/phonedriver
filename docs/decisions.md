@@ -9498,3 +9498,15 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Looked at, left.** The three `adb_fake_server::an_install_*` tests also pair a paused clock with real TCP: 0 failures in 600 runs, 200 each ten at a time.
 
+
+## D855. An adb exchange that goes quiet is given up on after 60 s (2026-12-03)
+
+**Found.** On a loaded API 37 emulator a `launch --restart` never finished and three later calls on the device each waited 200 s behind it; a plain `adb shell am force-stop` there sat for over 10 minutes. `Adb::shell` and the other exchanges with the adb server had no limit, so the device's actor waited for ever.
+
+**Choice.** Each exchange has a limit on silence: 60 s without an answer from the server or the device ends it with `connection error: <serial> gave `<command>` no answer in 60 s, so phonedriver gave up on it: the device may be stalled`. Each packet starts the limit again. `pm install` and the unpacking of an app's data say nothing until they are done, so they get 300 s. The reads of the agent's streams and of `track-devices`, which are held open for as long as they are used, have no limit. The failed call is not sent again, and a pairing code is not in the message.
+
+**Rejected.** A limit on a whole exchange: it would cut off a large `pull` or a long command that keeps printing. A limit handed down from each call's own budget: no call into `Adb` carries one, and the callers that have a shorter one keep their own timeout around it. Restarting the adb server on a stall: other devices are on it.
+
+**Evidence.** Red then green with fake adb servers that stop answering (`crates/android/tests/adb_fake_server.rs`): with the limit not applied, `a_command_a_device_never_answers_fails_naming_it_and_the_next_one_is_answered` and `every_exchange_with_an_adb_that_goes_quiet_ends` failed `still waiting for adb after 5 s`; after, the package's tests pass (win-pc). Live on an API 37 emulator with `system_server` stopped by `kill -STOP` and continued 90 s later: `apps stop` failed after 60 s naming `am force-stop com.android.settings`; a second `apps stop`, sent 5 s in, waited 55 s behind it and answered `ok stopped Settings` once the device ran again; the next call on the same daemon passed.
+
+**Limits.** A command phonedriver gave up on may still finish on the device. One that keeps printing keeps its call. Calls that need the agent already ended on the agent's own limits on the stalled emulator (`the agent did not print `ready` within 10 s`).
