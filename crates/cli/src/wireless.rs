@@ -412,7 +412,7 @@ mod tests {
         Adb::with_addr(&addr)
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn a_failing_adb_ends_the_wait_for_a_scan_with_its_own_error() {
         let adb = adb_whose_mdns_listing_fails().await;
         let (code, message) = pair_flow(&adb).await.unwrap_err();
