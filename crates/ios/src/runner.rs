@@ -27,6 +27,7 @@ const READY_WAIT: Duration = Duration::from_secs(60);
 /// A Simulator just booted on a CI machine took 26 s to start the runner and 41 s for SpringBoard's first answer
 /// (GitHub's macOS runner, 2026-11-17), so the Simulator gets longer; a runner that exits is still seen at once.
 const SIMULATOR_READY_WAIT: Duration = Duration::from_secs(180);
+const STATE_LOOK: Duration = Duration::from_secs(1);
 /// An iPhone 13 Pro Max with iOS 27.0.1 took 53, 102 and 133 s from `xcodebuild` to the runner's first line
 /// (2026-11-29).
 const DEVICE_READY_WAIT: Duration = Duration::from_secs(180);
@@ -853,7 +854,17 @@ impl Runner {
                     detail: format!("cannot run xcodebuild: {e}"),
                 })?;
             let deadline = Instant::now() + SIMULATOR_READY_WAIT;
+            let mut looked: Option<Instant> = None;
             loop {
+                // A shutdown during the build, or just after it, passes the read above: `test-without-building` then
+                // waits for the Simulator to be off, about 3 s here, and boots it again (decision D846). Returning
+                // ends that `xcodebuild`.
+                if looked.is_none_or(|at| at.elapsed() >= STATE_LOOK) {
+                    if crate::simulator::going_down(udid).await {
+                        return Err(Error::DeviceGone { id: device.clone() });
+                    }
+                    looked = Some(Instant::now());
+                }
                 if let Ok(client) = Client::connect(port, &device).await
                     && let Some(Greeting::Ours(hello)) = answers(&client, &token, udid).await
                 {
@@ -869,6 +880,10 @@ impl Runner {
                 if let Ok(Some(status)) = child.try_wait() {
                     if port_was_taken(&log) {
                         break;
+                    }
+                    // A shutdown after `xcodebuild` reached the Simulator ends it with status 65.
+                    if crate::simulator::going_down(udid).await {
+                        return Err(Error::DeviceGone { id: device.clone() });
                     }
                     if test_service_is_gone(&log) {
                         return Err(Error::Transport {

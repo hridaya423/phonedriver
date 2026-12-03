@@ -72,6 +72,12 @@ class ServerTests(unittest.TestCase):
         self.addCleanup(r.close)
         return r
 
+    def test_a_value_cut_inside_an_emoji_arrives_as_512_units_ending_in_a_replacement(self):
+        node = self.connect().ok("cut")["nodes"][0]
+        self.assertEqual(node["sd"], "a" * 511 + "\ufffd")
+        self.assertEqual(len(node["sd"].encode("utf-16-le")), 1024)
+        self.assertEqual(node["text"], "whole \U0001F600")
+
     def test_a_host_that_proves_the_token_is_served_and_the_runner_proves_it_back(self):
         host = self.connect()
         self.assertTrue(host.first["ok"], host.first)
