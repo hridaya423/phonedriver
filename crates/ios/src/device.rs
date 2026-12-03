@@ -113,6 +113,9 @@ const FRONT_APP_WAIT: Duration = Duration::from_secs(25);
 /// Settings (iOS 26.5 Simulator, every launch).
 const APP_START_WAIT: Duration = Duration::from_secs(5);
 const APP_START_RETRY: Duration = Duration::from_millis(100);
+/// How long a read that caught an empty bar over the keys is made again: a SwiftUI keyboard toolbar was empty for
+/// about 0.12 s after its number pad showed (iOS 27.0, decision D945).
+const BAR_FILLS_WAIT: Duration = Duration::from_secs(1);
 /// The first reads after a `launch` wait this long for the app's accessibility server. Observed once in about 40
 /// `dev --once` runs on the iOS 26.5 Simulator (a machine in use by other builds): a launch step failed with
 /// `runner tree: Error getting main window kAXErrorServerNotFound` after the 5 s above, and 100 launches later
@@ -1153,6 +1156,10 @@ impl IosDevice {
                 asked => asked?,
             };
             return match simtree::translate(&read) {
+                Err(simtree::Unfit::Moving(_)) if began.elapsed() < BAR_FILLS_WAIT => {
+                    tokio::time::sleep(APP_START_RETRY).await;
+                    continue;
+                }
                 // 13 fresh sessions in 30 handed over on their first read (2026-11-30): the runner of the session
                 // before had set the preferences false at its stop, and an app running since then stays without
                 // accessibility until told (decision D318).
@@ -1184,7 +1191,11 @@ impl IosDevice {
                     Ok(None)
                 }
                 Ok(t) => Ok(Some(t.wire)),
-                Err(simtree::Unfit::Why(why) | simtree::Unfit::NotYet(why)) => {
+                Err(
+                    simtree::Unfit::Why(why)
+                    | simtree::Unfit::NotYet(why)
+                    | simtree::Unfit::Moving(why),
+                ) => {
                     self.hand_over(why);
                     Ok(None)
                 }
@@ -3294,6 +3305,52 @@ done
             .unwrap()
             .unwrap();
         assert_eq!(read["nodes"][1]["text"], "Settings");
+    }
+
+    /// A SwiftUI keyboard toolbar was listed without its `Done` from 0.39 to 0.49 s after the tap that raised a
+    /// number pad, and the read took that for a gap and left the session to XCTest (iOS 27.0, decision D945).
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_toolbar_over_the_keys_that_is_still_empty_is_read_again() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+reads=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  reads=$((reads+1))
+  done_button=""
+  if [ $reads -gt 3 ]; then done_button=',{"p":1,"t":9,"l":"Done","b":[319,530,62,36],"e":1,"w":3}'; fi
+  echo "{\"id\":$id,\"ok\":true,\"app\":{\"bundle_id\":\"dev.phonedriver.testbed\",\"pid\":1},\"nodes\":[{\"p\":-1,\"t\":1,\"l\":\"Testbed\",\"b\":[0,0,402,874],\"e\":1,\"w\":1},{\"p\":0,\"t\":24,\"l\":\"Toolbar\",\"b\":[0,524,402,48],\"e\":1,\"w\":3}$done_button,{\"p\":0,\"t\":20,\"l\":\"1\",\"b\":[5,596,132,54],\"e\":1,\"w\":2},{\"p\":0,\"t\":9,\"l\":\"Amount\",\"b\":[32,340,338,22],\"e\":1,\"w\":1}]}"
+done
+"#,
+        );
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-BAR".into(),
+            udid: "U-BAR".into(),
+            model: "iPhone".into(),
+            os: "iOS 27.0".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-BAR", home.path()),
+            simio: Some(SimIo::start(home.path(), "U-BAR").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        let read = device
+            .simio_snapshot(|| async { false }, || async {})
+            .await
+            .unwrap()
+            .expect("simio reads the screen once the bar has filled");
+        assert!(read.to_string().contains("Done"), "{read}");
     }
 
     /// On an iOS 27.0 Simulator an app that was running while accessibility was off answered 2.7 s after it was

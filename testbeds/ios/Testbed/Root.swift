@@ -23,7 +23,7 @@ enum Tab: String, CaseIterable, Identifiable {
 
 /// Screens with no tab, opened with `-tab <name>` at launch.
 enum Extra: String {
-    case pickers, form, icons, loop, deep, sheets, title, words, typing, composer, composerquiet, accessory, accessoryplain, peer, rows, net, map, l10n, register, nochange, feedback, storage, release, perf, drain, drawn, faint, leaving
+    case pickers, form, icons, loop, deep, sheets, title, words, typing, composer, composerquiet, accessory, accessoryplain, numpad, numpadalone, peer, rows, net, map, l10n, register, nochange, feedback, storage, release, perf, drain, drawn, faint, leaving
 
     @ViewBuilder var screen: some View {
         switch self {
@@ -40,6 +40,7 @@ enum Extra: String {
         case .composerquiet: ComposerScreen(quiet: true)
         case .accessory: AccessoryScreen(plain: false)
         case .accessoryplain: AccessoryScreen(plain: true)
+        case .numpad, .numpadalone: NumberPadScreen()
         case .peer: PeerScreen()
         case .rows: RowsScreen()
         case .net: NetScreen()
@@ -79,8 +80,10 @@ struct RootView: View {
             } else {
                 screen.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            Divider()
-            TabBar()
+            if model.extra != .numpadalone {
+                Divider()
+                TabBar()
+            }
         }
     }
 

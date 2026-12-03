@@ -9955,7 +9955,7 @@ In the ordinary field `Exact`, replacing 24 characters was exact 8 of 8 on both;
 
 **Proof.** Live on iOS 27.0: `Done [317.7, 505, 63.3, 38]` listed once; the tree read 89 ms against 53 to 83 ms on screens without an empty bar; `tap Done` reached the app. `axp_parity::a_field_with_a_toolbar_above_the_keyboard_renders_the_same_lines_through_either_tree` (iOS 26.5 pair). The tap that raises the keyboard: 7.63 s before, 1.60 s after (1.52 to 2.02), 10 fresh sessions each.
 
-**Limits.** A control narrower than 20 points that no probe lands in, or off the bar's middle line, is missed, and a bar that also held a found control is then listed without it.
+**Limits.** A control narrower than 20 points that no probe lands in, or off the bar's middle line, is missed, and a bar that also held a found control is then listed without it. D945 sends the screen to XCTest when the probes find something the walk left out.
 
 ## D942. A refusal that follows hiding the keyboard says so (2026-12-03)
 
@@ -9972,4 +9972,16 @@ In the ordinary field `Exact`, replacing 24 characters was exact 8 of 8 on both;
 **Choice.** `tap` still does not match values. A `not_found` whose text is held by a text field names that field's line and `type --into` its ref. A password field is never matched, so the reply cannot confirm a guess at its text.
 
 **Proof.** Red then green: `daemon::a_miss_on_text_a_field_holds_names_the_field`.
+
+## D945. What a bar's hit tests find outside the tree sends the screen to XCTest, and an empty bar over the keys is read again (2026-12-03, amends D898)
+
+**Found** (iOS 27.0 Simulator, a new testbed screen: a SwiftUI number pad with a `Done` keyboard toolbar). Two things. The toolbar is listed about 0.12 s before its `Done`, so the first read after the keyboard saw an empty bar and left the session to XCTest, 7.54 s median of 10. And once it has filled, the translator's walk leaves out the testbed's tab bar, which lies partly under the toolbar: reading it by simio, as D898 alone would, lost nine buttons that XCTest lists and a hit test finds.
+
+**Choice.** A hit test along an empty bar that finds an element of another window which the walk did not list marks the read `unlisted`, and the screen goes to XCTest. An empty bar on a screen with keys is read again every 100 ms for up to 1 s before it counts as a gap.
+
+**Rejected.** Adding what the hit tests find outside the bar: they sample one line, so the list would still have holes.
+
+**Proof.** Red then green: `device::tests::a_toolbar_over_the_keys_that_is_still_empty_is_read_again`, `simtree::tests::a_tree_that_leaves_out_what_lies_under_a_bar_is_left_to_the_runner`. Live on iOS 27.0: with the tab bar under the toolbar the screen goes to XCTest, 3 of 3; with nothing under it the tap answers in 1.32 to 1.34 s with no hand-over, 3 of 3. The password field, both accessory screens and the composer stayed on simio with XCTest's lines.
+
+**Limits.** Only what lies on a bar's middle line is looked for: an element the walk leaves out elsewhere under a bar is not found. With nothing under the toolbar, XCTest also lists an empty `Toolbar` group that simio does not.
 

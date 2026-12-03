@@ -19,7 +19,8 @@
 //                                                          "h":placeholder,"b":[x,y,w,h],"e","s","f":enabled,
 //                                                          selected, focused,"k":traits,"w":the window's number,
 //                                                          "a":[x,y] activation point}],
-//                                                          "cut": the walk stopped at 4,000 nodes or 80 levels}
+//                                                          "cut": the walk stopped at 4,000 nodes or 80 levels,
+//                                                          "unlisted": a hit test found what the walk left out}
 //                                                          A bar the walk finds empty holds what hit tests across
 //                                                          its middle find in it.
 //   {"op":"banner","x":200,"y":70}                         {"covered","frame":[x,y,w,h]}: whether a notification
@@ -329,10 +330,24 @@ static void PUWalkTree(id translation, NSString *token, NSInteger parent, NSInte
     }
 }
 
+static BOOL PUListed(NSArray *nodes, CGRect f)
+{
+    for (NSDictionary *n in nodes) {
+        NSArray *b = n[@"b"];
+        if (fabs([b[0] doubleValue] - f.origin.x) < 1 && fabs([b[1] doubleValue] - f.origin.y) < 1 &&
+            fabs([b[2] doubleValue] - f.size.width) < 1 && fabs([b[3] doubleValue] - f.size.height) < 1) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 // A navigation bar, tab bar or toolbar the walk finds with nothing in it can still hold controls a hit test finds: an
 // `inputAccessoryView`'s Done (iOS 27.0 Simulator). Hit tests 20 points apart, less than half a tap target, across the
-// bar's middle add each element of the bar's own window that lies in it.
-static void PUFillBar(NSUInteger bar, NSString *token, NSMutableArray *nodes, NSMutableSet *seen, BOOL *cut)
+// bar's middle add each element of the bar's own window that lies in it. One of another window that the walk did not
+// list sets `unlisted`: under a SwiftUI keyboard toolbar the walk left out the app's tab bar (iOS 27.0).
+static void PUFillBar(NSUInteger bar, NSString *token, NSMutableArray *nodes, NSMutableSet *seen, BOOL *cut,
+                      BOOL *unlisted)
 {
     SEL hitTest = sel_registerName("objectAtPoint:displayId:bridgeDelegateToken:");
     if (![PUTranslator respondsToSelector:hitTest]) return;
@@ -345,8 +360,12 @@ static void PUFillBar(NSUInteger bar, NSString *token, NSMutableArray *nodes, NS
         id hit = ((id (*)(id, SEL, CGPoint, unsigned, id))objc_msgSend)(
             PUTranslator, hitTest, CGPointMake(x, CGRectGetMidY(in)), 0, token);
         NSDictionary *a = hit ? PUAXAttributes(hit, token) : nil;
-        if (!a || ![a[@21] respondsToSelector:@selector(rectValue)] || ![window isEqual:a[@12]]) continue;
+        if (!a || ![a[@21] respondsToSelector:@selector(rectValue)]) continue;
         CGRect f = [a[@21] rectValue];
+        if (![window isEqual:a[@12]]) {
+            if (!CGRectIsEmpty(f) && !PUListed(nodes, f)) *unlisted = YES;
+            continue;
+        }
         NSValue *frame = [NSValue valueWithRect:f];
         if (CGRectIsEmpty(f) || !CGRectContainsRect(CGRectInset(in, -2, -2), f) || CGRectEqualToRect(f, in) ||
             [added containsObject:frame]) continue;
@@ -380,15 +399,17 @@ static NSDictionary *PUTree(void)
         if ([n[@"p"] integerValue] >= 0) [parents addIndex:[n[@"p"] unsignedIntegerValue]];
     }
     NSUInteger walked = nodes.count;
+    BOOL unlisted = NO;
     for (NSUInteger i = 1; i < walked; i++) {
         NSInteger type = [nodes[i][@"t"] integerValue];
         // 21, 22 and 24 are XCUIElementTypeNavigationBar, TabBar and Toolbar.
         if ((type == 21 || type == 22 || type == 24) && ![parents containsIndex:i]) {
-            PUFillBar(i, token, nodes, seen, &cut);
+            PUFillBar(i, token, nodes, seen, &cut, &unlisted);
         }
     }
     int pid = ((int (*)(id, SEL))objc_msgSend)(app, sel_registerName("pid"));
-    return @{@"ok": @YES, @"app": @{@"bundle_id": bundle ?: @"", @"pid": @(pid)}, @"nodes": nodes, @"cut": @(cut)};
+    return @{@"ok": @YES, @"app": @{@"bundle_id": bundle ?: @"", @"pid": @(pid)}, @"nodes": nodes, @"cut": @(cut),
+             @"unlisted": @(unlisted)};
 }
 
 // A notification banner is SpringBoard's and lies over whatever app is in front; the translator's hit test finds the

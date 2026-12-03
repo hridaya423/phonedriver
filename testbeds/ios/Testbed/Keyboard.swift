@@ -51,6 +51,34 @@ final class ComposerController: UIViewController {
     }
 }
 
+/// A number pad with a SwiftUI keyboard toolbar holding Done, which is how many apps close it (decision D945).
+/// As `numpad` the testbed's tab bar lies under the toolbar; as `numpadalone` nothing does.
+struct NumberPadScreen: View {
+    @State private var amount = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Amount", text: $amount)
+                    .keyboardType(.numberPad)
+                    .focused($focused)
+                    .accessibilityIdentifier("numpad.amount")
+            }
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        Log.event("done", ["text": amount])
+                        focused = false
+                    }
+                    .accessibilityIdentifier("numpad.done")
+                }
+            }
+        }
+    }
+}
+
 /// A field whose `inputAccessoryView` is a toolbar holding Done: the toolbar is drawn above the keys in a window of
 /// the keyboard's, but it is the app's control (decision D322). `plain` makes the accessory a bare view with a Done
 /// button down to its lower edge and turns the keyboard's bar off, so the button ends where the keys begin.

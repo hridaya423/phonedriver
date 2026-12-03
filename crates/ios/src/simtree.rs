@@ -149,6 +149,8 @@ pub enum Unfit {
     Why(&'static str),
     /// What was found on a read that may only have come too early: the app has not answered with its elements yet.
     NotYet(&'static str),
+    /// What was found on a read that may have caught the screen on its way in.
+    Moving(&'static str),
 }
 
 /// A tree turned into the runner's wire, and whether the middle of the screen shows nothing, which is how web
@@ -314,7 +316,12 @@ fn unfit(nodes: &[Node]) -> Option<Unfit> {
             ));
         }
         if matches!(n.kind, TOOLBAR | NAVIGATION_BAR | TAB_BAR) && !has_children(i) {
-            return Some(Unfit::Why("a bar with nothing in it"));
+            // A SwiftUI keyboard toolbar is listed before what it holds (decision D945).
+            let why = "a bar with nothing in it";
+            return Some(match nodes.iter().any(|n| n.kind == KEY) {
+                true => Unfit::Moving(why),
+                false => Unfit::Why(why),
+            });
         }
         if n.kind == SEGMENTED_CONTROL && !has_children(i) {
             return Some(Unfit::Why("a segmented control without its segments"));
@@ -524,6 +531,11 @@ pub fn holds_a_list(read: &Value) -> bool {
 pub fn translate(read: &Value) -> Result<Translated, Unfit> {
     if read["cut"] == true {
         return Err(Unfit::Why("the tree was too large for simio to read whole"));
+    }
+    if read["unlisted"] == true {
+        return Err(Unfit::Why(
+            "something under a bar is not in the translator's tree",
+        ));
     }
     let (nodes, sheet) = sheet_region(parse(read)?);
     if let Some(why) = unfit(&nodes) {
@@ -1144,7 +1156,7 @@ mod tests {
     #[test]
     fn a_screen_the_translator_shows_with_a_gap_is_left_to_the_runner() {
         let why = |nodes: Vec<Value>| match translate(&read("a.b", nodes)) {
-            Err(Unfit::Why(w) | Unfit::NotYet(w)) => w,
+            Err(Unfit::Why(w) | Unfit::NotYet(w) | Unfit::Moving(w)) => w,
             Ok(_) => "fit",
         };
         assert!(why(vec![app(), node(0, 9, "Row", [0.0, 780.0, 400.0, 52.0])]).contains("cut off"));
@@ -1158,6 +1170,15 @@ mod tests {
                 node(0, 24, "Toolbar", [0.0, 700.0, 400.0, 100.0])
             ]),
             "a bar with nothing in it"
+        );
+        let over_the_keys = vec![
+            app(),
+            node(0, 24, "Toolbar", [0.0, 524.0, 400.0, 48.0]),
+            node(0, 20, "1", [5.0, 596.0, 132.0, 54.0]),
+        ];
+        assert_eq!(
+            translate(&read("a.b", over_the_keys)).unwrap_err(),
+            Unfit::Moving("a bar with nothing in it")
         );
         assert!(why(vec![app()]).contains("nothing in it"));
         assert!(
@@ -1188,10 +1209,26 @@ mod tests {
         assert_eq!(t.wire["nodes"][1]["sd"], "30%");
     }
 
+    /// Under a SwiftUI keyboard toolbar the translator's walk left out the app's tab bar, which a hit test along the
+    /// toolbar still found (iOS 27.0, decision D945).
+    #[test]
+    fn a_tree_that_leaves_out_what_lies_under_a_bar_is_left_to_the_runner() {
+        let mut r = read(
+            "a.b",
+            vec![app(), node(0, 9, "OK", [10.0, 200.0, 100.0, 40.0])],
+        );
+        assert!(translate(&r).is_ok());
+        r["unlisted"] = true.into();
+        assert_eq!(
+            translate(&r).unwrap_err(),
+            Unfit::Why("something under a bar is not in the translator's tree")
+        );
+    }
+
     #[test]
     fn segments_the_translator_leaves_out_and_wheels_it_counts_in_rows_are_left_to_the_runner() {
         let why = |nodes: Vec<Value>| match translate(&read("a.b", nodes)) {
-            Err(Unfit::Why(w) | Unfit::NotYet(w)) => w,
+            Err(Unfit::Why(w) | Unfit::NotYet(w) | Unfit::Moving(w)) => w,
             Ok(_) => "fit",
         };
         assert!(why(vec![app(), node(0, 37, "", [32.0, 277.0, 338.0, 31.0])]).contains("segment"));
