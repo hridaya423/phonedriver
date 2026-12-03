@@ -108,14 +108,29 @@ impl Actor {
                 beside_bar: false,
             });
         }
-        let now = self.fresh(s).await?;
-        let resolved = if tap {
-            s.resolve_tap(target, &now)
-        } else {
-            s.resolve(target, &now)
-        };
-        self.aimed_on = Some(now);
-        resolved
+        let was = s.seen_as(target);
+        let began = Instant::now();
+        loop {
+            let now = self.fresh(s).await?;
+            let resolved = if tap {
+                s.resolve_tap(target, &now)
+            } else {
+                s.resolve(target, &now)
+            };
+            let missing = matches!(
+                resolved,
+                Err(Error::NotFound { .. } | Error::StaleRef { .. })
+            );
+            if missing
+                && began.elapsed() < HIDDEN_WAIT
+                && was.as_ref().is_some_and(|e| self.hidden_in_place(e))
+            {
+                tokio::time::sleep(TREE_STEP).await;
+                continue;
+            }
+            self.aimed_on = Some(now);
+            return resolved;
+        }
     }
 
     /// The element `e`, which the keyboard covers, as it reads once the keyboard is hidden; an error when it is still

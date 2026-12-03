@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A field under an arriving keyboard is no longer reported missing** (Android, D917): on a slow phone, `clear`, `type --into` or `tap` sent while the keyboard slid in could answer `no element matches` for a field on screen.
 - **Three-button navigation on Android 17 no longer puts Back, Home and Recents in every app** (D913, D916): `wait "Home"` answered at once on an app without one, and a missed target blamed the home screen. On a phone on its side, every action also said the home screen was over the app, and the clock and battery were listed.
 - **`devices` finds a phone by any of its connection names** (D914): `devices --device 127.0.0.1:5559` said the device was not connected.
 - **A `wait` keeps its time limit across a lost connection** (D915): the run after the drop started the clock again, so a 15 s wait could take 20 s.

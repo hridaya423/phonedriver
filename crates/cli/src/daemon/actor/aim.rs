@@ -2,6 +2,7 @@
 //! the windows over it are read from the newest tree, and a touch that would land on something else is not sent.
 
 use phonedriver_core::error::Banner;
+use phonedriver_core::raw::NodeFlags;
 use phonedriver_core::taken::{self, Aimed, Front, Took};
 
 use super::act::{SIMULATOR_CRASH_LOOK_EVERY, SIMULATOR_CRASH_LOOKS};
@@ -384,6 +385,29 @@ impl Actor {
             }
         }
         failed
+    }
+
+    /// Whether `was`, an element the session saw, is still in the newest tree at its place and only marked as not
+    /// visible to the user.
+    pub(super) fn hidden_in_place(&self, was: &Element) -> bool {
+        let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+        let named = |said: &Option<String>| {
+            said.as_deref().is_some_and(|said| {
+                was.label.as_deref() == Some(said)
+                    || was
+                        .hint
+                        .as_deref()
+                        .is_some_and(|h| h.split(" · ").any(|part| part == said))
+            })
+        };
+        guard.as_ref().is_some_and(|seen| {
+            seen.tree.nodes.iter().any(|n| {
+                !n.flags.contains(NodeFlags::VISIBLE_TO_USER)
+                    && n.bounds == was.bounds
+                    && n.resource_id == was.id
+                    && (named(&n.label) || named(&n.hint))
+            })
+        })
     }
 
     /// The system window over the app on the newest tree read, for a target that was not found on it.
