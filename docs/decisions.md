@@ -9844,6 +9844,28 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Proof.** `-p phonedriver-core --lib taken::tests::on_its_side`, red then green, and `a_system_window_along_part_of_the_top_is_kept_without_a_bar_down_a_side`. Live, emulator-5558 in landscape: the snapshot listed the app's five elements, `wait "Home"` timed out, a tap by point on the bar was refused, and taps and `type --into` on the fields and buttons at the top and bottom reached the app by its own log. Gesture navigation in landscape listed the same five.
 
+## D917. A target the tree briefly marks as not visible is waited for (2026-12-03, amends D374)
+
+**Observed** (API 37 emulator at a guest load of 11 to 19, three-button navigation). `tap "Bottom field" --no-settle` and then `clear "Bottom field"` answered `no element matches "Bottom field"` for a field on screen, once in 15, 2 in 22 and 2 in 6 in separate sittings. The failing read held every node of the app, with the field and the button beside it marked as not visible to the user, and no keyboard window yet; the read before it, a second earlier, had both visible. The keyboard was sliding in.
+
+**Choice.** A ref or text target that named an element on the screen the session saw, and is gone from a fresh read while the tree still holds a node at that element's place, with its id and name, marked invisible, is read again every 100 ms for up to 3 s. `tap`, `type --into` and `clear` find their target this way. An element that left the tree is reported at once, as before.
+
+**Rejected.** Waiting for the screen to be still after any missed target: every genuine miss would wait, and the keyboard had not begun to draw in the failing read. Waiting for the keyboard window, as a read with a focused field and no keyboard does (D374): the failing read listed no keyboard, and that wait did not start.
+
+**Limits.** Seen on an API 37 emulator only. A target never seen by the session is not waited for. A field that stays hidden is reported after 3 s.
+
+**Proof.** `-p phonedriver --test all daemon::clear_waits_for_a_field` red then green, and `daemon::a_field_that_left_the_screen_or_stays_hidden`. Live, emulator-5558 with six busy loops in the guest, old and new build in turn in two sittings: the old one failed 6 of 31, the new one 0 of 23, each success shown empty in the testbed's log.
+
+## D918. A keyboard sliding in does not stretch the screen the navigation bar is judged by (2026-12-03, amends D913)
+
+**Observed** (API 37 emulator, three-button navigation, a guest load of 15). Snapshots taken while the keyboard slid in listed `Back`, `Home` and `Recents` again: 5 of 30 reads, with the bar holding nothing but the three buttons.
+
+**Cause.** The screen's size was taken from the windows of the read, and the keyboard's window, still on its way, reached below the screen, so the bar was no longer along the bottom.
+
+**Choice.** The keyboard's window does not count towards that size.
+
+**Proof.** `-p phonedriver-core --lib taken::tests::a_keyboard_still_below_the_screen`, red then green. Live, emulator-5558 with six busy loops in the guest, the two builds in turn: the old one listed the buttons in 5 of 30 reads, the new one in 0 of 30.
+
 ## D841. Keys on the no-install tier are 25 ms apart again (2026-12-03, reverses D757's 12 ms)
 
 **Found** by a review, on the testbed's `Caps` field (`-tab typing`), which uppercases its text on every change: `type "abc 12" --into Caps --mode keys` arrived whole 8 of 8 times on 09537c7c and 0 of 8 on 01fc35c3 (`AB 12`, `AC 12`).

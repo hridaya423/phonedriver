@@ -396,6 +396,29 @@ impl Actor {
         failed
     }
 
+    /// Whether `was`, an element the session saw, is still in the newest tree at its place and only marked as not
+    /// visible to the user.
+    pub(super) fn hidden_in_place(&self, was: &Element) -> bool {
+        let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+        let named = |said: &Option<String>| {
+            said.as_deref().is_some_and(|said| {
+                was.label.as_deref() == Some(said)
+                    || was
+                        .hint
+                        .as_deref()
+                        .is_some_and(|h| h.split(" · ").any(|part| part == said))
+            })
+        };
+        guard.as_ref().is_some_and(|seen| {
+            seen.tree.nodes.iter().any(|n| {
+                !n.flags.contains(NodeFlags::VISIBLE_TO_USER)
+                    && n.bounds == was.bounds
+                    && n.resource_id == was.id
+                    && (named(&n.label) || named(&n.hint))
+            })
+        })
+    }
+
     /// The system window over the app on the newest tree read, for a target that was not found on it.
     pub(super) fn banner(&self) -> Option<Banner> {
         let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
