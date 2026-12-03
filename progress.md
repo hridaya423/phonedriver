@@ -9578,3 +9578,17 @@ On the test iPhone (13 Pro Max, iOS 27.0.1, cable, nothing installed but the tes
 *Checks.* `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo clippy --locked -p phonedriver --no-default-features --all-targets -- -D warnings` clean on the mini; `cargo fmt --all --check` clean. Whole runs skipped (owner's deadline). Guard and secrets paths not touched.
 
 **2026-12-03, combined run before the last fixes** (hunt-ios rounds 22 to 24, D939 and the Honor proofs, coredevice-8, the cover hint) on aa71f291: `bash .context/v2/farm-test.sh pre1930`: win-pc 2,915 passed, 0 failed (both clippys, SDK tools 4/0, sdk-ts 59/0, sdk-py 60); mini 2,520 passed, 0 failed, clippy clean; packaging 20/0; fmt clean. Merged after it: D925 (agent: ios lib 356/0, daemon 425/0, both clippys) and the Compose deadline with Compose source lines switched off for 0.2.0 (agent: sight and native tests, both clippys); the final combined run covers them.
+
+## 2026-12-03: beam B1, an addition through Safari's closed address bar (branch v5/beam-append, D959)
+
+`type --append` into the closed bar left only the typed text in the field and answered `verified`. The field is now read again after the tap, a Simulator's append into a native field is set on the field as the old text and the new, a field its tap changed gets nothing where that cannot be done, and an addition is verified only as old text then new.
+
+Red then green. win-pc, first six `opened_fields::` tests against the code before: 6 failed, 1 control passed (`left: "ZZ"`; `verified: true` for a replaced address). Mac mini, one iOS 26.5 Simulator this run created and deleted, closed bar, a local server counting what arrived. Before (v0.2.0 e72e45c7): 100 and 633 characters, `verified: true`, the field read 2 characters; `--submit` never reached the server; the `--secret` form was refused (`could not be set`). After (the branch, 4f9bc35f): 100 characters, plain verified with the server asked for the address and `ZZ`; `--submit` the same request; `--secret` verified, asked for the address and the secret. 633 characters, all three refused, 0 requests, the field kept, Enter then asked for all of it. No 4-character piece of the secret in 50 replies or in the home's files (the runner's build folder left out).
+
+Tried and dropped: moving the caret. Through the runner, left, right and down arrows, with and without Command, and one or two taps at the field's end left Safari's selection as it was.
+
+Not run: a physical device, Chrome's omnibox on Android, an already opened and selected field live (the fake device holds it).
+
+Checks on ec106552, Mac mini (win-pc had no build slot for 30 minutes): targeted `phonedriver --test all -- append type secret opened_fields cut_values daemon:: beam:: set::` 586 passed, 0 failed, 11 ignored; `--lib` of `phonedriver` 439 and `phonedriver-ios` 378 passed; `breaks.py B10` failed `secret_property::` as it should (3 of 4); workspace clippy and `-p phonedriver --no-default-features` clippy `-D warnings` clean.
+
+The same checks on bfde6c0d (local v0.2.0 68464f5a merged), Mac mini: 586 passed, 0 failed, 11 ignored; `--lib` 439 and 379 passed; both clippys and `cargo fmt --all --check` clean.

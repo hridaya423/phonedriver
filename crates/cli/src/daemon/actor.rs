@@ -2497,6 +2497,18 @@ fn is_secure(e: &Element) -> bool {
 }
 
 /// The device handed over only the start of its value.
+/// Through XCTest an empty field reads its placeholder as its value.
+fn shows_its_hint(e: &Element) -> bool {
+    e.hint.is_some() && e.value == e.hint
+}
+
+/// The text a field holds, as far as its value says.
+fn held_by(e: &Element) -> Option<String> {
+    e.value_read()
+        .filter(|v| !v.is_empty() && !shows_its_hint(e))
+        .map(str::to_string)
+}
+
 fn is_cut(e: &Element) -> bool {
     e.state.contains(ElementState::CUT)
 }
