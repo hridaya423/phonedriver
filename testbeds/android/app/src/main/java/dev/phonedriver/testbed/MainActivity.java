@@ -266,9 +266,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case "webopaque": screen = Screens.web(this, false); break;
             case "webbars": screen = Screens.webBars(this, ""); break;
             case "webtopbar": screen = Screens.webBars(this, "#top"); break;
+            case "webtopscrolled": screen = Screens.webBars(this, "#top-scrolled"); break;
             case "settle": screen = Screens.settle(this); break;
             case "wait": screen = Screens.waiting(this); break;
             case "checkout": screen = Screens.checkout(this); break;
+            case "overlay": screen = Screens.overlay(this); break;
             case "signup": screen = Buggy.signup(this); break;
             case "register": screen = Register.screen(this); break;
             case "drawn": screen = Drawn.screen(this); break;
