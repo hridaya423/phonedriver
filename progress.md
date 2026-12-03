@@ -9460,3 +9460,9 @@ Whole runs on `2477bd07` (local v0.2.0 `314cfcf6` merged): win-pc `-p phonedrive
 - **No fault seen:** `record` (double start, stop with none, `release` during one); `replay --screens`, 4 screens matched twice; Flutter and React Native testbeds in three-button mode (type, replace, append, clear, secret, submit, dialogs), by their logs; `profile new` and `profile rm`. The removed user's screen stays on the lane for under 5 s after `profile rm` answers.
 - A fix of mine for text with no focused field (D937) was reverted: D949, merged meanwhile, covers it.
 - **Whole run** on `69be76f3` (v0.2.0 `ba538dce` merged): win-pc, the four packages with `--test-threads=4`: 2898 passed, 0 failed, 111 ignored; both clippy commands and the SDK check exit 0. Mac mini: `phonedriver-ios` 386 passed, 0 failed, 34 ignored, its clippy exit 0. Live check of that build on emulator-5558: lane tap and `type --into` 3 of 3 each by the log, turning refused with auto-rotate left on, 0 of 5 pairs of three-button snapshots after navigation read from pixels. The first whole run of the round failed one test, a path with `..` that D938 had given the name rule; fixed in `1344982b`.
+
+## 2026-12-03 v5/claims3: the Japanese, Korean and Chinese READMEs carry the narrowed claims
+
+Six sentences in each of `README.ja.md`, `README.ko.md` and `README.zh-CN.md` now say what the English README says since the v5/claims2 pass: the 0.1.0 measurement behind 6.9x (M1), the 0.1.1 speed figures not re-measured (M2), the devices 0.2.0 ran on (M5), the tap times (M6) and the outbound connections (M7). They have no counterpart of the simulator-use paragraph (M3), `start` (M4, C25) or the free Apple ID sentence (R5), and none was added.
+
+A script found the versions, numbers, flags, file names and device names in the changed lines of all three files; 18 lines changed, each file still 196 lines.
