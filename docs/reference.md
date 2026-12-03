@@ -963,6 +963,8 @@ Over MCP it is a `batch` step: `{"tool":"check","target":"Total","equals":"€24
 
 On iOS an element's value is handed over as its first 512 characters (UTF-16 units), with nothing to say that there was more, while a label comes whole. A value of that length therefore ends with `…` wherever it is shown, `--json` included, and text typed with `--secret` that the cut split is masked up to the `…`; one or two of its characters can still show. `--equals`, `type`'s own check and `set` compare what iOS handed over, without the `…`. `teach` keeps such a typed value as a blank with no example. One or two characters of a secret just before the cut, or a number cut while the field shows it in groups, are dropped from the value. A value that is exactly 512 characters long reads with the `…` too. Decisions D802 and D860.
 
+`type --append` reads the field again after the tap that focuses it, since the tap can bring up another field (Safari's closed address bar opens one that holds the whole address, all of it selected), puts the caret after the text, and answers `verified` only when the field then reads what it held followed by what was typed. A reply that says the typing took the place of the text means the field did not take the caret move (D959).
+
 Typing into such a field, or past that length, is limited:
 
 - `type --append` into a field whose value ends with that `…` is refused with nothing typed, and so is a secret on a Simulator or `--mode set` with no target there, which would write the whole field from the part that was read. To add to it, tap where the text should go and `type --mode paste` with no target.

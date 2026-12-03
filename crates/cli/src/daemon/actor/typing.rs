@@ -125,6 +125,15 @@ pub(super) fn no_adding(field: Ref, whole: bool) -> Error {
     }
 }
 
+/// An addition whose tap changed what the field holds, where the whole value cannot be written (decision D959).
+pub(super) fn may_replace(field: Ref) -> Error {
+    Error::Refused {
+        detail: format!(
+            "nothing was typed: the tap for it changed what @{field} holds, as Safari's closed address bar does, so all of it may be selected and the text would take its place, and its value cannot be set here. Give the whole text with `type --into` without `--append`"
+        ),
+    }
+}
+
 pub(super) fn no_erasing(field: Ref) -> Error {
     Error::Refused {
         detail: format!(

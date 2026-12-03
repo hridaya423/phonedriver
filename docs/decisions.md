@@ -10272,6 +10272,16 @@ Before and after in one sitting, the build without this change against this one:
 
 **Proof.** `-p phonedriver-core --lib files::tests::a_pull_of_a_name`, `-p phonedriver --test all files::a_listing_says_how_many` and `--lib commands::tests::a_listing_names`, red then green. Live, emulator-5558: both replies as above.
 
+## D959. An addition reads the field again after its tap, moves past a selection, and must read as what was there and then the text (2026-12-03, amends D803, D859 and D947)
+
+**Observed** on an iOS 26.5 Simulator by a re-check of D803: Safari's closed address bar reads the host, and a tap swaps it for another field that holds the whole address with all of it selected. `type --append` into the bar, with addresses of 100, 500 and 633 characters, left the typed text alone in the field and answered `verified`; with `--submit` Safari searched for it. The daemon judged the cut and the length on the bar it had read before the tap, sent the text over the selection, and took any value that ended with the text.
+
+**Choice.** After the tap for an addition the field is read until two reads agree: the tapped field, or, where the tap took it off the screen, the native field that has focus. The cut refusal (D803), the run measure (D859) and what the field held come from that read, and another field is held to the rules the aimed one was. Before the keys of an `--append` into a field that holds text, the caret is put at its end: on iOS with Command and the down arrow, which ends a selection, and on Android with D947's `caret_end`. `--append` is verified only when the field reads what it held followed by the text, or that number as a phone field writes it. Typing at a cursor with no `--append` keeps the old check, since taking the place of a selection is what typing does. A field that reads its placeholder as its value counts as empty.
+
+**Rejected.** Refusing an addition where the tap changed what the field reads: a field a person's tap or an earlier call opened selects all and reads the same either way, and no route reports a selection. The right arrow alone: with nothing selected it moves the caret one character on. Writing the field as one value: a web page's field cannot be set.
+
+**Limits.** No route reports a selection or a caret, so the move is sent whether or not anything is selected. A field that does not take it keeps its selection, and the reply is then `NOT verified` after the text has replaced it. A text the app changes beyond the addition (autocorrect on the last word, a space iOS adds at a paste) now reads `NOT verified`. No physical iPhone or iPad was touched; the key the tier with nothing installed sends has run on no hardware.
+
 ## D950. A window the tap brought up is where the text goes, and what is checked (2026-12-03, amends D278 and D948)
 
 **Why.** A tap on a field can bring up a window of the app with a field of its own that takes the keys. Behind one that lets touches through, the tapped field stays listed, so the reply was judged against it: `verified: false`, and D278's second send set "what the tapped field held, then the text" into whatever had focus. A popup field got the text twice, and an `--append` replaced what it held.

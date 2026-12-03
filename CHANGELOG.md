@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`type --append` no longer replaces what a field holds when its tap selects it all** (D959): through Safari's closed address bar an addition left only the new text in the field and answered `verified`, and with `--submit` Safari searched for it. The field is read again after the tap, the caret is put at the end, and an addition is verified only when the field reads the old text and then the new.
 - **A standing order taps the button it names or nothing** (D952): an order whose button lay under `Place order` asked to approve `Place order`, and Allow pressed it. It now taps nothing there and says so in the summary.
 - **A tap by name no longer presses whatever lies over its target** (D951): `tap` on a row with a button floating over its middle pressed the button. The touch now goes to a clear part of the row, and when something covers all of it the call fails, names the cover (`@e12 is under the Upgrade button`) and sends nothing. The same holds for `type --into` and `clear`. On a physical iPhone and in web pages, something that covers the whole target is still not told apart from something behind it.
 - **`files` says why a name cannot be pulled, and counts the files a listing leaves out for their names** (Android, D938).

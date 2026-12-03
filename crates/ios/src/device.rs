@@ -2103,16 +2103,6 @@ impl Device for IosDevice {
         ))
     }
 
-    async fn caret_to_end(&self, _app: Option<&str>) -> Result<bool> {
-        for request in [
-            json!({"op": "awake"}),
-            json!({"op": "key", "key": map::key_string(Key::ArrowDown), "modifiers": ["command"]}),
-        ] {
-            self.input(Op::Text, request).await?;
-        }
-        Ok(true)
-    }
-
     async fn text(&self, t: TextInput) -> Result<()> {
         for request in typed(&t)? {
             self.input(Op::Text, request).await?;

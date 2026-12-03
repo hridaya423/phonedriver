@@ -2502,6 +2502,13 @@ fn shows_its_hint(e: &Element) -> bool {
     e.hint.is_some() && e.value == e.hint
 }
 
+/// The text a field holds, as far as its value says.
+fn held_by(e: &Element) -> Option<String> {
+    e.value_read()
+        .filter(|v| !v.is_empty() && !shows_its_hint(e))
+        .map(str::to_string)
+}
+
 fn is_cut(e: &Element) -> bool {
     e.state.contains(ElementState::CUT)
 }

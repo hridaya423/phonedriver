@@ -3,7 +3,7 @@
 use super::aim::{exit_of, only_the_signal};
 use super::look::Skip;
 use super::typing::{
-    Enter, NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, Typing, no_adding, no_erasing,
+    Enter, NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, Typing, may_replace, no_adding, no_erasing,
     no_field_for_secret, not_set, one_run, runs_outgrow, too_long_for_runs,
 };
 use super::*;
@@ -332,16 +332,15 @@ impl Actor {
         Ok(followed)
     }
 
-    /// The field that is typed into after the tap on `tapped`, read until two reads agree on it: `tapped` as it now
-    /// reads, or, where the tap took it off the screen, the native field that has focus.
+    /// The field that is typed into after the tap on `tapped`, read until a read agrees with the one before:
+    /// `tapped` as it now reads, or, where the tap took it off the screen, the native field that has focus.
     async fn read_after_tap(
         &mut self,
         s: &mut Session,
         tapped: &Element,
     ) -> Result<Element, Error> {
         let started = Instant::now();
-        let mut last: Option<Element> = None;
-        let mut read = tapped.clone();
+        let mut last = tapped.clone();
         loop {
             let now = self.read_front(s).await?;
             let own = now
@@ -355,16 +354,12 @@ impl Actor {
                         && !now.in_web_view(e.r#ref)
                 })
             });
-            if let Some(found) = found {
-                read = found.clone();
-            }
-            let agreed = last
-                .as_ref()
-                .is_some_and(|l| l.r#ref == read.r#ref && l.value == read.value);
+            let read = found.cloned().unwrap_or_else(|| last.clone());
+            let agreed = read.r#ref == last.r#ref && read.value == last.value;
             if agreed || started.elapsed() >= FOCUS_FOLLOW_WAIT {
                 return Ok(read);
             }
-            last = Some(read.clone());
+            last = read;
             tokio::time::sleep(TREE_STEP).await;
         }
     }
@@ -2176,7 +2171,8 @@ impl Actor {
                 let mut zoomed = false;
                 let had_focus = field_with_focus(s);
                 let mut untapped = false;
-                let mut caret_moved = false;
+                let shown_before = field.as_ref().and_then(held_by);
+                let mut changed_by_tap = false;
                 // Only a caret at the end needs the tap on a field that has focus: for an addition, where the device
                 // cannot put it there itself (decision D947), and for an erase on a device that can neither set the
                 // value nor select all.
@@ -2250,15 +2246,17 @@ impl Actor {
                         held = f.value_read().filter(|v| !v.is_empty()).map(str::to_string);
                         wipe = replace && held.is_some() && mode != TypeMode::Set;
                         // The tap that put the caret at the end was on the field that is behind now.
-                        if opened && append && held.is_some() && mode != TypeMode::Set {
-                            if !device.caret_to_end(meant.as_deref()).await? {
-                                let end = Point {
-                                    x: end_of_text(&f, s.last.as_ref()),
-                                    y: f.bounds.center().y,
-                                };
-                                device.gesture(gesture::tap(end, 1, None)).await?;
-                            }
-                            caret_moved = true;
+                        if opened
+                            && append
+                            && held.is_some()
+                            && mode != TypeMode::Set
+                            && !device.caret_to_end(meant.as_deref()).await?
+                        {
+                            let end = Point {
+                                x: end_of_text(&f, s.last.as_ref()),
+                                y: f.bounds.center().y,
+                            };
+                            device.gesture(gesture::tap(end, 1, None)).await?;
                         }
                         field = Some(f);
                     }
@@ -2297,6 +2295,8 @@ impl Actor {
                         if let Some(typing) = &mut self.typing {
                             typing.now_into(&now);
                         }
+                        let shown = held_by(&now);
+                        changed_by_tap = shown.is_some() && shown != shown_before;
                         field = Some(now);
                     }
                 }
@@ -2317,15 +2317,22 @@ impl Actor {
                 } else {
                     self.still_typing_into(s).await?;
                 }
-                if append
-                    && !untapped
-                    && !caret_moved
-                    && mode != TypeMode::Set
+                // No route reports what is selected, and a key cannot end a selection in Safari's address field: an
+                // addition on a Simulator is written with what the field holds, as a secret is there (D625).
+                let place_addition = append
+                    && !placed
+                    && !chosen
+                    && can_place
+                    && !web
                     && !before.is_empty()
+                    && field.is_some()
+                    && meant_for.is_some();
+                let may_be_selected = changed_by_tap && !placed && self.asks_front_each_touch();
+                if let Some(f) = field
+                    .as_ref()
+                    .filter(|_| may_be_selected && !place_addition)
                 {
-                    let t = Instant::now();
-                    device.caret_to_end(meant.as_deref()).await?;
-                    self.lap("input", t);
+                    return Err(may_replace(f.r#ref));
                 }
                 let mut emptied_in_place = false;
                 if let (true, false, Some(f), Some(app)) =
@@ -2396,6 +2403,24 @@ impl Actor {
                     (TypeMode::Set, false) => TextInput::SetValue(format!("{before}{text}")),
                     (TypeMode::Keys, _) => TextInput::Keystrokes(text.clone()),
                 };
+                let mut written = false;
+                if let (true, Some(f), Some(app)) = (place_addition, &field, &meant_for) {
+                    let whole = TextInput::SetValue(format!("{before}{text}"));
+                    let t = Instant::now();
+                    let set = self.set_where_it_is(s, f, app, &whole).await;
+                    self.lap("text", t);
+                    written = match set {
+                        Err(Error::Unsupported { .. }) => false,
+                        set => set.map_err(|e| withhold(e, secure))?,
+                    };
+                    if !written {
+                        if may_be_selected {
+                            return Err(may_replace(f.r#ref));
+                        }
+                        self.still_typing_into(s).await?;
+                    }
+                }
+                let mode = if written { TypeMode::Set } else { mode };
                 if placed {
                     let (Some(f), Some(app)) = (&field, &meant_for) else {
                         return Err(no_field_for_secret());
@@ -2419,7 +2444,7 @@ impl Actor {
                         }
                         Err(e) => return Err(withhold(e, secure)),
                     }
-                } else if !(replace && text.is_empty()) {
+                } else if !written && !(replace && text.is_empty()) {
                     let t = Instant::now();
                     let in_runs = mode != TypeMode::Set
                         && sim

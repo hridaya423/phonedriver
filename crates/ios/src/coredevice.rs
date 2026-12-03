@@ -1308,12 +1308,6 @@ impl Device for CoreDevice {
         })
     }
 
-    async fn caret_to_end(&self, _app: Option<&str>) -> Result<bool> {
-        self.press_usages(&[MOD_GUI, touch::key_usage(Key::ArrowDown)])
-            .await?;
-        Ok(true)
-    }
-
     async fn text(&self, t: TextInput) -> Result<()> {
         match t {
             TextInput::Paste(text) | TextInput::PasteSecret(text) => {
