@@ -10001,7 +10001,7 @@ Median of a retype into a focused field on an API 37 emulator, build before and 
 
 **Rejected.** Covering at the top of a page too: a hero with the site's links drawn over it has the same shape, and each of the two would refuse the other's links.
 
-**Proof.** Red then green: `render::tests::a_pages_fixed_header_covers_what_a_scrolled_page_slid_under_it`, `daemon::a_look_does_not_take_a_pages_fixed_header_for_rows_that_stayed_put`.
+**Proof.** Red then green: `render::tests::a_pages_fixed_header_covers_what_a_scrolled_page_slid_under_it`, `daemon::a_look_does_not_take_a_pages_fixed_header_for_rows_that_stayed_put`. Live, a `tap` on text that is nowhere, the build before and this one in turn, 3 runs each: before, `... and back without finding it` with the page left at its end 3 of 3; after, `... without finding it. The screen is where that left it.` 3 of 3.
 
 **Limits.** The testbed's Android WebView went on saying it could only scroll down after it had scrolled, so no tap is refused under a header there; the recorded Chrome captures of scrolled pages say `scroll_up`, but the refusal was not seen live in Chrome. In the Wikipedia capture the head block takes `@e7`, and every ref after it is one higher.
 
