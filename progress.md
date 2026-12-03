@@ -9006,3 +9006,9 @@ On `Pixel_API_28` (held slot emulator-5570, restored to `Pixel_API_37_e` after),
 **win-pc.** At the time of the failures the `System` process held 16.7 million handles (nonpaged pool 2.6 GB, paged 4.0 GB, up since 2026-11-22): the likely source of the 1450s, and nothing a build or an agent can free. `emulator-5554` was found not running at 05:46 win-pc time (cause not looked for) and was restarted with `pdv2 emu restart` while held.
 - 06:05 merge: ci2 (d73ebbf6, D854: a text caret is painted over at its own place in both pictures, so its blink never fails replay --screens) into v0.2.0; whole runs win-pc and mini green (cli 1576/1601 passed, 0 failed), clippy, fmt, sdk.
 - 06:07 fix(cli): doctor's tests name serde_json::Value where they use it, so clippy without the android feature (GitHub CI's Linux lint) has no unused import; win-pc: clippy -p phonedriver --no-default-features --all-targets -D warnings clean, workspace clippy clean.
+
+## 2026-12-03: hunt-ios, two D747 tests that failed on the macOS CI runner
+
+`adb_source::a_name_no_device_has_asks_none` (under 5 s) took 5.1 and 8.7 s, and `devices_naming_one_device_asks_no_other_and_unnamed_marks_the_silent_one` 12.7, 13.6 and 14.2 s (runs 46999280128, 47004638951, 47021129570), with right output. The calls also timed the daemon's start and the runner's Xcode tools. The two tests now start the daemon in an untimed call and give it a `DEVELOPER_DIR` that is not there, so `xcrun` fails at once; the bound on the call that waits for the silent device is 9 s, from 12.
+
+On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` that sleeps 9 s: the old tests failed 2 of 2 (19.3 s and 18.2 s), the new ones passed 2 of 2. With the silent device waited for 10 s the new `devices` test failed (10.0 s against 9). Nothing forced: `cargo test --locked -p phonedriver --test all adb_source::` 15 passed, and the two tests 5 more times in 5.2 s each run.
