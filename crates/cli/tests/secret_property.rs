@@ -283,7 +283,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => Just(Step::Tap(Field::Note)),
         1 => Just(Step::Tap(Field::Password)),
         1 => Just(Step::Find),
-        1 => (6..16usize, any::<bool>()).prop_map(|(shows, halved)| Step::Cut { shows, halved }),
+        1 => (1..16usize, any::<bool>()).prop_map(|(shows, halved)| Step::Cut { shows, halved }),
         1 => (any::<bool>(), any::<bool>()).prop_map(|(note, wrong)| Step::Check {
             field: if note { Field::Note } else { Field::Password },
             wrong,
@@ -567,7 +567,7 @@ async fn session(
             Step::Cut { shows, halved } => {
                 let secret = format!("Cu{i}Qz7kWm3pRx9tLd");
                 secrets.push(secret.clone());
-                heads.push(secret[..*shows].to_string());
+                heads.push(format!("---{}", &secret[..*shows]));
                 fake.answer_shell(ShellReply {
                     exit: 0,
                     stdout: String::new(),
@@ -1231,7 +1231,22 @@ fn typed(flagged: bool, into: Aim, in_batch: bool) -> Step {
 
 #[test]
 fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
-    let found: [(&str, Vec<Step>, bool); 14] = [
+    let found: [(&str, Vec<Step>, bool); 15] = [
+        (
+            "D860, one and two characters of a secret before iOS's cut",
+            vec![
+                Step::Cut {
+                    shows: 1,
+                    halved: false,
+                },
+                Step::Cut {
+                    shows: 2,
+                    halved: true,
+                },
+                Step::Journal,
+            ],
+            false,
+        ),
         (
             "D802, a secret lying across unit 512 of a value iOS cut",
             vec![

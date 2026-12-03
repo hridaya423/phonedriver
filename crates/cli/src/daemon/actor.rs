@@ -2156,6 +2156,11 @@ fn is_secure(e: &Element) -> bool {
     e.role == Role::SecureField || e.state.contains(ElementState::PASSWORD)
 }
 
+/// The device handed over only the start of its value.
+fn is_cut(e: &Element) -> bool {
+    e.state.contains(ElementState::CUT)
+}
+
 fn withhold(e: Error, secure: bool) -> Error {
     match e {
         // adb's own refusal of a dropped transport holds no text, and the type is answered by what it says.

@@ -8323,6 +8323,34 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 
 **Evidence.** One iOS 26.5 Simulator, a 520-character address in Safari's open field with a 20-character `--secret` from character 500, the build without the mark and the build with it, through the translator and through XCTest. `--json snapshot` showed 12 of the 20 before, and `•••…` after, the element flagged `CUT`. In neither build did `snapshot`, `find`, `check`, the replies of `open`, `tap`, `save` and `why`, or any file under the home (the full trace, the saved steps, the `why` page) hold its first 4 characters. Through the translator, 512 characters typed stayed `verified`, `check --equals` with the 512 iOS gave of a longer value passed, and replacing a cut value with a short one was verified, in both builds.
 
+## D803. Nothing is added to, or erased key by key from, a field iOS cut (2026-12-03, amends D802)
+
+**Observed** on an iOS 26.5 Simulator: `type --secret --append` into Safari's field holding a 600-character address set the field to the 512 units that were read and the secret, lost the 81 characters after them and answered `ok`. A local server was asked for 527.
+
+**Choice.** With nothing typed, the daemon refuses, where the field's value is flagged cut: `--append`; a write of the whole field that adds to what it holds (a secret on a Simulator, `--mode set`, with or without `--append`); and, on the tier with nothing installed, a replace or clear, which there is one backspace per character read and leaves what was not read. Each refusal names what to do instead. Elsewhere a replace depends on nothing it read and goes on: a Simulator's own field is emptied in place, and the runner answers more than 32 backspaces with select-all and one delete.
+
+**Rejected.** Refusing a replace on every device that empties a field with backspaces: on the runner it empties the whole field. Sending backspaces until the value stops being cut: the count rests on reads that cannot see the end of the field, and a refusal cannot delete more than was meant. Letting `--append` type as keys: it loses nothing, but the reply could not say whether it landed.
+
+**Limits.** A field of exactly 512 units is flagged too and refused the same. A Command-A that an app does not take leaves the field as it was, and the reply is then `NOT verified` unless the new text begins with those 512 units.
+
+## D859. Past 512 characters a Simulator types in one paste or not at all (2026-12-03, amends D626)
+
+**Observed** on an iOS 26.5 Simulator: typing 600 characters stopped after 528 with `did not show the 16 characters just sent`, because each run waits for the field to grow and iOS reads back 512.
+
+**Choice.** Text whose runs would have to be seen past unit 512 is refused before anything is sent. `--mode paste`, asked for by name, sends it as one request to the runner with no waiting. Whatever the device, where the field should now hold more than 512 units and the cut value is the start of it, the reply is neither verified nor not verified and says what was not checked.
+
+**Rejected.** Going on past 512 on the check of the app in front alone, as text with a line end does: it types the whole text, but the refusal is what keeps text out of an app that comes up unseen, and D626 chose that. Making every `paste` one request: `paste` is the default.
+
+**Limits.** An app that comes up during the one paste can receive part of it. No route here reads a whole value, so nothing past 512 is checked.
+
+## D860. One or two characters of a secret before an iOS cut are dropped where the screen is read (2026-12-03, amends D802)
+
+**Observed.** The mask for a cut text takes the start of a secret from 3 characters on, so that a text ending `…` does not lose its last letter to every secret. Before iOS's cut that left 1 or 2 characters, and any number of a card number the field showed in groups.
+
+**Choice.** Only a value flagged cut is known to end where iOS cut it, and the flag is gone from a finished reply, so the daemon drops that end as it reads the screen: the longest end of the value that begins a remembered secret, separators aside, unless the mask takes it as it is. No `•••` stands in its place.
+
+**Limits.** A value that happens to end in a secret's first letter loses it. A secret under 4 characters is not remembered (D70). A text phonedriver itself shortens, such as a long label in a snapshot line, still masks from 3 characters only. A secret the app shows in another case is not matched.
+
 ## D719. On iOS `perf` reads the app's memory and no frame times, and its replies say which (2026-12-02)
 
 **Question.** Neither the Simulator nor an iPhone gives an app's frame times as `dumpsys gfxinfo` does. Does `perf` refuse on iOS, or answer with what is there?

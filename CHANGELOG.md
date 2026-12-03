@@ -4,7 +4,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
-- **A secret that iOS cut in two no longer shows** (D802): iOS hands over the first 512 characters of a value and says nothing of the rest, so `--json snapshot` printed the part of a `--secret` that came before the cut. Such a value now ends with `…`, and the secret is masked up to it.
+- **A long field on iOS is no longer shortened by an addition** (D803, D859): `type --secret --append` into a field of more than 512 characters wrote back the 512 iOS had handed over plus the secret and answered `ok`. Adding to such a field is refused, and so is typing past 512 characters on a Simulator unless `--mode paste` is asked for; neither types anything.
+- **A secret that iOS cut in two no longer shows** (D802, D860): iOS hands over the first 512 characters of a value and says nothing of the rest, so `--json snapshot` printed the part of a `--secret` that came before the cut. Such a value now ends with `…`, and the secret is masked up to it.
 - **A Simulator you shut down stays shut down** (D797): with the daemon holding it, `simctl shutdown` was followed within 5 s by phonedriver booting it again for its XCTest runner.
 - **A Simulator just booted stays on the fast reads** (D795): its first read found no app in front yet, and the whole session moved to XCTest, about 15 s more before the first reply.
 - **A snapshot no longer prints an element id that holds a UUID** (D796): Safari held sideways spent 150 characters on each tab.

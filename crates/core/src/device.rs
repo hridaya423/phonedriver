@@ -628,6 +628,11 @@ pub trait Device: Send + Sync {
     fn key_maybe_twice(&self) -> bool {
         false
     }
+    /// Whether more than [`LONG_ERASE`] backspaces sent at once empty the focused field whatever it holds, because
+    /// the device selects all and deletes once.
+    fn long_erase_empties(&self) -> bool {
+        false
+    }
     /// Opens `url`, in `app` when given, and returns the app that handles it when the platform says which.
     async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>>;
     async fn text(&self, t: TextInput) -> Result<()>;

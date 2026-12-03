@@ -141,6 +141,8 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-03, a value iOS cut (D802): the property gained `Step::Cut`, an iOS tree whose note and paragraph values are the first 512 UTF-16 units of a text that ends in a new secret, with 6 to 15 of its characters before the cut and, half the time, U+FFFD where an emoji was split. It reads that screen with `snapshot` (with and without `elements`), `find`, `check` (right and wrong), a tap and `journal`, and the oracle searches the head before the cut in every reply, file, saved step and `why` page, as it searches whole secrets. Before the mark the property failed (`the reply holds the secret Cu0Qz7kW`); B19 fails it again. On win-pc: `secret_property::` 4 passed.
 
+2026-12-03, one or two characters before an iOS cut (D860): the mask for a cut text starts at 3 characters, so `Step::Cut` now draws 1 to 15 characters before the cut, with a fixed session at 1 and 2, and the oracle searches them with the padding in front (`---C`), since one or two characters alone are in any reply. Before the change the property failed (`the reply holds the secret ---C`); B20 fails it again. The new refusals (D803, D859) send nothing and reply fixed sentences and a ref. On win-pc: `secret_property::` 4 passed.
+
 ## Run
 
 ```
@@ -198,6 +200,7 @@ The script writes the file back with a new modification time, which is what make
 | B17 a watch keeps paths and crash words after a password was on screen (`actor/ghost.rs`) | property, every-step session |
 | B18 the mask skips the `layout` field (`secrets.rs`) | property |
 | B19 a value iOS cut at 512 units is not marked (`raw.rs`) | property, fixed sessions, every-step session |
+| B20 one or two characters before an iOS cut are kept (`actor/ops.rs`) | property, fixed sessions |
 
 Before a commit that touches the covered files, run at least one break in the area you changed and confirm it still fails. A check that cannot fail is dead.
 

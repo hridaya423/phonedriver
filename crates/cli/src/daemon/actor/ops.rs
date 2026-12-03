@@ -1505,6 +1505,7 @@ impl Actor {
         tree: &RawTree,
         settle: Option<SettleLine>,
     ) -> Rendered {
+        let tree = &*self.secrets.without_cut_heads(tree);
         *self.shown.lock().unwrap_or_else(|e| e.into_inner()) = Some(tree.clone());
         let (info, screen, secure_hidden, notice) = match &self.live {
             Some(l) => (

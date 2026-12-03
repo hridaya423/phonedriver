@@ -1,5 +1,6 @@
 //! The reply after an action: the reads that wait for the screen to be worth reporting, and the diff.
 
+use super::typing::REST_UNREAD;
 use super::*;
 
 impl Actor {
@@ -354,6 +355,11 @@ impl Actor {
                 let tree = self.stabilize(tree, None, until, None).await?.0;
                 rendered = self.build(s, &tree, None);
             }
+        }
+        if matches!(verdict, Some(Verdict::Unknown))
+            && verify.as_ref().is_some_and(|v| v.past_the_cut(&rendered))
+        {
+            summary.push_str(REST_UNREAD);
         }
         // Contacts names a new phone field "Phone (Mobile)" and, once it holds text, "Phone": a new ref.
         if let (Some(v), Some(Verdict::Landed)) = (&verify, &verdict)

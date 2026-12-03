@@ -926,7 +926,14 @@ phonedriver batch 'tap "Checkout"' 'check "Total" --equals "€24.99"' 'tap "Pay
 
 Over MCP it is a `batch` step: `{"tool":"check","target":"Total","equals":"€24.99"}`. A check is saved by `save` and replayed, so a saved run can prove a value and not only that a text is somewhere on the screen. A value that looks like an instruction to an agent is marked `(ai-instruction)`, as a snapshot line is. Decision D113.
 
-On iOS an element's value is handed over as its first 512 characters (UTF-16 units), with nothing to say that there was more, while a label comes whole. A value of that length therefore ends with `…` wherever it is shown, `--json` included, and text typed with `--secret` that the cut split is masked up to the `…`; one or two of its characters can still show. `--equals`, `type`'s own check and `set` compare what iOS handed over, without the `…`. `teach` keeps such a typed value as a blank with no example. On a Simulator, `type --secret --append` into such a field sets it to those 512 characters and the secret, so what lay past them is lost. A value that is exactly 512 characters long reads with the `…` too. Decision D802.
+On iOS an element's value is handed over as its first 512 characters (UTF-16 units), with nothing to say that there was more, while a label comes whole. A value of that length therefore ends with `…` wherever it is shown, `--json` included, and text typed with `--secret` that the cut split is masked up to the `…`; one or two of its characters can still show. `--equals`, `type`'s own check and `set` compare what iOS handed over, without the `…`. `teach` keeps such a typed value as a blank with no example. One or two characters of a secret just before the cut, or a number cut while the field shows it in groups, are dropped from the value. A value that is exactly 512 characters long reads with the `…` too. Decisions D802 and D860.
+
+Typing into such a field, or past that length, is limited:
+
+- `type --append` into a field whose value ends with that `…` is refused with nothing typed, and so is a secret on a Simulator or `--mode set` with no target there, which would write the whole field from the part that was read. To add to it, tap where the text should go and `type --mode paste` with no target.
+- Replacing or clearing it works: a Simulator's own field is emptied in place, and elsewhere the runner selects all and deletes once. With nothing installed on an iPhone or iPad a field is emptied with one backspace per character read, so it is refused: select all it holds, then `type` with no target (D803).
+- On a Simulator, text that would take a field past 512 characters is refused before anything is sent, because it goes in short runs that each wait for the field to show the one before. `--mode paste` sends it in one piece without waiting (D859).
+- Where more than 512 characters should now be in a field, the reply carries no `verified` and says that what lies past the first 512 is not checked; a difference within the first 512 is still `NOT verified`.
 
 ### Holding the screen to a condition
 
