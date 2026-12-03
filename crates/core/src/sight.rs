@@ -69,6 +69,9 @@ pub struct Made {
     pub attrs: Vec<(String, String)>,
     /// This entry is a Compose call, found by where it is drawn: `bounds` is its box (decision D866).
     pub boxed: bool,
+    /// A Compose call's box without its own modifiers, when that differs: an element drawn inside the app's own
+    /// padding matches this one (decision D901).
+    pub inner: Option<Rect>,
 }
 
 /// Where one element was made.
@@ -200,7 +203,12 @@ impl Sight {
     fn locate_boxed(&self, e: &Element) -> Option<Result<usize, Unplaced>> {
         let scored: Vec<(usize, f32)> = (0..self.made.len())
             .filter(|&i| self.made[i].boxed)
-            .filter_map(|i| Some((i, overlap(self.made[i].bounds.as_ref()?, &e.bounds))))
+            .filter_map(|i| {
+                let m = &self.made[i];
+                let outer = overlap(m.bounds.as_ref()?, &e.bounds);
+                let inner = m.inner.as_ref().map_or(0.0, |b| overlap(b, &e.bounds));
+                Some((i, outer.max(inner)))
+            })
             .filter(|&(_, o)| o >= MIN_OVERLAP)
             .collect();
         let best = scored.iter().map(|&(_, o)| o).reduce(f32::max)?;
