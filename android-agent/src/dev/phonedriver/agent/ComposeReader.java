@@ -24,7 +24,8 @@ import java.util.concurrent.TimeUnit;
  * agent calls {@link #start} before the app's first composition, with the app's class loader. Each read posts one
  * walk of the app's Compose views to the main thread and answers with every composition group's depth, its
  * {@code sourceInformation}, its place in the slot table and, for a layout node, its box in the window with and
- * without its modifiers. No text and no parameter value is sent.
+ * without its modifiers. Asked {@code changes}, it answers how many times the app's recomposers have applied changes
+ * (decision D908). No text and no parameter value is sent.
  */
 public final class ComposeReader {
     private static final String COMPOSE_VIEW = "androidx.compose.ui.platform.AndroidComposeView";
@@ -35,6 +36,8 @@ public final class ComposeReader {
     private static Method groups, groupsOf, sourceInfo, node, placed, coordinates, modifierInfo, modifierCoordinates;
     private static Method boundsInWindow, left, top, right, bottom;
     private static Class<?> layoutInfo;
+    private static Object recomposers;
+    private static Method running, changeCount;
     private static final java.util.Map<Class<?>, Method> slot = new java.util.HashMap<>();
 
     private ComposeReader() {}
@@ -64,6 +67,11 @@ public final class ComposeReader {
         top = rect.getMethod("getTop");
         right = rect.getMethod("getRight");
         bottom = rect.getMethod("getBottom");
+        Class<?> recomposer = Class.forName("androidx.compose.runtime.Recomposer", true, app);
+        Object companion = recomposer.getField("Companion").get(null);
+        recomposers = companion.getClass().getMethod("getRunningRecomposers").invoke(companion);
+        running = Class.forName("kotlinx.coroutines.flow.StateFlow", true, app).getMethod("getValue");
+        changeCount = Class.forName("androidx.compose.runtime.RecomposerInfo", true, app).getMethod("getChangeCount");
         Thread serve = new Thread(ComposeReader::serve, "phonedriver-compose");
         serve.setDaemon(true);
         serve.start();
@@ -76,10 +84,12 @@ public final class ComposeReader {
                     Credentials peer = s.getPeerCredentials();
                     if (peer.getUid() != SHELL_UID && peer.getUid() != 0) continue;
                     InputStream in = s.getInputStream();
+                    StringBuilder ask = new StringBuilder();
                     int c;
-                    while ((c = in.read()) != '\n' && c != -1) {}
+                    while ((c = in.read()) != '\n' && c != -1 && ask.length() < 16) ask.append((char) c);
                     OutputStream out = s.getOutputStream();
-                    out.write(read().getBytes(StandardCharsets.UTF_8));
+                    String reply = ask.toString().equals("changes") ? changes() + "\n" : read();
+                    out.write(reply.getBytes(StandardCharsets.UTF_8));
                     out.flush();
                 } catch (Exception e) {
                     android.util.Log.w("phonedriver", "Compose reader", e);
@@ -88,6 +98,13 @@ public final class ComposeReader {
         } catch (Exception e) {
             android.util.Log.w("phonedriver", "Compose reader stopped", e);
         }
+    }
+
+    /** How many times the app's running recomposers have applied changes, read without the main thread. */
+    private static long changes() throws Exception {
+        long n = 0;
+        for (Object r : (Set<?>) running.invoke(recomposers)) n += (Long) changeCount.invoke(r);
+        return n;
     }
 
     private static String read() throws InterruptedException {

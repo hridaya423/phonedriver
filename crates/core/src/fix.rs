@@ -16,11 +16,7 @@ pub fn fix(sight: &Sight, finding: &Finding, e: &Element, folder: Option<&Path>)
     let (i, _) = sight.locate(e).ok()?;
     let m = &sight.made[i];
     let change = match finding {
-        Finding::Unnamed(..) if m.boxed => format!(
-            "add Modifier.semantics {{ contentDescription = \"{}\" }} to the {}'s modifier",
-            suggestion(e, m),
-            m.widget
-        ),
+        Finding::Unnamed(..) if m.boxed => compose_name(sight, m, e)?,
         _ if !m.exact => return None,
         Finding::Unnamed(..) => layout_unnamed(m, e)?,
         Finding::SmallTarget(..) => layout_size(m, e)?,
@@ -29,6 +25,51 @@ pub fn fix(sight: &Sight, finding: &Finding, e: &Element, folder: Option<&Path>)
         "fix {}:{}: {change}",
         sight.shown(&m.file, folder),
         m.line
+    ))
+}
+
+/// A name for a Compose call (decision D907). A call in a loop draws one element per item, and a text field takes a
+/// label, which TalkBack reads with the text typed into it; a field without a `label` parameter gets no fix.
+fn compose_name(sight: &Sight, m: &Made, e: &Element) -> Option<String> {
+    let field = matches!(
+        e.role,
+        Role::TextField | Role::SearchField | Role::SecureField
+    );
+    let looped = m.repeats
+        || sight
+            .made
+            .iter()
+            .filter(|o| o.boxed && o.file == m.file && o.line == m.line)
+            .nth(1)
+            .is_some();
+    if looped {
+        let how = if field {
+            "label = { Text(...) }"
+        } else {
+            "Modifier.semantics { contentDescription = ... } to its modifier"
+        };
+        return Some(format!(
+            "the {} runs once for each item of its loop, so one fixed name would name every one alike: add {how}, \
+             built from the item",
+            m.widget
+        ));
+    }
+    let name = Some(suggestion(e, m)).filter(|n| !n.is_empty());
+    if field {
+        return ["TextField", "OutlinedTextField"]
+            .contains(&m.widget.as_str())
+            .then(|| {
+                let name = name.unwrap_or_else(|| "<what to type>".into());
+                format!(
+                    "give the {} a label: label = {{ Text(\"{name}\") }}",
+                    m.widget
+                )
+            });
+    }
+    let name = name.unwrap_or_else(|| "<what it does>".into());
+    Some(format!(
+        "add Modifier.semantics {{ contentDescription = \"{name}\" }} to the {}'s modifier",
+        m.widget
     ))
 }
 
@@ -46,7 +87,7 @@ fn suggestion(e: &Element, m: &Made) -> String {
     if let Some(c) = text.get_mut(0..1) {
         c.make_ascii_uppercase();
     }
-    if text.is_empty() { "…".into() } else { text }
+    text
 }
 
 fn attr<'a>(m: &'a Made, name: &str) -> Option<&'a str> {
@@ -80,10 +121,15 @@ fn layout_name(m: &Made, e: &Element) -> Option<String> {
         e.role,
         Role::TextField | Role::SearchField | Role::SecureField
     );
-    let a = if field { "hint" } else { "contentDescription" };
+    let (a, blank) = if field {
+        ("hint", "<what to type>")
+    } else {
+        ("contentDescription", "<what it does>")
+    };
+    let name = Some(suggestion(e, m)).filter(|n| !n.is_empty());
     Some(format!(
         "add android:{a}=\"{}\" to the <{}>",
-        suggestion(e, m),
+        name.as_deref().unwrap_or(blank),
         m.widget
     ))
 }
@@ -317,6 +363,69 @@ mod tests {
             [
                 Some(
                     "fix ComposeScreen.kt:73: add Modifier.semantics { contentDescription = \"Compose switch\" } to the Switch's modifier"
+                        .into()
+                ),
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn a_compose_call_in_a_loop_gets_no_one_name_and_a_field_gets_a_label() {
+        let r = screen(
+            r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,400,800],"f":"vVe"},
+            {"p":0,"w":1,"cls":"android.view.View","id":"compose_switch","b":[20,100,80,148],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.view.View","id":"compose_switch_2","b":[100,100,160,148],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.view.View","b":[20,200,80,248],"f":"vVe","a":["tap"]},
+            {"p":0,"w":1,"cls":"android.widget.EditText","b":[20,300,380,360],"f":"vVeE","a":["tap","set_text"]},
+            {"p":0,"w":1,"cls":"android.widget.EditText","b":[20,400,380,460],"f":"vVeE","a":["tap","set_text"]}"#,
+        );
+        let call = |widget: &str, line, b: [f32; 4], repeats| Made {
+            widget: widget.into(),
+            file: "ComposeScreen.kt".into(),
+            line,
+            bounds: Some(crate::geometry::Rect {
+                x: b[0],
+                y: b[1],
+                w: b[2] - b[0],
+                h: b[3] - b[1],
+            }),
+            boxed: true,
+            repeats,
+            ..Made::default()
+        };
+        let s = Sight {
+            framework: "Compose".into(),
+            root: String::new(),
+            made: vec![
+                call("Switch", 73, [20., 100., 80., 148.], true),
+                call("Switch", 73, [100., 100., 160., 148.], true),
+                call("IconButton", 80, [20., 200., 80., 248.], false),
+                call("TextField", 90, [20., 300., 380., 360.], false),
+                call("BasicTextField", 95, [20., 400., 380., 460.], false),
+            ],
+            note: None,
+        };
+        let got: Vec<Option<String>> = crate::audit::audit(&r)
+            .iter()
+            .filter(|f| matches!(f, Finding::Unnamed(..)))
+            .map(|f| fix(&s, f, &r.elements[f.element()], None))
+            .collect();
+        let each = "fix ComposeScreen.kt:73: the Switch runs once for each item of its loop, so one fixed name \
+                    would name every one alike: add Modifier.semantics { contentDescription = ... } to its modifier, \
+                    built from the item";
+        assert_eq!(
+            got,
+            [
+                Some(each.into()),
+                Some(each.into()),
+                Some(
+                    "fix ComposeScreen.kt:80: add Modifier.semantics { contentDescription = \"<what it does>\" } to \
+                     the IconButton's modifier"
+                        .into()
+                ),
+                Some(
+                    "fix ComposeScreen.kt:90: give the TextField a label: label = { Text(\"<what to type>\") }"
                         .into()
                 ),
                 None
