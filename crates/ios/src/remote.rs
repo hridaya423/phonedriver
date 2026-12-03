@@ -132,7 +132,7 @@ fn refused(udid: &str, addr: SocketAddr, e: IdeviceError) -> Error {
         },
         IdeviceError::RemotePairing(RemotePairingError::DeviceNotVerified) => Error::Transport {
             detail: format!(
-                "ios:{udid}: what answers at {addr} did not prove it is the device this computer paired with, so nothing was sent to it; if it is that device, plug it in, unlock it and run `phonedriver ios wifi on` again"
+                "ios:{udid}: what answers at {addr} did not prove it is the device this computer paired with, so nothing was sent to it; if it is that device, plug it in, unlock it and run `phonedriver wifi on` again"
             ),
         },
         e => transport::classify(&format!("ios:{udid}"), &e),
@@ -265,7 +265,7 @@ mod tests {
         };
         assert!(detail.starts_with("ios:A: "), "{detail}");
         assert!(detail.contains("192.168.1.20:49152"), "{detail}");
-        assert!(detail.contains("phonedriver ios wifi on"), "{detail}");
+        assert!(detail.contains("phonedriver wifi on"), "{detail}");
         assert_eq!(
             refused(
                 "A",

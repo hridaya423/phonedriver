@@ -33,10 +33,10 @@ phonedriver drives an iPhone or iPad on iOS 17 or later from Windows, with no Ma
 Once setup succeeds, while still plugged in:
 
 ```sh
-phonedriver ios wifi on
+phonedriver wifi on
 ```
 
-Unplug the cable. As long as the iPhone and Mac share a Wi-Fi network, `phonedriver devices` keeps listing it and every command works (`phonedriver doctor` reports `over Wi-Fi` or `over USB`; `phonedriver ios wifi off` turns it back off). Note that a sleeping iPhone drops off Wi-Fi until woken, and taps over Wi-Fi were verified on iOS 27.0.1 (older iOS < 26.4 discovery was verified without full tap runs).
+Unplug the cable. As long as the iPhone and Mac share a Wi-Fi network, `phonedriver devices` keeps listing it and every command works (`phonedriver doctor` reports `over Wi-Fi` or `over USB`; `phonedriver wifi off` turns it back off). Note that a sleeping iPhone drops off Wi-Fi until woken, and taps over Wi-Fi were verified on iOS 27.0.1 (older iOS < 26.4 discovery was verified without full tap runs).
 
 One caveat from a Mac over Wi-Fi: traffic between phonedriver and its runner on the phone is not encrypted. It includes the screen and what the agent types, `--secret` text too, so anyone who can read your network can read it. Nobody else can drive the runner—phonedriver proves a token the runner was started with, and the runner refuses everyone else. For secrets, use the cable.
 

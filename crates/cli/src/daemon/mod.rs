@@ -112,10 +112,6 @@ pub const ACTOR_METHODS: &[&str] = &[
     "profile",
     "camera",
     "location",
-    "posture",
-    "listen",
-    "beam_read",
-    "sense",
 ];
 
 pub use farm::routed_to_a_host;
@@ -366,7 +362,6 @@ fn repeatable(method: &str, params: &Value) -> Option<Call> {
         "wait" => Call::Wait(rpc::params(params).ok()?),
         "check" => Call::Check(rpc::params(params).ok()?),
         "assert" => Call::Assert(rpc::params(params).ok()?),
-        "sense" => Call::Sense(rpc::params(params).ok()?),
         "act" => {
             let act: ActParams = rpc::known(params).ok()?;
             if !repeats_after_a_drop(&act.action) {
@@ -597,20 +592,17 @@ impl Daemon {
         if let Some(seen) = seen {
             self.finish(session, method, &params, &result, seen, &secrets);
         }
-        // `watch-phone` looks a few times a second for as long as it runs; only a look that failed is worth a line.
-        if method != "sense" || result.is_err() {
-            self.traces.record(
-                session,
-                method,
-                &params,
-                device.as_deref(),
-                &result,
-                started.elapsed(),
-                &phases,
-                &settles,
-                &secrets,
-            );
-        }
+        self.traces.record(
+            session,
+            method,
+            &params,
+            device.as_deref(),
+            &result,
+            started.elapsed(),
+            &phases,
+            &settles,
+            &secrets,
+        );
         self.touch();
         result
     }
@@ -959,11 +951,7 @@ impl Daemon {
                     "logs" => Call::Logs(rpc::params(params)?),
                     "network" => Call::Network(rpc::params(params)?),
                     "camera" => Call::Camera(rpc::params(params)?),
-                    "beam_read" => Call::BeamRead(rpc::params(params)?),
-                    "sense" => Call::Sense(rpc::params(params)?),
                     "location" => Call::Location(rpc::params(params)?),
-                    "posture" => Call::Posture(rpc::params(params)?),
-                    "listen" => Call::Listen(rpc::params(params)?),
                     "perf" => Call::Perf,
                     "memory" => Call::Memory(rpc::params(params)?),
                     "storage" => Call::Storage(rpc::params(params)?),

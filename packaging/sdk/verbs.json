@@ -1360,49 +1360,6 @@
    "reply": "text"
   },
   {
-   "name": "posture",
-   "method": "posture",
-   "doc": "Fold or unfold a foldable emulator.",
-   "positional": [
-    {
-     "name": "state",
-     "type": "string",
-     "doc": "The posture, such as `closed` or `opened`."
-    }
-   ],
-   "options": [],
-   "reply": "text"
-  },
-  {
-   "name": "listen",
-   "method": "listen",
-   "doc": "Hear what the device plays.",
-   "positional": [],
-   "options": [
-    {
-     "name": "seconds",
-     "type": "number",
-     "doc": "Listen this long."
-    },
-    {
-     "name": "start",
-     "type": "bool",
-     "doc": "Start listening."
-    },
-    {
-     "name": "stop",
-     "type": "bool",
-     "doc": "Stop and report."
-    },
-    {
-     "name": "wav",
-     "type": "bool",
-     "doc": "Send the sound as `wav_b64`."
-    }
-   ],
-   "reply": "text"
-  },
-  {
    "name": "env",
    "method": "env",
    "doc": "Pin or restore what the device reports (locale, time zone, font scale).",

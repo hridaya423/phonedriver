@@ -45,7 +45,7 @@ The same names and arguments as the TypeScript SDK, in snake_case; an argument t
 | `shell(command, grep=, head=, settle=, secret=)` | `.exit`, `.stdout`, `.stderr`, `.timed_out`, `.ms`; a nonzero exit is not an error. The two streams are tidied, see below |
 | `batch(steps, autonomous=, expect=, timeout_ms=)` | steps such as `{"tool": "tap", "target": "Save"}`; the step that fails raises its own error with `data["step"]` |
 | `clear`, `record`, `checkpoint`, `rewind`, `fork`, `fork_list`, `fork_rm`, `release` | a field emptied, a recording, saved app states and copies of an emulator |
-| `clipboard`, `files`, `setting`, `network`, `location`, `camera`, `posture`, `listen`, `env`, `demo` | the device's own controls, with the options of the command of the same name |
+| `clipboard`, `files`, `setting`, `network`, `location`, `camera`, `env`, `demo` | the device's own controls, with the options of the command of the same name (`network`, `location` and `camera` are `sensor network`, `sensor location` and `sensor camera`) |
 | `where`, `perf`, `storage`, `drain`, `routes`, `expect`, `resume` | what the daemon measured or holds; `reply.data` is its object |
 | `call(name, args)` | a verb by name with the server's argument names, or any method of the daemon |
 | `assert_text(text, timeout_ms=)`, `assert_no_text(text)`, `assert_value(target, expected, timeout_ms=)`, `assert_screen(landmark, timeout_ms=)` | hold the screen to a condition; one that does not hold raises `AssertFailed` |

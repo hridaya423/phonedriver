@@ -1,4 +1,4 @@
-//! Finding a physical device on the local network, for devices that `phonedriver ios wifi on` remembered
+//! Finding a physical device on the local network, for devices that `phonedriver wifi on` remembered
 //! (architecture 7.1).
 
 use std::collections::HashMap;
@@ -21,7 +21,7 @@ fn file(home: &Path) -> PathBuf {
     home.join("ios-wifi")
 }
 
-/// The udids `phonedriver ios wifi on` turned Wi-Fi connections on for.
+/// The udids `phonedriver wifi on` turned Wi-Fi connections on for.
 pub fn remembered(home: &Path) -> Vec<String> {
     std::fs::read_to_string(file(home))
         .unwrap_or_default()
@@ -218,7 +218,7 @@ fn follow<T: Send + 'static>(
 }
 
 impl Lan {
-    /// Off a Mac it also browses for remote pairing services, which the devices `phonedriver ios wifi on` paired
+    /// Off a Mac it also browses for remote pairing services, which the devices `phonedriver wifi on` paired
     /// with announce (decision D103).
     pub fn watch(home: &Path, udids: Vec<String>) -> Result<Lan, Error> {
         let failed = |e: mdns_sd::Error| Error::Transport {

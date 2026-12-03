@@ -695,7 +695,7 @@ pub async fn android(adb: &Adb, home: &Path, only: Option<&str>, scope: &mut Sco
             Status::Warn,
             "android devices",
             "none connected",
-            "Connect a phone with USB debugging on, pair an Android 11+ phone over Wi-Fi with `phonedriver pair`, or start an emulator (`phonedriver boot` lists the ones on this machine); `adb devices` lists what adb sees.",
+            "Connect a phone with USB debugging on, pair an Android 11+ phone over Wi-Fi with `phonedriver wifi pair`, or start an emulator (`phonedriver boot` lists the ones on this machine); `adb devices` lists what adb sees.",
         ));
     }
     if let Some(only) = only
@@ -813,7 +813,7 @@ fn device_state(d: &AdbDevice) -> Check {
                 name,
                 "offline (Wi-Fi)",
                 format!(
-                    "The phone left the network or its wireless debugging port changed. Check that Wireless debugging is on and both are on the same Wi-Fi, then run `adb connect <ip>:<port>` with the address on the Wireless debugging screen, or `phonedriver pair` to pair again with a QR code. If it keeps going offline, run `adb disconnect {}` first.",
+                    "The phone left the network or its wireless debugging port changed. Check that Wireless debugging is on and both are on the same Wi-Fi, then run `adb connect <ip>:<port>` with the address on the Wireless debugging screen, or `phonedriver wifi pair` to pair again with a QR code. If it keeps going offline, run `adb disconnect {}` first.",
                     d.serial
                 ),
             )
@@ -1622,7 +1622,7 @@ pub fn ios_setup(home: &Path, download_ddi: bool, ddi: Option<&Path>) -> bool {
                 }
             }
             if cabled && !remembered.contains(&name) {
-                println!("tip   {name}: `phonedriver ios wifi on` lets you unplug the cable");
+                println!("tip   {name}: `phonedriver wifi on` lets you unplug the cable");
             }
         }
         if all_ok {
@@ -2071,7 +2071,12 @@ mod tests {
         let wifi = device_state(&dev("192.168.1.20:37041"));
         assert_eq!(wifi.detail, "offline (Wi-Fi)");
         assert!(wifi.fix.as_deref().unwrap().contains("adb connect"));
-        assert!(wifi.fix.as_deref().unwrap().contains("phonedriver pair"));
+        assert!(
+            wifi.fix
+                .as_deref()
+                .unwrap()
+                .contains("phonedriver wifi pair")
+        );
         let cable = device_state(&dev("R5CT1234ABC"));
         assert!(cable.fix.as_deref().unwrap().contains("cable"));
         let emulator = device_state(&dev("emulator-5554"));

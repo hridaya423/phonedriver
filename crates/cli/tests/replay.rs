@@ -2073,7 +2073,12 @@ async fn why_writes_the_steps_save_would_from_the_last_restart_and_the_agents_sa
     assert!(ok, "{shown}");
 
     let page = home.path().join("run.html");
-    let (ok, shown) = run(&home, &socket, &["why", "-o", page.to_str().unwrap()]).await;
+    let (ok, shown) = run(
+        &home,
+        &socket,
+        &["bug", "--html", "-o", page.to_str().unwrap()],
+    )
+    .await;
     assert!(ok, "{shown}");
     let handed = std::fs::read_to_string(home.path().join("run.steps")).unwrap();
     let html = std::fs::read_to_string(&page).unwrap();
@@ -2081,7 +2086,7 @@ async fn why_writes_the_steps_save_would_from_the_last_restart_and_the_agents_sa
     let (ok, text) = run(
         &home,
         &socket,
-        &["why", "--text", "-o", text_page.to_str().unwrap()],
+        &["bug", "--text", "-o", text_page.to_str().unwrap()],
     )
     .await;
     assert!(ok, "{text}");
@@ -2242,7 +2247,12 @@ async fn what_why_writes_names_no_device_id_and_no_folder_of_this_computer() {
     let out = away.path().join("OUTFOLDERk2v8");
     std::fs::create_dir(&out).unwrap();
     let page = out.join("run.html");
-    let (ok, shown) = run(&home, &socket, &["why", "-o", page.to_str().unwrap()]).await;
+    let (ok, shown) = run(
+        &home,
+        &socket,
+        &["bug", "--html", "-o", page.to_str().unwrap()],
+    )
+    .await;
     assert!(ok, "{shown}");
     let html = std::fs::read_to_string(&page).unwrap();
     let steps = std::fs::read_to_string(out.join("run.steps")).unwrap();
@@ -2252,7 +2262,7 @@ async fn what_why_writes_names_no_device_id_and_no_folder_of_this_computer() {
         .env_remove("PHONEDRIVER_SESSION")
         .env_remove("PHONEDRIVER_DEVICE")
         .args([
-            "why",
+            "bug",
             "--text",
             "-o",
             out.join("text.html").to_str().unwrap(),
@@ -2317,7 +2327,12 @@ async fn what_why_and_bug_write_holds_no_name_a_person_gave_the_device() {
         }
         let away = tempfile::tempdir().unwrap();
         let page = away.path().join("run.html");
-        let (ok, shown) = run(&home, &socket, &["why", "-o", page.to_str().unwrap()]).await;
+        let (ok, shown) = run(
+            &home,
+            &socket,
+            &["bug", "--html", "-o", page.to_str().unwrap()],
+        )
+        .await;
         assert!(ok, "{shown}");
         let mut written = vec![
             std::fs::read_to_string(&page).unwrap(),
@@ -2761,6 +2776,7 @@ async fn store_shots_writes_no_picture_outside_the_folder_it_was_given() {
         &socket,
         &[
             "store-shots",
+            "run",
             file.to_str().unwrap(),
             "--sizes",
             "iphone-6.3",
@@ -2833,13 +2849,29 @@ async fn matrix_and_store_shots_fail_when_a_run_fails_and_refuse_what_cannot_run
             "passed",
         ),
         (
-            &["store-shots", &bad, "--sizes", "iphone-6.3", "--out", &out],
+            &[
+                "store-shots",
+                "run",
+                &bad,
+                "--sizes",
+                "iphone-6.3",
+                "--out",
+                &out,
+            ],
             false,
             "0 pictures",
             "error: store-shots",
         ),
         (
-            &["store-shots", &good, "--sizes", "iphone-6.3", "--out", &out],
+            &[
+                "store-shots",
+                "run",
+                &good,
+                "--sizes",
+                "iphone-6.3",
+                "--out",
+                &out,
+            ],
             false,
             "no `shot` step",
             "pictures",
@@ -2847,6 +2879,7 @@ async fn matrix_and_store_shots_fail_when_a_run_fails_and_refuse_what_cannot_run
         (
             &[
                 "store-shots",
+                "run",
                 &bad,
                 "--sizes",
                 "iphone-6.3",
@@ -3505,50 +3538,11 @@ async fn a_matrix_step_whose_window_changed_is_looked_at_again_and_never_passes_
     );
 }
 
-/// A recipe is a saved run the binary carries; it replays in one call, refuses the other platform before anything is
-/// sent, and a steps file may open with `#` lines (D590).
+/// A steps file may open with `#` lines (D590).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_recipe_runs_in_one_call_and_the_other_platforms_is_refused_before_anything_is_sent() {
+async fn a_steps_file_may_open_with_comment_lines() {
     let fake = Arc::new(FakeDevice::new(vec![tree(&["One"])]).lacking(Capabilities::FRAMES));
-    let (home, socket) = served(fake.clone()).await;
-    let (ok, said) = run(&home, &socket, &["recipe", "list"]).await;
-    assert!(
-        ok && said.contains("open-url") && said.contains("--var url="),
-        "{said}"
-    );
-    let (ok, said) = run(
-        &home,
-        &socket,
-        &[
-            "recipe",
-            "run",
-            "open-url",
-            "--var",
-            "url=https://example.com",
-        ],
-    )
-    .await;
-    assert!(ok, "{said}");
-    let opened = fake
-        .calls()
-        .into_iter()
-        .filter(|c| matches!(c, phonedriver_core::testing::Call::OpenUrl(..)))
-        .count();
-    assert_eq!(opened, 1, "{:?}", fake.calls());
-    let sim = Arc::new(
-        FakeDevice::new(vec![tree(&["One"])])
-            .lacking(Capabilities::FRAMES)
-            .with_id("sim:E02F"),
-    );
-    let (home, socket) = served(sim.clone()).await;
-    let (ok, said) = run(
-        &home,
-        &socket,
-        &["recipe", "run", "android-settings-display"],
-    )
-    .await;
-    assert!(!ok && said.contains("is for Android"), "{said}");
-    assert!(sim.calls().is_empty(), "{:?}", sim.calls());
+    let (home, socket) = served(fake).await;
     let steps = home.path().join("headed.steps");
     std::fs::write(
         &steps,
@@ -3914,29 +3908,6 @@ async fn a_replayed_step_failed_for_changing_nothing_still_says_its_crash() {
         )),
         "{said}"
     );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_replay_that_stops_at_crashes_takes_a_step_that_changed_nothing_for_the_crash_it_was() {
-    let (home, socket, steps) = crashing_at_the_first_touch("emu:1", None).await;
-    for apk in ["old.apk", "new.apk"] {
-        std::fs::write(home.path().join(apk), b"apk").unwrap();
-    }
-    let old = home.path().join("old.apk");
-    let new = home.path().join("new.apk");
-    let (passed, said) = run(
-        &home,
-        &socket,
-        &[
-            "bisect",
-            &steps,
-            old.to_str().unwrap(),
-            new.to_str().unwrap(),
-        ],
-    )
-    .await;
-    assert!(!passed, "{said}");
-    assert!(said.contains(&format!("crashed: {BOOM}")), "{said}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

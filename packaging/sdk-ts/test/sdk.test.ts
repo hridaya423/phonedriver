@@ -479,9 +479,9 @@ describe("what the command line does", () => {
     await assert.rejects(phone.screenshot({ compare: true }), /needs an earlier screenshot/);
     const again = await phone.screenshot({ compare: true });
     assert.match(again.text, /~ "Save" → "Saved"/);
-    assert.equal(at.argv().at(-1)![0], "compare");
+    assert.deepEqual(at.argv().at(-1)!.slice(0, 2), ["screenshot", "--compare"]);
     assert.equal(at.sent().at(-1)![0], "mask");
-    assert.ok(!existsSync(at.argv().at(-1)![1]!), "the pictures are removed");
+    assert.ok(!existsSync(at.argv().at(-1)![2]!), "the pictures are removed");
   });
 });
 

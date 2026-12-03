@@ -18,11 +18,7 @@ pub struct Extras {
 /// `bug-2026-12-01-2354`, in UTC.
 pub fn default_dir(now_ms: u64) -> String {
     let name = crate::why::default_name(now_ms);
-    let stem = name
-        .strip_prefix("why-")
-        .and_then(|n| n.strip_suffix(".html"))
-        .unwrap_or(&name);
-    format!("bug-{stem}")
+    name.strip_suffix(".html").unwrap_or(&name).to_string()
 }
 
 fn fenced(title: &str, body: &str) -> String {

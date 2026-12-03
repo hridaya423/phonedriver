@@ -634,17 +634,7 @@ impl Device for ScopedDevice {
 
     async fn sensor(&self, _op: phonedriver_core::sensor::SensorOp) -> Result<()> {
         Err(refused(format!(
-            "`location`, `network`, `posture` and `camera` are refused under an app scope: a device's place, network and hinge are not one app's. To use it, stop the daemon (`phonedriver daemon stop`) and start it without PHONEDRIVER_APP_SCOPE. {}",
-            self.lift()
-        )))
-    }
-
-    async fn listen(
-        &self,
-        _op: phonedriver_core::audio::Listen,
-    ) -> Result<Option<phonedriver_core::audio::Heard>> {
-        Err(refused(format!(
-            "`listen` is refused under an app scope: what a device plays is not one app's. To use it, stop the daemon (`phonedriver daemon stop`) and start it without PHONEDRIVER_APP_SCOPE. {}",
+            "`location`, `network` and `camera` are refused under an app scope: a device's place and network are not one app's. To use it, stop the daemon (`phonedriver daemon stop`) and start it without PHONEDRIVER_APP_SCOPE. {}",
             self.lift()
         )))
     }

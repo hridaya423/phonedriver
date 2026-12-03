@@ -226,7 +226,7 @@ pub(crate) fn name_screens(steps: &mut [Value], cast: &Cast) {
             }
             None => {
                 let who = step[WHO].clone();
-                *step = json!({"manual": format!("a screenshot of {device}, which is not one of this scene's devices, was put in front of the camera here: do it again with `camera show --from <device>`"), WHO: who});
+                *step = json!({"manual": format!("a screenshot of {device}, which is not one of this scene's devices, was put in front of the camera here: do it again with `sensor camera show --from <device>`"), WHO: who});
             }
         }
     }

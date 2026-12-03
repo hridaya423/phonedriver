@@ -1,7 +1,0 @@
-# Settings, Accessibility, Display & Text Size
-# platform: ios
-# proven: iOS 26.5 Simulator (iPhone 17), 2026-12-02
-{"method": "act", "params": {"action": {"kind": "launch", "app": "com.apple.Preferences", "restart": true}, "settle": true}, "summary": "launched com.apple.Preferences"}
-{"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "Accessibility"}}, "settle": true}, "summary": "tapped \"Accessibility\""}
-{"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "Display & Text Size"}}, "settle": true}, "summary": "tapped \"Display & Text Size\""}
-{"method": "wait", "params": {"condition": {"appears": {"role": null, "text": "Bold Text"}}, "timeout_ms": 10000}, "summary": "waited for \"Bold Text\""}

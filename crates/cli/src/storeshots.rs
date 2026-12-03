@@ -262,7 +262,7 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
         .any(|s| s["method"] == "shot")
     {
         return Err(Failure::Local(format!(
-            "{} has no `shot` step, so there is no picture to take: mark each moment with `phonedriver shot <name>` before `save`",
+            "{} has no `shot` step, so there is no picture to take: mark each moment with `phonedriver store-shots mark <name>` before `save`",
             args.file.display()
         )));
     }

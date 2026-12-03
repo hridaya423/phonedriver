@@ -11,8 +11,6 @@ mod ambient;
 mod app_scope;
 #[path = "assert.rs"]
 mod assert;
-#[path = "beam.rs"]
-mod beam;
 #[path = "camera.rs"]
 mod camera;
 #[path = "checkpoint.rs"]
@@ -63,8 +61,6 @@ mod files_mcp;
 mod fingerprint;
 #[path = "fork.rs"]
 mod fork;
-#[path = "ghost.rs"]
-mod ghost;
 #[path = "guard.rs"]
 mod guard;
 #[path = "guard_property.rs"]
@@ -161,7 +157,5 @@ mod trace;
 mod tree_reads;
 #[path = "watch.rs"]
 mod watch;
-#[path = "watchphone.rs"]
-mod watchphone;
 #[path = "why.rs"]
 mod why;

@@ -279,7 +279,7 @@ fn the_flags_that_say_where_a_command_goes_and_standing_orders_are_still_taken_e
 #[test]
 fn the_ios_commands_take_the_device_their_errors_say_to_pass() {
     for args in [
-        ["phonedriver", "ios", "wifi", "on", "--device", "ios:X"].as_slice(),
+        ["phonedriver", "wifi", "on", "--device", "ios:X"].as_slice(),
         &["phonedriver", "ios", "register", "--device", "ios:X"],
     ] {
         let parsed = phonedriver::commands::command().try_get_matches_from(args);

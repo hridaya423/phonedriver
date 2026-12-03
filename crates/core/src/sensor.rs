@@ -64,7 +64,7 @@ pub fn route(text: &str) -> Result<Vec<Fix>, String> {
             .collect::<Result<Vec<_>, _>>()?
     };
     if fixes.len() < 2 {
-        return Err("a walk needs two places or more: `location walk \"37.77,-122.41;37.78,-122.40\"`, or a GPX file".into());
+        return Err("a walk needs two places or more: `sensor location walk \"37.77,-122.41;37.78,-122.40\"`, or a GPX file".into());
     }
     Ok(fixes)
 }
@@ -115,45 +115,6 @@ pub enum SensorOp {
     Network(Link),
     /// The device's network is as it was.
     NetworkClear,
-    /// A foldable's hinge is in this posture.
-    Posture(Posture),
-}
-
-/// How far a foldable's hinge is open (decision D489).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Posture {
-    Folded,
-    Half,
-    Open,
-}
-
-impl Posture {
-    pub const NAMES: &'static str = "folded, half or open";
-
-    pub fn parse(text: &str) -> Result<Posture, String> {
-        match text.to_ascii_lowercase().as_str() {
-            "folded" | "closed" => Ok(Posture::Folded),
-            "half" | "flex" | "tent" => Ok(Posture::Half),
-            "open" | "unfolded" => Ok(Posture::Open),
-            _ => Err(format!("{text:?} is not a posture: use {}", Posture::NAMES)),
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Posture::Folded => "folded",
-            Posture::Half => "half",
-            Posture::Open => "open",
-        }
-    }
-
-    pub fn angle(self) -> u32 {
-        match self {
-            Posture::Folded => 0,
-            Posture::Half => 90,
-            Posture::Open => 180,
-        }
-    }
 }
 
 /// A network a test puts a device on (decision D488).

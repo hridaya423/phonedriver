@@ -1,4 +1,0 @@
-# Safari opens an address ({{url}})
-# platform: ios
-# proven: iOS 26.5 Simulator (iPhone 17), 2026-12-02
-{"method": "act", "params": {"action": {"kind": "open", "url": "{{url}}", "app": "com.apple.mobilesafari"}, "settle": true}, "summary": "opened {{url}}"}

@@ -8,8 +8,7 @@ use phonedriver::daemon::progress;
 use phonedriver::daemon::trace::TraceOptions;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_core::device::{
-    AppId, Capabilities, ClipboardOp, Device, DeviceEvent, LogReply, ShellReply, TextInput, Touch,
-    WebPage,
+    Capabilities, Device, DeviceEvent, ShellReply, TextInput, Touch, WebPage,
 };
 use phonedriver_core::error::Error;
 use phonedriver_core::fault::Kind;
@@ -184,15 +183,9 @@ enum Step {
     TapWhatTheNoteSays,
     TapTheTextOfASecret,
     Page,
-    /// `beam` reads the address, the clipboard and the screen of a device that holds every earlier secret in all
-    /// three (decision D716).
-    Beam,
     Notifications {
         waited: bool,
     },
-    /// `watch-phone` looks for a notification that repeats every earlier secret, and for a text on screen by the
-    /// words of the last one (decision D730).
-    Sense,
     Files,
     /// A person is asked to do something, in words that may repeat what the agent was told (decision D165).
     Handoff {
@@ -235,11 +228,7 @@ enum Step {
     },
     /// A person teaches a flow (decision D229): taps the password field, types a password on the phone itself,
     /// taps the text that repeats the note, and someone stops the teaching. The daemon is not told it is secret.
-    /// With `ghost` the teaching also watches (D645): the page sends that password in a path, twice and refused,
-    /// and the app then crashes with it in the message.
-    Teach {
-        ghost: bool,
-    },
+    Teach,
     /// A `set` of a plain note and a password, either of which may be marked secret (decision D147).
     Set {
         note_flagged: bool,
@@ -292,9 +281,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => Just(Step::RecordStart),
         1 => Just(Step::RecordStop),
         1 => Just(Step::Page),
-        1 => Just(Step::Beam),
         1 => any::<bool>().prop_map(|waited| Step::Notifications { waited }),
-        1 => Just(Step::Sense),
         1 => any::<bool>().prop_map(|restore| Step::Setting { restore }),
         1 => Just(Step::Files),
         1 => any::<bool>().prop_map(|echoes| Step::Handoff { echoes }),
@@ -302,7 +289,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         1 => Just(Step::Remark),
         1 => any::<bool>().prop_map(|hangs| Step::Fault { hangs }),
         1 => any::<bool>().prop_map(|all| Step::Requests { all }),
-        1 => any::<bool>().prop_map(|ghost| Step::Teach { ghost }),
+        1 => Just(Step::Teach),
         3 => any::<(bool, bool, bool, bool)>().prop_map(
             |(note_flagged, password_flagged, in_batch, password_first)| Step::Set {
                 note_flagged,
@@ -389,7 +376,6 @@ struct Seen {
     settings: usize,
     secrets: usize,
     by_hand: usize,
-    flagged: Vec<String>,
     wipes: (usize, usize),
     placed: usize,
     faults: usize,
@@ -818,23 +804,6 @@ async fn session(
                 });
                 ("page", call("s", "page", json!({})).await)
             }
-            Step::Beam => {
-                fake.set_foreground(Some(AppId("com.example".into())));
-                fake.show_page(WebPage {
-                    title: "What you entered".into(),
-                    url: format!("https://form.example/{}", secrets.join("/")),
-                    text: String::new(),
-                });
-                fake.clipboard(ClipboardOp::Set(secrets.join(" ")))
-                    .await
-                    .unwrap();
-                let mut read = (true, String::new());
-                for what in ["url", "clipboard", "screen"] {
-                    let (ok, said) = call("s", "beam_read", json!({"what": what})).await;
-                    read = (read.0 && ok, format!("{}\n{said}", read.1));
-                }
-                ("beam", read)
-            }
             Step::Files => {
                 for (n, secret) in secrets.iter().enumerate() {
                     fake.with_file_aged(&format!("/sdcard/Download/{secret} {n}.txt"), b"x", 1);
@@ -883,31 +852,6 @@ async fn session(
                 } else {
                     ("notifications", call("s", "notifications", json!({})).await)
                 }
-            }
-            Step::Sense => {
-                fake.answer_notifications(vec![phonedriver_core::notice::Notices {
-                    now_ms: 10_000_000,
-                    notices: vec![phonedriver_core::notice::Notice {
-                        key: "0|com.example|1|echo|1".into(),
-                        package: "com.example".into(),
-                        title: Some("You entered".into()),
-                        text: Some(secrets.join(" ")),
-                        posted_ms: 10_000_000,
-                        ongoing: false,
-                    }],
-                    ..Default::default()
-                }]);
-                let shown = secrets.last().cloned().unwrap_or_else(|| "Note".into());
-                let mut read = (true, String::new());
-                for look in [
-                    json!({"notification": {"pattern": "entered"}}),
-                    json!({"text": {"text": shown}}),
-                    json!("done"),
-                ] {
-                    let (ok, said) = call("s", "sense", json!({"look": look})).await;
-                    read = (read.0 && ok, format!("{}\n{said}", read.1));
-                }
-                ("sense", read)
             }
             Step::Shell { flagged, echoes } => {
                 let command = format!("login --token Sh{i}xK9pQ2vL7");
@@ -997,13 +941,13 @@ async fn session(
                 }
                 ("a person types a password on the page", (true, said))
             }
-            Step::Teach { ghost } => {
+            Step::Teach => {
                 let typed = format!("Tt{i}mW4zR8nB3c");
                 by_hand.push(typed.clone());
                 let mut said = call("s", "release", json!({})).await.1;
                 let teacher = tokio::spawn({
                     let (d, front) = (d.clone(), front.clone());
-                    let asked = json!({"ghost": ghost});
+                    let asked = json!({});
                     async move { through(&d, front.as_deref(), "teacher", "teach", asked).await }
                 });
                 let touch = async |t: Touch| {
@@ -1036,51 +980,11 @@ async fn session(
                 fake.emit(DeviceEvent::WindowChanged { package: None });
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 tap(330.0).await;
-                if *ghost {
-                    let requests = fake.request_log();
-                    for id in ["g1", "g2"] {
-                        let url = format!("https://form.example/api/{typed}/x?token={typed}");
-                        requests.began(id, "POST", &url, "https://form.example/");
-                        requests.ended(
-                            id,
-                            Outcome::Status(500),
-                            std::time::Duration::from_millis(5),
-                        );
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                    tap(130.0).await;
-                    fake.answer_logs(LogReply {
-                        text: String::new(),
-                        crash: Some(format!("java.lang.IllegalStateException: refused {typed}")),
-                        pid: None,
-                    });
-                }
-                said.push_str(
-                    &call("someone", "teach", json!({"stop": true, "ghost": ghost}))
-                        .await
-                        .1,
-                );
+                said.push_str(&call("someone", "teach", json!({"stop": true})).await.1);
                 let (got, lines) = teacher.await.unwrap();
                 match got {
-                    Ok(v) => {
-                        for finding in v["findings"].as_array().into_iter().flatten() {
-                            seen.flagged
-                                .push(finding["kind"].as_str().unwrap_or_default().into());
-                        }
-                        said.push_str(&v.to_string())
-                    }
+                    Ok(v) => said.push_str(&v.to_string()),
                     Err(e) => said.push_str(&e),
-                }
-                if *ghost {
-                    fake.answer_logs(LogReply::default());
-                    for id in ["g1", "g2"] {
-                        fake.request_log().began(
-                            id,
-                            "POST",
-                            "https://form.example/api/seen",
-                            "https://form.example/",
-                        );
-                    }
                 }
                 for line in lines {
                     said.push_str(&format!(" [progress: {line}]"));
@@ -1292,7 +1196,7 @@ fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
                     in_batch: false,
                     password_first: true,
                 },
-                Step::Teach { ghost: false },
+                Step::Teach,
                 typed(false, Aim::Focused, false),
             ],
             false,
@@ -1314,7 +1218,7 @@ fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
             "D229, a person teaches a flow that taps a text holding a secret and types a password",
             vec![
                 typed(true, Aim::Note, false),
-                Step::Teach { ghost: false },
+                Step::Teach,
                 Step::Snapshot,
                 Step::Journal,
             ],
@@ -1469,10 +1373,8 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         },
         Step::RecordStop,
         Step::Page,
-        Step::Beam,
         Step::Notifications { waited: false },
         Step::Notifications { waited: true },
-        Step::Sense,
         Step::Landmark,
         Step::Setting { restore: false },
         Step::Setting { restore: true },
@@ -1482,8 +1384,7 @@ fn every_kind_of_step_works_on_the_fake_phone() {
         Step::Takeover,
         Step::Requests { all: true },
         Step::Requests { all: false },
-        Step::Teach { ghost: false },
-        Step::Teach { ghost: true },
+        Step::Teach,
         Step::Remark,
         Step::Fault { hangs: false },
         Step::Fault { hangs: true },
@@ -1546,11 +1447,6 @@ fn every_kind_of_step_works_on_the_fake_phone() {
     assert_eq!(
         seen.cuts, 2,
         "each secret lying across a cut is read back masked up to the mark"
-    );
-    assert_eq!(
-        seen.flagged,
-        ["duplicate_request", "error_not_shown", "crash"],
-        "the watched teaching reaches every finding that quotes what the app sent or crashed on"
     );
     assert_eq!(
         seen.laid, 1,

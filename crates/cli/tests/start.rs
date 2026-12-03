@@ -533,7 +533,7 @@ async fn a_refused_wi_fi_offer_is_kept_and_no_terminal_only_names_the_command() 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(
         run.text
-            .contains("`phonedriver ios wifi on` keeps it on Wi-Fi once the person"),
+            .contains("`phonedriver wifi on` keeps it on Wi-Fi once the person"),
         "{}",
         run.text
     );
@@ -567,7 +567,7 @@ async fn yes_never_turns_an_iphones_wi_fi_on_and_names_the_command_that_does() {
         assert_eq!(run.code, 0, "{}", run.text);
         assert!(
             run.text
-                .contains("`phonedriver ios wifi on` keeps it on Wi-Fi once the person"),
+                .contains("`phonedriver wifi on` keeps it on Wi-Fi once the person"),
             "{}",
             run.text
         );

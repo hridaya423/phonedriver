@@ -6,6 +6,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 Released 3 December 2026.
 
+- **Fewer commands** (D1110, D1111): `watch-phone`, `beam`, `recipe`, `posture`, `listen`, `heatmap`, `ghost`, `bisect` and the raw `gesture` verb are removed. Duplicates are folded: `why` is `bug --html` or `bug --text`, `i18n` is `matrix --locale ... --text`, `shot` and `store-shots` are `store-shots mark` and `store-shots run`, `rewind` is `checkpoint rewind`, `compare` is `screenshot --compare`, `up`, `down` and `status` are `farm up|down|status`, `pair`, `untether` and `ios wifi` are `wifi pair|untether|on|off`, and `camera`, `location` and `network` are `sensor camera|location|network`. MCP tools and SDK methods keep their names, except the SDKs' `posture` and `listen`, which are gone.
 - **An order number or a long label no longer hides a payment from the approval guard** (D1010): `Pay $12.00 for Order #123` and `Tap here to confirm and pay $49.99 for your subscription now` were tapped without a question. `Check out · $34.10`, `Submit order`, `Charge card`, `Renew subscription` and `Authorize`, `Renew`, `Upgrade`, `Charge` or `Tip` with an amount are now asked about.
 - **`press enter` is no longer held for a disabled button**, or in a search field for a `Buy now` elsewhere on a screen with no form (D1011). `type --submit` still counts a button that the text may enable.
 - **With `delete` asked for, `Remove filter`, `Remove tag`, `Remove coupon` and `Erase drawing` are not held** (D1012).

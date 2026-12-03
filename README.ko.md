@@ -138,7 +138,7 @@ Allow, Allow for this session, Decline 중에서 선택합니다. 에이전트�
 
 Android에서는 설치할 앱이 없습니다. phonedriver는 연결할 때 adb로 헬퍼를 푸시합니다. iOS에서는 Mac에서 작은 XCTest 러너를 빌드합니다. 실제 iPhone은 연결한 뒤 `phonedriver ios setup`을 실행합니다. 인증서에서 서명 팀을 읽고, 스마트폰을 점검하고, 러너를 빌드, 설치, 시작하므로 팀 ID를 찾아볼 필요가 없습니다.
 
-설정이 끝나면 케이블을 뺄 수 있습니다. iPhone은 `phonedriver ios wifi on`을 실행한 뒤 케이블을 뽑습니다. Mac과 같은 Wi-Fi 네트워크에 있는 동안은 `phonedriver devices`에 계속 표시됩니다. Android 스마트폰은 `phonedriver pair` 또는 `phonedriver untether`로 같은 일을 할 수 있습니다([Android over Wi-Fi](docs/reference.md#android-over-wi-fi)). 스마트폰이 멀리 있을 때, 예를 들어 터널이나 모바일 네트워크를 쓸 때는 phonedriver가 더 작은 화면 스트림과 압축한 화면 트리를 보냅니다. 3G로 제한한 링크에서 에뮬레이터의 탭 중앙값은 1.4 s였고, 이전에는 2.8 s였습니다.
+설정이 끝나면 케이블을 뺄 수 있습니다. iPhone은 `phonedriver wifi on`을 실행한 뒤 케이블을 뽑습니다. Mac과 같은 Wi-Fi 네트워크에 있는 동안은 `phonedriver devices`에 계속 표시됩니다. Android 스마트폰은 `phonedriver wifi pair` 또는 `phonedriver wifi untether`로 같은 일을 할 수 있습니다([Android over Wi-Fi](docs/reference.md#android-over-wi-fi)). 스마트폰이 멀리 있을 때, 예를 들어 터널이나 모바일 네트워크를 쓸 때는 phonedriver가 더 작은 화면 스트림과 압축한 화면 트리를 보냅니다. 3G로 제한한 링크에서 에뮬레이터의 탭 중앙값은 1.4 s였고, 이전에는 2.8 s였습니다.
 
 Android 13 이상에서는 에이전트가 숨겨진 두 번째 화면에서 작업할 수 있으므로, 사용자의 화면은 그대로 사용자의 것으로 남습니다. MCP 설정에서 `PHONEDRIVER_DISPLAY=hidden`을 설정하거나 CLI에 `--display hidden`을 전달하세요. 에뮬레이터와 HONOR X8(Android 13)에서 테스트했습니다. 휴대폰은 잠금 해제되어 있어야 합니다. 잠겨 있으면 숨겨진 화면에도 잠금 화면이 표시되므로, phonedriver는 휴대폰이 잠겨 있다고 알리고 휴대폰을 깨우지 않습니다. 에이전트가 작업하는 동안 phonedriver는 휴대폰 자체 화면을 켜 두므로, 작업 중에 휴대폰이 잠기지 않습니다. `phonedriver release`를 실행하면 다시 절전 모드로 들어갈 수 있습니다. 앱 자체 입력란에 입력하면 사용자의 화면에 아무 흔적도 남지 않습니다. 웹 페이지에 입력하면 시스템의 클립보드 안내가 표시되고, 이후 클립보드는 원래대로 복원됩니다.
 
@@ -177,13 +177,13 @@ code --add-mcp '{"name":"phonedriver","command":"npx","args":["-y","phonedriver"
 
 Android에서 phonedriver는 adb로 스마트폰에서 작은 Java 헬퍼를 시작합니다. 헬퍼는 UiAutomation으로 접근성 트리를 읽고 화면을 H.264 영상으로 스트리밍하며, phonedriver는 이를 통해 화면 변화가 멈춘 것을 알 수 있습니다. iOS에서는 XCTest 러너가 같은 역할을 합니다. 컴퓨터의 데몬이 연결을 계속 열어 두고 어떤 `@e` 번호가 어떤 요소인지 기억하므로, 목록이 움직인 뒤에도 탭이 정확한 위치에 닿습니다. MCP 서버와 CLI는 그 데몬의 얇은 클라이언트입니다.
 
-phonedriver는 텔레메트리를 전송하지 않습니다. GitHub에서 처음 내려받은 뒤에는 다음에만 연결합니다: 사용자의 기기, 실제 iPhone을 위한 Apple(Xcode가 러너에 서명하고, 개발자 디스크 이미지를 마운트할 때는 Apple이 그 이미지에 서명합니다), `ios setup --download-ddi`로 요청할 때 그 이미지를 받기 위한 GitHub(한 번), adb가 설치되어 있지 않고 사용자가 동의할 때 adb를 받기 위한 Google(한 번), `phonedriver.toml`에 적은 팜 호스트(`ssh`), `recipe pull`에 준 주소(`git`). 사용자가 실행하라고 준 명령(`bisect`나 `dev` 빌드, `watch-phone` 프로그램)은 자체적으로 연결합니다. macOS 테스트 하나는 `devices`, `snapshot`, `apps`, `doctor`, `version`과 MCP 서버의 `devices` 호출을 대역 adb 서버를 상대로, 원격 연결을 차단하는 샌드박스에서 실행합니다. 설계 노트: [architecture](docs/architecture.md), [protocol](docs/protocol.md), [decisions](docs/decisions.md).
+phonedriver는 텔레메트리를 전송하지 않습니다. GitHub에서 처음 내려받은 뒤에는 다음에만 연결합니다: 사용자의 기기, 실제 iPhone을 위한 Apple(Xcode가 러너에 서명하고, 개발자 디스크 이미지를 마운트할 때는 Apple이 그 이미지에 서명합니다), `ios setup --download-ddi`로 요청할 때 그 이미지를 받기 위한 GitHub(한 번), adb가 설치되어 있지 않고 사용자가 동의할 때 adb를 받기 위한 Google(한 번), `phonedriver.toml`에 적은 팜 호스트(`ssh`). `dev`에 실행하라고 준 빌드 명령은 자체적으로 연결합니다. macOS 테스트 하나는 `devices`, `snapshot`, `apps`, `doctor`, `version`과 MCP 서버의 `devices` 호출을 대역 adb 서버를 상대로, 원격 연결을 차단하는 샌드박스에서 실행합니다. 설계 노트: [architecture](docs/architecture.md), [protocol](docs/protocol.md), [decisions](docs/decisions.md).
 
 ## 자주 묻는 질문
 
 **Claude가 내 Android 스마트폰을 제어하게 하려면 어떻게 하나요?** `claude mcp add phonedriver -- npx -y phonedriver mcp`를 실행하고, USB 디버깅을 켠 뒤, 스마트폰을 연결하세요.
 
-**iPhone에서도 작동하나요?** 네. Xcode가 설치된 Mac에서 시뮬레이터나 iPhone, iPad로 사용할 수 있습니다. `phonedriver ios setup`은 Apple developer team으로 러너에 서명하고, `phonedriver ios wifi on`을 쓰면 케이블을 뺄 수 있습니다.
+**iPhone에서도 작동하나요?** 네. Xcode가 설치된 Mac에서 시뮬레이터나 iPhone, iPad로 사용할 수 있습니다. `phonedriver ios setup`은 Apple developer team으로 러너에 서명하고, `phonedriver wifi on`을 쓰면 케이블을 뺄 수 있습니다.
 
 **에이전트가 이것으로 물건을 살 수 있나요?** 사용자의 답이 없으면 살 수 없습니다. 자율적으로 실행하라고 지시한 경우는 예외입니다. [결제 전에 확인하기](#결제-전에-확인하기)를 참고하세요.
 

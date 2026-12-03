@@ -1007,13 +1007,6 @@ pub trait Device: Send + Sync {
             reason: "this device cannot be given a place to be",
         })
     }
-    /// Records what the device plays for `millis` (decision D490): mono 16-bit samples.
-    async fn listen(&self, _op: crate::audio::Listen) -> Result<Option<crate::audio::Heard>> {
-        Err(Error::Unsupported {
-            op: Op::Sensor,
-            reason: "this device cannot be listened to",
-        })
-    }
     /// Runs a command in the device's shell and waits for it, killing it after `req.timeout`.
     async fn shell(&self, _req: &ShellRequest) -> Result<ShellReply> {
         Err(Error::Unsupported {

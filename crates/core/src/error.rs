@@ -217,7 +217,6 @@ pub enum Op {
     Notifications,
     Files,
     Teach,
-    Ghost,
     Demo,
     Sensor,
     Perf,
@@ -254,7 +253,6 @@ impl Op {
             Op::Notifications => "notifications",
             Op::Files => "files",
             Op::Teach => "teach",
-            Op::Ghost => "ghost",
             Op::Demo => "demo",
             Op::Sensor => "sensor",
             Op::Perf => "perf",
@@ -384,7 +382,7 @@ impl UserAction {
                 "Run `phonedriver ios setup`: it says where PhonedriverRunner.ipa is. Install that on the device with Sideloadly, signed with your Apple ID, turn on Developer Mode if the device asks, then retry."
             }
             UserAction::PairForWifi => {
-                "Connect the device with the cable, unlock it and run `phonedriver ios wifi on`. Then unplug it and retry."
+                "Connect the device with the cable, unlock it and run `phonedriver wifi on`. Then unplug it and retry."
             }
             UserAction::ApproveSystemPrompt { .. } => {
                 "Answer the prompt on the device, then retry."
@@ -1328,7 +1326,7 @@ mod tests {
     #[test]
     fn pairing_for_wifi_says_the_cable_is_needed_once() {
         let hint = UserAction::PairForWifi.hint();
-        assert!(hint.contains("`phonedriver ios wifi on`"), "{hint}");
+        assert!(hint.contains("`phonedriver wifi on`"), "{hint}");
         assert!(hint.contains("cable"), "{hint}");
         assert!(UserAction::PairForWifi.message().contains("Wi-Fi"));
     }

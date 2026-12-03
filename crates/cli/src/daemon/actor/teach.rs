@@ -48,7 +48,6 @@ pub(super) struct Teaching {
     /// Touches the screen showed nothing under, and when each ended, told at the next read.
     held: Vec<(Point, Instant)>,
     from: usize,
-    pub ghost: Option<super::ghost::Watch>,
 }
 
 impl Teaching {
@@ -82,7 +81,6 @@ pub(super) enum Event {
     Touch(Option<(Instant, Touch)>),
     Quiet,
     Idle,
-    Close,
 }
 
 /// What the teaching waits for next: a touch, the screen going still after a change, or too long with no touch.
@@ -97,7 +95,6 @@ pub(super) async fn next(teaching: &mut Option<Teaching>) -> Event {
         .chain(t.held.first().map(|(_, at)| *at + HELD))
         .min();
     let idle = t.last_touch + IDLE;
-    let close = t.ghost.as_ref().and_then(super::ghost::Watch::close_at);
     tokio::select! {
         touch = async {
             match t.touches.as_mut() {
@@ -111,12 +108,6 @@ pub(super) async fn next(teaching: &mut Option<Teaching>) -> Event {
                 None => pending().await,
             }
         } => Event::Quiet,
-        () = async {
-            match close {
-                Some(at) => tokio::time::sleep_until(at).await,
-                None => pending().await,
-            }
-        } => Event::Close,
         () = tokio::time::sleep_until(idle) => Event::Idle,
     }
 }
@@ -139,14 +130,9 @@ impl Actor {
         asked: &TeachParams,
     ) -> Result<Value, Error> {
         if let Some(t) = &self.teaching {
-            let (already, verb) = if t.ghost.is_some() {
-                ("a ghost already watches this device", "ghost")
-            } else {
-                ("this device is already being taught", "teach")
-            };
             return Err(Error::Refused {
                 detail: format!(
-                    "{already} (session {}); `phonedriver {verb} --stop` ends that first",
+                    "this device is already being taught (session {}); `phonedriver teach --stop` ends that first",
                     t.session
                 ),
             });
@@ -155,16 +141,6 @@ impl Actor {
         let touches = match device.touches().await {
             Ok(rx) => Some(rx),
             Err(_) if asked.page => None,
-            Err(Error::Unsupported { .. }) if asked.ghost => {
-                return Err(Error::Unsupported {
-                    op: Op::Ghost,
-                    reason: if device.hidden_display().is_some() {
-                        "a hidden display has no glass to touch; ghost watches the device's own screen"
-                    } else {
-                        "ghost watches the phone's own touches and frame times: an Android device gives both, an iOS Simulator or iPhone neither"
-                    },
-                });
-            }
             Err(e) => return Err(e),
         };
         if asked.check {
@@ -173,14 +149,6 @@ impl Actor {
         let tree = device.tree().await?;
         let now = self.build(s, &tree, None);
         let screen = self.screen_of(&tree, now);
-        let ghost = if asked.ghost {
-            let app = screen.now.header.app.as_ref();
-            let mut watch = self.watch_start(app.map(|a| AppId(a.id.clone()))).await?;
-            watch.read(&tree, &screen.now);
-            Some(watch)
-        } else {
-            None
-        };
         crate::daemon::progress::say(format!("watching {}", device.info().model));
         self.teaching = Some(Teaching {
             session: session.to_string(),
@@ -199,26 +167,13 @@ impl Actor {
             last_touch: Instant::now(),
             held: Vec::new(),
             from: asked.from,
-            ghost,
         });
         Ok(json!({}))
     }
 
-    /// `teach --stop` and `ghost --stop`: each ends only what it names.
+    /// `teach --stop`.
     pub(super) async fn teach_stop(&mut self, asked: &TeachParams) -> Result<Value, Error> {
-        let detail = match &self.teaching {
-            None if asked.ghost => format!("nothing is being watched on {}", self.id),
-            Some(t) if t.ghost.is_some() && !asked.ghost => format!(
-                "a ghost watches {} (session {}), nothing is being taught there: `phonedriver ghost --stop` ends the watching",
-                self.id, t.session
-            ),
-            Some(t) if t.ghost.is_none() && asked.ghost => format!(
-                "{} is being taught (session {}), no ghost watches it: `phonedriver teach --stop` ends the teaching",
-                self.id, t.session
-            ),
-            _ => return self.teach_end(asked.discard, None).await,
-        };
-        Err(Error::Refused { detail })
+        self.teach_end(asked.discard, None).await
     }
 
     /// Ends the teaching: reads the screen a last time and answers the call that began it with the steps, or with
@@ -236,14 +191,6 @@ impl Actor {
         if !discard {
             self.teach_read().await;
             self.flush_typing(None);
-            let due = self
-                .teaching
-                .as_ref()
-                .and_then(|t| t.ghost.as_ref()?.close_at());
-            if let Some(due) = due {
-                self.watch_seal(due <= Instant::now(), Instant::now());
-                self.watch_read_out().await;
-            }
         }
         let Some(mut t) = self.teaching.take() else {
             return Ok(json!({}));
@@ -264,9 +211,6 @@ impl Actor {
             if let Some(before) = t.before.take() {
                 done["before"] = json!(before.elements);
             }
-            if let Some(watch) = t.ghost.take() {
-                super::ghost::finish(watch, &mut done);
-            }
             Ok(done)
         };
         if let Some(reply) = t.reply.take() {
@@ -285,61 +229,39 @@ impl Actor {
                 if let Some(t) = &mut self.teaching {
                     t.touches = None;
                 }
-                let ghost = self.teaching.as_ref().is_some_and(|t| t.ghost.is_some());
-                self.tell(if ghost {
-                    "the device stopped sending its touches; `phonedriver ghost --stop` keeps what was seen".into()
-                } else {
-                    "the device stopped sending its touches; `phonedriver teach --stop` keeps what was taught".into()
-                });
+                self.tell(
+                    "the device stopped sending its touches; `phonedriver teach --stop` keeps what was taught".into(),
+                );
             }
             Event::Quiet => self.teach_read().await,
             Event::Idle => {
                 let _ = self.teach_end(false, Some("no touch for 10 minutes")).await;
-            }
-            Event::Close => {
-                if !self.watch_waits() {
-                    self.teach_read().await;
-                    if self.watch_at_rest().await && !self.teach_queued().await {
-                        self.watch_seal(true, Instant::now());
-                        self.watch_read_out().await;
-                    }
-                }
             }
         }
     }
 
     async fn teach_touch(&mut self, arrived: Instant, touch: Touch) {
         match touch {
-            Touch::Down { at } => {
-                self.teach_down(at, arrived).await;
-                self.watch_read_out().await;
-            }
+            Touch::Down { at } => self.teach_down(at, arrived).await,
             Touch::Up {
                 from,
                 to,
                 ms,
                 fingers,
             } => self.teach_up(from, to, ms, fingers),
-            Touch::Unplaced { why } => {
-                self.watch_seal(false, arrived);
-                self.unmapped(why.to_string());
-                self.watch_read_out().await;
-            }
+            Touch::Unplaced { why } => self.unmapped(why.to_string()),
         }
     }
 
-    /// Reads the touches that have arrived and wait to be read, and says whether there were any.
-    async fn teach_queued(&mut self) -> bool {
-        let mut any = false;
+    /// Reads the touches that have arrived and wait to be read.
+    async fn teach_queued(&mut self) {
         while let Some((arrived, touch)) = self
             .teaching
             .as_mut()
             .and_then(|t| t.touches.as_mut()?.try_recv().ok())
         {
-            any = true;
             self.teach_touch(arrived, touch).await;
         }
-        any
     }
 
     /// A significant change of the screen while teaching: it is read again once it is still. Touches already queued
@@ -349,9 +271,6 @@ impl Actor {
         self.teach_queued().await;
         if let Some(t) = &mut self.teaching {
             t.stale = Some(Instant::now());
-            if let Some(watch) = &mut t.ghost {
-                watch.saw_change();
-            }
         }
     }
 
@@ -402,9 +321,6 @@ impl Actor {
     fn unmapped(&mut self, why: String) {
         if let Some(t) = &mut self.teaching {
             t.unmapped += 1;
-            if let Some(watch) = &mut t.ghost {
-                watch.lost_a_touch();
-            }
         }
         self.tell(format!("  ? {why}; not saved"));
     }
@@ -436,31 +352,10 @@ impl Actor {
     async fn teach_down(&mut self, at: Point, touched: Instant) {
         let Some(t) = &mut self.teaching else { return };
         t.last_touch = touched;
-        let unread = t.stale.is_some() || t.seen.is_none();
-        let idle = self.watch_idle_frames();
-        let (restarted, ()) = tokio::join!(idle, async {
-            if unread {
-                self.teach_read().await;
-            }
-        });
-        if !restarted {
-            self.watch_distrust_frames();
-        }
-        let seen = self.teaching.as_ref().and_then(|t| t.seen.as_ref());
-        let sends = seen.is_some_and(|seen| seen.action_key.is_some_and(|k| holds(&k, at)));
-        let on_keys = seen.is_some_and(|seen| on_keyboard(&seen.now, at));
-        let unnamed = on_keys && seen.is_some_and(|seen| seen.action_key.is_none());
-        let typing_on = on_keys && !sends;
-        if unnamed && let Some(watch) = self.teaching.as_mut().and_then(|t| t.ghost.as_mut()) {
-            watch.keys_unnamed();
-        }
-        if !typing_on {
-            self.watch_seal(false, touched);
+        if t.stale.is_some() || t.seen.is_none() {
+            self.teach_read().await;
         }
         let Some(t) = &mut self.teaching else { return };
-        if let Some(watch) = t.ghost.as_mut().filter(|_| !typing_on) {
-            watch.touch_down(touched);
-        }
         t.down = t.seen.clone();
         let leaves_field = match (&t.typing, &t.seen) {
             (Some(typing), Some(seen)) => {
@@ -516,51 +411,30 @@ impl Actor {
                 s.set_last(Some(down.now.clone()));
                 let step = Kept::of(&action, &s).done(&line, None);
                 self.sessions.insert(session, s);
-                let tap = matches!(action, Action::Tap { .. }).then_some(from);
-                self.push(step, line.clone(), Some(down.now.clone()));
-                self.watch_step(line, tap, &down.now);
+                self.push(step, line, Some(down.now.clone()));
                 return;
             }
         }
         self.sessions.insert(session, s);
     }
 
-    /// The step just saved was done on `on`: a ghost watches what follows it.
-    fn watch_step(&mut self, line: String, tap: Option<Point>, on: &Rendered) {
-        if let Some(t) = &mut self.teaching {
-            let n = t.from + t.steps.len();
-            if let Some(watch) = &mut t.ghost {
-                let opens = !keyboard_up(on)
-                    && tap.and_then(|at| receiver(on, at)).is_some_and(|e| {
-                        e.role.is_text_entry() || e.actions.contains(Actions::EDIT)
-                    });
-                watch.step(n, line, tap, on, opens);
-                t.stale = Some(Instant::now());
-            }
-        }
-    }
-
     /// The keyboard's action key was tapped. What was typed and not yet saved becomes one `type --submit` step;
     /// otherwise the step is the key itself.
     fn send_off(&mut self, on: Rendered) {
-        let line = match self.flush_typing(Some(&on)) {
-            Some(line) => line,
-            None => {
-                let Some(t) = &self.teaching else { return };
-                let session = t.session.clone();
-                let mut s = self.sessions.remove(&session).unwrap_or_default();
-                s.set_last(Some(on.clone()));
-                let line = "press enter".to_string();
-                let key = Action::Press {
-                    key: "enter".into(),
-                };
-                let step = Kept::of(&key, &s).done(&line, None);
-                self.sessions.insert(session, s);
-                self.push(step, line.clone(), Some(on.clone()));
-                line
-            }
+        if self.flush_typing(Some(&on)).is_some() {
+            return;
+        }
+        let Some(t) = &self.teaching else { return };
+        let session = t.session.clone();
+        let mut s = self.sessions.remove(&session).unwrap_or_default();
+        s.set_last(Some(on.clone()));
+        let line = "press enter".to_string();
+        let key = Action::Press {
+            key: "enter".into(),
         };
-        self.watch_step(line, None, &on);
+        let step = Kept::of(&key, &s).done(&line, None);
+        self.sessions.insert(session, s);
+        self.push(step, line, Some(on));
     }
 
     fn push(&mut self, step: Value, line: String, on: Option<Rendered>) {
@@ -598,9 +472,6 @@ impl Actor {
         };
         let mut s = self.sessions.remove(&session).unwrap_or_default();
         let now = self.build(&mut s, &tree, None);
-        if let Some(watch) = self.teaching.as_mut().and_then(|t| t.ghost.as_mut()) {
-            watch.read(&tree, &now);
-        }
         let screen = self.screen_of(&tree, now);
         self.tell_held(held, Some(&screen.now));
         let typed = self
@@ -863,10 +734,6 @@ fn center(e: &Element) -> PointJson {
         x: e.bounds.x + e.bounds.w / 2.0,
         y: e.bounds.y + e.bounds.h / 2.0,
     }
-}
-
-pub(super) fn keyboard_up(now: &Rendered) -> bool {
-    now.header.keyboard.is_some() || now.elements.iter().any(|e| e.role == Role::Keyboard)
 }
 
 /// Whether `at` is on the keyboard: its window's frame where the device gives one. On the API 37 emulator the

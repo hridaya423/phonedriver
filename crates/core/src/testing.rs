@@ -44,7 +44,6 @@ pub enum Call {
     Push(AppId, String),
     Setting(SettingOp),
     Sensor(crate::sensor::SensorOp),
-    Listen(crate::audio::Listen),
     /// A file written to this path, with its size.
     FilePush(String, usize),
     FilePull(String),
@@ -2202,20 +2201,6 @@ impl Device for FakeDevice {
 
     async fn sensor(&self, op: crate::sensor::SensorOp) -> Result<()> {
         self.record(Call::Sensor(op))
-    }
-
-    async fn listen(&self, op: crate::audio::Listen) -> Result<Option<crate::audio::Heard>> {
-        self.record(Call::Listen(op))?;
-        Ok(match op {
-            crate::audio::Listen::Seconds(millis) => Some(crate::audio::tone(
-                440.0,
-                16000,
-                millis as f64 / 1000.0,
-                0.5,
-            )),
-            crate::audio::Listen::Start => None,
-            crate::audio::Listen::Stop => Some(crate::audio::tone(440.0, 16000, 1.0, 0.5)),
-        })
     }
 
     async fn setting(&self, op: SettingOp) -> Result<SettingReply> {

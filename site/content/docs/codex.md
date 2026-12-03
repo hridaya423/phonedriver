@@ -85,7 +85,7 @@ Run `npx -y phonedriver skill` to print the agent instructions.
 
 ### Can Codex control a real iPhone?
 
-Yes, from a Mac with Xcode. Plug the iPhone in, run `phonedriver ios setup` once, and optionally `phonedriver ios wifi on` to go wireless ([iPhone guide](/docs/iphone/)).
+Yes, from a Mac with Xcode. Plug the iPhone in, run `phonedriver ios setup` once, and optionally `phonedriver wifi on` to go wireless ([iPhone guide](/docs/iphone/)).
 
 ### Does Codex need the phonedriver skill?
 

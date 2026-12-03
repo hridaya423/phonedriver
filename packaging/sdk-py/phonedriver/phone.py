@@ -211,7 +211,7 @@ class Phone(Verbs):
             for path, png in zip(files, (before, shot.png or b"")):
                 with open(path, "wb") as f:
                     f.write(png)
-            ran = self._binary.run(["compare", *files], _CLI_TIMEOUT)
+            ran = self._binary.run(["screenshot", "--compare", *files], _CLI_TIMEOUT)
             if ran.returncode != 0:
                 raise failure(ran)
         report = self._send("mask", {"text": ran.stdout.rstrip()})["text"]

@@ -973,7 +973,7 @@ pub async fn run(
         let name = crate::why::default_name(now);
         PathBuf::from(format!(
             "diff-builds-{}",
-            name.trim_start_matches("why-").trim_end_matches(".html")
+            name.trim_start_matches("bug-").trim_end_matches(".html")
         ))
     });
     let page = page(&summary, &steps, old, new, &found, &notes);

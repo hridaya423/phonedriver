@@ -1,4 +1,4 @@
-//! `phonedriver why` (decision D219): the daemon's last 30 seconds of a device, written as one HTML file that holds
+//! `phonedriver bug --html` (decision D219): the daemon's last 30 seconds of a device, written as one HTML file that holds
 //! everything it shows, and the steps as text to paste into an issue.
 
 use std::path::Path;
@@ -71,10 +71,10 @@ fn utc(ms: u64) -> (i64, u32, u32, u32, u32, u32) {
     (year, month, day, rest / 3600, rest / 60 % 60, rest % 60)
 }
 
-/// `why-2026-11-29-1412.html`, in UTC.
+/// `bug-2026-11-29-1412.html`, in UTC.
 pub fn default_name(now_ms: u64) -> String {
     let (y, m, d, h, mi, _) = utc(now_ms);
-    format!("why-{y:04}-{m:02}-{d:02}-{h:02}{mi:02}.html")
+    format!("bug-{y:04}-{m:02}-{d:02}-{h:02}{mi:02}.html")
 }
 
 fn clock(ms: u64) -> String {
@@ -333,7 +333,7 @@ pub fn write(path: &Path, d: &Value) -> std::io::Result<u64> {
     Ok(html.len() as u64)
 }
 
-/// `wrote why-2026-11-29-1412.html and why-2026-11-29-1412.steps (31 s, 9 calls, 1 crash) · 4.1 MB`
+/// `wrote bug-2026-11-29-1412.html and bug-2026-11-29-1412.steps (31 s, 9 calls, 1 crash) · 4.1 MB`
 pub fn wrote(path: &Path, steps: Option<&Path>, d: &Value, bytes: u64) -> String {
     let n = calls(d).len();
     let crashes = crashes(d);
@@ -473,10 +473,10 @@ mod tests {
     fn the_summary_line_counts_seconds_calls_and_crashes() {
         let d = kept();
         assert_eq!(
-            wrote(Path::new("why-2025-11-29-1412.html"), None, &d, 4_100_000),
-            "ok wrote why-2025-11-29-1412.html (31 s, 3 calls, 1 crash, no video) · 4.1 MB"
+            wrote(Path::new("bug-2025-11-29-1412.html"), None, &d, 4_100_000),
+            "ok wrote bug-2025-11-29-1412.html (31 s, 3 calls, 1 crash, no video) · 4.1 MB"
         );
-        assert_eq!(default_name(1_764_425_554_000), "why-2025-11-29-1412.html");
+        assert_eq!(default_name(1_764_425_554_000), "bug-2025-11-29-1412.html");
     }
 
     #[cfg(unix)]

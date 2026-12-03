@@ -753,7 +753,7 @@ impl IosDevice {
     }
 
     /// A device whose runner the person installed, started without Xcode (architecture 7.3): on the cable, or over
-    /// Wi-Fi through the remote pairing `phonedriver ios wifi on` made (decision D103).
+    /// Wi-Fi through the remote pairing `phonedriver wifi on` made (decision D103).
     pub async fn connect_installed(
         device: &crate::transport::Attached,
         model: &str,
@@ -2528,28 +2528,8 @@ impl Device for IosDevice {
         })
     }
 
-    async fn listen(
-        &self,
-        _op: phonedriver_core::audio::Listen,
-    ) -> Result<Option<phonedriver_core::audio::Heard>> {
-        Err(Error::Unsupported {
-            op: Op::Sensor,
-            reason: if matches!(self.host, Host::Simulator) {
-                "a Simulator plays through this Mac's speakers, so there is no device output to record: use an Android emulator"
-            } else {
-                "an iPhone or iPad does not let a program on the computer record what it plays: use an Android emulator"
-            },
-        })
-    }
-
     async fn sensor(&self, op: phonedriver_core::sensor::SensorOp) -> Result<()> {
         use phonedriver_core::sensor::SensorOp;
-        if matches!(op, SensorOp::Posture(_)) {
-            return Err(Error::Unsupported {
-                op: Op::Sensor,
-                reason: "an iPhone has no hinge to fold, and the Simulator has no foldable: posture is for a foldable Android emulator",
-            });
-        }
         if matches!(op, SensorOp::Network(_) | SensorOp::NetworkClear) {
             return Err(Error::Unsupported {
                 op: Op::Sensor,
@@ -2574,7 +2554,7 @@ impl Device for IosDevice {
                     .map(drop)
             }
             SensorOp::LocationClear => simctl(&["location", &self.udid, "clear"]).await.map(drop),
-            SensorOp::Network(_) | SensorOp::NetworkClear | SensorOp::Posture(_) => {
+            SensorOp::Network(_) | SensorOp::NetworkClear => {
                 unreachable!("refused above")
             }
         }

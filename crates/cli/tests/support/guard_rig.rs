@@ -127,7 +127,7 @@ pub async fn rig_of(fake: Arc<FakeDevice>) -> Rig {
 }
 
 /// The same rig with the daemon on another machine: the clients talk to a daemon with no device, which reaches this one
-/// over the farm's link, so every guard test runs through `phonedriver up`'s path when `PHONEDRIVER_TEST_THROUGH_FARM` is set.
+/// over the farm's link, so every guard test runs through `phonedriver farm up`'s path when `PHONEDRIVER_TEST_THROUGH_FARM` is set.
 async fn through_the_farm(
     fake: Arc<FakeDevice>,
     host: PathBuf,

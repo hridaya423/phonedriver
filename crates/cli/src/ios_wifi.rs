@@ -1,4 +1,4 @@
-//! `phonedriver ios wifi` and `phonedriver ios register`: one-time steps for a physical iOS device.
+//! `phonedriver wifi on`, `wifi off` and `phonedriver ios register`: one-time steps for a physical iOS device.
 
 use std::path::Path;
 
@@ -42,7 +42,7 @@ fn done(device: &Attached, on: bool) -> String {
     let id = name(device);
     match (on, matches!(device.link, Link::Usb { .. })) {
         (true, true) => format!(
-            "{id} now answers this computer over Wi-Fi. Unplug the cable; the device stays in `phonedriver devices` while both are on the same network.\nThe device answers only computers it already trusts. `phonedriver ios wifi off` turns this off."
+            "{id} now answers this computer over Wi-Fi. Unplug the cable; the device stays in `phonedriver devices` while both are on the same network.\nThe device answers only computers it already trusts. `phonedriver wifi off` turns this off."
         ),
         (true, false) => format!("{id} already answers this computer over Wi-Fi."),
         (false, true) => {

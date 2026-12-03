@@ -15,9 +15,9 @@ An agent driving your phone sees your messages, photos, and banking screens. Cal
 |---|---|---|
 | Local daemon socket | Every command | No |
 | Local `adb` server & Android device | Android commands | No (unless remote) |
-| `adb` server to your router at port 9, where nothing answers | Only `phonedriver pair` and `untether` on macOS, to tell whether macOS keeps the adb server off the local network | No |
+| `adb` server to your router at port 9, where nothing answers | Only `phonedriver wifi pair` and `wifi untether` on macOS, to tell whether macOS keeps the adb server off the local network | No |
 | `usbmuxd` & USB iPhone | Physical iOS | No |
-| Local mDNS & iPhone LAN IP | After `phonedriver ios wifi on` | No |
+| Local mDNS & iPhone LAN IP | After `phonedriver wifi on` | No |
 | iOS Simulator | Simulator commands | No |
 | Apple signing server | Mounting an iOS developer disk image on a physical iPhone: on a Mac, Xcode's `devicectl` asks; off a Mac, phonedriver sends the chip ID and nonces to `https://gs.apple.com/TSS/controller` over HTTPS and follows no redirect (plain HTTP before 0.1.7) | Yes (Apple) |
 | GitHub, `doronz88/DeveloperDiskImage` at a pinned commit | Only `phonedriver ios setup --download-ddi`, once, to fetch the iPhone developer disk image off a Mac; each file is checked against a pinned SHA-256 | Yes (GitHub) |

@@ -40,7 +40,7 @@ pub trait Machine {
     async fn probe(&self, id: &str) -> Vec<Check>;
     /// `init`'s agents: each agent's name and what became of it.
     fn agents(&self) -> Vec<(&'static str, Outcome)>;
-    /// Keeps the phone `id` on Wi-Fi: `ios wifi on` for an iPhone, `pair` for an Android phone. True when it is.
+    /// Keeps the phone `id` on Wi-Fi: `wifi on` for an iPhone, `wifi pair` for an Android phone. True when it is.
     async fn wifi(&self, id: &str) -> bool;
 }
 
@@ -157,16 +157,16 @@ fn wifi_offer(home: &Path, d: &DeviceEntry) -> Option<(&'static str, bool, &'sta
                 .any(|u| u == udid) =>
         {
             Some((
-                "phonedriver ios wifi on",
+                "phonedriver wifi on",
                 false,
-                "It then answers only computers it trusts, on the networks it joins; `phonedriver ios wifi off` undoes it.",
+                "It then answers only computers it trusts, on the networks it joins; `phonedriver wifi off` undoes it.",
             ))
         }
         ("android", serial)
             if !serial.contains(':') && !serial.starts_with("emulator-") && api(&d.os) >= 30 =>
         {
             Some((
-                "phonedriver pair",
+                "phonedriver wifi pair",
                 false,
                 "A QR code follows: on the phone open Developer options > Wireless debugging > Pair device with QR code and scan it.",
             ))

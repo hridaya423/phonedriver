@@ -1,13 +1,12 @@
 //! `camera`: what an Android emulator's camera shows (decision D480), and `location`: where a device is (D485).
 
 use base64::Engine;
-use phonedriver_core::audio::{self, Listen};
 use phonedriver_core::device::ShellRequest;
-use phonedriver_core::sensor::{self, Fix, Posture, SensorOp};
+use phonedriver_core::sensor::{self, Fix, SensorOp};
 
 use super::*;
 use crate::camera;
-use crate::wire::{CameraParams, ListenParams, LocationParams, NetworkParams, PostureParams};
+use crate::wire::{CameraParams, LocationParams, NetworkParams};
 
 const BOOT_ID: &str = "cat /proc/sys/kernel/random/boot_id";
 
@@ -80,7 +79,7 @@ impl Actor {
                     .decode(b64)
                     .map_err(|e| refused(format!("the picture is not valid base64: {e}")))?;
                 let mut step = journal::manual(
-                    "a picture was put in front of the camera here: do it again with `camera show <file>`",
+                    "a picture was put in front of the camera here: do it again with `sensor camera show <file>`",
                 );
                 if let Some(from) = &p.from {
                     step = journal::call("camera", json!({"from_device": from}));
@@ -134,7 +133,7 @@ impl Actor {
             device.sensor(SensorOp::Location(fix)).await?;
             s.journal.push(journal::call("location", json!({"at": at})));
             return Ok(json!({
-                "summary": format!("location {} · undo with `location clear`", fix.show()),
+                "summary": format!("location {} · undo with `sensor location clear`", fix.show()),
                 "at": {"lat": fix.lat, "lon": fix.lon},
             }));
         }
@@ -147,7 +146,7 @@ impl Actor {
             tokio::time::sleep_until(started + stop.at).await;
             if crate::daemon::progress::client_gone() {
                 return Err(refused(format!(
-                    "the client went away; the walk stopped after {told} of {} places · `location clear` undoes it",
+                    "the client went away; the walk stopped after {told} of {} places · `sensor location clear` undoes it",
                     stops.len()
                 )));
             }
@@ -162,7 +161,7 @@ impl Actor {
         s.journal.push(journal::call("location", step));
         Ok(json!({
             "summary": format!(
-                "walked {} places, {meters:.0} m in {took} s at {speed} m/s · now at {} · undo with `location clear`",
+                "walked {} places, {meters:.0} m in {took} s at {speed} m/s · now at {} · undo with `sensor location clear`",
                 places.len(),
                 end.show()
             ),
@@ -199,89 +198,9 @@ impl Actor {
         s.journal
             .push(journal::call("network", json!({"profile": link.name()})));
         Ok(json!({
-            "summary": format!("network {} · undo with `network clear`", link.name()),
+            "summary": format!("network {} · undo with `sensor network clear`", link.name()),
             "profile": link.name(),
         }))
-    }
-}
-
-impl Actor {
-    pub(super) async fn posture(
-        &mut self,
-        s: &mut Session,
-        p: PostureParams,
-    ) -> Result<Value, Error> {
-        let posture = Posture::parse(&p.state).map_err(|detail| Error::Refused { detail })?;
-        self.device()?.sensor(SensorOp::Posture(posture)).await?;
-        s.journal
-            .push(journal::call("posture", json!({"state": posture.name()})));
-        let mut summary = format!(
-            "posture {} · the hinge is at {}°",
-            posture.name(),
-            posture.angle()
-        );
-        if posture != Posture::Open {
-            summary.push_str("; undo with `posture open`");
-        }
-        Ok(json!({"summary": summary, "state": posture.name()}))
-    }
-}
-
-impl Actor {
-    pub(super) async fn listen(&mut self, p: ListenParams) -> Result<Value, Error> {
-        let asked = [p.seconds.is_some(), p.start, p.stop];
-        if asked.iter().filter(|a| **a).count() > 1 {
-            return Err(Error::Refused {
-                detail: "listen takes seconds, `start` or `stop`, one of them".into(),
-            });
-        }
-        let op = if p.start {
-            Listen::Start
-        } else if p.stop {
-            Listen::Stop
-        } else {
-            let seconds = p.seconds.unwrap_or(3.0);
-            if !(0.1..=30.0).contains(&seconds) {
-                return Err(Error::Refused {
-                    detail: "listen takes 0.1 to 30 seconds".into(),
-                });
-            }
-            Listen::Seconds((seconds * 1000.0) as u64)
-        };
-        let heard = self.device()?.listen(op).await?;
-        let Some(heard) = heard else {
-            return Ok(json!({
-                "summary": "listening · do the thing that makes the sound, then `listen stop` (a sound already playing is not heard)",
-            }));
-        };
-        let a = audio::analyse(&heard);
-        let spans: Vec<String> = a
-            .sound
-            .iter()
-            .map(|(from, to)| format!("{from:.1}–{to:.1} s"))
-            .collect();
-        let tone =
-            a.hz.map(|hz| format!(" · loudest {hz:.0} Hz"))
-                .unwrap_or_default();
-        let sound = if spans.is_empty() {
-            "silence".to_string()
-        } else {
-            format!("sound {}", spans.join(", "))
-        };
-        let mut reply = json!({
-            "summary": format!("heard {:.1} s · peak {:.1} dBFS{tone} · {sound}", a.seconds, a.peak_db),
-            "seconds": a.seconds,
-            "peak_db": a.peak_db,
-            "rms_db": a.rms_db,
-            "hz": a.hz,
-            "sound": a.sound,
-            "timeline_db": a.timeline.iter().map(|b| b.db.round()).collect::<Vec<_>>(),
-        });
-        if p.wav {
-            reply["wav_b64"] =
-                json!(base64::engine::general_purpose::STANDARD.encode(audio::wav(&heard)));
-        }
-        Ok(reply)
     }
 }
 

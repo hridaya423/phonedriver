@@ -138,7 +138,7 @@ ok tapped @e24 "Dark theme"
 
 在 Android 上不需要安装任何应用。phonedriver 连接时会通过 adb 推送它的辅助程序。在 iOS 上，它会在你的 Mac 上构建一个小型 XCTest runner。对于真实的 iPhone，插上手机并运行 `phonedriver ios setup`。它会从你的证书读取签名团队，检查手机，然后构建、安装并启动 runner，所以不用去查团队 ID。
 
-设置完成后可以拔掉数据线。对 iPhone，运行 `phonedriver ios wifi on` 然后拔线；只要它和 Mac 在同一个 Wi-Fi 网络中，就会一直出现在 `phonedriver devices` 里。对 Android 手机，用 `phonedriver pair` 或 `phonedriver untether` 也能做到（[Android over Wi-Fi](docs/reference.md#android-over-wi-fi)）。当手机离得很远，比如走隧道或移动网络时，phonedriver 会发送更小的屏幕流和压缩过的屏幕树。在限速到 3G 的链路上，模拟器上的点击中位耗时是 1.4 s，原先是 2.8 s。
+设置完成后可以拔掉数据线。对 iPhone，运行 `phonedriver wifi on` 然后拔线；只要它和 Mac 在同一个 Wi-Fi 网络中，就会一直出现在 `phonedriver devices` 里。对 Android 手机，用 `phonedriver wifi pair` 或 `phonedriver wifi untether` 也能做到（[Android over Wi-Fi](docs/reference.md#android-over-wi-fi)）。当手机离得很远，比如走隧道或移动网络时，phonedriver 会发送更小的屏幕流和压缩过的屏幕树。在限速到 3G 的链路上，模拟器上的点击中位耗时是 1.4 s，原先是 2.8 s。
 
 在 Android 13 及更高版本上，智能体可以在一个隐藏的第二屏幕上工作，所以你自己的屏幕仍归你使用。在 MCP 配置中设置 `PHONEDRIVER_DISPLAY=hidden`，或者给 CLI 传 `--display hidden`。已在模拟器和一部 HONOR X8（Android 13）上测试过。手机需要处于解锁状态：锁定时隐藏屏幕上显示的也是锁屏，phonedriver 会说明手机已锁定，并且不会唤醒手机。智能体工作期间，phonedriver 会让手机自己的屏幕保持亮着，所以手机不会在智能体工作时锁定；`phonedriver release` 之后它会照常休眠。向应用自己的输入框输入文字，不会在你的屏幕上留下痕迹。向网页输入文字时，系统会显示剪贴板提示，之后你的剪贴板会被还原。
 
@@ -177,13 +177,13 @@ code --add-mcp '{"name":"phonedriver","command":"npx","args":["-y","phonedriver"
 
 在 Android 上，phonedriver 通过 adb 在手机上启动一个小型 Java 辅助程序。它通过 UiAutomation 读取无障碍树，并把屏幕作为 H.264 视频流发送出来，phonedriver 正是靠这个知道屏幕何时停止变化。在 iOS 上，由一个 XCTest runner 完成同样的工作。你电脑上的守护进程保持连接打开，并记住每个 `@e` 编号对应哪个元素，所以即使列表滚动过，点击仍能落在正确的位置。MCP 服务器和 CLI 都是这个守护进程的轻量客户端。
 
-phonedriver 不发送任何遥测数据。首次从 GitHub 下载之后，它只连接：你的设备；为真实 iPhone 连接 Apple（Xcode 给 runner 签名，挂载开发者磁盘映像时由 Apple 给该映像签名）；当你用 `ios setup --download-ddi` 提出要求时，为该映像连接一次 GitHub；当没有安装 adb 且你同意时，为获取 adb 连接一次 Google；通过 `ssh` 连接你在 `phonedriver.toml` 中列出的设备农场主机；通过 `git` 连接你交给 `recipe pull` 的地址。你交给它运行的命令（`bisect` 或 `dev` 的构建、`watch-phone` 的程序）会自行建立连接。一项 macOS 测试在阻断远程连接的沙盒中，针对一个替身 adb 服务器运行 `devices`、`snapshot`、`apps`、`doctor`、`version` 和 MCP 服务器的 `devices` 调用。设计说明：[architecture](docs/architecture.md)、[protocol](docs/protocol.md)、[decisions](docs/decisions.md)。
+phonedriver 不发送任何遥测数据。首次从 GitHub 下载之后，它只连接：你的设备；为真实 iPhone 连接 Apple（Xcode 给 runner 签名，挂载开发者磁盘映像时由 Apple 给该映像签名）；当你用 `ios setup --download-ddi` 提出要求时，为该映像连接一次 GitHub；当没有安装 adb 且你同意时，为获取 adb 连接一次 Google；通过 `ssh` 连接你在 `phonedriver.toml` 中列出的设备农场主机。你交给 `dev` 运行的构建命令会自行建立连接。一项 macOS 测试在阻断远程连接的沙盒中，针对一个替身 adb 服务器运行 `devices`、`snapshot`、`apps`、`doctor`、`version` 和 MCP 服务器的 `devices` 调用。设计说明：[architecture](docs/architecture.md)、[protocol](docs/protocol.md)、[decisions](docs/decisions.md)。
 
 ## 常见问题
 
 **如何让 Claude 控制我的 Android 手机？** 运行 `claude mcp add phonedriver -- npx -y phonedriver mcp`，打开 USB 调试，然后插上手机。
 
-**它支持 iPhone 吗？** 支持，需要装有 Xcode 的 Mac，可以用模拟器，也可以用 iPhone 或 iPad。`phonedriver ios setup` 用你的 Apple 开发者团队给 runner 签名，`phonedriver ios wifi on` 让你可以拔掉数据线。
+**它支持 iPhone 吗？** 支持，需要装有 Xcode 的 Mac，可以用模拟器，也可以用 iPhone 或 iPad。`phonedriver ios setup` 用你的 Apple 开发者团队给 runner 签名，`phonedriver wifi on` 让你可以拔掉数据线。
 
 **我的智能体能用它买东西吗？** 没有你的回答不行，除非你已经告诉它自主运行。见[付款前先询问](#付款前先询问)。
 
