@@ -9130,3 +9130,16 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Not changed.** Waiting before the first ask needs a measure of how old a boot is and a safe age under load; one quiet MacBook does not give it.
 
 **Reopen if** a signal that the translator is ready is found, or the age is measured under load.
+
+## D874. Android 9 reads notifications as Android 8 does (2026-12-03, #62, #52, amends D856)
+
+**Run** on `Pixel_API_28` (Android 9, google_apis x86_64, `-gpu swangle_indirect -feature -Vulkan`), the merged tree `26d8e0f4`. The shell is refused the objects there too (it holds `EXPAND_STATUS_BAR` and `SUBSTITUTE_NOTIFICATION_APP_NAME` of the notification permissions), so the dumps are read. `on_android_8_and_9_no_words_of_a_sender_make_a_record_of_another_app`, seeds 788, 1 and 20261203: 40 notifications read word for word in each, the 5 hostile rounds of each withheld, and the testbed's forged system record under `android` as `opPkg` withheld `android`, naming the testbed. From the command line: `notifications` and `--app`, a `wait notification:` that met a post made 4 s in after 4.5 s, a `watch-phone --app` that ran its program once, and the refusal of `notifications`, `wait` and `watch-phone` for a withheld `android`.
+
+**What the test needs on a new Android 9 emulator.** A notification of the system's to imitate: a booted, set-up guest had none, and car mode (`IUiModeManager.enableCarMode`, run as the shell) posts one. `settings put global hidden_api_policy_p_apps 1` and `hidden_api_policy_pre_p_apps 1`: without them the testbed's reflection to the call that sets an `opPkg` throws `NoSuchMethodException`, and the test hangs on the crashed app. On its first boot the setup wizard's own notification had `android` withheld, as D857 says it would; setup was finished and the wizard disabled on that emulator.
+
+## D875. Android 8.1 rests on its source (2026-12-03, #62, #52, amends D856)
+
+**Choice.** API 27 takes the same route and was not run: there is no `google_apis` x86_64 image for it (only `x86`), and no emulator of it on the build machines.
+
+**Why it should hold.** In AOSP `android-8.1.0_r1` the protobuf writer, its schema, the `--package` match on package or `opPkg`, the unchecked `opPkg` and the check of a toast's package are as in 8.0. The record's first line drops `channel=` and the record gains `flags=`, `mColorized=` and `mAdjustments=` lines; the reader uses none of the changed ones. 8.0 and 9, on either side of it, were both run.
+

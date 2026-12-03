@@ -8837,3 +8837,14 @@ Whole runs on 8540f597 (v0.2.0 025cfe38 merged, which took break number B20, so 
 
 **Seen, not fixed.** D849. A first `launch Calendar` in landscape with its prompt up answered `still animating after 9830ms`; Maps lists `Satellite` before `Public Transport`, which reads in another order on screen.
 - 04:15 merge: hunt-ios round 17 (740a8806, D843-D849) into v0.2.0; whole runs taken together with push D861.
+
+## 2026-12-03: `watchphone`, Android 9 run (D874, D875)
+
+**Emulator.** Image `system-images;android-28;google_apis;x86_64` installed under `D:\Android\Sdk` (license already accepted), AVD `Pixel_API_28` at `D:\avd\Pixel_API_28.avd` (2.8 GB), started on a held slot and stopped after; emulator-5570 is back on `Pixel_API_37_e`. The testbed stays installed on it, its setup wizard disabled; car mode and the hidden API settings were put back.
+
+**Live, binary of `53eb7d57`** (the tree merged as `26d8e0f4` but for one progress line). `--test all notifications_live --ignored`, seeds 788, 1, 20261203: `40 read exactly, 5 rounds withheld`, 2 passed each. Command line: listed, `--app`, `wait` met after 4.5 s, `watch-phone` ran once, a post with `android` as `opPkg` refused for `notifications`, `--app android`, `wait` and `watch-phone`.
+
+**Three starts that failed, and why.** The first run: `android` withheld by the new guest's setup wizard (as D857). After setup: no notification of the system's to imitate. Then the forged post crashed the testbed on the hidden call (`NoSuchMethodException`) and `am start -W` hung; the test passed with the policy open.
+
+**win-pc.** Before the sitting Git Bash forks and `schtasks` failed and emulator-5570 hung; the cause was pdv2's old ssh master (the orchestrator retired it). 5570 was restarted with `emu restart` and booted in 48 s.
+
