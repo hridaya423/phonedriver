@@ -8769,3 +8769,9 @@ Not run: any physical device, so no iPhone's value was measured.
 - **Banner, live.** A one-step `wait` run: kept without a banner, replayed under one 3 of 3 times, `screen compared without: notification`; kept under a banner, replayed without, the same. Both kept pictures were looked at.
 - **A slow emulator.** The first D744 diagnostic ran on emulator-5554, where screenshots took 3 to 11 s, acts up to 21 s (host CPU 79%) and 4 of 8 replays failed at step 3; the one failing pair read had keyboards masked on both. That run was stopped and its processes ended by PID; the cause was not found.
 - 03:19 merge: ci2 batch (d96032d9, D744-D745, D853: still screen before keeping, heads-up banner band masked, older agents' held fingers cancelled, CI prints boot.log) into v0.2.0; tree equals the branch head except progress.md, whose win-pc whole run passed (2704, 0 failed); nothing under crates/ios changed.
+
+## 2026-12-03: `ci2`, the SDK start bound asked for again (D699)
+
+- The fix was already in v0.2.0 (D699: `initialize` waits 30 s or the call limit if longer). The D699 test now starts the fake 1 s late with a 0.3 s call limit and expects only the hung call to time out.
+- **Red against the transport before D699**, win-pc: both SDKs failed it with `initialize got no answer`, and that old `npm test` was still running when `timeout` ended it at 60 s. Green against the current one.
+- **Twenty times each beside a build.** win-pc, four clean builds of the four packages running back to back in another slot: `pytest` 20 of 20 (60 passed each, 11 to 21 s), `npm test` 20 of 20 (59 of 59, 9 to 14 s); no fake server left.
