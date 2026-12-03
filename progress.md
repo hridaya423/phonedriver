@@ -9317,3 +9317,15 @@ Not done: nothing was run on the test iPhone. It answered `devicectl` over the l
 
 **After merging v0.2.0 `d619d0bf`** (`hunt-android` round 7; the changelog, decisions and progress conflicted), `6f3a5390`: win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android`, `--test-threads=4`: 2,772 passed, 0 failed, 110 ignored; workspace clippy `-D warnings` clean. The Mac mini was not run again on this tree.
 - hunt-ios round 20 merged (D882, D893-D896): farm-test win 2850 passed 0 failed, both clippys, SDKs; mini 2467 passed 0 failed, clippy clean.
+
+## coredevice batch 5: D921 on Android (2026-12-03, branch v5/coredevice-4)
+
+Done. A focused field is typed into and cleared without a tap on Android, web view fields included, when it is the only text field that reads as focused, in the window on top. A replace is sent once the wiped field reads empty (a Compose field appended otherwise, on the build before too).
+
+Evidence, all this session:
+- Red on the fake (2 tests, then the wipe test: "sent after 0 reads of the wiped field"), then win-pc `cargo test --locked -p phonedriver --test all`: 1628 passed, 0 failed, 69 ignored.
+- win-pc emulators 5562 and 5554 (API 37), f6c9155e against this build, judged by the testbed's `PUTB` log and the daemon's trace (an `input` phase means a tap). `leave_held`: before, 4/4 pastes lost, 4/4 keys split between the testbed and Settings' search, 4/4 `--submit` refused; now 12/12 and a clear in the testbed, no tap. Fields plain, multiline, web view, Compose, `search_field`, Settings' search: 74 of 77 replies `verified True` (73 before); the other 3 are `--submit` replies (two unjudged, the multiline one `NOT verified` for the newline its Enter adds); tapped 11 times (first typings and appends) against 71 before. Medians in D921.
+- Compose retypes that appended: before 6/30, 6/30, 8/30; no-tap without the wait 12/30; now 0/30, 0/30.
+- Not run on an emulator: a dialog over a focused field, two fields that read as focused (fake only).
+
+Whole runs on 4195f2f2 (local v0.2.0 aa01661a merged): win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` 3213 passed, 0 failed, 114 ignored; SDK tools 4, TypeScript 59, Python 60; Mac mini without `-p phonedriver-android` 3007 passed, 0 failed, 124 ignored; workspace and no-android clippy clean on both; fmt clean; packaging tests 20 passed.

@@ -1347,6 +1347,40 @@ async fn text_for_a_field_that_was_just_tapped_is_sent_once_the_field_has_focus(
     assert!(reads >= 3, "text was sent after {reads} reads");
 }
 
+/// A Compose field shows a value it was set to only once it recomposes, and a paste before that goes in after the
+/// old text (decision D921).
+#[tokio::test(start_paused = true)]
+async fn text_that_replaces_a_set_value_is_sent_once_the_field_reads_empty() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("old", true)]).with_id("android:emulator-5554"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let at_text = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (seen, reads) = (fake.clone(), at_text.clone());
+    fake.on_text(move |_| {
+        let mut reads = reads.lock().unwrap();
+        reads.push(seen.tree_reads());
+        Some(match reads.len() {
+            1 => vec![
+                two_fields_tree("old", true),
+                two_fields_tree("old", true),
+                two_fields_tree("", true),
+            ],
+            _ => vec![two_fields_tree("new", true)],
+        })
+    });
+    let r = ok(&d, "default", "act", type_into_email()).await;
+    assert_eq!(r["verified"], true, "{r}");
+    let reads = at_text.lock().unwrap().clone();
+    assert_eq!(reads.len(), 2, "a wipe and the text: {reads:?}");
+    assert!(
+        reads[1] - reads[0] >= 3,
+        "the text was sent after {} reads of the wiped field",
+        reads[1] - reads[0]
+    );
+}
+
 fn type_into_email() -> Value {
     json!({"action": {"kind": "type", "text": "new", "into": {"text": "Email"}}})
 }
@@ -1822,6 +1856,113 @@ async fn text_without_into_is_not_sent_to_an_app_that_came_up_since_the_agent_lo
                 "{e:?}"
             );
         }
+    }
+}
+
+/// D921 on Android: a field that had focus is typed into and cleared without a tap, a web page's field included.
+#[tokio::test(start_paused = true)]
+async fn an_android_field_that_has_focus_is_typed_into_without_a_tap() {
+    let in_a_page = |value: &str| {
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+            {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+            {{"p":0,"w":1,"cls":"android.webkit.WebView","b":[0,50,360,800],"f":"vVeF"}},
+            {{"p":1,"w":1,"cls":"android.widget.EditText","text":"{value}","desc":"Email","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}}]}}"#
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    for web in [false, true] {
+        for action in [
+            json!({"kind": "type", "text": "mine", "into": {"text": "Email"}}),
+            json!({"kind": "clear", "target": {"text": "Email"}}),
+        ] {
+            let after = if action["kind"] == "clear" {
+                ""
+            } else {
+                "mine"
+            };
+            let tree = move |value: &str| match web {
+                true => in_a_page(value),
+                false => two_fields_tree(value, true),
+            };
+            let (source, fake) =
+                FakeSource::of(FakeDevice::new(vec![tree("old")]).with_id("android:emulator-5554"));
+            let (d, _home) = daemon(source);
+            ok(&d, "default", "snapshot", json!({})).await;
+            fake.on_text(move |_| Some(vec![tree(after)]));
+            let r = ok(&d, "default", "act", json!({"action": action})).await;
+            let calls = fake.calls();
+            assert!(
+                !calls.iter().any(|c| matches!(c, Call::Gesture(_))),
+                "{web} {action}: {calls:?}"
+            );
+            assert!(
+                calls.iter().any(|c| matches!(c, Call::Text(_))),
+                "{web} {action}: {calls:?} {r}"
+            );
+        }
+    }
+}
+
+/// The tap stays where the keys could go elsewhere without it: behind a dialog, with two fields that read as
+/// focused, and for an addition, which the tap places the caret for.
+#[tokio::test(start_paused = true)]
+async fn an_android_field_that_may_not_get_the_keys_without_a_tap_is_tapped_first() {
+    let behind_a_dialog = || {
+        let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","layer":0,"bounds":[0,0,360,800]},
+            {"id":2,"type":"application","package":"com.example","layer":1,"bounds":[0,500,360,700]}],"nodes":[
+            {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+            {"p":0,"w":1,"cls":"android.widget.EditText","text":"old","desc":"Email","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]},
+            {"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[0,500,360,700],"f":"vVe"},
+            {"p":2,"w":2,"cls":"android.widget.Button","text":"OK","b":[0,600,360,660],"f":"vVec","a":["tap"]}]}"#;
+        RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+    };
+    let both_focused = || {
+        let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+            {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+            {"p":0,"w":1,"cls":"android.widget.EditText","text":"old","desc":"Email","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]},
+            {"p":0,"w":1,"cls":"android.widget.EditText","text":"x","desc":"Confirm","b":[0,200,360,260],"f":"vVeEF","a":["tap","set_text"]}]}"#;
+        RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap()
+    };
+    for (name, tree, append) in [
+        ("dialog", behind_a_dialog(), false),
+        ("two", both_focused(), false),
+        ("append", two_fields_tree("old", true), true),
+    ] {
+        let (source, fake) =
+            FakeSource::of(FakeDevice::new(vec![tree]).with_id("android:emulator-5554"));
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let params = json!({"action": {"kind": "type", "text": "mine", "append": append,
+            "into": {"text": "Email"}}});
+        let r = d.call("default", "act", params).await;
+        assert!(
+            fake.calls().iter().any(|c| matches!(c, Call::Gesture(_))),
+            "{name}: {:?} {r:?}",
+            fake.calls()
+        );
+    }
+}
+
+/// With no tap there was nothing sent before the keys, and the refusal says so.
+#[tokio::test(start_paused = true)]
+async fn an_android_refusal_for_a_field_typed_without_a_tap_says_nothing_was_sent() {
+    for action in [
+        json!({"kind": "type", "text": "mine", "into": {"text": "Email"}}),
+        json!({"kind": "clear", "target": {"text": "Email"}}),
+    ] {
+        let (source, fake) = FakeSource::of(
+            FakeDevice::new(vec![two_fields_tree("old", true)]).with_id("android:emulator-5554"),
+        );
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        fake.keys_go_to("com.android.mms");
+        let e = err(&d, "default", "act", json!({"action": action})).await;
+        assert!(
+            e.message
+                .contains("focus moved to com.android.mms; nothing was sent"),
+            "{action}: {e:?}"
+        );
     }
 }
 

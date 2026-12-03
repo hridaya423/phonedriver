@@ -260,20 +260,27 @@ impl Actor {
         }
     }
 
-    /// A field the agent last saw focused can be typed into without a tap, so that no tap of ours lands on a banner:
-    /// this read, right before the keys, gives the field when it is still focused in the aimed app (decision D921).
-    /// A web page's field is tapped: Safari lists one as focused when none is being typed into.
+    /// A field the agent last saw focused can be typed into without a tap, so that no tap of ours lands on a banner
+    /// or brings another app up: this read, right before the keys, gives the field when it is still focused in the
+    /// aimed app (decision D921). On an iPhone or Simulator a web page's field is tapped: Safari lists one as focused
+    /// when none is being typed into. On Android, where the tree does not say which window has input focus, the field
+    /// must be the only one that reads as focused, in the window on top.
     async fn holds_focus(&mut self, s: &mut Session, field: Ref) -> Result<Option<Element>, Error> {
-        if s.last.as_ref().is_none_or(|l| l.in_web_view(field)) {
+        let apple = self.asks_front_each_touch();
+        if s.last
+            .as_ref()
+            .is_none_or(|l| apple && l.in_web_view(field))
+        {
             return Ok(None);
         }
         let now = self.read_front(s).await?;
-        Ok(now
+        let held = now
             .index_of(field)
             .map(|i| &now.elements[i])
             .filter(|e| e.state.contains(ElementState::FOCUSED) && e.role.is_text_entry())
-            .filter(|_| !now.in_web_view(field))
-            .cloned())
+            .filter(|_| !(apple && now.in_web_view(field)))
+            .cloned();
+        Ok(held.filter(|e| apple || self.sole_focus_on_top(e.bounds)))
     }
 
     /// `type` with no `--into` goes to whatever has the keyboard, so right before the keys the aimed app must be in
@@ -1727,6 +1734,7 @@ impl Actor {
                 let at = self.focus_point(r.element.as_ref(), r.at).await?;
                 let meant = keys_meant_for(s, r.element.as_ref());
                 let secure = r.element.as_ref().is_some_and(is_secure);
+                let touched = self.aimed_sent;
                 let approved = self
                     .guard_tap(s, &consent, &target, r.element.as_ref(), at)
                     .await?;
@@ -1735,10 +1743,13 @@ impl Actor {
                 let mut untapped = None;
                 if let Some(f) = r.element.as_ref()
                     && had_focus == Some(f.r#ref)
-                    && self.asks_front_each_touch()
+                    && self.skips_the_tap_on_a_focused_field()
                 {
                     let t = Instant::now();
                     untapped = self.holds_focus(s, f.r#ref).await?;
+                    if untapped.is_some() {
+                        self.aimed_sent = touched;
+                    }
                     cfg.timeout += t.elapsed();
                 }
                 let followed = match untapped {
@@ -1996,6 +2007,7 @@ impl Actor {
                 if outgrows && !one_piece {
                     return Err(too_long_for_runs());
                 }
+                let touched = self.aimed_sent;
                 let focus_tap = match (&into, tap_at) {
                     (Some(t), Some(at)) => {
                         self.guard_tap(s, &consent, t, field.as_ref(), at).await?
@@ -2045,7 +2057,7 @@ impl Actor {
                     && !needs_caret(&held)
                     && let Some(f) = field.as_ref().map(|f| f.r#ref)
                     && had_focus == Some(f)
-                    && self.asks_front_each_touch()
+                    && self.skips_the_tap_on_a_focused_field()
                 {
                     let t = Instant::now();
                     if let Some(now) = self.holds_focus(s, f).await? {
@@ -2055,6 +2067,9 @@ impl Actor {
                             .map(str::to_string);
                         wipe = replace && held.is_some() && mode != TypeMode::Set;
                         untapped = !needs_caret(&held);
+                        if untapped {
+                            self.aimed_sent = touched;
+                        }
                         field = Some(now);
                     }
                     cfg.timeout += t.elapsed();
@@ -2149,6 +2164,7 @@ impl Actor {
                     let wiped = device.text(emptied).await;
                     self.lap("wipe", t);
                     wiped.map_err(|e| withhold(e, secure))?;
+                    self.aimed_sent += u32::from(untapped);
                     if !can_set
                         && backspaces > LONG_ERASE
                         && let Some(f) = &field
@@ -2159,6 +2175,14 @@ impl Actor {
                         device.keys_for(meant.clone());
                         device.text(rest).await.map_err(|e| withhold(e, secure))?;
                         kept_back = self.left_by_erase(s, f.r#ref, &held).await?.unwrap_or(0);
+                    }
+                    // A Compose `TextField` shows a value it was set to only once it recomposes, and a paste before
+                    // that went in after the old text (API 37 emulator, 6 of 30 retypes after a tap, decision D921).
+                    if can_set
+                        && !(replace && text.is_empty())
+                        && let Some(f) = &field
+                    {
+                        self.left_by_erase(s, f.r#ref, &held).await?;
                     }
                     if !(replace && text.is_empty()) {
                         self.still_typing_into(s).await?;
