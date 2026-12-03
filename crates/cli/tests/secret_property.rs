@@ -914,7 +914,11 @@ async fn session(
                         crash: Some(format!("java.lang.IllegalStateException: refused {typed}")),
                     });
                 }
-                said.push_str(&call("someone", "teach", json!({"stop": true})).await.1);
+                said.push_str(
+                    &call("someone", "teach", json!({"stop": true, "ghost": ghost}))
+                        .await
+                        .1,
+                );
                 let (got, lines) = teacher.await.unwrap();
                 match got {
                     Ok(v) => {

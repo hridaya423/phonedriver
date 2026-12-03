@@ -1660,12 +1660,14 @@ not watched: requests of native code: only a page in Chrome or in a debug build'
 saved tour.steps (6 steps, lands on "Added 2")
 ```
 
-It watches the same touches `teach` reads and saves them the same way (`--steps`, and `--app` to open the app first so the file replays from anywhere). Nothing is sent to the phone. It ends with Enter, Ctrl-C, `phonedriver ghost --stop` from another shell, or 10 minutes with no touch, and every one of these writes the files. While it watches, no agent can drive the phone. `--out` is the findings file (`ghost.md`), `--json` answers `{path, steps, findings}`.
+It watches the same touches `teach` reads and saves them the same way (`--steps`, and `--app` to open the app first so the file replays from anywhere). Nothing is sent to the phone. It ends with Enter, Ctrl-C, `phonedriver ghost --stop` from another shell, or 10 minutes with no touch, and every one of these writes the files. While it watches, every call that would do something to that phone is refused, from any session; calls that only read it (`snapshot`, `screenshot`, `wait`, `assert`, `logs`) go through. `ghost --stop` ends only a ghost, `teach --stop` only a teaching. `--out` is the findings file (`ghost.md`). A file that cannot be written is refused before anything is watched, and the steps are saved even if the findings file fails at the end. `--json` answers `{path, steps, findings}` on stdout, with the lines of the watch on stderr.
+
+A form sent with the keyboard's Go, Search, Send or Done key is a step: `type … --into … --submit` with what was just typed, or `press enter`. The key is known on Gboard, which names it; after a touch on a keyboard that does not, the reply says under `not watched` that such a key is saved as no step.
 
 A finding names the step it came from, and the step's number is its line in the `--steps` file:
 
 - `duplicate request`: the same `POST`, `PUT`, `PATCH` or `DELETE` address twice within 2 s after one touch. Bodies are not seen.
-- `jank`: at least 16 frames, and 25% of the step's frames, late on the app's UI thread (D648), on an emulator only. A shorter hitch, or one long frozen frame, is not flagged, and a stall of one or two seconds can be missed: how many of its frames an emulator counts as late varies from boot to boot.
+- `jank`: at least 16 frames, and 25% of the step's frames, late on the app's UI thread (D648), on an emulator only. Frames drawn after one step's window closed and before the next touch are no step's; work still running at a touch counts for that touch's step, and the few frames drawn in the 0.1 s the counts take to start again are not counted (D808). A shorter hitch, or one long frozen frame, is not flagged, and a stall of one or two seconds can be missed: how many of its frames an emulator counts as late varies from boot to boot.
 - `crash` and `not responding`: from the crash log and the system's own dialog.
 - `error not shown`: a request answered 400 or more, or not at all, after which the screen shows no text it did not show before.
 - `dead tap`: nothing listed changed, no pixel stayed changed once the screen rested, and no request was seen. `rage tap`: three such taps within 40 pt and 2 s.

@@ -7989,7 +7989,7 @@ The script rewrites a picture link only on a line that is wholly one `diff-build
 
 ## D646. A finding belongs to the window of one step (2026-12-02)
 
-**Choice.** A step's window opens when its touch becomes a step and closes at the next touch off the keyboard, or when the screen has been still 1.2 s, at least 1.5 s have passed since the finger lifted, and a second look 1 s later finds no new change and no further frame late on the app's UI thread; a request not yet answered holds it open, 10 s at most. The late-frame half was added after the testbed's jank run was split: with the person alone its 25 frames took 3.5 to 3.8 s, watched 6.9 to 7.4 s, the video went quiet inside it, and one watched run in three was not flagged. Requests belong to the window they began in. Frames are those drawn between two closes, so an animation still running when the person touches again is counted for the next step. Typing on the keyboard opens no window.
+**Choice.** A step's window opens when its touch becomes a step and closes at the next touch off the keyboard, or when the screen has been still 1.2 s, at least 1.5 s have passed since the finger lifted, and a second look 1 s later finds no new change and no further frame late on the app's UI thread; a request not yet answered holds it open, 10 s at most. The late-frame half was added after the testbed's jank run was split: with the person alone its 25 frames took 3.5 to 3.8 s, watched 6.9 to 7.4 s, the video went quiet inside it, and one watched run in three was not flagged. Requests belong to the window they began in. Frames are those drawn since the step's touch (D808; at first they were those drawn between two closes). Typing on the keyboard opens no window.
 
 **Limits.** Being connected slows an emulator that encodes video in software. On `emulator-5570` the planted 25-frame run took 3.5 to 4.2 s with no phonedriver, 7.1 to 8.7 s with an idle daemon streaming, 6.1 to 8.1 s under `teach` and 6.0 to 7.4 s under `ghost` (guest load 3.9 to 7.4): the cost is the video stream, and the watcher adds nothing these counts can see. A flagged stutter on such an emulator is longer than the app alone would show. Input latency, as the testbed's pad measures from touch to committed frame, in 4 blocks of 30 touches each on `Pixel_API_37_c` taken in turn: median 26 ms (p90 36) with no phonedriver, 25 ms (p90 34) connected and idle, 26.5 ms (p90 38) under `ghost`; the blocks' own medians ran from 19.5 to 33.5 ms.
 
@@ -8386,3 +8386,61 @@ The testbed logged the 20 taps of each block in the order sent.
 **Evidence.** `device::tests::automation_stored_as_a_number_is_read_as_the_switch_it_is`, failed first (`stored 0`: `None`). Another writer is still undone: an XCTest runner started by `xcodebuild` outside phonedriver wrote the integer 1 while a daemon was reading the testbed's List tab; its next `snapshot` wrote false once, listed the rows as cells under the refs they had, and the 5 reads after it wrote nothing.
 
 **Limits.** The two daemon tests of D574 were not run on iOS 27. The extra writes came with D574, so no release has them. An iPhone or iPad's preferences are never written.
+
+## D807. Android does not claim a live tree (2026-12-02)
+
+**Found** auditing every flag for D737: `Capabilities::all()` had also given Android `LIVE_TREE` since D257 added it, against D257's own words (`Android and the runner do not`: Android's tree is a cache its events fill, and can lag the pixels). With the flag, a settled tap whose first read shows a change skips the second read that has to agree with it.
+
+**Choice.** Android leaves `LIVE_TREE` out. The other sixteen flags it claimed are ones it carries out.
+
+**Counted** on an API 37 emulator on a Windows PC, testbed `ghost` screen, `tap "Smooth total"` (12 frames, then a new label), blocks of 10 with and without the flag in turn, guest load under 5 at both ends of every block: without it 787 ms at the median and 902 ms at p90 of 30, with it 752 ms and 800 ms. All 60 replies named the new label, so no wrong reply was seen with the flag on this screen.
+
+**Limit.** The cost is for one screen on one emulator.
+
+## D808. A step's frames are those drawn since its own touch (2026-12-02, amends D646)
+
+**Seen** by a reviewer, 3 of 3: `step 2 tap "Add to cart": jank: 67 of 80 frames late` after a recalculation that a tap nobody watched had started 12 s earlier. The counters were reset when a window closed, so everything drawn until the next close was the next step's.
+
+**Choice.** A touch that finds no window open reads the app's frames with a reset and drops them, sent beside the read of the screen under the finger so that the read is not put off. A touch that finds a window open already resets them as that window is read out. If the drop fails, that step's frames are not judged.
+
+**Limits.** Work still running at the touch goes on being counted, for that step. The reset is a shell command of about 0.1 s, so the first frames a tap causes can be dropped with the idle ones; a stall of just over 16 late frames can go unnamed.
+
+**Proof.** `--test all ghost::frames_drawn_between_two_steps_are_no_steps`: red with the reviewer's line, green after. Live on an API 37 emulator, a recalculation started by `adb shell input tap` and ended 8 s before the person's next tap: the old build named it as that tap's jank 3 of 3 (57 to 64 of 85 to 94 frames), the new one 0 of 3 and 0 of 3 again with the final binary; the person's own Recalculate was named on its step 3 of 3 (64 to 66 of 75 to 81 frames) and nothing on the step after.
+
+## D809. The keyboard's action key is a step (2026-12-02)
+
+**Seen** by a reviewer: a form sent with the keyboard's Go key after a pause gave no findings, the saved steps lacked the submit, and the replay failed at its wait. Every touch on the keyboard was taken as typing.
+
+**Observed** on an API 37 emulator: Gboard's tree has one node `com.google.android.inputmethod.latin:id/key_pos_ime_action`, described `Search`, `Next` or `Done` for the field's own action.
+
+**Choice.** A short touch that goes down and up on that node is a step, in `teach` and `ghost` alike: typing not yet saved becomes one `type … --submit`, and otherwise the step is `press enter`. It opens a window as any step does. A touch on a keyboard that names no such node adds a `not watched` line to a ghost.
+
+**Rejected.** Reading key events: a touch keyboard sends the app no kernel key, so `getevent` shows only the touch. Telling the key by its place or its description: places differ by keyboard and layout, descriptions by language.
+
+**Limits.** Gboard only. Replay sends Enter, which is what `--submit` and `press enter` do; an app that treats the editor action and Enter differently would differ: the testbed's listener, which does not look at the key's direction, logs two submits for it and one for Gboard's key.
+
+**Proof.** Three `--test all ghost::` tests, red then green. Live on API 37 emulators, a person typing and pressing Send: the old build saved `type … --into` without the submit and its replays logged no submit, 4 of 4; the new one saved `type {{send_field:hi}} --into textbox "send_field" --submit` 3 of 3 with the final binary and each replay submitted.
+
+## D810. While a ghost watches, the daemon refuses what would do something to the phone (2026-12-02, amends D645)
+
+**Seen** by a reviewer: a command in the watch's own session drove the phone and the ghost blamed the person, though the reference said no agent could drive.
+
+**Choice.** From any session, only calls that read go through. The rest are refused with the command that ends the watch. `ghost --stop` ends only a ghost and `teach --stop` only a teaching, each message names its own command, and a device with no touches is refused as `ghost is not supported`. `ghost --app` and `teach --app` first ask the daemon whether the watching could begin, so a refusal comes before the app is restarted.
+
+**Rejected.** Letting agent calls through and keeping their effects out of the person's findings: a request or a late frame carries no sign of who caused it.
+
+**Limits.** `adb` and other tools outside phonedriver are not seen. A `teach` still lets its own session drive, as before.
+
+**Proof.** `--test all ghost::` tests, red then green. Live on an API 37 emulator: `press back`, a second `ghost --app` (the testbed's pid unchanged), `teach --stop` and `ghost --stop` during a teach were each refused with the command that ends what runs; `snapshot` went through; `--json` left one object on stdout; `--out` on a folder was refused.
+
+## D811. A touch whose position the screen never sent is not placed (2026-12-02, amends D230)
+
+**Seen** by a reviewer, 2 of 2, on an emulator: the first touch of a watch read at 0,0 when the console's mouse pressed the pixel it had pressed before, and later ones at x 0.
+
+**Cause.** evdev sends an axis only when it changes. The reader took the axis's value from `getevent -p`, but the kernel keeps a slotted screen's positions per slot and the listing says 0 whatever they hold. This reaches real phones with a slotted screen too: it needs a first touch in the same column or row of pixels as the finger's last one before the watching began.
+
+**Choice.** On a slotted screen a listed 0 is no position. A touch that begins before both of its axes are known is reported as one that was not saved, and what follows it is no earlier step's.
+
+**Limits.** That touch is lost to the steps. Until an axis it lacks changes, the touches after it are lost too: a console mouse repeating one pixel never sends it.
+
+**Proof.** `touches::tests::a_first_touch_whose_position_was_not_sent_is_not_placed_at_the_screens_edge`, red then green. Live on an API 37 emulator, one console pixel pressed before the watch and twice in it, 2 sessions each: the old build read both at 0,0, the new one says both are not saved, and the next tap elsewhere is saved.

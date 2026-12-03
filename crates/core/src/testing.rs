@@ -143,6 +143,7 @@ pub struct FakeDevice {
     motion: Option<std::sync::Arc<crate::motion::Tracker>>,
     requests: Option<std::sync::Arc<crate::requests::Requests>>,
     perf: Option<Mutex<std::collections::VecDeque<crate::perf::Reading>>>,
+    drawn: Mutex<crate::perf::Reading>,
     storage: Option<Mutex<crate::storage::Snapshot>>,
     drain: Option<Mutex<std::collections::VecDeque<crate::drain::Reading>>>,
     routes: Option<crate::routes::Routes>,
@@ -284,6 +285,7 @@ impl FakeDevice {
             motion: None,
             requests: None,
             perf: None,
+            drawn: Mutex::default(),
             storage: None,
             drain: None,
             routes: None,
@@ -971,7 +973,7 @@ impl FakeDevice {
     }
 
     /// The same device that reads performance: each read answers with the next reading `queue_perf` gave, then with
-    /// an empty one.
+    /// what was `drawn` since the last read that reset the counts.
     pub fn with_perf(mut self) -> FakeDevice {
         self.perf = Some(Mutex::default());
         self
@@ -1039,6 +1041,16 @@ impl FakeDevice {
     pub fn with_watch_from_outside(mut self) -> FakeDevice {
         self.watch_restarts = false;
         self.with_watched_launches()
+    }
+
+    /// Frames the app drew now: every read counts them until one resets the counts.
+    pub fn draw(&self, frames: crate::perf::Reading) {
+        let mut drawn = lock(&self.drawn);
+        drawn.frames += frames.frames;
+        drawn.janky += frames.janky;
+        drawn.slow_ui += frames.slow_ui;
+        drawn.worst_ms = drawn.worst_ms.max(frames.worst_ms);
+        drawn.emulator = frames.emulator;
     }
 
     pub fn request_log(&self) -> std::sync::Arc<crate::requests::Requests> {
@@ -1205,7 +1217,15 @@ impl Device for FakeDevice {
             });
         };
         self.record(Call::Perf(app.clone(), reset))?;
-        Ok(lock(queue).pop_front().unwrap_or_default())
+        if let Some(queued) = lock(queue).pop_front() {
+            return Ok(queued);
+        }
+        let mut drawn = lock(&self.drawn);
+        Ok(if reset {
+            std::mem::take(&mut *drawn)
+        } else {
+            *drawn
+        })
     }
 
     async fn stream_current(&self) -> Option<Result<Option<u64>>> {
