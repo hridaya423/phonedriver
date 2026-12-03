@@ -212,7 +212,7 @@ fn pays_an_amount(words: &[String]) -> bool {
             .get(at)
             .is_some_and(|w| has_digit(w) || w.contains(SYMBOLS) || w == "now" || w == "for")
     };
-    if words[1].starts_with('#') && (ORDER_VERBS.contains(&verb) || RECORD_NOUNS.contains(&verb)) {
+    if words[1].starts_with('#') && RECORD_NOUNS.contains(&verb) {
         return false;
     }
     if ORDER_VERBS.contains(&verb) {
@@ -463,8 +463,8 @@ pub fn entered<'a>(now: &'a Rendered, ask: &[Category]) -> Option<&'a Element> {
         .find(|e| e.state.contains(ElementState::FOCUSED));
     match focused {
         Some(f) if !f.role.is_text_entry() => receiver(now, f, ask),
-        Some(f) => form_button(now, Some(f), ask, guarded),
-        None if now.header.keyboard.is_some() => form_button(now, None, ask, guarded),
+        Some(f) => form_button(now, Some(f), ask, guarded, true),
+        None if now.header.keyboard.is_some() => form_button(now, None, ask, guarded, true),
         None => None,
     }
 }
@@ -483,7 +483,7 @@ pub fn submit_button<'a>(
     field: Option<&Element>,
     ask: &[Category],
 ) -> Option<&'a Element> {
-    form_button(now, field, ask, category)
+    form_button(now, field, ask, category, false)
 }
 
 /// A field whose enter runs a search.
@@ -504,6 +504,7 @@ fn form_button<'a>(
     field: Option<&Element>,
     ask: &[Category],
     held: fn(&Element, &[Category]) -> Option<Category>,
+    search_exempt: bool,
 ) -> Option<&'a Element> {
     let search = |starts: Vec<usize>| {
         let mut stack = starts;
@@ -522,7 +523,7 @@ fn form_button<'a>(
         form.then(|| found.map(|(e, _)| e))
     };
     let screen = || {
-        if field.is_some_and(searches) {
+        if search_exempt && field.is_some_and(|f| searches(f) && !now.in_web_view(f.r#ref)) {
             return None;
         }
         let roots = (0..now.elements.len())
@@ -1486,7 +1487,7 @@ mod tests {
     }
 
     #[test]
-    fn removing_a_filter_or_erasing_a_drawing_is_not_held_as_delete() {
+    fn removing_a_filter_is_not_held_as_delete() {
         let mut wrong = held_as(
             Some(Category::Delete),
             &[
@@ -1498,6 +1499,7 @@ mod tests {
                 "Remove card",
                 "Remove AirTag",
                 "Erase all",
+                "Erase drawing",
             ],
         );
         wrong.extend(held_as(
@@ -1509,7 +1511,6 @@ mod tests {
                 "Remove tag",
                 "Remove coupon",
                 "Remove promo code",
-                "Erase drawing",
             ],
         ));
         wrong.extend(held_as(Some(Category::Account), &["Delete Account"]));
@@ -1779,8 +1780,19 @@ mod tests {
             let now = flat(field);
             assert_eq!(entered(&now, &[]), None, "{field}");
             let own = field_of(&now);
-            assert_eq!(submit_button(&now, Some(&own), &[]), None, "{field}");
+            assert_eq!(
+                label(submit_button(&now, Some(&own), &[])).as_deref(),
+                Some("Buy now"),
+                "type --submit still holds even on a search-labelled field: {field}"
+            );
         }
+        let in_web = screen(
+            &format!(
+                r#"{ROOT},{{"p":0,"w":1,"cls":"android.webkit.WebView","b":[0,0,360,700],"f":"vVe"}},{{"p":1,"w":1,"cls":"android.widget.EditText","text":"","desc":"Search address","b":[0,100,360,150],"f":"vVeEF","a":["tap","set_text"]}},{{"p":1,"w":1,"cls":"android.widget.Button","text":"Buy now","b":[0,400,360,450],"f":"vVe","a":["tap"]}}"#
+            ),
+            true,
+        );
+        assert_eq!(label(entered(&in_web, &[])).as_deref(), Some("Buy now"));
         let mut by_role = flat(r#""text":"","desc":"Find""#);
         for e in &mut by_role.elements {
             if e.role.is_text_entry() {

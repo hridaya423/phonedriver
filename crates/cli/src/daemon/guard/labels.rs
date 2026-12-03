@@ -388,7 +388,17 @@ pub const ORDER_VERBS: &[&str] = &[
 ];
 
 /// Money verbs that are also nouns: before a `#` number they name a record of a past payment.
-pub const RECORD_NOUNS: &[&str] = &["purchase", "transfer", "compra"];
+pub const RECORD_NOUNS: &[&str] = &[
+    "order",
+    "purchase",
+    "transfer",
+    "compra",
+    "pedir",
+    "commander",
+    "bestellen",
+    "ordina",
+    "bestel",
+];
 
 /// What can stand before the verb of a label that asks to be tapped.
 pub const LEAD_INS: &[&[&str]] = &[
@@ -400,7 +410,7 @@ pub const LEAD_INS: &[&[&str]] = &[
 
 /// Things whose removal or erasure loses nothing the person keeps, so `Remove` and `Erase` before them are not held.
 pub const HARMLESS_TO_REMOVE: &[&str] = &[
-    "filter", "filters", "tag", "tags", "coupon", "coupons", "promo", "drawing",
+    "filter", "filters", "tag", "tags", "coupon", "coupons", "promo",
 ];
 
 /// The whole run of Japanese, Chinese or Korean characters at the start of a label.
