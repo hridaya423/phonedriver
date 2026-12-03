@@ -280,6 +280,8 @@ impl Actor {
         Ok(ShellResult {
             exit: reply.exit,
             output: tidy.text,
+            stdout: p.streams.then_some(tidy.stdout),
+            stderr: p.streams.then_some(tidy.stderr),
             omitted: tidy.omitted,
             timed_out: reply.timed_out,
             ms,

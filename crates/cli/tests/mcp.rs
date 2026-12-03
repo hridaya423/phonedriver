@@ -3403,6 +3403,7 @@ async fn the_sdks_verbs_are_tools_the_server_has_and_arguments_it_takes() {
             "string[]" => json!(["One"]),
             "map" => json!({"k": "v"}),
             "fields" => json!([{"field": "One", "value": "x"}]),
+            "steps" => json!([{"tool": "press", "key": "back"}]),
             t if t.starts_with("enum:") => json!(t[5..].split('|').next().unwrap()),
             t => panic!("verbs.json has a type this test does not know: {t}"),
         }
@@ -3412,7 +3413,9 @@ async fn the_sdks_verbs_are_tools_the_server_has_and_arguments_it_takes() {
     let mut used: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for v in spec["verbs"].as_array().unwrap() {
         let name = v["name"].as_str().unwrap();
-        let tool = v["tool"].as_str().unwrap();
+        let Some(tool) = v["tool"].as_str() else {
+            continue;
+        };
         let mut base = v["fixed"].as_object().cloned().unwrap_or_default();
         for p in v["positional"].as_array().unwrap() {
             let wire = p["wire"].as_str().or(p["name"].as_str()).unwrap();
@@ -3420,7 +3423,8 @@ async fn the_sdks_verbs_are_tools_the_server_has_and_arguments_it_takes() {
         }
         let mut tries: Vec<(Option<String>, serde_json::Map<String, Value>)> =
             vec![(None, base.clone())];
-        for o in v["options"].as_array().unwrap() {
+        let served = v["options"].as_array().unwrap().iter();
+        for o in served.filter(|o| o["sdk_only"] != true) {
             let mut args = base.clone();
             let wire = o["name"].as_str().unwrap();
             args.insert(wire.into(), sample(o["type"].as_str().unwrap()));

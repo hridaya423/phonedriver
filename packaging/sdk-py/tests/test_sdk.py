@@ -1,196 +1,476 @@
 import json
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 from pathlib import Path
-from typing import Any, Dict, Iterator, List
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import pytest
 
 from phonedriver import (
     ERROR_CLASSES,
+    SPECS,
     AssertFailed,
+    NeedsApproval,
+    NeedsUser,
+    NotFound,
     NotAsExpected,
+    NotSettled,
     Phone,
     PhonedriverError,
+    Screenshot,
     ServerError,
     connect,
+    socket_path,
     with_phone,
 )
 
 HERE = Path(__file__).parent
-FAKE = [sys.executable, str(HERE / "fake_phonedriver.py")]
-ERRORS: List[Dict[str, Any]] = json.loads((HERE / ".." / ".." / "sdk" / "errors.json").read_text(encoding="utf-8"))["errors"]
+SHARED = HERE / ".." / ".." / "sdk"
+NODE = shutil.which("node") or "node"
+BIN = [NODE, str((SHARED / "fake-phonedriver.mjs").resolve())]
+ERRORS: List[Dict[str, Any]] = json.loads((SHARED / "errors.json").read_text(encoding="utf-8"))["errors"]
+WIRE: Dict[str, Any] = json.loads((SHARED / "wire.json").read_text(encoding="utf-8"))
+RESERVED = {"in", "as", "from", "type", "async", "await", "is", "not", "or", "and", "global"}
+CLEAN = ["PHONEDRIVER_DEVICE", "PHONEDRIVER_GUARD", "PHONEDRIVER_ASK", "PHONEDRIVER_FILES", "PHONEDRIVER_APP_SCOPE", "PHONEDRIVER_BIN"]
+
+
+@pytest.fixture(autouse=True)
+def clean(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in CLEAN:
+        monkeypatch.delenv(name, raising=False)
+
+
+def read_lines(path: str) -> List[Any]:
+    if not os.path.exists(path):
+        return []
+    return [json.loads(l) for l in Path(path).read_text(encoding="utf-8").splitlines() if l]
+
+
+class Fake:
+    def __init__(self, extra: Optional[Dict[str, str]] = None) -> None:
+        self.dir = tempfile.mkdtemp(prefix="pdsdk-")
+        socket = rf"\\.\pipe\{os.path.basename(self.dir)}" if sys.platform == "win32" else os.path.join(self.dir, "d.sock")
+        self.env = {
+            "PHONEDRIVER_SOCKET": socket,
+            "FAKE_LOG": os.path.join(self.dir, "log"),
+            "FAKE_ARGV": os.path.join(self.dir, "argv"),
+            "FAKE_PID": os.path.join(self.dir, "pid"),
+            **(extra or {}),
+        }
+        self.child: Optional["subprocess.Popen[bytes]"] = None
+
+    def serve(self) -> "Fake":
+        self.child = subprocess.Popen([*BIN, "serve"], env={**os.environ, **self.env})
+        deadline = time.monotonic() + 10
+        while not os.path.exists(self.env["FAKE_PID"]) or not self.listening():
+            assert time.monotonic() < deadline, "the fake daemon did not start"
+            time.sleep(0.01)
+        return self
+
+    def listening(self) -> bool:
+        path = self.env["PHONEDRIVER_SOCKET"]
+        if sys.platform == "win32":
+            return os.path.basename(path) in os.listdir("\\\\.\\pipe\\")
+        return os.path.exists(path)
+
+    def lines(self) -> List[Dict[str, Any]]:
+        return read_lines(self.env["FAKE_LOG"])
+
+    def sent(self) -> List[List[Any]]:
+        return [
+            [m["method"], {k: v for k, v in m["params"].items() if k != "session"}]
+            for m in self.lines()
+            if m.get("method") not in (None, "hello", "shutdown")
+        ]
+
+    def argv(self) -> List[List[str]]:
+        return read_lines(self.env["FAKE_ARGV"])
+
+    def stop(self) -> None:
+        if self.child:
+            self.child.kill()
+            self.child.wait()
+        elif os.path.exists(self.env["FAKE_PID"]):
+            try:
+                os.kill(int(Path(self.env["FAKE_PID"]).read_text()), 9)
+            except OSError:
+                pass
+        shutil.rmtree(self.dir, ignore_errors=True)
 
 
 @pytest.fixture
-def logged(tmp_path: Path) -> Iterator[Phone]:
-    log = tmp_path / "log"
-    p = Phone("android:emulator-5554", bin=FAKE, env={"FAKE_LOG": str(log)})
-    p.log_path = log  # type: ignore[attr-defined]
+def fakes() -> Iterator[Any]:
+    made: List[Tuple[Fake, List[Phone]]] = []
+
+    def phone(extra: Optional[Dict[str, str]] = None, **options: Any) -> Tuple[Phone, Fake]:
+        at = Fake(extra).serve()
+        made.append((at, []))
+        p = Phone("fake:1", bin=BIN, env=at.env, **options)
+        made[-1][1].append(p)
+        return p, at
+
+    yield phone
+    for at, phones in made:
+        for p in phones:
+            p.close()
+        at.stop()
+
+
+@pytest.fixture(scope="module")
+def wired() -> Iterator[Tuple[Phone, Fake]]:
+    saved = {k: os.environ.pop(k) for k in CLEAN if k in os.environ}
+    at = Fake().serve()
+    p = Phone(WIRE["device"], bin=BIN, env=at.env)
+    yield p, at
+    p.close()
+    at.stop()
+    os.environ.update(saved)
+
+
+def py(name: str) -> str:
+    return f"{name}_" if name in RESERVED and name != "type" else name
+
+
+@pytest.mark.parametrize("case", WIRE["cases"], ids=[f"{i}-{c['verb']}" for i, c in enumerate(WIRE["cases"])])
+def test_each_verb_sends_the_daemon_what_the_table_says(wired: Tuple[Phone, Fake], case: Dict[str, Any]) -> None:
+    phone, at = wired
+    mark = len(at.sent())
+    getattr(phone, case["verb"])(*case["args"], **{py(k): v for k, v in case["options"].items()})
+    sent = at.sent()[mark:]
+    for _, params in sent:
+        if params.get("folder") == os.getcwd():
+            params["folder"] = "$CWD"
+    assert sent == case["sends"]
+
+
+def test_every_verb_of_the_table_has_a_case_but_the_ones_the_cli_does() -> None:
+    assert sorted(set(SPECS) - {c["verb"] for c in WIRE["cases"]}) == ["assert_pixels", "replay"]
+
+
+def test_a_snapshot_has_its_elements_whole_and_its_text(fakes: Any) -> None:
+    phone, _ = fakes()
+    shot = phone.snapshot()
+    assert '@e1 button "Sign in"' in shot.text
+    e = shot.elements[1]
+    assert (e.ref, e.role, e.label, e.value, e.hint, e.id) == ("@e2", "textbox", "Email", "ada@example.com", None, "dev.app:id/email_box")
+    assert (e.bounds.x, e.bounds.y, e.bounds.w, e.bounds.h) == (0, 200, 360, 60)
+    assert (e.state, e.actions, e.source) == (("enabled", "focused"), ("tap", "edit"), "tree")
+    assert shot.elements[2].source == "ocr"
+
+
+@pytest.mark.parametrize(
+    "query, refs",
+    [("sign", ["@e1"]), ("EMAIL_BOX", ["@e2"]), ("night", ["@e3"]), ("ada@", ["@e2"]), ("sign|dark", ["@e1", "@e3"]), ("switch", ["@e3"]), ("nothing", [])],
+)
+def test_find_is_what_the_daemons_find_keeps(fakes: Any, query: str, refs: List[str]) -> None:
+    phone, _ = fakes()
+    assert [e.ref for e in phone.find(query)] == refs
+
+
+def test_check_gives_the_readings_fields_and_raises_when_equals_differs(fakes: Any) -> None:
+    phone, _ = fakes()
+    reading = phone.check("Total", equals="€24.99")
+    assert (reading.label, reading.value, reading.shown) == ("Total", "€24.99", True)
+    assert phone.check("Heading").value is None
+    with pytest.raises(NotAsExpected) as e:
+        phone.check("Total", equals="€1.00")
+    assert (e.value.code, e.value.data["expected"]) == (-32027, "€1.00")
+
+
+def test_devices_apps_logs_and_shell_are_objects(fakes: Any) -> None:
+    phone, _ = fakes()
+    devices = phone.devices()
+    assert (devices.devices[0].id, devices.devices[0].leased_by, devices.devices[0].lease_idle_s) == ("android:emulator-5554", "other", 4)
+    assert devices.text.startswith("android:emulator-5554  Pixel  Android 17")
+    assert [(a.name, a.id) for a in phone.apps().apps] == [("Testbed", "dev.phonedriver.testbed")]
+    logs = phone.logs()
+    assert (logs.app, logs.output, logs.omitted, logs.crash) == ("dev.phonedriver.testbed", "line one\nline two", 3, "java.lang.Boom")
+    ran = phone.shell("false")
+    assert (ran.exit, ran.stdout, ran.stderr, ran.timed_out, ran.ms) == (2, "out", "bad", False, 7)
+    assert "exit 2" in ran.text
+
+
+def test_an_actions_text_is_its_summary_and_the_screen_and_its_data_is_the_daemons(fakes: Any) -> None:
+    phone, _ = fakes()
+    reply = phone.tap("Sign in")
+    assert reply.text.startswith("ok tap ")
+    assert reply.text.endswith(' · verified\n@e1 button "Sign in"')
+    assert reply.data["verified"] is True
+    assert "Sign in" in reply
+    assert phone.perf().data == {"measured": 4, "unmeasured": 0, "notable": []}
+    assert "Hello" in phone.snapshot(page=True).text
+    assert "Mail: hello" in phone.snapshot(notifications=True).text
+    assert (phone.resume().text, phone.resume().data) == ("ok", {})
+
+
+def test_a_screenshot_has_the_png_and_the_size_and_saves(fakes: Any) -> None:
+    phone, at = fakes()
+    shot = phone.screenshot(marks=True)
+    assert isinstance(shot, Screenshot)
+    assert (shot.png, shot.width, shot.height, shot.text) == (b"not really a png", 360, 800, "360x800 at scale 1")
+    shot.save(os.path.join(at.dir, "a.png"))
+    assert Path(at.dir, "a.png").read_bytes() == b"not really a png"
+
+
+def test_a_batch_that_stops_raises_the_failed_steps_own_error(fakes: Any) -> None:
+    phone, _ = fakes()
+    assert len(phone.batch([{"tool": "press", "key": "back"}]).steps) == 1
+    with pytest.raises(NotFound) as e:
+        phone.batch([{"tool": "press", "key": "back"}, {"tool": "tap", "target": "Missing"}])
+    assert (e.value.data["step"], e.value.screen) == (2, "screen after")
+    with pytest.raises(NotSettled) as stopped:
+        phone.set({"Stuck": "x"})
+    assert "set" in stopped.value.data
+
+
+def test_what_a_step_may_not_carry_is_refused_before_anything_is_sent(fakes: Any) -> None:
+    phone, at = fakes()
+    for step in [{"tool": "tap", "target": "a", "device": "x"}, {"tool": "tap", "target": "a", "autonomous": True}, {"tool": "fly"}, {"target": "a"}]:
+        with pytest.raises(PhonedriverError):
+            phone.batch([step])
+    with pytest.raises(PhonedriverError):
+        phone.set({"1,2": "x"})
+    with pytest.raises(PhonedriverError):
+        phone.swipe(to="@e1")
+    assert at.sent() == []
+
+
+@pytest.fixture(scope="module")
+def refusing() -> Iterator[Phone]:
+    at = Fake().serve()
+    p = Phone(bin=BIN, env=at.env)
     yield p
     p.close()
+    at.stop()
 
 
-def sent(p: Phone) -> List[Dict[str, Any]]:
-    lines = Path(p.log_path).read_text(encoding="utf-8").splitlines()  # type: ignore[attr-defined]
-    return [json.loads(l)["params"] for l in lines if json.loads(l).get("method") == "tools/call"]
-
-
-def test_tap_sends_its_target_and_options_by_their_wire_names_with_the_device(logged: Phone) -> None:
-    reply = logged.tap("Sign in", count=2, role="button")
-    assert reply.text.startswith("ok tap")
-    assert sent(logged)[-1] == {
-        "name": "tap",
-        "arguments": {"target": "Sign in", "count": 2, "role": "button", "device": "android:emulator-5554"},
-    }
-
-
-def test_a_python_keyword_option_is_sent_under_its_wire_name(logged: Phone) -> None:
-    logged.scroll("down", in_="@e4", until="Done")
-    assert sent(logged)[-1]["arguments"] == {"direction": "down", "in": "@e4", "until": "Done", "device": "android:emulator-5554"}
-
-
-def test_find_returns_parsed_elements(logged: Phone) -> None:
-    assert [(e.ref, e.role, e.label) for e in logged.find("sign")] == [("@e1", "button", "Sign in")]
-
-
-def test_back_is_the_back_key(logged: Phone) -> None:
-    logged.back()
-    assert sent(logged)[-1]["arguments"] == {"key": "back", "device": "android:emulator-5554"}
-
-
-def test_check_reads_a_value_and_raises_not_as_expected_with_the_reading(logged: Phone) -> None:
-    assert logged.check("Total", equals="€24.99").value == "€24.99"
-    with pytest.raises(NotAsExpected) as e:
-        logged.check("Total", equals="€1.00")
-    assert (e.value.kind, e.value.code, e.value.data["expected"]) == ("not_as_expected", -32027, "€1.00")
-    assert sent(logged)[-1]["arguments"]["steps"] == [{"tool": "check", "target": "Total", "equals": "€1.00"}]
-
-
-def test_check_as_is_sent_as_as(logged: Phone) -> None:
-    assert logged.check("Total", as_="grand total").text.endswith("· grand total")
-    assert sent(logged)[-1]["arguments"]["steps"] == [{"tool": "check", "target": "Total", "as": "grand total"}]
-
-
-def test_set_takes_a_map_or_a_list(logged: Phone) -> None:
-    logged.set({"Name": "Ada"})
-    assert sent(logged)[-1]["arguments"]["fields"] == [{"field": "Name", "value": "Ada"}]
-    logged.set([{"field": "Pin", "value": "1234", "secret": True}])
-    assert sent(logged)[-1]["arguments"]["fields"] == [{"field": "Pin", "value": "1234", "secret": True}]
-
-
-def test_screenshot_gives_the_png_and_the_size_line(logged: Phone) -> None:
-    shot = logged.screenshot(marks=True)
-    assert shot.png == b"not really a png"
-    assert shot.text == "360x800 at scale 1"
-
-
-ASSERTS = [
-    (lambda p: p.assert_text("Order placed", timeout_ms=0), {"that": "text", "text": "Order placed", "timeout_ms": 0}),
-    (lambda p: p.assert_no_text("Error"), {"that": "no-text", "text": "Error"}),
-    (lambda p: p.assert_value("Total", "€24.99", timeout_ms=100), {"that": "value", "target": "Total", "equals": "€24.99", "timeout_ms": 100}),
-    (lambda p: p.assert_screen("Cart"), {"that": "screen", "text": "Cart"}),
-    (
-        lambda p: p.assert_pixels("home.png", region="0,40,80,80", tolerance=1.5, update=True),
-        {"that": "pixels", "baseline": "home.png", "region": "0,40,80,80", "tolerance": 1.5, "update": True},
-    ),
-    (lambda p: p.assert_audit(), {"that": "audit"}),
-    (lambda p: p.assert_net_clean(), {"that": "net-clean"}),
-    (lambda p: p.assert_net_seen("/api/cart", timeout_ms=1000), {"that": "net-seen", "text": "/api/cart", "timeout_ms": 1000}),
-]
-
-
-@pytest.mark.parametrize("run, step", ASSERTS, ids=[s["that"] for _, s in ASSERTS])
-def test_each_assert_is_one_batch_step_with_its_own_time_limit(logged: Phone, run: Any, step: Dict[str, Any]) -> None:
-    assert f"asserted {step['that']}" in run(logged).text
-    assert sent(logged)[-1] == {"name": "batch", "arguments": {"steps": [{"tool": "assert", **step}], "device": "android:emulator-5554"}}
-
-
-def test_an_assert_that_does_not_hold_raises_assert_failed_with_what_it_saw(logged: Phone) -> None:
-    with pytest.raises(AssertionError) as caught:
-        logged.assert_text("Receipt")
-    e = caught.value
-    assert isinstance(e, AssertFailed)
-    assert (e.kind, e.code) == ("assert_failed", -32032)
-    assert {k: e.data[k] for k in ("kind", "expected", "actual", "waited_ms")} == {
-        "kind": "text", "expected": '"Receipt" on the screen', "actual": '"Cart"', "waited_ms": 5000,
-    }
-
-
-@pytest.mark.parametrize("kind", ERRORS, ids=[e["name"] for e in ERRORS])
-def test_every_refusal_kind_is_its_own_class_with_code_hint_and_screen(kind: Dict[str, Any]) -> None:
-    with with_phone(bin=FAKE) as phone:
-        with pytest.raises(PhonedriverError) as caught:
-            phone.tap(f"refuse:{kind['name']}")
+@pytest.mark.parametrize("kind", [e for e in ERRORS if e["code"] is not None], ids=[e["name"] for e in ERRORS if e["code"] is not None])
+def test_every_refusal_kind_is_its_own_class_with_code_hint_and_screen(refusing: Phone, kind: Dict[str, Any]) -> None:
+    with pytest.raises(PhonedriverError) as caught:
+        refusing.tap(f"refuse:{kind['name']}")
     err = caught.value
     assert isinstance(err, ERROR_CLASSES[kind["name"]])
-    assert (err.kind, err.code) == (kind["name"], kind["code"])
+    assert (err.kind, err.code, err.reason) == (kind["name"], kind["code"], f"{kind['name']} message")
     assert err.hint is not None and err.hint.startswith(f"{kind['name']} hint")
     assert ("pass `device` to connect()" in err.hint) == (kind["name"] in ("ambiguous_device", "no_device"))
     assert err.screen == f"screen of {kind['name']}"
     assert f"hint: {kind['name']} hint" in str(err)
 
 
-def test_an_assertion_failure_is_a_python_assertion_error() -> None:
+def test_an_assert_that_does_not_hold_is_an_assertion_error(refusing: Phone) -> None:
     assert issubclass(AssertFailed, AssertionError)
+    with pytest.raises(AssertionError) as caught:
+        refusing.assert_text("Receipt")
+    assert isinstance(caught.value, AssertFailed)
+    assert caught.value.data["actual"] == '"Cart"'
 
 
-def test_a_typed_secret_is_in_no_reply_no_error_and_no_exception_text() -> None:
+def test_a_typed_secret_is_in_no_reply_and_no_error(fakes: Any) -> None:
+    phone, _ = fakes()
     secret = "hunter2-hunter2"
     seen: List[str] = []
-    with with_phone(bin=FAKE) as phone:
-        seen.append(repr(vars(phone.type(secret, into="Password", secret=True))))
-        seen.append(repr(vars(phone.set([{"field": "Password", "value": secret, "secret": True}]))))
+    seen.append(repr(vars(phone.type(secret, into="Password", secret=True))))
+    seen.append(repr(vars(phone.set([{"field": "Password", "value": secret, "secret": True}]))))
+    seen.append(repr(vars(phone.shell(f"echo {secret}", secret=True))))
+    refused: List[Callable[[], object]] = [
+        lambda: phone.type(secret, into="refuse:secret_field", secret=True),
+        lambda: phone.batch([{"tool": "type", "text": secret, "secret": True, "device": "x"}]),
+    ]
+    for bad in refused:
         with pytest.raises(PhonedriverError) as e:
-            phone.type(secret, into="refuse:secret_field", secret=True)
+            bad()
         seen += [str(e.value), repr(e.value), repr(vars(e.value))]
+    assert len(seen) == 9
     assert all(secret not in s for s in seen), seen
 
 
-def test_a_missing_binary_is_a_server_error_that_says_what_to_do() -> None:
-    with pytest.raises(ServerError, match="pass `bin`"):
-        connect(bin="phonedriver-that-is-not-here")
-
-
-def test_a_start_slower_than_the_call_timeout_connects_and_only_the_hung_call_times_out() -> None:
-    with with_phone(bin=FAKE, call_timeout=0.3, env={"FAKE_START_MS": "1000"}) as phone:
-        with pytest.raises(ServerError, match="tools/call got no answer in 0.3 s"):
-            phone.call("hang")
-
-
-def test_a_connect_that_fails_leaves_no_server_running(monkeypatch: pytest.MonkeyPatch) -> None:
-    started: List["subprocess.Popen[str]"] = []
-
-    class Kept(subprocess.Popen):  # type: ignore[type-arg]
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            super().__init__(*args, **kwargs)
-            started.append(self)
-
-    monkeypatch.setattr(subprocess, "Popen", Kept)
-    with pytest.raises(ServerError, match="not today"):
-        connect(bin=FAKE, env={"FAKE_INIT_ERROR": "1"})
-    alive = started[0].poll() is None
-    if alive:
-        started[0].kill()
-    assert not alive, "the server of the failed connect is still running"
-
-
-def test_a_server_that_exits_mid_call_fails_the_call_and_the_next() -> None:
-    with with_phone(bin=FAKE) as phone:
+def test_hello_names_an_agents_client_with_a_session_close_releases_before_it_hangs_up() -> None:
+    at = Fake().serve()
+    try:
+        phone = Phone.connect("fake:1", bin=BIN, env=at.env)
+        phone.tap("A")
+        phone.close()
+        phone.close()
+        hello, tap, release = [l for l in at.lines() if "method" in l]
+        session = hello["params"]["session"]
+        assert hello["params"] == {"version": "0.2.0", "client": "mcp", "progress": False, "session": session, "app_scope": ""}
+        assert session.startswith(f"sdk-{os.getpid()}-")
+        assert (tap["params"]["session"], release["method"], release["params"]) == (session, "release", {"session": session})
+        time.sleep(0.2)
+        assert any(l.get("closed") for l in at.lines())
         with pytest.raises(ServerError):
-            phone.call("die")
-        with pytest.raises(ServerError):
-            phone.tap("x")
+            phone.tap("B")
+    finally:
+        at.stop()
 
 
-def test_an_answer_written_just_before_the_server_exits_is_still_delivered() -> None:
-    with with_phone(bin=FAKE) as phone:
-        assert phone.call("answer_then_die").text == "last words"
-        with pytest.raises(ServerError):
-            phone.tap("x")
+def test_close_leaks_no_descriptor_and_starts_no_thread(fakes: Any) -> None:
+    _, at = fakes()
+    threads = threading.active_count()
+
+    def count() -> int:
+        return len(os.listdir("/dev/fd")) if sys.platform != "win32" else 0
+
+    before = count()
+    for _ in range(20):
+        with with_phone(bin=BIN, env=at.env) as phone:
+            phone.tap("A")
+    assert (count(), threading.active_count()) == (before, threads)
 
 
-def test_a_call_the_server_never_answers_fails_after_the_timeout() -> None:
-    with with_phone(bin=FAKE, call_timeout=0.3) as phone:
-        with pytest.raises(ServerError, match="no answer"):
-            phone.call("hang")
+def test_the_guards_environment_is_the_agents(fakes: Any) -> None:
+    phone, at = fakes({"PHONEDRIVER_ASK": "send, delete"})
+    phone.tap("A")
+    assert at.sent()[-1][1]["ask"] == ["send", "delete"]
+    phone, at = fakes({"PHONEDRIVER_GUARD": "off"})
+    phone.tap("A")
+    phone.shell("id")
+    assert (at.sent()[0][1]["approval"], at.sent()[1][1]["force"]) == ("autonomous", True)
+    phone, at = fakes({"PHONEDRIVER_ASK": "sned"})
+    with pytest.raises(PhonedriverError, match="PHONEDRIVER_ASK"):
+        phone.tap("A")
+    assert at.sent() == []
+    phone, at = fakes({"PHONEDRIVER_APP_SCOPE": " com.b, com.a ,com.b"})
+    assert at.lines()[0]["params"]["app_scope"] == "com.a,com.b"
+
+
+def test_with_no_daemon_listening_the_binary_starts_one() -> None:
+    at = Fake()
+    try:
+        with with_phone(bin=BIN, env=at.env) as phone:
+            phone.tap("A")
+        assert at.argv()[0][:2] == ["expect", "--session"]
+    finally:
+        at.stop()
+
+
+def test_a_binary_that_is_missing_or_cannot_start_the_daemon_is_a_server_error() -> None:
+    at = Fake({"FAKE_NO_DAEMON": "1"})
+    try:
+        with pytest.raises(ServerError, match="pass `bin`"):
+            connect(bin="phonedriver-that-is-not-here", env=at.env)
+        with pytest.raises(ServerError, match="the daemon did not start"):
+            connect(bin=BIN, env=at.env)
+    finally:
+        at.stop()
+
+
+def test_a_daemon_of_the_binarys_version_is_joined_at_that_version(fakes: Any) -> None:
+    _, at = fakes({"FAKE_VERSION": "0.2.7"})
+    assert [l["params"]["version"] for l in at.lines() if l.get("method") == "hello"] == ["0.2.0", "0.2.7"]
+
+
+def test_a_hello_the_daemon_refuses_is_raised_as_it_is() -> None:
+    at = Fake({"FAKE_HELLO_ERROR": "1"}).serve()
+    try:
+        with pytest.raises(PhonedriverError) as e:
+            connect(bin=BIN, env=at.env)
+        assert e.value.kind == "scope_mismatch"
+    finally:
+        at.stop()
+
+
+def test_a_call_that_times_out_is_dropped_and_its_late_answer_is_not_the_next_calls(fakes: Any) -> None:
+    phone, _ = fakes(call_timeout=0.2)
+    with pytest.raises(ServerError, match="slow got no answer in 0.2 s"):
+        phone.call("slow", {"ms": 300})
+    assert phone.tap("A").text.startswith("ok tap")
+    time.sleep(0.2)
+    assert '"B"' in phone.tap("B").text
+    with pytest.raises(ServerError, match="no answer"):
+        phone.call("hang")
+
+
+def test_calls_from_several_threads_run_one_at_a_time(fakes: Any) -> None:
+    phone, at = fakes()
+    threads = [threading.Thread(target=phone.tap, args=(name,)) for name in "ABCDEF"]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(p["action"]["target"]["text"] for _, p in at.sent()) == list("ABCDEF")
+
+
+def test_a_daemon_that_goes_away_fails_the_call_and_the_next(fakes: Any) -> None:
+    phone, _ = fakes()
+    with pytest.raises(ServerError):
+        phone.call("die")
+    with pytest.raises(ServerError):
+        phone.tap("x")
+
+
+def test_an_answer_written_just_before_the_daemon_goes_is_still_delivered(fakes: Any) -> None:
+    phone, _ = fakes()
+    assert phone.call("answer_then_die").text == "ok last words"
+
+
+def test_replay_save_a_launch_path_and_a_pixel_assert_run_the_binary_in_this_session(fakes: Any) -> None:
+    phone, at = fakes()
+    ran = phone.replay("flow.steps", from_=2, vars={"a": "1"}, any_build=True, screens="kept", as_={"bob": "sim:x"}, expect=["alerts:allow"])
+    assert ran.text.startswith("ok replay ran")
+    phone.replay("flow.steps", save=True)
+    phone.launch("Testbed", path="cart", vars={"n": "2"}, restart=True)
+    kept = phone.assert_pixels("home.png", region="0,40,80,80", tolerance=1.5, update=True)
+    assert (kept.text, kept.data["ok"]) == ("ok kept the screen as home.png", True)
+    tail = ["--session", phone.session, "--device", "fake:1"]
+    assert at.argv() == [
+        ["replay", "flow.steps", "--from", "2", "--var", "a=1", "--any-build", "--screens", "kept", "--as", "bob=sim:x", "--expect", "alerts:allow", *tail],
+        ["save", "flow.steps", *tail],
+        ["launch", "Testbed", "--path", "cart", "--var", "n=2", "--restart", *tail],
+        ["assert", "pixels", "home.png", "--region", "0,40,80,80", "--tolerance", "1.5", "--update", "--json", *tail],
+    ]
+
+
+def test_a_call_that_names_its_own_device_runs_the_binary_on_that_one(fakes: Any) -> None:
+    phone, at = fakes()
+    phone.call("replay", {"file": "flow.steps", "device": "fake:9"})
+    phone.call("launch", {"app": "Testbed", "path": "cart", "device": "fake:9"})
+    assert [a[-2:] for a in at.argv()] == [["--device", "fake:9"], ["--device", "fake:9"]]
+    phone.screenshot()
+    with pytest.raises(PhonedriverError, match="needs an earlier screenshot"):
+        phone.call("screenshot", {"compare": True, "device": "fake:9"})
+
+
+def test_a_command_that_fails_is_raised_by_its_exit_code_with_what_it_said(fakes: Any) -> None:
+    phone, _ = fakes()
+    with pytest.raises(AssertFailed) as e:
+        phone.replay("fail6.steps")
+    assert (e.value.hint, "did not pass" in e.value.reason) == ("look at it", True)
+    with pytest.raises(NeedsApproval):
+        phone.replay("fail5.steps")
+    with pytest.raises(NeedsUser):
+        phone.replay("fail3.steps")
+    with pytest.raises(PhonedriverError) as failed:
+        phone.replay("fail1.steps")
+    assert failed.value.kind == "failed"
+    with pytest.raises(AssertFailed) as pixels:
+        phone.assert_pixels("fail6.png")
+    assert pixels.value.data["actual"] == "differs"
+
+
+def test_screenshot_compare_needs_a_shot_then_compares_the_two_on_this_machine(fakes: Any) -> None:
+    phone, at = fakes()
+    with pytest.raises(PhonedriverError, match="needs an earlier screenshot"):
+        phone.screenshot(compare=True)
+    assert '~ "Save" → "Saved"' in phone.screenshot(compare=True).text
+    assert at.argv()[-1][0] == "compare"
+    assert at.sent()[-1][0] == "mask"
+    assert not os.path.exists(at.argv()[-1][1]), "the pictures are removed"
+
+
+def test_the_sockets_path_is_the_daemons() -> None:
+    assert socket_path({"PHONEDRIVER_SOCKET": "/x/y.sock"}) == "/x/y.sock"
+    if sys.platform == "win32":
+        assert socket_path({"USERNAME": "ada"}) == r"\\.\pipe\phonedriver-ada"
+        assert socket_path({"USERNAME": "ada", "PHONEDRIVER_HOME": r"C:\pd"}).startswith(r"\\.\pipe\phonedriver-ada-")
+    else:
+        assert socket_path({"HOME": "/home/ada"}) == "/home/ada/.phonedriver/run/daemon.sock"
+        assert socket_path({"HOME": "/home/ada", "XDG_RUNTIME_DIR": "/run/user/1"}) == "/run/user/1/phonedriver/daemon.sock"
+        assert socket_path({"HOME": "/home/ada", "XDG_RUNTIME_DIR": "/run/user/1", "PHONEDRIVER_HOME": "/pd"}) == "/pd/run/daemon.sock"
+        long = socket_path({"USER": "ada", "PHONEDRIVER_HOME": "/" + "x" * 120, "TMPDIR": "/tmp/t"})
+        assert long.startswith("/tmp/t/phonedriver-") and long.endswith("/daemon.sock")

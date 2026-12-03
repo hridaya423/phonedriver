@@ -3,12 +3,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const JSON_TYPE = { string: "string", int: "integer", number: "number", bool: "boolean", "string[]": "array", map: "object", fields: "array" };
+const JSON_TYPE = { string: "string", int: "integer", number: "number", bool: "boolean", "string[]": "array", map: "object", fields: "array", steps: "array" };
 
 export function compare(verbs, tools) {
   const problems = [];
   const wrapped = new Map();
   for (const v of verbs.verbs) {
+    if (!v.tool) continue;
     const tool = v.step ? "batch" : v.tool;
     const entry = wrapped.get(tool) ?? { names: new Set(), types: new Map(), required: new Set() };
     wrapped.set(tool, entry);
@@ -27,7 +28,7 @@ export function compare(verbs, tools) {
       entry.types.set(wire, p.type);
       if (!p.optional) entry.required.add(wire);
     }
-    for (const o of v.options) {
+    for (const o of v.options.filter((o) => !o.sdk_only)) {
       entry.names.add(o.name);
       entry.types.set(o.name, o.type);
     }

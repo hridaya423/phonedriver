@@ -5,10 +5,9 @@ export interface ErrorInit {
   hint?: string | null;
   screen?: string | null;
   data?: Record<string, unknown>;
-  text?: string;
 }
 
-/** Everything the server or the SDK refuses with. `code` is the JSON-RPC code of protocol.md, `kind` its name. */
+/** Everything the daemon or the SDK refuses with. `code` is the JSON-RPC code of protocol.md, `kind` its name. */
 export class PhonedriverError extends Error {
   readonly code: number | null;
   readonly kind: string;
@@ -18,7 +17,7 @@ export class PhonedriverError extends Error {
   readonly data: Record<string, unknown>;
 
   constructor(init: ErrorInit) {
-    super(init.text ?? messageOf(init));
+    super(messageOf(init));
     this.name = "PhonedriverError";
     this.code = init.code ?? null;
     this.kind = init.kind;
@@ -32,11 +31,11 @@ export class PhonedriverError extends Error {
 function messageOf(init: ErrorInit): string {
   let text = init.reason;
   if (init.hint) text += `\nhint: ${init.hint}`;
-  if (init.screen) text += `\nscreen now:\n${init.screen}`;
+  if (init.screen) text += `\nscreen now, against what you last saw:\n${init.screen}`;
   return text;
 }
 
-/** `phonedriver mcp` could not be started or went away. */
+/** The daemon or the binary could not be started, reached, or answered nothing. */
 export class ServerError extends PhonedriverError {
   constructor(reason: string) {
     super({ kind: "server", reason });

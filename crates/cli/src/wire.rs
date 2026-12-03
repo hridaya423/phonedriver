@@ -1160,6 +1160,9 @@ pub struct ShellParams {
     pub force: bool,
     #[serde(default)]
     pub secret: bool,
+    /// Also reply with the kept lines of each stream apart, as `stdout` and `stderr`.
+    #[serde(default)]
+    pub streams: bool,
 }
 
 impl std::fmt::Debug for ShellParams {
@@ -1172,6 +1175,11 @@ impl std::fmt::Debug for ShellParams {
 pub struct ShellResult {
     pub exit: i32,
     pub output: String,
+    /// Set when the call asked for `streams`.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub stdout: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub stderr: Option<String>,
     pub omitted: usize,
     pub timed_out: bool,
     pub ms: u32,

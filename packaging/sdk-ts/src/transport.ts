@@ -1,186 +1,235 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import type { Socket } from "node:net";
+import { run, type Binary } from "./cli.js";
 import { PhonedriverError, ServerError } from "./errors.js";
 import { ERROR_CLASSES, ERROR_CODES } from "./generated.js";
-import { Reply } from "./results.js";
+import { dial, socketPath } from "./socket.js";
 
-export interface TransportOptions {
-  bin?: string | string[];
-  env?: Record<string, string | undefined>;
-  cwd?: string;
-  callTimeoutMs?: number;
+export const VERSION = "0.2.0";
+
+const START_TIMEOUT_MS = 30_000;
+const READY_WAIT_MS = 3000;
+const RELEASE_TIMEOUT_MS = 5000;
+const VERSION_MISMATCH = -32010;
+const NAME_THE_DEVICE = new Set(["ambiguous_device", "no_device"]);
+const DEVICE_HINT = "In the SDK, pass `device` to connect() or set PHONEDRIVER_DEVICE.";
+
+export interface RpcError {
+  code?: number;
+  message?: string;
+  data?: Record<string, unknown> | null;
+}
+
+/** The typed error for what the daemon refused with. */
+export function refusal(error: RpcError, extra: Record<string, unknown> = {}, screenNow?: string): PhonedriverError {
+  const { code_name, hint, screen, ...data } = error.data ?? {};
+  const kind = (code_name as string | undefined) ?? ERROR_CODES[error.code ?? 0] ?? "failed";
+  const Class = ERROR_CLASSES[kind] ?? PhonedriverError;
+  const sdk = NAME_THE_DEVICE.has(kind) ? DEVICE_HINT : "";
+  return new Class({
+    code: error.code,
+    kind,
+    reason: error.message ?? kind,
+    hint: [hint as string | undefined, sdk].filter(Boolean).join("\n") || null,
+    screen: screenNow || (screen as string | undefined) || null,
+    data: { ...data, ...extra },
+  });
+}
+
+class Refused extends Error {
+  constructor(readonly error: RpcError) {
+    super(error.message);
+  }
 }
 
 interface Pending {
   resolve(value: unknown): void;
   reject(error: Error): void;
-  timer?: NodeJS.Timeout;
+  timer: NodeJS.Timeout;
 }
 
-interface Meta {
-  code?: number | null;
-  name?: string | null;
-  message?: string;
-  hint?: string | null;
-  screen?: string | null;
-  data?: Record<string, unknown>;
-}
-
-const STDERR_KEPT = 4000;
-// A start is not a call: with a 200 ms call limit a loaded Windows host failed `initialize`.
-const START_TIMEOUT_MS = 30_000;
-const NAME_THE_DEVICE = new Set(["ambiguous_device", "no_device"]);
-const DEVICE_HINT = "In the SDK, pass `device` to connect() or set PHONEDRIVER_DEVICE.";
-
-/** One `phonedriver mcp` child, spoken to in MCP's JSON-RPC lines over stdio. Calls run one at a time, as the server asks. */
-export class Transport {
-  private readonly child: ChildProcess;
+class Connection {
   private readonly pending = new Map<number, Pending>();
+  private readonly overdue = new Set<number>();
   private next = 1;
-  private buffer = "";
-  private stderr = "";
-  private queue: Promise<unknown> = Promise.resolve();
-  private closed: Error | null = null;
-  private readonly callTimeoutMs: number;
+  private parts: string[] = [];
+  private gone: Error | null = null;
 
-  private constructor(child: ChildProcess, options: TransportOptions) {
-    this.child = child;
-    this.callTimeoutMs = options.callTimeoutMs ?? 300_000;
-    child.stdout!.setEncoding("utf8");
-    child.stdout!.on("data", (chunk: string) => this.onData(chunk));
-    child.stderr!.setEncoding("utf8");
-    child.stderr!.on("data", (chunk: string) => {
-      this.stderr = (this.stderr + chunk).slice(-STDERR_KEPT);
-    });
-    child.on("error", (e: NodeJS.ErrnoException) => {
-      this.fail(new ServerError(e.code === "ENOENT" ? `${child.spawnargs[0]} was not found: install phonedriver or pass \`bin\` (or set PHONEDRIVER_BIN)` : `could not start ${child.spawnargs[0]}: ${e.message}`));
-    });
-    child.on("close", (code, signal) => {
-      const tail = this.stderr.trim();
-      this.fail(new ServerError(`phonedriver mcp exited (${signal ?? `code ${code}`})${tail ? `: ${tail}` : ""}`));
-    });
+  constructor(private readonly socket: Socket) {
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk: string) => this.read(chunk));
+    socket.on("error", (e) => this.fail(new ServerError(`lost the daemon: ${e.message}`)));
+    socket.on("close", () => this.fail(new ServerError("the daemon closed the connection")));
   }
 
-  static async start(options: TransportOptions = {}): Promise<Transport> {
-    const [bin, ...lead] = [options.bin ?? process.env.PHONEDRIVER_BIN ?? "phonedriver"].flat() as [string, ...string[]];
-    const child = spawn(bin, [...lead, "mcp"], {
-      stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, ...options.env },
-      cwd: options.cwd,
-      windowsHide: true,
-    });
-    const transport = new Transport(child, options);
-    try {
-      await transport.request(
-        "initialize",
-        { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "phonedriver-sdk", version: "0.1.0" } },
-        Math.max(transport.callTimeoutMs, START_TIMEOUT_MS),
-      );
-      transport.notify("notifications/initialized");
-    } catch (e) {
-      await transport.close();
-      throw e;
+  /** A call is still running at the daemon, which runs the calls of a connection one at a time. */
+  get busy(): boolean {
+    return this.pending.size > 0 || this.overdue.size > 0;
+  }
+
+  private read(chunk: string): void {
+    let start = 0;
+    for (let end = chunk.indexOf("\n"); end >= 0; end = chunk.indexOf("\n", start)) {
+      this.parts.push(chunk.slice(start, end));
+      this.line(this.parts.join(""));
+      this.parts = [];
+      start = end + 1;
     }
-    return transport;
+    this.parts.push(chunk.slice(start));
+  }
+
+  private line(line: string): void {
+    let message: { id?: number; result?: unknown; error?: RpcError };
+    try {
+      message = JSON.parse(line);
+    } catch {
+      this.fail(new ServerError("the daemon sent a line that is not JSON"));
+      this.socket.destroy();
+      return;
+    }
+    if (typeof message.id !== "number") return;
+    this.overdue.delete(message.id);
+    const p = this.pending.get(message.id);
+    if (!p) return;
+    this.pending.delete(message.id);
+    clearTimeout(p.timer);
+    if (message.error) p.reject(new Refused(message.error));
+    else p.resolve(message.result);
   }
 
   private fail(error: Error): void {
-    if (this.closed) return;
-    this.closed = error;
+    this.gone ??= error;
     for (const p of this.pending.values()) {
-      if (p.timer) clearTimeout(p.timer);
-      p.reject(error);
+      clearTimeout(p.timer);
+      p.reject(this.gone);
     }
     this.pending.clear();
   }
 
-  private onData(chunk: string): void {
-    this.buffer += chunk;
-    for (let i = this.buffer.indexOf("\n"); i >= 0; i = this.buffer.indexOf("\n")) {
-      const line = this.buffer.slice(0, i).trim();
-      this.buffer = this.buffer.slice(i + 1);
-      if (!line) continue;
-      let message: { id?: number; result?: unknown; error?: { message?: string } };
-      try {
-        message = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (typeof message.id !== "number") continue;
-      const p = this.pending.get(message.id);
-      if (!p) continue;
-      this.pending.delete(message.id);
-      if (p.timer) clearTimeout(p.timer);
-      if (message.error) p.reject(new ServerError(`the server answered with a protocol error: ${message.error.message ?? "unknown"}`));
-      else p.resolve(message.result);
-    }
-  }
-
-  private send(message: object): void {
-    if (this.closed) throw this.closed;
-    this.child.stdin!.write(JSON.stringify(message) + "\n");
-  }
-
-  private notify(method: string): void {
-    this.send({ jsonrpc: "2.0", method });
-  }
-
-  private request(method: string, params: object, timeoutMs = this.callTimeoutMs): Promise<unknown> {
+  request(method: string, params: object, timeoutMs: number): Promise<unknown> {
     return new Promise((resolve, reject) => {
-      if (this.closed) return reject(this.closed);
+      if (this.gone) return reject(this.gone);
       const id = this.next++;
-      const pending: Pending = { resolve, reject };
-      pending.timer = setTimeout(() => {
+      const timer = setTimeout(() => {
         this.pending.delete(id);
+        this.overdue.add(id);
         reject(new ServerError(`${method} got no answer in ${timeoutMs} ms`));
       }, timeoutMs);
-      this.pending.set(id, pending);
-      try {
-        this.send({ jsonrpc: "2.0", id, method, params });
-      } catch (e) {
-        this.pending.delete(id);
-        clearTimeout(pending.timer);
-        reject(e as Error);
-      }
+      this.pending.set(id, { resolve, reject, timer });
+      this.socket.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
     });
   }
 
-  /** Call a tool. A refusal is thrown as its typed error; anything else is a Reply. */
-  call(tool: string, args: Record<string, unknown>): Promise<Reply> {
-    const run = this.queue.then(async () => toReply(await this.request("tools/call", { name: tool, arguments: args })));
-    this.queue = run.catch(() => undefined);
-    return run;
-  }
-
-  async close(): Promise<void> {
-    if (this.closed) return;
-    const done = new Promise<void>((resolve) => this.child.once("close", () => resolve()));
-    this.child.stdin!.end();
-    const kill = setTimeout(() => this.child.kill(), 5000);
-    await done;
-    clearTimeout(kill);
+  hangUp(why: string): Promise<void> {
+    this.fail(new ServerError(why));
+    if (this.socket.closed) return Promise.resolve();
+    return new Promise((resolve) => {
+      this.socket.once("close", () => resolve());
+      this.socket.destroy();
+    });
   }
 }
 
-interface ToolResult {
-  content?: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
-  isError?: boolean;
-  _meta?: { phonedriver?: Meta };
+export interface SessionOptions {
+  binary: Binary;
+  appScope: string;
+  callTimeoutMs: number;
 }
 
-export function toReply(result: unknown): Reply {
-  const r = result as ToolResult;
-  const text = (r.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n");
-  const images = (r.content ?? []).filter((c) => c.type === "image").map((c) => ({ data: c.data ?? "", mimeType: c.mimeType ?? "image/png" }));
-  const meta = r._meta?.phonedriver;
-  if (meta) throw refusal(meta, text);
-  if (r.isError) throw new PhonedriverError({ kind: "failed", reason: text, text });
-  return new Reply(text, images);
+async function listening(path: string): Promise<Socket | null> {
+  try {
+    return await dial(path);
+  } catch (e) {
+    if (e instanceof PhonedriverError) throw e;
+    return null;
+  }
 }
 
-export function refusal(meta: Meta, text: string): PhonedriverError {
-  const kind = meta.name ?? (meta.code != null ? ERROR_CODES[meta.code] : undefined) ?? "failed";
-  const Class = ERROR_CLASSES[kind] ?? PhonedriverError;
-  const sdk = NAME_THE_DEVICE.has(kind) ? `\n${DEVICE_HINT}` : "";
-  const hint = meta.hint ? `${meta.hint}${sdk}` : sdk ? DEVICE_HINT : meta.hint;
-  return new Class({ code: meta.code, kind, reason: meta.message ?? text, hint, screen: meta.screen, data: meta.data, text: sdk ? `${text}${sdk}` : text });
+async function startDaemon(options: SessionOptions, session: string): Promise<void> {
+  const env = { ...options.binary.env, PHONEDRIVER_DEVICE: undefined };
+  const ran = await run({ ...options.binary, env }, ["expect", "--session", session], START_TIMEOUT_MS);
+  if (ran.code !== 0) throw new ServerError(`the daemon could not be started: ${ran.stderr.trim() || `code ${ran.code}`}`);
+}
+
+async function join(path: string, options: SessionOptions, session: string): Promise<Connection> {
+  let socket = await listening(path);
+  if (!socket) {
+    await startDaemon(options, session);
+    const deadline = Date.now() + READY_WAIT_MS;
+    while (!(socket = await listening(path))) {
+      if (Date.now() >= deadline) throw new ServerError(`the daemon was started and nothing listens at ${path}`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+  return new Connection(socket);
+}
+
+/** One session of the daemon over its socket. Calls run one at a time, as the phone is one shared screen. */
+export class Session {
+  private queue: Promise<unknown> = Promise.resolve();
+  private closing: Promise<void> | null = null;
+
+  private constructor(
+    readonly id: string,
+    private readonly connection: Connection,
+    private readonly callTimeoutMs: number,
+  ) {}
+
+  static async open(options: SessionOptions): Promise<Session> {
+    const id = `sdk-${process.pid}-${randomBytes(4).toString("hex")}`;
+    const path = socketPath(options.binary.env);
+    const timeout = Math.max(options.callTimeoutMs, START_TIMEOUT_MS);
+    let connection = await join(path, options, id);
+    // `mcp` is the daemon's word for a client whose session ends with its connection.
+    const hello = (version: string) => connection.request("hello", { version, client: "mcp", progress: false, session: id, app_scope: options.appScope }, timeout);
+    try {
+      try {
+        await hello(VERSION);
+      } catch (e) {
+        if (!(e instanceof Refused) || e.error.code !== VERSION_MISMATCH) throw e;
+        const installed = /phonedriver (\S+)/.exec((await run(options.binary, ["--version"], START_TIMEOUT_MS)).stdout)?.[1] ?? VERSION;
+        try {
+          await hello(installed);
+        } catch (again) {
+          if (!(again instanceof Refused) || again.error.code !== VERSION_MISMATCH || Number(again.error.data?.others ?? 0) > 0) throw again;
+          await connection.request("shutdown", { session: id }, timeout).catch(() => undefined);
+          await connection.hangUp("restarting the daemon");
+          for (let socket = await listening(path); socket; socket = await listening(path)) {
+            socket.destroy();
+            await new Promise((r) => setTimeout(r, 20));
+          }
+          connection = await join(path, options, id);
+          await hello(installed);
+        }
+      }
+    } catch (e) {
+      await connection.hangUp("the session did not open");
+      throw e instanceof Refused ? refusal(e.error) : e;
+    }
+    return new Session(id, connection, options.callTimeoutMs);
+  }
+
+  request(method: string, params: Record<string, unknown>): Promise<unknown> {
+    if (this.closing) return Promise.reject(new ServerError("this phone is closed"));
+    const sent = this.queue.then(() => this.send(method, params, this.callTimeoutMs));
+    this.queue = sent.catch(() => undefined);
+    return sent;
+  }
+
+  private async send(method: string, params: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
+    try {
+      return await this.connection.request(method, { ...params, session: this.id }, timeoutMs);
+    } catch (e) {
+      throw e instanceof Refused ? refusal(e.error) : e;
+    }
+  }
+
+  /** Releases the session's leases and hangs up. With a call still running, hanging up alone ends the session. */
+  close(): Promise<void> {
+    this.closing ??= (async () => {
+      if (!this.connection.busy) await this.send("release", {}, Math.min(this.callTimeoutMs, RELEASE_TIMEOUT_MS)).catch(() => undefined);
+      await this.connection.hangUp("this phone is closed");
+    })();
+    return this.closing;
+  }
 }
