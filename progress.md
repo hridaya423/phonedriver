@@ -9392,3 +9392,14 @@ Evidence, all this session, API 37 emulators on win-pc, judged by the testbed's 
 - Nothing was run on the test iPhone (no cable).
 
 Whole runs on `4d09532b` (local v0.2.0 `66cebcfa` merged): win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -p phonedriver-ios` 3233 passed, 0 failed, 115 ignored; SDK tools 4, TypeScript 59, Python 60; Mac mini without `-p phonedriver-android` 3025 passed, 0 failed, 124 ignored; workspace and `--no-default-features` clippy with `-D warnings` clean on both; `cargo fmt --all --check` clean; packaging 20 passed. verify-secrets: break B10 failed 3 of 4 `secret_property::` tests on win-pc, then 4 passed with the code restored.
+
+## coredevice batch 7: a window that keeps the keyboard (2026-12-03, branch v5/coredevice-7)
+
+Done. D948: on Android, a send aimed at a field is refused, naming the window, when input focus is in another window of the app that was up when the call aimed and the field's window is still listed. D949: text with no focused field is refused in plain words, not as a connection error.
+
+Evidence, all this session, API 37 emulators on win-pc, judged by the testbed's `PUTB` log:
+- Red then green on three tests in `daemon.rs`; `--test all daemon::` 418 passed, workspace clippy clean (Mac mini).
+- Dialog that lets touches through (`-tab behind`, `beside_name` and `beside_ask`): 30/30 sends aimed at the covered field refused, nothing written; with the check switched off in the same sitting, 5/5 sends behind the dialog with a field wrote into it.
+- Fields that open a window (new `-tab opens`): 16/16 landed in the new window's field with the check on and off; Settings' search bar 3/3. `dead_field`: both refusals in D949's words, nothing logged.
+- Ordinary fields (plain, multiline, web view, Compose, search, Settings) and the modal dialog cases answered as before.
+- Nothing was run on the test iPhone (no cable).

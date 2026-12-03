@@ -242,7 +242,8 @@ final class Screens {
     /** Fields whose tap brings up another window with a field of its own, which takes focus: `open_screen` an
      * activity (field `screen_field`), `open_sheet` a dialog at the foot (`sheet_field`), `open_picker` a dialog in
      * the middle (`picker_field`), and `open_popup` one that lets touches through, so the tapped field stays in the
-     * accessibility tree (`popup_field`). */
+     * accessibility tree (`popup_field`). `dead_field` holds text, and a tap on it brings up nothing and gives no
+     * field focus. */
     static View opens(Activity a) {
         LinearLayout root = column(a);
         for (String kind : new String[] {"screen", "sheet", "picker", "popup"}) {
@@ -269,14 +270,23 @@ final class Screens {
             });
             root.addView(open);
         }
+        EditText dead = editor(a, "dead_field", android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        dead.setText("held");
+        dead.setFocusable(false);
+        root.addView(dead);
         return root;
     }
 
-    /** A screen with one field, which takes focus. */
+    /** A screen with a field, which takes focus, over two buttons. */
     static View opened(Activity a, String name) {
         LinearLayout root = column(a);
         EditText field = editor(a, name, android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         root.addView(field);
+        for (String label : new String[] {"Recent", "Nearby"}) {
+            android.widget.Button button = new android.widget.Button(a);
+            button.setText(label);
+            root.addView(button);
+        }
         field.post(field::requestFocus);
         return root;
     }
