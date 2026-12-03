@@ -133,6 +133,8 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-02, `prvisuals` (D700 to D706): two new doors, both outside the daemon. `diff-builds --out` writes `summary.md` and `step-<n>.png`, and `action/pr_visuals.py` posts that Markdown as a pull request comment and writes it to the job summary. The Markdown is made from lines `diff-builds` already masks (D613); the pictures are the screens. The property drives the daemon and generates neither. `--test all replay::the_markdown_report_of_diff_builds_masks_a_secret_a_build_shows_back` replays a build that shows a typed secret back and asserts the mask is in `summary.md` and the secret in no output; `action/test_pr_visuals.py` asserts the Action's step replaces every `PHONEDRIVER_SECRET…` value in the comment and the summary, and fails when the replacement is removed (run by hand). D706 adds no text to a reply: a number, `status_bar`, in a screenshot's.
 
+2026-12-03, D834 to D836 (`daemon/mod.rs`, `actor.rs`, `actor/act.rs`, `actor/faults.rs`, `actor/wait.rs`, `actor/set.rs`, `actor/report.rs`): a pushed fault's words get two new doors, `data.fault` in a failed `act`'s error and a batch step's `crashed`. The actor hands the first to `Daemon::call` as a note in the settle list, which is taken out of that list before the trace and put into the error before the mask. The property's fault step now also fails a tap and a batch step after a push, and the every-step session asserts both hold the fault. On win-pc: `secret_property::` 4 passed, `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed (182 s), `--lib secrets` 6 passed; B19 (the fault put into the error after the mask) failed the property and the every-step session at `step 29 (a fault): the reply holds the secret`, and B1 failed them and the fixed sessions. The sync commit is not moved.
+
 ## Run
 
 ```
@@ -185,6 +187,7 @@ The script writes the file back with a new modification time, which is what make
 | B16 the trace keeps a device's remark unmasked (`trace.rs`) | property, every-step session |
 | B17 a watch keeps paths and crash words after a password was on screen (`actor/ghost.rs`) | property, every-step session |
 | B18 the mask skips the `layout` field (`secrets.rs`) | property |
+| B19 a crash in a failure is added after the mask (`mod.rs`) | property, every-step session |
 
 Before a commit that touches the covered files, run at least one break in the area you changed and confirm it still fails. A check that cannot fail is dead.
 

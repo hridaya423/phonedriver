@@ -10,6 +10,10 @@ use phonedriver_core::taken::{self, Took};
 const HANDOFF_QUIET: Duration = Duration::from_secs(3);
 
 impl Actor {
+    fn on_a_simulator(&self) -> bool {
+        self.device().is_ok_and(|d| d.info().id.starts_with("sim:"))
+    }
+
     /// Runs the steps in order, each settled before the next, and stops at the first error. The observation is the
     /// diff from what the agent last saw, so a batch costs one reply however many steps it has.
     pub(super) async fn batch(
@@ -34,9 +38,14 @@ impl Actor {
         let mut set_refs = Vec::new();
         let mut cold = false;
         let mut left = false;
+        let began = Instant::now();
+        let mut asked: Vec<(Vec<String>, Instant)> = Vec::new();
         for (i, raw) in p.steps.iter().enumerate() {
             let step = Step::parse(raw).map_err(|_| unreachable_state())?;
             let said = self.settles.len();
+            let step_began = Instant::now();
+            self.asked.clear();
+            self.owed = None;
             let result = match (self.stops.check(&self.id), step) {
                 (Err(stopped), _) => Err(stopped),
                 (Ok(()), Step::Act(action)) => {
@@ -114,11 +123,16 @@ impl Actor {
                     .await
                 }
             };
+            asked.push((std::mem::take(&mut self.asked), step_began));
             match result {
                 Ok(mut r) if r.stopped.is_some() => {
                     typed_into.extend(r.typed_into);
                     set_refs.extend(r.set_refs);
                     failed = r.stopped.take().map(|f| StepFailure { step: i + 1, ..f });
+                    if let (Some(c), Some(f)) = (&r.crashed, &mut failed) {
+                        faults::into_error(&mut f.error, c, self.on_a_simulator());
+                        self.said(c, step_began);
+                    }
                     last = None;
                     break;
                 }
@@ -149,7 +163,11 @@ impl Actor {
                         fields: r.fields.clone(),
                         verified: r.verified,
                         unverified: r.unverified.clone(),
+                        crashed: r.crashed.clone(),
                     });
+                    if let Some(c) = &r.crashed {
+                        self.said(c, step_began);
+                    }
                     typed_into.extend(r.typed_into);
                     set_refs.extend(r.set_refs.iter().copied());
                     last = Some(r);
@@ -189,9 +207,14 @@ impl Actor {
                 Err(e @ Error::DeviceGone { .. }) => return Err(e),
                 Err(e) => {
                     unseen_ref = matches!(e, Error::StaleRef { unseen: true, .. });
+                    let mut error = e.to_rpc();
+                    if let Some(c) = self.owed.take() {
+                        faults::into_error(&mut error, &c, self.on_a_simulator());
+                        self.said(&c, step_began);
+                    }
                     failed = Some(StepFailure {
                         step: i + 1,
-                        error: e.to_rpc(),
+                        error,
                         set: None,
                     });
                     break;
@@ -208,6 +231,21 @@ impl Actor {
                 unseen_ref,
             )
             .await?;
+        let simulator = self.on_a_simulator();
+        for (i, late) in self.heard_late(&asked, began) {
+            let named = match done.get_mut(i) {
+                Some(step) => Some(step.crashed.get_or_insert_with(|| late.clone()).clone()),
+                None => failed.as_mut().and_then(|f| {
+                    if f.error["data"]["fault"].is_null() {
+                        faults::into_error(&mut f.error, &late, simulator);
+                    }
+                    serde_json::from_value::<Crashed>(f.error["data"]["fault"].clone()).ok()
+                }),
+            };
+            if named.is_some_and(|n| n.app == late.app && n.not_responding == late.not_responding) {
+                self.said(&late, asked[i].1);
+            }
+        }
         Ok(BatchResult {
             ok: failed.is_none(),
             steps: done,
@@ -234,6 +272,12 @@ impl Actor {
     ) -> Result<ActionResult, Error> {
         let mut result = match last {
             Some(r) => r,
+            None if self.stuck.is_some() => {
+                s.unsure = true;
+                let mut unread = delivered(s, String::new(), None);
+                unread.crashed.clone_from(&self.stuck);
+                unread
+            }
             None => {
                 let tree = self.device()?.tree().await?;
                 let rendered = self.build(s, &tree, None);
@@ -425,7 +469,14 @@ impl Actor {
             Ok(result) => result?,
             Err((app, what)) => {
                 s.unsure = true;
-                self.unsaid_fault(Some(&app), Instant::now());
+                let heard = Crashed {
+                    app: app.clone(),
+                    what: what.clone(),
+                    not_responding: true,
+                    earlier: false,
+                };
+                self.said(&heard, Instant::now());
+                self.stuck = Some(heard);
                 return Err(Error::Refused {
                     detail: format!("{app} {STOPPED_ANSWERING} while this waited: {what}"),
                 });

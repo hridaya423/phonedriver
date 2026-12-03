@@ -4,6 +4,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A crash during a `batch` is named under its step** (D836): no reply of a batch named it, in text or `--json`.
+- **A pushed crash is no longer used up by a reply that did not print it** (D835, with `PHONEDRIVER_CRASH_PUSH=1`): a `launch` after a crash, a tap that failed because the app was gone, and a crash of another app in the background were lost. A failed action now prints it after its hint.
+- **A `batch` or `set` whose app stops answering replies at once** (D834, with `PHONEDRIVER_CRASH_PUSH=1`): it read the blocked app's screen once more and replied only when the app answered again (4.81 s after Android's declaration, now 0.09 to 0.16 s on an API 37 emulator).
 - **`PHONEDRIVER_TRACE_FULL=1` times the runner's requests on an iPhone or iPad** (D771): `daemon.log` gets one line per request with how long it took and how long of that it waited for the one before.
 - **Reads on an iOS 27 Simulator no longer write a setting each time** (D772): every tree read ran `simctl spawn … defaults write` first, because that Simulator stores the value as a number. A `snapshot --no-settle` there went from 404 to 56 ms at the median, a settled tap from 1316 to 324 ms.
 - **`ghost` blames each step for its own frames only, sees the keyboard's Go key, and keeps others off the phone** (D808 to D811, Android, never released): work done between two steps was named as the next step's jank; a form sent with Gboard's Go, Search, Send or Done key is now a step (`type … --submit` or `press enter`), in `teach` too; while a ghost watches, calls that would do something to the phone are refused; `--json` keeps stdout to the object; a file that cannot be written is refused at the start; `ghost --stop` leaves a teaching alone; and a first touch whose position the screen never sent is no longer read at the screen's corner.

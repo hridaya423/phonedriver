@@ -386,6 +386,7 @@ struct Seen {
     wipes: (usize, usize),
     placed: usize,
     faults: usize,
+    owed: usize,
     leaks: Vec<String>,
 }
 
@@ -699,6 +700,18 @@ async fn session(
                 ] {
                     said.push(' ');
                     said.push_str(&call("s", method, params).await.1);
+                }
+                let nowhere = json!({"kind": "tap", "target": {"text": "Nowhere at all"}});
+                for (method, params) in [
+                    ("act", json!({"action": nowhere})),
+                    ("batch", json!({"steps": [nowhere]})),
+                ] {
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                    fake.fault("com.example", kind, &what);
+                    let failed = call("s", method, params).await.1;
+                    seen.owed += usize::from(failed.contains("fault"));
+                    said.push(' ');
+                    said.push_str(&failed);
                 }
                 ("a fault", (tapped, said))
             }
@@ -1385,6 +1398,10 @@ fn every_kind_of_step_works_on_the_fake_phone() {
     assert_eq!(
         set.faults, 4,
         "each pushed fault reaches a tap's reply and a wait's error"
+    );
+    assert_eq!(
+        set.owed, 4,
+        "each pushed fault reaches a failed tap and a failed batch step"
     );
     assert_eq!(
         (set.typed_ok, set.typed_refused, set.placed),
