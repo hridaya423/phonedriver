@@ -10384,7 +10384,7 @@ Before and after in one sitting, the build without this change against this one:
 
 **Seen:** an app labelled `android` answered `--app android`, and one labelled `com.google.android.gms` answered for that package: `notice_package` tried labels first, and neither package has anything to launch by.
 
-**Choice.** `android`, or two or more dotted parts the first of which has no capital, is matched only against package and bundle ids, in `find_app` and so in every command. `a third-party app` is still a name. `notifications`, `wait` and `watch-phone` take a package with nothing to launch as written.
+**Choice.** `android`, or two or more dotted parts the first of which has no capital, is matched only against package and bundle ids, in `find_app` and so in every command. `Example.com` is still a name. `notifications`, `wait` and `watch-phone` take a package with nothing to launch as written.
 
 **Limits.** An app whose name is lower case with a dot (`node.js`) is not found by that name; the refusal suggests it.
 

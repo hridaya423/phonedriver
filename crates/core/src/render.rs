@@ -940,7 +940,7 @@ pub fn escaped(s: &str) -> String {
 }
 
 /// Whether `s` is written as a package name is: `android`, or two or more parts with dots between, the first with no
-/// capital, each a letter followed by letters, digits, `_` or `-`. `a third-party app` is not.
+/// capital, each a letter followed by letters, digits, `_` or `-`. `Example.com` is not.
 pub fn reads_as_package(s: &str) -> bool {
     let part = |p: &str| {
         p.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -1098,7 +1098,7 @@ mod tests {
     fn an_apps_name_stands_bare_only_when_it_can_be_read_as_nothing_but_a_name() {
         for plain in [
             "Messages",
-            "a third-party app",
+            "Example.com",
             "Files (beta)",
             "Google\u{a0}One",
             "\u{8a2d}\u{5b9a}",
