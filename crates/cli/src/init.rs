@@ -358,7 +358,7 @@ pub fn run(
             .any(|(_, o, _)| matches!(o, Outcome::Failed(_)));
     if !register_only && !dry_run {
         println!();
-        crate::doctor::run(home, device, false, false, false);
+        let _ = crate::doctor::run(home, device, false, false, false);
     }
     if failed {
         ExitCode::from(1)
