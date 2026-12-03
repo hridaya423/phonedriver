@@ -145,6 +145,7 @@ impl Actor {
             scroll_hint: Direction::Down,
             behind_keyboard: true,
             covered_by: None,
+            hid_keyboard: false,
         };
         if !settle {
             return Err(behind);
@@ -193,6 +194,7 @@ impl Actor {
                 scroll_hint: *toward,
                 behind_keyboard: false,
                 covered_by: Some(bar.clone()),
+                hid_keyboard: hid,
             }),
             _ => Ok((r, hid)),
         }
@@ -1008,13 +1010,14 @@ impl Actor {
                         scroll_hint,
                         behind_keyboard: false,
                         covered_by: Some(bar),
+                        hid_keyboard: hid,
                     });
                 }
                 let at = match &found {
                     Some(e) => {
                         let zones = self.zones().await?;
                         let at = gesture::tap_clear(e.bounds, at, &zones)
-                            .ok_or_else(|| self.under_gesture_area(e))?;
+                            .ok_or_else(|| self.under_gesture_area(e, hid))?;
                         gesture::below_top_bar(e.bounds, at, &device.system_bars())
                     }
                     None => at,
@@ -2737,7 +2740,7 @@ impl Actor {
 
     /// The refusal for an element the system's gesture area covers whole: a tap there can be taken as Home, Back or
     /// the notification shade, so it says where the element is and which way to scroll it clear.
-    fn under_gesture_area(&self, e: &Element) -> Error {
+    fn under_gesture_area(&self, e: &Element, hid_keyboard: bool) -> Error {
         Error::OffScreen {
             r#ref: e.r#ref,
             scroll_hint: if e.bounds.center().y > self.screen_rect().h / 2.0 {
@@ -2747,6 +2750,7 @@ impl Actor {
             },
             behind_keyboard: false,
             covered_by: Some(GESTURE_AREA.into()),
+            hid_keyboard,
         }
     }
 
@@ -3064,7 +3068,7 @@ impl Actor {
                     }) =>
                 {
                     if idle >= 2 {
-                        return Err(self.under_gesture_area(found.element.as_ref().unwrap()));
+                        return Err(self.under_gesture_area(found.element.as_ref().unwrap(), false));
                     }
                 }
                 Ok(found) if found.covered.is_none() || idle >= 2 => {

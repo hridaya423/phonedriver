@@ -12525,6 +12525,92 @@ async fn a_field_under_a_bar_that_floats_is_not_tapped_by_type_or_clear() {
     }
 }
 
+/// A field under the keyboard in a list, with a bar over it at the bottom of the screen that the keyboard hides too.
+fn notes_over_a_low_bar(keyboard: bool) -> RawTree {
+    let (window, node) = if keyboard {
+        (
+            r#",{"id":2,"type":"input_method","package":"com.google.ime","bounds":[0,500,360,800]}"#,
+            r#",{"p":-1,"w":2,"cls":"android.inputmethodservice.SoftInputWindow","b":[0,500,360,800],"f":"vVe"}"#,
+        )
+    } else {
+        ("", "")
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}{window}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"androidx.recyclerview.widget.RecyclerView","b":[0,90,360,800],"f":"vVeS","a":["scroll_down"]}},
+        {{"p":1,"w":1,"cls":"android.widget.EditText","text":"old","desc":"Notes","b":[0,520,360,560],"f":"vVeE","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"androidx.appcompat.widget.Toolbar","desc":"Toolbar","b":[0,510,360,570],"f":"vVe"}}{node}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// The keyboard went for a field under it and a bar still lay over the field: the refusal read as if nothing had
+/// happened to the screen.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_under_a_bar_says_the_keyboard_was_hidden_for_it() {
+    for params in [tap_text("Notes"), type_into_notes(), clear_notes()] {
+        let (source, fake) = FakeSource::with(vec![notes_over_a_low_bar(true)]);
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let watch = fake.clone();
+        tokio::spawn(async move {
+            loop {
+                if watch
+                    .calls()
+                    .contains(&Call::Button(phonedriver_core::device::Button::Back))
+                {
+                    watch.set_tree(notes_over_a_low_bar(false));
+                    watch.push_frame(big_frame(1));
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        let e = err(&d, "default", "act", params).await;
+        assert_eq!(e.code, -32009, "{e:?}");
+        assert!(
+            e.message.starts_with("hid the keyboard, but @")
+                && e.message.ends_with("is under the Toolbar"),
+            "{}",
+            e.message
+        );
+        assert_eq!(e.data["hid_keyboard"], true, "{e:?}");
+        assert_eq!(
+            fake.calls(),
+            [Call::Button(phonedriver_core::device::Button::Back)]
+        );
+    }
+}
+
+/// A field that holds text prints as `textbox "keep"`, and `tap "keep"` answered only that nothing matched.
+#[tokio::test(start_paused = true)]
+async fn a_miss_on_text_a_field_holds_names_the_field() {
+    let json = r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+        {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+        {"p":0,"w":1,"cls":"android.widget.EditText","hint":"Open field","text":"keep","b":[0,100,360,150],"f":"vVeE","a":["tap","set_text"]},
+        {"p":0,"w":1,"cls":"android.widget.EditText","hint":"PIN","text":"4321","b":[0,200,360,250],"f":"vVeEP","a":["tap","set_text"]},
+        {"p":0,"w":1,"cls":"android.widget.Button","text":"Save","b":[0,300,360,350],"f":"vVe","a":["tap"]}]}"#;
+    let tree = RawTree::from_android_json(json, Scale { density: 1.0 }).unwrap();
+    let (source, fake) = FakeSource::with(vec![tree]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let e = err(&d, "default", "act", tap_text("Keep")).await;
+    assert_eq!(e.data["code_name"], "not_found", "{e:?}");
+    let hint = e.data["hint"].as_str().unwrap();
+    assert!(
+        hint.starts_with("A field holds that text: @e1 textbox \"keep\"."),
+        "{hint}"
+    );
+    assert!(hint.contains("`type --into @e1`"), "{hint}");
+    for miss in ["4321", "nowhere"] {
+        let e = err(&d, "default", "act", tap_text(miss)).await;
+        let hint = e.data["hint"].as_str().unwrap();
+        assert!(!hint.contains("A field holds"), "{miss}: {hint}");
+    }
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+}
+
 #[tokio::test(start_paused = true)]
 async fn text_for_a_field_still_under_the_keyboard_is_not_typed_and_nothing_is_tapped() {
     let (source, fake) = FakeSource::with(vec![notes_under_the_keyboard("")]);

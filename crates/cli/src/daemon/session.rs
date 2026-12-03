@@ -803,15 +803,30 @@ fn not_found(now: &Rendered, text: &str) -> Error {
             .collect(),
     };
     let scrolls = ways(now).iter().map(Way::words).collect();
+    let held = now
+        .elements
+        .iter()
+        .filter(|e| {
+            e.role.is_text_entry()
+                && e.role != Role::SecureField
+                && !e.state.contains(ElementState::PASSWORD)
+        })
+        .find(|e| {
+            e.value
+                .as_deref()
+                .is_some_and(|v| holds_as_words(&normalize(v), &q, Some(EXTRA_WORDS)))
+        })
+        .map(|e| now.line(e).trim_start().into());
     Error::NotFound {
-        query: text.to_string(),
-        similar,
+        query: text.into(),
+        similar: similar.into(),
         scrolls,
         looked: Box::default(),
         stayed: false,
         above: further(now, Actions::SCROLL_UP, |_| true).is_some(),
         dialog: now.dialog_over(),
         covered: None,
+        held,
         screen: None,
     }
 }

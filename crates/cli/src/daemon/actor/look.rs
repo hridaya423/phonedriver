@@ -412,6 +412,7 @@ impl Actor {
                 dialog,
                 screen,
                 covered,
+                held,
                 ..
             }) => {
                 scrolls.retain(|way| !over.contains(way));
@@ -424,6 +425,7 @@ impl Actor {
                     above,
                     dialog,
                     covered,
+                    held,
                     screen,
                 })
             }
