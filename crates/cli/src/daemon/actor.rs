@@ -405,6 +405,7 @@ pub fn spawn(
         recent: None,
         during: Vec::new(),
         ready: None,
+        typing: None,
         frame_seq: None,
         seen: None,
         frames_missed: false,
@@ -623,6 +624,8 @@ struct Actor {
     /// What the step after the one in hand will touch (`ActParams::next`), and whether it was missing from the
     /// screen before this one, so that its showing up is this step's doing.
     ready: Option<(crate::wire::Next, bool)>,
+    /// What the `type` in hand has set out to send, until it ends (decision D740).
+    typing: Option<typing::Typing>,
     /// The number of the last frame this actor was told of. The frame channel keeps only the newest frame, so a
     /// jump in the numbers means frames went by unseen, and where they drew is not known.
     frame_seq: Option<u64>,
@@ -2075,7 +2078,8 @@ fn is_secure(e: &Element) -> bool {
 
 fn withhold(e: Error, secure: bool) -> Error {
     match e {
-        Error::Transport { .. } if secure => Error::Transport {
+        // adb's own refusal of a dropped transport holds no text, and the type is answered by what it says.
+        Error::Transport { .. } if secure && !super::dropped(&e) => Error::Transport {
             detail: "typing failed; the device's message is withheld because the text is secret"
                 .into(),
         },

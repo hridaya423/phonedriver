@@ -6411,10 +6411,32 @@ impl Replay {
             text.push_str("\nscreen now:\n");
             text.push_str(&screen);
         }
-        let own = error.data["hint"]
-            .as_str()
-            .filter(|_| about_the_device(error.code))
-            .map(str::to_string);
+        let own = if error.code == INTERRUPTED {
+            let from = |n| {
+                format!(
+                    "`phonedriver replay {}{} --from {n}`",
+                    self.file,
+                    crate::scene::flags(&self.people)
+                )
+            };
+            Some(if n < total {
+                format!(
+                    "Look at the screen above. If step {n} did not land, run {}; if it did, {}.",
+                    from(n),
+                    from(n + 1)
+                )
+            } else {
+                format!(
+                    "Look at the screen above. If step {n} did not land, run {}; it is the last step.",
+                    from(n)
+                )
+            })
+        } else {
+            error.data["hint"]
+                .as_str()
+                .filter(|_| about_the_device(error.code))
+                .map(str::to_string)
+        };
         let hint = hint.or(own).unwrap_or_else(|| {
             if let Some((who, d)) = &device {
                 let rest = if n < total {
@@ -6797,6 +6819,9 @@ fn unexpected_exit(step: &Value, reply: &Value) -> Option<String> {
     let exit = reply["exit"].as_i64()?;
     (exit != expected).then(|| format!("it exited {exit}; the step expects {expected}"))
 }
+
+/// `Error::Interrupted`: the step may or may not have landed.
+const INTERRUPTED: i32 = -32033;
 
 /// A refusal about the device rather than the step (another session holds it, another daemon drives it, it is gone,
 /// or the daemon failed partway): doing the step by hand would meet the same refusal, so its own hint stands.

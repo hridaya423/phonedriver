@@ -135,6 +135,8 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-02, `ci2` (D739): a new reply field, `screenshot`'s `transient` (a `keyboard` or `toast` kind and four numbers each), which takes no text. `replay --screens` writes the same into a PNG text chunk of the pictures it keeps; the pictures are the command line's, as before. `--test all secret_property::` 4 passed, 1 ignored, `--lib secrets` 6 passed on win-pc. No break was run. The sync commit is not moved.
 
+2026-12-03, `ci2` (D740, D741): the `Type` arm of `act_now` keeps what it set out to send (`actor/typing.rs`, `Typing`: the field's earlier value and the wanted text, in memory only, never written or replied), and a dropped connection is answered from it; `withhold` now passes adb's own dropped-transport refusal through, whose text names the serial and nothing typed. A new reply path, the `interrupted` error, quotes the drop's error and a fixed sentence. A password or secret is never typed again. `--test all property::` 20 passed, 1 ignored, `--lib secrets` 6 passed on win-pc; live, the secret was in no reply or file under the home across 8 forced drops. The property does not drop a connection. The sync commit is not moved.
+
 ## Run
 
 ```

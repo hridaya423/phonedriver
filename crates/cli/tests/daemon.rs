@@ -11040,19 +11040,208 @@ mod dropped {
         fake.fail_launches(vec![gone()]);
         let (d, _home) = daemon(source);
         let e = err(&d, "default", "act", restart(false)).await;
-        assert_eq!(e.code, -32003, "{e:?}");
+        assert_eq!(e.code, -32033, "{e:?}");
         assert_eq!(launches(&fake), 1);
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_tap_is_not_repeated() {
+    async fn a_tap_is_not_repeated_and_the_failure_says_it_may_have_landed() {
         let (source, fake) = android(FakeDevice::new(vec![tree(&["One"])]));
         fake.fail_gestures(vec![gone()]);
         let (d, _home) = daemon(source);
         ok(&d, "default", "snapshot", json!({})).await;
         let e = err(&d, "default", "act", tap_point(10.0, 10.0)).await;
-        assert_eq!(e.code, -32003, "{e:?}");
+        assert_eq!(e.code, -32033, "{e:?}");
+        assert!(
+            e.message.contains("during this tap")
+                && e.message.contains("may or may not have landed"),
+            "{e:?}"
+        );
+        assert!(
+            e.data["hint"].as_str().unwrap().contains("snapshot"),
+            "{e:?}"
+        );
         assert_eq!(fake.calls().len(), 1, "{:?}", fake.calls());
+    }
+
+    /// A text field that shows `shows` once text has reached it.
+    fn field(
+        before: &str,
+        password: bool,
+        shows: &str,
+    ) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+        let (source, fake) = android(FakeDevice::new(vec![field_tree(before, password)]));
+        let after = field_tree(shows, password);
+        fake.on_text(move |t| {
+            let emptied = matches!(t, TextInput::SetValue(v) if v.is_empty());
+            (!emptied).then(|| vec![after.clone()])
+        });
+        let (d, home) = daemon(source);
+        (d, fake, home)
+    }
+
+    fn typing(text: &str, submit: bool) -> Value {
+        act_with(json!({"kind": "type", "text": text, "into": {"text": "Field"}, "submit": submit}))
+    }
+
+    fn secret(text: &str) -> Value {
+        let mut params = typing(text, false);
+        params["action"]["secret"] = json!(true);
+        params
+    }
+
+    fn texts(fake: &FakeDevice) -> usize {
+        fake.calls()
+            .iter()
+            .filter(|c| matches!(c, Call::Text(_)))
+            .count()
+    }
+
+    fn enters(fake: &FakeDevice) -> usize {
+        fake.calls()
+            .iter()
+            .filter(|c| matches!(c, Call::Key(_)))
+            .count()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn text_that_landed_before_the_drop_is_not_typed_again() {
+        for error in [gone(), offline()] {
+            let (d, fake, _home) = field("", false, "hello");
+            fake.drop_after_text(vec![error]);
+            let r = ok(&d, "default", "act", typing("hello", false)).await;
+            assert_eq!(r["verified"], true, "{r}");
+            assert!(
+                r["summary"]
+                    .as_str()
+                    .unwrap()
+                    .contains("the field already held the text"),
+                "{r}"
+            );
+            assert_eq!(texts(&fake), 1, "{:?}", fake.calls());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn text_that_did_not_land_is_typed_once_more() {
+        let (d, fake, _home) = field("", false, "hello");
+        fake.fail_text(vec![gone()]);
+        let r = ok(&d, "default", "act", typing("hello", false)).await;
+        assert_eq!(r["verified"], true, "{r}");
+        assert!(
+            r["summary"].as_str().unwrap().contains("typed once more"),
+            "{r}"
+        );
+        assert_eq!(texts(&fake), 1, "{:?}", fake.calls());
+
+        let (d, fake, _home) = field("", false, "hello");
+        fake.fail_text(vec![gone(), gone()]);
+        let e = err(&d, "default", "act", typing("hello", false)).await;
+        assert_eq!(e.code, -32033, "{e:?}");
+        assert_eq!(texts(&fake), 0, "{:?}", fake.calls());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_type_dropped_at_the_tap_that_focuses_its_field_reads_it_and_types() {
+        let (d, fake, _home) = field("", false, "hello");
+        fake.fail_gestures(vec![gone()]);
+        let r = ok(&d, "default", "act", typing("hello", false)).await;
+        assert!(
+            r["summary"].as_str().unwrap().contains("typed once more"),
+            "{r}"
+        );
+        assert_eq!(texts(&fake), 1, "{:?}", fake.calls());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_field_that_shows_part_of_the_text_ends_the_type() {
+        let (d, fake, _home) = field("", false, "hel");
+        fake.drop_after_text(vec![gone()]);
+        let e = err(&d, "default", "act", typing("hello", false)).await;
+        assert_eq!(e.code, -32033, "{e:?}");
+        assert!(
+            e.message
+                .contains("neither the text nor what it held before"),
+            "{e:?}"
+        );
+        assert_eq!(texts(&fake), 1, "{:?}", fake.calls());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_password_is_never_typed_twice() {
+        let (d, fake, _home) = field("", true, "•••••");
+        fake.fail_text(vec![gone()]);
+        let e = err(&d, "default", "act", secret("tulip")).await;
+        assert_eq!(e.code, -32033, "{e:?}");
+        assert!(
+            e.message.contains("password") && !e.message.contains("tulip"),
+            "{e:?}"
+        );
+        assert_eq!(texts(&fake), 0, "{:?}", fake.calls());
+
+        let (d, fake, _home) = field("", true, "•••••");
+        fake.drop_after_text(vec![gone()]);
+        let r = ok(&d, "default", "act", secret("tulip")).await;
+        assert!(
+            r["summary"]
+                .as_str()
+                .unwrap()
+                .contains("the field already held the text"),
+            "{r}"
+        );
+        assert_eq!(texts(&fake), 1, "{:?}", fake.calls());
+
+        // Five dots beside dots it held before say nothing.
+        let (d, fake, _home) = field("•••••", true, "•••••");
+        fake.drop_after_text(vec![gone()]);
+        let e = err(&d, "default", "act", secret("tulip")).await;
+        assert_eq!(e.code, -32033, "{e:?}");
+
+        // Nor do four dots and a letter still showing.
+        let (d, fake, _home) = field("", true, "••••p");
+        fake.drop_after_text(vec![gone()]);
+        let e = err(&d, "default", "act", secret("tulip")).await;
+        assert_eq!(e.code, -32033, "{e:?}");
+        assert_eq!(texts(&fake), 1, "{:?}", fake.calls());
+    }
+
+    /// The screen the device came back with is not the one the Enter was let through on.
+    #[tokio::test(start_paused = true)]
+    async fn an_enter_still_owed_is_asked_about_on_the_screen_that_came_back() {
+        let (source, fake) = android(FakeDevice::new(vec![field_tree("", false)]));
+        let paying = RawTree::from_android_json(
+            r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+            {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+            {"p":0,"w":1,"cls":"android.widget.EditText","text":"hello","desc":"Field","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]},
+            {"p":0,"w":1,"cls":"android.widget.Button","text":"Pay €49.99","b":[0,200,360,260],"f":"vVe","a":["tap"]}]}"#,
+            Scale { density: 1.0 },
+        )
+        .unwrap();
+        fake.on_text(move |_| Some(vec![paying.clone()]));
+        fake.drop_after_text(vec![gone()]);
+        let (d, _home) = daemon(source);
+        let e = err(&d, "default", "act", typing("hello", true)).await;
+        assert_eq!(e.code, -32033, "{e:?}");
+        assert!(
+            e.message.contains("Enter was not sent") && e.message.contains("Pay €49.99"),
+            "{e:?}"
+        );
+        assert_eq!((texts(&fake), enters(&fake)), (1, 0), "{:?}", fake.calls());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn enter_is_sent_once_after_text_that_landed_and_never_again_once_it_may_have_gone() {
+        let (d, fake, _home) = field("", false, "hello");
+        fake.drop_after_text(vec![gone()]);
+        ok(&d, "default", "act", typing("hello", true)).await;
+        assert_eq!((texts(&fake), enters(&fake)), (1, 1), "{:?}", fake.calls());
+
+        let (d, fake, _home) = field("", false, "hello");
+        fake.fail_keys(vec![gone()]);
+        let e = err(&d, "default", "act", typing("hello", true)).await;
+        assert_eq!(e.code, -32033, "{e:?}");
+        assert!(e.message.contains("Enter"), "{e:?}");
+        assert_eq!((texts(&fake), enters(&fake)), (1, 0), "{:?}", fake.calls());
     }
 
     /// Takes the one device off the list, and puts it back after `after`.

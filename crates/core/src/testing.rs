@@ -165,6 +165,8 @@ pub struct FakeDevice {
     late_next: std::sync::atomic::AtomicBool,
     late: std::sync::atomic::AtomicBool,
     text_failures: Mutex<Vec<Error>>,
+    text_drops: Mutex<Vec<Error>>,
+    key_failures: Mutex<Vec<Error>>,
     on_gesture: Mutex<Option<GestureHook>>,
     on_launch: Mutex<Option<LaunchHook>>,
     hidden: Option<u32>,
@@ -305,6 +307,8 @@ impl FakeDevice {
             late_next: std::sync::atomic::AtomicBool::new(false),
             late: std::sync::atomic::AtomicBool::new(false),
             text_failures: Mutex::new(Vec::new()),
+            text_drops: Mutex::new(Vec::new()),
+            key_failures: Mutex::new(Vec::new()),
             on_gesture: Mutex::new(None),
             on_launch: Mutex::new(None),
             hidden: None,
@@ -398,6 +402,16 @@ impl FakeDevice {
     /// The next `text()` calls fail with these errors, in order, before one succeeds.
     pub fn fail_text(&self, errors: Vec<Error>) {
         *lock(&self.text_failures) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `text()` calls take effect and then fail with these errors: the reply was lost, not the text.
+    pub fn drop_after_text(&self, errors: Vec<Error>) {
+        *lock(&self.text_drops) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `key()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_keys(&self, errors: Vec<Error>) {
+        *lock(&self.key_failures) = errors.into_iter().rev().collect();
     }
 
     /// `"tree"` and `"screenshot"` in the order the device was asked, to tell what a screenshot was taken after.
@@ -1319,6 +1333,9 @@ impl Device for FakeDevice {
     }
 
     async fn key(&self, k: Key) -> Result<()> {
+        if let Some(e) = lock(&self.key_failures).pop() {
+            return Err(e);
+        }
         self.sent_keys();
         self.record(Call::Key(k))
     }
@@ -1409,7 +1426,8 @@ impl Device for FakeDevice {
             });
             tokio::time::sleep(confirmed.saturating_sub(shown)).await;
         }
-        self.record(Call::Text(t))
+        self.record(Call::Text(t))?;
+        lock(&self.text_drops).pop().map_or(Ok(()), Err)
     }
 
     async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {

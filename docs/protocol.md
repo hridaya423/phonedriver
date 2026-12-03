@@ -227,6 +227,7 @@ JSON-RPC `error` with `code` from the table, `message`, and `data: {code_name, h
 | -32024 | point_off_screen (an `x,y` target outside the screen; `data.x`, `data.y`, and the screen's `data.w` and `data.h` in points; nothing is sent to the device) |
 | -32025 | refused (the device answered and did not do what was asked: a setting it would not write, an unknown or read-only setting key, a `pm grant` that changed nothing; the message is the reason; nothing changed) |
 | -32027 | not_as_expected (a `check` with `equals` read another value; `data: {what, shows?, expected}`; nothing was touched, and in a batch no later step ran) |
+| -32033 | interrupted (the connection to the device dropped during an input, which may or may not have landed and is not sent again; the message says what is known, D740, D741. The CLI exits 4) |
 | -32032 | assert_failed (an `assert` did not hold; `data: {kind, expected, actual, waited_ms, detail}`, and `data.step` in a replay; nothing was touched, and in a batch no later step ran. The CLI exits 6, D383) |
 | -32029 | not_set (a field of a `set` read back as something else, or is not one `set` can put in a state; `data: {detail}`; the fields before it stay set and the ones after it were not tried, D147) |
 | -32031 | user_stopped (the person stopped the agent on this device: Volume Down twice on the phone, or Stop on the live page; `data.on` `phone` or `page`, `data.at` the time on that clock; nothing was sent after the stop, and nothing is until the person lets it go on, D238, D255) |

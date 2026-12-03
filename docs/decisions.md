@@ -8104,3 +8104,13 @@ What this stops catching: a change under a keyboard, a keyboard that one run sho
 
 The areas are asked for only when they can matter, since each asking costs a tree read and a `dumpsys`.
 
+## D740. A `type` the connection dropped under is answered by its field (2026-12-02)
+
+D697 left a drop during a `type` to fail, because the text may have landed. The field can be read once the device is back, and that settles most cases: when it shows the wanted text the call goes on (and sends the Enter of a `submit` that had not been sent), when it shows what it showed before anything was sent the whole `type` runs once more, and when it shows anything else the call ends. A drop while Enter was on its way ends the call too: a field a submit emptied and a field nothing reached look the same. An Enter still owed passes the approval guard again, on the screen that came back, since the one it was let through on is from before the drop; if the guard holds it, the call ends saying the text landed and Enter was not sent. It does not answer `needs_approval`, whose retry of the whole call would type the text a second time.
+
+A password reads as dots, so equal counts say nothing about which characters they are, and a field that held something before has dots of its own. A password or `--secret` text is therefore never typed again. It counts as landed only when the field was empty before and now shows exactly one dot for each character.
+
+## D741. Any other action the connection dropped under fails `interrupted` (2026-12-02)
+
+A tap cannot be read back, so it is never repeated. It used to fail as `device_gone`, whose hint was to reconnect, which says nothing about the tap. It now fails `interrupted` (-32033, exit code 4): the message says the action may or may not have landed, and the hint says to look first. A replay, whose own hint would be to do the step by hand and could tap twice, says instead which `--from` runs the step again and which skips it. A `launch --restart` is still repeated (D697).
+
