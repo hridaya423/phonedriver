@@ -23,7 +23,7 @@ impl Actor {
                 m.arm();
                 m.take_outside();
             }
-            let latest = *l.frames.borrow_and_update();
+            let latest = l.frames.skip();
             if latest.seq > 0 {
                 self.shown_to = latest
                     .device_us
@@ -362,6 +362,30 @@ impl Actor {
                     ));
                 }
             }
+            let now = self.now();
+            let reads_due = match (&device, &inflight, det.last_significant()) {
+                (Some(_), None, Some(last)) => vec![
+                    Some(last + READ_LAG),
+                    Some(looked_at + TREE_STEP),
+                    placed
+                        .and_then(|place| drawn_over(drawn, &unseen, place))
+                        .map(|over| over + READ_LAG),
+                ],
+                (Some(_), None, None) => vec![Some(started.max(probed_at) + FIRST_READ)],
+                _ => Vec::new(),
+            };
+            let holding_due = [
+                holding.then_some(looked_at + TREE_STEP),
+                done_at.map(|at| at + super::pick::WHEEL_REST_WAIT),
+            ];
+            let wake = reads_due
+                .into_iter()
+                .chain(holding_due)
+                .flatten()
+                .filter(|t| *t > now)
+                .chain(det.det.next_deadline())
+                .min()
+                .map(|t| t.saturating_sub(now));
             tokio::select! {
                 sig = next_signal(&mut self.live) => {
                     let at = self.now();
@@ -423,7 +447,12 @@ impl Actor {
                         }
                     }
                 }
-                () = tokio::time::sleep(TICK) => {}
+                () = async {
+                    match wake {
+                        Some(nap) => tokio::time::sleep(nap).await,
+                        None => std::future::pending().await,
+                    }
+                } => {}
             }
         }
     }

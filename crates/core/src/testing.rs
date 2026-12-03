@@ -156,7 +156,7 @@ pub struct FakeDevice {
     keys_stay_in: Mutex<Option<i32>>,
     no_input_focus: std::sync::atomic::AtomicBool,
     keys_meant_seen: Mutex<Vec<Option<String>>>,
-    frames: watch::Sender<FrameRef>,
+    frames: Shown,
     held: Mutex<Option<Vec<FrameRef>>>,
     stuck: Mutex<Option<Stuck>>,
     unanswered: Mutex<Option<std::time::Duration>>,
@@ -331,7 +331,10 @@ impl FakeDevice {
             carets_moved: Mutex::new(Vec::new()),
             keys_go_to: Mutex::new(None),
             keys_meant_seen: Mutex::new(Vec::new()),
-            frames: watch::channel(FrameRef::default()).0,
+            frames: Shown {
+                tx: watch::channel(FrameRef::default()).0,
+                sent: Default::default(),
+            },
             held: Mutex::new(None),
             stuck: Mutex::new(None),
             unanswered: Mutex::new(None),
@@ -1148,7 +1151,7 @@ impl FakeDevice {
     }
 
     pub fn push_frame(&self, frame: FrameRef) {
-        self.frames.send_replace(frame);
+        self.frames.send(frame);
     }
 
     /// Frames the stream has not delivered yet, as from an encoder that is behind the screen. The device can then
@@ -1320,6 +1323,20 @@ impl FakeDevice {
     }
 }
 
+/// The fake's frame stream, which keeps every frame it sent for `frames_after`.
+#[derive(Clone)]
+struct Shown {
+    tx: watch::Sender<FrameRef>,
+    sent: std::sync::Arc<Mutex<Vec<FrameRef>>>,
+}
+
+impl Shown {
+    fn send(&self, frame: FrameRef) {
+        lock(&self.sent).push(frame);
+        self.tx.send_replace(frame);
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -1447,7 +1464,15 @@ impl Device for FakeDevice {
     }
 
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
-        Some(self.frames.subscribe())
+        Some(self.frames.tx.subscribe())
+    }
+
+    fn frames_after(&self, seq: u64) -> Vec<FrameRef> {
+        let sent = lock(&self.frames.sent);
+        match sent.iter().rposition(|f| f.seq == seq) {
+            Some(i) => sent[i + 1..].to_vec(),
+            None => sent.iter().filter(|f| f.seq > seq).copied().collect(),
+        }
     }
 
     fn requests(&self) -> Option<std::sync::Arc<crate::requests::Requests>> {
@@ -1511,7 +1536,7 @@ impl Device for FakeDevice {
         if let Some((after, frames)) = late {
             tokio::time::sleep(after).await;
             for f in frames {
-                self.frames.send_replace(f);
+                self.frames.send(f);
             }
             return Some(Ok(None));
         }
@@ -1527,14 +1552,14 @@ impl Device for FakeDevice {
             std::thread::spawn(move || {
                 std::thread::sleep(stuck.after);
                 for f in stuck.frames {
-                    frames.send_replace(f);
+                    frames.send(f);
                 }
             });
             return Some(Ok(Some(stuck.drawn_us)));
         }
         let held = lock(&self.held).as_mut().map(std::mem::take)?;
         for f in held {
-            self.frames.send_replace(f);
+            self.frames.send(f);
         }
         Some(Ok(None))
     }

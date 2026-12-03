@@ -10573,3 +10573,15 @@ A phone held by an MCP session says its agent releases it with `devices` `releas
 ## D989. A failed `assert` is a stop that `diff-builds` reports (2026-12-03, amends D607)
 
 A failed `assert` (exit 6) ended `diff-builds` with `step 4 of 6 failed` and no report. It now ends that build's run, as any failed step does, and is the report's `flow` difference. The reply says the new build is left installed.
+
+
+## D1101. A settle reads every frame the stream delivered, and wakes at its next deadline (2026-12-03)
+
+**Found.** A device's frames reach the daemon through a one-slot `watch` channel. Frames published while the daemon awaited something else (the stream's catch-up of D284 and D321, a tree read at the end of a settle) were overwritten, and only the newest was read: its change against the frame before it, not what the skipped frames drew. A catch-up that delivered a tap's sheet and then a still frame together replied `changed: false` (`why::frames_a_catch_up_delivers_together_are_each_read`, red). Between inputs the settle woke every 5 ms to poll its detector.
+
+**Choice.** `FrameStore` keeps the last 128 `FrameRef`s it published (`after`, about 4 s of the 30 Hz stream) and `Device::frames_after` gives them; a device that keeps none gives an empty list. The actor's `Frames` reads the channel and, when the number it got skips any, reads the skipped ones first, in order, each through `absorb` as a frame of its own. A gap the store no longer holds is still an unseen change (D336). `begin_action` skips what came before the action as before. `Detector::next_deadline` is when `poll` can next end the settle with no input (the end of the first-change window, of the quiet after the last change, or the timeout); the settle sleeps until it or the next tree read the loop wants (`READ_LAG` after the last change, `TREE_STEP` after the last read, the first read, the wheel wait), whichever comes first.
+
+**Proof.** Red then green: `phonedriver-core settle::tests::the_deadline_*` (3) and the property `polling_only_at_the_deadline_ends_where_polling_every_millisecond_does` (the detector ends at the same millisecond whether polled every millisecond or only at its deadlines and inputs), `phonedriver-video frame_store::tests::the_frames_after_a_number_are_kept_in_order_while_they_are_recent`, and `why::frames_a_catch_up_delivers_together_are_each_read`. Guards green (win-pc): `--test all -- why:: settle:: nochange:: deadtaps:: ambient:: readiness:: daemon:: actions:: aimed::` 571 passed.
+
+**Limits.** Frames that arrive together are fed at the time they arrive, as before; their own times on the device are not used. iOS devices keep the same 128 frames.
+
