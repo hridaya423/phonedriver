@@ -4,6 +4,10 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A notification's words can no longer pose as another app's** (D788, Android): `notifications`, `wait notification:` and `watch-phone` parsed Android's text dump, where a notification whose text copied the dump's lines was listed as one from any app, and fired `watch-phone --app` for it. They now read the notification service's objects. 0.1.8 has the flaw in `notifications` and `wait notification:`. Android 8 and 9 now answer that notifications cannot be listed.
+- **Ctrl-C no longer ends the program `watch-phone` is running** (D804): it has its own process group, and is left to finish.
+- **`watch-phone` stops when asked, also before its first look** (D805): while another client's long call held the phone, a stop was ignored.
+- **A watch that ends on an error says how many firings never ran** (D806), and `--json` always ends with `stopped`.
 - **`watch-phone --on app:` fires again on a slow device** (D786): an app left for 2 s was missed by all but one look where a read took over a second, and its return did not fire.
 - **`watch-phone --on app:` fires under an app scope** (D785): with `PHONEDRIVER_APP_SCOPE` set and an app outside it in front, it never fired.
 - **`perf` and `drain` work on iOS, for memory and CPU time** (D719 to D722): on a Simulator, an iPhone or an iPad an action under `--expect perf` is flagged when the app's memory grew by 20 MB, and `drain` gives the CPU time the app used in the window. Both say what they do not read there: frame times, wake locks and power.
