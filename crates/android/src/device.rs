@@ -973,7 +973,12 @@ impl Device for AndroidDevice {
         };
         match step {
             DemoStep::Read => {
-                let (was, in_demo) = read().await?;
+                let dump = sh(crate::demo::read_command()).await?;
+                if let Some(refusal) = crate::demo::cannot_tell(&dump) {
+                    return Err(refusal);
+                }
+                let (was, in_demo) =
+                    crate::demo::parse_read(&dump).map_err(|detail| Error::Transport { detail })?;
                 if let Some(detail) = crate::demo::dressed_by_another(in_demo, &was) {
                     return Err(Error::Refused { detail });
                 }

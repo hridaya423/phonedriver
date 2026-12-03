@@ -1055,7 +1055,7 @@ impl Error {
                 "Use `phonedriver screenshot` for a still of the screen, or record on a device that can (`phonedriver devices` lists them).".into()
             }
             Error::Unsupported { op: Op::Demo, .. } => {
-                "Use an iOS Simulator or an Android device to dress a status bar; nothing was changed on this one.".into()
+                "Use an iOS Simulator or a newer Android to dress a status bar; nothing was changed on this one.".into()
             }
             Error::Unsupported { .. } => {
                 "Run `phonedriver doctor` to see what this device supports.".into()

@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`demo on` is refused on Android 8, where it could not be checked or undone** (API 26, D831): it dressed the bar, failed with `connection error: demo: the device said`, and left a record that `demo off` could never clear.
 - **`network` on Android 8 lists the networks that are up** (API 26, D830): it answered `no network is up` with Wi-Fi and cellular connected, because that release writes a network's state in another form.
 - **An empty `PHONEDRIVER_SECRET` no longer hides the secret on stdin** (D829): `echo -n "$PW" | phonedriver type --secret` with the variable set to nothing, as a missing CI secret leaves it, answered that stdin gave nothing and the variable was not set.
 - **A `wait` the app crashes out of says so** (D828): `wait gone:"Loading"` answered `ok "Loading" is gone` when the app had crashed and the home screen was left, and a wait that timed out said only that another app had taken the screen. Both now name the crash.

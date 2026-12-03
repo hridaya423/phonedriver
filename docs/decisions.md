@@ -8817,3 +8817,13 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Proof.** `-p phonedriver-android --lib network::tests::android_8s_dump`, red `no network`, with the emulator's own dump as the fixture. Live: the old binary `no network is up`, the new one `101 wifi (default) on wlan0` and `100 cellular on radio0`.
 
+## D831. Demo mode is refused where SystemUI does not say it is on (2026-12-03, amends D315)
+
+**Observed** (API 26 emulator). `demo on` answered `connection error: demo: the device said ` and `doctor` as the hint: Android 8's `cmd statusbar` has no `send-disable-flag`. `demo` then said dressing was left on by an earlier daemon, and `demo off` failed the same way. Its SystemUI also prints no `isInDemoMode=`, so `on` could never have been confirmed.
+
+**Choice.** `on` reads the bar first and refuses, with nothing changed and nothing written down, where SystemUI's dump has no `isInDemoMode=` line. The hint now says a newer Android (D315's said any Android device).
+
+**Limits.** Releases between API 26 and 37 were not tried; the rule goes by the line, not by the version.
+
+**Proof.** `-p phonedriver-android --lib demo::tests::a_system_ui_that_does_not_say`. Live, API 26: the new binary refused `demo on` and `env set demo=on`, `sysui_demo_allowed` stayed unset, and a screenshot showed the real status bar.
+

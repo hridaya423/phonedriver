@@ -6,7 +6,7 @@
 //! statusbar` reads back as bit 0x20000 of `mDisabled1`; it is not demo mode, so `exit` does not clear it.
 
 use phonedriver_core::demo::Before;
-use phonedriver_core::error::{Error, NOT_PUT_BACK};
+use phonedriver_core::error::{Error, NOT_PUT_BACK, Op};
 
 const ALLOWED: &str = "global/sysui_demo_allowed";
 const KEYS: [&str; 1] = [ALLOWED];
@@ -228,6 +228,15 @@ pub fn not_put_back(was: &[Before], now: &[Before]) -> Vec<String> {
         .collect()
 }
 
+/// Why nothing may be dressed, from a read of the bar: SystemUI's dump does not say whether it is in demo mode, so
+/// `on` could not be checked. Android 8 gives no such line, and has no `send-disable-flag` to undo the icons with.
+pub fn cannot_tell(dump: &str) -> Option<Error> {
+    (!dump.lines().any(|l| l.trim().starts_with(IN_DEMO))).then_some(Error::Unsupported {
+        op: Op::Demo,
+        reason: "this Android's SystemUI does not say whether the status bar is in demo mode, so `demo on` could not be checked or undone (seen on Android 8)",
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,6 +250,15 @@ mod tests {
 
     const HONOR_DUMP: &str =
         "null\n    mDisabled1=0x0\n      isInDemoMode=true\n        clock : [ ]\n";
+
+    #[test]
+    fn a_system_ui_that_does_not_say_whether_it_is_in_demo_mode_is_not_dressed() {
+        assert!(matches!(
+            cannot_tell("null\n  mDisabled1=0x0\n"),
+            Some(Error::Unsupported { op: Op::Demo, .. })
+        ));
+        assert!(cannot_tell(HONOR_DUMP).is_none());
+    }
 
     #[test]
     fn the_clock_line_of_the_dump_does_not_count_as_a_value() {

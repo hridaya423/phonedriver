@@ -8660,3 +8660,8 @@ Not run: any physical device.
 - **Red:** `-p phonedriver-android --lib network::` 7 passed, 1 failed (`no network`). **Green:** 8 passed.
 - **Live** (`Pixel_API_26` in emulator-5566's place, old and new binary): old `no network is up`; new lists wifi (default) and cellular.
 
+## 2026-12-03: `hunt-android` round 4, `demo on` on Android 8 (D831)
+
+- **Old binary, live** (API 26): `demo on` and `demo off` both `connection error: demo: the device said`, `demo` claimed the bar was dressed.
+- **Green:** `-p phonedriver-android --lib demo::` 12 passed (the new test is of a new function, so it has no red of its own). New binary: refused with the reason, `sysui_demo_allowed` unset, `demo is off`; the screenshot showed the real clock and icons.
+
