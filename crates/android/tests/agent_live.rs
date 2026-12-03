@@ -546,6 +546,64 @@ async fn a_shade_kick_cut_off_with_its_agent_is_closed_by_the_next_one() {
     );
 }
 
+/// A reset of the adb connection ends the agent. One that ended with a finger down left Android holding that finger,
+/// and it refused the touches that came after as an inconsistent event (emulator, API 37).
+#[tokio::test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
+async fn a_finger_left_down_by_an_ended_agent_is_lifted_by_the_next_one() {
+    let (mut raw, mut c, _g) = start().await;
+    let (adb, serial) = (raw.adb.clone(), raw.serial.clone());
+    for fingers in [1, 2] {
+        testbed::open_tab(&adb, &serial, "gestures").await;
+        find_node(&mut c, ":id/gesture_surface").await;
+        testbed::clear_log(&adb, &serial).await;
+        let (w, h) = (
+            c.hello["display"]["w"].as_i64().unwrap(),
+            c.hello["display"]["h"].as_i64().unwrap(),
+        );
+        let held: Vec<_> = (0..fingers)
+            .map(|id| {
+                let x = w / 3 * (id + 1);
+                json!({"id":id,"path":[{"x":x,"y":h/2,"t_ms":0},{"x":x,"y":h/2,"t_ms":8000}]})
+            })
+            .collect();
+        agent::write_frame(
+            &mut c.stream,
+            &json!({"id":99,"op":"gesture","pointers":held}),
+        )
+        .await;
+        testbed::wait_for_log(&adb, &serial, 5000, |l| {
+            l.iter().any(|e| {
+                e["ev"] == "touch"
+                    && e["ptrs"]
+                        .as_array()
+                        .is_some_and(|p| p.len() == fingers as usize)
+            })
+        })
+        .await;
+        adb.shell(&serial, "pkill -9 -f 'dev.phonedriver.agent.[M]ain'")
+            .await
+            .unwrap();
+        drop((c, raw));
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+
+        raw = agent::launch(&adb, &serial).await;
+        c = raw.control().await;
+        testbed::open_tab(&adb, &serial, "taps").await;
+        let b17 = find_node(&mut c, ":id/b17").await;
+        let (x, y) = center(&b17);
+        testbed::clear_log(&adb, &serial).await;
+        tap(&mut c, x, y).await;
+        let log =
+            testbed::wait_for_log(&adb, &serial, 3000, |l| l.iter().any(|e| e["ev"] == "tap"))
+                .await;
+        assert!(
+            log.iter().any(|e| e["ev"] == "tap" && e["id"] == "b17"),
+            "after {fingers} fingers were left down: {log:?}"
+        );
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 async fn paste_waits_for_a_field_that_takes_focus_late() {

@@ -9,7 +9,12 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import com.genymobile.scrcpy.wrappers.InputManager;
 import com.genymobile.scrcpy.wrappers.ServiceManager;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.TreeSet;
 import org.json.JSONArray;
@@ -130,9 +135,54 @@ final class Input {
         return ps;
     }
 
+    // An agent can end with fingers down: a reset of the adb connection ends it, and Android keeps them down and refuses
+    // the touches that follow as an inconsistent stream (API 37). The mark tells the next agent which to cancel.
+    private static final File FINGERS_MARK = new File("/data/local/tmp/phonedriver-fingers");
+
+    private static void markFingers(Pointer[] ps) {
+        // A hidden display goes with its agent, and its fingers with it.
+        if (Hidden.active()) {
+            return;
+        }
+        Pointer[] inOrder = ps.clone();
+        Arrays.sort(inOrder, (a, b) -> Integer.compare(a.t[0], b.t[0]));
+        StringBuilder ids = new StringBuilder();
+        for (Pointer p : inOrder) {
+            ids.append(p.id).append(' ');
+        }
+        try {
+            Files.write(FINGERS_MARK.toPath(), ids.toString().getBytes(StandardCharsets.US_ASCII));
+        } catch (IOException e) {
+            System.err.println("fingers mark: " + e);
+        }
+    }
+
+    static void liftFingersLeftByAnEndedAgent() {
+        if (!FINGERS_MARK.exists()) {
+            return;
+        }
+        try {
+            List<Pointer> left = new ArrayList<>();
+            String ids = new String(Files.readAllBytes(FINGERS_MARK.toPath()), StandardCharsets.US_ASCII);
+            for (String id : ids.trim().split(" ")) {
+                Pointer p = new Pointer();
+                p.id = Integer.parseInt(id);
+                left.add(p);
+            }
+            // A cancel has to name exactly the fingers that are down, and a later one may not have landed yet.
+            while (!left.isEmpty() && !cancel(left, SystemClock.uptimeMillis())) {
+                left.remove(left.size() - 1);
+            }
+        } catch (IOException | NumberFormatException e) {
+            System.err.println("fingers mark: " + e);
+        }
+        FINGERS_MARK.delete();
+    }
+
     static void gesture(JSONArray pointers) throws JSONException {
         TreeSet<Integer> times = new TreeSet<>();
         Pointer[] ps = parse(pointers, times);
+        markFingers(ps);
         List<Pointer> active = new ArrayList<>();
         long start = SystemClock.uptimeMillis();
         long downTime = 0;
@@ -193,6 +243,7 @@ final class Input {
                 active.remove(p);
             }
         }
+        FINGERS_MARK.delete();
     }
 
     /** Takes every finger still down off the glass, past the stop: it ends what was already there. */
@@ -200,14 +251,19 @@ final class Input {
         if (active.isEmpty()) {
             return;
         }
-        MotionEvent ev = motion(MotionEvent.ACTION_CANCEL, active, downTime, SystemClock.uptimeMillis());
+        cancel(active, downTime);
+        active.clear();
+        FINGERS_MARK.delete();
+    }
+
+    private static boolean cancel(List<Pointer> fingers, long downTime) {
+        MotionEvent ev = motion(MotionEvent.ACTION_CANCEL, fingers, downTime, SystemClock.uptimeMillis());
         try {
             aim(ev);
-            ServiceManager.getInputManager().injectInputEvent(ev, FINISH);
+            return ServiceManager.getInputManager().injectInputEvent(ev, FINISH);
         } finally {
             ev.recycle();
         }
-        active.clear();
     }
 
     private static void send(int action, List<Pointer> active, long downTime, long at, boolean finish) {

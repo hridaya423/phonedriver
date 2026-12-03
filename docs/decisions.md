@@ -8636,3 +8636,15 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 `ci2` saw the first call after a forced `adb reconnect` fail on the accessibility bridge (2 of 5 taps, 1 of 30 snapshots) and gave the agent a 2 s wait. D581 had landed in v0.2.0 first for the same cause, seen between two starts: it registers again for 3 s, over a new connection each time, and was measured over 200 restarts. D742's code and test were dropped at the merge.
 
+## D743. A finger an ended agent left down is lifted by the next one (2026-12-03)
+
+**Observed** (API 37 emulator). In a sweep of `adb reconnect` forced into `type`, one reset 220 ms in left the retype and the six calls after it failing with D584's `Android did not take the whole gesture`. `dumpsys input` showed windows still holding pointer 0 of the injected device, and Android refused an `adb shell input tap` as `Inconsistent event`.
+
+**Cause.** The reset ended the agent between the finger's DOWN and UP. Android does not lift it when the injecting process dies, and every later DOWN is then an inconsistent stream.
+
+**Choice.** Before a gesture on the main display the agent writes its pointer ids, in the order they land, to `/data/local/tmp/phonedriver-fingers`, and deletes the file once they are up. An agent that finds the file at start injects `ACTION_CANCEL` for those ids, dropping the last one until Android takes it, since a later finger may not have landed. A hidden display goes with its agent, so nothing is written for it. An unconditional cancel at every start was not chosen: it cannot know how many fingers to name, and Android logs each refused one.
+
+**Proof.** `--test all agent_live::a_finger_left_down_by_an_ended_agent_is_lifted_by_the_next_one` (one finger, then two; the agent killed mid-hold), red then green 3 of 3.
+
+**Limits.** API 37 only. Fingers left by an agent from an earlier version leave no file; restarting the device clears them. A key held down by an ended agent was not examined.
+
