@@ -120,6 +120,9 @@ impl Actor {
                 state = device.screen_state().await?;
             }
         }
+        if state.locked && state.assumed {
+            state = self.until_lock_known().await?;
+        }
         if state.locked {
             if matches!(action, Action::Press { key } if key == "fingerprint" || key == "wrong-fingerprint")
             {
@@ -168,6 +171,26 @@ impl Actor {
         }
         self.awake = Some(self.now());
         Ok((woke, unlocked))
+    }
+
+    /// Waits out a lock screen the device only assumes (decision D778): nothing is swiped, and nothing says it is
+    /// locked.
+    async fn until_lock_known(&self) -> Result<ScreenState, Error> {
+        let device = self.device()?;
+        let started = Instant::now();
+        loop {
+            let state = device.screen_state().await?;
+            if !(state.locked && state.assumed) {
+                return Ok(state);
+            }
+            if started.elapsed() >= ASSUMED_LOCK_WAIT {
+                return Err(Error::Timeout {
+                    waited_ms: started.elapsed().as_millis() as u32,
+                    condition: "System UI to come back: Android reports a lock screen though no PIN, pattern or password is set, as it does while System UI restarts (a SIM PIN does too)".into(),
+                });
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
     }
 
     /// Waits while System UI shows the screen it puts over an app it has just updated (API 37). About 2 s after an
@@ -323,6 +346,7 @@ impl Actor {
             .map(|app| app.id.clone());
         let began = Instant::now();
         let sent = std::time::Instant::now();
+        self.working_on = front.clone().filter(|_| !launches);
         let to_home = matches!(&p.action, Action::Press { key } if key == "home");
         if let Some(on) = &p.on {
             self.on_screen(s, on).await?;
@@ -342,6 +366,7 @@ impl Actor {
         });
         self.warm = (!standing.orders.is_empty()).then_some(false);
         let acted = self.act_now(s, p).await;
+        self.working_on = None;
         self.ready = None;
         standing.page = leaves && self.warm.take() != Some(true);
         self.started_cold = standing.page && !standing.orders.is_empty();
@@ -363,10 +388,12 @@ impl Actor {
             && let Ok(state) = self.device()?.screen_state().await
             && (!state.on || state.locked)
         {
-            return Err(self.refusal(if state.on {
-                "the screen locked during the search".to_string()
-            } else {
+            return Err(self.refusal(if !state.on {
                 "the screen turned off during the search".to_string()
+            } else if state.assumed {
+                format!("{ASSUMED_LOCK} during the search")
+            } else {
+                "the screen locked during the search".to_string()
             }));
         }
         let mut result = acted?;
@@ -381,15 +408,29 @@ impl Actor {
         }
         result.woke = woke;
         result.unlocked = unlocked;
-        result = match self.obey(s, result, standing).await {
-            Ok(r) => r,
-            Err(e) => {
-                s.unsure = true;
-                return Err(e);
-            }
-        };
+        if !unanswering(&result) {
+            result = match self.obey(s, result, standing).await {
+                Ok(r) => r,
+                Err(e) => {
+                    s.unsure = true;
+                    return Err(e);
+                }
+            };
+        }
+        if let Some(pushed) = self.unsaid_fault(front.as_deref().filter(|_| !launches), began) {
+            result.crashed = Some(pushed);
+        }
+        let stayed = s
+            .last
+            .as_ref()
+            .and_then(|last| last.header.app.as_ref())
+            .map(|now| now.id.as_str())
+            == front.as_deref();
+        let unread = result.crashed.is_none()
+            && result.observation.kind == Kind::Full
+            && !self.told(began, stayed);
         let was_front = front.clone();
-        if let Some(app) = front.filter(|_| !launches && result.observation.kind == Kind::Full) {
+        if let Some(app) = front.filter(|_| !launches && unread) {
             let t = Instant::now();
             let asked = LogRequest {
                 app: AppId(app.clone()),
@@ -422,7 +463,7 @@ impl Actor {
                 }
             }
             if let Some(what) = crash {
-                result.crashed = Some(Crashed { app, what });
+                result.crashed = Some(Crashed::stopped(app, what));
             }
             self.lap("crash_log", t);
         }
@@ -719,7 +760,7 @@ impl Actor {
                     && r.observation.kind == Kind::Diff
                     && r.observation.text.is_empty();
                 let target = found.as_ref().map(|e| e.r#ref);
-                if !p.settle {
+                if !p.settle || unanswering(&r) {
                     return Ok(landed(r));
                 }
                 let r = Box::pin(self.after_the_press(s, r, ripple_only, cfg, summary, at, target))
@@ -1134,10 +1175,7 @@ impl Actor {
                     r.summary.push_str(&but);
                     crashed = crash;
                 }
-                r.crashed = crashed.map(|what| Crashed {
-                    app: found.id.0.clone(),
-                    what,
-                });
+                r.crashed = crashed.map(|what| Crashed::stopped(found.id.0.clone(), what));
                 Ok(r)
             }
             Action::Open { url, app } => {
@@ -2735,6 +2773,13 @@ fn names_app(tree: &RawTree, screen: Size, name: &str) -> bool {
     phonedriver_core::alert::find(tree, screen)
         .iter()
         .any(|(_, a)| !a.crash && a.title.as_deref().is_some_and(|t| t.contains(name)))
+}
+
+/// Whether the wait for this reply ended because Android declared the app unanswering.
+pub(super) fn unanswering(r: &ActionResult) -> bool {
+    r.crashed
+        .as_ref()
+        .is_some_and(|c| c.not_responding && !c.earlier)
 }
 
 /// Android's own dialog for an app that crashed names the app as a prompt of the app's does; it says the app is gone.

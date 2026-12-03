@@ -30,6 +30,7 @@ pub fn raw_tree(reply: &Value, screen: Size) -> Result<RawTree, Error> {
         h: screen.h,
     };
     tree.windows.push(RawWindow {
+        title: None,
         id: 0,
         kind: "application".into(),
         package: reply["app"]["bundle_id"].as_str().map(str::to_string),
@@ -44,6 +45,7 @@ pub fn raw_tree(reply: &Value, screen: Size) -> Result<RawTree, Error> {
     {
         let top = (k.bounds.y - KEYBOARD_GLASS).max(0.0);
         tree.windows.push(RawWindow {
+            title: None,
             id: -1,
             kind: "input_method".into(),
             package: None,
@@ -83,6 +85,7 @@ fn add_alerts(tree: &mut RawTree, reply: &Value) -> Result<(), Error> {
         };
         let id = -2 - k as i32;
         windows.push(RawWindow {
+            title: None,
             id,
             kind: "alert".into(),
             package: Some("com.apple.springboard".into()),

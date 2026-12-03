@@ -502,6 +502,25 @@ pub struct Untouched {
 pub struct Crashed {
     pub app: String,
     pub what: String,
+    /// The app did not crash: Android declared that it stopped answering (an ANR), and `what` is what it was waiting
+    /// for.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub not_responding: bool,
+    /// It happened before this action, and no reply has said it (decision D682).
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    pub earlier: bool,
+}
+
+impl Crashed {
+    /// A crash of the action's own, as the device's log or crash report names it.
+    pub fn stopped(app: String, what: String) -> Crashed {
+        Crashed {
+            app,
+            what,
+            not_responding: false,
+            earlier: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -730,6 +749,9 @@ pub struct TeachParams {
     /// Watch for silent bugs beside the teaching, and answer with them too (decision D645).
     #[serde(default)]
     pub ghost: bool,
+    /// Only say whether such a watching could begin: nothing is watched and nothing is sent.
+    #[serde(default)]
+    pub check: bool,
     /// The steps already in the file before the ones taught, so that step numbers are the file's lines.
     #[serde(default)]
     pub from: usize,
@@ -750,6 +772,9 @@ pub struct LogsParams {
     /// With `net`, only the requests that failed.
     #[serde(default)]
     pub failed: bool,
+    /// With `net`, show paths even after a password or code field was on screen (decision D775).
+    #[serde(default)]
+    pub paths: bool,
 }
 
 /// The notifications the device shows (`docs/protocol.md`, `notifications`).

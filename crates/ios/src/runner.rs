@@ -297,6 +297,7 @@ impl Client {
             id: self.device.clone(),
         };
         let mut stream = self.stream.lock().await;
+        let waited = began.elapsed();
         write_frame(&mut *stream, &req).await.map_err(gone)?;
         let reply = loop {
             let reply = read_frame(&mut *stream).await.map_err(gone)?;
@@ -305,9 +306,10 @@ impl Client {
             }
         };
         crate::rax::log(format_args!(
-            "runner {} {} ms",
+            "runner {} {} ms, {} ms waiting",
             req["op"].as_str().unwrap_or_default(),
-            began.elapsed().as_millis()
+            began.elapsed().as_millis(),
+            waited.as_millis()
         ));
         if reply["ok"] == true {
             Ok(reply)
@@ -1512,6 +1514,41 @@ mod tests {
             let asked = received.try_recv().map(|r| r["op"].clone());
             assert_eq!(asked.ok(), Some("landed".into()), "{name}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_exchange_log_says_how_long_a_request_waited_for_the_one_before_it() {
+        let (host, mut far) = tokio::io::duplex(1024);
+        let client = Client::over(host, "ios:U");
+        tokio::spawn(async move {
+            while let Ok(req) = read_frame(&mut far).await {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                let _ = write_frame(&mut far, &json!({"id": req["id"], "ok": true})).await;
+            }
+        });
+        let _switch = crate::rax::LOG_SWITCH.lock().await;
+        crate::rax::log_exchanges(true);
+        let (shot, tree) = tokio::join!(
+            client.request(Op::Screenshot, json!({"op": "screenshot"})),
+            client.request(Op::Tree, json!({"op": "snapshot"}))
+        );
+        crate::rax::log_exchanges(false);
+        shot.unwrap();
+        tree.unwrap();
+        let written = crate::rax::written();
+        let timed = |op: &str| -> (u128, u128) {
+            let said = format!(" runner {op} ");
+            let line = written.iter().find(|l| l.contains(&said)).unwrap();
+            let rest = line.split_once(&said).unwrap().1;
+            let (took, rest) = rest.split_once(" ms, ").unwrap_or_else(|| panic!("{line}"));
+            let waited = rest
+                .strip_suffix(" ms waiting")
+                .unwrap_or_else(|| panic!("{line}"));
+            (took.parse().unwrap(), waited.parse().unwrap())
+        };
+        let ((_, first_waited), (took, waited)) = (timed("screenshot"), timed("snapshot"));
+        assert!(first_waited < 100, "{written:?}");
+        assert!(waited >= 140 && took >= waited + 140, "{written:?}");
     }
 
     #[test]

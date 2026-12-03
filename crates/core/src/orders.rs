@@ -620,6 +620,7 @@ mod tests {
             n.window = -2;
         }
         tree.windows.push(crate::raw::RawWindow {
+            title: None,
             id: -2,
             kind: "alert".into(),
             package: Some("com.apple.springboard".into()),

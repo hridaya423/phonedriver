@@ -102,6 +102,14 @@ impl Watch {
         }
     }
 
+    /// A touch landed on a keyboard that does not name the key that sends a form.
+    pub(super) fn keys_unnamed(&mut self) {
+        self.missing.insert(
+            "a key of this keyboard that sends a form (Go, Search, Send): it is saved as no step"
+                .into(),
+        );
+    }
+
     pub(super) fn read(&mut self, tree: &RawTree, now: &Rendered) {
         self.hide |= now.elements.iter().any(|e| secret_field::kind(e).is_some());
         if let Some(said) = nochange::not_responding(tree) {
@@ -272,6 +280,30 @@ impl Actor {
         let after = t.screen().cloned();
         if let Some(watch) = t.ghost.as_mut() {
             watch.seal(after, rested, until);
+        }
+    }
+
+    /// The reset of the frame counts a touch that finds no window open sends: what the app drew since the last one
+    /// closed is no step's. It gives whether the counts start again, and holds nothing of the actor, so that the
+    /// screen under the finger is read beside it.
+    pub(super) fn watch_idle_frames(&self) -> impl Future<Output = bool> + use<> {
+        let asked = self
+            .watch()
+            .filter(|w| w.open.is_none())
+            .and_then(|w| w.counting.clone())
+            .zip(self.device().ok());
+        async move {
+            match asked {
+                Some((app, device)) => device.perf(&app, true).await.is_ok(),
+                None => true,
+            }
+        }
+    }
+
+    /// The counts hold frames drawn before the step: its window's are not judged.
+    pub(super) fn watch_distrust_frames(&mut self) {
+        if let Some(watch) = self.teaching.as_mut().and_then(|t| t.ghost.as_mut()) {
+            watch.counting = None;
         }
     }
 

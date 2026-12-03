@@ -30,8 +30,9 @@ pub const LIST: &str = "getevent -p";
 struct Range {
     min: i64,
     max: i64,
-    /// The value when the listing was made: evdev sends an axis only when it changes, so a first touch where the
-    /// finger last was sends no position.
+    /// The value the listing gave: evdev sends an axis only when it changes, so a first touch where the finger last
+    /// was sends no position. The kernel keeps a slotted screen's positions per slot and lists 0 for them whatever
+    /// they are, so on such a screen 0 is no position.
     now: i64,
 }
 
@@ -113,6 +114,9 @@ fn screens(listing: &str) -> (HashMap<String, Screen>, bool) {
 /// Why a device with touch positions gives no touch to read, said before watching starts.
 pub const SINGLE_TOUCH: &str = "this device's touchscreen sends single-touch positions (`ABS_X`, `ABS_Y` and `BTN_TOUCH`, no `ABS_MT_POSITION_X`), which teach does not read; teach it from the live page's takeover";
 
+/// Said for a touch whose position the stream never sent.
+pub const NO_PLACE: &str = "the first touch here repeats the place of one made before the watching began, so the screen sent no position for it";
+
 /// Said once when a touchscreen has sent events for this long with no touch read from them.
 const UNREAD_AFTER: f64 = 3.0;
 pub const UNREAD: &str = "teach could read none of this panel's touches in 3 s (end with Enter, then teach from the live page's takeover)";
@@ -124,8 +128,10 @@ pub struct Reader {
     size: (f32, f32),
     slot: usize,
     /// Where each slot's finger is, kept after it lifts: the next touch in that slot sends only what changed.
-    places: HashMap<usize, (i64, i64)>,
+    places: HashMap<usize, (Option<i64>, Option<i64>)>,
     fingers: std::collections::BTreeSet<usize>,
+    /// The fingers down now began where no position was sent for them.
+    lost: bool,
     /// Protocol A: the block being read, and the fingers of the frame so far.
     block: (Option<i64>, Option<i64>),
     frame: Vec<(i64, i64)>,
@@ -153,6 +159,7 @@ impl Reader {
             slot: 0,
             places: HashMap::new(),
             fingers: std::collections::BTreeSet::new(),
+            lost: false,
             block: (None, None),
             frame: Vec::new(),
             down: None,
@@ -200,7 +207,11 @@ impl Reader {
             }
             return None;
         }
-        let place = self.places.entry(self.slot).or_insert((x.now, y.now));
+        let known = |v: i64| (v != 0).then_some(v);
+        let place = self
+            .places
+            .entry(self.slot)
+            .or_insert((known(x.now), known(y.now)));
         match (kind, code) {
             (EV_ABS, ABS_MT_SLOT) => self.slot = value.max(0) as usize,
             (EV_ABS, ABS_MT_TRACKING_ID) if value < 0 => {
@@ -209,8 +220,8 @@ impl Reader {
             (EV_ABS, ABS_MT_TRACKING_ID) => {
                 self.fingers.insert(self.slot);
             }
-            (EV_ABS, ABS_MT_POSITION_X) => place.0 = value,
-            (EV_ABS, ABS_MT_POSITION_Y) => place.1 = value,
+            (EV_ABS, ABS_MT_POSITION_X) => place.0 = Some(value),
+            (EV_ABS, ABS_MT_POSITION_Y) => place.1 = Some(value),
             _ => {}
         }
         None
@@ -220,7 +231,15 @@ impl Reader {
     fn frame(&mut self, at: f64, screen: Screen) -> Option<Touch> {
         let (first, count) = if screen.slots {
             let first = self.fingers.first().and_then(|slot| self.places.get(slot));
-            (first.copied(), self.fingers.len())
+            let first = first.and_then(|&(x, y)| x.zip(y));
+            let count = self.fingers.len();
+            if self.lost || (count > 0 && first.is_none() && self.down.is_none()) {
+                let began = !self.lost;
+                self.lost = count > 0;
+                self.read_one = true;
+                return began.then_some(Touch::Unplaced { why: NO_PLACE });
+            }
+            (first, count)
         } else {
             let frame = std::mem::take(&mut self.frame);
             (frame.first().copied(), frame.len())
@@ -395,6 +414,41 @@ add device 12: /dev/input/event1
         assert!((at.x - 205.7).abs() < 0.2, "{at:?}");
     }
 
+    /// A slotted touchscreen's listing says 0 for its positions whatever the slots hold, and evdev sends an axis only
+    /// when it changes: a first touch in the same column as the last one before the reading sends no X, and a console
+    /// mouse on the same pixel sends neither.
+    #[test]
+    fn a_first_touch_whose_position_was_not_sent_is_not_placed_at_the_screens_edge() {
+        let got = read(
+            "[   1.000] /dev/input/event2: 0003 0039 00000005
+[   1.000] /dev/input/event2: 0003 0036 00003fff
+[   1.000] /dev/input/event2: 0000 0000 00000000
+[   1.050] /dev/input/event2: 0003 0036 00003ff0
+[   1.050] /dev/input/event2: 0000 0000 00000000
+[   1.100] /dev/input/event2: 0003 0039 ffffffff
+[   1.100] /dev/input/event2: 0000 0000 00000000
+[   2.000] /dev/input/event2: 0003 0039 00000006
+[   2.000] /dev/input/event2: 0003 0035 00003fff
+[   2.000] /dev/input/event2: 0000 0000 00000000
+[   2.100] /dev/input/event2: 0003 0039 ffffffff
+[   2.100] /dev/input/event2: 0000 0000 00000000",
+        );
+        let [
+            Touch::Unplaced { why },
+            Touch::Down { at },
+            Touch::Up { from, .. },
+        ] = got[..]
+        else {
+            panic!("{got:?}")
+        };
+        assert_eq!(why, NO_PLACE);
+        assert!(
+            (at.x - 205.7).abs() < 0.2 && (at.y - 461.5).abs() < 0.5,
+            "{at:?}"
+        );
+        assert_eq!(from, at);
+    }
+
     #[test]
     fn a_drag_ends_where_the_finger_left_and_a_second_finger_is_counted() {
         let got = read(
@@ -567,7 +621,9 @@ add device 12: /dev/input/event1
 
     #[test]
     fn a_first_touch_held_still_for_4_s_is_not_called_unread() {
-        let mut frames = String::from("[   1.000] /dev/input/event2: 0003 0039 00000001\n");
+        let mut frames = String::from(
+            "[   1.000] /dev/input/event2: 0003 0039 00000001\n[   1.000] /dev/input/event2: 0003 0035 00000100\n[   1.000] /dev/input/event2: 0003 0036 00000100\n",
+        );
         for i in 0..40 {
             let t = 1.0 + f64::from(i) * 0.1;
             frames.push_str(&format!(

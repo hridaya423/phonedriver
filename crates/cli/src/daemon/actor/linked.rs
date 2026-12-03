@@ -44,7 +44,7 @@ impl Actor {
             self.why.went_home(app.0.clone(), sent);
             crash = Some(act::PROCESS_ENDED.into());
         }
-        Ok(crash.map(|what| Crashed { app: app.0, what }))
+        Ok(crash.map(|what| Crashed::stopped(app.0, what)))
     }
 }
 

@@ -830,6 +830,19 @@ fn answered(id: &str, r: &serde_json::Value, took: f64) -> Vec<Check> {
             "a page's requests are named in replies in Chrome and in a debug build's web views; not on native screens or in release web views",
         ),
     ];
+    match r["crash_watch"].as_bool() {
+        Some(true) => checks.push(Check::ok(
+            format!("crash watch {id}"),
+            "a crash or an app that stops answering is pushed as it happens",
+        )),
+        Some(false) => checks.push(Check::bad(
+            Status::Warn,
+            format!("crash watch {id}"),
+            "another tool holds Android's activity controller, or the device refused it: crashes are read from the log after an action, and an app that stops answering is not named",
+            "Stop the other tool (`am monitor`, `monkey`); phonedriver takes the controller within 15 s of its end.",
+        )),
+        None => {}
+    }
     if let Some(display) = r["hidden_display"].as_u64() {
         checks.push(Check::ok(
             format!("display {id}"),
@@ -1543,6 +1556,8 @@ pub fn ios_setup(home: &Path, download_ddi: bool, ddi: Option<&Path>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+
     #[test]
     fn a_simulator_whose_xctest_log_is_off_says_so_and_why() {
         use phonedriver_ios::device::XctestLog;
@@ -1707,6 +1722,22 @@ mod tests {
             ui.detail.contains("`phonedriver daemon stop` frees it"),
             "{ui:?}"
         );
+    }
+
+    #[cfg(feature = "android")]
+    #[test]
+    fn a_device_says_whether_its_crashes_are_pushed() {
+        let watch = |held: Value| {
+            answered("android:x", &json!({"crash_watch": held}), 1.0)
+                .into_iter()
+                .find(|c| c.name == "crash watch android:x")
+        };
+        assert_eq!(watch(json!(true)).unwrap().status, Status::Ok);
+        let held = watch(json!(false)).unwrap();
+        assert_eq!(held.status, Status::Warn);
+        assert!(held.detail.contains("activity controller"), "{held:?}");
+        assert!(held.detail.contains("read from the log"), "{held:?}");
+        assert!(watch(json!(null)).is_none());
     }
 
     #[cfg(feature = "android")]

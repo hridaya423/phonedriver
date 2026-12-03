@@ -6,12 +6,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use phonedriver::daemon::trace::TraceOptions;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_core::device::Device;
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::notice::{Notice, Notices};
 use phonedriver_core::raw::RawTree;
+use phonedriver_core::scope::AppScope;
 use phonedriver_core::testing::FakeDevice;
 use serde_json::{Value, json};
 
@@ -81,12 +83,16 @@ struct Rig {
 }
 
 async fn rig(fake: FakeDevice) -> Rig {
+    scoped(fake, None).await
+}
+
+async fn scoped(fake: FakeDevice, scope: Option<&str>) -> Rig {
     let fake = Arc::new(fake);
     fake.install(&[("com.chat", "Chat"), ("com.maps", "Maps")]);
     let home = tempfile::tempdir().unwrap();
     let connects = Arc::new(AtomicUsize::new(0));
     let iphone = Arc::new(FakeDevice::new(vec![tree(&["Home"])]).with_id(IPHONE));
-    let d = Daemon::new(
+    let d = Daemon::start(
         Arc::new(Phones(
             vec![(PHONE, fake.clone()), (IPHONE, iphone)],
             connects.clone(),
@@ -94,6 +100,10 @@ async fn rig(fake: FakeDevice) -> Rig {
         Config {
             home: home.path().to_path_buf(),
         },
+        TraceOptions::default(),
+        Vec::new(),
+        Default::default(),
+        scope.map(|s| AppScope::parse(s).unwrap().unwrap()),
     );
     let socket = if cfg!(windows) {
         PathBuf::from(format!(
@@ -367,6 +377,25 @@ async fn an_app_fires_when_it_comes_to_the_front() {
     rig.fake.set_tree(showing("com.maps"));
     watching.ran(2).await;
     watching.line("fired 2 · Maps came to the front").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn under_an_app_scope_an_app_fires_each_time_it_comes_from_one_outside_the_scope() {
+    let rig = scoped(
+        FakeDevice::new(vec![showing("com.launcher")]),
+        Some("com.maps"),
+    )
+    .await;
+    let watching = rig.watch(&["--on", "app:Maps"], &[]).await;
+    a_few_looks().await;
+    rig.fake.set_tree(showing("com.maps"));
+    watching.ran(1).await;
+    rig.fake.set_tree(showing("com.launcher"));
+    a_few_looks().await;
+    rig.fake.set_tree(showing("com.maps"));
+    watching.ran(2).await;
+    a_few_looks().await;
+    assert_eq!(watching.runs().len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]

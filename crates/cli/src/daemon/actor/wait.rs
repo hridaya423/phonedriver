@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::wire::{HANDOFF_TIMEOUT_MS, HumanCondition, Until};
+use phonedriver_core::error::STOPPED_ANSWERING;
 use phonedriver_core::taken::{self, Took};
 
 /// With no `until`, a person is taken to have finished when the screen is another one and nothing has moved on it
@@ -137,8 +138,12 @@ impl Actor {
                         .unverified
                         .clone()
                         .filter(|u| u.wrong && i + 1 < p.steps.len());
+                    let hung = r.crashed.as_ref().filter(|_| act::unanswering(&r)).cloned();
                     done.push(StepResult {
-                        summary: r.summary.clone(),
+                        summary: match &hung {
+                            Some(c) => format!("{} · not responding: {}", r.summary, c.what),
+                            None => r.summary.clone(),
+                        },
                         dismissed: r.dismissed.clone(),
                         rows: r.rows.clone(),
                         fields: r.fields.clone(),
@@ -148,6 +153,22 @@ impl Actor {
                     typed_into.extend(r.typed_into);
                     set_refs.extend(r.set_refs.iter().copied());
                     last = Some(r);
+                    if let Some(c) = hung.filter(|_| i + 1 < p.steps.len()) {
+                        failed = Some(StepFailure {
+                            step: i + 2,
+                            error: Error::Refused {
+                                detail: format!(
+                                    "not run, because {} {STOPPED_ANSWERING} during step {}: {}",
+                                    c.app,
+                                    i + 1,
+                                    c.what
+                                ),
+                            }
+                            .to_rpc(),
+                            set: None,
+                        });
+                        break;
+                    }
                     if let Some(u) = wrong {
                         failed = Some(StepFailure {
                             step: i + 2,
@@ -383,7 +404,50 @@ impl Actor {
     ) -> Result<ActionResult, Error> {
         let condition = p.condition.clone();
         let mut step = journal::wait(&condition, s);
-        let result = match condition {
+        let on = match condition {
+            WaitCondition::Settled(_) | WaitCondition::Appears(_) | WaitCondition::Gone(_) => s
+                .last
+                .as_ref()
+                .and_then(|last| last.header.app.as_ref())
+                .map(|app| app.id.clone()),
+            _ => None,
+        };
+        let hung = self.until_unanswering(on.as_deref());
+        let waited = {
+            let waiting = Box::pin(self.wait_on(s, &condition, p));
+            tokio::select! {
+                biased;
+                heard = hung => Err(heard),
+                result = waiting => Ok(result),
+            }
+        };
+        let result = match waited {
+            Ok(result) => result?,
+            Err((app, what)) => {
+                s.unsure = true;
+                self.unsaid_fault(Some(&app), Instant::now());
+                return Err(Error::Refused {
+                    detail: format!("{app} {STOPPED_ANSWERING} while this waited: {what}"),
+                });
+            }
+        };
+        step["summary"] = json!(match condition {
+            WaitCondition::Log(_) => "a log line matched".to_string(),
+            WaitCondition::Notification(_) => "a notification matched".to_string(),
+            WaitCondition::Human(ref h) => format!("a person did: {}", h.what),
+            _ => result.summary.clone(),
+        });
+        s.journal.push(step);
+        Ok(result)
+    }
+
+    async fn wait_on(
+        &mut self,
+        s: &mut Session,
+        condition: &WaitCondition,
+        p: WaitParams,
+    ) -> Result<ActionResult, Error> {
+        match *condition {
             WaitCondition::Settled(_) => self.wait_settled(s, p).await,
             WaitCondition::Appears(ref t) => self.wait_for(s, t, true, p.timeout_ms).await,
             WaitCondition::Gone(ref t) => self.wait_for(s, t, false, p.timeout_ms).await,
@@ -398,15 +462,7 @@ impl Actor {
                     .await
             }
             WaitCondition::Request(ref text) => self.wait_request(s, text, p.timeout_ms).await,
-        }?;
-        step["summary"] = json!(match condition {
-            WaitCondition::Log(_) => "a log line matched".to_string(),
-            WaitCondition::Notification(_) => "a notification matched".to_string(),
-            WaitCondition::Human(ref h) => format!("a person did: {}", h.what),
-            _ => result.summary.clone(),
-        });
-        s.journal.push(step);
-        Ok(result)
+        }
     }
 
     /// The reply of a wait that is not about the screen: the summary, and the header of the screen as it is now.
@@ -475,6 +531,7 @@ impl Actor {
             });
         };
         let since = s.acted_at.map_or_else(Instant::now, |at| self.base + at);
+        let instead = self.paths_hidden(s).then_some(HIDDEN);
         let timeout = timeout_ms.map_or(Config::action().timeout, Duration::from_millis);
         let started = Instant::now();
         let mut changes = log.watch();
@@ -486,7 +543,7 @@ impl Actor {
                 .iter()
                 .filter(|r| r.finished())
                 .filter(|r| requests::shown(&r.url, &r.page).is_some_and(|p| p.contains(text)))
-                .find_map(|r| r.line(now))
+                .find_map(|r| r.line_as(instead, now))
             {
                 return self.waited(s, line).await;
             }
@@ -497,7 +554,7 @@ impl Actor {
                 let running = seen
                     .iter()
                     .filter(|r| requests::shown(&r.url, &r.page).is_some_and(|p| p.contains(text)))
-                    .find_map(|r| r.line(now));
+                    .find_map(|r| r.line_as(instead, now));
                 let seen = match (running, seen.len()) {
                     (Some(line), _) => line,
                     (None, 0) if self.device()?.watches_launches() => "no request was seen since the last action: on an iOS Simulator and on an iPhone connected by the cable, requests are seen from an app launched with `net` (`launch <app> --net`); an iPhone does not show HTTP/3 (QUIC)".to_string(),

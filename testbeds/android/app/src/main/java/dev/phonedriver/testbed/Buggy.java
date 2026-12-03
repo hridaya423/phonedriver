@@ -191,6 +191,18 @@ final class Buggy {
         return root;
     }
 
+    static View hang(Activity a) {
+        LinearLayout root = column(a);
+        root.addView(line(a, "Report export", 22));
+        root.addView(button(a, "Export now", v -> {
+            emit("hang_start");
+            android.os.SystemClock.sleep(10_000);
+            emit("hang_end");
+        }));
+        root.addView(button(a, "Cancel", v -> emit("hang_cancel")));
+        return root;
+    }
+
     private static android.os.PowerManager.WakeLock drainLock;
 
     static View drain(Activity a) {
