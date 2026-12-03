@@ -9825,3 +9825,15 @@ In the ordinary field `Exact`, replacing 24 characters was exact 8 of 8 on both;
 
 **Evidence.** Red then green: `daemon::slow_focus_reads_do_not_use_up_the_settle` (a fake whose tree reads take 2.6 s).
 
+## D924. On Android, a send of text or Enter names its app, and the agent sends nothing when another app would get the keys (2026-12-03, closes D891's Android gap)
+
+**Found** on an API 37 emulator, with a testbed screen whose field tap opens Settings' search in a task of its own (`tab/leaving`): the build before typed into that search 9 of 9 times for a field without focus and replied `ok typed into`, and keys meant for a field that had focus landed there too.
+
+**Choice.** Each text and Enter of a `type` or `clear` carries the app it is meant for: the package of the field's window, which in split screen need not be the front one, or, with no `--into`, of the app on the screen the agent last got. Right before it injects, pastes or sets, the agent asks which window holds input focus and sends nothing when it is another package: `focus moved to <app>; nothing was sent` (`nothing more` after a tap). Two moves go through: to a screen of another package in the same task (`dumpsys activity activities`), as Settings' search is, and from the Pixel launcher to the Google app, which its search bar opens in a task of its own.
+
+**Rejected.** Comparing packages alone: it refuses Settings' search. Asking from the host before the send: the app can change between the answer and the keys.
+
+**Evidence.** Red then green: `daemon::android_text_is_not_sent_to_an_app_that_has_taken_the_keys`, `daemon::android_text_and_enter_are_meant_for_the_app_that_holds_the_field`, `keys::tests::keys_follow_a_screen_of_another_package_only_within_the_apps_task`. On the emulator: the field without focus 9 of 9 refused (paste, keys, `--submit`) with the text in neither app; the focused field with `--submit` 3 of 3 refused; Settings' search opened after the snapshot, then `type` with no `--into`, 6 of 6 refused. `type --into "Search Settings"` still typed into the search screen, 3 of 3 verified, and the home screen's search bar answered as before. The testbed's plain, multiline, web view and Compose fields and its send and search fields answered no worse than on the build before.
+
+**Limits.** A field that had focus before its tap, when that tap itself brings another app up, can pass the check before focus has moved: of 6 such sends on the emulator, the 3 in keys mode landed in the other app, of the 3 pastes 1 reached the testbed and 2 nowhere. Android has no wait after the tap like D891's; D517 already refuses a tap that a new window has got under. The check is made once for each send, so focus that moves in the middle of a long keys text is not seen. `press enter` names no app. A permission dialog the app raises is in its task and counts as the app.
+

@@ -9,7 +9,7 @@ use super::typing::{
 use super::*;
 use crate::daemon::repeats_after_a_drop;
 use crate::daemon::verify::takes_keys_of;
-use phonedriver_core::device::LONG_ERASE;
+use phonedriver_core::device::{KEYS_ELSEWHERE, LONG_ERASE};
 use phonedriver_core::raw::IOS_VALUE_UNITS;
 
 /// The share of its container a `scroll` keeps from each end.
@@ -35,6 +35,15 @@ fn focus_not_taken(field: Ref, kept: Ref, clearing: bool) -> Error {
 
 fn field_with_focus(s: &Session) -> Option<Ref> {
     s.last.as_ref().and_then(focused_field)
+}
+
+/// The app a call's keys are meant for (decision D924): that of the field's window, which in split screen need not be
+/// the one in front, or the app in front on the screen the field was read from.
+fn keys_meant_for(s: &Session, field: Option<&Element>) -> Option<String> {
+    field
+        .and_then(|f| s.refs.package_of(f.r#ref))
+        .or_else(|| s.last.as_ref()?.header.app.as_ref().map(|a| a.id.as_str()))
+        .map(str::to_string)
 }
 
 fn focused_field(screen: &Rendered) -> Option<Ref> {
@@ -835,6 +844,9 @@ impl Actor {
             Err(e) if aim_changed(&e) => {
                 self.aimed_sent = self.aimed_sent.saturating_sub(1);
                 Err(self.refusal(phonedriver_core::device::AIM_CHANGED.into()))
+            }
+            Err(Error::Refused { detail }) if detail.starts_with(KEYS_ELSEWHERE) => {
+                Err(self.focus_moved(&detail[KEYS_ELSEWHERE.len()..]))
             }
             Err(e) => Err(self.or_took(e).await),
             ok => ok,
@@ -1713,6 +1725,7 @@ impl Actor {
                 let (r, hid) = self.uncovered(s, cfg, p.settle, r).await?;
                 let hid = if hid { "hid the keyboard, then " } else { "" };
                 let at = self.focus_point(r.element.as_ref(), r.at).await?;
+                let meant = keys_meant_for(s, r.element.as_ref());
                 let secure = r.element.as_ref().is_some_and(is_secure);
                 let approved = self
                     .guard_tap(s, &consent, &target, r.element.as_ref(), at)
@@ -1745,6 +1758,7 @@ impl Actor {
                         followed
                     }
                 };
+                device.keys_for(meant);
                 device
                     .text(TextInput::SetValue(String::new()))
                     .await
@@ -1874,6 +1888,7 @@ impl Actor {
                         }
                     }
                 };
+                let meant = keys_meant_for(s, field.as_ref());
                 let tap_at = match tap_at {
                     Some(at) => Some(self.focus_point(field.as_ref(), at).await?),
                     None => None,
@@ -2130,6 +2145,7 @@ impl Actor {
                         TextInput::Keystrokes("\u{8}".repeat(backspaces))
                     };
                     let t = Instant::now();
+                    device.keys_for(meant.clone());
                     let wiped = device.text(emptied).await;
                     self.lap("wipe", t);
                     wiped.map_err(|e| withhold(e, secure))?;
@@ -2140,6 +2156,7 @@ impl Actor {
                     {
                         self.still_typing_into(s).await?;
                         let rest = TextInput::Keystrokes("\u{8}".repeat(left.max(LONG_ERASE + 1)));
+                        device.keys_for(meant.clone());
                         device.text(rest).await.map_err(|e| withhold(e, secure))?;
                         kept_back = self.left_by_erase(s, f.r#ref, &held).await?.unwrap_or(0);
                     }
@@ -2195,7 +2212,10 @@ impl Actor {
                             let run = one_run(mode, secure);
                             self.type_in_runs(s, f.r#ref, app, &text, held, run).await
                         }
-                        _ => self.watching(device.text(input)).await,
+                        _ => {
+                            device.keys_for(meant.clone());
+                            self.watching(device.text(input)).await
+                        }
                     };
                     self.lap("text", t);
                     typed.map_err(|e| withhold(e, secure))?;
@@ -2223,6 +2243,7 @@ impl Actor {
                 if submit {
                     self.still_typing_into(s).await?;
                     self.entering(Enter::Sending);
+                    device.keys_for(meant.clone());
                     self.watching(device.key(Key::Enter)).await?;
                     self.entering(Enter::Sent);
                 }
@@ -2336,6 +2357,7 @@ impl Actor {
                 };
                 let started = self.begin_action();
                 self.still_typing_into(s).await?;
+                device.keys_for(meant);
                 device.text(input).await.map_err(|e| withhold(e, secure))?;
                 let summary = if device.key_maybe_twice() && !summary.contains(TEXT_TWICE) {
                     format!("{summary}{TEXT_TWICE}")

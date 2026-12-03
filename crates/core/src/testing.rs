@@ -142,6 +142,9 @@ pub struct FakeDevice {
     aim: Mutex<Option<Vec<i32>>>,
     aims_refused: Mutex<usize>,
     aims_seen: Mutex<Vec<Option<Vec<i32>>>>,
+    keys_meant: Mutex<Option<String>>,
+    keys_go_to: Mutex<Option<String>>,
+    keys_meant_seen: Mutex<Vec<Option<String>>>,
     frames: watch::Sender<FrameRef>,
     held: Mutex<Option<Vec<FrameRef>>>,
     stuck: Mutex<Option<Stuck>>,
@@ -300,6 +303,9 @@ impl FakeDevice {
             aim: Mutex::new(None),
             aims_refused: Mutex::new(0),
             aims_seen: Mutex::new(Vec::new()),
+            keys_meant: Mutex::new(None),
+            keys_go_to: Mutex::new(None),
+            keys_meant_seen: Mutex::new(Vec::new()),
             frames: watch::channel(FrameRef::default()).0,
             held: Mutex::new(None),
             stuck: Mutex::new(None),
@@ -1003,6 +1009,27 @@ impl FakeDevice {
         lock(&self.aims_seen).clone()
     }
 
+    /// Makes `app` the one that gets the keys from now on, whatever the trees say.
+    pub fn keys_go_to(&self, app: &str) {
+        *lock(&self.keys_go_to) = Some(app.to_string());
+    }
+
+    /// The app each `text` and Enter key was meant for (`Device::keys_for`), in the order they were asked for.
+    pub fn keys_meant(&self) -> Vec<Option<String>> {
+        lock(&self.keys_meant_seen).clone()
+    }
+
+    fn keys_refusal(&self) -> Result<()> {
+        let meant = lock(&self.keys_meant).take();
+        lock(&self.keys_meant_seen).push(meant.clone());
+        match (meant, lock(&self.keys_go_to).clone()) {
+            (Some(meant), Some(to)) if meant != to => Err(Error::Refused {
+                detail: format!("{}{to}", crate::device::KEYS_ELSEWHERE),
+            }),
+            _ => Ok(()),
+        }
+    }
+
     fn aimed_refusal(&self) -> Result<()> {
         let aimed = lock(&self.aim).take().is_some();
         let mut left = lock(&self.aims_refused);
@@ -1451,6 +1478,10 @@ impl Device for FakeDevice {
         self.follows || self.info.capabilities.contains(Capabilities::FRAMES)
     }
 
+    fn keys_for(&self, app: Option<String>) {
+        *lock(&self.keys_meant) = app;
+    }
+
     fn aim(&self, windows: Option<Vec<i32>>) {
         *lock(&self.aim) = windows.clone();
         lock(&self.aims_seen).push(windows);
@@ -1482,6 +1513,9 @@ impl Device for FakeDevice {
     }
 
     async fn key(&self, k: Key) -> Result<()> {
+        if k == Key::Enter {
+            self.keys_refusal()?;
+        }
         if let Some(e) = lock(&self.key_failures).pop() {
             return Err(e);
         }
@@ -1556,6 +1590,7 @@ impl Device for FakeDevice {
     }
 
     async fn text(&self, t: TextInput) -> Result<()> {
+        self.keys_refusal()?;
         if let Some(e) = lock(&self.text_failures).pop() {
             return Err(e);
         }

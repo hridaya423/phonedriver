@@ -241,6 +241,29 @@ final class Accessibility {
     }
 
     /**
+     * The package that would get the keys when it is not {@code app}: that of the window holding {@code focus}, or of
+     * the focused window when no field has input focus. Null when it is {@code app}, or when nothing says.
+     */
+    static String keysElsewhere(String app, AccessibilityNodeInfo focus) {
+        String to = null;
+        if (focus != null) {
+            AccessibilityWindowInfo w = focus.getWindow();
+            to = w == null ? null : packageOf(w);
+            if (to == null && focus.getPackageName() != null) {
+                to = focus.getPackageName().toString();
+            }
+        }
+        for (AccessibilityWindowInfo w : to != null ? java.util.Collections.<AccessibilityWindowInfo>emptyList() : displayWindows()) {
+            if (w.isFocused() && w.getType() != AccessibilityWindowInfo.TYPE_INPUT_METHOD
+                    && w.getType() != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) {
+                to = packageOf(w);
+                break;
+            }
+        }
+        return to == null || to.equals(app) ? null : to;
+    }
+
+    /**
      * Where the focused field draws its caret: {@code {x, top, bottom}} in pixels from the place of the character
      * beside it, or {@code {empty: bounds}} for a field with no character to ask about. Nothing for a selection, and
      * nothing for a field that gives no character places.

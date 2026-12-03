@@ -9270,3 +9270,12 @@ Evidence, all this session:
 - iOS 26.5 Simulator (made and deleted here), the testbed's fields: retype of a focused field 0.61 to 0.67 s (D891: 1.7 s), first typing 0.87 to 0.93 s, web fields 2.4 s, secret 0.46 s. `-tab leaving`: the unfocused field 12 of 12 `focus moved to Settings; nothing more was sent`, no text in the testbed's log; the focused field typed and cleared 12 of 12 with no tap logged. No `--into`: 6 of 6 refused with Settings opened after the snapshot, 3 of 3 refused with nothing focused, 3 of 3 typed in 0.52 s.
 - A web field's `clear` there answered `NOT verified: @e shows` its placeholder, on a path this change does not take.
 
+## coredevice batch 4: the same check on Android (D924, 2026-12-03, branch v5/coredevice-3)
+
+Done. Each text and Enter of a `type` or `clear` names its app, and the Android agent sends nothing when another app holds input focus. New testbed screen `tab/leaving` (`leave_away`, `leave_held`).
+
+Evidence, all this session:
+- Red on the fake (2 tests), then green on win-pc with `phonedriver-android` and `phonedriver-core` tests, `--test all android_` 34 passed, workspace and no-android clippy clean.
+- win-pc emulator-5554 (API 37), the build before (35855691) against this one, judged by the testbed's `PUTB` log and the screen after. Before: `leave_away` 9 of 9 `ok typed into`, the text in Settings' search. Now: 9 of 9 `focus moved to com.google.android.settings.intelligence; nothing more was sent`; `leave_held --submit` 3 of 3 refused; no `--into` after `APP_SEARCH_SETTINGS` 6 of 6 refused; `Search Settings` 3 of 3 typed and verified; ordinary fields no worse than before.
+- Open: `leave_held` in keys mode still landed in the search 3 of 3 (D924's first limit).
+

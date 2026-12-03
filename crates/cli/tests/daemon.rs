@@ -1796,6 +1796,84 @@ async fn text_without_into_is_not_sent_to_an_app_that_came_up_since_the_agent_lo
     }
 }
 
+/// The Android agent is told which app each send of text is for and sends nothing when another app would get the
+/// keys, which the call says as it does on an iPhone (decision D924).
+#[tokio::test(start_paused = true)]
+async fn android_text_is_not_sent_to_an_app_that_has_taken_the_keys() {
+    for (action, said) in [
+        (
+            json!({"kind": "type", "text": "stray", "into": {"text": "Confirm"}}),
+            "focus moved to com.android.mms; nothing more was sent",
+        ),
+        (
+            json!({"kind": "type", "text": "stray"}),
+            "focus moved to com.android.mms; nothing was sent",
+        ),
+        (
+            json!({"kind": "type", "text": "stray", "mode": "keys", "submit": true}),
+            "focus moved to com.android.mms; nothing was sent",
+        ),
+        (
+            json!({"kind": "clear", "target": {"text": "Confirm"}}),
+            "focus moved to com.android.mms; nothing more was sent",
+        ),
+    ] {
+        let (source, fake) = FakeSource::of(
+            FakeDevice::new(vec![two_fields_tree("old", true)]).with_id("android:emulator-5554"),
+        );
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        fake.on_gesture(|_| Some(vec![two_fields_tree("old", false)]));
+        fake.keys_go_to("com.android.mms");
+        let e = err(&d, "default", "act", json!({"action": action})).await;
+        assert!(e.message.contains(said), "{action}: {e:?}");
+        assert!(
+            !fake
+                .calls()
+                .iter()
+                .any(|c| matches!(c, Call::Text(_) | Call::Key(_))),
+            "{action}: {:?}",
+            fake.calls()
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn android_text_and_enter_are_meant_for_the_app_that_holds_the_field() {
+    let split = |value: &str, focused: bool| {
+        let flags = if focused { "vVeEF" } else { "vVeE" };
+        let json = format!(
+            r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,400]}},
+            {{"id":2,"type":"application","package":"com.other","bounds":[0,400,360,800]}}],"nodes":[
+            {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,400],"f":"vVe"}},
+            {{"p":0,"w":1,"cls":"android.widget.TextView","text":"top","b":[0,100,360,160],"f":"vVe"}},
+            {{"p":-1,"w":2,"cls":"android.widget.FrameLayout","b":[0,400,360,800],"f":"vVe"}},
+            {{"p":2,"w":2,"cls":"android.widget.EditText","text":"{value}","desc":"Other","b":[0,500,360,560],"f":"{flags}","a":["tap","set_text"]}}]}}"#
+        );
+        RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+    };
+    for into in [json!({"text": "Other"}), Value::Null] {
+        let (source, fake) = FakeSource::of(
+            FakeDevice::new(vec![split("old", into.is_null())]).with_id("android:emulator-5554"),
+        );
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        fake.on_gesture(move |_| Some(vec![split("old", true)]));
+        fake.on_text(move |_| Some(vec![split("hi", true)]));
+        let mut action = json!({"kind": "type", "text": "hi", "submit": true});
+        if !into.is_null() {
+            action["into"] = into.clone();
+        }
+        ok(&d, "default", "act", json!({"action": action})).await;
+        let meant = fake.keys_meant();
+        assert!(meant.len() >= 2, "{into}: {meant:?}");
+        assert!(
+            meant.iter().all(|m| m.as_deref() == Some("com.other")),
+            "{into}: {meant:?}"
+        );
+    }
+}
+
 /// The settle that follows is not cut short by the reads that checked the focus: on an iPhone 13 Pro Max they used
 /// up its 5 s, and the reply said the screen was still animating (decision D923).
 #[tokio::test(start_paused = true)]

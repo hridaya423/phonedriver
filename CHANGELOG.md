@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`type` on Android no longer sends text to an app that took the focus** (D924): when another app came up after the agent looked, or after the tap for the field, the text went there. The agent now checks right before it sends, and says `focus moved to <app>`.
 - **`type` no longer types into another app on an iPhone or Simulator** (D891): a tap that landed on a notification banner as it arrived opened the sender's app, and the text went there. `type --into` and `clear` now send nothing unless their field has focus in the app they aimed at, and say `focus moved to <app>`. A field that already had focus is typed into without a tap and is no slower (D921); a web page's field that had focus takes about a second longer. `type` without `--into` checks the app and the focus right before its keys (D922), and these checks no longer make a slow iPhone answer `still animating` (D923).
 - **A link whose app crashes at start answers in about 3 s** (Android, D912): `open` waited the 10 s that app is given to draw, then named the crash.
 - **A crash a tap had named is no longer claimed by the next `open`** (Android with `PHONEDRIVER_CRASH_PUSH=1`, D911): a link opened right after said that the app stopped during the `open`.
