@@ -20,7 +20,7 @@ pub fn screen_of(reply: &Value) -> Option<Size> {
 pub fn raw_tree(reply: &Value, screen: Size) -> Result<RawTree, Error> {
     let mut wire = reply.clone();
     tidy(&mut wire);
-    let mut tree = RawTree::from_ios_json(&wire.to_string()).map_err(|e| Error::Transport {
+    let mut tree = RawTree::from_ios_value(&wire).map_err(|e| Error::Transport {
         detail: format!("the runner sent a snapshot that does not parse: {e}"),
     })?;
     let full = Rect {
@@ -117,11 +117,10 @@ fn add_alerts(tree: &mut RawTree, reply: &Value) -> Result<(), Error> {
     let mut windows = Vec::new();
     let mut front: Vec<RawNode> = Vec::new();
     for (k, nodes) in alerts.iter().enumerate() {
-        let part = RawTree::from_ios_json(&json!({"nodes": nodes}).to_string()).map_err(|e| {
-            Error::Transport {
+        let part =
+            RawTree::from_ios_value(&json!({"nodes": nodes})).map_err(|e| Error::Transport {
                 detail: format!("the runner sent an alert that does not parse: {e}"),
-            }
-        })?;
+            })?;
         let Some(first) = part.nodes.first() else {
             continue;
         };

@@ -62,6 +62,28 @@ struct SimListing {
 /// cost 2 s per request. usbmuxd attach and detach events are not exposed by the `idevice` client we use, so a
 /// device plugged in is seen within this time rather than at once.
 const ATTACHED_TTL: Duration = Duration::from_secs(5);
+/// A listing that found no device is reused this long: the first device plugged in is the one most often waited for.
+const NONE_ATTACHED_TTL: Duration = Duration::from_secs(1);
+
+/// Whether a listing `age` old answers a request; `named` is the udid of the `ios:` device the request names. A
+/// device named that the listing lacks, or a failed listing, is listed again for it (decision D1004).
+fn reuse_attached(
+    age: Duration,
+    answer: &Result<Vec<transport::Attached>, Error>,
+    named: Option<&str>,
+) -> bool {
+    match answer {
+        Err(_) => named.is_none() && age < ATTACHED_TTL,
+        Ok(list) if named.is_some_and(|u| !list.iter().any(|a| a.udid == u)) => false,
+        Ok(list) if list.is_empty() => age < NONE_ATTACHED_TTL,
+        Ok(_) => age < ATTACHED_TTL,
+    }
+}
+
+/// The udid of the iPhone or iPad a request names by its `ios:` id.
+fn named_iphone(requested: &str) -> Option<&str> {
+    requested.strip_prefix("ios:")
+}
 
 fn starting_runner(name: &str, home: &std::path::Path) -> String {
     format!(
@@ -375,10 +397,10 @@ impl PhysicalSource {
         tier_of(found, asked.as_deref(), runner)
     }
 
-    async fn attached(&self) -> Result<Vec<transport::Attached>, Error> {
+    async fn attached(&self, named: Option<&str>) -> Result<Vec<transport::Attached>, Error> {
         let mut cached = self.attached.lock().await;
         if let Some((at, answer)) = cached.as_ref()
-            && at.elapsed() < ATTACHED_TTL
+            && reuse_attached(at.elapsed(), answer, named)
         {
             return answer.clone();
         }
@@ -415,12 +437,13 @@ impl PhysicalSource {
     /// stale). A device already described is among them whether wanted or not; the udids of the rest come second.
     async fn each_found(
         &self,
+        named: Option<&str>,
         refused: impl Fn(&str) -> bool,
         wanted: impl Fn(&str) -> bool,
     ) -> Result<(Described, Vec<String>), Error> {
         let mut described = self.described.lock().await;
         let (mut out, mut unasked) = (Vec::new(), Vec::new());
-        for attached in self.attached().await? {
+        for attached in self.attached(named).await? {
             let id = format!("ios:{}", attached.udid);
             if refused(&id) {
                 continue;
@@ -443,10 +466,11 @@ impl PhysicalSource {
 
     async fn listed(
         &self,
+        named: Option<&str>,
         refused: impl Fn(&str) -> bool,
         wanted: impl Fn(&str) -> bool,
     ) -> Result<Vec<Listed>, Error> {
-        let (each, unasked) = self.each_found(refused, wanted).await?;
+        let (each, unasked) = self.each_found(named, refused, wanted).await?;
         let mut out: Vec<Listed> = described_only(each)?
             .into_iter()
             .map(|(_, d)| Listed {
@@ -495,7 +519,7 @@ fn described_only<A, F>(each: Vec<(A, Result<F, Error>)>) -> Result<Vec<(A, F)>,
 #[async_trait]
 impl DeviceSource for PhysicalSource {
     async fn list(&self) -> Result<Vec<Listed>, Error> {
-        self.listed(|_| false, |_| true).await
+        self.listed(None, |_| false, |_| true).await
     }
 
     /// An iPhone is asked about itself only when the call is about it (decision D747).
@@ -504,7 +528,11 @@ impl DeviceSource for PhysicalSource {
         refused: &(dyn for<'x> Fn(&'x str) -> bool + Sync),
         asked: Asked<'_>,
     ) -> Result<Vec<Listed>, Error> {
-        self.listed(refused, |id| asked.covers(id, "")).await
+        let named = match asked {
+            Asked::Named(name) => named_iphone(name),
+            Asked::All | Asked::Nothing => None,
+        };
+        self.listed(named, refused, |id| asked.covers(id, "")).await
     }
 
     async fn list_for(&self, requested: Option<&str>) -> Result<Vec<Listed>, Error> {
@@ -512,7 +540,7 @@ impl DeviceSource for PhysicalSource {
             return self.list().await;
         };
         let other = |id: &str| !names(id, requested);
-        self.listed(other, |_| true).await
+        self.listed(named_iphone(requested), other, |_| true).await
     }
 
     fn blocker(&self, id: &str) -> Option<&'static str> {
@@ -529,7 +557,7 @@ impl DeviceSource for PhysicalSource {
     async fn connect(&self, id: &str) -> Result<Arc<dyn Device>, Error> {
         let udid = id.strip_prefix("ios:").unwrap_or(id);
         let (attached, found) = self
-            .each_found(|id| !names(id, udid), |_| true)
+            .each_found(Some(udid), |id| !names(id, udid), |_| true)
             .await?
             .0
             .into_iter()
@@ -628,6 +656,40 @@ mod tests {
             );
         }
         assert!(source.list_for(Some("NO-SUCH-PHONE")).await.is_err());
+    }
+
+    #[test]
+    fn a_listing_is_taken_again_for_a_named_iphone_it_lacks_and_soon_when_it_found_none() {
+        let s = Duration::from_millis;
+        let one = |udid: &str| {
+            Ok(vec![transport::Attached {
+                udid: udid.into(),
+                link: transport::Link::Usb { mux_id: 1 },
+            }])
+        };
+        let failed = Err(Error::Transport {
+            detail: "no usbmuxd".into(),
+        });
+        assert!(reuse_attached(s(4_000), &one("A"), None));
+        assert!(reuse_attached(s(4_000), &one("A"), Some("A")));
+        assert!(!reuse_attached(s(5_000), &one("A"), None));
+        assert!(
+            !reuse_attached(s(0), &one("A"), Some("B")),
+            "B was plugged in since"
+        );
+        assert!(reuse_attached(s(900), &Ok(Vec::new()), None));
+        assert!(
+            !reuse_attached(s(1_000), &Ok(Vec::new()), None),
+            "none: look again soon"
+        );
+        assert!(
+            reuse_attached(s(4_000), &failed, None),
+            "a missing usbmuxd costs 2 s on Windows"
+        );
+        assert!(
+            !reuse_attached(s(0), &failed, Some("A")),
+            "asked for by name"
+        );
     }
 
     #[test]

@@ -10573,3 +10573,77 @@ A phone held by an MCP session says its agent releases it with `devices` `releas
 ## D989. A failed `assert` is a stop that `diff-builds` reports (2026-12-03, amends D607)
 
 A failed `assert` (exit 6) ended `diff-builds` with `step 4 of 6 failed` and no report. It now ends that build's run, as any failed step does, and is the report's `flow` difference. The reply says the new build is left installed.
+
+## D999. The app in front of a Simulator is asked of simio alone, not read from a tree (2026-12-03, amends D156)
+
+**Found.** `foreground` on a Simulator read simio's whole tree, every element and the bar fill of D156, and kept only the app's bundle id. The daemon asks for the app in front before each touch and each typed text.
+
+**Choice.** simio has a `front` op: the frontmost application and one attribute read of it (bundle id), with the same 3 s wait for an application as `tree`. A helper that answers `unknown op front` is asked for a tree, as before.
+
+**Evidence.** Red then green: `simio::tests::the_app_in_front_is_asked_for_alone_and_through_a_tree_where_the_helper_cannot`, `device::tests::banner::the_app_in_front_is_asked_of_the_helper_without_a_tree_read`. Live on the Mac mini (`pd-v3-demo`, iPhone, iOS 26.5, this `simio.m` built there), 11 asks of each after a first: on the home screen `tree` median 9.9 ms, `front` 0.6 ms; in Settings `tree` 22.2 ms, `front` 1.1 ms; both named the same app and pid each time.
+
+## D1000. A touch near the top looks once for a banner when the followed screen's top held still (2026-12-03, amends D882)
+
+**Why.** D882 looks a second time, 150 ms after a first look that finds no banner, before every Simulator touch that starts within 200 pt of the top: the hit test misses a banner up to 0.14 s after it starts to come and loses one as it starts to leave. Both move pixels across the top for longer than that.
+
+**Choice.** While simio follows the screen buffer (it sends a picture each time the buffer is written, so a screen that holds still sends none), the time of the last picture whose changed box reaches into the top 200 pt is kept. After a first look that finds no banner the touch waits 50 ms (simio sends a picture at most 16 ms after a write), and goes ahead when the screen has been followed for 300 ms and its top did not change in them. Otherwise the second look is as D882. A screen that is not followed, or whose follower ended, always gets both looks.
+
+**Evidence.** Red then green: `banner::a_first_look_that_finds_no_banner_is_enough_where_the_top_of_the_screen_held_still` (50 ms, one look), `banner::the_top_is_quiet_only_on_a_followed_screen_whose_top_has_not_changed_for_a_while` (a change below 200 pt leaves it quiet, one at the top does not), `banner::a_touch_near_a_still_top_of_a_followed_screen_looks_for_a_banner_once`; D882's own tests pass unchanged.
+
+**Limits.** Not run against a live banner: the 50 ms lag is from simio's 16 ms pacing, not a measurement of the whole path to the frame store.
+
+## D1001. A Simulator screen with nothing in its middle asks `ps` once per picture (2026-12-03, amends D327)
+
+**Why.** A read whose middle is empty asks whether a WebKit content process runs (D327, `ps` at 25 to 38 ms), and one call reads such a screen several times.
+
+**Choice.** A `false` holds while the frame store's newest picture is the one it was found on and simio follows the screen (a new picture means the screen changed). Where the poller feeds the store instead, it holds 500 ms. A `true` is not kept: the session moves to the runner then.
+
+**Evidence.** Red then green: `device::tests::no_web_content_found_holds_while_a_followed_screen_shows_the_same_picture`.
+
+## D1002. The accessibility and XCTest log preferences are parsed once per version of their files (2026-12-03, amends D570, D574, D633)
+
+**Why.** `keep_automation` before each Simulator read and `keep_xctest_quiet` before each runner request parsed a plist with blocking file I/O on the async workers.
+
+**Choice.** Each answer is kept with the file's modification time and length and parsed again, on a blocking thread, when either changes. A missing file is looked for each time, as before.
+
+**Evidence.** Red then green: `device::tests::a_preferences_file_is_parsed_again_only_once_it_changed` (two reads of an unchanged file parse once; a rewrite with the other value parses again).
+
+## D1003. A Simulator that goes down while simio reads ends the read; a runner left behind is looked for on every port at once (2026-12-03, amends D844)
+
+**Why.** D844 asks for the Simulator's state only between reads, and a read on a Simulator shutting down takes simio 3 s to answer that it names no app. `runner::finished` tried the 32 runner ports in order, and a port that takes the connection and never answers held it for the hello's 2 s.
+
+**Choice.** A simio tree read still waiting after 1 s asks for the Simulator's state every 500 ms and answers `disconnected` once it is shutting down or off. `finished` asks every port at once and uses the first runner that proves the token.
+
+**Evidence.** Red then green: `device::tests::a_read_the_helper_has_not_answered_ends_as_soon_as_the_simulator_is_going_down` (a helper that never answers, the state off at the second ask: `disconnected` in 1.5 s, where the read had waited for the helper), `runner::tests::a_runner_left_behind_is_found_past_a_port_that_never_answers` (under 2 s past a silent listener on a lower port).
+
+**Limits.** The live shutdown timing of D844 was not repeated.
+
+## D1004. The usbmuxd listing is taken again for an iPhone named by its id (2026-12-03, amends the attached-device reuse)
+
+**Why.** A listing was reused for 5 s whatever it held, so an iPhone plugged in after a listing that found none, or after a failed one, was not found by a call that named it.
+
+**Choice.** A call that names an `ios:` device the listing lacks, or names one when the listing failed, lists again. A listing that found no device is reused for 1 s. A failed listing is still reused for 5 s by calls that name no iPhone: on Windows a missing usbmuxd cost 2 s a request.
+
+**Evidence.** Red then green: `daemon::ios::tests::a_listing_is_taken_again_for_a_named_iphone_it_lacks_and_soon_when_it_found_none`.
+
+## D1005. The host sends runner requests without waiting for the one before (2026-12-03, amends D671)
+
+**Why.** D671 has the runner read ahead and answer each request by its id, and said the daemon sent one request at a time. Its client held one lock over the write and the wait for the answer, so a screenshot or the background `landed` of D673 held back the read behind it.
+
+**Choice.** The client writes requests from one task, whole and in the order made, and a reader task hands each answer to the request with its id. A request given up stops waiting and its late answer is dropped; when the connection ends every waiting request and every later one answers `disconnected`. A frame is built in one buffer.
+
+**Evidence.** Red then green: `runner::tests::requests_on_one_connection_are_out_together_and_answered_in_any_order` (the far end receives both before answering either, then answers in reverse), `runner::tests::a_request_given_up_leaves_the_connection_to_the_next_and_a_closed_one_fails_all`, `runner::tests::a_frame_is_its_length_then_its_json`. The test that the log says how long a request waited for the lock is replaced: nothing waits for it now, and the log line says how many requests were out instead.
+
+**Limits.** No live run against a runner. D671's cost now applies: a read sent during an input delays that input's answer by up to the read's own time.
+
+## D1006. Four proposed CoreDevice speedups are not made without the test iPhone (2026-12-03)
+
+**Asked.** Keep the virtual keyboard attached between `text` and `key` calls; walk the accessibility tree with several requests out; read the display only when older than 1 s before a tree read; look for a paste after 25 ms instead of 100 ms.
+
+**Not made.**
+- Several requests out: an answer from `remoteAXService` is a call from the device that names a request type and the element it is about, not the request. One request at a time is what Pinky found working, and a request a backgrounded app never answers stops the service for every client (D274). Answers might be matched by element, but only a run on a device can say whether the service takes several at once.
+- A keyboard kept attached: while one is attached iOS hides the on-screen keyboard for the person too. The keyboard measurements of D838, D841 and D925 were made with one keyboard a call, and a read or a `back` within the window would see no on-screen keyboard.
+- The display read: the tree's read is how a turn made by the person is heard; there is no fake of the device to test the change on.
+- The paste look: pastes were seen confirmed after 0.1 to 0.36 s (Pinky), so a look at 25 ms is three round trips that find nothing.
+
+**Needs.** The owner's test iPhone on iOS 27, with the testbed's log as the judge.

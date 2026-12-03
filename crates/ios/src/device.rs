@@ -143,6 +143,32 @@ fn gone_when_not_ready(e: Error, shut_down: bool, udid: &str) -> Error {
     }
 }
 
+/// A tree read takes the helper 0.1 to 1 s, and 3 s when the Simulator names no app in front, which one shutting down
+/// does (decision D844). A read that takes longer than this asks after the Simulator's state while it waits.
+const SHUTDOWN_LOOK_AFTER: Duration = Duration::from_secs(1);
+/// `simctl list` takes about 70 ms; asked this often while a read waits.
+const SHUTDOWN_LOOK_EVERY: Duration = Duration::from_millis(500);
+
+/// `read`, or `None` once `going_down` says the Simulator is shutting down while `read` still waits.
+async fn unless_going_down<T, D: Future<Output = bool>>(
+    read: impl Future<Output = T>,
+    going_down: impl Fn() -> D,
+) -> Option<T> {
+    let mut read = std::pin::pin!(read);
+    let mut look = Instant::now() + SHUTDOWN_LOOK_AFTER;
+    loop {
+        tokio::select! {
+            done = &mut read => return Some(done),
+            () = tokio::time::sleep_until(look) => {
+                if going_down().await {
+                    return None;
+                }
+                look = Instant::now() + SHUTDOWN_LOOK_EVERY;
+            }
+        }
+    }
+}
+
 /// A Simulator takes up to this long after the lock button for SpringBoard to say it is locked: 0.2 to 1.1 s measured,
 /// and an action sent in between reaches a screen that locks under it (`ok tapped · new screen`, and the app's log
 /// had no tap, 5 of 10 `press lock` then `tap` pairs on an iOS 26.5 Simulator).
@@ -409,6 +435,8 @@ pub struct IosDevice {
     /// When the last `launch` began: reads in the 15 s after it wait longer for the app.
     launched: Mutex<Option<Instant>>,
     held: Mutex<Option<Instant>>,
+    /// The last time `web_content_runs` found no WebKit content process, and the picture shown then.
+    no_web: Mutex<Option<NoWeb>>,
     /// A physical iPhone's tunnel and its pasteboard connection, opened for the first `clipboard` (decision D816).
     pasteboard: tokio::sync::Mutex<Option<Linked>>,
 }
@@ -511,6 +539,8 @@ struct Activity {
     keyboard: AtomicBool,
     /// While simio follows the Simulator's screen buffer and lock state, the poller leaves the runner alone.
     followed: AtomicBool,
+    /// When a followed picture last changed across the top of the screen, where notification banners come.
+    top: Mutex<Instant>,
 }
 
 struct Parts {
@@ -563,6 +593,13 @@ impl Activity {
     fn touch(&self) {
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
         self.kick.notify_one();
+    }
+
+    /// Whether simio has followed the screen for `TOP_QUIET` and no picture in that time changed across the top.
+    /// simio sends a picture each time the screen buffer is written, so a screen that holds still sends none.
+    fn top_quiet(&self) -> bool {
+        self.followed.load(Ordering::SeqCst)
+            && self.top.lock().unwrap_or_else(|e| e.into_inner()).elapsed() >= TOP_QUIET
     }
 
     fn active(&self) -> bool {
@@ -785,6 +822,7 @@ impl IosDevice {
             locked: AtomicBool::new(locked),
             keyboard: AtomicBool::new(false),
             followed: AtomicBool::new(frames.is_some()),
+            top: Mutex::new(Instant::now()),
         });
         let follower = frames.map(|frames| {
             tokio::spawn(follow(
@@ -842,6 +880,7 @@ impl IosDevice {
             watch: Mutex::new(None),
             launched: Mutex::new(None),
             held: Mutex::new(None),
+            no_web: Mutex::new(None),
             pasteboard: Default::default(),
             known: Arc::new(Mutex::new(Known {
                 status_bar: None,
@@ -1018,7 +1057,7 @@ impl IosDevice {
             && self.reads.hid
             && map::hid_reaches(path, self.screen())
             && let asked = Instant::now()
-            && clear_for_hid(simio, path).await?
+            && clear_for_hid(simio, path, &self.activity).await?
         {
             let _busy = Busy::new(&self.activity);
             self.landed_to_act().await?;
@@ -1153,7 +1192,14 @@ impl IosDevice {
         let mut deadline = began + self.reads.ready_wait;
         let mut turned_on = false;
         loop {
-            let asked = simio.lock().await.tree().await;
+            let Some(asked) =
+                unless_going_down(async { simio.lock().await.tree().await }, &going_down).await
+            else {
+                let said = Error::Transport {
+                    detail: "the Simulator is shutting down".into(),
+                };
+                return Err(gone_when_not_ready(said, true, &self.udid));
+            };
             let read = match asked {
                 // A Simulator just booted for the first time names no application in front for a while: 4 of 4 new
                 // iPhone 17 Pro Simulators (iOS 26.5, 2026-12-03) answered so once and held SpringBoard at the next
@@ -1244,7 +1290,30 @@ impl IosDevice {
     /// Whether any app of this Simulator has a WebKit content process: a screen that shows nothing in its middle is
     /// then taken for a page. `launchctl list` costs about 245 ms against `ps`'s 38 ms, so it is asked only when
     /// `ps` cannot say (D327).
+    ///
+    /// A screen whose middle shows nothing is read several times in one call, and `ps` costs 25 to 38 ms each time, so
+    /// a `false` holds while the screen shows the same picture.
     async fn web_content_runs(&self) -> bool {
+        let seq = self.store.latest().map(|f| f.seq);
+        let followed = self.activity.followed.load(Ordering::SeqCst);
+        {
+            let mut no_web = self.no_web.lock().unwrap_or_else(|e| e.into_inner());
+            if no_web_still(no_web.as_ref(), seq, followed) {
+                return false;
+            }
+            *no_web = None;
+        }
+        let runs = self.web_content_asked().await;
+        if !runs {
+            *self.no_web.lock().unwrap_or_else(|e| e.into_inner()) = Some(NoWeb {
+                seq,
+                at: Instant::now(),
+            });
+        }
+        runs
+    }
+
+    async fn web_content_asked(&self) -> bool {
         let ps = tokio::process::Command::new("ps")
             .args(["-axo", "pid=,ppid=,command="])
             .output()
@@ -1310,6 +1379,23 @@ impl Drop for IosDevice {
     }
 }
 
+struct NoWeb {
+    seq: Option<u64>,
+    at: Instant,
+}
+
+/// How long a `false` from `web_content_runs` holds where no followed picture tells when the screen changes.
+const WEB_UNSEEN_FRESH: Duration = Duration::from_millis(500);
+
+/// Whether no WebKit content process was found for the picture `seq` shows now. simio sends a picture each time the
+/// screen buffer is written, so on a followed screen the same picture is the same screen; the poller's pictures come
+/// on a timer and say less.
+fn no_web_still(found: Option<&NoWeb>, seq: Option<u64>, followed: bool) -> bool {
+    found.is_some_and(|f| {
+        f.seq == seq && ((followed && seq.is_some()) || f.at.elapsed() < WEB_UNSEEN_FRESH)
+    })
+}
+
 /// The error of a tap answered at its lift, as the next input reports it.
 /// How far down the screen's middle a notification banner is looked for when a picture is taken (iPhone 17 Pro
 /// Simulator, iOS 27.0: the card at y 59 to 125 upright, 8 to 74 sideways).
@@ -1325,12 +1411,20 @@ const BANNER_LEAVING: Duration = Duration::from_millis(500);
 /// more, and finds a coming one up to 0.14 s after it starts to move (iOS 27.0 Simulator). So a first look that finds
 /// nothing does not show that nothing is there.
 const BANNER_AGAIN: Duration = Duration::from_millis(150);
+/// A banner that comes or leaves moves pixels across the top of the screen for longer than this, and one that the
+/// hit test cannot find yet started to move at most 0.14 s before the look (D882).
+const TOP_QUIET: Duration = Duration::from_millis(300);
+/// simio sends a picture at most 16 ms after the screen buffer is written; a banner that started to move as the first
+/// look missed it shows in the pictures by then.
+const FRAME_LAG: Duration = Duration::from_millis(50);
 const BANNER_WAIT: Duration = Duration::from_secs(8);
 const BANNER_LOOK: Duration = Duration::from_millis(100);
 
-/// Waits while `covered` finds a banner where a touch starts. `false` when it cannot say, so the runner has to.
+/// Waits while `covered` finds a banner where a touch starts. `false` when it cannot say, so the runner has to. A first
+/// look that finds none is looked at again, unless `quiet` says the top of the screen held still meanwhile.
 async fn clear_of_banner<F: std::future::Future<Output = Result<bool>>>(
     mut covered: impl FnMut() -> F,
+    quiet: impl Fn() -> bool,
 ) -> Result<bool> {
     let began = Instant::now();
     let (mut found, mut again) = (false, false);
@@ -1344,7 +1438,11 @@ async fn clear_of_banner<F: std::future::Future<Output = Result<bool>>>(
             Ok(false) if again => return Ok(true),
             Ok(false) => {
                 again = true;
-                tokio::time::sleep(BANNER_AGAIN).await;
+                tokio::time::sleep(FRAME_LAG).await;
+                if quiet() {
+                    return Ok(true);
+                }
+                tokio::time::sleep(BANNER_AGAIN - FRAME_LAG).await;
             }
             Ok(true) if began.elapsed() >= BANNER_WAIT => {
                 return Err(Error::Transport {
@@ -1365,12 +1463,23 @@ async fn clear_of_banner<F: std::future::Future<Output = Result<bool>>>(
 async fn clear_for_hid(
     simio: &tokio::sync::Mutex<SimIo>,
     path: &[phonedriver_core::device::TimedPoint],
+    activity: &Activity,
 ) -> Result<bool> {
     let Some(p) = path.first().filter(|p| p.at.y <= map::BANNER_ZONE) else {
         return Ok(true);
     };
     let at = p.at;
-    clear_of_banner(|| async move { Ok(simio.lock().await.banner(at).await?.is_some()) }).await
+    clear_of_banner(
+        || async move { Ok(simio.lock().await.banner(at).await?.is_some()) },
+        || activity.top_quiet(),
+    )
+    .await
+}
+
+fn note_change(activity: &Activity, shown: FrameRef) {
+    if shown.changed_box.is_some_and(|b| b.y <= map::BANNER_ZONE) {
+        *activity.top.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+    }
 }
 
 fn before_this(e: Error) -> Error {
@@ -1398,7 +1507,9 @@ async fn follow(
                 let chroma = (l.width.div_ceil(2) * l.height.div_ceil(2)) as usize;
                 let frame =
                     Frame::from_i420(l.width, l.height, l.y, vec![128; chroma], vec![128; chroma]);
-                if store.publish(frame).changed_area_pt2 > ACTIVE_CHANGE_PT2 {
+                let shown = store.publish(frame);
+                note_change(&activity, shown);
+                if shown.changed_area_pt2 > ACTIVE_CHANGE_PT2 {
                     activity.touch();
                 }
             }
@@ -2728,7 +2839,7 @@ impl Device for IosDevice {
     async fn foreground(&self) -> Result<Option<AppId>> {
         self.await_tap().await;
         if let (true, Some(simio)) = (self.reads.simio.load(Ordering::Relaxed), &self.simio)
-            && let Ok(read) = simio.lock().await.tree().await
+            && let Ok(read) = simio.lock().await.front().await
         {
             return Ok(read["app"]["bundle_id"]
                 .as_str()
@@ -2780,12 +2891,56 @@ fn automation_command(udid: &str, on: bool) -> [&str; 8] {
 /// this Mac showed each write by the time `simctl` returned from it, and XCTest's own as it attached, and reading it
 /// costs no `simctl spawn`, 0.22 s (iOS 26.5 Simulator, decision D574). A file that cannot be read is written.
 async fn keep_automation(udid: &str, on: bool) {
-    if preferences_file(udid).and_then(|f| automation_in(&f)) == Some(on) {
+    let set = match preferences_file(udid) {
+        Some(file) => plist_says("automation", file, automation_in).await,
+        None => None,
+    };
+    if set == Some(on) {
         return;
     }
     if let Err(e) = simctl(&automation_command(udid, on)).await {
         eprintln!("{udid}: AutomationEnabled was not written, so a list may read wrongly: {e}");
     }
+}
+
+/// What `read` says of `file`, parsed again only when the file's modification time or length changed since the last
+/// parse of the same `kind`. Every Simulator read and runner request asks, so the parse is off the async workers.
+async fn plist_says(
+    kind: &'static str,
+    file: PathBuf,
+    read: fn(&Path) -> Option<bool>,
+) -> Option<bool> {
+    type Seen = std::collections::HashMap<
+        (&'static str, PathBuf),
+        ((std::time::SystemTime, u64), Option<bool>),
+    >;
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    let stamp = std::fs::metadata(&file)
+        .and_then(|m| Ok((m.modified()?, m.len())))
+        .ok();
+    let key = (kind, file);
+    if let Some(stamp) = stamp
+        && let Some((_, said)) = SEEN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_default()
+            .get(&key)
+            .filter(|(at, _)| *at == stamp)
+    {
+        return *said;
+    }
+    let path = key.1.clone();
+    let said = tokio::task::spawn_blocking(move || read(&path))
+        .await
+        .ok()
+        .flatten();
+    if let Some(stamp) = stamp {
+        SEEN.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_default()
+            .insert(key, (stamp, said));
+    }
+    said
 }
 
 fn preferences_file(udid: &str) -> Option<PathBuf> {
@@ -2841,7 +2996,11 @@ fn log_mark(home: &Path, udid: &str) -> PathBuf {
 const LOG_MARK: &str = "xctest-log-off-";
 
 async fn keep_xctest_quiet(udid: &str, home: &Path) {
-    if log_setting(udid).is_some_and(|f| log_is_off(&f)) {
+    let off = match log_setting(udid) {
+        Some(file) => plist_says("xctest-log", file, |f| Some(log_is_off(f))).await,
+        None => None,
+    };
+    if off == Some(true) {
         return;
     }
     if let Err(e) = std::fs::write(log_mark(home, udid), "") {
@@ -3133,6 +3292,35 @@ fn nothing_to_end(simctl_error: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test(start_paused = true)]
+    async fn no_web_content_found_holds_while_a_followed_screen_shows_the_same_picture() {
+        use super::{NoWeb, WEB_UNSEEN_FRESH, no_web_still};
+        let found = NoWeb {
+            seq: Some(7),
+            at: tokio::time::Instant::now(),
+        };
+        assert!(no_web_still(Some(&found), Some(7), true));
+        assert!(no_web_still(Some(&found), Some(7), false));
+        assert!(!no_web_still(Some(&found), Some(8), true), "a new picture");
+        assert!(!no_web_still(None, Some(7), true));
+        tokio::time::advance(WEB_UNSEEN_FRESH).await;
+        assert!(no_web_still(Some(&found), Some(7), true));
+        assert!(
+            !no_web_still(Some(&found), Some(7), false),
+            "polled, and old"
+        );
+        let unseen = NoWeb {
+            seq: None,
+            at: tokio::time::Instant::now(),
+        };
+        assert!(no_web_still(Some(&unseen), None, true));
+        tokio::time::advance(WEB_UNSEEN_FRESH).await;
+        assert!(
+            !no_web_still(Some(&unseen), None, true),
+            "no picture to go by"
+        );
+    }
+
     #[test]
     fn a_long_field_is_emptied_by_selecting_all_and_one_delete() {
         use phonedriver_core::device::TextInput;
@@ -3593,6 +3781,55 @@ done
         );
     }
 
+    /// The helper takes 3 s to say a Simulator names no app in front, and one shutting down names none (D844).
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_read_the_helper_has_not_answered_ends_as_soon_as_the_simulator_is_going_down() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            "#!/bin/bash\necho '{\"ok\":true,\"axp\":true,\"screen\":{\"w\":402,\"h\":874,\"scale\":3}}'\nread -r line\nexec sleep 30\n",
+        );
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-GOING".into(),
+            udid: "U-GOING".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-GOING", home.path()),
+            simio: Some(SimIo::start(home.path(), "U-GOING").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        let began = Instant::now();
+        let asked = AtomicUsize::new(0);
+        let read = tokio::time::timeout(
+            Duration::from_secs(10),
+            device.simio_snapshot(
+                || async { asked.fetch_add(1, Ordering::Relaxed) >= 1 },
+                || async {},
+            ),
+        )
+        .await
+        .expect("the read ended");
+        assert!(
+            matches!(&read, Err(Error::DeviceGone { id }) if id == "sim:U-GOING"),
+            "{read:?}"
+        );
+        let took = began.elapsed();
+        assert!(
+            took >= SHUTDOWN_LOOK_AFTER + SHUTDOWN_LOOK_EVERY && took < Duration::from_secs(3),
+            "{took:?}"
+        );
+    }
+
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn a_dropped_connection_ends_the_helper_that_followed_the_simulators_screen() {
@@ -3890,6 +4127,41 @@ done
         }
     }
 
+    #[tokio::test]
+    async fn a_preferences_file_is_parsed_again_only_once_it_changed() {
+        static READS: AtomicUsize = AtomicUsize::new(0);
+        fn counted(file: &Path) -> Option<bool> {
+            READS.fetch_add(1, Ordering::SeqCst);
+            automation_in(file)
+        }
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("com.apple.Accessibility.plist");
+        let write = |on: bool| {
+            let mut preferences = plist::Dictionary::new();
+            preferences.insert("AutomationEnabled".into(), plist::Value::Boolean(on));
+            plist::Value::Dictionary(preferences)
+                .to_file_binary(&file)
+                .unwrap();
+        };
+        let said = || plist_says("test-automation", file.clone(), counted);
+        assert_eq!(said().await, None);
+        assert_eq!(said().await, None);
+        assert_eq!(
+            READS.load(Ordering::SeqCst),
+            2,
+            "a missing file is looked for each time"
+        );
+        write(true);
+        assert_eq!(said().await, Some(true));
+        assert_eq!(said().await, Some(true));
+        assert_eq!(READS.load(Ordering::SeqCst), 3);
+        std::thread::sleep(Duration::from_millis(10));
+        write(false);
+        assert_eq!(said().await, Some(false));
+        assert_eq!(said().await, Some(false));
+        assert_eq!(READS.load(Ordering::SeqCst), 4);
+    }
+
     #[test]
     fn automation_stored_as_a_number_is_read_as_the_switch_it_is() {
         let home = tempfile::tempdir().unwrap();
@@ -4010,6 +4282,14 @@ done
             r#"echo "{\"id\":$id,\"ok\":true,\"covered\":$covered,\"frame\":[8,59,386,66]}""#;
 
         #[tokio::test]
+        async fn the_app_in_front_is_asked_of_the_helper_without_a_tree_read() {
+            let (device, mut received, home) = simulator("U-FRONT", "true").await;
+            assert_eq!(device.foreground().await.unwrap(), None);
+            assert_eq!(helper_ops(home.path()), ["front"]);
+            assert_eq!(runner_ops(&mut received), Vec::<String>::new());
+        }
+
+        #[tokio::test]
         async fn a_touch_near_the_top_under_no_banner_asks_the_runner_nothing() {
             let looks = format!("covered=false; {SAYS}");
             let (device, mut received, home) = simulator("U-CLEAR", &looks).await;
@@ -4111,10 +4391,13 @@ done
             let clear = |says: &'static [bool]| {
                 looks.set(0);
                 let looks = &looks;
-                clear_of_banner(move || {
-                    let at = looks.replace(looks.get() + 1);
-                    async move { Ok(says.get(at).copied().unwrap_or(false)) }
-                })
+                clear_of_banner(
+                    move || {
+                        let at = looks.replace(looks.get() + 1);
+                        async move { Ok(says.get(at).copied().unwrap_or(false)) }
+                    },
+                    || false,
+                )
             };
             let began = Instant::now();
             assert!(clear(&[]).await.unwrap());
@@ -4130,10 +4413,73 @@ done
             );
         }
 
+        /// The second look is for a banner the hit test cannot find yet or no longer finds; either moves pixels
+        /// across the top, which the followed screen shows.
+        #[tokio::test(start_paused = true)]
+        async fn a_first_look_that_finds_no_banner_is_enough_where_the_top_of_the_screen_held_still()
+         {
+            let looks = std::cell::Cell::new(0);
+            let began = Instant::now();
+            let clear = clear_of_banner(
+                || {
+                    looks.set(looks.get() + 1);
+                    async { Ok(false) }
+                },
+                || true,
+            );
+            assert!(clear.await.unwrap());
+            assert_eq!((began.elapsed(), looks.get()), (FRAME_LAG, 1));
+            assert!(FRAME_LAG < BANNER_AGAIN);
+        }
+
+        fn frame(top: u8, bottom: u8) -> Frame {
+            let (w, h) = (402u32, 874u32);
+            let mut y = vec![bottom; (w * h) as usize];
+            y[..(w * 300) as usize].fill(top);
+            let chroma = (w.div_ceil(2) * h.div_ceil(2)) as usize;
+            Frame::from_i420(w, h, y, vec![128; chroma], vec![128; chroma])
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn the_top_is_quiet_only_on_a_followed_screen_whose_top_has_not_changed_for_a_while()
+        {
+            let (device, _received, _home) = simulator("U-QUIET", "true").await;
+            let activity = &device.activity;
+            assert!(!activity.top_quiet(), "nothing follows the screen");
+            activity.followed.store(true, Ordering::SeqCst);
+            assert!(!activity.top_quiet(), "the screen was followed only now");
+            tokio::time::advance(TOP_QUIET).await;
+            assert!(activity.top_quiet());
+            let store = FrameStore::new(1.0);
+            note_change(activity, store.publish(frame(10, 10)));
+            note_change(activity, store.publish(frame(10, 200)));
+            assert!(activity.top_quiet(), "only the bottom changed");
+            note_change(activity, store.publish(frame(200, 200)));
+            assert!(!activity.top_quiet(), "the top changed");
+            tokio::time::advance(TOP_QUIET).await;
+            assert!(activity.top_quiet());
+        }
+
+        #[tokio::test]
+        async fn a_touch_near_a_still_top_of_a_followed_screen_looks_for_a_banner_once() {
+            let looks = format!("covered=false; {SAYS}");
+            let (device, _received, home) = simulator("U-STILL", &looks).await;
+            device.activity.followed.store(true, Ordering::SeqCst);
+            *device.activity.top.lock().unwrap() = Instant::now() - TOP_QUIET;
+            device.gesture(tap_near_the_top()).await.unwrap();
+            assert_eq!(helper_ops(home.path()), ["banner", "touch"]);
+            *device.activity.top.lock().unwrap() = Instant::now();
+            device.gesture(tap_near_the_top()).await.unwrap();
+            assert_eq!(
+                helper_ops(home.path()),
+                ["banner", "touch", "banner", "banner", "touch"]
+            );
+        }
+
         #[tokio::test(start_paused = true)]
         async fn a_banner_that_stays_is_an_error_and_not_a_wait_without_end() {
             let began = Instant::now();
-            let stays = clear_of_banner(|| async { Ok(true) }).await;
+            let stays = clear_of_banner(|| async { Ok(true) }, || true).await;
             assert!(
                 matches!(&stays, Err(Error::Transport { detail }) if detail.contains("nothing was touched")),
                 "{stays:?}"

@@ -291,6 +291,17 @@ impl SimIo {
         self.ask(json!({"op": "tree"})).await
     }
 
+    /// The frontmost app as `{"app": {"bundle_id", "pid"}}`, read from its application element alone. A helper that
+    /// does not know the op is asked for a tree, which carries the same `app`.
+    pub async fn front(&mut self) -> Result<Value> {
+        match self.ask(json!({"op": "front"})).await {
+            Err(Error::Transport { detail }) if detail.ends_with("unknown op front") => {
+                self.tree().await
+            }
+            r => r,
+        }
+    }
+
     /// Sets `value` on the text field `app` shows where `field` was read (decision D625); `false` when no field of
     /// that app was set.
     pub async fn set_value(&mut self, app: &str, field: &Element, value: &str) -> Result<bool> {
@@ -512,6 +523,70 @@ done
             std::fs::read_to_string(dir.join("starts")).unwrap().trim(),
             "2"
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    async fn helper_answering(front: &str) -> (SimIo, tempfile::TempDir) {
+        let home = tempfile::tempdir().unwrap();
+        stand_in(
+            home.path(),
+            &r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  op=$(printf '%s' "$line" | sed -E 's/.*"op":"([a-z_]+)".*/\1/')
+  echo "$op" >> "$(dirname "$0")/ops"
+  if [ "$op" = front ]; then
+    FRONT
+  else
+    echo "{\"id\":$id,\"ok\":true,\"app\":{\"bundle_id\":\"from.the.tree\",\"pid\":9},\"nodes\":[]}"
+  fi
+done
+"#
+            .replace("FRONT", front),
+        );
+        let io = SimIo::start(home.path(), "5579D6B5-9313-4094-ABE1-71415FFCB940")
+            .await
+            .unwrap();
+        (io, home)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn ops(home: &Path) -> Vec<String> {
+        std::fs::read_to_string(home.join("simio").join(hash()).join("ops"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn the_app_in_front_is_asked_for_alone_and_through_a_tree_where_the_helper_cannot() {
+        let (mut io, home) = helper_answering(
+            r#"echo "{\"id\":$id,\"ok\":true,\"app\":{\"bundle_id\":\"com.apple.Preferences\",\"pid\":7}}""#,
+        )
+        .await;
+        assert_eq!(
+            io.front().await.unwrap()["app"]["bundle_id"],
+            "com.apple.Preferences"
+        );
+        assert_eq!(ops(home.path()), ["front"]);
+
+        let (mut io, home) =
+            helper_answering(r#"echo "{\"id\":$id,\"ok\":false,\"error\":\"unknown op front\"}""#)
+                .await;
+        assert_eq!(
+            io.front().await.unwrap()["app"]["bundle_id"],
+            "from.the.tree"
+        );
+        assert_eq!(ops(home.path()), ["front", "tree"]);
+
+        let (mut io, _home) = helper_answering(
+            r#"echo "{\"id\":$id,\"ok\":false,\"error\":\"the Simulator reports no frontmost application\"}""#,
+        )
+        .await;
+        assert!(io.front().await.is_err());
     }
 
     #[test]

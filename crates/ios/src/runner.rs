@@ -1,9 +1,9 @@
 //! PhonedriverRunner on simulators: building it, starting it, and talking to it (protocol section 3).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hmac::{KeyInit, Mac};
@@ -261,15 +261,53 @@ enum Greeting {
     NotProven,
 }
 
-/// One connection to a runner. Requests run one at a time, as the runner serves them.
 /// What the runner's socket is made of: TCP to a simulator's loopback, or a usbmuxd connection to a device.
 pub trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
+/// One connection to a runner. The runner reads ahead and answers each request by its id (decision D671), so requests
+/// are out together: a task writes them whole, in the order they were made, and another hands each answer to the
+/// request it names (decision D1005).
 pub struct Client {
     device: String,
-    stream: tokio::sync::Mutex<Box<dyn Io>>,
+    waiting: Arc<Mutex<Waiting>>,
+    outbox: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    reader: tokio::task::JoinHandle<()>,
     next_id: AtomicU64,
+}
+
+/// The requests whose answers are still to come; `open` is false once the connection has ended.
+struct Waiting {
+    open: bool,
+    replies: HashMap<u64, tokio::sync::oneshot::Sender<Value>>,
+}
+
+fn close(waiting: &Mutex<Waiting>) {
+    let mut w = waiting.lock().unwrap_or_else(|e| e.into_inner());
+    w.open = false;
+    w.replies.clear();
+}
+
+/// Stops waiting for the answer to `id` when its request ends, answered or given up.
+struct Forget<'a> {
+    waiting: &'a Mutex<Waiting>,
+    id: u64,
+}
+
+impl Drop for Forget<'_> {
+    fn drop(&mut self) {
+        self.waiting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replies
+            .remove(&self.id);
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.reader.abort();
+    }
 }
 
 impl Client {
@@ -282,11 +320,50 @@ impl Client {
     }
 
     pub fn over(stream: impl Io + 'static, device: &str) -> Client {
+        let (mut from, mut to) = tokio::io::split(Box::new(stream) as Box<dyn Io>);
+        let waiting = Arc::new(Mutex::new(Waiting {
+            open: true,
+            replies: HashMap::new(),
+        }));
+        let (outbox, mut queued) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let ended = waiting.clone();
+        tokio::spawn(async move {
+            while let Some(frame) = queued.recv().await {
+                if to.write_all(&frame).await.is_err() {
+                    break;
+                }
+            }
+            close(&ended);
+        });
+        let answers = waiting.clone();
+        let reader = tokio::spawn(async move {
+            while let Ok(reply) = read_frame(&mut from).await {
+                let asked = reply["id"].as_u64().and_then(|id| {
+                    answers
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .replies
+                        .remove(&id)
+                });
+                if let Some(asked) = asked {
+                    let _ = asked.send(reply);
+                }
+            }
+            close(&answers);
+        });
         Client {
             device: device.to_string(),
-            stream: tokio::sync::Mutex::new(Box::new(stream)),
+            waiting,
+            outbox,
+            reader,
             next_id: AtomicU64::new(1),
         }
+    }
+
+    #[cfg(test)]
+    fn waiting_for(&self) -> Vec<u64> {
+        let w = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        w.replies.keys().copied().collect()
     }
 
     /// Sends `req` (an object with an `op`) and returns the reply's fields. `op` names the operation in errors.
@@ -294,23 +371,30 @@ impl Client {
         let began = std::time::Instant::now();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         req["id"] = id.into();
-        let gone = |_| Error::DeviceGone {
+        let gone = || Error::DeviceGone {
             id: self.device.clone(),
         };
-        let mut stream = self.stream.lock().await;
-        let waited = began.elapsed();
-        write_frame(&mut *stream, &req).await.map_err(gone)?;
-        let reply = loop {
-            let reply = read_frame(&mut *stream).await.map_err(gone)?;
-            if reply["id"] == id {
-                break reply;
+        let frame = framed(&req).map_err(|_| gone())?;
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        let out = {
+            let mut w = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+            if !w.open {
+                return Err(gone());
             }
+            w.replies.insert(id, answer);
+            w.replies.len()
         };
+        let _forget = Forget {
+            waiting: &self.waiting,
+            id,
+        };
+        self.outbox.send(frame).map_err(|_| gone())?;
+        let reply = answered.await.map_err(|_| gone())?;
         crate::rax::log(format_args!(
-            "runner {} {} ms, {} ms waiting",
+            "runner {} {} ms, {} out",
             req["op"].as_str().unwrap_or_default(),
             began.elapsed().as_millis(),
-            waited.as_millis()
+            out
         ));
         if reply["ok"] == true {
             Ok(reply)
@@ -394,12 +478,18 @@ fn reply_error(op: Op, error: &Value) -> Error {
     }
 }
 
+/// `v` as the wire carries it: its length in four bytes, big-endian, then its JSON.
+fn framed(v: &Value) -> std::io::Result<Vec<u8>> {
+    let mut frame = vec![0u8; 4];
+    serde_json::to_writer(&mut frame, v).map_err(std::io::Error::other)?;
+    let len = u32::try_from(frame.len() - 4).map_err(std::io::Error::other)?;
+    frame[..4].copy_from_slice(&len.to_be_bytes());
+    Ok(frame)
+}
+
+#[cfg(test)]
 async fn write_frame(stream: &mut (impl AsyncWrite + Unpin), v: &Value) -> std::io::Result<()> {
-    let body = v.to_string();
-    let mut buf = Vec::with_capacity(4 + body.len());
-    buf.extend_from_slice(&(body.len() as u32).to_be_bytes());
-    buf.extend_from_slice(body.as_bytes());
-    stream.write_all(&buf).await
+    stream.write_all(&framed(v)?).await
 }
 
 async fn read_frame(stream: &mut (impl AsyncRead + Unpin)) -> std::io::Result<Value> {
@@ -1070,16 +1160,24 @@ pub async fn idle(udid: &str, home: &Path) -> bool {
 const LAST_INPUT_WAIT: Duration = Duration::from_secs(30);
 
 /// The runner answers `hello` while an input runs (decision D671); `landed` waits behind its inputs, and any reply to
-/// it, an error from an older runner included, says they are over.
+/// it, an error from an older runner included, says they are over. Every port is asked at once (decision D1003).
 async fn finished(udid: &str, token: &Token, wait: Duration) -> bool {
+    use futures::StreamExt;
     let device = format!("sim:{udid}");
-    for port in PORT_BASE..PORT_BASE + PORT_COUNT {
-        if let Ok(client) = Client::connect(port, &device).await
-            && matches!(
+    let device = device.as_str();
+    let mut probes: futures::stream::FuturesUnordered<_> = (PORT_BASE..PORT_BASE + PORT_COUNT)
+        .map(|port| async move {
+            let client = Client::connect(port, device).await.ok()?;
+            matches!(
                 timeout(HELLO_WAIT, client.greet(token)).await,
                 Ok(Ok(Greeting::Ours(hello))) if hello.udid.as_deref() == Some(udid)
             )
-        {
+            .then_some(client)
+        })
+        .collect();
+    while let Some(found) = probes.next().await {
+        if let Some(client) = found {
+            drop(probes);
             let landed = client.request(Op::Gesture, json!({"op": "landed"}));
             return timeout(wait, landed).await.is_ok();
         }
@@ -1453,18 +1551,47 @@ pub(crate) mod fake {
         name: &'static str,
         serves: Option<usize>,
     ) -> tokio::sync::mpsc::UnboundedReceiver<Value> {
-        let listener = loop {
+        let listener = next_port().await;
+        let (got, received) = tokio::sync::mpsc::unbounded_channel();
+        let (token, udid) = (token.clone(), udid.to_string());
+        serve(listener, got, token, udid, name, serves);
+        received
+    }
+
+    /// A listener on the next free runner port that takes connections and never answers.
+    pub(crate) async fn silent() -> u16 {
+        let listener = next_port().await;
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                held.push(stream);
+            }
+        });
+        port
+    }
+
+    async fn next_port() -> tokio::net::TcpListener {
+        loop {
             let from = ABOVE.load(Ordering::Relaxed);
             let port = (from..PORT_BASE + PORT_COUNT)
                 .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
                 .expect("a free runner port");
             if let Ok(l) = tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
                 ABOVE.fetch_max(port + 1, Ordering::Relaxed);
-                break l;
+                return l;
             }
-        };
-        let (got, received) = tokio::sync::mpsc::unbounded_channel();
-        let (token, udid) = (token.clone(), udid.to_string());
+        }
+    }
+
+    fn serve(
+        listener: tokio::net::TcpListener,
+        got: tokio::sync::mpsc::UnboundedSender<Value>,
+        token: Token,
+        udid: String,
+        name: &'static str,
+        serves: Option<usize>,
+    ) {
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let Ok(hello) = read_frame(&mut stream).await else {
@@ -1510,7 +1637,6 @@ pub(crate) mod fake {
                 }
             }
         });
-        received
     }
 }
 
@@ -1565,39 +1691,126 @@ mod tests {
         }
     }
 
+    /// Each port is asked at once: one that takes the connection and never answers held a scan in order for the
+    /// hello's 2 s before the next port was tried.
     #[tokio::test]
-    async fn the_exchange_log_says_how_long_a_request_waited_for_the_one_before_it() {
-        let (host, mut far) = tokio::io::duplex(1024);
+    async fn a_runner_left_behind_is_found_past_a_port_that_never_answers() {
+        let token = Token::generate().unwrap();
+        fake::silent().await;
+        let mut received = fake::runner(&token, "LEFT-PAST", "answers", None).await;
+        let began = std::time::Instant::now();
+        assert!(finished("LEFT-PAST", &token, Duration::from_millis(500)).await);
+        assert!(began.elapsed() < HELLO_WAIT, "{:?}", began.elapsed());
+        assert_eq!(
+            received.try_recv().map(|r| r["op"].clone()).ok(),
+            Some("landed".into())
+        );
+    }
+
+    /// The runner reads ahead and answers each request by its id (decision D671), so a read sent while another is
+    /// out is written at once and its answer is not held behind the other's.
+    #[tokio::test]
+    async fn requests_on_one_connection_are_out_together_and_answered_in_any_order() {
+        let (host, far) = tokio::io::duplex(1024);
         let client = Client::over(host, "ios:U");
+        let (mut from_host, mut to_host) = tokio::io::split(far);
+        let (arrived, mut heard) = tokio::sync::mpsc::unbounded_channel();
         tokio::spawn(async move {
-            while let Ok(req) = read_frame(&mut far).await {
-                tokio::time::sleep(Duration::from_millis(150)).await;
-                let _ = write_frame(&mut far, &json!({"id": req["id"], "ok": true})).await;
+            while let Ok(req) = read_frame(&mut from_host).await {
+                let _ = arrived.send(req);
             }
         });
         let _switch = crate::rax::LOG_SWITCH.lock().await;
         crate::rax::log_exchanges(true);
-        let (shot, tree) = tokio::join!(
-            client.request(Op::Screenshot, json!({"op": "screenshot"})),
-            client.request(Op::Tree, json!({"op": "snapshot"}))
-        );
-        crate::rax::log_exchanges(false);
-        shot.unwrap();
-        tree.unwrap();
-        let written = crate::rax::written();
-        let timed = |op: &str| -> (u128, u128) {
-            let said = format!(" runner {op} ");
-            let line = written.iter().find(|l| l.contains(&said)).unwrap();
-            let rest = line.split_once(&said).unwrap().1;
-            let (took, rest) = rest.split_once(" ms, ").unwrap_or_else(|| panic!("{line}"));
-            let waited = rest
-                .strip_suffix(" ms waiting")
-                .unwrap_or_else(|| panic!("{line}"));
-            (took.parse().unwrap(), waited.parse().unwrap())
+        let shot = client.request(Op::Screenshot, json!({"op": "screenshot"}));
+        let tree = client.request(Op::Tree, json!({"op": "snapshot"}));
+        let answers = async {
+            let (first, second) = (heard.recv().await.unwrap(), heard.recv().await.unwrap());
+            assert_eq!(
+                (first["op"].as_str(), second["op"].as_str()),
+                (Some("screenshot"), Some("snapshot"))
+            );
+            for (req, n) in [(&second, 2), (&first, 1)] {
+                write_frame(&mut to_host, &json!({"id": req["id"], "ok": true, "n": n}))
+                    .await
+                    .unwrap();
+            }
         };
-        let ((_, first_waited), (took, waited)) = (timed("screenshot"), timed("snapshot"));
-        assert!(first_waited < 100, "{written:?}");
-        assert!(waited >= 140 && took >= waited + 140, "{written:?}");
+        let (shot, tree, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(shot, tree, answers)
+        })
+        .await
+        .expect("both were out at once");
+        crate::rax::log_exchanges(false);
+        assert_eq!(shot.unwrap()["n"], 1);
+        assert_eq!(tree.unwrap()["n"], 2);
+        let written = crate::rax::written();
+        assert!(
+            written
+                .iter()
+                .any(|l| l.contains(" runner snapshot ") && l.ends_with(", 2 out")),
+            "{written:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_request_given_up_leaves_the_connection_to_the_next_and_a_closed_one_fails_all() {
+        let (host, far) = tokio::io::duplex(1024);
+        let client = Client::over(host, "ios:U");
+        let (mut from_host, mut to_host) = tokio::io::split(far);
+        let late = timeout(
+            Duration::from_millis(50),
+            client.request(Op::Tree, json!({"op": "snapshot"})),
+        )
+        .await;
+        assert!(late.is_err());
+        let given_up = read_frame(&mut from_host).await.unwrap();
+        assert!(
+            client.waiting_for().is_empty(),
+            "nothing waits for the answer given up"
+        );
+        let next = client.request(Op::Tree, json!({"op": "snapshot"}));
+        let answer = async {
+            let asked = read_frame(&mut from_host).await.unwrap();
+            for req in [&given_up, &asked] {
+                write_frame(
+                    &mut to_host,
+                    &json!({"id": req["id"], "ok": true, "op": req["op"], "id_was": req["id"]}),
+                )
+                .await
+                .unwrap();
+            }
+            asked
+        };
+        let (next, asked) = tokio::join!(next, answer);
+        assert_eq!(next.unwrap()["id_was"], asked["id"]);
+
+        let out = client.request(Op::Tree, json!({"op": "snapshot"}));
+        let close = async {
+            read_frame(&mut from_host).await.unwrap();
+            drop((from_host, to_host));
+        };
+        let (out, ()) = tokio::join!(out, close);
+        assert!(matches!(out, Err(Error::DeviceGone { .. })), "{out:?}");
+        let after = client.request(Op::Tree, json!({"op": "snapshot"})).await;
+        assert!(matches!(after, Err(Error::DeviceGone { .. })), "{after:?}");
+        assert!(client.waiting_for().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_frame_is_its_length_then_its_json() {
+        let (mut a, mut b) = tokio::io::duplex(1024);
+        write_frame(&mut a, &json!({"op": "hello", "id": 1}))
+            .await
+            .unwrap();
+        let mut len = [0u8; 4];
+        b.read_exact(&mut len).await.unwrap();
+        let mut body = vec![0u8; u32::from_be_bytes(len) as usize];
+        b.read_exact(&mut body).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"op": "hello", "id": 1})
+        );
     }
 
     #[test]
