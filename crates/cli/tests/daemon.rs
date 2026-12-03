@@ -10478,6 +10478,43 @@ fn inside(z: &Rect, p: Point) -> bool {
     p.x >= z.x && p.x <= z.x + z.w && p.y >= z.y && p.y <= z.y + z.h
 }
 
+/// A field with `top` to `top + 60` of an 800-point screen, whose bars take the first and the last 40 points.
+fn field_at(top: u32) -> RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"","desc":"Field","b":[0,{top},360,{}],"f":"vVeE","a":["tap","set_text"]}}]}}"#,
+        top + 60
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn text_and_clear_tap_a_field_half_under_a_system_bar_where_a_tap_would() {
+    let bars = [0.0, 760.0].map(|y| Rect {
+        x: 0.0,
+        y,
+        w: 360.0,
+        h: 40.0,
+    });
+    for (top, clear) in [(0, 40.0..60.0), (740, 740.0..760.0)] {
+        for action in [
+            json!({"kind": "type", "text": "hi", "into": {"ref": "e1"}}),
+            json!({"kind": "clear", "target": {"ref": "e1"}}),
+        ] {
+            let (source, fake) = FakeSource::with(vec![field_at(top)]);
+            fake.set_gesture_zones(&bars);
+            let (d, _home) = daemon(source);
+            ok(&d, "default", "snapshot", json!({})).await;
+            let _ = d
+                .call("default", "act", json!({ "action": action.clone() }))
+                .await;
+            let first = starts(&fake)[0];
+            assert!(clear.contains(&first.y), "{action}: {first:?}");
+        }
+    }
+}
+
 /// Decision D264: on the API 37 emulator with gesture navigation a 200-point strip against the right edge had its
 /// first drag of the search go down at x 391 of 411, inside the 30-point Back area, and Back took the app away.
 #[tokio::test(start_paused = true)]
@@ -11894,6 +11931,64 @@ async fn text_for_a_field_under_the_keyboard_goes_in_once_the_keyboard_is_hidden
     let starts = starts(&fake);
     assert_eq!(starts.len(), 1, "{:?}", fake.calls());
     assert_eq!(starts[0].y, 330.0, "{:?}", fake.calls());
+}
+
+/// `clear` of a field under the keyboard tapped a key and emptied the field that had focus (decision D886).
+#[tokio::test(start_paused = true)]
+async fn clearing_a_field_under_the_keyboard_hides_it_first() {
+    let (source, fake) = FakeSource::with(vec![notes_under_the_keyboard("ring")]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let watch = fake.clone();
+    tokio::spawn(async move {
+        loop {
+            if watch
+                .calls()
+                .contains(&Call::Button(phonedriver_core::device::Button::Back))
+            {
+                watch.set_tree(notes_without_a_keyboard("ring", false));
+                watch.push_frame(big_frame(1));
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    fake.on_gesture(|_| Some(vec![notes_without_a_keyboard("ring", true)]));
+    fake.on_text(|_| Some(vec![notes_without_a_keyboard("", true)]));
+    let params = json!({"action": {"kind": "clear", "target": {"text": "Notes"}}});
+    let r = ok(&d, "default", "act", params).await;
+    assert!(
+        r["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("hid the keyboard, then cleared"),
+        "{r}"
+    );
+    assert_eq!(r["verified"], true, "{r}");
+    let starts = starts(&fake);
+    assert_eq!(starts.len(), 1, "{:?}", fake.calls());
+    assert_eq!(starts[0].y, 330.0, "{:?}", fake.calls());
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_cleared_when_the_tap_left_focus_on_another_field() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![two_fields_tree("old", false)]).with_id("android:emulator-5554"),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let params = json!({"action": {"kind": "clear", "target": {"text": "Email"}}});
+    let e = err(&d, "default", "act", params).await;
+    assert_eq!(e.data["code_name"], "refused", "{e:?}");
+    assert!(
+        e.message.contains("did not take focus") && e.message.contains("so nothing was cleared"),
+        "{e:?}"
+    );
+    let calls = fake.calls();
+    assert!(
+        !calls.iter().any(|c| matches!(c, Call::Text(_))),
+        "{calls:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]

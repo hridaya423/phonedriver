@@ -1,10 +1,13 @@
 package dev.phonedriver.testbed;
 
 import android.app.Activity;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -69,6 +72,61 @@ final class Edges {
             }
         }
         return root;
+    }
+
+    /**
+     * A field and a button half under the status bar and another pair half under the navigation bar, drawn edge to
+     * edge, with a plain field in the middle that a stray `type` would land in. 30 of each element's 48 points lie
+     * under the bar, its middle with them. Taps are logged as `edge`, text as `edgetext`.
+     */
+    static View bars(Activity a) {
+        FrameLayout root = new FrameLayout(a);
+        View[] top = {field(a, "Top field"), button(a, "Top button")};
+        View[] bottom = {field(a, "Bottom field"), button(a, "Bottom button")};
+        root.addView(field(a, "Middle field"), new FrameLayout.LayoutParams(dp(a, 220), dp(a, 48), Gravity.CENTER));
+        for (int i = 0; i < 2; i++) {
+            int side = i == 0 ? Gravity.START : Gravity.END;
+            root.addView(top[i], new FrameLayout.LayoutParams(dp(a, 170), dp(a, 48), side | Gravity.TOP));
+            root.addView(bottom[i], new FrameLayout.LayoutParams(dp(a, 170), dp(a, 48), side | Gravity.BOTTOM));
+        }
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            for (int i = 0; i < 2; i++) {
+                margins(top[i], insets.getSystemWindowInsetTop() - dp(a, 30), 0);
+                margins(bottom[i], 0, insets.getSystemWindowInsetBottom() - dp(a, 30));
+            }
+            return insets;
+        });
+        return root;
+    }
+
+    private static void margins(View v, int top, int bottom) {
+        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) v.getLayoutParams();
+        p.topMargin = Math.max(top, 0);
+        p.bottomMargin = Math.max(bottom, 0);
+        v.setLayoutParams(p);
+    }
+
+    private static View field(Activity a, String name) {
+        EditText e = new EditText(a);
+        e.setHint(name);
+        e.setSingleLine(true);
+        e.setBackgroundColor(0xffdde7ff);
+        e.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            public void afterTextChanged(Editable s) {
+                Events.emit(Events.put(Events.put(Events.event("edgetext"), "name", name), "text", s.toString()));
+            }
+        });
+        return e;
+    }
+
+    private static View button(Activity a, String name) {
+        TextView t = item(a, name);
+        t.setBackgroundColor(0xffffe3b0);
+        return t;
     }
 
     private static TextView item(Activity a, String name) {

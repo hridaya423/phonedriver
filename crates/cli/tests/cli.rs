@@ -733,6 +733,69 @@ fn keyboard_up() -> phonedriver_core::raw::RawTree {
     .unwrap()
 }
 
+/// A replay of a screen on which only pixels with no text changed. It passes where this host reads text; where it
+/// cannot, nothing says the text is unchanged, so the replay stops and says why (D89).
+async fn only_pixels_changed(home: &tempfile::TempDir, socket: &PathBuf, replay: &[&str]) {
+    let out = cli_with(home, socket, replay, &[]).await;
+    let shown = output(&out);
+    let screen = phonedriver_core::geometry::Size { w: 360.0, h: 800.0 };
+    match phonedriver::ocr::recognize(&blocks(&[]).bytes, screen) {
+        Ok(_) => assert!(
+            out.status.success() && shown.contains("1 region changed, no text"),
+            "{shown}"
+        ),
+        Err(why) => assert!(
+            !out.status.success() && shown.contains(&format!("text not compared: {why}")),
+            "{shown}"
+        ),
+    }
+}
+
+/// A Linux host reads text with `tesseract`. One without it still compares pixels: a screen that matches passes, one
+/// that changed stops the replay, and the reply says why and what to install.
+#[cfg(not(any(target_os = "macos", windows)))]
+#[tokio::test(flavor = "multi_thread")]
+async fn replay_with_screens_without_tesseract_stops_at_changed_pixels_and_says_what_to_install() {
+    let fake = Arc::new(
+        phonedriver_core::testing::FakeDevice::new(vec![keyboard_up()])
+            .lacking(phonedriver_core::device::Capabilities::FRAMES)
+            .with_screenshot(blocks(&[])),
+    );
+    let (home, socket) = fake_daemon_on(fake.clone()).await;
+    let steps = home.path().join("run.steps");
+    let tap =
+        json!({"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "One"}}}});
+    std::fs::write(&steps, format!("{tap}\n")).unwrap();
+    let shots = home.path().join("shots");
+    let (file, dir) = (steps.to_str().unwrap(), shots.to_str().unwrap());
+    let replay = ["replay", file, "--screens", dir];
+    let nothing = [("PATH", home.path().to_str().unwrap())];
+    let run = || cli_with(&home, &socket, &replay, &nothing);
+
+    let kept = run().await;
+    assert!(output(&kept).contains("kept 1 screen"), "{}", output(&kept));
+    let same = run().await;
+    assert!(
+        same.status.success() && output(&same).contains("1 screen matched"),
+        "{}",
+        output(&same)
+    );
+
+    fake.set_screenshot(blocks(&[(40, 296, 96, 56)]));
+    let differs = run().await;
+    let shown = output(&differs);
+    assert!(!differs.status.success(), "{shown}");
+    for said in [
+        "its screen is not the one in",
+        "region 40,296 96x56",
+        "text not compared:",
+        "install the `tesseract-ocr` package",
+        "Where text cannot be read, any change of pixels stops the replay.",
+    ] {
+        assert!(shown.contains(said), "{said:?} not in {shown}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn replay_with_screens_leaves_out_the_keyboard_and_toasts_and_says_so() {
     let toast = (40, 440, 280, 40);
@@ -774,8 +837,7 @@ async fn replay_with_screens_leaves_out_the_keyboard_and_toasts_and_says_so() {
     );
 
     fake.set_screenshot(blocks(&[other_key, planted]));
-    let differs = cli(&home, &socket, &replay).await;
-    assert!(differs.contains("1 region changed, no text"), "{differs}");
+    only_pixels_changed(&home, &socket, &replay).await;
 
     // A bubble the kept screen does not show.
     std::fs::remove_file(shots.join("01.png")).unwrap();
@@ -857,8 +919,7 @@ async fn replay_with_screens_does_not_fail_on_the_blink_of_a_text_caret() {
         blocks(&[word, letter]),
     ] {
         fake.set_screenshot(drawn);
-        let longer = cli(&home, &socket, &replay).await;
-        assert!(longer.contains("1 region changed, no text"), "{longer}");
+        only_pixels_changed(&home, &socket, &replay).await;
     }
 
     // An empty focused field names no place for its caret: one thin upright bar in it is the caret, more is not.
@@ -879,8 +940,7 @@ async fn replay_with_screens_does_not_fail_on_the_blink_of_a_text_caret() {
         "{blinked}"
     );
     fake.set_screenshot(blocks(&[(40, 292, 2, 24), (60, 292, 40, 24)]));
-    let wider = cli(&home, &socket, &replay).await;
-    assert!(wider.contains("1 region changed, no text"), "{wider}");
+    only_pixels_changed(&home, &socket, &replay).await;
 
     // A picture kept before carets were noted holds one nobody pointed out.
     std::fs::remove_file(shots.join("01.png")).unwrap();
