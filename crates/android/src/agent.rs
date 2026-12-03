@@ -738,14 +738,16 @@ impl Agent {
                 Err(failed.error)
             }
             Err(failed) if failed.unreachable => {
-                match became_of(adb, serial, &name, boot).await {
-                    Found::Untold => return Err(failed.error),
-                    Found::Runs if !unanswering_too_long(adb, named).await => {
-                        return Err(Error::DeviceGone {
-                            id: format!("android:{named}"),
-                        });
-                    }
-                    Found::Runs | Found::Ended => {}
+                let replaceable = match became_of(adb, serial, &name, boot).await {
+                    Found::Ended => true,
+                    Found::Runs => unanswering_too_long(adb, named).await,
+                    Found::Untold => false,
+                };
+                if !replaceable {
+                    // A connection on its way out closes the agent's stream before adb drops it from its list.
+                    return Err(Error::DeviceGone {
+                        id: format!("android:{named}"),
+                    });
                 }
                 // Every connect after `release` comes here: the agent ended at its goodbye, and its name is still held.
                 forget(adb, named, &name).await;

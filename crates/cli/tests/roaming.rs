@@ -39,6 +39,8 @@ struct World {
     taken_up: BTreeMap<String, u64>,
     started: Vec<String>,
     cut_on_agent_open: Option<String>,
+    /// The next stream to the agent over it is closed and its shells go unanswered, while it stays listed.
+    dies_on_agent_open: Option<String>,
 }
 
 #[derive(Clone)]
@@ -226,6 +228,17 @@ impl Fake {
             .take_if(|c| c == name);
         if cut.is_some() {
             self.disconnect(name);
+            return;
+        }
+        let dies = self
+            .world
+            .lock()
+            .unwrap()
+            .dies_on_agent_open
+            .take_if(|c| c == name);
+        if dies.is_some() {
+            self.silence(name);
+            let _ = s.write_all(b"FAIL0006closed").await;
             return;
         }
         let runs = {
@@ -674,6 +687,22 @@ async fn a_silent_unrelated_device_never_delays_a_named_call() {
     fake.connect("127.0.0.1:5571", other);
     heard().await;
     quickly(&source, "emulator-5558").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_stream_closed_by_a_dying_connection_is_waited_for_like_a_drop() {
+    let fake = Fake::new().await;
+    let one = fake.android(EMULATOR, "boot-a");
+    fake.connect(A1, one);
+    let adb = Adb::from_socket_spec(Some(&fake.addr));
+    let start = || Agent::start_as(&adb, A1, A1, DisplayMode::Main, None, None);
+    let mut first = start().await.unwrap();
+    first.farewell.unsaid();
+    drop(first);
+    fake.world.lock().unwrap().dies_on_agent_open = Some(A1.into());
+    let died = start().await.map(|_| ()).unwrap_err();
+    assert!(matches!(died, Error::DeviceGone { .. }), "{died:?}");
+    assert_eq!(fake.started().len(), 1);
 }
 
 fn field(value: &str) -> RawTree {
