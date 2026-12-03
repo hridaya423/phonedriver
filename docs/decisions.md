@@ -9044,3 +9044,11 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Rejected.** One more read right before `test-without-building`: in 1 round of 3 the shutdown was asked 40 ms before the spawn, the state still read `Booted`, and the Simulator was booted again.
 
 **Proof.** Live, no unit test: a start needs a real `xcodebuild`. Shutdowns 2.8, 3.0, 3.4, 4.5 and 6.0 s into a first read of a new home: each read answered `disconnected` and the Simulator stayed `Shutdown` for the 25 s watched.
+
+## D847. A screen that changed size is told in full (2026-12-03, amends D78)
+
+**Found** (iOS 26.5 Simulator, Mac mini). `press landscape` in Maps answered `ok pressed landscape` and three changed lines: nothing said the screen was now 874x402, which D78 promised. With a screen whose elements all read alike, the reply said nothing changed, and `press landscape` would add that the screen did not turn.
+
+**Choice.** A reply after an action is a full view, with its device line, whenever the screen's size differs from the one last told; no earlier screen is offered as `back` across it. Waits and the other readers of a diff are as before.
+
+**Proof.** `daemon::a_screen_that_turned_is_told_in_full_with_its_new_size`, red then green. Live (the same Simulator): see D847 in `progress.md`.

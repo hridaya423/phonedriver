@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A screen that turned says so** (D847): a reply after `press landscape` could list a few changed lines, or say nothing changed, without the new size.
 - **An emoji in a long iOS field no longer makes its screen unreadable** (D845): where iOS cut the field's text at 512 characters through the middle of an emoji, every read through XCTest answered `disconnected` until the field closed.
 - **A read of a Simulator that is shutting down answers `disconnected` at once** (D844): it asked for the app in front for 10 s first.
 - **A Simulator shut down while the runner is being built stays shut down** (D846): the build was followed by a test run that booted it again.
