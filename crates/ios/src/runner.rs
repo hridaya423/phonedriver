@@ -815,7 +815,7 @@ impl Runner {
                 }
             }
         }
-        if crate::simulator::shut_down(udid).await {
+        if crate::simulator::going_down(udid).await {
             return Err(Error::DeviceGone { id: device.clone() });
         }
         let build = build(home).await?;

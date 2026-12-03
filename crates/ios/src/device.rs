@@ -98,6 +98,11 @@ fn nudge_is_due(
 }
 const ACTIVE_CHANGE_PT2: f32 = 128.0;
 const EVENT_BACKLOG: usize = 16;
+/// How `simio` ends its answer when the accessibility translator names no application in front.
+const NO_FRONT_APP: &str = "the Simulator reports no frontmost application";
+/// How long a read asks again for the application in front. Each of those answers takes `simio` 3 s.
+const FRONT_APP_WAIT: Duration = Duration::from_secs(10);
+
 /// While an app starts, the runner's snapshot fails with `kAXErrorServerNotFound` until the app's accessibility
 /// server answers, or still reports the app that was in front: for about 1.3 s after `simctl launch` returns for
 /// Settings (iOS 26.5 Simulator, every launch).
@@ -1052,7 +1057,7 @@ impl IosDevice {
     async fn gone_if_shut_down(&self, e: Error) -> Error {
         let shut = matches!(e, Error::Transport { .. })
             && matches!(self.host, Host::Simulator)
-            && crate::simulator::shut_down(&self.udid).await;
+            && crate::simulator::going_down(&self.udid).await;
         gone_when_not_ready(e, shut, &self.udid)
     }
 
@@ -1067,10 +1072,23 @@ impl IosDevice {
         let Some(simio) = &self.simio else {
             return Ok(None);
         };
-        let deadline = Instant::now() + self.reads.ready_wait;
+        let began = Instant::now();
+        let deadline = began + self.reads.ready_wait;
         let mut turned_on = false;
         loop {
-            let read = simio.lock().await.tree().await?;
+            let asked = simio.lock().await.tree().await;
+            let read = match asked {
+                // A Simulator just booted for the first time names no application in front for a while: 4 of 4 new
+                // iPhone 17 Pro Simulators (iOS 26.5, 2026-12-03) answered so once and held SpringBoard at the next
+                // read, and one at load average 235 answered so twice (decision D795).
+                Err(Error::Transport { detail })
+                    if detail.ends_with(NO_FRONT_APP) && began.elapsed() < FRONT_APP_WAIT =>
+                {
+                    tokio::time::sleep(APP_START_RETRY).await;
+                    continue;
+                }
+                asked => asked?,
+            };
             return match simtree::translate(&read) {
                 // 13 fresh sessions in 30 handed over on their first read (2026-11-30): the runner of the session
                 // before had set the preferences false at its stop, and an app running since then stays without
@@ -3038,6 +3056,48 @@ mod tests {
         assert!(began.elapsed() < Duration::from_millis(1300));
         let never = AtomicBool::new(false);
         assert!(!until_locked(&never, LOCK_SETTLE).await);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_first_read_that_finds_no_app_yet_is_made_again_on_simio() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+reads=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  case "$line" in *'"op":"tree"'*) reads=$((reads+1));; esac
+  if [ "$reads" -le 2 ]; then
+    echo "{\"id\":$id,\"ok\":false,\"error\":\"the Simulator reports no frontmost application\"}"
+  else
+    echo "{\"id\":$id,\"ok\":true,\"app\":{\"bundle_id\":\"com.apple.springboard\",\"pid\":1},\"nodes\":[{\"p\":-1,\"t\":1,\"l\":\" \",\"b\":[0,0,402,874],\"e\":1},{\"p\":0,\"t\":9,\"l\":\"Settings\",\"b\":[171,407,60,60],\"e\":1}]}"
+  fi
+done
+"#,
+        );
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-NEW".into(),
+            udid: "U-NEW".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-NEW", home.path()),
+            simio: Some(SimIo::start(home.path(), "U-NEW").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        let read = device.simio_snapshot().await.unwrap().unwrap();
+        assert_eq!(read["nodes"][1]["text"], "Settings");
     }
 
     #[cfg(target_os = "macos")]
