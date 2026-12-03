@@ -48,6 +48,34 @@ impl Simulator {
     }
 }
 
+/// A Simulator that finished booting answers `bootstatus` in 0.15 to 0.3 s; one still booting makes it wait.
+const BOOTED_LOOK: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Restarts the process of the Simulator `udid` that answers the accessibility translator (decision D850). On iOS 27
+/// a question asked before SpringBoard's accessibility server is up leaves it naming no application in front until
+/// it restarts. Restarted during a boot, it leaves `bootstatus` waiting for the system app for ever, so a Simulator
+/// that has not finished booting is left alone. The app in front, the pasteboard, a simulated location and status bar
+/// overrides stay; `simctl status_bar list` no longer shows the overrides.
+pub async fn restart_translator(udid: &str) {
+    let booted = tokio::time::timeout(BOOTED_LOOK, simctl(&["bootstatus", udid])).await;
+    if !matches!(booted, Ok(Ok(_))) {
+        return;
+    }
+    let stop = [
+        "spawn",
+        udid,
+        "launchctl",
+        "stop",
+        "com.apple.CoreSimulator.bridge",
+    ];
+    match simctl(&stop).await {
+        Ok(_) => eprintln!(
+            "{udid}: the accessibility translator named no application in front, so CoreSimulatorBridge was restarted"
+        ),
+        Err(e) => eprintln!("{udid}: CoreSimulatorBridge was not restarted: {e}"),
+    }
+}
+
 /// Whether `udid` is a Simulator that is shut down.
 pub async fn shut_down(udid: &str) -> bool {
     any_listing(|json| state_of(json, udid).as_deref() == Some("Shutdown")).await

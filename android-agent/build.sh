@@ -11,7 +11,14 @@ AJ=$PLATFORM/android.jar
 D8=$BT/d8
 SEP=:
 WINDOWS=
-case $(uname -s) in MINGW*|MSYS*|CYGWIN*) D8=$BT/d8.bat; SEP=';'; WINDOWS=1 ;; esac
+EXE=
+case $(uname -s) in MINGW*|MSYS*|CYGWIN*) D8=$BT/d8.bat; SEP=';'; WINDOWS=1; EXE=.exe ;; esac
+NDK_VERSION=27.1.12297006
+NDK=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}}
+if [ -z "$NDK" ] && [ -d "$SDK/ndk" ]; then NDK=$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -1); fi
+# GitHub's Windows images set ANDROID_NDK_HOME as C:\Android\...; Git Bash globs only a Unix-style path.
+if [ -n "$WINDOWS" ] && [ -n "$NDK" ]; then NDK=$(cygpath -u "$NDK"); fi
+CLANG=$(ls "$NDK"/toolchains/llvm/prebuilt/*/bin/clang"$EXE" 2>/dev/null | head -1 || true)
 
 problems=()
 if [ ! -d "$SDK" ]; then
@@ -67,3 +74,13 @@ javac -encoding UTF-8 -bootclasspath "$AJ" -cp "$BT/core-lambda-stubs.jar" -d "$
   -sourcepath "src$SEP$OUT/gen" src/dev/phonedriver/agent/*.java
 (cd "$OUT/classes" && "$D8" --min-api 26 --release --classpath "$AJ" --output ../agent.zip $(find . -name '*.class'))
 mv "$OUT/agent.zip" "$OUT/phonedriver-agent.jar"
+if [ -z "$CLANG" ]; then
+  echo "note: no Android NDK at ${NDK:-$SDK/ndk}, so this jar has no Compose reader and \`launch --source\` refuses; install it with sdkmanager \"ndk;$NDK_VERSION\" or set ANDROID_NDK_HOME" >&2
+  exit 0
+fi
+for pair in aarch64-linux-android29:arm64-v8a armv7a-linux-androideabi29:armeabi-v7a x86_64-linux-android29:x86_64 i686-linux-android29:x86; do
+  mkdir -p "$OUT/native/jvmti/${pair#*:}"
+  "$CLANG" --target="${pair%%:*}" -shared -fPIC -O2 -s -Wall -Werror -Wl,-z,max-page-size=16384 \
+    -o "$OUT/native/jvmti/${pair#*:}/libphonedriver-compose.so" jvmti/compose.c
+done
+(cd "$OUT/native" && "$(dirname "$(command -v javac)")/jar$EXE" uf ../phonedriver-agent.jar jvmti)

@@ -1344,6 +1344,8 @@ D85 rejected two of these cuts, because each took away something an agent uses. 
 
 Evidence, a debug build on the Mac mini, 2026-11-17. API 37 emulator: after the change, one pass kept three screens and ten passes against them all matched (7.4 to 14.1 s each); `compare` of a kept screenshot and the same with `VPN 5G` drawn into its status bar reports `+ "VPN 5G" at 160,24`, while a replay against that kept file matched all three screens; a kept file with `Planted` drawn just below the status bar stopped the replay with `- "Planted" at 249,70` after 9 s. iPhone 17 Simulator: `compare` reports `+ "LTE42%" at 192,30` for `LTE 42%` drawn into the status bar, a replay against it matched, and `Planted` just below it stopped the replay with `- "Planted" at 191,70`. Unit tests: `what_changed_inside_the_status_bar_is_left_out_and_what_reaches_below_it_is_not`, `a_picture_is_still_when_nothing_below_the_status_bar_moved`, `the_status_bar_the_agent_left_out_is_kept_as_its_bottom_edge_in_points`, `the_status_bar_springboard_reported_is_kept_with_the_tree`. Limits: a screenshot taken before any screen was read has no status bar to leave out; the Android hidden display has no status bar, so nothing is left out there; a change that moves for longer than 5 s is reported as it was at the end.
 
+**Amended 2026-12-03: a host that reads no text.** On a Linux host without Tesseract, or any host whose engine refuses a picture, screens that match pixel for pixel still pass, and a screen whose pixels stay different after the same wait (D744) stops the replay: a changed total and a pressed row are both just changed pixels there, and passing them would turn a run green on a wrong screen. The reply gives the reason, which names the package to install, and its hint now says that any change of pixels stops the replay there, since the hint to put the new picture in place of the kept one does not cure it. Rejected: passing such a screen with a note, and refusing `--screens` on such a host, which would lose the runs whose screens match. Separately, GitHub's Linux runner (run 47042220975 and 47048181084) failed two tests with `Tesseract could not read this screenshot` although it has Tesseract: the Linux reader took only 8-bit RGB and RGBA PNGs, so a grayscale or palette picture, such as a kept screen run through an optimizer, was refused before Tesseract saw it. It now reads every PNG the comparison reads. Evidence, on the Mac mini with the Linux reader compiled in and Tesseract 5.5.5: before, `ocr::a_grayscale_screenshot_is_read_like_any_other`, `cli::replay_with_screens_leaves_out_the_keyboard_and_toasts_and_says_so` and `…_does_not_fail_on_the_blink_of_a_text_caret` failed, the CI test with the runner's own words; after, they pass with Tesseract on the `PATH` and without it, where the two replay tests assert the stop and its reason. `replay_with_screens_without_tesseract_stops_at_changed_pixels_and_says_what_to_install` runs on every Linux host with an empty `PATH`. Not run: a real Linux host.
+
 ## D90. `snapshot --audit` lists accessibility problems from the element list
 
 **Choice.** `snapshot --audit` (MCP: `snapshot` with `audit: true`, hidden from the lean schema and named in the tool's description) appends `audit: N findings` and a line for each problem, at most 20 (`crates/core/src/audit.rs`). Two checks. A control, meaning an element that can be tapped or typed into or has a control's role (button, switch, checkbox, radio, slider, field, tab, menu item), with no label, no hint and no text inside it: `@e1 button: no name a screen reader can say`. A tap target under 44 by 44 points on iOS (Apple's Human Interface Guidelines) or 48 by 48 on Android (the Material and Android accessibility guidelines): `@e3 button "Close": 24x24pt, under 48x48pt`; a target that touches the screen's edge or the edge of a scrollable element around it is not measured, since only part of it may be on screen, and neither is a link. With no problem the line is `audit: no unnamed controls or small tap targets`.
@@ -9211,13 +9213,77 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Proof.** `map::tests::a_read_of_an_app_that_starts_or_crashed_is_told_apart_from_a_lost_runner` with the observed text, red then green. The live race did not come back.
 
-## D849. iOS 27 Simulators: a translator read right after a boot leaves it with no front app (seen 2026-12-03, not changed)
+## D849. iOS 27 Simulators: a translator read right after a boot leaves it with no front app (seen 2026-12-03, fixed by D850)
 
 **Found** (`xcrun simctl boot` then `bootstatus`, iPhone 17 Pro, iOS 27.0, MacBook, load 3 to 13). Asked as soon as `bootstatus` returned, the accessibility translator (D156) answered `no frontmost application` then and for as long as asked: 91 s in 3 of 3 boots with one `simio`, 60 s with a new process for each ask, and at 40 and 60 s after one early ask in 2 of 2. With the first ask at 10 s or 20 s after `bootstatus` it answered, 4 of 4. Nothing tried afterwards repaired it: the accessibility notification, each of the three accessibility keys off and on, launching Settings. So a first `snapshot` there takes about 25 s (D795's 10 s, then the runner) and the session stays on XCTest, which reads normally. D795 does not help on iOS 27; D797, D844 and D846 held there.
 
-**Not changed.** Waiting before the first ask needs a measure of how old a boot is and a safe age under load; one quiet MacBook does not give it.
+**Not changed** then; D850 repairs it.
 
-**Reopen if** a signal that the translator is ready is found, or the age is measured under load.
+## D850. A Simulator translator that names no app in front is restarted (2026-12-03, fixes D849, amends D795)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, MacBook). The translator's questions are answered inside the Simulator by `CoreSimulatorBridge`. Asked before SpringBoard's accessibility server is up, it makes its system element with pid 0 (its log: `_resetSystemWideElement: successfully created systemApp with pid: 0`) and keeps it: every later question, from any process, finds no app in front until the bridge restarts. `simctl spawn <udid> launchctl stop com.apple.CoreSimulator.bridge` restarts it, and the next question is answered in under 1 s. `bootstatus` returns about 2 s after `boot`; at load average 10 to 13 a restarted bridge answered only from about 12 to 15 s after that, 6 boots of 6.
+
+**Choice.** When the translator names no app in front on a Simulator that is not going down, the bridge is restarted and the read asks again, for up to 25 s in all (was 10, D795). A Simulator whose `bootstatus` does not answer within 3 s has not finished booting and is left alone: a restart during a boot left `bootstatus` at `Waiting on System App` for 5 minutes, until a reboot.
+
+**Rejected.** Waiting before the first question: nothing read from outside says when SpringBoard's accessibility server is up, a fixed wait would slow every first read and miss under load, and another tool can have asked early already. The repairs D849 tried: none worked.
+
+**What a restart leaves.** The app in front, SpringBoard's process, the pasteboard and a simulated location stay. Status bar overrides stay on screen and `status_bar clear` removes them; `status_bar list` no longer shows the ones made before.
+
+**Proof.** `device::tests::a_translator_that_names_no_front_app_is_restarted_before_it_is_asked_again` and `a_translator_ready_only_after_three_slow_restarts_is_still_read`, red then green on the Mac mini. Live, `snapshot` as soon as `bootstatus` returned: before, 2 of 2 boots answered through XCTest in 25 to 30 s and the translator stayed without an app; after, 6 of 6 answered from the translator, five in 9.3 to 10.2 s with one restart and one in 20.2 s with three. A Simulator another process had broken 30 s earlier was read in 5.1 s.
+
+**Limits.** A translator not ready within 25 s still hands the session to XCTest; the next session restarts it again. Not seen on iOS 26.5, where the translator recovered by itself (D795); the restart command works there too.
+
+## D851. A tap below the status bar, and no text when a web field did not take focus (2026-12-03, amends D264)
+
+**Found** (iOS 27.0 Simulator, Safari, a page scrolled so that a text area lay half under the status bar, its middle at y 42). `tap` on it answered `ok` and nothing changed: the status bar took the touch. `type --into` it with another field focused tapped the same way, then replaced that other field's text and answered `ok … verified`: a web field's check (the follow after a tap, built for pages that swap fields) took whatever field had focus.
+
+**Choice.** A tap, a `type --into` and a `clear` on an element whose point lies in a system bar along the top go to the middle of the part below the bar; an element wholly inside the bar, such as a back link there, keeps its point. In a web view, a tap that leaves focus on the field that had it, while the field asked for stays unfocused for the wait native fields get, refuses with nothing typed, in the same words.
+
+**Rejected.** Listing the iOS status bar as a gesture area (D264): that refuses an element wholly inside it. Tapping a web field a second time, as a native Android field is: no tap was seen to be lost that way.
+
+**Limits.** The bar is the one a Simulator held upright reports (D283); a physical iPhone, a Simulator held sideways and Android report none here. A point given as `x,y` is not moved.
+
+**Proof.** `daemon::a_tap_on_a_field_half_under_the_status_bar_goes_below_the_bar` and `text_is_not_typed_when_a_web_page_kept_focus_on_another_field`, red then green. Live (iOS 27.0 Simulator): before, the text replaced the other field's, `ok … verified`; after, it landed in the field asked for. A text area whose page cancels the focus on a tap: refused, nothing typed.
+
+## D852. `type --into` a field under the keyboard hides the keyboard first (2026-12-03)
+
+**Found** (iOS 27.0 Simulator, Safari). `type --into` a field the keyboard covered tapped its middle, on a key: a `P` went into the field that had focus. A `tap` on such an element already hid the keyboard first; `type` did not.
+
+**Choice.** `type --into` a covered field does what `tap` does: hides the keyboard, reads the field again, and goes on, saying `hid the keyboard, then typed`; a field still covered, or `--no-settle`, answers `off_screen` with nothing tapped.
+
+**Proof.** `daemon::text_for_a_field_under_the_keyboard_goes_in_once_the_keyboard_is_hidden` and `text_for_a_field_still_under_the_keyboard_is_not_typed_and_nothing_is_tapped`, red then green. Live (iOS 27.0 Simulator): after, `ok hid the keyboard, then typed into @e11 · verified`.
+
+## D876. Safari's Done is found on iOS 27's taller bar (2026-12-03)
+
+**Found** (iOS 27.0 Simulator, Safari, read through XCTest). `press hide-keyboard` failed with `this screen kept the keyboard`: the bar's Done ends 59 pt above the keys there, past the 48 pt a Done on the keyboard's bar may end, so the keyboard was dragged instead, which Safari keeps.
+
+**Choice.** A Done button that ends up to 64 pt above the keys counts (was 48).
+
+**Proof.** `map::tests::hiding_the_keyboard_taps_done_on_the_taller_bar_of_ios_27` with the observed bounds, red then green; live, `press hide-keyboard` closed it.
+
+## D877. The runner waits a moment after a banner leaves the tree (2026-12-03, amends D357)
+
+**Found** (iOS 27.0 Simulator, the testbed, a pushed banner over a text field at y 123). The runner waits for a banner over a touch to leave, and takes it as gone when its element is. The touch it then made was neither delivered to the app nor did it open the banner: `type --into` the field answered `NOT verified: shows no text` in 4 of 5 tries. Raw touches opened the banner up to 7.1 s after it appeared and reached the app from 7.7 s, with the banner seen blurred and leaving there.
+
+**Choice.** After a banner it waited for is gone from the tree, the runner waits 0.8 s more before it touches.
+
+**Rejected.** Reading the pixels under the banner until they hold still: the app under it may move. Tapping again when the field did not take focus: a tap that opened the banner would be made twice.
+
+**Cost.** 0.8 s on a touch that waited for a banner, nothing otherwise.
+
+**Proof.** Live, with the runner before and after: `type --into` pushed 1, 3 and 5 s after the banner: before, 2 of 3 lost the touch; after, 5 of 5 (1, 3, 5, 6 and 7 s) put the text in the field.
+
+**Limits.** Not measured on a physical iPhone or iOS 26.5. A check made while the banner is already leaving the tree finds no banner and does not wait.
+
+## D878. A taller tile whose top lines up stays in its row (2026-12-03)
+
+**Found** (iOS 26.5 Simulator, Maps held sideways, Map Modes). `Public Transport`, whose label takes two lines, is 107 pt tall beside tiles of 88 pt, so its center lay 9 pt below the row's first: it listed after `Satellite`, which stands to its right.
+
+**Choice.** A sibling joins the row also when its top is within 8 pt of the first item's top and neither is 1.5 times as tall as the other.
+
+**Rejected.** Rows by overlapping heights: a tall panel beside a column of small items would pull them into one row. A wider band: rows of a dense list are not much more than 8 pt apart.
+
+**Proof.** `prune::tests::a_tile_made_taller_by_a_second_line_still_reads_in_its_row` with the observed bounds, red then green; every `phonedriver-core` test passes unchanged otherwise.
 
 ## D861. A replay keeps the crash of a reply it turns into a failure or sends again (2026-12-03, corrects D835)
 
@@ -9287,6 +9353,84 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Evidence.** Red then green: `device::tests::lost_runner::stopping_an_app_on_a_phone_asks_the_runner_to_end_it` failed with `Unsupported`, and `daemon::a_restart_whose_stop_fails_does_not_say_the_app_was_restarted` got `restarted Calculator` (win-pc). On the test iPhone (13 Pro Max, iOS 27.0.1), runner tier: 10 of 10 `launch --restart` added a `launch` line to the testbed's log (10 new lines). `apps stop` twice, the second with the app already gone, answered `ok stopped Testbed` both times, and the next `launch` logged a new process.
 
 **Limits.** `apps clear`, `uninstall` and `install` stay unimplemented on a physical iPhone.
+
+## D864. Compose source lines come from a reader inside the app, not from a debugger (2026-12-03, amends D497)
+
+**Question.** D497 left Compose without lines after JDWP held the main thread 338 to 549 ms a read, hung after about 40 reads and placed nodes at their parent's line. Android Studio's Layout Inspector reads the same lines with a JVMTI agent. Does that route hold?
+
+**Measured** (`docs/spikes/compose-source.md`, API 37 emulator, the testbed's two Compose screens, Compose 1.9.4). A 7 KB native agent loaded a reader into the app's process. Each read is one `Runnable` on the app's main looper: it held the thread a median of 9 to 12 ms (35 ms at most, 76 ms for the first read while classes load), and a read took 18 to 44 ms at the median from win-pc through adb. 303 reads in two processes all answered, the app's memory did not grow, and every call on both screens came out at its own line in `ComposeScreen.kt`.
+
+**Choice.** A debuggable app started with `launch --source` (D865) carries phonedriver's reader. `snapshot --source` and `where` ask it through adb for every composition group's `sourceInformation` and box, take each call's line from its caller's list of call locations as `ui-tooling-data` does, keep the calls of the app's own code (D867) and place an element on the call drawn where it is (D866). An app that carries Compose and no reader keeps D496's layout lines and its closing line says how to get Compose's.
+
+**Why D497's failures do not apply.** No debugger attaches and no thread is suspended; nothing in the app waits on phonedriver; the line comes from the compiler's per-call location list, which names each call, not from group keys joined to the dex.
+
+**Limits.** A debuggable build only (D868). Android 10 or later. An element whose box no call of the app's code covers by half (a node Compose widens on its own beyond that, an element drawn by a library composable alone) has no line.
+
+## D865. `launch --source` starts the app again with the reader; a source read never restarts or recomposes the app (2026-12-03)
+
+**Seen.** Compose 1.9.4 stores a group's `sourceInformation` only when the group is inserted after `collectParameterInformation()`, which runs at the root of a `ComposeView` whose tag `inspection_slot_table_set` was set because the top-level `isDebugInspectorInfoEnabled` was `true` when `setContent` ran. Nothing in an app sets it. A reader attached to a running app found 0 readable groups until the screen composed again. Android Studio composes the existing views again with `HotReloader`, which keeps `rememberSaveable` state and drops `remember` state: a read must not change the app (D497).
+
+**Choice.** `phonedriver launch <app> --source` stops the app and starts its launcher activity with `am start -S -W --attach-agent`. Android attaches that agent before `bindApplication`, when none of the app's classes can be loaded, so the agent waits for JVMTI's `ClassPrepare` of `AndroidComposeView`, then starts the reader with that class's loader: the reader sets `isDebugInspectorInfoEnabled` before the first `setContent`, and every composition records its lines from its first frame. The agent and the jar that holds the reader are copied into the app's own `code_cache` with `run-as` (Android 14 and later load only a read-only dex: the jar is `444`), and the copies in `/data/local/tmp` are removed. The reply says `restarted <app> with its Compose reader`. The reader lives until the app's process ends; a `launch` without `--source` that restarts it ends it.
+
+**Refused, each with what to do:** below Android 10; an app `run-as` refuses (not debuggable, not installed); a processor with no agent; an app with no launcher activity; a profile lane (it would start the main user's app); with `--jump`, `--path` or `--expect net`, which start the app their own way. iOS: `--source` names Android Compose apps only.
+
+**Cost.** Cold launches of the testbed took 3,676 to 4,015 ms with the agent and 3,349 to 3,743 ms without, taken in turn on a host running builds: about 250 ms, inside the noise. Without `--source` nothing is pushed or attached.
+
+**CLI only.** The MCP tool list is at its cap (7,404 of the 7,410 characters `crates/cli/tests/mcp.rs` allows); an agent reads the hint on the snapshot's closing line and runs the command in its shell. An agent with no shell gets no Compose lines.
+
+## D866. A Compose call is matched to an element by how much their boxes overlap (2026-12-03)
+
+**Seen.** A layout node's own coordinates are its innermost box: the Button's read 322 to 427 px where the accessibility tree says 312 to 437, padding and the 48 dp touch target left out. The union with its modifiers' coordinates read 311 to 437. Compose still widens some accessibility boxes on its own: list items sat 9 px lower and 64 px wider than their call's box (overlap 0.80 of the union), the text field was taller (0.78), two switches were cut where the field begins (0.84).
+
+**Choice.** The reader sends each layout node's box as the union of its own and its modifiers' coordinates, in the window, and the window's place on screen; the host divides by the density the reader sends. An element takes the call of the app's own code whose box covers the most of the two boxes' union, at least half. Calls with the same box (a call of the app's own composable and the call inside it that draws) give the innermost; two unrelated calls at different lines with the same overlap give no line, and `where` says how many places. This match comes before D495's id and text match, so a Compose element with the text of a layout view gets its own line.
+
+## D867. The app's own calls are told by the package hash the compiler writes (2026-12-03)
+
+**Seen.** Each `sourceInformation` ends `:<file>#<hash>`, the hash being the package's Java `hashCode`, made positive, in base 36: `dev.phonedriver.testbed` is `puuhs2`, `androidx.compose.material3` is `uh7d8r`. A Material `Button`'s inner `Surface` call has the Button's box and is deeper: without telling library calls apart, D866's innermost rule would name `Button.kt`.
+
+**Choice.** The APK's dex files are already read for D496's Compose check; their type lists now also give every class's package. A call counts as the app's when its caller's file hash is one of those packages, other than `androidx.`, `android.`, `kotlin.`, `kotlinx.`, `java.`, `javax.`, `com.google.android.`, `com.google.accompanist.` and `org.jetbrains.`. A call's file is named alone (`ComposeScreen.kt`); with a project folder, the one file of that name under it gives the path, and a file found nowhere keeps its name and its line.
+
+**Limits.** A third-party Compose library outside those prefixes counts as the app's own code.
+
+## D868. The reader sends no text, answers only adb's shell, and is put only in debuggable apps (2026-12-03)
+
+**Choice.** The reader listens on the abstract socket `phonedriver_compose_<pid>` and answers a peer whose uid is `shell` (2000) or root, which is what adb's `localabstract:` service connects as. A reply holds group depths, `sourceInformation` (function names, parameter names, lines, file names and package hashes) and boxes: no text on screen and no parameter value, so text typed with `--secret` cannot be in it, and nothing of it is written to the trace beyond the lines the snapshot shows. `launch --source` asks `run-as` first and refuses what it refuses: an emulator image with `ro.debuggable=1` would let `attach-agent` into any app, a release build included.
+
+## D869. The native agent is built from source with the NDK, into the agent jar (2026-12-03)
+
+**Choice.** `android-agent/jvmti/compose.c` is about 80 lines. It declares the five JVMTI functions and one event it uses by their place in the JVMTI specification's tables, so no JDK header (GPL with the Classpath exception) is copied. `android-agent/build.sh` builds it with the NDK's clang for `arm64-v8a`, `armeabi-v7a`, `x86_64` and `x86` (API 29, stripped, 16 KB pages for Android 15 devices), 4 to 6 KB each, and adds them to `phonedriver-agent.jar` under `jvmti/<abi>/`, beside the reader's class in `classes.dex`. The binary pushes the one the device's `ro.product.cpu.abi` names. `build.sh` finds the NDK through `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `ANDROID_NDK_LATEST_HOME` or the newest under the SDK's `ndk/`; without one it builds the jar with no agents (D871).
+
+**Limits.** Only the x86_64 agent has run (API 37 emulator). The arm builds are compiled, not proven on a device.
+
+## D870. Native views get no more than their layout line (2026-12-03)
+
+**Question.** With a reader in the app, can a View that no layout declares be placed too?
+
+**Seen.** Layout Inspector's extra View data is `View.getAttributeSourceResourceMap()` (Android 10 and later, only while the global setting `debug_view_attributes` is on, which Studio turns on and then restarts the activity): the layout resource each attribute came from, never a line, and nothing for a view made in code. D495 already gives the line of every view a layout declares with an id or a text.
+
+**Choice.** Nothing is built for Views. A view made in code (`new Button(context)`) has no source in any data the platform keeps, in Studio too.
+
+## D871. The NDK stays optional: a jar without it has no Compose reader and says so (2026-12-03, amends D869)
+
+**Choice.** A contributor or a CI job with no NDK still builds the agent jar and phonedriver. `android-agent/build.sh` builds the four native agents only when it finds the NDK's clang, and otherwise prints one line (``note: no Android NDK at …, so this jar has no Compose reader and `launch --source` refuses; install it with sdkmanager "ndk;27.1.12297006" or set ANDROID_NDK_HOME``) and exits 0. `launch --source` with such a jar refuses before it touches the device: `this build of phonedriver has no Compose reader (built without the Android NDK)`. A jar that has agents but none for the device's processor keeps its own refusal.
+
+**Released jars carry the reader.** GitHub's ubuntu-22.04, ubuntu-24.04, windows-2022, windows-2025 and macos-15 images set `ANDROID_NDK_HOME` (NDK 27.3.13750724, read from the runner-images lists on 2026-12-03); on Windows it is a `C:\Android\…` path, which `build.sh` turns into a Git Bash path with `cygpath`. The release workflow's agent-jar job fails when the jar lacks any of `jvmti/{arm64-v8a,armeabi-v7a,x86_64,x86}/libphonedriver-compose.so`, so a release cannot ship without them. The CI and replay-action cache keys include `android-agent/jvmti/**`, so a changed agent is rebuilt. The build farm's jar is built on the MacBook (NDK 27.1) and handed to win-pc and the Mac mini as `PHONEDRIVER_AGENT_JAR` by `pdv2 sync`; it carries the four agents.
+
+**Seen.** On the MacBook, `build.sh` with the NDK: 4 agents in the jar; with `ANDROID_NDK_HOME` and the SDK's `ndk/` hidden: the note once, exit 0, 0 agents. A test reads a jar made without `jvmti/` and gets the refusal above.
+
+## D872. Android 9 and older are refused before anything is copied (2026-12-03)
+
+**Choice.** `launch --source` asks the device in one shell call for its API level, processor, `run-as <app> id` and launcher activity, and refuses below API 29 (`WindowInspector`, which the reader walks, is Android 10) before it pushes or stops anything: `Compose source lines need Android 10 (API 29) or later, where phonedriver can load its reader into an app; this device runs API 26`. The checks are one function of the jar and that answer, tested for API 26, 27 and 28 (refused), 29 (accepted), a release build and a jar without agents.
+
+**Seen.** On `Pixel_API_26` (booted for this on win-pc, port 5580, `-gpu swangle_indirect -feature -Vulkan`, under `api26.lock`, then stopped): with the testbed running as pid 4025, `launch dev.phonedriver.testbed --source` printed that refusal, exit 1, and the testbed was still pid 4025.
+
+## D873. A source read skips the Metro probe for an app process already known to be neither Flutter nor React Native (2026-12-03)
+
+**Question.** `snapshot --source` on an Android app spent about 440 ms before any Compose read (D864's gate): the Flutter log probe, the Metro probe and the APK check. Which of those can a known app skip?
+
+**Choice.** The Flutter log probe now also prints the app's pid. When the log names no Dart VM service and no `libreactnative.so` and no Metro on this machine lists the app, the daemon keeps `serial app pid`; the next read of that same process skips the Metro probe (`adb reverse --list` and a connection to each port, 300 ms each at most). A new pid replaces the entry. The log probe stays on every read: it is the call that tells the pid, and a Flutter engine that an app starts later (add-to-app) still shows there. The APK check stays: it is two short shell calls and catches a reinstall.
+
+**Seen.** Same screen and app process on emulator-5566 (testbed with its reader, compose tab), the old and new builds in turn, 10 reads each after one that fills the cache, guest load 0.32 to 1.79: `snapshot --source` medians 688 and 543 ms before, 264 and 238 ms after, the same `23 of 30 elements` each time; plain `snapshot` 52 to 60 ms in both. The 280 to 420 ms saved is the Metro probe's 300 ms connection wait on win-pc, where nothing listens on 8081.
 
 ## D854. A text caret is painted over where it is, so its blink does not stop `replay --screens` (2026-12-03, amends D89 and D739)
 

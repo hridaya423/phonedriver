@@ -53,6 +53,9 @@ Support code: `crates/cli/tests/support/guard_rig.rs` (screens `checkout()` and 
 
 2026-12-02, D691: the batch loop (`actor/wait.rs`) writes `after_new_screen` onto the touches a later step left for the trace, after the step ran. Which taps are held and what an answer covers are unchanged. `--test all -- guard:: guard_property::` passed on win-pc. The sync commit is not moved.
 
+2026-12-03, D851 and D852: a tap or `type --into` may now aim below the status bar (inside the same element) and may hide the keyboard and resolve the same ref on a fresh screen. Both happen before `guard_tap` and `guard_submit`, which read the element and the screen found after them; hiding the keyboard is the `press hide-keyboard` input. `--test guard` and `guard_property` passed in the whole runs on the Mac mini and win-pc. The property's screens have no keyboard or bar, and no break was run. The sync commit is not moved.
+
+
 When you finish a change, run:
 
 ```

@@ -103,8 +103,10 @@ const ACTIVE_CHANGE_PT2: f32 = 128.0;
 const EVENT_BACKLOG: usize = 16;
 /// How `simio` ends its answer when the accessibility translator names no application in front.
 const NO_FRONT_APP: &str = "the Simulator reports no frontmost application";
-/// How long a read asks again for the application in front. Each of those answers takes `simio` 3 s.
-const FRONT_APP_WAIT: Duration = Duration::from_secs(10);
+/// How long a read asks again for the application in front. Each of those answers takes `simio` 3 s. On iOS 27 a
+/// restarted translator answered only from about 12 to 15 s after `bootstatus` at load average 10 to 13, six boots
+/// of six (decision D850).
+const FRONT_APP_WAIT: Duration = Duration::from_secs(25);
 
 /// While an app starts, the runner's snapshot fails with `kAXErrorServerNotFound` until the app's accessibility
 /// server answers, or still reports the app that was in front: for about 1.3 s after `simctl launch` returns for
@@ -1045,7 +1047,10 @@ impl IosDevice {
         if self.reads.simio.load(Ordering::Relaxed) {
             keep_automation(&self.udid, false).await;
             match self
-                .simio_snapshot(|| crate::simulator::going_down(&self.udid))
+                .simio_snapshot(
+                    || crate::simulator::going_down(&self.udid),
+                    || crate::simulator::restart_translator(&self.udid),
+                )
                 .await
             {
                 Ok(Some(wire)) => return Ok(wire),
@@ -1123,9 +1128,10 @@ impl IosDevice {
     }
 
     /// `None` when this screen is for the runner to read.
-    async fn simio_snapshot<F: Future<Output = bool>>(
+    async fn simio_snapshot<D: Future<Output = bool>, R: Future<Output = ()>>(
         &self,
-        going_down: impl Fn() -> F,
+        going_down: impl Fn() -> D,
+        repair: impl Fn() -> R,
     ) -> Result<Option<Value>> {
         let Some(simio) = &self.simio else {
             return Ok(None);
@@ -1139,7 +1145,8 @@ impl IosDevice {
                 // A Simulator just booted for the first time names no application in front for a while: 4 of 4 new
                 // iPhone 17 Pro Simulators (iOS 26.5, 2026-12-03) answered so once and held SpringBoard at the next
                 // read, and one at load average 235 answered so twice (decision D795). One shutting down names none
-                // either (decision D844).
+                // either (decision D844). On iOS 27 a read before SpringBoard's accessibility server is up leaves it
+                // naming none until its process restarts (decision D850).
                 Err(Error::Transport { detail })
                     if detail.ends_with(NO_FRONT_APP) && began.elapsed() < FRONT_APP_WAIT =>
                 {
@@ -1147,6 +1154,7 @@ impl IosDevice {
                         let said = Error::Transport { detail };
                         return Err(gone_when_not_ready(said, true, &self.udid));
                     }
+                    repair().await;
                     tokio::time::sleep(APP_START_RETRY).await;
                     continue;
                 }
@@ -3185,7 +3193,109 @@ done
         })
         .unwrap();
         let read = device
-            .simio_snapshot(|| async { false })
+            .simio_snapshot(|| async { false }, || async {})
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(read["nodes"][1]["text"], "Settings");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_translator_that_names_no_front_app_is_restarted_before_it_is_asked_again() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  if [ -e "$0.restarted" ]; then
+    echo "{\"id\":$id,\"ok\":true,\"app\":{\"bundle_id\":\"com.apple.springboard\",\"pid\":1},\"nodes\":[{\"p\":-1,\"t\":1,\"l\":\" \",\"b\":[0,0,402,874],\"e\":1},{\"p\":0,\"t\":9,\"l\":\"Settings\",\"b\":[171,407,60,60],\"e\":1}]}"
+  else
+    echo "{\"id\":$id,\"ok\":false,\"error\":\"the Simulator reports no frontmost application\"}"
+  fi
+done
+"#,
+        );
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-EARLY".into(),
+            udid: "U-EARLY".into(),
+            model: "iPhone".into(),
+            os: "iOS 27.0".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-EARLY", home.path()),
+            simio: Some(SimIo::start(home.path(), "U-EARLY").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        let simio = std::fs::read_dir(home.path().join("simio"))
+            .unwrap()
+            .map(|dir| dir.unwrap().path().join("simio"))
+            .next()
+            .unwrap();
+        let restarted = PathBuf::from(format!("{}.restarted", simio.display()));
+        let read = device
+            .simio_snapshot(
+                || async { false },
+                || async { std::fs::write(&restarted, "").unwrap() },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(read["nodes"][1]["text"], "Settings");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_translator_ready_only_after_three_slow_restarts_is_still_read() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+reads=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  case "$line" in *'"op":"tree"'*) reads=$((reads+1));; esac
+  if [ "$reads" -le 3 ]; then
+    echo "{\"id\":$id,\"ok\":false,\"error\":\"the Simulator reports no frontmost application\"}"
+  else
+    echo "{\"id\":$id,\"ok\":true,\"app\":{\"bundle_id\":\"com.apple.springboard\",\"pid\":1},\"nodes\":[{\"p\":-1,\"t\":1,\"l\":\" \",\"b\":[0,0,402,874],\"e\":1},{\"p\":0,\"t\":9,\"l\":\"Settings\",\"b\":[171,407,60,60],\"e\":1}]}"
+  fi
+done
+"#,
+        );
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-SLOW".into(),
+            udid: "U-SLOW".into(),
+            model: "iPhone".into(),
+            os: "iOS 27.0".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-SLOW", home.path()),
+            simio: Some(SimIo::start(home.path(), "U-SLOW").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        let read = device
+            .simio_snapshot(
+                || async { false },
+                || tokio::time::sleep(Duration::from_millis(5500)),
+            )
             .await
             .unwrap()
             .unwrap();
@@ -3225,7 +3335,16 @@ done
         })
         .unwrap();
         let began = Instant::now();
-        let read = device.simio_snapshot(|| async { true }).await;
+        let restarts = AtomicUsize::new(0);
+        let read = device
+            .simio_snapshot(
+                || async { true },
+                || async {
+                    restarts.fetch_add(1, Ordering::Relaxed);
+                },
+            )
+            .await;
+        assert_eq!(restarts.load(Ordering::Relaxed), 0);
         assert!(
             matches!(&read, Err(Error::DeviceGone { id }) if id == "sim:U-OFF"),
             "{read:?}"

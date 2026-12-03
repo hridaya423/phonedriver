@@ -1556,8 +1556,6 @@ pub fn ios_setup(home: &Path, download_ddi: bool, ddi: Option<&Path>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
-
     #[test]
     fn a_simulator_whose_xctest_log_is_off_says_so_and_why() {
         use phonedriver_ios::device::XctestLog;
@@ -1727,7 +1725,7 @@ mod tests {
     #[cfg(feature = "android")]
     #[test]
     fn a_device_says_whether_its_crashes_are_pushed() {
-        let watch = |held: Value| {
+        let watch = |held: serde_json::Value| {
             answered("android:x", &json!({"crash_watch": held}), 1.0)
                 .into_iter()
                 .find(|c| c.name == "crash watch android:x")

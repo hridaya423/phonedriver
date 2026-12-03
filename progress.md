@@ -8943,6 +8943,52 @@ On `Pixel_API_28` (held slot emulator-5570, restored to `Pixel_API_37_e` after),
 
 - 05:22 merge: hunt-android round 4 (310bfdbd, D782-D784, D827-D832) into v0.2.0; whole runs win-pc and mini green (cli 1573/1598 passed, 0 failed), clippy, fmt, sdk.
 
+## 2026-12-03: hunt-ios round 18 (D850 to D852, D876 to D878)
+
+- **iOS 27 boot read (D850, fixes D849).** A tree asked before SpringBoard's accessibility server was up left `CoreSimulatorBridge` naming no app in front until the next boot. A read that gets that answer now restarts the bridge once `bootstatus` says the boot is over, and keeps asking for 25 s. Red then green on the mini (`cargo test --locked -p phonedriver-ios --lib`, 7 passed after). Live on the MacBook's iOS 27.0 Simulator: before, 2 of 2 fresh boots read through XCTest in 25 to 30 s; after, 6 of 6 from the translator (five in 9.3 to 10.2 s, one in 20.2 s with 3 restarts). A restart during boot wedged `bootstatus`, which is why it is gated.
+- **Typing into the wrong field (D851, D852).** Live on iOS 27: `type --into` a textarea half under the status bar replaced the focused field's text and answered `ok ... verified`; a tap on a field under the keyboard typed into the focused field. Now the touch goes below the bar, a web page that kept focus elsewhere gets nothing typed, and the keyboard is hidden first. Red then green on win-pc (`cargo test --locked -p phonedriver --test all daemon::`: 2 failed then 5 passed; 2 failed then 8 passed); live on iOS 27 after.
+- **Safari's Done on iOS 27 (D876).** `press hide-keyboard` said it did not close: the bar sits 59 pt above the keys. Red then green (`-p phonedriver-ios --lib map::`, 1 failed then 5 passed); live `ok hid the keyboard via done`.
+- **Leaving banner (D877).** The runner touched as soon as the banner left the tree and iOS 27 still took the touch. Live: old runner lost the touch in 2 of 3, new runner delivered 5 of 5 (touches 1 to 7 s after the push). Not measured on iOS 26.5 or an iPhone.
+- **Reading order (D878).** Maps' Map Modes: `Public Transport`, two label lines, listed after `Satellite`. Red then green (`-p phonedriver-core`).
+- **Hunted, held up on iOS 27:** the cut-field refusals and masking (D803, D859, D860); `replay --screens` with the keyboard up, 3 of 3 passes; `watch-phone` on a notification, an app and a text, and `disconnected` in 3 to 4 s on shutdown.
+- **Seen, not changed:** an iOS banner is not left out of `replay --screens` (the reference now says so); the first touch in the top 200 pt of a session starts the XCTest runner for the banner check and that `type` took 10.2 s and said `still animating`; Android reports no top bar, so D851's lower aim does not apply there. Calendar's landscape `still animating` did not reproduce at load 13 to 17 (6 of 6 clean).
+
+## 2026-12-03: Compose source lines (#33, #40; D864 to D870)
+
+**Spike** (`docs/spikes/compose-source.md`, API 37 emulator): a JVMTI agent loads a reader into a debuggable app. Every call on the testbed's two Compose screens read at its own line; the main thread was held a median of 9 to 12 ms a read (35 ms at most), a read took 18 to 44 ms at the median, 303 reads all answered, the app's memory did not grow. Compose 1.9.4 keeps lines only for what it composes after the inspector flag is set, so the reader has to be in the app before its first frame: `launch --source`.
+
+**Built.** `phonedriver launch <app> --source` (CLI only) copies the agent (`android-agent/jvmti/compose.c`, four ABIs, built by `build.sh` with the NDK into the agent jar) and the jar into the app's `code_cache` with `run-as` and starts it with `am start -S --attach-agent`; the agent waits for `ClassPrepare` of `AndroidComposeView` and starts `ComposeReader`. `snapshot --source` and `where` read it over `localabstract:phonedriver_compose_<pid>`; `crates/android/src/compose.rs` gives each call its caller's location and keeps the app's own calls by package hash; `core::sight` places an element on the call whose box overlaps it most.
+
+**Tests**, red then green on win-pc: `-p phonedriver-core --lib sight::` (the overlap test failed with `lib/main.dart:118:11  ElevatedButton`, then 10 passed); `-p phonedriver-android --lib -- compose:: native::` 15 passed (the two recorded screens, 11 elements); `--test all -- sight::` 12 passed (`launch --source` was refused by the scope and stop wrappers until they forwarded it). The check that a refused `--source` stops nothing was added with its fix, not seen red.
+
+**Live** (emulator-5566, my testbed build, sha256 `378ba11a5fab3c4a` on the guest and on disk):
+- `launch dev.phonedriver.testbed --source` → `ok restarted phonedriver testbed with its Compose reader · new screen`; `/data/local/tmp` clean after.
+- 11 of 11 `where` answers right against `ComposeScreen.kt`: `Compose title` 65, `#compose_button` 66, `#compose_switch`, `_2`, `_3` 73, `#compose_field` 86, `#compose_list` 96, `Item 0` and `Item 3` 98, `Compose later` 127, `Composed 0` 128. `snapshot --source`: `source: Compose and Android layouts, 23 of 30 elements` (the six tab buttons are made in code; `Item 16`, cut at the screen's edge, gets none).
+- `launch com.google.android.apps.maps --source` → `error: com.google.android.apps.maps is not a debuggable build (run-as: package not debuggable: …)`, exit 1, Maps not started or stopped.
+- Without the reader: `source: Android layouts, 0 of 30 elements; Compose lines need the app started with \`phonedriver launch dev.phonedriver.testbed --source\`, …`.
+- Plain `snapshot`, 10 + 10 a side in turn, guest load 0.26 to 1.72: v0.2.0 baseline medians 57 and 59 ms, this branch 55 and 58 ms.
+- `snapshot --source` on the same screen, 10 each: 497 ms median without the reader, 551 ms with it (debug build).
+
+**Whole run** on e619bdf6 (v0.2.0 5bec9a0b merged), win-pc: `phonedriver`, `-core`, `-android`, `-video` 2,750 passed, 0 failed, 109 ignored; clippy `--workspace --all-targets -D warnings` clean; `cargo fmt --all --check` clean; SDK generate `--check` and tools test (4 of 4) pass. Mac mini not run: nothing iOS or macOS-only changed.
+
+**Not proven.** The arm agents (compiled, never loaded on a device); a physical phone; API 29 to 36 (refusal below 29 is from the code, no API 26 guest was started). CI's NDK path on GitHub runners was not run.
+
+**Seen, not this item.** `snapshot --source` on an Android app costs about 440 ms before any Compose read (497 ms against 58 ms plain): the Flutter log probe, the Metro probe and the APK check that every Android source read makes.
+
+## 2026-12-03: Compose source, the batch before merge (D871-D873)
+
+**NDK optional (D871).** `android-agent/build.sh` finds the NDK through `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `ANDROID_NDK_LATEST_HOME` or the SDK's `ndk/` (a Windows path goes through `cygpath`); with none it prints one note and builds the jar with no agents, exit 0. `launch --source` with that jar refuses: `this build of phonedriver has no Compose reader (built without the Android NDK)`. On the MacBook: with the NDK 4 agents; with the NDK hidden, the note once, exit 0, 0 agents. Workflows: GitHub's ubuntu-22.04/24.04, windows-2022/2025 and macos-15 images set `ANDROID_NDK_HOME` (27.3.13750724); `release.yml`'s agent-jar job now fails when any of the four `jvmti/<abi>/libphonedriver-compose.so` is missing; the CI and replay-action cache keys include `android-agent/jvmti/**`. Not run on a GitHub runner (no push). Build farm: `pdv2 sync` builds the jar on the MacBook (NDK 27.1) and sets `PHONEDRIVER_AGENT_JAR` on win-pc and the mini; the win-pc jar listed 9 `jvmti/` entries.
+
+**API 26-28 (D872).** The checks of `compose::launch` are now `checked(jar, app, probe)`; tests: API 26, 27, 28 refused with the version message, 29 accepted, a release build refused, a jar without agents refused first. Red: with `MIN_API` set to 26 on the win-pc copy, `android_9_and_older_are_refused_with_the_version_needed` failed; restored, 9 of 9 `compose::` and `flutter::tests::a_plain…` pass. Live: `Pixel_API_26` booted on port 5580 from a temporary task (`-gpu swangle_indirect -feature -Vulkan`) under `api26.lock`: with the testbed running as pid 4025, `launch dev.phonedriver.testbed --source` → `error: Compose source lines need Android 10 (API 29) or later, where phonedriver can load its reader into an app; this device runs API 26`, exit 1, pid still 4025. Emulator killed, task deleted, the stale `multiinstance.lock` removed, lock released.
+
+**Metro probe skipped for a known process (D873).** The Flutter log probe prints the app's pid; a process whose log names no Dart VM service and no React Native library and that no Metro lists is kept (`serial app pid`), and its next reads skip the Metro probe. emulator-5566 under the lock, testbed with its reader on the compose tab (pid 7959 throughout), old and new builds in turn, one read to fill the cache then 10 each, guest load 0.32 to 1.79: `snapshot --source` medians 688 and 543 ms old, 264 and 238 ms new, the same `23 of 30 elements`; plain `snapshot` 52 to 60 ms both.
+
+**Whole run** on 857f984a (v0.2.0 defe1fcd merged), win-pc: `phonedriver`, `-core`, `-android`, `-video` 2,778 passed, 0 failed, 109 ignored; clippy `--workspace --all-targets -D warnings` clean; `cargo fmt --all --check` clean; SDK generate `--check` and tools test (4 of 4) pass. A first attempt, cut when its local ssh was stopped, had 7 `watchphone` tests fail with Windows os error 1450 (socket resources; the RUNBOOK's netsimd note) and its clippy step exit 127; the rerun had none.
+
+**Not proven.** A GitHub runner building the jar (nothing pushed); the arm agents on a device; API 29 to 36.
+- 05:55 merge: compose-source (e00c42d7, D864-D873: Compose file:line through a JVMTI agent and ComposeReader after launch --source; NDK optional; API 26-28 refused; snapshot --source skips the Metro probe for a known native app) into v0.2.0; whole runs win-pc and mini green (cli 1575/1600 passed, 0 failed), clippy, fmt, sdk.
+
+
 ## 2026-12-03: `ci2`, the SDK start bound asked for again (D699)
 
 - The fix was already in v0.2.0 (D699: `initialize` waits 30 s or the call limit if longer). The D699 test now starts the fake 1 s late with a 0.3 s call limit and expects only the hung call to time out.
@@ -8969,6 +9015,28 @@ On `Pixel_API_28` (held slot emulator-5570, restored to `Pixel_API_37_e` after),
 **D854, whole run on win-pc** (`v0.2.0` `defe1fcd` merged, `88a76f3f`). `cargo test --locked --no-fail-fast` of the four packages: 2747 passed, 20 failed, 110 ignored; each of the 20 failures was `os error 1450` (`Insufficient system resources`), and the same 20 run again passed 20 of 20. Clippy `-D warnings`, `cargo fmt --all --check` and `generate.mjs --check` clean; TypeScript SDK 59 of 59, Python 60. On `emulator-5554`: `agent_live` 27 of 27, and 8 of 8 replays of `text.steps --screens` with the merged binary.
 
 **win-pc.** At the time of the failures the `System` process held 16.7 million handles (nonpaged pool 2.6 GB, paged 4.0 GB, up since 2026-11-22): the likely source of the 1450s, and nothing a build or an agent can free. `emulator-5554` was found not running at 05:46 win-pc time (cause not looked for) and was restarted with `pdv2 emu restart` while held.
+- 06:05 merge: ci2 (d73ebbf6, D854: a text caret is painted over at its own place in both pictures, so its blink never fails replay --screens) into v0.2.0; whole runs win-pc and mini green (cli 1576/1601 passed, 0 failed), clippy, fmt, sdk.
+- 06:07 fix(cli): doctor's tests name serde_json::Value where they use it, so clippy without the android feature (GitHub CI's Linux lint) has no unused import; win-pc: clippy -p phonedriver --no-default-features --all-targets -D warnings clean, workspace clippy clean.
+
+## 2026-12-03: hunt-ios, two D747 tests that failed on the macOS CI runner
+
+`adb_source::a_name_no_device_has_asks_none` (under 5 s) took 5.1 and 8.7 s, and `devices_naming_one_device_asks_no_other_and_unnamed_marks_the_silent_one` 12.7, 13.6 and 14.2 s (runs 46999280128, 47004638951, 47021129570), with right output. The calls also timed the daemon's start and the runner's Xcode tools. The two tests now start the daemon in an untimed call and give it a `DEVELOPER_DIR` that is not there, so `xcrun` fails at once; the bound on the call that waits for the silent device is 9 s, from 12.
+
+On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` that sleeps 9 s: the old tests failed 2 of 2 (19.3 s and 18.2 s), the new ones passed 2 of 2. With the silent device waited for 10 s the new `devices` test failed (10.0 s against 9). Nothing forced: `cargo test --locked -p phonedriver --test all adb_source::` 15 passed, and the two tests 5 more times in 5.2 s each run.
+
+**Whole runs** (`545815ab`, v0.2.0 `defe1fcd` merged). Mac mini: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios` 2,402 passed, 0 failed, 123 ignored; iOS end-to-end 18 of 18; clippy `--workspace --all-targets -D warnings` clean. win-pc, the five packages: 3,125 passed, 0 failed, 113 ignored, counting the `all` target from a second run with `--test-threads=4` (1,577 of 1,577); the first run of it failed 63 tests with `os error 1450` and its clippy with `0xc0000142` while the `System` process held 16.7 million handles; clippy default and stable clean on the rerun. `cargo fmt --all --check` clean, packaging 20 of 20. `secret_property` and `guard_property` ran in both whole runs.
+
+**On the later v0.2.0** (`9ab8a441`: compose-source, D854 and the macOS CI fix merged), Mac mini: clippy clean, `cargo test -p phonedriver --test all` 1,605 passed, 0 failed, 89 ignored. The conflicts were in `CHANGELOG.md`, `docs/reference.md` and this file.
+
+## 2026-12-03, ci2: `replay --screens` on Linux CI and on a host that reads no text
+
+**Cause** (GitHub runs 47042220975 and 47048181084, `test (ubuntu-latest)`). The runner has Tesseract; the Linux reader refused the tests' grayscale pictures before running it, so a change with no text counted as unread and the replay stopped.
+
+**Changed.** The Linux reader decodes pictures with the comparison's own decoder, so it takes any PNG. A host that reads no text stops at a lasting change of pixels, as before, and the hint says so (D89, amended).
+
+**Proof**, on the Mac mini with the Linux reader compiled in by a scratch edit of the `cfg` lines, Tesseract 5.5.5 installed for the run. Red: the new grayscale test and the two replay tests failed, `text not compared: ocr is not supported on this device: Tesseract could not read this screenshot`; later, the new no-Tesseract test failed on the missing hint. Green on that path: the 8 `ocr::` and `cli::replay_with_screens` tests picked pass with Tesseract on the `PATH` and again without it, the 5 loop tests in `commands.rs` pass, clippy `-D warnings` is clean (allowing the lint on the scratch `cfg(all())`). On the unedited tree: macOS 11 `ocr::`, replay-screens tests and 16 lib tests pass, Windows the same counts, clippy clean on both.
+
+**Not run.** No real Linux host: WSL on win-pc is stopped and nothing was pushed.
 
 ## 2026-12-03, ci2: D855, a device that stops answering adb
 

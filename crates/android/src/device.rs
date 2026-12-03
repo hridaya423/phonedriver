@@ -1126,6 +1126,11 @@ impl Device for AndroidDevice {
         devtools::page(&self.adb, &self.serial, &front).await
     }
 
+    async fn launch_sourced(&self, app: &AppId) -> Result<()> {
+        self.main_user_only("starting an app with its Compose reader")?;
+        crate::compose::launch(&self.adb, &self.serial, app).await
+    }
+
     async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
         self.main_user_only("reading source lines")?;
         crate::flutter::sight(&self.adb, &self.serial, app).await

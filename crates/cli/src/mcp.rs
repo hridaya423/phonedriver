@@ -712,6 +712,7 @@ impl LaunchArgs {
                 path: self.path,
                 vars: self.vars.unwrap_or_default().into_iter().collect(),
                 jump: None,
+                source: false,
             }),
             (None, Some(url)) => Ok(Verb::Open { url, app: None }),
             (Some(app), Some(url)) => Ok(Verb::Open {
