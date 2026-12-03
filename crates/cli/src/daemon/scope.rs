@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use phonedriver_core::device::{
-    App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
-    Gesture, Image, Installed, Key, LogReply, LogRequest, Quality, Recorded, Result, ScreenState,
-    ShellReply, ShellRequest, Shortcut, TextInput, Url, WebPage,
+    App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FieldWindow,
+    FrameRef, Gesture, Image, Installed, Key, LogReply, LogRequest, Quality, Recorded, Result,
+    ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Url, WebPage,
 };
 use phonedriver_core::element::Element;
 use phonedriver_core::error::Error;
@@ -279,8 +279,12 @@ impl Device for ScopedDevice {
     fn aim(&self, windows: Option<Vec<i32>>) {
         self.inner.aim(windows);
     }
-    fn keys_for(&self, app: Option<String>) {
-        self.inner.keys_for(app);
+    fn keys_for(&self, app: Option<String>, window: Option<FieldWindow>) {
+        self.inner.keys_for(app, window);
+    }
+    async fn caret_to_end(&self, app: Option<&str>) -> Result<bool> {
+        self.clear("a caret move").await?;
+        self.inner.caret_to_end(app).await
     }
     async fn gesture(&self, g: Gesture) -> Result<()> {
         self.clear("a touch").await?;

@@ -2201,7 +2201,9 @@ fn bare(now: &Rendered) -> bool {
     !web && shown <= 2
 }
 
-/// `field` is a search field and at most one other element has changed since `prev`: its results are not in yet.
+/// `field` is a search field and fewer other elements have changed since `prev` than its results bring: they are not
+/// in yet. A field that held no text gains its clear button with the text, so one change is not the answer there; one
+/// that held a search had the button already (decision D946).
 fn search_unanswered(prev: Option<&Rendered>, now: &Rendered, field: Ref) -> bool {
     let Some(e) = now.index_of(field).map(|i| &now.elements[i]) else {
         return false;
@@ -2230,7 +2232,11 @@ fn search_unanswered(prev: Option<&Rendered>, now: &Rendered, field: Ref) -> boo
                     .is_some_and(|i| now.elements[i].role != Role::Keyboard)
         })
         .count();
-    answers < 2
+    let held = prev.is_some_and(|p| {
+        p.index_of(field)
+            .is_some_and(|i| p.elements[i].value_read().is_some_and(|v| !v.is_empty()))
+    });
+    answers < if held { 1 } else { 2 }
 }
 
 /// The screen changed somewhere other than `field` and the keyboard.
@@ -2879,7 +2885,7 @@ mod tests {
             let mut nodes = vec![
                 r#"{"p":-1,"w":1,"cls":"android.widget.ImageButton","desc":"Back","b":[0,0,50,50],"n":"back","f":"vVe","a":["tap"]}"#.to_string(),
                 format!(
-                    r#"{{"p":-1,"w":1,"cls":"android.widget.EditText","text":"{text}","hint":"{hint}","b":[50,0,350,50],"n":"field","f":"vVe","a":["tap","set_text"]}}"#
+                    r#"{{"p":-1,"w":1,"cls":"android.widget.EditText","text":"{text}","hint":"{hint}","b":[50,0,350,50],"n":"field","f":"vVeE","a":["tap","set_text"]}}"#
                 ),
             ];
             for (i, row) in rows.iter().enumerate() {
@@ -2924,6 +2930,20 @@ mod tests {
             &["Clear text", "Tokyo, Japan", "Yokohama, Japan"],
         );
         assert!(search_unanswered(Some(&answered), &other, field(&other)));
+        let one = screen(
+            "Search for a city",
+            "Tokyo",
+            &["Clear text", "Results for Tokyo"],
+        );
+        let next = screen(
+            "Search for a city",
+            "Osaka",
+            &["Clear text", "Results for Osaka"],
+        );
+        assert!(
+            !search_unanswered(Some(&one), &next, field(&next)),
+            "a field that held a search already had its clear button, so one new row is the answer"
+        );
         let form = screen("Email", "", &[]);
         let filled = screen("Email", "a@b.c", &[]);
         assert!(!search_unanswered(Some(&form), &filled, field(&filled)));

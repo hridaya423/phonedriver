@@ -264,6 +264,32 @@ final class Accessibility {
     }
 
     /**
+     * The id of the window that holds input focus, when it is one that was beside the field's ({@code aimed.beside})
+     * while the field's window ({@code aimed.id}) is still listed: the keys would go there and not to the field. -1
+     * otherwise, as for a window that came up since, which a tap on the field may have opened.
+     */
+    static int heldBeside(JSONObject aimed, AccessibilityNodeInfo focus) throws org.json.JSONException {
+        int held = focus == null ? -1 : focus.getWindowId();
+        boolean listed = false;
+        for (AccessibilityWindowInfo w : displayWindows()) {
+            listed |= w.getId() == aimed.getInt("id");
+            if (focus == null && w.isFocused() && w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                held = w.getId();
+            }
+        }
+        if (!listed) {
+            return -1;
+        }
+        JSONArray beside = aimed.getJSONArray("beside");
+        for (int i = 0; i < beside.length(); i++) {
+            if (beside.getInt(i) == held) {
+                return held;
+            }
+        }
+        return -1;
+    }
+
+    /**
      * Where the focused field draws its caret: {@code {x, top, bottom}} in pixels from the place of the character
      * beside it, or {@code {empty: bounds}} for a field with no character to ask about. Nothing for a selection, and
      * nothing for a field that gives no character places.
