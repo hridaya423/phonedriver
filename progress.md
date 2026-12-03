@@ -9592,3 +9592,11 @@ Not run: a physical device, Chrome's omnibox on Android, an already opened and s
 Checks on ec106552, Mac mini (win-pc had no build slot for 30 minutes): targeted `phonedriver --test all -- append type secret opened_fields cut_values daemon:: beam:: set::` 586 passed, 0 failed, 11 ignored; `--lib` of `phonedriver` 439 and `phonedriver-ios` 378 passed; `breaks.py B10` failed `secret_property::` as it should (3 of 4); workspace clippy and `-p phonedriver --no-default-features` clippy `-D warnings` clean.
 
 The same checks on bfde6c0d (local v0.2.0 68464f5a merged), Mac mini: 586 passed, 0 failed, 11 ignored; `--lib` 439 and 379 passed; both clippys and `cargo fmt --all --check` clean.
+
+**2026-12-03, macOS CI timing tests measured against themselves (D899).** Branch v5/ci-mac from v0.2.0 0962eac1. CI run 47177666126 (macos-latest) failed the growth test (43 ms for 2,500, 1.61 s for 10,000) and the slow-match test ("the device answers again at once").
+
+*Growth.* The mini shows no superlinear step on macOS: 10 interleaved rounds, 2,500 groups 8.15 to 18.2 ms (fastest 8.15), 10,000 groups 36.5 to 37.8 ms (fastest 36.5), 4.5 times. The test now runs small and large in turns, 5 rounds, and compares the fastest of each; the factor stays under 8. Starved on win-pc's WSL (core 0, 2 busy loops, 20 runs): new 20 passed, old 20 passed. A steady load slows both sizes alike, so this setup does not reproduce CI's failure; the change guards against a neighbour that loads the runner during only the large runs.
+
+*Slow match.* The plain snapshot after the limit is held to the same snapshot's time taken before the source read (after one warm-up snapshot), plus 1 s, instead of a fixed 2 s. Starved, 20 runs each on this code: new test 20 passed, 0 failed; the merged test 10 passed, 10 failed ("the device answers again at once"). Under starvation the plain snapshot is slow before the read as well, so nothing holds the actor after the deadline. Mini: 3 of 3 passed (6.59 s), android `compose::` 17 passed.
+
+*Checks.* Both clippys clean on the mini; `cargo fmt --all --check` clean.
