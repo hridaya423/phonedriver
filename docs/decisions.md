@@ -8975,3 +8975,39 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Evidence.** Two tests on the fake device, red before (no such line; the last object was `fired`) and green after, on Windows and the Mac. Not broken on purpose on a live device.
 
+## D834. Nothing more of an unanswering app's screen is read for the rest of the call (2026-12-03, amends D682)
+
+**Found.** D682 ended the `act` that heard the ANR, but a `batch` that stopped there then read the screen to build its reply, and that read returns only when the app answers: 4.81 s after `am_anr` and 0.40 s after the app's own hang ended, on an API 37 emulator, where the plain tap replied in 0.03 s.
+
+**Choice.** The actor holds the app that was declared unanswering until the call ends. A batch or a `set` replies from the screens it already holds, a field after the hung one is not tried, and any further input or confirming read of that call is refused with the hang's own words. A `wait` that fails on a hang inside a batch ends the batch the same way.
+
+**Rejected.** A timeout on the closing read: Android's declaration has already said that the read will not return.
+
+**Measured.** API 37 emulator on a Windows host, push on: 5 batches and 3 `set`s on a button that blocks the main thread for 10 s replied 0.09 to 0.16 s after `am_anr`, 4.3 s before the app answered again.
+
+**Limits.** A hang declared while a call is still looking for its target, before it has sent anything, does not end that call: nothing is raced there, since dropping a half-sent input is worse than waiting. The call replies when the app answers or the read gives up.
+
+## D835. A pushed fault is said only by a reply that prints it (2026-12-03, amends D682)
+
+**Found.** Any action marked every pushed fault as said, whatever app it was of, before looking at which app was asked about; a launch asked about none; and a call that failed printed none. After `am crash`, the next `launch` named it in no reply (nor did a later `press home`), a tap that failed because the app was gone did not, and a crash of Settings in the background was used up by a tap on another app.
+
+**Choice.** The daemon keeps the faults a reply has held. An action asks about the app in front before it, the app it launches and the app in front after it, and takes the newest crash, else hang, that no reply has said, within 60 s. A failed action carries it as `data.fault` in its error, printed after the hint on the command line and in the MCP error text; a stopped `set` and a failed batch step do too. A call whose error is not printed as it is (a dropped connection that may be tried again, a tap held for approval) says nothing and uses nothing up. A `wait` that fails on a hang marks only that hang.
+
+**Rejected.** Naming it in `snapshot`: a read is not an action, and D682 promises the next action. Appending the lines to the error's message: scripts and replay match the message.
+
+**Limits.** An action that neither starts nor ends on the crashed app does not say it. A failed replay step that `--heal` finds again drops the first failure, and a crash it held.
+
+## D836. A batch step names its crash (2026-12-03)
+
+**Found.** A step's result had no `crashed`, so a crash during a batch was named by no reply, in text or `--json`, with push on or off. This is older than crash push.
+
+**Choice.** `steps[i].crashed` holds it, printed under the step. A push heard after its step had replied goes under the last step that had begun by then and asked about that app. A push of a crash that the step's log read already named is not said again.
+
+**Measured.** `batch 'tap "Send"' 'press back'` on the testbed's feedback form, API 37 emulator: the base build named the planted crash nowhere with push off; this build names it under step 1, in text and `--json`, with push on and off, and the `press home` after it does not repeat it.
+
+## D837. Two emulators died while crash push was on; neither death is explained (2026-12-03)
+
+**Seen.** A review's hang trials lost `emulator-5570` once, with no Windows event. This work lost `emulator-5562` once, during `am crash` trials: its log ends with host GL errors and `Failed to restore previous context: 1229`, and the PC's system drive was then full (1.6 GB free; the restart refused for lack of space). Both guests ran `-gpu host`. After space was freed, the full reproduction, 8 hang trials and 2 crash batches on the same emulator ended with it up and no watchdog.
+
+**Choice.** Recorded, and crash push stays opt-in (D685). Reopen if a guest dies with push on under `-gpu swangle`, or with the drive not full.
+

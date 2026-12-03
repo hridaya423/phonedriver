@@ -110,7 +110,7 @@ type WaitCondition = {appears: Target} | {gone: Target} | {settled: true}
 type Step = Action | {kind: "wait", condition: WaitCondition, timeout_ms?: number} | {kind: "check", target: Target, equals?: string, as?: string}   // a check step reads as the `check` method does and stops the batch when `equals` does not hold (D113); a wait's own timeout stands in for the batch's (D111); the CLI refuses `secret` text in a batch, the MCP server passes it (D85); the daemon masks it either way (D70)
 type BatchResult = {
   ok: boolean,
-  steps: Array<{summary: string, rows?: string[], fields?: FieldResult[], verified?: boolean, unverified?: {shows, hint}}>,   // the steps that ran and succeeded; `rows` as in ActionResult; `fields` is what a `set` step did
+  steps: Array<{summary: string, rows?: string[], fields?: FieldResult[], verified?: boolean, unverified?: {shows, hint}, crashed?: {app, what, not_responding?: true, earlier?: true}}>,   // the steps that ran and succeeded; `rows` and `crashed` as in ActionResult, `crashed` under the step it happened in (D836); `fields` is what a `set` step did
   failed?: {step: number, error: {code, message, data}, set?: {done: FieldResult[], field: string, not_tried?: string[]}}, // 1-based; `error` is as in section "Errors"; `set`, for a `set` step that stopped, holds the fields it set, the one it could not (as the request named it) and the ones after it
   settled: boolean, settle_ms: number, changed: boolean,
   observation: Observation   // diff from what the session last observed before step 1 to after the last step that ran
@@ -144,7 +144,7 @@ type ActionResult = {
   settled: boolean, settle_ms: number,
   changed: boolean,               // pixels or windows changed, or the diff is not empty
   unchanged_repeats?: number,     // from 3: this same action has settled with no change that many times in a row
-  crashed?: {app, what, not_responding?: true, earlier?: true},  // the app that was in front crashed during the action; `what` is the exception and the frame that threw it. `not_responding`: it did not crash, Android declared that it stopped answering, and `what` is what Android was waiting for. `earlier`: it happened before this action and no reply had said it (D682)
+  crashed?: {app, what, not_responding?: true, earlier?: true},  // the app that was in front crashed during the action; `what` is the exception and the frame that threw it. `not_responding`: it did not crash, Android declared that it stopped answering, and `what` is what Android was waiting for. `earlier`: it happened before this action and no reply had said it (D682); an action asks about the app in front before it, the one it launches and the one in front after it (D835)
   nochange?: {reason: "disabled", ref: string} | {reason: "covered", by: string, label?: string} | {reason: "drew", ref: string, area_pt2: number} | {reason: "pressed"} | {reason: "not_responding", said: string} | {reason: "before"} | {reason: "undrawn"} | {reason: "web_back"},  // why a settled tap changed nothing the tree shows, when the tree and the frames show it (D222); `before`: nothing was drawn after the tap on a Simulator and the screen had changed before it (D246); `undrawn`: nothing was drawn after the tap or before it, yet the tree changed, and the change is listed (D260); `web_back`: `press back` sent the edge swipe over a web view and nothing changed (D260)
   untouched?: {taps: number, device: string},  // taps in a row on a Simulator that nothing was drawn after, from the third, when not all the same tap (D246), and the device `doctor --device` checks (D249)
   moving?: true,  // on a Simulator, the screen drew a large change in the 250 ms before the tap began, so the change shown may not be the tap's, and nothing is named in `animating` (D260, D270)
@@ -158,6 +158,8 @@ type ActionResult = {
 ```
 
 A `set` that stops answers `act` with the failing field's error, whose `data` also holds `set` (as in `BatchResult.failed.set`) and `screen`, the diff after it.
+
+An `act` that fails, a `set` that stops and a failed batch step can hold `data.fault`, a `crashed` object no earlier reply held, with `data.simulator: true` on a Simulator (D835). When an app is declared unanswering (D682), the call reads nothing more of its screen (D834).
 
 ### Watch
 

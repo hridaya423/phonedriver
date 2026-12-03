@@ -2129,6 +2129,10 @@ fn failure(f: &Failure) -> CallToolResult {
         Some(h) => format!("{message}\nhint: {h}"),
         None => message.clone(),
     };
+    if let Some(fault) = f.fault() {
+        text.push('\n');
+        text.push_str(&success_text(fault));
+    }
     if let Some(screen) = f.screen() {
         text.push('\n');
         text.push_str(&screen);

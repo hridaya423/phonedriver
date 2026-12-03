@@ -1806,6 +1806,9 @@ pub fn run(cli: Cli) -> ExitCode {
                     if let Some(h) = f.hint() {
                         eprintln!("hint: {h}");
                     }
+                    if let Some(fault) = f.fault() {
+                        eprintln!("{fault}");
+                    }
                     if let Some(screen) = f.screen() {
                         eprintln!("{screen}");
                     }
@@ -4574,9 +4577,22 @@ fn show_batch(
     lines.extend(perf_lines(result));
     let said_before = lines.len();
     lines.extend(earlier.lines.iter().cloned());
+    let simulator = r
+        .observation
+        .header
+        .device
+        .as_ref()
+        .is_some_and(|d| d.id.starts_with("sim:"));
     for (i, s) in r.steps.iter().enumerate() {
+        // A step's own "not responding" ends its summary, so only an earlier one needs lines of its own.
+        let fault = s
+            .crashed
+            .as_ref()
+            .filter(|c| !c.not_responding || c.earlier)
+            .map(|c| fault_lines(c, simulator));
         if alone && !s.fields.is_empty() {
             lines.extend(s.fields.iter().map(FieldResult::line));
+            lines.extend(fault.iter().flat_map(|f| f.lines().map(str::to_string)));
             continue;
         }
         let verified = match (&s.verified, &s.unverified) {
@@ -4595,6 +4611,11 @@ fn show_batch(
         if let Some(u) = &s.unverified {
             lines.push(format!("   hint: {}", u.hint));
         }
+        lines.extend(
+            fault
+                .iter()
+                .flat_map(|f| f.lines().map(|l| format!("   {l}"))),
+        );
     }
     if let Some(f) = &r.failed {
         let code = f.error["code"].as_i64().unwrap_or(-32603) as i32;
@@ -5536,7 +5557,7 @@ fn crash_note(reply: &Value) -> String {
 
 /// The lines a reply ends with for an app that crashed or that Android declared unanswering. A Simulator's logs cannot
 /// be read, so its crash points at `why` while macOS has written no report, and else at nothing.
-fn fault_lines(c: &Crashed, simulator: bool) -> String {
+pub(crate) fn fault_lines(c: &Crashed, simulator: bool) -> String {
     let when = match c.earlier {
         true => "before this action, and no reply has said so",
         false => "during this action",
@@ -9393,5 +9414,30 @@ mod tests {
             "set stopped at field 2 of 4, \"Date\": no element matches \"Date\"\n✓ \"Name\" Ada\nnot tried: \"Volume\", \"Plan\""
         );
         assert_eq!(e.data["step"], 1);
+    }
+
+    #[test]
+    fn a_batch_prints_each_steps_crash_under_it_and_does_not_repeat_a_steps_not_responding() {
+        let done = json!({"ok": true, "settled": true, "settle_ms": 300, "changed": true,
+            "observation": {"header": {}, "text": "", "kind": "full", "changed": true,
+                "settled": true, "settle_ms": 300, "loading": false},
+            "steps": [
+                {"summary": "tapped @e1 \"Send\"", "crashed": {"app": "com.example", "what": "boom"}},
+                {"summary": "tapped @e2 \"Go\" · not responding: waited", "crashed":
+                    {"app": "com.example", "what": "waited", "not_responding": true}},
+                {"summary": "pressed back"}]});
+        assert_eq!(
+            show_batch(&done, false, 3, &Earlier::default()).unwrap(),
+            "ok 3 steps · new screen\n1. tapped @e1 \"Send\"\n   crashed: com.example stopped during this action: boom\n   hint: `phonedriver logs com.example` prints its last log lines\n2. tapped @e2 \"Go\" · not responding: waited\n3. pressed back"
+        );
+        let failed = Failure::Rpc(crate::daemon::rpc::RpcError::new(
+            -32007,
+            "no element matches \"Send\"",
+            json!({"fault": {"app": "com.example", "what": "boom", "earlier": true}}),
+        ));
+        assert_eq!(
+            failed.fault().unwrap(),
+            "crashed: com.example stopped before this action, and no reply has said so: boom\nhint: `phonedriver logs com.example` prints its last log lines"
+        );
     }
 }
