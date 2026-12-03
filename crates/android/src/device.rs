@@ -595,6 +595,7 @@ impl Device for AndroidDevice {
         let held = self.trees.held();
         let request = self.trees.request(held.as_deref());
         let reply = self.simple(Op::Tree, request).await?;
+        self.zones.hear(&reply);
         let tree = self.trees.accept(held, &reply, self.density)?;
         crate::treecache::report(&self.trees, &self.info.id, &reply, &tree, self.density);
         if let Some(app) = web_view_app(&tree) {
@@ -605,6 +606,10 @@ impl Device for AndroidDevice {
 
     fn requests(&self) -> Option<std::sync::Arc<phonedriver_core::requests::Requests>> {
         Some(self.net.requests())
+    }
+
+    fn faults(&self) -> Option<watch::Receiver<phonedriver_core::fault::Faults>> {
+        crate::agent::crash_push().then(|| self.control.faults())
     }
 
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
@@ -697,11 +702,14 @@ impl Device for AndroidDevice {
         if self.hidden_display.is_some() {
             return Vec::new();
         }
-        let key = self
-            .simple(Op::Gesture, json!({"op": "navigation"}))
-            .await
-            .ok()
-            .map(|v| v.to_string());
+        let nav = match self.zones.heard() {
+            Some(nav) => Some(nav),
+            None => self
+                .simple(Op::Gesture, json!({"op": "navigation"}))
+                .await
+                .ok(),
+        };
+        let key = nav.as_ref().and_then(crate::zones::key);
         let read = async {
             let out = self
                 .adb
@@ -1072,6 +1080,9 @@ impl Device for AndroidDevice {
 
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
         package_name(&req.app)?;
+        if let Some(pushed) = crate::faults::crash_since(&self.control.faults().borrow(), req) {
+            return Ok(pushed);
+        }
         let seconds = req.since.as_secs() + 1;
         let run = |command: String| async move {
             let request = ShellRequest {

@@ -7,6 +7,10 @@
 
 use idevice::xpc::{Dictionary, XPCObject};
 use idevice::{IdeviceError, ReadWrite, RemoteXpcClient};
+use phonedriver_core::device::{self, ClipboardOp};
+use phonedriver_core::error::Error;
+
+use crate::transport::{self, Tunnel};
 
 pub const SERVICE: &str = "com.apple.coredevice.pasteboardservice";
 const GENERAL: &str = "general";
@@ -96,9 +100,17 @@ fn held(reply: &plist::Value) -> Result<Held, IdeviceError> {
     Ok(Held::Items(items.into()))
 }
 
-fn text_of(reply: &plist::Value) -> Result<Option<String>, IdeviceError> {
+/// What a read of the pasteboard's text gave.
+#[derive(Debug, PartialEq)]
+pub enum Text {
+    Held(Option<String>),
+    /// The device does not read out a password, a Universal Clipboard item or content marked transient.
+    Withheld,
+}
+
+fn text_of(reply: &plist::Value) -> Result<Text, IdeviceError> {
     if refusal(reply) == Some(NOT_READ_OUT) {
-        return Ok(None);
+        return Ok(Text::Withheld);
     }
     let text = |item: &plist::Value| {
         let bytes = item
@@ -111,10 +123,12 @@ fn text_of(reply: &plist::Value) -> Result<Option<String>, IdeviceError> {
             .as_data()?;
         String::from_utf8(bytes.to_vec()).ok()
     };
-    Ok(board(reply)?
-        .get("items")
-        .and_then(plist::Value::as_array)
-        .and_then(|items| items.iter().find_map(text)))
+    Ok(Text::Held(
+        board(reply)?
+            .get("items")
+            .and_then(plist::Value::as_array)
+            .and_then(|items| items.iter().find_map(text)),
+    ))
 }
 
 /// Whether the pasteboard still holds what `nonce` wrote as its write number `write`.
@@ -166,7 +180,7 @@ impl<R: ReadWrite> Pasteboard<R> {
         held(&self.ask(pull("allResolved")).await?)
     }
 
-    pub async fn text(&mut self) -> Result<Option<String>, IdeviceError> {
+    pub async fn text(&mut self) -> Result<Text, IdeviceError> {
         text_of(&self.ask(pull("allResolved")).await?)
     }
 
@@ -186,6 +200,60 @@ impl<R: ReadWrite> Pasteboard<R> {
             Held::NotReadOut => XPCObject::Array(Vec::new()),
         })
         .await
+    }
+}
+
+type Socket = Box<dyn ReadWrite>;
+
+/// The connection kept in `slot` to the pasteboard service of `tunnel`, made now when there is none.
+pub(crate) async fn dialed<'a>(
+    slot: &'a mut Option<Pasteboard<Socket>>,
+    tunnel: &Tunnel,
+    id: &str,
+) -> device::Result<&'a mut Pasteboard<Socket>> {
+    if slot.is_none() {
+        let lost = |e| transport::classify(&id.to_string(), &e);
+        let mut adapter = tunnel.adapter.clone();
+        let stream = transport::rsd_stream(&mut adapter, &tunnel.rsd, SERVICE)
+            .await
+            .map_err(lost)?;
+        *slot = Some(Pasteboard::new(stream).await.map_err(lost)?);
+    }
+    Ok(slot.as_mut().expect("made above"))
+}
+
+/// One `clipboard` call. The device closes a connection that sat idle (Pinky's notes), so a call that fails dials
+/// once more.
+pub(crate) async fn clipboard(
+    slot: &mut Option<Pasteboard<Socket>>,
+    tunnel: &Tunnel,
+    id: &str,
+    op: &ClipboardOp,
+) -> device::Result<Option<String>> {
+    let mut again = true;
+    loop {
+        let pasteboard = dialed(slot, tunnel, id).await?;
+        let done = match op {
+            ClipboardOp::Set(text) => pasteboard.set_text(text).await.map(|()| Text::Held(None)),
+            ClipboardOp::Get => pasteboard.text().await,
+        };
+        match done {
+            Ok(Text::Held(text)) => return Ok(text),
+            Ok(Text::Withheld) => return Err(withheld(id)),
+            Err(e) if !again => return Err(transport::classify(&id.to_string(), &e)),
+            Err(_) => {
+                *slot = None;
+                again = false;
+            }
+        }
+    }
+}
+
+fn withheld(id: &str) -> Error {
+    Error::Refused {
+        detail: format!(
+            "{id} does not read this clipboard out: it holds a password, an item from another device (Universal Clipboard) or content marked transient (the pasteboard service's error {NOT_READ_OUT})"
+        ),
     }
 }
 
@@ -250,13 +318,16 @@ mod tests {
             .as_dictionary()
             .unwrap();
         assert_eq!(bytes["data"], XPCObject::Data(b"hello".to_vec()));
-        assert_eq!(text_of(&reply(BOARD)).unwrap().as_deref(), Some("hello"));
+        assert_eq!(
+            text_of(&reply(BOARD)).unwrap(),
+            Text::Held(Some("hello".into()))
+        );
     }
 
     #[test]
     fn a_pasteboard_the_device_will_not_read_out_is_held_as_that_and_other_errors_fail() {
         assert_eq!(held(&reply(REFUSED)).unwrap(), Held::NotReadOut);
-        assert_eq!(text_of(&reply(REFUSED)).unwrap(), None);
+        assert_eq!(text_of(&reply(REFUSED)).unwrap(), Text::Withheld);
         assert!(held(&reply(BROKEN)).is_err());
         assert!(text_of(&reply(BROKEN)).is_err());
         assert!(held(&reply("<dict/>")).is_err());

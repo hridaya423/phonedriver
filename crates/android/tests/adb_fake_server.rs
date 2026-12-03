@@ -74,7 +74,16 @@ async fn serve_sync(s: &mut TcpStream, recorded: &Mutex<Recorded>) {
                     .unwrap()
                     .pushes
                     .push((path.clone(), chunks.clone(), data.clone()));
-                s.write_all(b"OKAY\0\0\0\0").await.unwrap();
+                if path.contains("/full") {
+                    let why = "write failed: No space left on device";
+                    s.write_all(b"FAIL").await.unwrap();
+                    s.write_all(&(why.len() as u32).to_le_bytes())
+                        .await
+                        .unwrap();
+                    s.write_all(why.as_bytes()).await.unwrap();
+                } else {
+                    s.write_all(b"OKAY\0\0\0\0").await.unwrap();
+                }
             }
             _ => return,
         }
@@ -399,6 +408,24 @@ async fn push_sends_chunks_of_at_most_64_kib() {
     assert_eq!(spec, "/data/local/tmp/x.jar,33060");
     assert_eq!(chunks, &vec![65536, 65536, 18928]);
     assert_eq!(data, &bytes);
+}
+
+#[tokio::test]
+async fn a_push_onto_full_storage_is_refused_with_the_reason_and_is_no_lost_connection() {
+    let fake = FakeAdb::start().await;
+    let err = fake
+        .adb()
+        .push("emulator-5554", b"x", "/sdcard/Pictures/full.png", 0o644)
+        .await
+        .unwrap_err();
+    let Error::Refused { detail } = &err else {
+        panic!("expected Refused, got {err:?}");
+    };
+    assert!(
+        detail.contains("storage is full") && detail.contains("No space left on device"),
+        "{detail}"
+    );
+    assert!(!err.hint().contains("doctor"), "{}", err.hint());
 }
 
 #[tokio::test]

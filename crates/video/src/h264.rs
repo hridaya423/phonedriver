@@ -81,7 +81,7 @@ pub async fn read_packet<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<WirePack
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("H.264 decode failed: {0}")]
-pub struct DecodeError(String);
+pub struct DecodeError(pub(crate) String);
 
 pub struct Decoder(openh264::decoder::Decoder);
 

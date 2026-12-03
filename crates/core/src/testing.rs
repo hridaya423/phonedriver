@@ -176,6 +176,7 @@ pub struct FakeDevice {
     shot_failures: Mutex<Vec<Error>>,
     gesture_failures: Mutex<Vec<Error>>,
     launch_failures: Mutex<Vec<Error>>,
+    page_failures: Mutex<Vec<Error>>,
     after_shot: Mutex<Option<Vec<RawTree>>>,
     order: Mutex<Vec<&'static str>>,
     scrolls: std::sync::atomic::AtomicUsize,
@@ -183,6 +184,7 @@ pub struct FakeDevice {
     files: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     file_times: Mutex<std::collections::BTreeMap<String, u64>>,
     logs: Mutex<Option<LogReply>>,
+    faults: Option<watch::Sender<crate::fault::Faults>>,
     exit: Mutex<Option<AppExit>>,
     log_lines: Mutex<Option<Vec<String>>>,
     log_wait_takes: Mutex<Duration>,
@@ -325,6 +327,7 @@ impl FakeDevice {
             shot_failures: Mutex::new(Vec::new()),
             gesture_failures: Mutex::new(Vec::new()),
             launch_failures: Mutex::new(Vec::new()),
+            page_failures: Mutex::new(Vec::new()),
             after_shot: Mutex::new(None),
             order: Mutex::new(Vec::new()),
             scrolls: Default::default(),
@@ -332,6 +335,7 @@ impl FakeDevice {
             files: Mutex::default(),
             file_times: Mutex::default(),
             logs: Mutex::new(None),
+            faults: None,
             exit: Mutex::new(None),
             log_lines: Mutex::new(None),
             log_wait_takes: Mutex::new(Duration::ZERO),
@@ -405,6 +409,11 @@ impl FakeDevice {
     /// The next `launch()` calls fail with these errors, in order, before one succeeds.
     pub fn fail_launches(&self, errors: Vec<Error>) {
         *lock(&self.launch_failures) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `page()` calls fail with these errors, in order, before one succeeds.
+    pub fn fail_pages(&self, errors: Vec<Error>) {
+        *lock(&self.page_failures) = errors.into_iter().rev().collect();
     }
 
     /// The next `text()` calls fail with these errors, in order, before one succeeds.
@@ -783,6 +792,28 @@ impl FakeDevice {
     pub fn lose_recording(&self) {
         if let Some(running) = lock(&self.recorder).as_mut() {
             *running = None;
+        }
+    }
+
+    /// The same device, which tells of crashes and unanswering apps from the start, as an Android device whose
+    /// crash watch registered.
+    pub fn telling_faults(mut self) -> FakeDevice {
+        let mut faults = crate::fault::Faults::default();
+        faults.watch(true);
+        self.faults = Some(watch::channel(faults).0);
+        self
+    }
+
+    /// The device stops or starts telling of faults.
+    pub fn watch_faults(&self, on: bool) {
+        if let Some(f) = &self.faults {
+            f.send_modify(|f| f.watch(on));
+        }
+    }
+
+    pub fn fault(&self, app: &str, kind: crate::fault::Kind, what: &str) {
+        if let Some(f) = &self.faults {
+            f.send_modify(|f| f.hear(AppId(app.into()), kind, what.into()));
         }
     }
 
@@ -1736,6 +1767,10 @@ impl Device for FakeDevice {
         }))
     }
 
+    fn faults(&self) -> Option<watch::Receiver<crate::fault::Faults>> {
+        self.faults.as_ref().map(watch::Sender::subscribe)
+    }
+
     fn crash_report_delay(&self) -> std::time::Duration {
         lock(&self.late_reports).map_or(std::time::Duration::ZERO, |(_, delay)| delay)
     }
@@ -2048,6 +2083,9 @@ impl Device for FakeDevice {
 
     async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {
         self.record(Call::Page(app.cloned()))?;
+        if let Some(e) = lock(&self.page_failures).pop() {
+            return Err(e);
+        }
         lock(&self.page).clone().ok_or(Error::Refused {
             detail: "com.example has no web page that can be read".into(),
         })

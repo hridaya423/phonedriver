@@ -25,11 +25,13 @@ use tokio::sync::{Notify, broadcast, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use idevice::ReadWrite;
 use idevice::provider::IdeviceProvider;
 use idevice::services::installation_proxy::InstallationProxyClient;
 
 use crate::map;
 use crate::meters::{self, Used};
+use crate::pasteboard::{self, Pasteboard};
 use crate::runner::Runner;
 use crate::simio::{Frames, Seen, SimIo};
 use crate::simtree;
@@ -394,6 +396,13 @@ pub struct IosDevice {
     watch: Mutex<Option<Watch>>,
     /// When the last `launch` began: reads in the 15 s after it wait longer for the app.
     launched: Mutex<Option<Instant>>,
+    /// A physical iPhone's tunnel and its pasteboard connection, opened for the first `clipboard` (decision D816).
+    pasteboard: tokio::sync::Mutex<Option<Linked>>,
+}
+
+struct Linked {
+    tunnel: Tunnel,
+    pasteboard: Option<Pasteboard<Box<dyn ReadWrite>>>,
 }
 
 /// The app whose requests are read: on a Simulator its process and the stream of its log, on an iPhone the capture
@@ -819,6 +828,7 @@ impl IosDevice {
             net: Arc::new(phonedriver_core::requests::Requests::default()),
             watch: Mutex::new(None),
             launched: Mutex::new(None),
+            pasteboard: Default::default(),
             known: Arc::new(Mutex::new(Known {
                 status_bar: None,
                 home_indicator,
@@ -862,6 +872,44 @@ impl IosDevice {
                 self.udid
             ),
         })
+    }
+
+    /// A physical iPhone's clipboard goes through the pasteboard service of a CoreDevice tunnel, the route the
+    /// no-install tier takes (decisions D144, D816): the runner is an app, and iOS would ask the person before it
+    /// read the clipboard.
+    async fn phone_clipboard(&self, op: &ClipboardOp) -> Result<Option<String>> {
+        let mut slot = self.pasteboard.lock().await;
+        if slot.is_none() {
+            let tunnel = match &self.host {
+                Host::Cable(provider) => Tunnel::over(provider.as_ref())
+                    .await
+                    .map_err(|e| crate::transport::classify(&self.info.id, &e))?,
+                Host::Tunnel(tunnel) => tunnel.clone(),
+                Host::Network | Host::Simulator => {
+                    return Err(Error::Unsupported {
+                        op: Op::Clipboard,
+                        reason: "over Wi-Fi from a Mac only the iPhone's runner is reached, which has no clipboard access: plug the cable in",
+                    });
+                }
+            };
+            if !tunnel.services().iter().any(|s| s == pasteboard::SERVICE) {
+                return Err(Error::Unsupported {
+                    op: Op::Clipboard,
+                    reason: "this iPhone lists no pasteboard service: iOS 27 lists it while the developer disk image is mounted",
+                });
+            }
+            *slot = Some(Linked {
+                tunnel,
+                pasteboard: None,
+            });
+        }
+        let linked = slot.as_mut().expect("made above");
+        let done =
+            pasteboard::clipboard(&mut linked.pasteboard, &linked.tunnel, &self.info.id, op).await;
+        if matches!(done, Err(ref e) if !matches!(e, Error::Refused { .. })) {
+            *slot = None;
+        }
+        done
     }
 
     /// What the app's processes hold and have used (decisions D719 to D722): out of this Mac's process list for a
@@ -1967,10 +2015,7 @@ impl Device for IosDevice {
 
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         if !matches!(self.host, Host::Simulator) {
-            return Err(Error::Unsupported {
-                op: Op::Clipboard,
-                reason: "the runner tier has no clipboard access on a physical device",
-            });
+            return self.phone_clipboard(&op).await;
         }
         match op {
             ClipboardOp::Get => Ok(Some(simctl(&["pbpaste", &self.udid]).await?)),

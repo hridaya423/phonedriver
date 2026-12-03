@@ -8071,6 +8071,73 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 
 **Evidence.** `action/test_pr_visuals.py` runs the replay step's own script out of `action.yml` with a stand-in `phonedriver`: with `a/pay`, `b/Pay`, `pay-1`, `why? stops`, `x stops` and `x stops.logs` every run keeps its own files, none with a refused character, and `pr-visuals` gives the same runs the same names; kept screens are taken from the folders the rule names. Both tests failed on the old script. `**`, a line given twice, a literal path with a `?` beside one it would match, and a path with no file, under `/bin/bash` 3.2: the replay listed fewer files under `**` before, and both sides list and name the same runs now. No runner has uploaded such an artifact.
 
+## D680. A tap stays several round trips: the 450 ms target of one-round-trip `act` is dropped (2026-12-02)
+
+**Asked.** Plan item #4 aimed a tap on a tunneled or Wi-Fi device at about 450 ms, from about 999, by running tap, settle and tree read on the phone in one round trip.
+
+**Measured** before building it: 30 taps through the MacBook-to-win-pc adb tunnel and the same on win-pc itself. A whole `act` was 1,690 ms at the median through the tunnel, of which settle was 1,456 ms. Everything outside settle was about 220 ms through the tunnel and 130 ms on the emulator's own host.
+
+**Choice.** The target is dropped. Settle is the time, and it stays on the host (D430), so folding the other requests into one cannot reach 450 ms. What is kept of #4: crashes and ANRs pushed by the device, and the two round trips the measurement found worth removing, each kept only if a tap's median drops.
+
+**Rejected.** `act` as an on-device program: it would move the settle detector, the guard's view of the screen and the reply's diff into the agent for at most the 220 ms outside settle.
+
+
+## D681. Android pushes crashes and hangs: the agent holds the activity controller
+
+**Choice.** The agent implements AOSP's `IActivityController` and registers it with `setActivityController(c, false)`. Android calls it as an app crashes and as it declares one unanswering, and the agent sends each as an event on the control stream. There is one controller on a device and setting it replaces the holder without telling them, so the agent registers only while `dumpsys activity processes` shows no `mController`. Android calls `activityStarting` and `activityResuming` on the controller it holds, so each call says it is still this agent's: the agent reads `dumpsys` again only after 60 s without one, and every 15 s while another tool holds the controller, in both cases while the host used it in the last minute. The first design read it every 5 s; on a loaded API 37 emulator one read took 250 to 870 ms (530 KB, written while system_server holds its locks), and 68 to 138 ms on an idle one. An agent ended with its shell stream leaves a dead controller (a shutdown hook that tried to give it back did not), which Android clears at its next call; the agent writes the controller's `dumpsys` line to `/data/local/tmp/phonedriver-controller`, and the next agent takes over a held controller only when its line is that one. Every callback answers at once with what Android does without a controller: starts and resumes allowed, `appCrashed` true, `appEarlyNotResponding` and `appNotResponding` 0, `systemNotResponding` -1. system_server waits for each call while it holds its locks, so on the way of a callback the agent takes no lock and writes to no stream: it queues the event on the control streams' own writers, or drops and counts it when 64 frames are already waiting. A host that stopped reading for a minute left the longest call at 0.56 ms, with 87 events dropped, 8 crashes and an ANR going on as usual (API 37). Registered and read on API 26 and 37.
+
+**Rejected.** Reading the crash log after an action: it is one more read (97.7 ms on an open on the API 37 emulator), sees only a crash that is already written, and sees no hang. Taking the controller from another tool: `am monitor` or `monkey` would stop working with nothing to say why. `setActivityController(c, true)`: it makes `ActivityManager.isUserAMonkey()` true in every app. `DropBoxManager` or the `am_anr` event log: a second poll.
+
+**Limits.** While the agent holds the controller, Android waits for it at every activity start and resume, as it does for `am monitor`: an agent that is stalled stalls Android with it. A tool that takes the controller from the agent is not heard until the next read, up to 60 s later: a crash in that time is read from the log (D682), a hang is not named, and `doctor` can still say it is pushed. After an agent ends, the dead controller stays until Android's next call to it fails and clears it, which an activity start does. A hang is declared by Android only when input or a broadcast waits on the app. The codes of the six callbacks are AOSP's on Android 8 and 17; a vendor build that changed the interface was not seen.
+
+## D682. A pushed fault belongs to a call, and a declared hang ends it
+
+**Choice.** A crash or hang of the app a call aimed at goes into that call's `crashed`, with `not_responding` for a hang; one pushed between calls goes into the next action on that app within 60 s, marked `earlier`; each is said once. When Android declares the aimed app unanswering while `act` or `wait` is still reading, the call ends there: reads of a blocked main thread return only when the app answers (a tap on a button that blocks it for 10 s replied after 12.0 s on the API 37 emulator). The input is already sent, so `act` replies that it was and keeps no tree; `wait` fails and names the hang; `batch` runs no further step. While the watch covered the call, no crash log is read, with one exception: an action that left its app for another, with no call from the controller heard since it began, reads the log, because Android resumes an activity as one app gives way to another and calls the controller it holds. `logs` with `crashes` is answered from what was pushed when a crash was pushed, or when the controller was heard from in the time asked about; otherwise the log is read. Android's annotation is cut before its first `(` or `{`: it can carry the input event, a key's code included, or a broadcast's intent.
+
+**Rejected.** A new reply field and a new event for watchers: `crashed` already means the app is not doing what the action asked, and every reader of it wants a hang too. A host timer on a slow tree read: a slow read is not a hung app, and Android's own declaration is the evidence. Failing the `act` call: the touch was sent, and an error would read as a touch that was not.
+
+## D683. The gesture areas are read once per navigation state, which comes with the tree (2026-12-02)
+
+**Found.** `gesture_zones` kept its `dumpsys window displays` reading under the whole `navigation` reply, whose `id` and `now_us` differ every time, so the reading was never reused: every call that dragged, or tapped an element, ran the `dumpsys` again, where D264 meant once per navigation state.
+
+**Choice.** The key is the navigation fields alone. Every tree the agent walks on the real display also carries them (`nav`), and the host uses the newest it heard, which is that of the screen it aims on; it sends `navigation` only before any.
+
+**Rejected.** `nav` on every reply, `same` included: three reads of the settings provider on a path the agent answers in 0.03 to 0.06 ms (D639). Asking for it with a call's first tree read: a tap that aims on the last screen reads no tree before it needs the areas.
+
+**Measured.** Through the MacBook-to-win-pc adb tunnel, API 37, the tip against the tip with this change reversed, 60 taps a side in blocks of old, new, new, old: the `dumpsys` was 71 ms at the median of every tap before and none after; a whole tap went from 675 to 604 ms at the median and from 787 to 693 ms at the 95th percentile; the settle's median was 534 and 540 ms. Every one of the 120 replies matched the testbed's log.
+
+**Limits.** A navigation setting changed while nothing on screen changes, as by `adb shell settings put`, is heard with the next tree that differs.
+
+## D684. The early second settle read was tried and dropped (2026-12-02)
+
+**Tried.** While the quiet runs, the settle reads the tree `READ_LAG` after the last significant frame and again to confirm it, and the second is sent only when the first is answered. Through the adb tunnel a read outlasts the quiet that is left, so on Android the second was sent `TREE_STEP` after the first while that was still out.
+
+**Measured.** Through the MacBook-to-win-pc adb tunnel, API 37, 120 taps on each side in two rounds of old, new, new, old and back, every reply matching the testbed's log: the settle's median was 531 ms without it and 523 ms with it (95% of resampled differences between -21 and +2 ms), and its 95th percentile 594 and 625 ms.
+
+**Choice.** Removed: it was to be kept only if a tap's median dropped, and no drop was shown. After a change both reads name the tree held before them, so the second came back whole instead of `same`.
+
+## D685. Crash push is off by default and opt-in (2026-12-02)
+
+**Asked.** The controller sits on system_server's own call path, so crash push (D681, D682) could ship on only if its callbacks never block, a phone behaves normally after `kill -9` of the agent, and soaks of 60 minutes on API 37 and 20 on API 26 with it live end with no `WATCHDOG KILLING SYSTEM PROCESS` and no system_server restart. Else it ships off.
+
+**Measured.** The first two passed on the API 37 emulator: a host that read nothing left the longest callback at 0.56 ms (D681), and 12 rounds of `kill -9` left 12 launches and 12 crashes going as usual, the dead controller cleared by Android's next call each time, and the same system_server. The first API 37 soak failed, on a Windows PC with the emulator drawing on the host's graphics card (`-gpu host`). With taps, launches, planted crashes and hangs, and a hidden display opened and released beside them, system_server was killed twice, 29 and 31 minutes in. The first time its UI thread had waited 73 s on its render thread, which was runnable, had waited 95 s in all for a CPU, and was creating a GL context through the emulator's host pipe. The second, during the restart, its I/O thread had waited 60 s in an fs-verity ioctl. No `IActivityController` frame is in either report or in any trace of `/data/anr` from those minutes. The guest's load was 12 to 24 and the Windows host's CPU 96% or more where it was sampled. Windows' own logs show its NVIDIA driver resetting at that time: `nvlddmkm` 153 at 19:11:08, `NVIDIA OpenGL Driver: A TDR has been detected` at 19:11:09 in another emulator's process, which then crashed in `nvoglv64.dll`, and the guest's first kill at 19:11:13 with its render thread in a GL call on the host. The guest's UI thread had been stuck since about 19:10:00, over a minute before that reset, so the host's graphics is a likely cause and not a shown one.
+
+**Control.** The same soak with the binary from before D681, which takes no controller, was run twice on the same emulator and `-gpu host`, with the Windows host's CPU at 51% on the mean. Both ended before the hour, after 18 and 22 minutes, when the emulator's host process died, and both left watchdog records in the guest. The first: a pre-watchdog report with the UI thread 15 s on its render thread while SurfaceFlinger and the graphics allocator each held a core in the kernel, the report that came before the first kill with crash push. The second: a watchdog report with the I/O thread blocked for 60 s, the second kill's subject, and an empty `system_server_watchdog` entry seconds before the host process stopped; whether that kill was carried out is not shown. The soak's own samples end before these records, and read alone they showed no watchdog.
+
+**Without the host's graphics card.** The same soak on the same emulator started with `-gpu swangle_indirect`, so that SwiftShader draws, passed: 60 minutes with crash push live, no watchdog kill, no new watchdog entry in dropbox, one system_server throughout, and 351 hidden displays opened and released beside 100 planted crashes (72 named) and 50 hangs (44 named). Every one not named was a trial whose tap never ran, the screen not being the one the script expected. The Windows host's CPU was 77% on the mean and 90% or more in 7 of 63 minutes. On API 26, also SwiftShader and without hidden displays, which need API 33, 20 minutes passed with no watchdog kill: of 65 crashes 63 were named and 2 refused by another session's lease; of 32 hangs 29 were named, 1 was refused by the lease, and 2 calls replied after about 10 s naming nothing, and whether Android declared those two was not kept. A later sitting on API 26 ran the ten hang trials again, with the tap in flight: all 10 named, 0.07 to 0.09 s after Android declared each, and no watchdog kill.
+
+Both kinds of kill appear on that PC's graphics path without the controller, and with that path removed none appeared with it. The host's graphics is the likely cause.
+
+**An earlier kill.** Before these soaks, system_server on another API 37 emulator was killed during a sitting with crash push under test, hang trials among them: `android.anim` held the window manager's lock inside a SurfaceFlinger screen capture for a task snapshot that did not return. No dump of it holds a controller frame. Reading the agent for it showed that the callbacks then took the agent's lane lock, which another thread holds across a call into system_server; they take no lock now (D681). That signature did not come back in any soak above, which does not show what set it off.
+
+**The first launch.** On API 37, `launch --restart` as the first call of a new daemon after an install was timed with and without crash push in four rounds of alternating trials, 20 with and 19 without. The median with it less the median without was +107, +258, -667 and -45 ms in the four rounds (the emulator or its host was slower in the last two), -87 ms on the mean, with 95% of resampled means between -1.6 and +1.1 s. No cost is shown, and one under about a second is not ruled out. An earlier pair of launches that had read 7 s slower with it did not come back. Writing the dump the watch reads at its start into a file, so that system_server does not wait for the agent's VM to take it, changed nothing in the two rounds it ran in (medians 7.30 s with it, 7.25 s without it, 7.28 s with crash push off) and was not kept.
+
+**Choice.** Off by default. The agent takes the controller only when it is started with `crash_push`, which a daemon asks for only when it was started with `PHONEDRIVER_CRASH_PUSH=1`. Without that nothing changes from before D681: crashes are read from the log after an action, no hang is named, and `doctor` has no `crash watch` line. The soak the controller had to pass is met on the software graphics run, and the base binary's records put the failed run's kills on that PC's graphics path. It is still off: no physical phone has run the controller, and a watchdog on a person's phone restarts its system, so on by default waits for a soak on a physical device, which will not be run on a lent phone. No soak with the controller has passed on `-gpu host` either, nor with a host as loaded as in the failed run.
+
+**Rejected.** On by default on the strength of the software graphics soaks: they show an hour with the controller on a host whose graphics holds, and say nothing of a phone. Running the `-gpu host` soak until one passes.
+
+**Limits.** Opting in on an emulator that draws on a loaded host's graphics card, or on a physical phone, has not been shown safe.
+
 ## D694. The iOS runner opens a link through XCTest's daemon proxy (2026-12-02)
 
 **Observed** (iPhone 17 Pro Simulator, iOS 26.5, Xcode 27.0). With a secret registered, `open putb://tab/taps?token=<secret>` and `open https://example.com/?q=<secret>` answered with the secret masked, and so did the trace, but both addresses stood whole in `runner/<udid>.log` (`Opening default application for URL …`) and in the runner's result bundle (its output file, and 18 lines of the session log).
@@ -8110,6 +8177,8 @@ The same emulator freshly restarted read far fewer: three runs of the 25-frame s
 **Observed** on an iOS 26.5 Simulator: Close sent 0, 0.15 or 0.3 s after the tap on the bar returned did nothing in 12 of 12 tries, at 0.45 s in 3 of 4, and at 0.7 s it closed the field in 4 of 4. The first live beam closed at once, left the field over the keyboard, and spent 2 s waiting for it to go.
 
 **Choice.** The client reads the address, opens it on the other device while the field is still rising, then asks `beam_read close`, which taps Close and taps it again 600 ms later while the field is still there, for 3 s. The field is also closed when the open fails or the address is refused. A reply says when it stayed open. A field that was already open when `beam` came is read and left.
+
+**Order changed by D789:** the close now runs beside the open.
 
 **Rejected.** A fixed wait before Close (0.7 s added to every beam). Judging by the button's bounds, which are final in the tree while the field still moves: built first and seen to fail.
 
@@ -8187,6 +8256,58 @@ The emulator's rule (D448) would have flagged none of the 20: the phone draws 51
 **Choice.** Android lists its capabilities one by one, and a test pins the list by name. A flag added to `Capabilities` is off on Android until someone adds it there and to the test, as both iOS device types already do.
 
 **Evidence.** The pinning test failed on `Capabilities::all()` with `FIELD_SET` in the list. Live on an API 37 emulator on a Windows PC: `ok typed into @e9 · verified`, the testbed logged `"field":"password","len":14`, the reply, the files under the daemon's home and the device log held the secret 0 times, and a plain `type` into that field was refused with the password-field error.
+
+## D815. An iPhone's Safari is read as a Simulator's, through the runner (2026-12-02)
+
+**Choice.** `beam_read url` on an `ios:` device does the taps of D712 and D713 on the runner's tree. This replaces D718's refusal of `ios:` devices. A device without `OPEN_URL`, the tier with nothing installed, is refused: its tree comes from another service and was not seen to name Safari's bar.
+
+**Evidence.** With `PHONEDRIVER_SIM_RUNNER=1`, so that a Simulator is read through XCTest as a phone is, iOS 26.5: 5 of 5 beams shown in Chrome's address bar and Safari's field closed each time; the read took 267 to 294 ms and the close 187 to 204 ms in the daemon's trace. The commands took 2.2 to 3.9 s after the first, on a host with five builds beside the emulator.
+
+**On the test iPhone** (13 Pro Max, iOS 27.0.1, cable; emulator API 37 on a Windows PC through an SSH tunnel): Safari to Chrome, 10 of 10 shown in Chrome's address bar and Safari's field closed 10 of 10; command start to exit median 2.48 s, worst 2.61 s, best 2.28 s (guest load 1.70 at the start, 2.53 at the end; the Mac's load 7.7 to 10.3). The plan's 2 s is not met. In the daemon's trace the read took 961 ms and the close 971 ms at the median of 11, and the one open on the emulator that was read there 516 ms. Close sent at once after the read and 500 ms after it took the same (958 to 1,080 ms, and one of 2,011 ms), so on this phone the first Close lands and the time is XCTest's.
+
+**Rejected here, built as D789:** closing while the other device opens.
+
+**Rejected.** Replying before the field is closed: it would meet 2 s, and the reply could no longer say that the field stayed open.
+
+## D816. A physical iPhone's clipboard goes through the pasteboard service in both tiers (2026-12-02)
+
+**Observed.** The runner tier refused `clipboard` on a phone. The no-install tier has read and written it since D144, through `com.apple.coredevice.pasteboardservice`, and no `Allow Paste` prompt showed on an iPhone then. The runner is an app, and iOS asks the person before an app reads what another app copied.
+
+**Choice.** The runner tier opens a CoreDevice tunnel on the first `clipboard` call and uses the same client, which names its source on every write. The tunnel is kept, and dropped after a call that fails other than by refusal. Over Wi-Fi from a Mac there is none (the lockdown services close, D47), and a phone that lists no such service is refused with that. A read the device withholds (error 26006) is now a refusal that says what it may hold; it used to read as an empty clipboard.
+
+**Rejected.** `UIPasteboard` in the runner: the prompt would be the person's to answer on every read.
+
+**Evidence** on the test iPhone: an emulator's clipboard beamed to it and pasted from the testbed's edit menu (the testbed logged the exact 27 characters), and text copied there from the edit menu beamed to an emulator and pasted (the emulator testbed logged the exact 27 characters). No `Allow Paste` prompt showed. After a secret was typed and copied there, the clipboard beam was refused and the emulator's clipboard kept its text.
+
+## D773. No screenshot is put on an iPhone (2026-12-02)
+
+**Choice.** `beam screenshot` to an `ios:` device is refused before anything is read. `files push` takes no iOS device, and phonedriver has no other way into an iPhone's photos or Files. A screenshot from an iPhone goes where any other does.
+
+**Evidence** on the test iPhone: 375x812, 37,670 bytes, in an emulator's `Pictures` and media index in 0.96 s; the pulled file showed the testbed's screen. The beam onto the phone was refused. After a secret was typed into the testbed there, the beam off it was refused and no picture was added.
+
+## D789. `beam url` closes Safari's field while the other device opens the address (2026-12-02)
+
+**Observed** on the 13 Pro Max (D815): reading the address took 961 ms at the median, closing the field 971 ms and the open on an emulator 516 ms, one after another: 2.48 s a beam against the plan's 2 s.
+
+**Choice.** The client opens a second connection of the same session and sends `beam_read close` on it while `open` runs on the first. It replies after both, so a field that stayed open is still said in a `hint:` and the exit code is the open's. This replaces the order in D713. D713's second Close stays.
+
+**Measured**, Safari on an iOS 26.5 Simulator to Chrome on an API 37 emulator, 20 beams with each client, blocks of 10 taken in turn on one daemon: 1.23 s at the median (worst 1.74) against 1.39 s (worst 2.57). All 40 showed in Chrome's address bar and left Safari's field closed, with no `hint:`. In the daemon's trace the close takes 899 ms at the median when sent as the read returns and 212 ms when sent after the open: the first Close is dropped that early (D713) and the one 600 ms later lands. Read to last of open and close went from 1,352 ms to 1,194 ms. The saving on a Simulator is therefore far smaller than the open. Android to the Simulator with the new client: 10 of 10 addresses in Safari's field, 1.53 s at the median, worst 1.73; that direction has no field to close.
+
+**Not run again on the phone.** There the close took about 1 s whether sent at once or 500 ms later (D815), so the first Close lands. Read, close and the client's own time put a beam near 1.96 s. That is an estimate with no margin to speak of: the run that was made had a median of 2.48 s and missed the plan's 2 s.
+
+**Rejected.** Replying before the field is closed. Holding the first Close back on a Simulator until it would land: about 0.1 s is left to save there, for a wait that depends on the host's speed.
+
+## D801. An address iOS may have cut is not beamed (2026-12-03)
+
+**Observed** on an iOS 26.5 Simulator, read through the accessibility translator and through XCTest: Safari's focused field hands over its first 512 UTF-16 units, and nothing says that there was more. Addresses of 513, 633 and 4,000 characters arrived as 512; `beam` replied `ok` and opened the cut address. A `--secret` that began at character 500 passed the check, which looks for the whole of it, and 12 of its 20 characters reached the reply and the emulator. One case was not cut: with an emoji lying across units 511 and 512 the translator handed over the whole value (618 and 1,118 characters), and through XCTest the Simulator answered every read as `disconnected` until the field was closed.
+
+**Choice.** A field value of 512 UTF-16 units or more is not taken for an address: the daemon hands the client none of it, and the client refuses and closes the field. The secret check therefore runs on whole addresses only. A whole address that long (the emoji case) is refused with the rest.
+
+**Rejected.** `beam` tapping `Copy` in the field's edit menu: it replaces the person's clipboard, and phonedriver reads and writes text only, so a picture or anything else held there could not be put back. The field's label is `Address` and the closed bar holds the host, so neither has the rest.
+
+**Evidence**, the build before and the build after on one Simulator and one API 37 emulator: a 633-character address, `ok` with 512 of them before, refused after with the field closed and nothing opened; a 511-character one arrived equal; 512 and 513 refused; the same through XCTest. The secret case: 12 of 20 characters in the reply and in the other device's page before, none after. Copied in Safari by its own menu, then `beam … clipboard`: all 633 characters on the emulator, equal.
+
+**Limits.** No iPhone's field was measured; the same limit is applied there. A page that holds an address this long is read whole by nothing here but the clipboard.
 
 ## D719. On iOS `perf` reads the app's memory and no frame times, and its replies say which (2026-12-02)
 
@@ -8445,6 +8566,40 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Proof.** `touches::tests::a_first_touch_whose_position_was_not_sent_is_not_placed_at_the_screens_edge`, red then green. Live on an API 37 emulator, one console pixel pressed before the watch and twice in it, 2 sessions each: the old build read both at 0,0, the new one says both are not saved, and the next tap elsewhere is saved.
 
+## D785. Under an app scope, another app in front is a read, not a blank (2026-12-02, #62, amends D734)
+
+**Seen** on an Honor X8 with `PHONEDRIVER_APP_SCOPE` set to the testbed: `watch-phone --on app:` fired 0 times in 10, while notifications and text fired every time. The emulator runs before it had no app scope.
+
+**Why.** The scope withholds the windows of other apps (D102) and lists them apart. With the launcher in front the tree had no application window, which D734 counts as unread, so the first look that could be read was the one with the testbed already in front, and that is the start of a watch, not a firing.
+
+**Choice.** A tree with no front window counts as unread only when the scope withheld no window of a named app. With one withheld, something else is in front.
+
+**Evidence.** The test with a scoped daemon and an app outside the scope in front failed with `no run of the program`, and passes.
+
+## D786. An app is gone after one look at another app, once a second has passed (2026-12-03, #62, amends D732)
+
+**Seen** on an API 37 emulator on a Windows PC: `watch-phone --on app:` fired 1 time in 10 (3 in 10 under an app scope), the testbed leaving for the home screen for 2 s each time. Logging every look showed why: the first read of the home screen took 1.5 to 1.9 s, so the absence held one look, and D732 asks for two. The same run had fired 10 times in 10 on two other emulators, whose reads were quick.
+
+**Choice.** For an app, a look that finds another app in front is enough to fire again, once a second or more has passed since yours was last seen. Two looks in a row still do at any time. A text keeps the two looks.
+
+**Why the difference.** A look at the app in front that is not unread names something else there. A text that is not found may only be a window caught while it opens and lists nothing.
+
+**Evidence.** The unit test of this rule failed before it and passes. Live results are under D787.
+
+## D787. `watch-phone` runs on a physical Android phone: proven on an Honor X8 (2026-12-03, #62, amends D736)
+
+**Choice.** A physical Android phone is not refused. It is claimed as proven on one: an Honor X8 (Android 13). Other makes and releases have not been tried.
+
+**Evidence.** The phone on USB to a Mac, the binary at the D786 commit's code, every watch with `PHONEDRIVER_APP_SCOPE` set to the testbed and notification watches with `--app` set to it too. The testbed posted its own notifications. Timed from the `am start` to the program's first line: a notification 10 of 10, median 0.83 s, worst 1.05 s; the testbed brought to the front from the launcher 10 of 10, median 0.57 s, worst 0.78 s; a text on a testbed tab 5 of 5, median 0.37 s, worst 0.53 s, with 5 tab selections in the testbed's log. A notification of three lines with `$(…)`, backticks, quotes, `;`, `&`, `>`, `%PATH%` and lines ending in `)` ran the program once and arrived equal, and `dumpsys notification` of that release parsed. `lsof -i` over the watch and the daemon, 147 samples with 8 firings: the daemon's connection to the adb server on `127.0.0.1:5037` only.
+
+**Other apps' notifications.** The phone held its owner's. After the runs, every title and text and every package of another app that had one up, and every package the owner had installed, was searched for in the daemon's home and the run's own files: 0 found, and the same search found the testbed's text. No trace line was a `sense` call. Without a scope the daemon reads the whole list to filter it; on an API 37 emulator, a watch with no `--app` and no scope left the text of neither another app's notification already up nor one that fired in any of 13 files under the daemon's home.
+
+**The testbed's notification permission** was granted with `pm grant` for the run and revoked after it.
+
+**Emulators, on the D786 code.** An API 37 emulator on a Windows PC: `cmd notification post` to the program 20 of 20, median 0.65 s, worst 0.85 s; a text 10 of 10; the testbed to the front 10 of 10 without a scope and 10 of 10 with one (that guest's load passed 5 during those two blocks, so their times are not quoted). An iOS 26.5 Simulator: `simctl push` 10 of 10, median 0.36 s, worst 0.48 s; a text 10 of 10; the testbed to the front 10 of 10 (the Mac's load rose from 14 to 90 during that block).
+
+**Not counted.** One socket block on an emulator fired 25 times for 28 posts: the shell held 50 notifications, Android's cap, and refused the rest. Cleared, 31 posts fired 31 times.
+
 ## D775. A request's path is left out once a password or code field was on screen (2026-12-02)
 
 **Observed.** `logs --net` printed a path that held a password a person had typed on the phone. phonedriver never reads such text (the field shows dots), so D70's mask cannot know it. D651 closed this for `ghost` only.
@@ -8504,6 +8659,95 @@ The testbed logged the 20 taps of each block in the order sent.
 **Observed.** The same drop during `tap b3`: the testbed logged the tap, and the reply was `device ... disconnected`, hint `Reconnect the device`. An agent that runs it again taps twice. The Simulator's hint already says a call that was running may have acted.
 
 **Choice.** The Android hint says it too, and names `snapshot`.
+
+## D757. The no-install tier stamps its HID reports in the device's ticks (2026-12-02, amends D144)
+
+**Question.** idevice stamps the keyboard's and the touchscreen's reports with the wall clock in nanoseconds, and the tier sent keys 25 ms apart because 10 ms dropped the character after a Shift (spike I1). What unit does the device read?
+
+**Choice.** Mach ticks of 24 MHz, counted from when the device was connected, in the 48 bits a report holds (`crates/ios/src/hid.rs`). Touch reports pass the stamp to `send_multitouch`; the keyboard's report is built here and sent to the surface that appeared when the keyboard was made, since idevice keeps that id to itself. Keys go 12 ms apart. Buttons go through Indigo, carry no stamp, and keep their 25 ms. A connection's first keyboard is given 800 ms to attach before its first report; every later one keeps D144's 300 ms.
+
+**Why.** Mach ticks are the unit the device counts in. DIYgod/pinky (Apache-2.0, `docs/notes/ios.md`, iPhone 13 mini, iOS 27): with nanoseconds every interval looked 41.7 times longer, a 12 ms key press opened the press-and-hold accent menu and swallowed the rest of the text; stamping in ticks fixed it.
+
+**Rejected.** A change to the idevice fork for a stamp on the keyboard report: a push for 20 lines that the public `send_report` already allows.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib -- hid:: the_keyboard_just_made` on the Mac mini: a second is 24,000,000 ticks, the report holds the pressed usages and the stamp where idevice puts them, and the new keyboard's surface is the one not listed before.
+
+**On the test iPhone** (13 Pro Max, iOS 27.0.1, 2026-12-02 and 03), against a build of v0.2.0 at ba77a4b0. A throwaway build that stamped in nanoseconds and sent keys 12 ms apart typed 10 of 10 texts, so the accent menu Pinky saw did not show there. Replacing a 24-character text in a third-party field with `type --mode keys`: median 3.15 s over 10, against 4.60 s, 10 of 10 verified on both. Three scrolls reached the same rows within one, and three fast swipes, run four more times on each build in turns, ended at rows 134 to 153 against 130 to 142: no difference to be told from the spread. A held touch lasted about 29 ms in the testbed's `UITouch` times on both builds, so iOS does not seem to read a touch's length from the stamp.
+
+**The first keyboard.** With the daemon stopped before each round, the first text typed came out as `HELLO World! ...` in 7 of 20 rounds on v0.2.0 (each reply said `NOT verified`) and in 4 of 18 on this branch with 300 ms: Shift stayed down until the next Shift. With a 800 ms wait 10 of 10 typed exactly and with 1500 ms 9 of 9; with the change as built, 20 of 20. With the daemon kept, the later keyboards of a connection did not latch at 300 ms, so only the first waits longer. The unit test (`the_first_keyboard_of_a_connection_is_given_longer_to_attach`) holds the two waits; the failure itself shows only on a device.
+
+**Limits.** One iPhone. Why a first keyboard is slower was not found; a daemon that connects again waits 800 ms again.
+
+## D758. A Mac decodes the iOS display stream with VideoToolbox (2026-12-02, amends D3)
+
+**Observed.** On the capture of an iPad's display stream that the tests keep (`crates/video/tests/fixtures/ipad_testbed_h264.rtp`, High profile, level 5.2), `openh264` gave pictures that differ from ffmpeg 8's from the third picture on, and the differences stayed until the capture ended: the spinning arrows on the testbed's busy screen came out broken into specks. Spike I3 had checked that `openh264` decodes the stream, not that the pictures are right. VideoToolbox gives ffmpeg's pictures on all 95, byte for byte. On the Android agent's stream (Constrained Baseline) `openh264` and VideoToolbox give the same pictures.
+
+**Choice.** On a Mac `decode_stream` decodes with `VTDecompressionSession` (`crates/video/src/vt.rs`): the parameter sets make the format description, each access unit goes in as length-prefixed NAL units and is decoded before the call returns, and the bi-planar 4:2:0 buffer is split into the three planes a `Frame` holds. A decode that fails drops the session, so the next keyframe makes a new one, and is counted and answered with a keyframe request as before. Android's stream stays on `openh264`. Linux and Windows keep `openh264` for the iOS stream too.
+
+**Rejected.** Falling back to `openh264` when VideoToolbox fails: no failure has been seen, and its pictures of this stream are wrong. Asking the device for a lower profile: the offer's fields for it are not known.
+
+**Evidence.** `cargo test --locked -p phonedriver-video` on the Mac mini: `vt::tests` compares every plane of the 95 pictures with a hash of ffmpeg's, compares VideoToolbox with `openh264` on the agent stream, and checks that a picture before its parameter sets and a broken slice are errors the next keyframe recovers from. The first run of the comparison failed on the third picture of the iOS capture with VideoToolbox's right. Decoding the capture eight times over on a MacBook (Apple Silicon, load 2 to 7), 760 pictures of 2736 by 2064: `openh264` 3.1 ms a picture at the median, 2.4 s of CPU, 126 MB at most resident; VideoToolbox 3.3 ms, 1.4 s, 36 to 39 MB. The first picture of a VideoToolbox session cost 74 ms.
+
+**Limits.** Off a Mac the pictures of the no-install tier (remote pairing, D103) are decoded by `openh264` and drift from the third picture after a keyframe wherever the screen changes: screenshots, OCR and settle there read those pictures. This was seen with the iPad's capture on a Mac; it was not run on Linux or Windows, whose `openh264` is the same code. Decoding at a load of 20 was not measured.
+
+
+## D759. The element tree the device pushes is not used (2026-12-03)
+
+**Question.** The device sends whole tree dumps over the accessibility connection by itself. DIYgod/pinky reads those instead of walking the tree. Would that make this tier's reads faster?
+
+**Choice.** No. Reads keep walking the tree.
+
+**Measured** (iPhone 13 Pro Max, iOS 27.0.1, testbed, 2026-12-03, `PHONEDRIVER_TRACE_FULL=1`). Five taps that only changed a label, each followed by 8 s of quiet and a `snapshot`: no tree dump arrived, neither before the read nor during it. Five taps that switched tabs: two dumps each (about 32 and 118 KB, or 52 and 193 KB), found waiting at the start of the next read. The walk of those screens took 0.37 to 0.75 s.
+
+**Why.** After most actions there is no dump, so the walk is still needed; and since a change without a dump leaves the last one in place, a reply built on it could name elements that are no longer there. Pinky's rule for trusting a dump (at least 1 s after input, at most 6 s old) would make a reply after an action wait longer than the walk takes.
+
+**Rejected.** A dump used only for an idle `snapshot`: none arrived in the idle case measured.
+
+**Reopen if.** A request that makes the device send a dump for the screen as it is now is found.
+
+## D760. `press landscape` and `press portrait` on the no-install tier turn the screen through `devicecontrol` (2026-12-03, amends D78)
+
+**Choice.** `com.apple.coredevice.devicecontrol` (idevice's `OrientationServiceClient`) turns the device a quarter left or right and answers how it then lies. Landscape is landscape left, as on the runner. The turns are left once, then right up to three times; for portrait the other way round, so the usual case takes one turn and every start is reached within four. A device with rotation lock on is refused, and one that lists no such service answers unsupported.
+
+**Why.** The service has no read without a turn, so a device already the asked way is turned a quarter and back. The orientation without face up and face down is the one compared, since a phone lying on a table answers those.
+
+**Rejected.** Skipping the turn when the screen already has the asked shape: an app that stays upright keeps a portrait screen while the device lies in landscape, so the screen does not tell how the device lies.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib` on the Mac mini (`the_turns_reach_portrait_and_landscape_from_every_way_the_device_can_lie`, `a_flat_device_lies_as_its_orientation_without_the_faces`): 341 passed. On the test iPhone (13 Pro Max, iOS 27.0.1, lying face down) in Calculator: one left turn from portrait answered `landscapeLeft`; the screenshot was upright at 812 by 375, and a tap by ref on `7` showed 7. `press landscape` twice and `press portrait` twice in turns ended each time in the asked shape.
+
+**Limits.** Rotation lock was off; the refusal was not run on a device, since turning the lock on is a setting of the owner's. Not run on an iPad.
+
+## D761. The runner stays the default on iOS 27 (2026-12-03, keeps D145)
+
+**Question.** Should an iOS 27 device be driven with nothing installed by default? The bar: the jobs the runner tier passes also pass with nothing installed, and where both pass, the reply of a tap, a `snapshot`, typing and `press home` are at least as fast.
+
+**Measured.** One phone (iPhone 13 Pro Max, iOS 27.0.1, cable), the build at 2af37559 and again at bcafd7d7 with v0.2.0 at c0da817f merged, `PHONEDRIVER_IOS_TIER=coredevice` against `runner`. Wall time of the command, medians.
+
+| job | nothing installed | runner |
+|---|---|---|
+| `tap @ref`, 20 buttons, each logged once by the testbed | 20/20 in each of 3 runs, 1.65, 1.41 and 1.65 s | 20/20 in each of 3 runs, 1.37, 1.48 and 1.35 s |
+| `snapshot`, testbed buttons, 20 | 36 elements, 0.73 and 0.72 s | 35 elements, 0.22, 0.27 and 0.24 s |
+| `snapshot`, Settings' first page, 10 | 11 elements, 0.37 s (twice) | 18 elements, 0.26, 0.33 and 0.28 s |
+| `press home`, 10 | 10/10, 2.76 and 2.77 s | 10/10, 2.17 and 2.14 s |
+| `type` (its default mode), non-ASCII into a field | verified, 2.2 s | verified, 2.2 s |
+| `type --mode paste` | verified, 1.6 s | verified, 2.3 s and 2.7 s |
+| `type --mode keys` of text with a lower-case letter that starts a sentence | `NOT verified`: iOS capitalised it, as it does for a hardware keyboard | verified |
+| `type --secret` | verified, the secret in no file of the home | the same |
+| alert shown and dismissed, 3 | 3/3 | 3/3 |
+| keyboard shown, `press hide-keyboard` | pass | pass |
+| `scroll down --until "Row 60"`, 3 | 3/3, 12.6 s | 3/3, 11.1 s |
+| `launch --restart`, 10 | 10/10, a new process each time, 5.5 s | replied `restarted` 10/10, the testbed logged no new process |
+| `press landscape` and `portrait` (D760) | pass | not run |
+
+**Choice.** No change to D145: the runner when it can be had, nothing installed when it cannot.
+
+**Why.** `snapshot` takes two to three times as long, `press home` 0.6 s longer, and `--mode keys` does not keep lower case at the start of a sentence. The tap's reply is slower too, though one of its three runs fell inside the runner's range. The tree of Settings also lacks the scrolling list's own element and the page title.
+
+**Rejected.** Making it the default for what it does better (no 7-day signing expiry, paste, a real restart): an agent pays for the slower read after every action.
+
+**Limits.** One phone; Wi-Fi was not run (it needs the switch `ios wifi on` sets). The runner's rows that start from a fresh app restarted it with `devicectl device process launch --terminate-existing`, because of the last row. On the runner tier `launch --restart` of a physical iPhone cannot stop the app (`app_op` is for Simulators, and the daemon ignores that error); this predates the branch and is not changed here.
+
+**Reopen if.** The walk of the tree stops costing a round trip per attribute (the 36-element screen took about 45 messages and 0.4 to 0.6 s).
 
 ## D782. An install the connection dropped out of is settled by the package list (2026-12-03)
 

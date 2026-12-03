@@ -18,14 +18,14 @@ use crate::daemon::sources::Sources;
 use crate::daemon::trace::TraceOptions;
 use crate::daemon::{Config, Daemon, socket};
 use phonedriver_core::device::DisplayMode;
-use phonedriver_core::error::{Category, span};
+use phonedriver_core::error::{Category, STOPPED_ANSWERING, span};
 use phonedriver_core::render::plural;
 use phonedriver_core::scope::AppScope;
 
 use crate::paths;
 use crate::variables;
 use crate::wire::{
-    ActionResult, Approval, BatchResult, DeviceEntry, FieldResult, Kind, Observation,
+    ActionResult, Approval, BatchResult, Crashed, DeviceEntry, FieldResult, Kind, Observation,
     ScreenshotResult, ShellResult, VERSION,
 };
 
@@ -247,6 +247,7 @@ fn ignored_here(id: &'static str) -> clap::Arg {
         "json" | "no_settle" | "share" | "net" => arg.action(clap::ArgAction::SetTrue),
         "display" => arg.num_args(1).value_parser(["main", "hidden"]),
         "expect" => arg.num_args(1).action(clap::ArgAction::Append),
+        "timeout" | "expect_change" => arg.num_args(1).value_parser(clap::value_parser!(u64)),
         _ => arg.num_args(1),
     }
 }
@@ -1369,8 +1370,9 @@ pub(crate) enum Verb {
     /// when it was notable.
     Perf,
     /// Copy from one device to another: `beam --from sim:… --to emulator-5554` opens there the page Safari or Chrome
-    /// shows here; `clipboard` copies the clipboard's text, and `screenshot` saves this screen in the other Android
-    /// device's pictures. Android emulators and phones and iOS Simulators; not yet an iPhone or iPad.
+    /// shows here; `clipboard` copies the clipboard's text, and `screenshot` saves this screen in an Android emulator's
+    /// pictures. Android, iOS Simulators and iPhones; no screenshot goes onto an Android phone, a Simulator or an
+    /// iPhone.
     Beam {
         /// The device to copy from, by id or name.
         #[arg(long)]
@@ -5504,10 +5506,38 @@ pub(crate) struct Replay {
 
 /// ` · crashed: <what>` for a replayed step after which the app stopped, so a replay of a bug report shows the bug.
 fn crash_note(reply: &Value) -> String {
+    let kind = match reply["crashed"]["not_responding"] == true {
+        true => "not responding",
+        false => "crashed",
+    };
     reply["crashed"]["what"]
         .as_str()
-        .map(|what| format!(" · crashed: {what}"))
+        .map(|what| format!(" · {kind}: {what}"))
         .unwrap_or_default()
+}
+
+/// The lines a reply ends with for an app that crashed or that Android declared unanswering. A Simulator's logs cannot
+/// be read, so its crash points at `why` while macOS has written no report, and else at nothing.
+fn fault_lines(c: &Crashed, simulator: bool) -> String {
+    let when = match c.earlier {
+        true => "before this action, and no reply has said so",
+        false => "during this action",
+    };
+    let Crashed { app, what, .. } = c;
+    if c.not_responding {
+        return format!(
+            "not responding: {app} stopped answering {when}: {what}\nhint: `snapshot` shows what is in front now; if Android put its \"isn't responding\" dialog up, its buttons close the app or wait for it"
+        );
+    }
+    let hint = if !simulator {
+        format!("\nhint: `phonedriver logs {app}` prints its last log lines")
+    } else if what.starts_with("exited on ") || what.ends_with("no crash report yet") {
+        "\nhint: `phonedriver why --text` names the function once macOS has written the report"
+            .into()
+    } else {
+        String::new()
+    };
+    format!("crashed: {app} stopped {when}: {what}{hint}")
 }
 
 /// The screen after a replayed step against the screenshot kept for it.
@@ -6140,17 +6170,20 @@ impl Replay {
                 && let Ok(r) = &outcome
                 && let Some(what) = r["crashed"]["what"].as_str()
             {
-                let why = refused(&format!(
-                    "{} crashed: {what}",
-                    r["crashed"]["app"].as_str().unwrap_or_default()
-                ));
+                let hung = r["crashed"]["not_responding"] == true;
+                let app = r["crashed"]["app"].as_str().unwrap_or_default();
+                let why = refused(&match hung {
+                    true => format!("{app} {STOPPED_ANSWERING}: {what}"),
+                    false => format!("{app} crashed: {what}"),
+                });
                 let mut failure = self
                     .stopped(client, with, i + 1, &done, why, None, &typed)
                     .await;
                 if let Failure::Rpc(e) = &mut failure
                     && let Some(data) = e.data.as_object_mut()
                 {
-                    data.insert("crashed".into(), json!(what));
+                    let key = if hung { "not_responding" } else { "crashed" };
+                    data.insert(key.into(), json!(what));
                 }
                 return Err(failure);
             }
@@ -7472,21 +7505,10 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         out.push_str(&r.observation.text);
     }
     if let Some(crash) = &r.crashed {
-        out.push_str(&format!(
-            "\ncrashed: {} stopped during this action: {}",
-            crash.app, crash.what
-        ));
+        out.push('\n');
         let device = r.observation.header.device.as_ref();
-        if !device.is_some_and(|d| d.id.starts_with("sim:")) {
-            out.push_str(&format!(
-                "\nhint: `phonedriver logs {}` prints its last log lines",
-                crash.app
-            ));
-        } else if crash.what.starts_with("exited on ")
-            || crash.what.ends_with("no crash report yet")
-        {
-            out.push_str("\nhint: `phonedriver why --text` names the function once macOS has written the report");
-        }
+        let simulator = device.is_some_and(|d| d.id.starts_with("sim:"));
+        out.push_str(&fault_lines(crash, simulator));
     }
     if r.observation.empty {
         if let Some(u) = &r.unverified {
@@ -8112,6 +8134,36 @@ mod tests {
     }
 
     #[test]
+    fn every_command_takes_the_global_numbers_without_a_panic() {
+        use clap::FromArgMatches;
+        fn paths(cmd: &clap::Command, at: &[String], all: &mut Vec<Vec<String>>) {
+            for sub in cmd.get_subcommands() {
+                let path = [at, &[sub.get_name().to_string()]].concat();
+                paths(sub, &path, all);
+                all.push(path);
+            }
+        }
+        // A command's required arguments are not given: clap still hands over the options it did read.
+        fn lenient(cmd: clap::Command) -> clap::Command {
+            cmd.ignore_errors(true).mut_subcommands(lenient)
+        }
+        let mut all = Vec::new();
+        paths(&command(), &[], &mut all);
+        assert!(all.len() > 60, "{}", all.len());
+        for path in all {
+            for flag in ["--timeout", "--expect-change"] {
+                let mut args = vec!["phonedriver".to_string()];
+                args.extend(path.clone());
+                args.extend([flag.to_string(), "1".to_string()]);
+                let matches = lenient(command())
+                    .try_get_matches_from(&args)
+                    .unwrap_or_else(|e| panic!("{args:?}: {e}"));
+                let _ = Cli::from_arg_matches(&matches);
+            }
+        }
+    }
+
+    #[test]
     fn the_mcp_server_takes_the_device_flag() {
         use clap::FromArgMatches;
         let cli = |args: &[&str]| {
@@ -8675,6 +8727,28 @@ mod tests {
             " · crashed: java.lang.IllegalStateException: boom"
         );
         assert_eq!(crash_note(&json!({"changed": true})), "");
+    }
+
+    #[test]
+    fn an_app_android_declared_unanswering_is_told_apart_from_a_crash() {
+        let mut v = action(false, "diff", "");
+        v["crashed"] = json!({"app": "com.example", "what": "Input dispatching timed out", "not_responding": true});
+        let shown = show_action(&v, false).unwrap();
+        assert!(
+            shown.contains("\nnot responding: com.example stopped answering during this action: Input dispatching timed out\nhint: `snapshot` shows what is in front now; if Android put its \"isn't responding\" dialog up, its buttons close the app or wait for it"),
+            "{shown}"
+        );
+        assert!(!shown.contains("crashed"), "{shown}");
+        v["crashed"]["earlier"] = json!(true);
+        let shown = show_action(&v, false).unwrap();
+        assert!(
+            shown.contains("stopped answering before this action, and no reply has said so: "),
+            "{shown}"
+        );
+        assert_eq!(
+            crash_note(&v),
+            " · not responding: Input dispatching timed out"
+        );
     }
 
     #[test]

@@ -11,6 +11,7 @@ pub mod device;
 mod devtools;
 mod drain;
 mod env;
+mod faults;
 mod flutter;
 pub mod install;
 mod layouts;

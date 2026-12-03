@@ -23,6 +23,8 @@ use crate::wire::{NoticeCondition, Target};
 const LOOK_EVERY: Duration = Duration::from_millis(400);
 // A window caught while it opens can list nothing for one read (see `only_lost_lines`), so one miss is not "gone".
 const GONE_AFTER: u32 = 2;
+// A read of an API 37 emulator's home screen took 1.5 to 1.9 s, so an app left for 2 s was missed by one look only.
+const AWAY_FOR: Duration = Duration::from_secs(1);
 // Windows refuses a variable over 32,767 UTF-16 units, and Linux one over 128 KB.
 const VARIABLE_UNITS: usize = 30_000;
 const LAST_RUN_GETS: Duration = Duration::from_secs(1);
@@ -91,6 +93,7 @@ pub struct Edges {
     up: Option<HashSet<Identity>>,
     armed: Option<bool>,
     missed: u32,
+    seen_at: Option<Instant>,
 }
 
 impl Edges {
@@ -108,19 +111,30 @@ impl Edges {
         new
     }
 
-    /// The first sighting, when the text or the app has come after a time without it.
-    pub fn level(&mut self, sensed: &Sensed) -> Option<Sighting> {
+    /// The first sighting, when the text or the app has come after a time without it. With `one_miss_tells` a miss is
+    /// something else seen in its place, so one is enough once a second has passed since the last sighting.
+    pub fn level(
+        &mut self,
+        sensed: &Sensed,
+        now: Instant,
+        one_miss_tells: bool,
+    ) -> Option<Sighting> {
         if sensed.unread {
             return None;
         }
         let Some(found) = sensed.seen.first() else {
             self.missed += 1;
-            if self.armed.is_none() || self.missed >= GONE_AFTER {
+            let long_gone = one_miss_tells
+                && self
+                    .seen_at
+                    .is_some_and(|at| now.duration_since(at) >= AWAY_FOR);
+            if self.armed.is_none() || self.missed >= GONE_AFTER || long_gone {
                 self.armed = Some(true);
             }
             return None;
         };
         self.missed = 0;
+        self.seen_at = Some(now);
         (self.armed.replace(false) == Some(true)).then(|| found.clone())
     }
 }
@@ -456,11 +470,12 @@ pub async fn run(
     let began = Instant::now();
     let first = look(client, &id, &watched).await?;
     let mut edges = Edges::default();
+    let one_miss_tells = matches!(watched, Look::App(_));
     let notifications = matches!(watched, Look::Notification(_));
     if notifications {
         edges.notices(&first.seen);
     } else {
-        edges.level(&first);
+        edges.level(&first, Instant::now(), one_miss_tells);
     }
     match json_out {
         true => print(&json!({"event": "watching", "device": id, "on": args.on}).to_string()),
@@ -492,7 +507,10 @@ pub async fn run(
         };
         let new = match notifications {
             true => edges.notices(&sensed.seen),
-            false => edges.level(&sensed).into_iter().collect(),
+            false => edges
+                .level(&sensed, Instant::now(), one_miss_tells)
+                .into_iter()
+                .collect(),
         };
         for found in new {
             fired += 1;
@@ -623,7 +641,7 @@ mod tests {
         looks
             .iter()
             .enumerate()
-            .filter_map(|(i, there)| edges.level(&look(*there)).map(|_| i))
+            .filter_map(|(i, there)| edges.level(&look(*there), Instant::now(), false).map(|_| i))
             .collect()
     }
 
@@ -637,6 +655,23 @@ mod tests {
     }
 
     #[test]
+    fn one_look_at_another_app_a_second_after_yours_was_last_seen_is_enough_and_a_flicker_is_not() {
+        let began = Instant::now();
+        let mut edges = Edges::default();
+        let mut fires = |there: bool, ms: u64| {
+            edges
+                .level(&look(there), began + Duration::from_millis(ms), true)
+                .is_some()
+        };
+        assert!(!fires(false, 0));
+        assert!(fires(true, 400));
+        assert!(!fires(false, 500));
+        assert!(!fires(true, 600), "gone for a moment");
+        assert!(!fires(false, 2500));
+        assert!(fires(true, 2900));
+    }
+
+    #[test]
     fn one_look_that_misses_it_does_not_fire_it_again_and_an_unread_look_counts_for_nothing() {
         let mut edges = Edges::default();
         assert_eq!(
@@ -647,13 +682,13 @@ mod tests {
             unread: true,
             ..Sensed::default()
         };
-        assert!(edges.level(&unread).is_none());
-        assert!(edges.level(&unread).is_none());
-        assert!(edges.level(&look(true)).is_none());
+        assert!(edges.level(&unread, Instant::now(), false).is_none());
+        assert!(edges.level(&unread, Instant::now(), false).is_none());
+        assert!(edges.level(&look(true), Instant::now(), false).is_none());
         let mut fresh = Edges::default();
-        assert!(fresh.level(&unread).is_none());
+        assert!(fresh.level(&unread, Instant::now(), false).is_none());
         assert!(
-            fresh.level(&look(true)).is_none(),
+            fresh.level(&look(true), Instant::now(), false).is_none(),
             "the first read look is the start"
         );
     }
