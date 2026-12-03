@@ -9758,6 +9758,12 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Then seen after.** Screen 32 standing still: 16 of 16 lines; scrolling: 0 lines in each of 11 snapshots, each with that closing line, on both runtimes (before, 55 wrong). A daemon test: a pair that differs in count or in layout gives no line, the same pair gives `CheckoutScreen.kt:40`, and a reader without a pair says to restart it. On the review app's condition screen, debug builds, 20 snapshots a side twice, guest load 0.17 to 1.03: base 186 to 189 ms, new 163 to 180 ms. That is a third of the check's cost; the rest is the listing and one socket round trip before the tree read.
 
+**Then seen (2026-12-03, third re-check).** Screens that move by themselves still got wrong lines with nothing recomposing: a `LazyColumn` that jumps with `scrollToItem` every 1.2 s, two `Text`s swapped by `Modifier.offset` every 40 to 80 ms, pagers moved with `scrollToPage` and `animateScrollToPage`, and `animateScrollTo`. 74 of 857 placed lines were wrong on Compose 1.12.1 and 76 of 784 on 1.9.4. The accessibility tree can lag the reader by a whole row: rows 0 to 9 read from it sit exactly on the reader's boxes of rows 1 to 10 after a one-row jump, so the layout fingerprint and every check by geometry see nothing.
+
+**Then chosen.** Compose source lines are switched off in 0.2.0 (`native::COMPOSE_LINES`): a Compose app gets its layout lines only, its closing line says `Compose source lines are not in this release, so a layout view with no id is left out: it may be a Compose node`, and `launch --source` is refused on Android. Flutter, React Native and layout lines are unchanged. The reader and its checks stay in the code. A fix needs the text each call drew from the semantics tree, compared with the element's own, in the same read; it did not fit before the release.
+
+**Then seen (2026-12-03, CI).** Matching thousands of calls ran on past the 5 s limit on a blocking thread after the snapshot had answered, so the next call waited for a core (GitHub CI, all three systems). `sight::annotate` now takes the deadline and stops matching there (D899).
+
 ## D909. A source read past its limit cannot keep the old daemon alive, and `daemon stop` waits for the process on Windows (2026-12-03, fixes D899)
 
 **Seen.** After a source read timed out on win-pc, `daemon stop` reported success while the old process kept a core busy for 11 to 17 s, and a call in that window started a second daemon. `compose::made` ran on the actor's thread, outside D899's limit (5,000 moved groups took 4.06 s). The runtime's drop waits for blocking work, so the daemon closed its socket and lived on, and on Windows `daemon stop` did not wait for the process at all.
@@ -10095,6 +10101,16 @@ Median of a retype into a focused field on an API 37 emulator, build before and 
 **Choice.** `tap` still does not match values. A `not_found` whose text is held by a text field names that field's line and `type --into` its ref. A password field is never matched, so the reply cannot confirm a guess at its text.
 
 **Proof.** Red then green: `daemon::a_miss_on_text_a_field_holds_names_the_field`.
+
+## D925. With nothing installed on an iPhone, a long erase selects all, so a filled field that had focus needs no tap (2026-12-03, amends D921)
+
+**Why.** D921 types into a focused field without a tap where the erase does not need the caret at the end. The no-install tier cannot set a value and erased with one backspace a character, so it still tapped a focused field that held text, and a tap there waits for the focus reads (D891).
+
+**Choice.** The tier says `long_erase_empties`, as the runner does: more than `LONG_ERASE` backspaces and nothing else are sent as a bare Shift, Cmd+A and one Backspace. The Shift leads because an app can drop the first modified key it hears. A replace or a `clear` of a focused filled field then sends no tap; the daemon's check of what is left (D625) is unchanged. `--append`, a web page's field and a field without focus are tapped as before.
+
+**Evidence.** Red then green: `touch::tests::more_backspaces_than_a_long_erase_select_all_and_delete_once`. The test iPhone (13 Pro Max, iOS 27.0.1, cable, nothing installed but the testbed), this build against v0.2.0 (`e72e45c7`) taking turns, each field judged by the testbed's log: 20 of 20 steps left the field exactly right (v0.2.0 14 of 14). Replacing or clearing a focused filled field (8 and 39 to 44 characters, paste and `--mode keys`, a password field) tapped 0 of 10 against 8 of 8, median 3.22 s (2.54 to 5.32) against 7.08 s (4.09 to 9.35). In a separate sitting of 10 retypes each into one focused field, the builds taking turns: before D891 2.40 s median, D891 6.54 s, v0.2.0 6.38 s, this build 5.65 s, every reply `verified`.
+
+**Limits.** A retype into a focused field on this tier is still slower than before D891 (5.65 s against 2.40 s in that sitting): the focus and name reads remain. A field that ignores Cmd+A keeps its text and the reply says what it shows. A Simulator does not use this tier.
 
 ## D945. What a bar's hit tests find outside the tree sends the screen to XCTest, and an empty bar over the keys is read again (2026-12-03, amends D898)
 

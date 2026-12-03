@@ -1,7 +1,7 @@
 //! Gestures and keys as HID input for the CoreDevice tier (architecture 7.2).
 
 use idevice::core_device::TouchscreenContact;
-use phonedriver_core::device::{Gesture, Key};
+use phonedriver_core::device::{Gesture, Key, LONG_ERASE};
 use phonedriver_core::geometry::Point;
 
 use crate::display::Display;
@@ -93,6 +93,7 @@ pub fn schedule(g: &Gesture, display: &Display) -> Vec<Step> {
 pub const MOD_SHIFT: u16 = 0xE1;
 pub const MOD_GUI: u16 = 0xE3;
 pub const USAGE_V: u16 = 0x19;
+const USAGE_A: u16 = 0x04;
 
 pub fn key_usage(k: Key) -> u16 {
     match k {
@@ -162,7 +163,17 @@ pub fn char_usage(c: char) -> Option<(u16, bool)> {
 /// ("HELLO World" for "Hello World"; 11 of 38 new daemons at a 300 ms wait, and now and then a later keyboard). So
 /// that first Shift is followed by one of its own: 0 of 20 new daemons then at 12 ms between keys, 2 of 20 at 25 ms
 /// (iPhone 13 Pro Max, iOS 27.0.1, D842).
+///
+/// More than [`LONG_ERASE`] backspaces and nothing else select all and delete once, as the runner's long erase does
+/// (decision D925), led by a bare Shift since the first modified key an app hears can be dropped (iOS 26.5).
 pub fn keystrokes(text: &str) -> Option<Vec<Vec<u16>>> {
+    if text.len() > LONG_ERASE && text.bytes().all(|b| b == 8) {
+        return Some(vec![
+            vec![MOD_SHIFT],
+            vec![MOD_GUI, USAGE_A],
+            vec![key_usage(Key::Backspace)],
+        ]);
+    }
     let (mut out, mut previous, mut shifted) = (Vec::new(), None, false);
     for c in text.chars() {
         for chord in chords(previous.replace(c), c)? {
@@ -246,6 +257,19 @@ mod tests {
         assert_eq!(
             typed("OK 7"),
             [vec![shift, o], vec![shift, k], vec![0x2C], vec![0x24]]
+        );
+    }
+
+    #[test]
+    fn more_backspaces_than_a_long_erase_select_all_and_delete_once() {
+        let (shift, gui, a, backspace) = (MOD_SHIFT, MOD_GUI, 0x04, key_usage(Key::Backspace));
+        assert_eq!(
+            keystrokes(&"\u{8}".repeat(LONG_ERASE + 1)),
+            Some(vec![vec![shift], vec![gui, a], vec![backspace]])
+        );
+        assert_eq!(
+            keystrokes(&"\u{8}".repeat(LONG_ERASE)),
+            Some(vec![vec![backspace]; LONG_ERASE])
         );
     }
 
