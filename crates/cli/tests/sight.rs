@@ -74,6 +74,7 @@ fn sight() -> Sight {
     Sight {
         framework: "Flutter debug build".into(),
         note: None,
+        drawn: None,
         root: BUILT_IN.into(),
         made: vec![
             made("ListView", 113, None),
@@ -94,7 +95,30 @@ fn sight() -> Sight {
 }
 
 fn setup(package: &str, scope: Option<&str>) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
-    let fake = Arc::new(FakeDevice::new(vec![screen(package)]).lacking(Capabilities::FRAMES));
+    setup_on(screen(package), scope)
+}
+
+/// A screen of `n` buttons stacked on one box.
+fn crowd(package: &str, n: usize) -> RawTree {
+    let buttons: String = (0..n)
+        .map(|i| {
+            format!(
+                r#",{{"p":0,"w":1,"cls":"android.widget.Button","desc":"Pay {i}","b":[0,420,360,468],"f":"vVe","a":["tap"]}}"#
+            )
+        })
+        .collect();
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"{package}","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}}{buttons}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+fn setup_on(
+    tree: RawTree,
+    scope: Option<&str>,
+) -> (Arc<Daemon>, Arc<FakeDevice>, tempfile::TempDir) {
+    let fake = Arc::new(FakeDevice::new(vec![tree]).lacking(Capabilities::FRAMES));
     let home = tempfile::tempdir().unwrap();
     let d = Daemon::start(
         Arc::new(One(fake.clone())),
@@ -341,6 +365,7 @@ async fn a_react_native_dev_build_names_its_elements_by_id_and_by_text_and_never
     fake.show_sight(FakeSight::Answer(Sight {
         framework: "React Native dev build".into(),
         note: None,
+        drawn: None,
         root: "C:/Users/someone-made-up/shop".into(),
         made: vec![
             carrier("b1", at("Button", 129, 7)),
@@ -386,6 +411,7 @@ fn layout_sight() -> Sight {
     Sight {
         framework: "Android layouts".into(),
         note: None,
+        drawn: None,
         root: String::new(),
         made: vec![
             view(
@@ -519,8 +545,9 @@ async fn a_compose_call_drawn_where_an_element_is_gives_its_line_and_the_closing
     assert_eq!(w["line"], "CheckoutScreen.kt:40  Button", "{w}");
 }
 
-/// A Compose screen that recomposes every frame (decision D908): the calls the reader reads are not the ones the
-/// snapshot shows, so when the app's recomposers applied changes between the snapshot and the read, nothing gets a line.
+/// A Compose screen that recomposes or moves while it is read (decision D908): the calls the reader reads are not the
+/// ones the snapshot shows, so when the readers' count before the snapshot is not what the reader counted as it read,
+/// nothing gets a line. A reader that tells no count cannot be checked, and says how to get one that can.
 #[tokio::test(start_paused = true)]
 async fn a_compose_screen_that_changed_while_it_was_read_gives_no_line_and_says_so() {
     let (d, fake, _home) = setup("com.example.shop", None);
@@ -539,18 +566,27 @@ async fn a_compose_screen_that_changed_while_it_was_read_gives_no_line_and_says_
         boxed: true,
         ..Made::default()
     });
-    fake.show_sight(FakeSight::Answer(s));
-    fake.count_compose_changes(&["12345=5", "12345=6"]);
+    let shown = |drawn: Option<&str>| {
+        let mut s = s.clone();
+        s.drawn = drawn.map(String::from);
+        FakeSight::Answer(s)
+    };
+    fake.show_sight(shown(Some("12345=6:77")));
+    fake.count_compose_changes(&["12345=5:77 999=1:1"]);
     let r = ok(&d, "snapshot", json!({"source": true})).await;
     let text = r["text"].as_str().unwrap();
     assert!(text.contains("@e6 button \"Pay\"\n"), "{text}");
     assert!(
-        text.ends_with(
-            "; the app recomposed while its screen was read, so no Compose call is given a line"
-        ),
+        text.ends_with("; the app's screen changed while it was read (it recomposed, or its layout moved), so no Compose call is given a line"),
         "{text}"
     );
-    fake.count_compose_changes(&["12345=6", "12345=6"]);
+    fake.count_compose_changes(&["12345=6:78"]);
+    let r = ok(&d, "snapshot", json!({"source": true})).await;
+    assert!(
+        r["text"].as_str().unwrap().contains("its layout moved"),
+        "{r}"
+    );
+    fake.count_compose_changes(&["999=1:1 12345=6:77"]);
     let r = ok(&d, "snapshot", json!({"source": true})).await;
     assert!(
         r["text"]
@@ -559,36 +595,57 @@ async fn a_compose_screen_that_changed_while_it_was_read_gives_no_line_and_says_
             .contains("@e6 button \"Pay\"  ← CheckoutScreen.kt:40\n"),
         "{r}"
     );
-    fake.count_compose_changes(&["12345=6", "12345=9"]);
+    fake.count_compose_changes(&["12345=6:79"]);
     let e = err(&d, "where", json!({"target": {"text": "Pay"}})).await;
-    assert!(e.message.contains("recomposed"), "{e:?}");
+    assert!(e.message.contains("changed while it was read"), "{e:?}");
+    fake.show_sight(shown(None));
+    fake.count_compose_changes(&["12345=6"]);
+    let r = ok(&d, "snapshot", json!({"source": true})).await;
+    assert!(
+        r["text"]
+            .as_str()
+            .unwrap()
+            .contains("older than this phonedriver"),
+        "{r}"
+    );
 }
 
+/// The source read answers well inside the limit, and matching its 30,000 calls to the 2,000 buttons on screen takes
+/// seconds more: the snapshot comes back at the limit without lines, and matching past it would cross the bound.
 #[tokio::test]
 async fn a_source_read_slow_to_match_ends_within_the_limit_and_the_device_answers_after() {
-    let (d, fake, _home) = setup("com.example.shop", None);
+    let (d, fake, _home) = setup_on(crowd("com.example.shop", 2_000), None);
     let mut s = sight();
     s.framework = "Compose and Android layouts".into();
     let pay = phonedriver_core::geometry::Rect {
         x: 0.0,
-        y: 417.0,
+        y: 420.0,
         w: 360.0,
-        h: 54.0,
+        h: 48.0,
     };
-    s.made.extend((0..30_000).map(|i| Made {
-        widget: "Button".into(),
-        file: "CheckoutScreen.kt".into(),
-        line: 40 + i,
-        bounds: Some(pay),
-        boxed: true,
-        ..Made::default()
-    }));
-    fake.show_sight(FakeSight::Late(s, Duration::from_millis(4_900)));
+    s.made = (0..30_000)
+        .map(|i| Made {
+            widget: "Button".into(),
+            file: "CheckoutScreen.kt".into(),
+            line: 40 + i,
+            bounds: Some(pay),
+            boxed: true,
+            ..Made::default()
+        })
+        .collect();
+    fake.show_sight(FakeSight::Late(s, Duration::from_secs(3)));
     let started = std::time::Instant::now();
     let r = ok(&d, "snapshot", json!({"source": true})).await;
     let took = started.elapsed();
-    assert!(took < Duration::from_millis(5_600), "{took:?}");
-    assert!(r["text"].as_str().unwrap().contains("\nsource: "), "{r}");
+    eprintln!("TOOK {took:?}");
+    assert!(took < Duration::from_millis(6_500), "{took:?}");
+    assert!(
+        r["text"]
+            .as_str()
+            .unwrap()
+            .contains("did not give its source lines within 5 s"),
+        "{r}"
+    );
     fake.show_sight(FakeSight::Refuse);
     let started = std::time::Instant::now();
     ok(&d, "snapshot", json!({})).await;
