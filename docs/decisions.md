@@ -9440,3 +9440,11 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Limits.** Android only: an iOS caret is not named. A field that gives no places for its characters is not painted; web page and Flutter fields were not tried, nor a right-to-left field. A difference narrower than the strip and lying wholly under it is hidden. In an empty field any single upright mark up to 8 pixels wide counts as the caret. A screen kept by an earlier version records no caret and is painted at the replay's.
 
+
+## D899. A source read cannot hold the daemon: parents stay right, walks only go back, and the matching has the same 5 s (2026-12-03, fixes D866)
+
+**Seen.** A review ran `snapshot --source` from the folder of an app whose APK carries library layouts that folder does not hold: the daemon spun one core for minutes, and a plain snapshot, a back press and `daemon stop` then timed out. `Sight::placed` dropped those layout entries with `retain` and left every later entry's `parent` pointing at the old index, so a Compose call became its own parent and `descends` never ended. The 5 s source limit covered only the device's read; `placed` and the matching ran after it, on the actor.
+
+**Choice.** `placed` keeps each entry under its nearest kept parent. A walk up the parents follows only a parent that comes before its child, as the reader and every builder write them, so it ends whatever a reply says. The innermost of equal boxes is found in one pass instead of comparing every pair. The read, `placed` and the matching share one 5 s deadline, and the matching runs on a blocking thread, so the actor answers when the time is up.
+
+**Seen after.** The core test that drops a library layout keeps Button under Column and Text under Button (before: each its own parent), and a parent written after its child no longer hangs `locate`. A fake reply that comes at 4.9 s with 30,000 calls of one box: the snapshot answered in under 5.6 s and the next snapshot at once (before: 11.9 s on the actor).
