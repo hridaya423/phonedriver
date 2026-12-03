@@ -74,7 +74,7 @@ Android 에뮬레이터를 실행하거나, USB 디버깅을 켠 Android 스마�
 
 ## 더 적은 토큰
 
-토큰은 에이전트의 사용량 한도를 소모하는 단위입니다. Claude Sonnet 5.5와 MCP 서버 3개로, 스마트폰으로만 할 수 있는 작업 9개를 각각 두 번씩 실행했습니다. 작업에는 Chrome의 검색 엔진 설정, 사진 자르기, Messages 스레드 고정과 보관, 스마트폰이 꺼지지 않게 만드는 앱 찾기, 심어 둔 버그를 찾는 가입 흐름 테스트가 포함되었습니다. 실행 후에는 모델의 보고가 아니라 스크립트가 스마트폰 자체의 데이터를 확인했습니다.
+토큰은 에이전트의 사용량 한도를 소모하는 단위입니다. Claude Sonnet 5.5와 MCP 서버 3개로, 스마트폰으로만 할 수 있는 작업 9개를 phonedriver로는 세 번씩, 다른 두 서버로는 두 번씩 실행했습니다. 작업에는 Chrome의 검색 엔진 설정, 사진 자르기, Messages 스레드 고정과 보관, 스마트폰이 꺼지지 않게 만드는 앱 찾기, 심어 둔 버그를 찾는 가입 흐름 테스트가 포함되었습니다. 실행 후에는 모델의 보고가 아니라 스크립트가 스마트폰 자체의 데이터를 확인했습니다.
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/jobs-dark.svg"><img alt="2026년 11월 10일, Android 에뮬레이터 한 대에서 Claude Sonnet 5.5로 실제 스마트폰 작업 9개를 실행한 결과입니다. phonedriver는 27회 중 27회 통과했고 토큰은 658K, 소요 시간은 5.1분이었습니다. mobile-mcp는 18회 중 17회 통과했고 토큰은 4.6M, 소요 시간은 8.7분이었습니다. phone-harness는 18회 중 14회 통과했고 토큰은 1.1M, 소요 시간은 22.7분이었습니다." src=".github/assets/jobs-light.svg" width="100%"></picture></p>
 

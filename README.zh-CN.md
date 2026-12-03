@@ -74,7 +74,7 @@ phonedriver 是通过 stdio 通信的标准 MCP 服务器，所以任何 MCP 客
 
 ## 更少的 token
 
-token 是智能体用量上限所消耗的单位。我用 Claude Sonnet 5.5 和三个 MCP 服务器，把九个只有手机才能完成的任务各跑了两遍。这些任务包括设置 Chrome 的搜索引擎、裁剪照片、置顶并归档 Messages 会话、找出让手机保持唤醒的应用，以及测试注册流程里被预先植入的 bug。事后由脚本检查手机自身的数据，而不是模型的报告。
+token 是智能体用量上限所消耗的单位。我用 Claude Sonnet 5.5 和三个 MCP 服务器，把九个只有手机才能完成的任务用 phonedriver 各跑了三遍，用另外两个各跑了两遍。这些任务包括设置 Chrome 的搜索引擎、裁剪照片、置顶并归档 Messages 会话、找出让手机保持唤醒的应用，以及测试注册流程里被预先植入的 bug。事后由脚本检查手机自身的数据，而不是模型的报告。
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/jobs-dark.svg"><img alt="在同一个 Android 模拟器上，用 Claude Sonnet 5.5 于 2026 年 11 月 10 日跑九个真实的手机任务：phonedriver 27 次运行全部通过，用了 658K token，耗时 5.1 分钟；mobile-mcp 18 次通过 17 次，用了 4.6M token，耗时 8.7 分钟；phone-harness 18 次通过 14 次，用了 1.1M token，耗时 22.7 分钟。" src=".github/assets/jobs-light.svg" width="100%"></picture></p>
 
