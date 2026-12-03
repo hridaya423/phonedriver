@@ -36,7 +36,7 @@ use crate::hid;
 use crate::meters::{self, Used};
 use crate::pasteboard::{self, Held, Pasteboard};
 use crate::rax;
-use crate::touch::{self, MOD_GUI, MOD_SHIFT, USAGE_V};
+use crate::touch::{self, MOD_GUI, USAGE_V};
 use crate::transport::Link;
 use crate::transport::{self, Attached, Tunnel};
 use crate::{map, offer};
@@ -1345,20 +1345,20 @@ impl Device for CoreDevice {
             }
             TextInput::Keystrokes(text) => {
                 let mut typed = Ok(());
-                for c in text.chars() {
-                    let Some((usage, shift)) = touch::char_usage(c) else {
+                let mut previous = None;
+                'text: for c in text.chars() {
+                    let Some(chords) = touch::chords(previous.replace(c), c) else {
                         typed = Err(Error::Unsupported {
                             op: Op::Text,
                             reason: "keystrokes type US-layout characters only; paste other text",
                         });
                         break;
                     };
-                    typed = match shift {
-                        true => self.press_usages(&[MOD_SHIFT, usage]).await,
-                        false => self.press_usages(&[usage]).await,
-                    };
-                    if typed.is_err() {
-                        break;
+                    for chord in chords {
+                        typed = self.press_usages(&chord).await;
+                        if typed.is_err() {
+                            break 'text;
+                        }
                     }
                 }
                 self.put_keyboard_away().await;

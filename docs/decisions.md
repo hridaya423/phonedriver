@@ -9143,6 +9143,18 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Limits.** Proven on one iPad capture. Not run on Linux; its `openh264` is the same source.
 
+## D838. `--mode keys` on the no-install tier leads a word's first lower-case letter with a Shift (2026-12-03)
+
+**Found** on the test iPhone (13 Pro Max, iOS 27.0.1): `type "Keys 42! ok@host" --mode keys` left `Ok@host`, and `first line` into an empty field left `First line`. iOS capitalizes for the virtual keyboard as for a hardware one.
+
+**Choice.** A Shift pressed and released on its own goes before each lower-case letter that does not follow a letter (`touch::chords`). With it the letter stays lower case at the start of a field and after `. `, `! ` and `? `; where nothing was to be capitalized it changes nothing; a capital typed after it stays a capital. No keyboard setting is read or changed.
+
+**Rejected.** Typing a spare letter first and deleting it with the arrow keys: it worked, and sends five keys where one Shift does, into fields that may act on each. Caps Lock around the letter: it did not stop the capital.
+
+**Evidence.** `cargo test --locked -p phonedriver-ios --lib` (`a_lower_case_letter_that_starts_a_word_is_led_by_a_shift_of_its_own`). By hand first, with a throwaway build that sent chosen keys. EVIDENCE838
+
+**Limits.** A field that capitalizes every character was not tried (the testbed has none): letters inside a word get no Shift. iOS still turns `'` into `’` as it does for a hardware keyboard, which the reply reports as `NOT verified`. A later keyboard of a daemon latched Shift once in this work (`HELLO World`, reported `NOT verified`) and in none of 80 typings run to catch it, so only a connection's first keyboard waits 800 ms.
+
 ## D839. On a physical iPhone the runner ends an app, and a restart that cannot end it fails (2026-12-03)
 
 **Found.** On the runner tier `launch --restart` of the test iPhone answered `ok restarted` 10 times of 10 while the testbed logged no new process, only background and foreground. `Device::app_op` was for Simulators only, and the daemon dropped its error.

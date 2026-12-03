@@ -155,11 +155,63 @@ pub fn char_usage(c: char) -> Option<(u16, bool)> {
     })
 }
 
+/// The chords that type `c` after `previous`, in order; `None` for a character the US layout has no key for.
+///
+/// iOS capitalizes for a hardware keyboard as it does for its own: at the start of a field and after `.`, `!` or `?`
+/// a plain `o` arrived as `O`. A Shift pressed and let go before the letter turns that off for it, and changes
+/// nothing where nothing was to be capitalized (iPhone 13 Pro Max, iOS 27.0.1, decision D838).
+pub fn chords(previous: Option<char>, c: char) -> Option<Vec<Vec<u16>>> {
+    let (usage, shift) = char_usage(c)?;
+    let key = if shift {
+        vec![MOD_SHIFT, usage]
+    } else {
+        vec![usage]
+    };
+    let starts_a_word = c.is_ascii_lowercase() && !previous.is_some_and(char::is_alphabetic);
+    Some(if starts_a_word {
+        vec![vec![MOD_SHIFT], key]
+    } else {
+        vec![key]
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use phonedriver_core::device::TimedPoint;
 
     use super::*;
+
+    fn typed(text: &str) -> Vec<Vec<u16>> {
+        let mut previous = None;
+        text.chars()
+            .flat_map(|c| chords(previous.replace(c), c).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_lower_case_letter_that_starts_a_word_is_led_by_a_shift_of_its_own() {
+        let (shift, o, k, h) = (MOD_SHIFT, 0x12, 0x0E, 0x0B);
+        assert_eq!(typed("ok"), [vec![shift], vec![o], vec![k]]);
+        assert_eq!(
+            typed("H! o"),
+            [
+                vec![shift, h],
+                vec![shift, 0x1E],
+                vec![0x2C],
+                vec![shift],
+                vec![o]
+            ]
+        );
+        assert_eq!(
+            typed("OK 7"),
+            [vec![shift, o], vec![shift, k], vec![0x2C], vec![0x24]]
+        );
+    }
+
+    #[test]
+    fn a_character_the_layout_lacks_has_no_chords() {
+        assert_eq!(chords(None, 'é'), None);
+    }
 
     #[test]
     fn the_backspace_that_empties_a_field_before_typing_has_a_key() {
