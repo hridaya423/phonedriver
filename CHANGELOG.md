@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A snapshot right after a screen change no longer answers with the old screen read from pixels** (D919): in Android three-button navigation, `snapshot --no-settle` after opening or leaving a screen listed only `(ocr)` lines, 23 of 24 times on a loaded emulator. It now waits up to 2 s for the app's elements, so a screen that never has any takes that long with `--no-settle` too.
 - **Back, Home and Recents no longer reappear while the keyboard slides in** (Android 17, three-button navigation, D918).
 - **A field under an arriving keyboard is no longer reported missing** (Android, D917): on a slow phone, `clear`, `type --into` or `tap` sent while the keyboard slid in could answer `no element matches` for a field on screen.
 - **A button under the keyboard at the screen's right edge is listed** (Android, D895): rounding put it a hair outside the keyboard, and it vanished from the snapshot.

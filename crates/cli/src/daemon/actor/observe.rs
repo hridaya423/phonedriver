@@ -450,15 +450,10 @@ impl Actor {
         let t = Instant::now();
         let mut tree = device.tree().await?;
         // Run a7: a snapshot right after `shell am start` read the screen between two activities and printed a
-        // header with no lines.
+        // header with no lines. API 37 in three-button navigation reads so for about 350 ms after a navigation:
+        // the agent's own retry of an empty tree does not run there, because the taskbar's nodes are in its read.
         let empty_since = Instant::now();
-        while settle.is_some()
-            && !tree
-                .nodes
-                .iter()
-                .any(|n| n.label.is_some() || !n.actions.is_empty())
-            && empty_since.elapsed() < CONTENT_WAIT
-        {
+        while !tree.screen_off && prune(&tree).is_empty() && empty_since.elapsed() < CONTENT_WAIT {
             tokio::time::sleep(TREE_STEP).await;
             tree = device.tree().await?;
         }

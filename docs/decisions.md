@@ -9965,3 +9965,14 @@ Median of a retype into a focused field on an API 37 emulator, build before and 
 
 **Limits.** A field that had focus before its tap, when that tap itself brings another app up, can pass the check before focus has moved: of 6 such sends on the emulator, the 3 in keys mode landed in the other app, of the 3 pastes 1 reached the testbed and 2 nowhere. D921 now types such a field without the tap; an addition still taps it, as does a field that is not the only one that reads as focused. D517 already refuses a tap that a new window has got under. The check is made once for each send, so focus that moves in the middle of a long keys text is not seen. `press enter` names no app. A permission dialog the app raises is in its task and counts as the app.
 
+## D919. A snapshot waits out a tree that lists nothing, settled or not (2026-12-03, amends D374)
+
+**Observed** (API 37 emulator). In three-button navigation, `tap` or `press back` with `--no-settle` and then `snapshot --no-settle` answered with lines read from pixels, often the screen being left: 8 of 8 after Back at rest, 1 of 8 in gesture navigation. For about 350 ms after the navigation the read held no application window, one with no root, or one whose root had no children. The agent reads an empty tree again before answering, but counts nodes across all windows, and the launcher's taskbar has nodes. The same reply was seen once while a keyboard slid in under load.
+
+**Choice.** A snapshot of a screen that is on reads again every 100 ms while nothing in the tree would be listed, for up to 2 s, before it reads pixels. This was done only for a settled snapshot, and only when no node had a label or an action, listed or not.
+
+**Rejected.** Having the agent leave the taskbar out of its count: its retry also opens and closes the notification shade, once per connection, which a slow app launch would then meet in three-button navigation too. Remembering per app that its screen never lists anything: the settled snapshot and every action's reply already wait on such a screen.
+
+**Limits.** `snapshot --no-settle` of a screen that never lists anything (a game, a canvas) takes 2 s longer. A screen that stays unlisted longer than 2 s is read from pixels as before, and the lines are marked `(ocr)`. `find` and `check` are not changed.
+
+**Proof.** `-p phonedriver --test all daemon::a_snapshot_waits_for_a_tree_that_lists_nothing_for_a_moment` and `daemon::a_snapshot_of_a_screen_that_stays_unlisted_answers_after_a_few_seconds`, red then green. Live, emulator-5558, guest load 9 to 15 from busy loops, old and new build in turn, snapshots right after opening and leaving the testbed's second activity: three-button navigation 23 of 24 read from pixels before, 0 of 24 after (mean after Back 2.7 s before, 0.8 s after); gesture navigation 0 of 32 either way.
