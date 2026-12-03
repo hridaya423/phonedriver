@@ -676,6 +676,11 @@ pub trait Device: Send + Sync {
     async fn overlays(&self) -> Vec<(&'static str, Rect)> {
         Vec::new()
     }
+    /// The frame of the element a touch at `at` reaches, where the platform can be asked and answers: an iOS
+    /// Simulator. It tells which of two elements is on top where the tree has no drawing order.
+    async fn hit(&self, _at: Point) -> Result<Option<Rect>> {
+        Ok(None)
+    }
     async fn key(&self, k: Key) -> Result<()>;
     async fn button(&self, b: Button) -> Result<()>;
     /// Whether a key sent since the last call waited past the time an app gives the keyboard to answer it (2.5 s on

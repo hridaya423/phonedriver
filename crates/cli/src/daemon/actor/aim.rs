@@ -481,6 +481,34 @@ impl Actor {
         })
     }
 
+    /// A focused text field of `app` in an application window that was not up when `aimed` was read: where the keys
+    /// of a tap that opened a window go (decision D950).
+    pub(super) fn opened_field(
+        &self,
+        s: &Session,
+        now: &Rendered,
+        aimed: &FieldWindow,
+        app: Option<&str>,
+    ) -> Option<Element> {
+        let seen = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
+        let windows = &seen.as_ref()?.tree.windows;
+        let opened = |id: i32| {
+            id != aimed.id
+                && !aimed.beside.contains(&id)
+                && windows
+                    .iter()
+                    .any(|w| w.id == id && w.kind == "application" && w.package.as_deref() == app)
+        };
+        now.elements
+            .iter()
+            .find(|e| {
+                e.state.contains(ElementState::FOCUSED)
+                    && e.role.is_text_entry()
+                    && s.refs.window_of(e.r#ref).is_some_and(opened)
+            })
+            .cloned()
+    }
+
     /// Input focus stayed in a window beside the field's, which is named by a short text in it or by its title.
     pub(super) fn window_holds_focus(&self, window: &str) -> Error {
         let (package, shows) = {

@@ -3,7 +3,7 @@
 mod labels;
 
 use phonedriver_core::device::Gesture;
-use phonedriver_core::element::{Actions, Element, ElementState, Role};
+use phonedriver_core::element::{Element, ElementState, Role};
 use phonedriver_core::error::Category;
 use phonedriver_core::geometry::Point;
 use phonedriver_core::render::Rendered;
@@ -259,12 +259,6 @@ pub fn hit(now: &Rendered, at: Point) -> Option<&Element> {
         })
 }
 
-fn takes_touch(e: &Element) -> bool {
-    e.actions.intersects(Actions::TAP | Actions::EDIT)
-        || matches!(e.role, Role::Button | Role::Link)
-        || e.role.is_text_entry()
-}
-
 /// The guarded element a touch on `e` commits: `e` itself, or, when `e` takes no touch of its own (a price inside a
 /// "Place order" row), the nearest ancestor that does.
 pub fn receiver<'a>(now: &'a Rendered, e: &'a Element, ask: &[Category]) -> Option<&'a Element> {
@@ -274,7 +268,7 @@ pub fn receiver<'a>(now: &'a Rendered, e: &'a Element, ask: &[Category]) -> Opti
         if guarded(current, ask).is_some() {
             return Some(current);
         }
-        if takes_touch(current) {
+        if current.takes_touch() {
             return None;
         }
         let parent = at.and_then(|i| now.parents[i])?;
@@ -303,7 +297,7 @@ pub fn lying_over<'a>(
         .find(|(j, e)| {
             *j != i
                 && !above(*j)
-                && takes_touch(e)
+                && e.takes_touch()
                 && holds(&e.bounds, at)
                 && guarded(e, ask).is_some()
         })

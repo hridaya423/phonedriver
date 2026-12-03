@@ -58,12 +58,14 @@ impl Typing {
         }
     }
 
-    /// Takes what `field` shows, read again after the tap for it, as what it showed before anything was sent.
-    pub fn found(&mut self, field: &Element) {
+    /// The text goes into `field` as it reads after the tap for it: another one where a window the tap brought up
+    /// holds it (decision D950) or where the tap swapped it (D959).
+    pub fn now_into(&mut self, field: &Element) {
         self.was = field.value.clone().unwrap_or_default();
         if let Expect::Appended { before, .. } = &mut self.verify.expect {
             before.clone_from(&self.was);
         }
+        self.verify.secure |= is_secure(field);
     }
 
     fn wants(&self) -> String {
