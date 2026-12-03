@@ -155,11 +155,98 @@ pub fn char_usage(c: char) -> Option<(u16, bool)> {
     })
 }
 
+/// The chords that type `text` on a keyboard that has just been made, in order; `None` when it holds a character
+/// the US layout has no key for.
+///
+/// iOS attaches a new keyboard on its own time, and the first Shift it hears can stay down until another is let go
+/// ("HELLO World" for "Hello World"; 11 of 38 new daemons at a 300 ms wait, and now and then a later keyboard). So
+/// that first Shift is followed by one of its own: 0 of 20 new daemons then (iPhone 13 Pro Max, iOS 27.0.1).
+pub fn keystrokes(text: &str) -> Option<Vec<Vec<u16>>> {
+    let (mut out, mut previous, mut shifted) = (Vec::new(), None, false);
+    for c in text.chars() {
+        for chord in chords(previous.replace(c), c)? {
+            let first_shift = !shifted && chord.contains(&MOD_SHIFT);
+            out.push(chord);
+            if first_shift {
+                shifted = true;
+                out.push(vec![MOD_SHIFT]);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The chords that type `c` after `previous`.
+///
+/// iOS capitalizes for a hardware keyboard as it does for its own: at the start of a field and after `.`, `!` or `?`
+/// a plain `o` arrived as `O`. A Shift pressed and let go before the letter turns that off for it, and changes
+/// nothing where nothing was to be capitalized (iPhone 13 Pro Max, iOS 27.0.1, decision D838).
+fn chords(previous: Option<char>, c: char) -> Option<Vec<Vec<u16>>> {
+    let (usage, shift) = char_usage(c)?;
+    let key = if shift {
+        vec![MOD_SHIFT, usage]
+    } else {
+        vec![usage]
+    };
+    let starts_a_word = c.is_ascii_lowercase() && !previous.is_some_and(char::is_alphabetic);
+    Some(if starts_a_word {
+        vec![vec![MOD_SHIFT], key]
+    } else {
+        vec![key]
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use phonedriver_core::device::TimedPoint;
 
     use super::*;
+
+    fn typed(text: &str) -> Vec<Vec<u16>> {
+        let mut previous = None;
+        text.chars()
+            .flat_map(|c| chords(previous.replace(c), c).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn the_first_shift_of_a_new_keyboard_is_followed_by_one_of_its_own() {
+        let (shift, o, k, h, i) = (MOD_SHIFT, 0x12, 0x0E, 0x0B, 0x0C);
+        let all = |text| keystrokes(text).unwrap();
+        assert_eq!(
+            all("Hi H"),
+            [
+                vec![shift, h],
+                vec![shift],
+                vec![i],
+                vec![0x2C],
+                vec![shift, h]
+            ]
+        );
+        assert_eq!(all("ok"), [vec![shift], vec![shift], vec![o], vec![k]]);
+        assert_eq!(all("7\u{8}"), [vec![0x24], vec![0x2A]]);
+        assert_eq!(keystrokes("oké"), None);
+    }
+
+    #[test]
+    fn a_lower_case_letter_that_starts_a_word_is_led_by_a_shift_of_its_own() {
+        let (shift, o, k, h) = (MOD_SHIFT, 0x12, 0x0E, 0x0B);
+        assert_eq!(typed("ok"), [vec![shift], vec![o], vec![k]]);
+        assert_eq!(
+            typed("H! o"),
+            [
+                vec![shift, h],
+                vec![shift, 0x1E],
+                vec![0x2C],
+                vec![shift],
+                vec![o]
+            ]
+        );
+        assert_eq!(
+            typed("OK 7"),
+            [vec![shift, o], vec![shift, k], vec![0x2C], vec![0x24]]
+        );
+    }
 
     #[test]
     fn the_backspace_that_empties_a_field_before_typing_has_a_key() {
