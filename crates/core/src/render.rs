@@ -254,7 +254,15 @@ impl Rendered {
             p.role == Role::List || p.actions.intersects(crate::element::Actions::SCROLL)
         })?;
         let list = self.elements[list].bounds;
-        let c = e.bounds.center();
+        let mut c = e.bounds.center();
+        // A tap on an element that runs under the keyboard goes to the middle of what is above it.
+        if let Some(k) = self
+            .header
+            .keyboard
+            .filter(|k| c.y >= k.y && e.bounds.y < k.y)
+        {
+            c.y = (e.bounds.y + k.y) / 2.0;
+        }
         let web = self
             .ancestors(i)
             .find(|&a| self.elements[a].role == Role::WebView);

@@ -19,6 +19,8 @@
 //                                                          "h":placeholder,"b":[x,y,w,h],"e","s","f":enabled,
 //                                                          selected, focused,"k":traits,"a":[x,y] activation point}],
 //                                                          "cut": the walk stopped at 4,000 nodes or 80 levels}
+//   {"op":"banner","x":200,"y":70}                         {"covered","frame":[x,y,w,h]}: whether a notification
+//                                                          banner covers the point, and its card
 //   {"op":"status_bar"}                                    {"bottom","items"}: where SpringBoard's status bar ends, from
 //                                                          its elements found across the top of the screen held upright
 //   {"op":"screenshot"}                                    {"w","h","png_b64"}: the screen at one pixel per point.
@@ -345,6 +347,36 @@ static NSDictionary *PUTree(void)
     return @{@"ok": @YES, @"app": @{@"bundle_id": bundle ?: @"", @"pid": @(pid)}, @"nodes": nodes, @"cut": @(cut)};
 }
 
+// A notification banner is SpringBoard's and lies over whatever app is in front; the translator's hit test finds the
+// banner itself (iOS 27.0 Simulator: 2 to 15 ms, 43 ms for the first after a launch), where only XCTest was asked,
+// whose runner takes about 10 s to start. With no app in front the translator is not up, and a miss would prove nothing.
+static NSDictionary *PUBanner(NSDictionary *request)
+{
+    SEL hitTest = sel_registerName("objectAtPoint:displayId:bridgeDelegateToken:");
+    if (!PUTranslator || ![PUTranslator respondsToSelector:hitTest]) {
+        return @{@"ok": @NO, @"error": @"AXPTranslator lacks -objectAtPoint:displayId:bridgeDelegateToken:"};
+    }
+    NSNumber *x = request[@"x"], *y = request[@"y"];
+    if (![x isKindOfClass:NSNumber.class] || ![y isKindOfClass:NSNumber.class]) {
+        return @{@"ok": @NO, @"error": @"banner takes x and y"};
+    }
+    NSString *token = [NSUUID UUID].UUIDString;
+    id front = ((id (*)(id, SEL, unsigned, id))objc_msgSend)(
+        PUTranslator, sel_registerName("frontmostApplicationWithDisplayId:bridgeDelegateToken:"), 0, token);
+    if (!front) return @{@"ok": @NO, @"error": @"the Simulator reports no frontmost application"};
+    id hit = ((id (*)(id, SEL, CGPoint, unsigned, id))objc_msgSend)(
+        PUTranslator, hitTest, CGPointMake(x.doubleValue, y.doubleValue), 0, token);
+    NSDictionary *a = hit ? PUAXAttributes(hit, token) : nil;
+    if (hit && !a) return @{@"ok": @NO, @"error": @"the element under the point answered no attributes"};
+    if (![PUText(a[@25]) isEqual:@"NotificationShortLookView"]) return @{@"ok": @YES, @"covered": @NO};
+    if (![a[@21] respondsToSelector:@selector(rectValue)]) {
+        return @{@"ok": @NO, @"error": @"the banner answered no frame"};
+    }
+    CGRect f = [a[@21] rectValue];
+    return @{@"ok": @YES, @"covered": @YES,
+             @"frame": @[@(f.origin.x), @(f.origin.y), @(f.size.width), @(f.size.height)]};
+}
+
 // SpringBoard's status bar: the elements with the status bar trait that a hit test finds 30, 60 and 90 points in from
 // each side (where the clock and the battery sit: the clock at x 50 to 98 on an iPhone 17 Pro, 25 to 65 on an iPad
 // Pro 11-inch), row by row down the top 52 points of the screen held upright until a row below them finds none, and
@@ -646,6 +678,8 @@ int main(int argc, const char *argv[])
                     answer = PUTree();
                 } else if ([request[@"op"] isEqual:@"set_value"]) {
                     answer = PUSetValue(request);
+                } else if ([request[@"op"] isEqual:@"banner"]) {
+                    answer = PUBanner(request);
                 } else if ([request[@"op"] isEqual:@"status_bar"]) {
                     answer = PUStatusBar();
                 } else if ([request[@"op"] isEqual:@"screenshot"]) {

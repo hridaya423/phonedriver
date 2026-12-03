@@ -8,7 +8,7 @@ use fakes::PNG;
 use phonedriver::client::{Client, Failure};
 use phonedriver_core::device::{DeviceEvent, FrameRef};
 use phonedriver_core::error::Category;
-use phonedriver_core::testing::Call;
+use phonedriver_core::testing::{Call, FakeDevice};
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ElicitRequestParams,
     ElicitResult, ElicitationAction, Implementation, ProtocolVersion,
@@ -429,7 +429,7 @@ async fn mcp_thinking(
     ask: Vec<Category>,
     thinks: std::time::Duration,
 ) -> Mcp2 {
-    mcp_serving(answer, version, ask, thinks, None).await
+    mcp_serving(rig().await, answer, version, ask, thinks, None).await
 }
 
 /// The server `phonedriver expose com.example` starts, for a folder holding one saved run of these taps.
@@ -438,20 +438,25 @@ async fn mcp_exposing(
     version: ProtocolVersion,
     taps: &[&str],
 ) -> Mcp2 {
+    let steps = taps
+        .iter()
+        .map(|t| json!({"method": "act", "params": {"action": tap(t)}}));
+    mcp_running(rig().await, answer, version, steps.collect()).await
+}
+
+async fn mcp_running(
+    rig: Rig,
+    answer: Option<(ElicitationAction, Option<Value>)>,
+    version: ProtocolVersion,
+    steps: Vec<Value>,
+) -> Mcp2 {
     let folder = tempfile::tempdir().unwrap();
     let app = folder.path().join("paths/com.example");
     std::fs::create_dir_all(&app).unwrap();
-    let file: String = taps
-        .iter()
-        .map(|t| {
-            format!(
-                "{}\n",
-                json!({"method": "act", "params": {"action": tap(t)}})
-            )
-        })
-        .collect();
+    let file: String = steps.iter().map(|step| format!("{step}\n")).collect();
     std::fs::write(app.join("checkout.steps"), file).unwrap();
     mcp_serving(
+        rig,
         answer,
         version,
         vec![],
@@ -462,13 +467,13 @@ async fn mcp_exposing(
 }
 
 async fn mcp_serving(
+    rig: Rig,
     answer: Option<(ElicitationAction, Option<Value>)>,
     version: ProtocolVersion,
     ask: Vec<Category>,
     thinks: std::time::Duration,
     folder: Option<tempfile::TempDir>,
 ) -> Mcp2 {
-    let rig = rig().await;
     let (client_io, server_io) = tokio::io::duplex(1 << 20);
     let mut server = rig.mcp().asking(ask);
     if let Some(f) = &folder {
@@ -928,6 +933,24 @@ async fn a_client_that_cannot_ask_gets_the_question_for_an_exposed_run_and_nothi
     assert_eq!(m.rig.gestures(), 1, "{t}");
 }
 
+/// A Simulator that seems to drop a tap the person allowed is not given it again: the tap may have done what it was
+/// allowed to do without drawing (D825).
+async fn an_allowed_tap_a_simulator_seems_to_drop_is_not_sent_again(v: ProtocolVersion) {
+    let fake = FakeDevice::new(vec![guard_rig::checkout()]).with_id("sim:0EF08F28");
+    let step = json!({"method": "act", "params": {"action": tap(PLACE_ORDER)}, "changed": true});
+    let m = mcp_running(
+        guard_rig::rig_of(Arc::new(fake)).await,
+        accept("allow"),
+        v,
+        vec![step],
+    )
+    .await;
+    let r = m.call("checkout", json!({})).await;
+    assert_eq!(m.asked.lock().unwrap().len(), 1, "{}", text(&r));
+    assert_eq!(m.rig.gestures(), 1, "{}", text(&r));
+    assert!(text(&r).contains("not sent again"), "{}", text(&r));
+}
+
 macro_rules! on_both_protocols {
     ($($name:ident),*) => {
         mod legacy {
@@ -976,7 +999,8 @@ on_both_protocols!(
     a_guarded_tap_in_an_exposed_run_is_asked_and_the_run_goes_on_from_it,
     declining_a_guarded_tap_in_an_exposed_run_stops_it_there,
     an_approval_in_an_exposed_run_covers_only_the_step_it_was_asked_for,
-    a_client_that_cannot_ask_gets_the_question_for_an_exposed_run_and_nothing_is_tapped
+    a_client_that_cannot_ask_gets_the_question_for_an_exposed_run_and_nothing_is_tapped,
+    an_allowed_tap_a_simulator_seems_to_drop_is_not_sent_again
 );
 
 async fn open_page(m: &Mcp2) -> Client {

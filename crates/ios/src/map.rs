@@ -43,7 +43,10 @@ pub fn raw_tree(reply: &Value, screen: Size) -> Result<RawTree, Error> {
         .iter()
         .find(|n| n.role == Role::Keyboard && n.bounds.y < screen.h)
     {
-        let top = (k.bounds.y - KEYBOARD_GLASS).max(0.0);
+        let glass = k.bounds.y - KEYBOARD_GLASS;
+        let top = input_view_top(reply, k.bounds.y)
+            .map_or(glass, |view| view.min(glass))
+            .max(0.0);
         tree.windows.push(RawWindow {
             title: None,
             id: -1,
@@ -65,6 +68,22 @@ pub fn raw_tree(reply: &Value, screen: Size) -> Result<RawTree, Error> {
 /// (iPhone 17 Simulator, iOS 26.5: keys from y 583, panel from y 566). A row in that band shows through the glass
 /// but a tap there lands on the panel.
 const KEYBOARD_GLASS: f32 = 18.0;
+
+/// The top of the keyboard's `inputView`, the container of its keys and of the bar of suggestions and AutoFill on
+/// them: a touch there goes to the keyboard, and `tidy` drops it with the keyboard's window. The container started at
+/// y 539 over keys from 583 on an iOS 26.5 Simulator and at 546 over keys from 590 on iOS 27.0, where the bar's own
+/// identifier was not the same in two reads (decision D886).
+fn input_view_top(reply: &Value, keys_top: f32) -> Option<f32> {
+    reply["nodes"]
+        .as_array()?
+        .iter()
+        .filter(|n| n["id"] == "inputView")
+        .filter_map(|n| {
+            let (top, bottom) = (n["b"][1].as_f64()? as f32, n["b"][3].as_f64()? as f32);
+            (top < keys_top && bottom > keys_top).then_some(top)
+        })
+        .min_by(f32::total_cmp)
+}
 
 /// SpringBoard's alerts (permission prompts, "Allow Paste") come in `alerts`, one node list each, because the
 /// foreground app's snapshot does not hold them. Each becomes a window of kind `alert` in front of the app.
@@ -370,8 +389,8 @@ fn for_xctest(path: &[TimedPoint]) -> Vec<Value> {
 }
 
 /// The runner waits for a notification banner to leave before a gesture that starts this near the top
-/// (`PUBannerZone` in Gesture.m); a touch through the Simulator's HID port there first asks the runner whether one
-/// covers its point.
+/// (`PUBannerZone` in Gesture.m); a touch through the Simulator's HID port there first asks simio's hit test whether
+/// one covers its point.
 pub const BANNER_ZONE: f32 = 200.0;
 
 /// Whether a finger's path can go through the Simulator's HID port (decision D93): its points are the display's
@@ -1278,6 +1297,36 @@ mod tests {
             (kb.bounds.y, kb.bounds.h),
             (583.0 - KEYBOARD_GLASS, 874.0 - 583.0 + KEYBOARD_GLASS)
         );
+    }
+
+    /// iOS 27 Safari: a tap on a field under the suggestions took a suggestion, which was typed into the field that
+    /// had focus (decision D886).
+    #[test]
+    fn the_keyboard_window_reaches_up_over_its_bar_of_suggestions() {
+        let mut reply = keyboard_reply();
+        let nodes = reply["nodes"].as_array_mut().unwrap();
+        nodes.push(json!({
+            "p": 3, "cls": "XCUIElementTypeOther", "id": "inputView", "b": [0, 539, 402, 874], "f": "vVe"}));
+        nodes.push(json!({
+            "p": 11, "cls": "XCUIElementTypeOther", "id": "inputAssistantView", "b": [0, 539, 402, 583],
+            "f": "vVe"}));
+        nodes.push(json!({
+            "p": 12, "cls": "XCUIElementTypeButton", "text": "hello", "a": ["tap"],
+            "b": [0, 539, 134, 583], "f": "vVe"}));
+        nodes.push(json!({
+            "p": 11, "cls": "XCUIElementTypeOther", "id": "inputView", "b": [0, 583, 402, 816], "f": "vVe"}));
+        let tree = raw_tree(&reply, SCREEN).unwrap();
+        let kb = tree
+            .windows
+            .iter()
+            .find(|w| w.kind == "input_method")
+            .unwrap();
+        assert_eq!((kb.bounds.y, kb.bounds.h), (539.0, 874.0 - 539.0));
+        let shown: Vec<Role> = phonedriver_core::prune::prune(&tree)
+            .iter()
+            .map(|n| n.role)
+            .collect();
+        assert_eq!(shown, [Role::TextField, Role::Keyboard]);
     }
 
     #[test]

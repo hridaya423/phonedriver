@@ -533,6 +533,27 @@ fn landscape_turns_an_app_that_can_turn_and_portrait_turns_it_back() {
     assert_eq!(screen(&d), upright);
 }
 
+/// XCTest's own orientation setter waited 60 s for Safari to go idle after it opened a page (iOS 27.0 Simulator).
+#[test]
+#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
+fn a_device_turns_without_waiting_for_a_page_safari_opened_to_go_idle() {
+    let d = device();
+    let udid = udid();
+    std::process::Command::new("xcrun")
+        .args(["simctl", "openurl", &udid, "https://example.com"])
+        .status()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(5));
+    let began = std::time::Instant::now();
+    RT.block_on(d.button(Button::Landscape)).unwrap();
+    RT.block_on(d.button(Button::Portrait)).unwrap();
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
 #[test]
 #[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
 fn a_tap_lands_in_an_upright_app_on_a_device_turned_on_its_side() {

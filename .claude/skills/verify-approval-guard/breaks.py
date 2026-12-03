@@ -15,6 +15,8 @@ BREAKS = {
  "B6-decline-taps-in-a-batch": ("crates/cli/src/mcp.rs", "                Decision::Declined => return Outcome::Done(declined_for(&asked, &ran)),\n", "                Decision::Declined => globals.approval = Some(Approval::Once),\n"),
  "B7-type-submit-is-not-guarded": ("crates/cli/src/daemon/actor/approval.rs", "        let button = guard::submit_button(&now, field, &c.ask).cloned();", "        let button = guard::submit_button(&now, field, &c.ask)\n            .cloned()\n            .filter(|_| false);"),
  "B8-opt-in-categories-ignored": ("crates/cli/src/daemon/guard.rs", "category.always() || ask.contains(&category)", "category.always()"),
+ "B11-a-used-once-covers-the-next-held-input": ("crates/cli/src/daemon/actor/approval.rs", ".filter(|a| !(self.once_spent && *a == Approval::Once));", ".filter(|_| true);"),
+ "B12-a-call-the-guard-let-through-is-run-again": ("crates/cli/src/daemon/actor.rs", "Err(e) if self.guarded_out && super::dropped(&e) => Err", "Err(e) if false && super::dropped(&e) => Err"),
 }
 if len(sys.argv) != 2 or sys.argv[1] not in BREAKS:
     sys.exit("usage: breaks.py <" + "|".join(BREAKS) + ">")

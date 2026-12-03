@@ -8476,6 +8476,8 @@ A restarted app said so on both; a baseline of an app that was not running said 
 
 **Proof.** `daemon::ios::tests::a_request_about_another_device_asks_an_attached_iphone_nothing`, red (`DeviceGone` for a phone that is not there) then green. No physical iPhone was used.
 
+**Bounds (2026-12-03, hunt-ios).** `devices_naming_one_device_asks_no_other_and_unnamed_marks_the_silent_one` gave the plain `devices` 9 s: the one wait of 5 s for the silent device and 4 s for the rest. It failed once in a whole run on win-pc beside other load and passed 3 of 3 alone. What the 9 s stood for is that the silent device is waited for once and not twice, which its requests show without a clock: the test now requires exactly one (red with the listing made to read it a second time), and bounds each timed call that starts the program at 20 s, which still shows it does not wait for an adb exchange's own limit of 60 s (D855). The product's wait did not drift: the plain call took 5.0 s on an idle Mac mini and 7.1 s on a loaded win-pc.
+
 ## D748. A saved step's screen is not a device (2026-12-02, amends D591)
 
 **Found.** A flow made with `save`, committed to a repository and pulled, was refused with `names a device: a recipe runs on the one you give it`. D591 refused the key `on`, which is not a device: `save` writes it on a tap or typed text as the screen the step was saved on (D128), and a replay only refuses on it.
@@ -8655,6 +8657,101 @@ The testbed logged the 20 taps of each block in the order sent.
 **Emulators, on the D786 code.** An API 37 emulator on a Windows PC: `cmd notification post` to the program 20 of 20, median 0.65 s, worst 0.85 s; a text 10 of 10; the testbed to the front 10 of 10 without a scope and 10 of 10 with one (that guest's load passed 5 during those two blocks, so their times are not quoted). An iOS 26.5 Simulator: `simctl push` 10 of 10, median 0.36 s, worst 0.48 s; a text 10 of 10; the testbed to the front 10 of 10 (the Mac's load rose from 14 to 90 during that block).
 
 **Not counted.** One socket block on an emulator fired 25 times for 28 posts: the shell held 50 notifications, Android's cap, and refused the rest. Cleared, 31 posts fired 31 times.
+
+## D817. Two adb connections are one device only when a shell started over one is seen over the other (2026-12-03, #11)
+
+**Seen** on an API 37 emulator on a Windows PC: reached as `emulator-5558` and, after `adb connect 127.0.0.1:5559`, a second time, both report `ro.serialno=EMULATOR37X2X13X0` and the same `/proc/sys/kernel/random/boot_id`. Every API 37 emulator of that version reports that serial. D30's folding matched addresses by serial alone, so two different emulators reached by address were listed as one, and a command with no `--device` drove whichever came first: reproduced against a scripted adb server (`roaming::two_emulators_with_one_serial_reached_by_address_stay_two`, listed `["android:127.0.0.1:5555"]` for two devices).
+
+**Choice.** Two connections are one device when three things hold: they report the same serial (`ro.serialno`, else `ro.boot.serialno`), the same kernel boot id, and a shell started over one, holding a random mark in its command line, is found by `pgrep` over the other. The third is needed because two emulators restored from one saved state repeat the first two. Nothing is written on the device, and the shell ends with the question. Connections that fail or cannot answer stay separate entries. A device that restarted has another boot id and is not the one it was.
+
+**Cost.** Nothing is asked where no connection is over the network (an address or an mDNS name): a cable and an emulator's own name never share a device. Otherwise one shell per connection once, and two per pair once, each for at most 5 s (D695). A connection the device list hides by id is asked nothing and joins nothing.
+
+**Rejected.** Matching serial and boot id alone (the saved-state copies). A marker file (it writes on a phone, and a copy made after the write repeats it).
+
+**Limits.** A connection that appears after the other is already gone is a new device: with both never listed together there is nothing to show they are one. The proof was run on emulators and a scripted adb server; on a phone it is not proven.
+
+## D818. A device with several connections is listed once, under one id, and any of its names means it (2026-12-03, #11, amends D30)
+
+**Choice.** The daemon keeps one entry, one actor and one lease for a device. Its id is `android:<connection>` of the first connection the daemon opened it on, else of the preferred one (the cable or the emulator's own name, then an address, then mDNS), and it stays that id when that connection goes, as long as another proven one is listed. `--device` and `PHONEDRIVER_DEVICE` take any of its connections' names. `devices` adds `android:emulator-5558 is also connected as 127.0.0.1:5567`, or `... is driven over ...` when the connection in use is not the one in the id (`--json`: `also`, `over`). `doctor` and `untether` fold connections by the same proof.
+
+**Why the id does not become the hardware serial.** Every id in use, in scripts, saved runs and the device list, is a connection's name; and a serial is not unique (D817).
+
+**Limits.** The device list names connections: an allow list that holds only one of a device's names hides the others, which then do not join it. Name each, or the phone's hardware serial.
+
+## D819. A held device is opened over another of its connections as soon as the one in use is lost (2026-12-03, #11)
+
+**Choice.** When the connection a device or lane is driven over goes while a session holds it, its actor lists the devices and opens it again over another proven connection without waiting for a call. A released device is not opened again. Each device and each lane remembers its own connection in use; what one lane moved over says nothing about another. A device is taken to have somewhere to go when it was proven on more than one connection and adb lists one of them, the one just lost included once it is back; a connection that is back is proven again by the listing that precedes the connect.
+
+**Limits.** A loss adb notices is heard from the streams closing, so nothing is polled for it; one that stalls without closing is D823. A device with one connection is not moved.
+
+## D820. The agent outlives a lost connection by 10 s, and ends at once on a goodbye (2026-12-03, #11, amends D8 and D73)
+
+**Seen** on an API 37 emulator: `adb disconnect` sends the shell's process group a hangup, which ended the agent, and with it every hidden display and the apps on it. A child started under `setsid` survived the same disconnect.
+
+**Choice.** The agent is started under `setsid`, its token still on standard input. A host that is done with it says `bye` on the control stream; a lane whose host went without a goodbye keeps its screen for 10 s, and the agent exits when no connection holds it and no screen is waited for. While it waits, the owner file's line is taken down, so another daemon may take the phone, and a host that comes back writes it again. A host that comes back claims the same lane and finds its hidden display as it left it. The hidden display's encoder is replaced for each video connection after its first: a codec gives its configuration once and a still screen gives it no frame, so a screenshot on a lane that had moved timed out until this (seen live, three times of three). The display goes from the old encoder's surface straight to the new one's, which makes it draw.
+
+**Limits.** An agent whose daemon was killed lives 10 s longer than before. `setsid` and the survival were seen on API 37 emulators; on API 26, on a vendor's Android and over a physical cable they are not proven.
+
+## D821. A call cut by a lost connection is run again only when that cannot do anything twice (2026-12-03, #11, extends D697, amends D741)
+
+**Choice.** Each request that reaches the device's input counts. A call whose connection was lost is run again, once, over a connection that answers, when the count has not moved since it began, or when running it twice ends the same (a call that only looks, `check`, `launch` with `restart`). Any other call fails `interrupted` and says where the device went: an action keeps D741's message, followed by `; moved from X to Y`, or `; the connection was lost and opened again` when the same connection came back; any other call says `moved from X to Y while this call was being carried out (...). What it sent may or may not have landed: `snapshot` before repeating it`. A `type` is answered by its field first (D740), read over whichever connection answers. A call that ends `interrupted` keeps the connection it ended with: letting go of one opened since the loss would say goodbye and end a lane's hidden screen (D820). Two losses that took 30 s to be told are told at once: a request made after the control stream ended fails without being written, and a `wait` whose connection goes reads the tree then and not at its time limit.
+
+**Measured** on 2026-12-03 before the last two: a tap's settle ran 30.4 s after the connection it used was gone, and a `wait` with a 30 s limit took 60.4 s to move.
+
+**Live** after the merge with D740 and D741 (API 37 emulator, two connections): 8 taps cut while they ran each failed `interrupted` naming the move, with one tap in the app's log; 10 `type`s cut while they ran each answered `ok` from the field, with the text in the log once.
+
+## D822. The reply that follows a move names it (2026-12-03, #11)
+
+**Choice.** The first reply after a device or lane was opened over another connection ends its summary with `moved from emulator-5558 to 127.0.0.1:5559` (`--json`: `moved`), once. If the hidden screen it had is not the one it has now, the line says the agent did not outlive the move and the screen is new and empty, so a lane that lost its apps never looks as if it kept them.
+
+## D823. While a call waits, a connection that stopped answering is given up if another still answers (2026-12-03, #11)
+
+**Seen** on an API 37 emulator on a Windows PC, reached also through a local proxy that stopped passing bytes and kept its sockets open, as a phone that walks out of Wi-Fi leaves them: `adb devices` went on listing the proxy as `device`, and a snapshot while idle, the next one, and a tap each ran past 150 s with the emulator's own connection idle beside them (three of three).
+
+**Choice.** While a call or a connect has waited 2 s on a device with more than one proven connection, the one in use and another are each asked to run `true`. When the other answers and the one in use has still not 3 s later, its control stream is severed: what waits on it fails as on a drop, and D821 decides whether the call runs again. A severed host sends no `bye`. That connection is tried last until adb lists a new one of its name. Both are asked together, so a device that is slow on every connection keeps the one it has.
+
+**Measured** the same way after: the idle snapshot answered in 5.7 s, the tap failed with `may or may not have landed` in 5.3 s with one tap in the app's log, and a wait ended in 8.2 s, 3.6 s after the text it waited for appeared. No connection was given up in 40 drops under guest loads up to 10.
+
+**Rejected.** A heartbeat every second on every device: with one connection there is nowhere to go, and D695 and the requests' own limits already end the call. A shorter silence: a loaded emulator's own replies run to seconds.
+
+**Limits.** A device with one connection waits as before (30 s past a request's own time). An adb shell already running over the dead connection (not a request to the agent) is not ended by this. Seen through a proxy on an emulator, not on a phone leaving Wi-Fi.
+
+## D824. A device is not started ahead of the first call about it (2026-12-03, #11)
+
+**Choice.** Nothing is started on a device because it appeared, whether or not phonedriver drove it before.
+
+**Why.** The most it could save is a connect: over 34 snapshots that had to connect on API 37 emulators on 2026-12-03 the connect took a median 3.4 s (0.5 to 6.6 s), once a session. Starting the agent unasked takes the device: it writes the owner line another daemon respects (D34), replaces an older agent, and runs a process and an encoder on a phone no one has asked about, against D696. Following a held device to its other connection (D819) is where a second connect was paid in the middle of work, and that is done.
+
+## D825. One allow reaches the device at most once (2026-12-03, #11, amends D31, D150, D531, D697 and D821)
+
+**Found.** A `launch --restart` is one of the calls run again after a lost connection (D697, and over another connection, D821), and it can carry the person's `Allow` for a tap one of its standing orders makes (D150). The rerun sent the same approval and the order tapped again. Within one call a button that came back after its tap was tapped again under the same `once`, up to the order's three. A replay of an exposed run sent an allowed tap a second time when a Simulator seemed to drop it (D531). Red on the fake: 26 of 36 cases of `guard_property::an_allow_reaches_the_device_once_whatever_is_lost_moved_or_back_on_screen`, up to 5 taps under one `once`; the replay case sent 2.
+
+**Choice.**
+
+- A `once` lets one held input of a call through. The next one in the same call (the button back on screen for an order, a second held tap of a `set`) is asked about.
+- A call in which the guard let a held input through, or a standing order tapped under `autonomous`, is not run again after a dropped or moved connection. It fails `interrupted` and says the input may or may not have landed. When nothing at all was sent since the call began, nothing was let through to the device, and it runs again as before.
+- A dropped `type` keeps D740: the Enter still owed is asked about on the screen that came back and sent under the same `once`; a retype whose focus tap was the held one asks again. A touch the device refused because a window appeared (D517) never landed and uses no allow.
+- A replay does not send again a Simulator tap whose reply says the person approved it, for once or for the session. The step fails and says so.
+
+**Why.** The person was asked about one tap. Whether the first one landed cannot be known once the connection is gone, and a tap that drew nothing may still have paid or deleted.
+
+**Rejected.** Running the launch again without the approval: its order would find the button, the guard would ask, and the person would read a question about a tap that may already have happened. Counting taps at the device: the daemon cannot read what landed.
+
+**Limits.** `autonomous` is not one allow: within a call an order may still tap a button that comes back, and a replayed Simulator tap under `autonomous` or `PHONEDRIVER_GUARD=off` that seems dropped is still sent again, since the replay is not told that it was one the guard would hold. `Allow for this session` covers later calls of its kind, as before. Proven on the fake device: no guarded button was tapped on a real one.
+
+**Proof.** `--test all guard_property::an_allow_reaches` (36 cases) and `guard::{legacy,mrtr}::an_allowed_tap_a_simulator_seems_to_drop_is_not_sent_again`, red then green. Breaks B11 and B12 of `verify-approval-guard`.
+
+## D826. A move never carries a secret onto an unencrypted transport (2026-12-03, #11, design only, iOS; extends D106)
+
+**Context.** Moving a held iPhone between the cable and Wi-Fi is not built. When it is, the two ends differ: on a Mac the runner's traffic over Wi-Fi is plain TCP, screens and typed text included (D106). On the cable it goes through usbmuxd, and off a Mac through the Wi-Fi pairing's encrypted tunnel.
+
+**Choice.** Each transport says whether it is encrypted. A call that carries `--secret` text, and would be served by moving from an encrypted transport to an unencrypted one, is refused instead of moved: nothing of it is sent over the new transport, and the reply says the phone moved to Wi-Fi, that this traffic is unencrypted on a Mac, and to plug the cable back or, to send it over Wi-Fi anyway, to make the call again. This covers a call in flight when the cable goes, a call that finds the cable gone and would open Wi-Fi, a rerun (D821, D825) and a batch or replay step. The refusal is the reply that names the move (D822). A later call is an ordinary call on Wi-Fi, under D106 as it stands.
+
+**Why.** The person who typed a password with the cable in chose that path. A move they did not ask for must not change who can read it.
+
+**Rejected.** Moving and warning in the reply: the secret has already crossed the network. Refusing every secret over Wi-Fi on a Mac: that is a change to D106, which a person who works without the cable has not asked for.
+
+**Limits.** Nothing is built on iOS. It needs `Call` to say it holds a secret before the first byte is sent, and the property in `verify-secrets` extended to a fake with two transports of different kinds.
 
 ## D775. A request's path is left out once a password or code field was on screen (2026-12-02)
 
@@ -9442,6 +9539,20 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 
 **Limits.** Android only: an iOS caret is not named. A field that gives no places for its characters is not painted; web page and Flutter fields were not tried, nor a right-to-left field. A difference narrower than the strip and lying wholly under it is hidden. In an empty field any single upright mark up to 8 pixels wide counts as the caret. A screen kept by an earlier version records no caret and is painted at the replay's.
 
+## D879. A touch near the top asks simio whether a banner covers it, not XCTest (2026-12-03, amends D357 and D877)
+
+**Found** (iOS 27.0 Simulator, iPhone 17 Pro). A touch in the top 200 points was given to the XCTest runner to look for a notification banner, which HID would land on. The first such touch of a session started the runner: the tap's reply took a median 6.25 s (5.92 to 7.33, 10 fresh sessions) and said `still animating after ~6 s`.
+
+**Choice.** simio asks the accessibility translator what is at that point (`banner`): the banner is SpringBoard's `NotificationShortLookView`, and the hit test finds it over whatever app is in front, in 2 to 15 ms (43 ms for the first after a launch). While it covers the point the host looks again every 100 ms for up to 8 s, waits 0.5 s once it is gone, and then touches over HID. The runner is asked only when simio cannot say. A banner that stays 8 s is an error and nothing is touched. The runner's own `banner` op is gone; D877's wait stays for gestures the runner makes.
+
+**Measured.** The same tap, 10 fresh sessions each: median 0.63 s (0.62 to 0.70) and no runner; the second tap 0.64 s against 0.59 s. On a screen where the tap raises the keyboard the first reply still starts the runner, to read the keyboard's screen (7.42 s against 6.44 s, without `still animating`), so nothing is gained there.
+
+**Rejected.** Starting the runner ahead of time: every Simulator session would pay for it, also the ones that never touch the top. Narrowing the 200 point band: a banner is up to 80 points tall and starts below the island, and the hit test costs milliseconds.
+
+**Proof.** `device::tests::banner` (four tests against a stand-in simio, red then green). Live, a tap at a point under a banner pushed 1, 4, 6.8, 7.2, 7.4, 7.6, 7.7, 7.8 and 7.9 s before reached the app and did not open the banner.
+
+**Limits.** A touch whose first look falls just after the hit test has lost a leaving banner (about 7.75 s after it appeared) can still be swallowed: the touch pushed 7.5 s after was, and one of two reruns. iOS takes touches there for under 0.3 s more. The check that used XCTest lost the banner earlier still (D877). Measured on iOS 27.0 only.
+
 ## D833. The tap that focuses a field for `type --into` and `clear` keeps out of the gesture areas (2026-12-03, amends D264)
 
 **Asked** (after D851 on iOS): does a field half under the status bar or the navigation bar get the text meant for it, and can a reply say `verified` when it went elsewhere?
@@ -9453,6 +9564,20 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Limits.** `tap x,y` goes where it was told. A field wholly under the status bar is still refused as not taking focus, without saying that the bar covers it. iOS reports no gesture areas, so nothing changes there; D851 is its fix.
 
 **Proof.** `--test all daemon::text_and_clear_tap_a_field_half_under_a_system_bar_where_a_tap_would`, red first (`Point { x: 180.0, y: 30.0 }`). Live, gesture and three-button navigation, the build before and after on the same screen, judged by the app's own log of touches and of each field's text: the new build typed into and cleared the top and bottom fields (touch at y 182, and 2319 or 2274 px), `verified`; the old one refused the top field in both modes and the bottom field and its `clear` in three-button navigation. The old refusals repeated in a second pass. Guest load in the passes was 6 to 13; each result was the same below 8 and above 10.
+
+## D880. `replay --screens` leaves out an iOS Simulator's notification banner (2026-12-03, amends D739 and D745)
+
+**Found.** An Android heads-up notification was left out of a kept screen's comparison (D745); an iOS banner was not, so a notification that came by during `replay --screens` stopped the replay.
+
+**Choice.** On an iOS Simulator `overlays` asks simio's `banner` op (D879) at the middle of the screen, 70 pt down, which now answers the card's frame, and names the band over the screen's width from the top to 8 pt below the card as a `notification`. The hit test takes points of the screen held upright: sideways, the middle top of what is seen is asked for along that screen's right side, where the card was [328, 159, 66, 556] with the card 8 to 74 pt down the picture.
+
+**Measured** (iOS 27.0 Simulator, iPhone 17 Pro). The card was at [8, 59, 386, 66]. Screenshots with and without it differed below the status bar down to y 126 on a white screen and 125 on a gray one: no shadow reached further.
+
+**Rejected.** Asking the XCTest runner, which sees the banner too: it takes about 10 s to start, and a session that never needed it would.
+
+**Proof.** `device::tests::banner` (the band, no banner, no answer, a sideways screen), red then green. Live, iOS 27.0: `replay --screens` of three testbed steps with a banner pushed during it stopped the build this round started from and matched with this one (`screen compared without: notification`); two steps in Safari held sideways matched with a banner up (`keyboard, notification`).
+
+**Limits.** An iPhone or iPad itself is not asked. A banner away from the middle of the screen at 70 pt down (an iPad's, one dragged taller) was not measured, nor the other landscape side, which `press landscape` does not turn to. A banner leaving when the picture is taken can be gone to the hit test and still drawn; the replay looks again until the screen holds still (D854).
 
 ## D884. A refused `profile new` says Android's reason without the Java exception (2026-12-03)
 
@@ -9483,6 +9608,14 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Proof.** `--test all daemon::clearing_a_field_under_the_keyboard_hides_it_first` and `daemon::nothing_is_cleared_when_the_tap_left_focus_on_another_field`, both red first. Live, API 37, gesture navigation, the app's own log: the covered field was cleared with a touch on it and the focused field's text stayed; a field above the keyboard and the focused field were cleared too.
 
 **Limits.** An iOS field that is not in a web page is not waited for, as with `type --into`. The web path of `clear` was not run live.
+
+**iOS (2026-12-03).** An iOS device has no `TEXT_SET`, so `clear` there is a `type` of nothing into the field, which hid the keyboard since D852. On an iOS 27.0 Simulator in Safari two bars on the keyboard still took its tap. The bar of suggestions on the keys (y 546 to 590, keys from 590) lay mostly outside the keyboard's rect, which started at 572: `clear` of a field under it, with another field focused, took a suggestion, which was typed into the focused field (`keeptop` became `keep Topping `), and answered that focus had not moved. The keyboard window now starts at the top of the keyboard's `inputView`, which holds that bar (539 over keys from 583 on iOS 26.5, 546 over 590 on iOS 27.0; without a bar, 566 over 583, as the glass was). The bar's own identifier is not used: it read `SystemInputAssistantView` in one dump and `inputAssistantView` in the next, and a first version keyed to it missed the bar in 3 of 5 live calls. Safari's form bar (y 488 to 536) refused a `tap` but not `type --into` or `clear`, which tapped it. Both now go through `Actor::uncovered`, Android's `clear` too: the keyboard is hidden for a field it or a bar on it covers (`hid the keyboard, then cleared`), and a bar that stays is the `tap` error with nothing sent. A bar over the part above the keyboard counts also when the field's middle is under the keyboard.
+
+**Live (iOS 27.0).** Safari, another field focused, sixteen `type --into` and `clear` calls on fields under the form bar, under the suggestions, half under both, below the keyboard and in the open: each changed only the field named (the page's own input events).
+
+**Proof (iOS).** `map::tests::the_keyboard_window_reaches_up_over_its_bar_of_suggestions` (the iOS 27.0 reads' shape), `--test all daemon::a_field_under_the_keyboards_bar_is_reached_once_the_keyboard_is_hidden` and `daemon::a_field_under_a_bar_that_floats_is_not_tapped_by_type_or_clear`, each red first.
+
+**Limits (iOS).** Measured with Apple's keyboard on an iPhone Simulator held upright. A keyboard without an `inputView` identifier keeps the 18 pt of glass above its keys. `tap` of a field under a bar on the keyboard still refuses and says to scroll.
 
 ## D887. The startup app-list test runs on a real clock while a frame is on its way (2026-12-03, amends the test of D583)
 
@@ -9600,3 +9733,15 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Choice.** While that app has drawn nothing, the log is asked once a second whether it crashed since the link was sent. A crash ends the wait, and the reply no longer says that the app has not drawn yet and that a `snapshot` will read it once it has. Not on a Simulator, whose crash report comes late (D393), or an iPhone.
 
 **Seen.** 3.0 s, 3 of 3 with the push on and 3 of 3 with it off; a good link to a force-stopped app, 1.7 to 2.4 s.
+
+## D881. The runner turns the device without waiting for the app to go idle (2026-12-03, amends D78)
+
+**Found** (iOS 27.0 Simulator, Safari after `phonedriver open` of a page). `press landscape` and `press portrait` each took 60.4 s and answered `still animating after 60089ms`; the runner's log said `Wait for com.apple.mobilesafari to idle`. The release this round started from did the same. Settings, the testbed and a Safari just restarted turned in 1 to 2 s.
+
+**Choice.** The runner calls the daemon proxy's `_XCT_updateDeviceOrientation:completion:`, under `XCUIDevice`'s setter, and waits up to 10 s for its answer. The host's settle already waits for the screen.
+
+**Rejected.** Replacing XCTest's idle wait for every call, as WebDriverAgent does: it reaches far past the turn.
+
+**Proof.** Live, iOS 27.0, three pages opened and turned both ways: 0.7 to 0.8 s each, where the same turns took 60.3 to 60.5 s; `type --into` on the turned page verified. On an iOS 26.5 Simulator the new `device_live::a_device_turns_without_waiting_for_a_page_safari_opened_to_go_idle` passed with the old runner too, so it did not reproduce the wait there; D78's `landscape_turns_an_app_that_can_turn_and_portrait_turns_it_back` and `a_tap_lands_in_an_upright_app_on_a_device_turned_on_its_side` pass with the new turn.
+
+**Limits.** Not run on a physical iPhone or iPad. Another call that XCTest makes wait for an idle app was not looked for.

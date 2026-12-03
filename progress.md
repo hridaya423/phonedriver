@@ -8506,6 +8506,46 @@ Seen, not fixed:
 **Tests on the final code.** win-pc: `watchphone::`, `secret_property::`, `farm::every_command`, `app_scope::` 47 passed, lib `watchphone::` 6 passed, clippy `--workspace --all-targets -D warnings` clean. Mac mini: `watchphone::` 13 passed, lib 6 passed, clippy clean. No whole run after 58645735's.
 - 01:04 merge: watchphone (bab190c3, D785-D787: app-to-front arms under an app scope and re-arms on slow guests; Honor X8 gate met) into v0.2.0; whole runs taken together with the next merge (hunt-android r3).
 
+## 2026-12-03 roaming, batch 1: one device however it is connected (#11 item 1; branch v5/roaming from v0.2.0)
+
+**Measured first (API 37 emulator, win-pc).** `emulator-5558` and `127.0.0.1:5559` report the same `ro.serialno` (`EMULATOR37X2X13X0`, shared by every emulator of that version) and boot id. `adb disconnect` ends a plain shell child; a child started under `setsid` survives and keeps the stdin it was given.
+
+**Fault found in v0.2.0.** `one_per_phone` folded address connections by serial alone, so two different emulators reached by `adb connect` were listed as one.
+
+**Red.** `cargo test --locked -p phonedriver --test all -- roaming::` on win-pc before the change: 5 failed, 3 passed, among them `two_emulators_with_one_serial_reached_by_address_stay_two` (`left: ["android:127.0.0.1:5555"]`).
+
+**Green.** `-- roaming:: adb_source::` 23 passed; `-p phonedriver -p phonedriver-android --lib` 416 and 206 passed; clippy `--workspace --all-targets -D warnings` clean.
+
+**Live**, emulator-5566 (Pixel_API_37_d) and `adb connect 127.0.0.1:5567`: `devices` one line, `android:emulator-5566 is also connected as 127.0.0.1:5567`; `--device android:127.0.0.1:5567 snapshot` answered as `device android:emulator-5566`, and `--device emulator-5566 snapshot` continued the same session. Disconnected, released, daemon stopped, lock released.
+
+## 2026-12-03 roaming, batch 2: a session follows the phone to its other connection (#11 items 2 to 5; branch v5/roaming)
+
+**Measured first (API 37 emulator, win-pc).** `adb disconnect` ends the agent with the shell it was started from (SIGHUP to the process group); a child under `setsid` survives. So the agent is started under `setsid`, kept 10 s after a connection that went without a `bye`, and reattached (D820).
+
+**Red.** `cargo test --locked -p phonedriver --test all -- roaming::` with `carry` and `follow` taken out: 3 failed. Later, each before its fix: a blinked connection answered a plain `disconnected` for a tap already sent; `a_wait_whose_connection_goes_while_nothing_moves_moves_at_once` took 30 s; `-p phonedriver-android --lib control::` `a_request_after_the_agents_side_ended_fails_at_once...` `left: 30s, right: 0ns`; `a_call_over_a_connection_that_stops_answering_is_carried_over_the_other` and `a_connect_gives_up_a_connection_that_stopped_answering_for_one_that_answers` failed.
+
+**Faults found live, fixed.** (1) A lane's screenshot after a move timed out on `waiting for the first video frame`, three of three: the hidden display's codec had given its header to the first video stream. A new encoder per later stream; four screenshots looked at after, and one after 60 moves. (2) A tap's settle ran 30.4 s after its connection went (`phases.settle` 30435), and a `wait` with a 30 s limit took 60.4 s to move: a request written after the control stream ended waited for no one, and `wait` slept to its limit. (3) Taps answered a plain `disconnected` after another lane had moved: `over` was remembered by phone, not by lane. (4) A silent stall hung calls past 150 s, three of three (D823).
+
+**Gate on the emulator** (final binary, emulator-5570 `Pixel_API_37_e` and `adb connect 127.0.0.1:5571`; testbed sha256 `378ba11a5fab` at start and end). A script cut the connection in use during each call, by `adb -s emulator-5570 reconnect` or `adb disconnect 127.0.0.1:5571`: 40 cuts, 20 each way; 36 landed while the call ran. Session `default` on the testbed, lane `+a` on Settings, refs taken once before the cuts.
+
+| call | without a cut, median | cut: ok / said may have landed | extra median | extra worst | guest load |
+|---|---|---|---|---|---|
+| tap `@e9` | 2.02 s | 5 / 5 | +0.40 s (cut during: +0.29) | +1.6 s | 2.7 to 4.2 |
+| wait for a text (from the text's appearing) | 4.73 s | 10 / 0 | +0.08 s | +1.2 s | 4.2 to 10.3 |
+| type `--into @e32 --append` | 1.90 s | 5 / 5 | +2.11 s | +7.9 s | 5.9 to 8.5 |
+| snapshot | 0.24 s | 10 / 0 | +2.06 s | +2.7 s | 8.5 to 8.2 |
+
+Every tap and every typed string is in the testbed's `PUTB` log exactly once, the refused ones included. The lane's `@e1` resolved after every block, a `--session other` call right after a cut was `device_busy` in each block, the agent's pid was the same from start to end. Only the first block began with the guest load under 5, so the other three rows are not timing numbers. On a quiet guest (emulator-5562, load 0.7 to 1.5, same code before D823) type was +0.17 s median, +1.6 s worst (9 of 10 cuts during the call) and snapshot +0.22 s, +0.49 s (2 of 10 during). The wait is the move's first video picture: of a 2.2 s reopen traced with temporary prints, the listing took 0 ms and the agent 16 ms.
+
+**60 cuts while idle** (emulator-5562, before D823): 120 reopens (device and lane), 0 failed, 0 hidden screens lost, the lane's screenshot and the main snapshot answered after every tenth, agent pid, 48 file descriptors, guest memory and displays unchanged.
+
+**Stall** (emulator-5570, a proxy on win-pc that stops passing bytes): idle snapshot 5.7 s, tap cut 0.3 s in 5.3 s with one tap logged, `wait` 8.2 s. Before: over 150 s each.
+
+**Not met.** Plan row #11's `about 300 ms` is met on a quiet guest only. No run on a physical phone: Wi-Fi debugging on the Honor X8 is the owner's setting. API 26 and vendor Android under `setsid`: not run.
+
+**Emulator events.** emulator-5562 stopped answering `adb shell` during a sitting (about 30 cuts and idle after), restarted with `pdv2 emu restart` at 04:11 on 2026-12-03 (its saved logcat is empty); the same blocks and the 60 cuts ran on it afterwards. Git Bash on win-pc twice failed to fork during a sitting (`errno 27`, once `tr: File too large`); one orphaned `adb connect` of mine was ended by pid.
+
+**Not built.** Starting the agent ahead of the first call (D824, with the connect times).
 
 ## 2026-12-02: `hunt-android` round 3, fix 5: request paths after a password field (D775)
 
@@ -8988,6 +9028,30 @@ On `Pixel_API_28` (held slot emulator-5570, restored to `Pixel_API_37_e` after),
 **Not proven.** A GitHub runner building the jar (nothing pushed); the arm agents on a device; API 29 to 36.
 - 05:55 merge: compose-source (e00c42d7, D864-D873: Compose file:line through a JVMTI agent and ComposeReader after launch --source; NDK optional; API 26-28 refused; snapshot --source skips the Metro probe for a known native app) into v0.2.0; whole runs win-pc and mini green (cli 1575/1600 passed, 0 failed), clippy, fmt, sdk.
 
+## 2026-12-03 roaming: merged with v0.2.0 (hunt-android rounds 3 and 4, ci2, compose source and others)
+
+**Where the merge met this work.** D780 had fixed the 30 s wait of a request made after the control stream ended, the same race batch 2 found; its code and test are kept. D740 and D741 answer a drop under a `type` or an action. Merged as they stood, 4 tests failed: three taps got D741's `interrupted` before the roaming code could run an unsent tap again or name the move, and a screenshot that reconnects mid-call found its old connection still held by the stall watcher. Two tests added for the meeting; red `--test all -- roaming:: daemon::a_screenshot_whose_stream_was_gone` 16 passed, 5 failed; green 21 passed. The actor now treats `interrupted` as a lost connection (run again when nothing was sent, else the move added to the message), never lets go of a connection opened since the drop (that would say goodbye and end a lane's screen), and the stall watcher holds the device weakly (D821).
+
+**Whole runs** (tree 27a3bf39). win-pc: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: 427, 1594 (69 ignored), 231, 23 (39 ignored), 447, 7, 35, 33 passed, 0 failed; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `PROPTEST_CASES=60 --test all guard_property::` 16 passed; `packaging/sdk/generate.mjs --check` rc 0. Mac mini: `-p phonedriver-android --lib` 236 passed (the 5 more than win-pc are unix-only), `--test all -- roaming:: adb_source:: daemon::a_screenshot_whose` 36 passed, clippy clean. `cargo fmt --all --check` clean.
+
+**Live on the merged binary** (emulator-5558 `Pixel_API_37_b` and `adb connect 127.0.0.1:5559`; testbed sha256 `378ba11a5fab` at start and end; the connection in use cut during each call as in batch 2): 40 cuts.
+
+| call | without a cut, median | with a cut | extra median | extra worst | guest load |
+|---|---|---|---|---|---|
+| tap `@e9` | 1.70 s | 2 ok (the call had ended), 8 `interrupted` naming the move | +0.61 s | +1.4 s | 3.1 to 4.5 |
+| type `--into @e32 --append` | 1.39 s | 10 ok, `the field already held the text` | +0.06 s | +2.1 s | 4.5 to 6.1 |
+| snapshot | 0.05 s | 10 ok | +0.21 s | +1.0 s | 5.4 to 3.3 |
+| wait for a text (from the text's appearing) | 2.60 s | 9 ok; 1 not counted (below) | +0.13 s | +0.5 s | 3.3 to 9.0 |
+
+Every tap and typed string is in the testbed's `PUTB` log exactly once. The lane's `@e1` resolved after each block, another session was refused after a cut in each block, the agent's pid held through each of the two runs, 0 `stopped answering`, 0 `not opened`. Only the tap block began and ended under load 5. One `wait` row is the script's fault: the previous row's extra cut left adb without the emulator when the script switched the testbed's tab, so the wait ended at once.
+
+**Not proven on a physical phone.** For the Honor X8, with its owner: (1) the phone on USB to the computer running phonedriver, both on one Wi-Fi; (2) the owner turns on Developer options > Wireless debugging and pairs the computer, or allows `phonedriver untether --device android:<serial>` (`adb tcpip 5555`, until a reboot); (3) the owner says whether the testbed app may be installed, else Settings is used; the screen stays unlocked. Then: `phonedriver devices` (one line, `also connected as`); `--device android:<serial> snapshot`; `--device android:<serial>+a launch com.android.settings`; `--device android:<serial> wait "<text>" --timeout 60000` while the owner pulls the cable; `tap @eN`; `--session other press home` (must be refused); `--device android:<serial>+a snapshot`; `adb -s <ip>:<port> shell pgrep -f dev.phonedriver.agent` (same pid); cable back; then the owner turns Wi-Fi off once during a call to see D823 on a real link. Open there: whether MagicOS lets a `setsid` agent live through an unplug, and whether Wi-Fi power saving makes a healthy link look silent for 3 s.
+
+**iOS: design only, nothing built or run.** An iPhone is already one entry by UDID, the cable preferred (`transport::with_network`). Moving would need `PhysicalSource` to answer `over`, `can_move` and `stalled` (the cable's usbmuxd entry beside the Bonjour browse, which `keeps_browse` already restarts when a cable comes off); the actor's `follow` and `carry` would apply as they are. Not known without the owner's hands: whether the XCTest runner's session lives through a cable pull, or has to be started again. One thing to decide first: on a Mac the runner's traffic over Wi-Fi is not encrypted (D106), so a move must not silently take `--secret` text from the cable to the network. Owner's steps for the measurement: `ios wifi on` with the cable in, a session running, pull the cable mid-call, plug it back.
+
+
+**Stall again on the merged binary** (the stall watcher changed in the merge), through the same proxy. emulator-5562: idle snapshot 5.68 s; tap stalled 0.3 s in 5.34 s, `interrupted` naming the move, one tap logged; a stalled `wait` 21.9 to 33.9 s. That last number is this emulator: on it the pre-merge binary (3da2d46e) took 30.7 s (reopen 10.2 s) and the merged one 33.9 s (10.3 s) in one sitting, the guest load rising from 5 to 13 with `android.hardware.sensors-service.multihal` at 105% CPU. On emulator-5558 in one sitting, old and merged in turn, loads 0.6 to 2.8: `wait` 7.16, 7.36 s old and 7.14, 8.17 s merged, reopen 0.68 to 0.95 s, the same agent pid throughout, the stall given up at 6.1 s from the call's start (4.6 s after the bytes stopped).
+
 
 ## 2026-12-03: `ci2`, the SDK start bound asked for again (D699)
 
@@ -9095,6 +9159,16 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 - **Whole run** on `50082162` (v0.2.0 `a2d82d55` merged): win-pc, the four packages with `--test-threads=4`: 2790 passed, 0 failed, 110 ignored; `clippy --locked --workspace --all-targets -D warnings` exit 0; `cargo fmt --all --check` clean.
 - **After merging v0.2.0 `7e678052`** (D855, D887; conflicts in the changelog and docs alone), `f70a0125`: clippy of the workspace exit 0, fmt clean, `-p phonedriver-android` 260 passed, 0 failed, 40 ignored, `--test all daemon:: ghost:: faults::` 442 passed, 0 failed. The whole run was not repeated on this tree.
 - **Linux** not run: nothing changed here depends on the host.
+
+## 2026-12-03: `roaming` (#11), one allow reaches the device once (D825), and secrets on a move (D826)
+
+- **Merged** v0.2.0 `0f6b1345` into `v5/roaming` as `1a3380b5`, both sides kept in the changelog, this file and `verify-approval-guard`.
+- **The hole was real.** Red on win-pc: `--test all guard_property::an_allow_reaches` failed 26 of 36 cases (up to 5 taps under one `once`: a rerun `launch --restart`, one run again over the other connection, and an order tapping a button that came back), and the replay of an exposed run tapped `Place order` twice under one `Allow` when a Simulator seemed to drop it.
+- **Green** after the fix, win-pc: `--test all -- --test-threads=4 guard:: guard_property:: replay:: roaming:: expect:: daemon:: secret` 665 passed, 0 failed, 3 ignored; `PROPTEST_CASES=60 --test all guard_property::` 17 passed (1401 s).
+- **Breaks** (`verify-approval-guard/breaks.py`, win-pc): B11 and B12 each failed the new case (16 passed, 1 failed); B1 failed 3 of 17.
+- **Not proven** on a device: no guarded button was tapped on an emulator, and the Simulator resend is proven on the fake.
+- **D826** is a design decision. Nothing was built on iOS.
+
 - hunt-android round 5 merged (0f6b1345): win-pc whole run 2790 passed, 4 failed (files:: push/pull, all four at once under load); rerun of files:: and profiles:: on the same tree 26/26; clippy clean. hunt-android's own whole run 2790/0.
 
 
@@ -9142,3 +9216,21 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 - **A crash claimed twice by `open`:** reproduced, 4 of 4 with the push, 0 of 4 without. Fixed (D911): test `faults::a_pushed_crash_the_tap_named_is_not_claimed_by_the_link_opened_next` red then green; live 4 of 4 clean with the push on and off.
 - **13 s on a link that crashes its app at start:** reproduced, 11 to 13 s with the push on and off. Fixed (D912): test `faults::a_link_whose_app_crashes_as_it_starts_is_not_waited_for_to_draw` red then green; live 3.0 s, 3 of 3 each way; a good link to a force-stopped app 1.7 to 2.4 s.
 - **31 s under `am monitor`:** reproduced (the tap answered `device disconnected` after 30.7 s). Not phonedriver's: the guest's watchdog logged `Blocked in monitor com.android.server.am.ActivityManagerService` for 66 s and restarted the system server, and with no phonedriver agent running, `am monitor` holding a crash left the window and activity dumps unanswered and the system server was restarted again. Nothing changed.
+
+## 2026-12-03: hunt-ios round 19 (D879, D880, D881, D886 on iOS, D747's bounds)
+
+**D879, the first touch near the top.** A touch in the top 200 points asked the XCTest runner whether a banner covered it, and the first one of a session started the runner. simio's hit test answers it now. iOS 27.0 Simulator, `tap` at 200,130 in 10 fresh sessions each: median 6.25 s (5.92 to 7.33, `still animating after ~6 s`) before, 0.63 s (0.62 to 0.70) after, no runner. A tap that raises the keyboard still starts the runner to read the keyboard (7.42 s against 6.44 s). Banner pushed 1, 4, 6.8, 7.2, 7.4, 7.6, 7.7, 7.8 and 7.9 s before a tap under it: the app got each; 7.5 s was swallowed (once more in one of two reruns). `cargo test --locked -p phonedriver-ios --lib banner` on the mini, 4 red then green.
+
+**D880, banners in `replay --screens` on a Simulator.** `overlays` names the banner's band. Live, iOS 27.0: three testbed steps with a banner pushed during the replay stopped the old build and matched on this one; two steps in Safari held sideways matched with a banner up (screenshot checked). `--lib banner` red then green for the band, no banner, and the sideways point.
+
+**D886 on iOS.** `clear` of a field under the keyboard was already hidden-first there (D852). Two bars still took the tap: the suggestions on the keys (`clear` took a suggestion into the focused field) and Safari's form bar. The keyboard now reaches from the top of its `inputView`; `type --into` and `clear` hide the keyboard for a field under it or a bar on it, and refuse a field under a bar that stays. `--test all daemon::a_field_under_*` and `map::tests::the_keyboard_window_reaches_up_over_its_bar_of_suggestions` red then green on win-pc. Live, iOS 27.0, a local page: 16 of 16 calls changed only the field named. A first version keyed on `SystemInputAssistantView` missed the bar in 3 of 5 live calls: that identifier read `inputAssistantView` in another dump.
+
+**D881, turning in Safari.** Found while checking D880 sideways: `press landscape` after `open` took 60.4 s, also on the build this round started from. 0.7 to 0.8 s now, live on iOS 27.0. The new live test passes with the old runner on iOS 26.5, so it did not reproduce there.
+
+**D747's bounds** (orchestrator's item, `0a7cd534`). The test now counts that the silent device is asked once, and bounds the calls at 20 s. Red on the mini with the listing made to read it a second time (two asks in the log).
+
+**Whole run, win-pc** (tree f13a7cfb, `--test-threads=4`, packages `phonedriver`, `-core`, `-android`, `-video`, `-ios`, 08:00:57 to 08:10:51): 3,159 passed, 0 failed, 114 ignored; `clippy --workspace --all-targets -D warnings` clean. The D747 test ran 50 times in a loop beside it: 50 of 50 passed, plain `devices` 7.047 to 7.091 s with system handles at 16.7M.
+
+**Whole run, Mac mini** (head fbfaee30, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios`): 2,421 passed, 0 failed, 124 ignored, `secret_property` and `guard_property` among them; `clippy --workspace --all-targets -D warnings` clean; `e2e_ios::` on a Simulator 18 of 18. The two daemons and temporary homes the e2e run left were stopped and removed by PID and path.
+- **Whole run** on `7a28ae2b` (v0.2.0 `d30b06bd` merged, with `1a3380b5`'s and `564c6dc9`'s merges before it): win-pc after its reboot, `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video -- --test-threads=4` 2825 passed, 0 failed, 110 ignored; `-p phonedriver-ios` 356 passed, 0 failed, 4 ignored; `clippy --locked --workspace --all-targets -- -D warnings` exit 0; `cargo fmt --all --check` clean. The Mac mini and Linux were not run on this tree.
+- **Emulators.** Before the reboot no emulator would start: `dwm.exe` restarted at 07:18:10 win-pc time, and the shell a `pdemu*` task started after it stayed at one thread and no CPU. `emulator-5570` had exited at 05:39 after `Failed to import external memory`. The reboot and the five restarts over ssh were the orchestrator's.

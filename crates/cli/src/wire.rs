@@ -555,6 +555,12 @@ pub struct DeviceEntry {
     /// Why the device was asked about itself and gave nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_answering: Option<String>,
+    /// The connection the device is driven over, when that is not the one its id names (decision D818).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<String>,
+    /// The device's other connections that are listed now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -611,7 +617,7 @@ pub struct Part {
     pub data_b64: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct ScreenshotParams {
     #[serde(default)]
     pub inline: bool,
@@ -659,7 +665,7 @@ pub struct Common {
     pub display: phonedriver_core::device::DisplayMode,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct SnapshotParams {
     #[serde(default)]
     pub diff: bool,
@@ -692,7 +698,7 @@ pub struct SnapshotParams {
 }
 
 /// The file and line in the app's code that made one element (`docs/protocol.md`, `where`; decision D332).
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct WhereParams {
     pub target: Target,
     pub folder: Option<std::path::PathBuf>,
@@ -701,12 +707,12 @@ pub struct WhereParams {
 #[derive(Debug, Deserialize)]
 pub struct AppsParams {}
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct ClipboardParams {
     pub set: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct AppParams {
     pub action: String,
     pub app: Option<String>,
@@ -720,7 +726,7 @@ pub struct AppParams {
 }
 
 /// `save` or `rewind` a checkpoint of one app's data, or `list` or `rm` the device's checkpoints (decision D160).
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct CheckpointParams {
     pub action: String,
     pub name: Option<String>,
@@ -736,21 +742,21 @@ pub enum RecordAction {
 
 /// A recording of the screen to an MP4 file (`docs/protocol.md`, `record`). `path` is absolute, and only for a
 /// start; without it the file goes under the daemon's `tmp`.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct RecordParams {
     pub action: RecordAction,
     pub path: Option<std::path::PathBuf>,
 }
 
 /// An installed app, as `build` (`docs/protocol.md`) and `memory` name it.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct BuildParams {
     pub app: String,
 }
 
 /// The session's steps (`docs/protocol.md`, `journal`): taken out, read in place with `keep`, or the first `drop` of them
 /// removed once the client has stored them.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct JournalParams {
     #[serde(default)]
     pub keep: bool,
@@ -760,7 +766,7 @@ pub struct JournalParams {
 /// `teach` (decision D229): watch a person show a flow on the device and answer, when it ends, with its steps in
 /// the form `journal` gives them. `stop` ends the teaching on the device from any session; `discard` with it drops
 /// what was taught.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct TeachParams {
     #[serde(default)]
     pub stop: bool,
@@ -781,7 +787,7 @@ pub struct TeachParams {
 }
 
 /// An app's recent log lines (`docs/protocol.md`, `logs`). `app` defaults to the one in front.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct LogsParams {
     pub app: Option<String>,
     pub grep: Option<String>,
@@ -801,7 +807,7 @@ pub struct LogsParams {
 }
 
 /// The notifications the device shows (`docs/protocol.md`, `notifications`).
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct NotificationsParams {
     pub app: Option<String>,
     /// The newest ones to list; default 20.
@@ -810,7 +816,7 @@ pub struct NotificationsParams {
 
 /// An app's routes: the links it answers and the entry points it has; with `fuzz` each link gets a fixed list of
 /// awkward inputs, one at a time, and a crash is tied to the input that caused it.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct RoutesParams {
     pub app: Option<String>,
     #[serde(default)]
@@ -819,7 +825,7 @@ pub struct RoutesParams {
 
 /// An app's battery cost: with `begin` the counters now are kept; without it the cost since them, or, with no
 /// baseline, over `idle_s` seconds with the app sent home.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct DrainParams {
     pub app: Option<String>,
     #[serde(default)]
@@ -828,7 +834,7 @@ pub struct DrainParams {
 }
 
 /// What an app changed on disk: with `begin` the data now is kept as the baseline, without it the changes since.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct StorageParams {
     pub app: Option<String>,
     #[serde(default)]
@@ -836,7 +842,7 @@ pub struct StorageParams {
 }
 
 /// The web page in front, whole (`docs/protocol.md`, `page`).
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct PageParams {
     pub grep: Option<String>,
     /// Print everything, however long.
@@ -853,13 +859,13 @@ pub enum DemoAction {
 
 /// A clean screen for a recording (decision D315): `on` dresses the status bar, `off` puts back what it changed,
 /// neither says which it is.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct DemoParams {
     pub action: Option<DemoAction>,
 }
 
 /// A moment of the run marked for `store-shots` (decision D471): the steps keep it as a `shot` step.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct MarkParams {
     pub name: String,
 }
@@ -867,7 +873,7 @@ pub struct MarkParams {
 /// The environment a run depends on (decision D465): no `action` says what is pinned, `set` pins `values` (a
 /// key and its value each; `demo` is `on` or `off`), `restore` puts back what was pinned. A `scoped` pin is one a
 /// replay made for its own run; `restore` with `scoped` puts back only such a pin.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct EnvParams {
     pub action: Option<EnvAction>,
     #[serde(default)]
@@ -878,7 +884,7 @@ pub struct EnvParams {
 
 /// `profile` (decision D615): `new` gives a lane an Android user of its own and installs `apps` into it, `rm` removes
 /// it. A `scoped` one is a replay's own, which goes when the replay's connection does.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct ProfileParams {
     pub action: ProfileAction,
     #[serde(default)]
@@ -906,7 +912,7 @@ pub enum EnvAction {
 /// A system setting by key (`docs/protocol.md`, `setting`): `find` searches (`a|b` for several searches), `key`
 /// reads, `key` with `value` writes, `values` writes several, `open` shows the settings screen with that key,
 /// `restore` puts back what the writes replaced.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct SettingParams {
     pub find: Option<String>,
     pub key: Option<String>,
@@ -925,7 +931,7 @@ pub struct SettingParams {
 
 /// What an emulator's camera shows (decision D480): `qr` text drawn as a QR code, `image_b64` a PNG, or `clear` for
 /// nothing. `from` is the device whose screenshot `image_b64` is, kept in the saved step so a scene can name it.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct CameraParams {
     pub qr: Option<String>,
     pub image_b64: Option<String>,
@@ -936,7 +942,7 @@ pub struct CameraParams {
 
 /// Where the device is (decision D485): `at` a place (`37.77,-122.41`), `route` places joined by `;` or the text of a
 /// GPX file to walk at `speed` meters a second, or `clear` to let the device find its own place again.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct LocationParams {
     pub at: Option<String>,
     pub route: Option<String>,
@@ -947,7 +953,7 @@ pub struct LocationParams {
 
 /// `network` with no `profile` prints the device's networks; a `profile` (`offline`, `2g`, `3g`, `lte`, `lossy`)
 /// puts the device on that one and `clear` puts the network back (decision D488).
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct NetworkParams {
     pub profile: Option<String>,
     #[serde(default)]
@@ -956,7 +962,7 @@ pub struct NetworkParams {
 
 /// `listen` records what the device plays for `seconds` (default 3, at most 30) and says what it heard; `wav` also
 /// returns the recording (decision D490).
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct ListenParams {
     pub seconds: Option<f64>,
     #[serde(default)]
@@ -968,7 +974,7 @@ pub struct ListenParams {
 }
 
 /// `posture` puts a foldable emulator's hinge in `state`: `folded`, `half` or `open` (decision D489).
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct PostureParams {
     pub state: String,
 }
@@ -977,7 +983,7 @@ pub struct PostureParams {
 /// `pull` a path under the device's Download, Pictures or DCIM, `list` one of those folders or a folder under one,
 /// and a call with none of them lists all three. `folder` is the one folder the person allowed, from the client's
 /// `PHONEDRIVER_FILES`.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct FilesParams {
     pub folder: Option<std::path::PathBuf>,
     pub push: Option<String>,
@@ -994,7 +1000,7 @@ pub struct FilesParams {
 }
 
 /// What `beam` reads from the device it takes from (decision D712).
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct BeamReadParams {
     pub what: BeamRead,
 }
@@ -1012,7 +1018,7 @@ pub enum BeamRead {
     Close,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct FindParams {
     pub text: String,
     pub role: Option<Role>,
@@ -1138,7 +1144,7 @@ fn yes() -> bool {
 pub const MAX_TIME_LIMIT_S: u64 = 600;
 
 /// Run a command in the device's shell (`docs/protocol.md`, `shell`). The command may be a secret, so `Debug` omits it.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct ShellParams {
     pub command: String,
     #[serde(default = "yes")]
@@ -1174,7 +1180,7 @@ pub struct ShellResult {
     pub action: Option<ActionResult>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct WaitParams {
     pub condition: WaitCondition,
     pub timeout_ms: Option<u64>,
@@ -1332,7 +1338,7 @@ impl Step {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct BatchParams {
     pub steps: Vec<serde_json::Value>,
     /// Only `Autonomous` counts in a batch: a human approves one tap at a time.
@@ -1402,7 +1408,7 @@ pub fn device_line_at(text: &str) -> Option<usize> {
 
 /// What a person does on the screen of a phone they took over on the live page (decision D172). A touch's points are
 /// fractions of the screen's width and height, so the page need not know the device's size in points.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PersonInput {
     /// One finger: `[x, y, t_ms]` from the moment it went down. Two points at one place are a tap.
