@@ -542,6 +542,10 @@ impl Device for ScopedDevice {
         self.inner.page(Some(&AppId(approved))).await
     }
 
+    async fn compose_changes(&self) -> Option<String> {
+        self.inner.compose_changes().await
+    }
+
     async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
         if !self.scope.allows(&app.0) {
             return Err(refused(format!(

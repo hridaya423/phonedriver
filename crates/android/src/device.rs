@@ -1170,6 +1170,10 @@ impl Device for AndroidDevice {
         crate::compose::launch(&self.adb, &self.serial, app).await
     }
 
+    async fn compose_changes(&self) -> Option<String> {
+        crate::compose::changes(&self.adb, &self.serial).await
+    }
+
     async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
         self.main_user_only("reading source lines")?;
         crate::flutter::sight(&self.adb, &self.serial, app).await

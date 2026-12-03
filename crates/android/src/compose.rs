@@ -3,7 +3,7 @@
 //! process before its first composition; the reader sends each composition group's `sourceInformation` and box, and
 //! this module turns them into the calls of the app's own code.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read as _;
 
 use phonedriver_core::device::{AppId, Result};
@@ -111,6 +111,8 @@ struct Info {
     name: Option<String>,
     /// The 1-based line of each call the group makes, in call order, and whether it repeats (a call in a loop).
     lines: Vec<(Option<u32>, bool)>,
+    /// Where each call starts in its file and how long it is, in characters.
+    reach: Vec<Option<(u32, u32)>>,
     file: Option<String>,
     hash: Option<String>,
 }
@@ -144,7 +146,7 @@ fn info(s: &str) -> Option<Info> {
         }
         i += 1;
     }
-    let mut lines = Vec::new();
+    let (mut lines, mut reach) = (Vec::new(), Vec::new());
     if b.get(i) != Some(&b':') {
         while i < b.len() && b[i] != b':' {
             let repeats = b[i] == b'*';
@@ -154,10 +156,14 @@ fn info(s: &str) -> Option<Info> {
             let at = i + s[i..].find('@')?;
             let line = s[i..at].parse::<u32>().ok().map(|l| l + 1);
             i = at + 1 + s[at + 1..].find([',', ':']).unwrap_or(s.len() - at - 1);
+            let span = s[at + 1..i]
+                .split_once('L')
+                .and_then(|(o, l)| Some((o.parse().ok()?, l.parse().ok()?)));
             if b.get(i) == Some(&b',') {
                 i += 1;
             }
             lines.push((line, repeats));
+            reach.push(span);
         }
     }
     let (file, hash) = s
@@ -168,6 +174,7 @@ fn info(s: &str) -> Option<Info> {
         call,
         name,
         lines,
+        reach,
         file: Some(file.to_string()).filter(|f| !f.is_empty()),
         hash: Some(hash.to_string()).filter(|h| !h.is_empty()),
     })
@@ -177,14 +184,15 @@ impl Info {
     /// The line of the call at `index` among this group's calls; calls past the list repeat from the first
     /// repeating one, as `SourceInformationContext.sourceLocation` reads them.
     fn line_of(&self, index: usize) -> Option<u32> {
+        self.lines.get(self.entry(index))?.0
+    }
+
+    fn entry(&self, index: usize) -> usize {
         let n = self.lines.len();
-        let mut at = index;
-        if at >= n
-            && let Some(rep) = self.lines.iter().position(|l| l.1)
-        {
-            at = (index - rep) % (n - rep) + rep;
+        match self.lines.iter().position(|l| l.1) {
+            Some(rep) if index >= n => (index - rep) % (n - rep) + rep,
+            _ => index,
         }
-        self.lines.get(at)?.0
     }
 }
 
@@ -208,6 +216,10 @@ struct Group {
     unsure: bool,
     /// The file it would take from the groups above it cannot be told, for the same reason.
     fileless: bool,
+    /// The repair put it here.
+    moved: bool,
+    /// The repair took a group out of its list or put one in.
+    touched: bool,
 }
 
 type Edges = [f32; 4];
@@ -253,7 +265,8 @@ fn spans(groups: &[Group]) -> Vec<Option<(u32, u32)>> {
 /// inline lambda's made-up group (decision D900): `Early head` came after the `Early tail` drawn below it, and an `if`
 /// branch in a `Column` landed beside the `Column` content. Each such group goes back by its slot: into the made-up
 /// group whose slots surround it, after the entry before it. One at the edge of a made-up group may belong inside or
-/// beside it; then its line, the lines that depend on its place, and the file it would take are not given.
+/// beside it; then its line, the lines that depend on its place, and the file it would take are not given. The edge is
+/// judged by the nearest groups that stayed, since the ones moved before it may sit at the same edge.
 fn repair(groups: &mut [Group]) {
     let span = spans(groups);
     let start = |i: usize| span[i].map(|s| s.0);
@@ -283,6 +296,7 @@ fn repair(groups: &mut [Group]) {
             .map(|p| *p.0)
             .collect();
         groups[owner].kids = kept;
+        groups[owner].touched = true;
         for x in moved {
             put(groups, &span, owner, x);
         }
@@ -293,25 +307,28 @@ fn put(groups: &mut [Group], span: &[Option<(u32, u32)>], mut owner: usize, x: u
     let Some((s, _)) = span[x] else {
         return;
     };
-    let (kids, pred, next) = loop {
+    let (kids, pred) = loop {
         let kids = groups[owner].kids.clone();
         let pred = kids.iter().rposition(|&k| span[k].is_some_and(|p| p.0 < s));
-        let next = kids.iter().position(|&k| span[k].is_some_and(|p| p.0 > s));
         match pred.map(|i| kids[i]) {
             Some(p) if groups[p].slot == Slot::Marker && span[p].is_some_and(|sp| sp.1 > s) => {
                 owner = p;
             }
-            _ => break (kids, pred, next),
+            _ => break (kids, pred),
         }
     };
     let at = pred.map_or(0, |i| i + 1);
     groups[owner].kids.insert(at, x);
+    groups[owner].touched = true;
+    groups[x].moved = true;
+    let pred = kids[..at].iter().rposition(|&k| !groups[k].moved);
+    let next = (at..kids.len()).find(|&i| !groups[kids[i]].moved);
     let is_marker: Vec<bool> = kids
         .iter()
         .map(|&k| groups[k].slot == Slot::Marker)
         .collect();
     let marker = |i: Option<usize>| i.is_some_and(|i| is_marker[i]);
-    let calls_between = kids[at..next.unwrap_or(kids.len())]
+    let calls_between = kids[pred.map_or(0, |i| i + 1)..next.unwrap_or(kids.len())]
         .iter()
         .any(|&k| span[k].is_none() && call(&groups[k]));
     if !(marker(pred) || marker(next) || calls_between) {
@@ -360,6 +377,170 @@ fn file_of(groups: &[Group], parents: &[Option<usize>], at: usize) -> Option<(St
         place = parents[i];
     }
     None
+}
+
+/// A real group that carries no source information of its own: a `key`, a node, a node's content.
+fn bare(g: &Group) -> bool {
+    g.info.is_none() && g.slot != Slot::Marker
+}
+
+/// For each group, the group whose source information lists its call, its place among those calls, and each group's
+/// calls in order. A bare group lists nothing: the calls under it are in the list of the group above it, where the
+/// code that runs them is.
+type Listed = (Vec<Option<usize>>, Vec<Option<usize>>, Vec<Vec<usize>>);
+
+fn listed(groups: &[Group]) -> Listed {
+    let n = groups.len();
+    let (mut owner, mut index, mut calls) = (vec![None; n], vec![None; n], vec![Vec::new(); n]);
+    for p in (0..n).filter(|&p| groups[p].info.is_some()) {
+        let mut todo: Vec<usize> = groups[p].kids.iter().rev().copied().collect();
+        while let Some(k) = todo.pop() {
+            owner[k] = Some(p);
+            if bare(&groups[k]) {
+                todo.extend(groups[k].kids.iter().rev());
+            } else if call(&groups[k]) {
+                index[k] = Some(calls[p].len());
+                calls[p].push(k);
+            }
+        }
+    }
+    (owner, index, calls)
+}
+
+/// Whether a group's calls no longer match the calls its source information lists (decision D904). Compose drops an
+/// inline call's made-up group once a recomposition takes the last group out of it, and never makes it again, so the
+/// calls after it would take the line of the call before them. A list with a loop repeats from its first repeating
+/// call: there the count must close whole rounds, each place in the round must hold one widget, and the repair must
+/// not have changed the list.
+fn lossy(groups: &[Group], calls: &[usize], p: usize) -> bool {
+    let Some(info) = groups[p].info.as_ref().filter(|f| !f.lines.is_empty()) else {
+        return false;
+    };
+    let (m, n) = (calls.len(), info.lines.len());
+    let Some(r) = info.lines.iter().position(|l| l.1) else {
+        return m != n;
+    };
+    let name = |k: usize| groups[k].info.as_ref().map(|f| &f.name);
+    groups[p].touched
+        || m < r
+        || (m - r) % (n - r) != 0
+        || (n..m).any(|j| name(calls[j]) != name(calls[(j - r) % (n - r) + r]))
+}
+
+/// The file and package hash a group's calls are in, when the groups above it tell it for certain (decision D904).
+/// Compose files a group a recomposition adds in the list of the nearest real group, before the entry that holds the
+/// group it follows, or first when it follows none. So a group out of place was put back by the repair, and the groups
+/// before the first made-up group of a real group's list may belong in that made-up group, or in one Compose dropped:
+/// then the file is not told.
+fn file_at(
+    groups: &[Group],
+    parent: &[Option<usize>],
+    owner: &[Option<usize>],
+    lossy: &[bool],
+    at: usize,
+) -> Option<(String, String)> {
+    let mut x = at;
+    loop {
+        let g = &groups[x];
+        if g.fileless {
+            return None;
+        }
+        if let Some(f) = g.info.as_ref().filter(|f| f.file.is_some()) {
+            return Some((f.file.clone()?, f.hash.clone().unwrap_or_default()));
+        }
+        let y = parent[x]?;
+        let up = &groups[y];
+        let list = owner[x]?;
+        if g.moved && lossy[list] {
+            return None;
+        }
+        if up.slot != Slot::Marker {
+            let marker = |k: &usize| groups[*k].slot == Slot::Marker;
+            let at = up.kids.iter().position(|&k| k == x)?;
+            let leading = !up.kids[..at].iter().any(marker);
+            let later = up.kids[at..].iter().any(marker);
+            if (bare(up) && lossy[list]) || (leading && !g.moved && (later || lossy[list])) {
+                return None;
+            }
+        }
+        x = y;
+    }
+}
+
+/// Whether a group's calls take the wrong lines: its list lost calls, unless it is one loop of one call, whose calls
+/// all take that call's line.
+fn broken(groups: &[Group], lossy: &[bool], p: usize) -> bool {
+    lossy[p]
+        && !groups[p]
+            .info
+            .as_ref()
+            .is_some_and(|f| matches!(f.lines[..], [(_, true)]))
+}
+
+/// The file of a group whose place in its list Compose may have moved, told by where its calls are (decision D905).
+/// Compose only ever moves a group up, so the group is inside the call of the app's own code that it sits under. When
+/// that call's text reaches over every call of the group, and the group's lines and offsets agree with those of the
+/// other calls on screen in that file, the group is in that file.
+fn contained(
+    groups: &[Group],
+    parent: &[Option<usize>],
+    index: &[Option<usize>],
+    broken: &[bool],
+    seen: &HashMap<String, Vec<(u32, u32)>>,
+    own: &HashSet<String>,
+    at: usize,
+) -> Option<(String, String)> {
+    let info = groups[at].info.as_ref()?;
+    let mine: Vec<(u32, u32)> = info
+        .lines
+        .iter()
+        .zip(&info.reach)
+        .filter_map(|(l, r)| Some((l.0?, r.as_ref()?.0)))
+        .collect();
+    if mine.is_empty() || mine.len() != info.lines.len() {
+        return None;
+    }
+    let (mut child, mut up) = (at, parent[at]);
+    while let Some(a) = up {
+        if let Some(f) = groups[a].info.as_ref().filter(|f| f.file.is_some())
+            && let Some(hash) = f.hash.as_ref().filter(|h| own.contains(*h))
+        {
+            let j = index[child]?;
+            if broken[a] || groups[child].unsure {
+                return None;
+            }
+            let (from, len) = (*f.reach.get(f.entry(j))?)?;
+            let file = f.file.clone()?;
+            let inside = mine.iter().all(|&(_, o)| o >= from && o < from + len);
+            let fits = seen.get(&file).is_none_or(|known| {
+                mine.iter().all(|&(line, o)| {
+                    known.iter().all(|&(l, k)| {
+                        (l >= line || k + (line - l) <= o) && (l <= line || o + (l - line) <= k)
+                    })
+                })
+            });
+            return (inside && fits).then(|| (file, hash.clone()));
+        }
+        if !bare(&groups[a]) {
+            child = a;
+        }
+        up = parent[a];
+    }
+    None
+}
+
+/// Whether a group runs in the app's own code: the nearest real group above it that names its file is the app's.
+fn home(groups: &[Group], parent: &[Option<usize>], own: &HashSet<String>, at: usize) -> bool {
+    let mut x = Some(at);
+    while let Some(i) = x {
+        if let Some(f) = groups[i].info.as_ref().filter(|f| f.file.is_some())
+            && groups[i].slot != Slot::Marker
+        {
+            return f.hash.as_ref().is_some_and(|h| own.contains(h));
+        }
+        x = parent[i];
+    }
+    false
 }
 
 fn parents(groups: &[Group]) -> Vec<Option<usize>> {
@@ -428,6 +609,8 @@ pub(crate) fn made(reply: &str, own: &HashSet<String>) -> std::result::Result<Ve
             kids: Vec::new(),
             unsure: false,
             fileless: false,
+            moved: false,
+            touched: false,
         });
         stack.push(i);
     }
@@ -453,16 +636,7 @@ pub(crate) fn made(reply: &str, own: &HashSet<String>) -> std::result::Result<Ve
         }
     }
     let boxed = |i: usize| (groups[i].outer.or(outer[i]), groups[i].inner.or(inner[i]));
-    let mut index = vec![None; n];
-    for g in &groups {
-        let mut seen = 0;
-        for &k in &g.kids {
-            if call(&groups[k]) {
-                index[k] = Some(seen);
-                seen += 1;
-            }
-        }
-    }
+    let (owner, index, calls) = listed(&groups);
     let rect = |b: Edges| Rect {
         x: b[0] / density,
         y: b[1] / density,
@@ -471,27 +645,49 @@ pub(crate) fn made(reply: &str, own: &HashSet<String>) -> std::result::Result<Ve
     };
     let mut made: Vec<Made> = Vec::new();
     let mut made_at: Vec<Option<usize>> = vec![None; n];
-    for &i in &order {
-        let (Some(p), Some(at)) = (parent[i], index[i]) else {
-            continue;
-        };
-        if groups[i].unsure {
-            continue;
+    let lossy: Vec<bool> = (0..n).map(|i| lossy(&groups, &calls[i], i)).collect();
+    let broken: Vec<bool> = (0..n).map(|i| broken(&groups, &lossy, i)).collect();
+    let mut seen: HashMap<String, Vec<(u32, u32)>> = HashMap::new();
+    for f in groups.iter().filter_map(|g| g.info.as_ref()) {
+        if let (Some(file), Some(hash)) = (&f.file, &f.hash)
+            && own.contains(hash)
+        {
+            let known = seen.entry(file.clone()).or_default();
+            for (l, r) in f.lines.iter().zip(&f.reach) {
+                if let (Some(line), Some((o, _))) = (l.0, r) {
+                    known.push((line, *o));
+                }
+            }
         }
-        let Some(caller) = &groups[p].info else {
+    }
+    for &i in &order {
+        let (Some(p), Some(at)) = (owner[i], index[i]) else {
             continue;
         };
-        let (Some(line), Some((file, hash)), Some(name), (Some(b), small)) = (
-            caller.line_of(at),
-            file_of(&groups, &parent, p),
+        let (Some(name), (Some(b), small)) = (
             groups[i].info.as_ref().and_then(|f| f.name.as_deref()),
             boxed(i),
         ) else {
             continue;
         };
-        if !own.contains(&hash) || b[2] <= b[0] || b[3] <= b[1] {
+        if b[2] <= b[0] || b[3] <= b[1] {
             continue;
         }
+        let file = file_at(&groups, &parent, &owner, &lossy, p)
+            .or_else(|| contained(&groups, &parent, &index, &broken, &seen, own, p));
+        if file.as_ref().is_some_and(|f| !own.contains(&f.1)) {
+            continue;
+        }
+        let line = groups[p]
+            .info
+            .as_ref()
+            .and_then(|f| f.line_of(at))
+            .filter(|_| !groups[i].unsure && !broken[p]);
+        let (file, line, unsure) = match (file, line) {
+            (Some((file, _)), Some(line)) => (file, line, false),
+            _ if home(&groups, &parent, own, p) => (String::new(), 0, true),
+            _ => continue,
+        };
         let mut up = parent[i];
         let above = loop {
             match up {
@@ -511,10 +707,46 @@ pub(crate) fn made(reply: &str, own: &HashSet<String>) -> std::result::Result<Ve
                 .filter(|s| s[2] > s[0] && s[3] > s[1] && *s != b)
                 .map(rect),
             boxed: true,
+            unsure,
+            repeats: groups[p].info.as_ref().is_some_and(|f| {
+                f.lines
+                    .iter()
+                    .position(|l| l.1)
+                    .is_some_and(|r| f.entry(at) >= r)
+            }),
             ..Made::default()
         });
     }
     Ok(made)
+}
+
+/// How many times each app with a Compose reader has applied changes from recomposing, as `pid=count` words in pid
+/// order (decision D908); `None` when no reader answers.
+pub(crate) async fn changes(adb: &Adb, serial: &str) -> Option<String> {
+    let listed = adb
+        .shell(serial, &format!("grep -o '{SOCKET}[0-9]*' /proc/net/unix"))
+        .await
+        .ok()?
+        .stdout_text();
+    let mut pids: Vec<&str> = listed
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix(SOCKET))
+        .collect();
+    pids.sort_unstable();
+    pids.dedup();
+    let mut words = Vec::new();
+    for pid in pids {
+        let Ok(mut s) = adb.open_abstract(serial, &format!("{SOCKET}{pid}")).await else {
+            continue;
+        };
+        let mut reply = Vec::new();
+        if s.write_all(b"changes\n").await.is_ok()
+            && (&mut s).take(64).read_to_end(&mut reply).await.is_ok()
+        {
+            words.push(format!("{pid}={}", String::from_utf8_lossy(&reply).trim()));
+        }
+    }
+    (!words.is_empty()).then(|| words.join(" "))
 }
 
 /// What the reader in `app` sends now, or `None` when no reader runs there (the app was not started with
@@ -720,6 +952,121 @@ mod tests {
             .unwrap_or_else(|u| format!("{u:?}"))
     }
 
+    /// Each labelled element of a recorded stress state, scored against the line its label sits on: how many got a
+    /// line, and the wrong ones.
+    fn score(
+        reply: &str,
+        json: &str,
+        truth: &std::collections::HashMap<String, String>,
+    ) -> (usize, usize, Vec<String>) {
+        let s = Sight {
+            framework: "Compose".into(),
+            root: String::new(),
+            made: made(reply, &own(&["dev.review.stress".to_string()].into())).unwrap(),
+            note: None,
+        };
+        let json: serde_json::Value = serde_json::from_str(json).unwrap();
+        let (mut total, mut placed, mut wrong) = (0, 0, Vec::new());
+        let mut todo = vec![&json];
+        while let Some(v) = todo.pop() {
+            match v {
+                serde_json::Value::Array(a) => todo.extend(a),
+                serde_json::Value::Object(o) => {
+                    todo.extend(o.values());
+                    let (Some(label), Some(b)) =
+                        (o.get("label").and_then(|l| l.as_str()), o.get("bounds"))
+                    else {
+                        continue;
+                    };
+                    let tok: String = label.chars().take_while(|c| *c != '-').collect();
+                    let Some(want) = truth.get(&tok) else {
+                        continue;
+                    };
+                    total += 1;
+                    let f = |k: &str| b[k].as_f64().unwrap() as f32;
+                    let px = [f("x"), f("y"), f("x") + f("w"), f("y") + f("h")].map(|v| v * 2.625);
+                    if let Some((place, _)) = at(&s, px).split_once("  ") {
+                        placed += 1;
+                        if place != want {
+                            wrong.push(format!("{label} got {place} is {want}"));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        (placed, total, wrong)
+    }
+
+    fn truth(text: &str) -> std::collections::HashMap<String, String> {
+        text.lines()
+            .filter_map(|l| l.split_once(' '))
+            .map(|(t, at)| (t.to_string(), at.to_string()))
+            .collect()
+    }
+
+    /// Screens of the stress app (dev.review.stress) after recompositions, on Compose 1.9.4: an `if` in a `Column`
+    /// whose lambda's group Compose dropped (case B, D), an inline call whose group it dropped before the calls
+    /// after it (C), an inline function's branch filed in the caller's file (A).
+    #[test]
+    fn a_recomposed_screen_gives_no_line_it_cannot_tell() {
+        let truth = truth(include_str!("../tests/fixtures/compose/stress/truth.txt"));
+        let states = [
+            (
+                include_str!("../tests/fixtures/compose/stress/s00-1-3.reply"),
+                include_str!("../tests/fixtures/compose/stress/s00-1-3.json"),
+            ),
+            (
+                include_str!("../tests/fixtures/compose/stress/s01-4-48.reply"),
+                include_str!("../tests/fixtures/compose/stress/s01-4-48.json"),
+            ),
+            (
+                include_str!("../tests/fixtures/compose/stress/s06-7-243.reply"),
+                include_str!("../tests/fixtures/compose/stress/s06-7-243.json"),
+            ),
+            (
+                include_str!("../tests/fixtures/compose/stress/s11-1-399.reply"),
+                include_str!("../tests/fixtures/compose/stress/s11-1-399.json"),
+            ),
+        ];
+        let (mut placed, mut total) = (0, 0);
+        for (reply, json) in states {
+            let (p, t, wrong) = score(reply, json, &truth);
+            assert_eq!(wrong, Vec::<String>::new());
+            (placed, total) = (placed + p, total + t);
+        }
+        assert!(placed * 2 >= total, "placed {placed} of {total}");
+    }
+
+    /// Scores recorded stress states offline: `PD_STRESS=<dir of .reply and .json>` and `PD_STRESS_TRUTH=<truth.txt>`.
+    #[test]
+    #[ignore]
+    fn stress_states() {
+        let (Ok(dir), Ok(truth)) = (std::env::var("PD_STRESS"), std::env::var("PD_STRESS_TRUTH"))
+        else {
+            return;
+        };
+        let truth = self::truth(&std::fs::read_to_string(truth).unwrap());
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|f| f.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "reply"))
+            .collect();
+        files.sort();
+        let (mut placed, mut total, mut wrong) = (0, 0, 0);
+        for reply in files {
+            let text = String::from_utf8_lossy(&std::fs::read(&reply).unwrap()).into_owned();
+            let json = std::fs::read_to_string(reply.with_extension("json")).unwrap();
+            let (p, t, w) = score(&text, &json, &truth);
+            for w in &w {
+                println!("WRONG {} {w}", reply.file_stem().unwrap().to_string_lossy());
+            }
+            (placed, total, wrong) = (placed + p, total + t, wrong + w.len());
+        }
+        println!("TOTAL placed {placed} of {total}, wrong {wrong}");
+    }
+
     #[test]
     fn the_package_hash_is_the_one_the_compose_compiler_writes() {
         assert_eq!(package_hash("dev.phonedriver.testbed"), "puuhs2");
@@ -736,6 +1083,7 @@ mod tests {
                 call: true,
                 name: Some("Button".into()),
                 lines: vec![(Some(66), false), (Some(70), false)],
+                reach: vec![Some((2818, 233)), Some((3068, 743))],
                 file: Some("ComposeScreen.kt".into()),
                 hash: Some("puuhs2".into()),
             }
@@ -782,6 +1130,19 @@ mod tests {
             at(&compose, [0., 142., 231., 268.]),
             "NotMade",
             "a layout button above the Compose view is no call's"
+        );
+        let repeats = |line| -> Vec<bool> {
+            compose
+                .made
+                .iter()
+                .filter(|m| m.line == line)
+                .map(|m| m.repeats)
+                .collect()
+        };
+        assert_eq!(
+            (repeats(73), repeats(65)),
+            (vec![true; 3], vec![false]),
+            "the Switch inside `forEach` repeats"
         );
         let later = sight(include_str!("../tests/fixtures/compose/treecompose.txt"));
         assert_eq!(
@@ -833,6 +1194,7 @@ mod tests {
             made(r, &review())
                 .unwrap()
                 .iter()
+                .filter(|m| !m.unsure)
                 .map(|m| (m.widget.clone(), m.line))
                 .collect()
         };
@@ -880,14 +1242,40 @@ mod tests {
         );
         assert_eq!(
             lines(&edge),
-            [("Box".into(), 10), ("Text".into(), 10)],
-            "a call after an inline lambda's last one may be inside it or beside it, so it gets no line"
+            [("Box".into(), 10)],
+            "a call after an inline lambda's last one may be inside it or beside it, so it gets no line, nor do \
+             the lambda's calls, whose list it may complete"
         );
         assert!(
             made(&reply("0\tC(Screen):S.kt#f6hl9x\t#?\n"), &review())
                 .unwrap_err()
                 .contains("link buffer")
         );
+    }
+
+    /// A list Compose filled in reverse, as after a keyed list flips: every group but one goes back by its slot.
+    #[test]
+    fn thousands_of_groups_out_of_place_are_put_back_in_a_fraction_of_the_limit() {
+        let n = 5000u32;
+        let mut body =
+            String::from("compose density=1\nV 0 0\n0\tC(Screen)9@1L5:S.kt#f6hl9x\t#0\n");
+        body.push_str("1\tC9@2L5:S.kt#f6hl9x\n2\tC(Text)\t#1\t0,0,10,10\n");
+        for i in (0..n).rev() {
+            let slot = 2 + 2 * i;
+            body.push_str(&format!(
+                "1\t{}@{}L5\t#{slot}\n2\tC(Text)\t#{}\t0,{},10,{}\n",
+                20 + i,
+                100 + 10 * i,
+                slot + 1,
+                20 + i,
+                30 + i
+            ));
+        }
+        let began = std::time::Instant::now();
+        let calls = made(&body, &review()).unwrap();
+        let took = began.elapsed();
+        assert_eq!(calls.len(), n as usize + 1);
+        assert!(took < std::time::Duration::from_secs(2), "{took:?}");
     }
 
     #[test]
