@@ -1854,7 +1854,7 @@ The GitHub Action passes `--any-build`: it installs the build under test before 
 
 ## D117. Notifications are listed and waited for from the platform's list, not the shade (2026-11-24, #52)
 
-**Amended by D788:** Android no longer reads or parses the dump.
+**Amended by D788:** Android no longer reads or parses the dump. **By D856:** Android 8 and 9 read it again, one package at a time.
 
 **Choice.** `Device::notifications()` returns `Notices {now_ms, notices}`, newest first, each with package, title, text, post time on the device's clock, and whether it is ongoing. Android runs `date +%s; dumpsys notification --noredact` in the agent's shell and parses the `Notification List` section (`crates/android/src/notifications.rs`); a group summary with no text of its own is dropped. Every other device answers `Unsupported`. The daemon method `notifications {app?, limit?}` renders a line each. `WaitCondition::Notification {pattern, app?}` polls once a second for a notification posted since the session's last action began (at most 120 s back; since the wait began when the session has done none) whose title or text holds one of the words. Its reply's summary names the app and `rows` holds the line. CLI `notifications` and `wait notification:"text"`; MCP `snapshot` with `notifications` and `wait` with `notification`.
 
@@ -8930,4 +8930,32 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Choice.** An error ends a watch as a stop does: the running program is given its second, the connection is dropped, and the last line of standard output says `stopped watching after N s on an error`, how many firings there were, and how many the program never ran for. The error and its exit code follow as before. With `--json` the last line of standard output is always `stopped`, with `error` when there was one, also when the watch never began.
 
 **Evidence.** Two tests on the fake device, red before (no such line; the last object was `fired`) and green after, on Windows and the Mac. Not broken on purpose on a live device.
+
+## D856. Android 8 and 9 read notifications from the service's two dumps (2026-12-03, #62, #52, amends D788)
+
+**Seen** on `Pixel_API_26` (8.0.0): `notifications` on v0.2.0 `01299c29` answered `connection error: the agent could not run notifications: java.lang.reflect.InvocationTargetException`, not D788's refusal. The agent's listener binder had no descriptor, and 8.0 throws on asking such a binder for its interface. The shell holds neither `STATUS_BAR_SERVICE` nor `ACCESS_NOTIFICATIONS` there.
+
+**Choice.** The binder has the listener's descriptor, so the refusal arrives, with the device's clock. On API 26 to 28 a refused read goes to the dumps (`crates/android/src/dumped.rs`). `dumpsys notification --proto` names the records: key, state and flags, every sender's string length-delimited. Only posted records count, and a key's second part is the package. The words, the title, the text or big text, and `mUpdateTimeMs` as the time, are read from `dumpsys notification --noredact --package <package>`, once for each package with a record, and only for keys the protobuf named.
+
+**Rejected.** As the shell on 8.0, each tried by a probe: `getActiveNotifications` and `getHistoricalNotifications` (need `ACCESS_NOTIFICATIONS`), `getAppActiveNotifications` for another package (refused for the uid), `registerListener` (needs `STATUS_BAR_SERVICE`). `cmd notification` does not exist there, so there is no `allow_listener`; 9 has it, but it wants an installed listener, which the agent is not, and changes a setting. The protobuf alone: it carries no title, text or time. The whole text dump, which D788 left because any sender's words can write any app's record into it.
+
+**Where.** Run on API 26. No API 28 emulator exists on the build machines, so 9 rests on its source: the same filter, the same header with the package first, `mUpdateTimeMs`, flags in the same protobuf field, one message for each record where 8.0 has one for all, and a toast's package checked against its caller as in 8.0.
+
+## D857. A package whose dump holds another app's record is not read (2026-12-03, #62, #52)
+
+**Seen** on API 26. The dump's `--package` filter keeps a record whose package or `opPkg` contains the name, and 8.0 checks only the package against the caller. The shell posted under its own package with our testbed's as `opPkg`, its text a copy of a testbed record under the testbed's real key: the record came first in the testbed's filtered dump.
+
+**Choice.** Every record in a dump opens with its package, which the service has checked, on a line before anything its sender wrote. So a dump is used only when every line that opens a record names the package asked for. Otherwise nothing of that package is read, and the other package is named. One dump is taken under the service's lock, so nothing can be added between a record's first line and its words. A toast, the only thing printed before the list, has its package checked too: a forged one was refused.
+
+**Rejected.** Refusing a package whose name is contained in another installed package's: it misses `opPkg`, which was the way through, and it refuses `android` on every phone (93 of 100 packages on the emulator contain the word) whether or not any of them has a notification up.
+
+**Limits.** An app's words can still write the fields of its own notifications, its other ones included, since nothing in the text dump tells where one of its values ends. An app can make another's notifications unreadable, by posting with that app's `opPkg` or, for a package whose name it contains, simply by having a notification up: `android`'s are withheld whenever an app with `android` in its name has one. A sender whose own words copy the first line of another app's record, or the end of the list, hides its own app's notifications.
+
+**Evidence.** Recorded dumps of the emulator are the unit fixtures: the forged one is withheld. A property test builds 20,000 dumps whose titles, texts and tags copy the dump's lines: no notification of another package or of an unnamed key, and exact words wherever none copies a record's first line or the list's end. Live on API 26 (`on_android_8_and_9_no_words_of_a_sender_make_a_record_of_another_app`), seeds 788, 1 and 20261203: 40 notifications read word for word in each, the 5 hostile rounds of each withheld with the system's two notifications unchanged, and the testbed posting a forged system record with `android` as `opPkg` withheld `android`, naming the testbed.
+
+## D858. A withheld app is named, never shown as silent (2026-12-03, #62, #52)
+
+**Choice.** The list of notifications carries the packages it would not read. `notifications` ends with a line for each (`android · words withheld: …`); asked for one with `--app`, it refuses with that line, and so do `wait notification:` and `watch-phone` for that app, at the start or when it happens. A `wait` for any app that times out says how many apps were withheld. Under an app scope only the scope's apps are named, and an app outside it is `an app outside the app scope`.
+
+**Rejected.** Failing the whole read when one package is mixed: one app could then take every other's notifications away. Listing the records the protobuf names with no words: a wait for words would pass over them in silence.
 

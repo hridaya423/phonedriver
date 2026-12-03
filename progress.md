@@ -8724,3 +8724,14 @@ Not run: any physical device.
 
 **Tests.** win-pc: `watchphone::`, `secret_property::`, `farm::every_command`, `app_scope::` 51 passed, lib `watchphone::` 6, `phonedriver-android` lib 194, clippy `--workspace --all-targets -D warnings` clean. Mac mini: the same filter 53 passed, lib 6, android lib 199, clippy clean. No whole run.
 - 02:35 merge: watchphone review fixes (9ff1c921, D788, D804-D806) into v0.2.0 on top of the ci2 merge; whole runs win-pc and mini green for both (cli 1532/1557 passed, 0 failed), clippy, fmt, sdk ts 59, py 60.
+
+## 2026-12-03: `watchphone`, notifications on Android 8 and 9 (D856 to D858)
+
+**Seen on API 26.** v0.2.0 `01299c29`: `notifications` was `connection error: … InvocationTargetException`, not the refusal. Every binder route is refused to the shell and `cmd notification` does not exist. The protobuf dump has keys and flags and no words. The text dump's `--package` filter also matches `opPkg`, which is unchecked: a forged testbed record, posted by the shell, sat in the testbed's filtered dump.
+
+**Built.** `crates/android/src/dumped.rs`: keys from `--proto`, words per package, a package with another app's record withheld and named. `Posted.java` gives its binder a descriptor. The testbed's `notify` takes `notify_title`, `notify_tag` and `notify_as` (an `opPkg`).
+
+**Evidence.** Red: the old binary's error above, and the recorded forged dump. The new property test's first run failed twice (a title holding an `android.text=` line was read as the text). Then `cargo test -p phonedriver-android --lib -- dumped notifications` passed. Live on `Pixel_API_26` (emulator-5566 slot), `--test all notifications_live --ignored`, seeds 788, 1, 20261203: `40 read exactly, 5 rounds withheld`, 2 passed each. Command line there: `notifications` listed the testbed's and the system's two with true ages; `wait notification:111222` met a post made 4 s in after 4.6 s; `watch-phone --app` ran its program once; a post with `android` as `opPkg` gave `android · words withheld` from `notifications`, `--app android` and `wait`. Android 9 not run: no API 28 AVD.
+
+**The sittings.** Two, on emulator-5570 then emulator-5566, each restored to its API 37 image. The second restore did not boot in 320 s (the emulator's log ends at `Windows Hypervisor Platform accelerator is operational`, no error); the next `emu restart` booted in 40 s. The testbed stays installed on the `Pixel_API_26` AVD.
+

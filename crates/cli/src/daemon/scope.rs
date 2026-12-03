@@ -489,6 +489,12 @@ impl Device for ScopedDevice {
     async fn notifications(&self) -> Result<Notices> {
         let mut seen = self.inner.notifications().await?;
         seen.notices.retain(|n| self.scope.allows(&n.package));
+        seen.withheld.retain(|w| self.scope.allows(&w.package));
+        for w in &mut seen.withheld {
+            if !self.scope.allows(&w.other) {
+                w.other = "an app outside the app scope".into();
+            }
+        }
         Ok(seen)
     }
 

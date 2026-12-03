@@ -3695,7 +3695,11 @@ fn notices(
     now_ms: u64,
     notices: Vec<phonedriver_core::notice::Notice>,
 ) -> phonedriver_core::notice::Notices {
-    phonedriver_core::notice::Notices { now_ms, notices }
+    phonedriver_core::notice::Notices {
+        now_ms,
+        notices,
+        ..Default::default()
+    }
 }
 
 /// Issue #52: reading a notification took `press notifications` (2.2 s, the whole shade) and `press back`.
@@ -3744,6 +3748,35 @@ async fn notifications_are_listed_newest_first_by_app_name_and_say_how_many_more
     let (d, _home) = daemon(source);
     let e = err(&d, "default", "notifications", json!({})).await;
     assert_eq!(e.code, -32011, "{e:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_whose_words_are_withheld_is_named_and_never_waited_on_as_if_it_were_silent() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.install(&[("com.chat", "Chat"), ("com.bank", "Bank")]);
+    let mut up = notices(10_000_000, vec![notice("com.chat", "Ada", "hi", 9_999_000)]);
+    up.withheld = vec![phonedriver_core::notice::Withheld {
+        package: "com.bank".into(),
+        other: "com.evil".into(),
+    }];
+    fake.answer_notifications(vec![up]);
+    let (d, _home) = daemon(source);
+    let why = "Bank · words withheld: this Android's dump files records of com.evil under com.bank, where one app's words could pass as the other's";
+    let r = ok(&d, "default", "notifications", json!({})).await;
+    assert_eq!(r["lines"], json!(["Chat · \"Ada\" \"hi\" · now", why]));
+    let r = ok(&d, "default", "notifications", json!({"app": "chat"})).await;
+    assert_eq!(r["lines"].as_array().unwrap().len(), 1, "{r}");
+    let e = err(&d, "default", "notifications", json!({"app": "bank"})).await;
+    assert!(e.message.contains(why), "{e:?}");
+    let wait = |app: Option<&str>| json!({"condition": {"notification": {"pattern": "code", "app": app}}, "timeout_ms": 2000});
+    let e = err(&d, "default", "wait", wait(Some("bank"))).await;
+    assert!(e.message.contains(why), "{e:?}");
+    let e = err(&d, "default", "wait", wait(None)).await;
+    assert!(
+        e.message
+            .contains("the words of 1 more apps' notifications are withheld"),
+        "{e:?}"
+    );
 }
 
 /// The answer to "send me a code" is the notification that arrives after the tap, not the code from an hour ago
