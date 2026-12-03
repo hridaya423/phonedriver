@@ -44,8 +44,8 @@ pub fn raw_tree(reply: &Value, screen: Size) -> Result<RawTree, Error> {
         .find(|n| n.role == Role::Keyboard && n.bounds.y < screen.h)
     {
         let glass = k.bounds.y - KEYBOARD_GLASS;
-        let top = keyboard_bar(reply, k.bounds.y)
-            .map_or(glass, |bar| bar.min(glass))
+        let top = input_view_top(reply, k.bounds.y)
+            .map_or(glass, |view| view.min(glass))
             .max(0.0);
         tree.windows.push(RawWindow {
             title: None,
@@ -69,16 +69,20 @@ pub fn raw_tree(reply: &Value, screen: Size) -> Result<RawTree, Error> {
 /// but a tap there lands on the panel.
 const KEYBOARD_GLASS: f32 = 18.0;
 
-/// The top of the bar of suggestions and AutoFill that stands on the keys. It is in the keyboard's window, which `tidy`
-/// drops, and a touch there goes to it (iOS 27.0 Simulator: y 546 to 590, keys from 590; decision D886).
-fn keyboard_bar(reply: &Value, keys_top: f32) -> Option<f32> {
-    reply["nodes"].as_array()?.iter().find_map(|n| {
-        let (top, bottom) = (n["b"][1].as_f64()? as f32, n["b"][3].as_f64()? as f32);
-        (n["id"] == "SystemInputAssistantView"
-            && top < keys_top
-            && (bottom - keys_top).abs() <= 1.0)
-            .then_some(top)
-    })
+/// The top of the keyboard's `inputView`, the container of its keys and of the bar of suggestions and AutoFill on
+/// them: a touch there goes to the keyboard, and `tidy` drops it with the keyboard's window. The container started at
+/// y 539 over keys from 583 on an iOS 26.5 Simulator and at 546 over keys from 590 on iOS 27.0, where the bar's own
+/// identifier was not the same in two reads (decision D886).
+fn input_view_top(reply: &Value, keys_top: f32) -> Option<f32> {
+    reply["nodes"]
+        .as_array()?
+        .iter()
+        .filter(|n| n["id"] == "inputView")
+        .filter_map(|n| {
+            let (top, bottom) = (n["b"][1].as_f64()? as f32, n["b"][3].as_f64()? as f32);
+            (top < keys_top && bottom > keys_top).then_some(top)
+        })
+        .min_by(f32::total_cmp)
 }
 
 /// SpringBoard's alerts (permission prompts, "Allow Paste") come in `alerts`, one node list each, because the
@@ -1302,11 +1306,15 @@ mod tests {
         let mut reply = keyboard_reply();
         let nodes = reply["nodes"].as_array_mut().unwrap();
         nodes.push(json!({
-            "p": 3, "cls": "XCUIElementTypeOther", "id": "SystemInputAssistantView",
-            "b": [0, 539, 402, 583], "f": "vVe"}));
+            "p": 3, "cls": "XCUIElementTypeOther", "id": "inputView", "b": [0, 539, 402, 874], "f": "vVe"}));
         nodes.push(json!({
-            "p": 11, "cls": "XCUIElementTypeButton", "text": "hello", "a": ["tap"],
+            "p": 11, "cls": "XCUIElementTypeOther", "id": "inputAssistantView", "b": [0, 539, 402, 583],
+            "f": "vVe"}));
+        nodes.push(json!({
+            "p": 12, "cls": "XCUIElementTypeButton", "text": "hello", "a": ["tap"],
             "b": [0, 539, 134, 583], "f": "vVe"}));
+        nodes.push(json!({
+            "p": 11, "cls": "XCUIElementTypeOther", "id": "inputView", "b": [0, 583, 402, 816], "f": "vVe"}));
         let tree = raw_tree(&reply, SCREEN).unwrap();
         let kb = tree
             .windows
