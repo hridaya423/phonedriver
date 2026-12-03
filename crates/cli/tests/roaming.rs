@@ -949,6 +949,43 @@ async fn a_wait_whose_connection_goes_while_nothing_moves_moves_at_once() {
     assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
 }
 
+/// Waits for a text that never comes, loses the connection in use 6 s in, and gives the wait's error and length.
+async fn a_wait_of_ten_seconds_cut_at_six(source: Arc<TwoWays>) -> (RpcError, u64) {
+    let (d, _home) = daemon(source.clone());
+    ok(&d, "snapshot", json!({})).await;
+    let began = tokio::time::Instant::now();
+    let waiting = {
+        let d = d.clone();
+        let wait = json!({"condition": {"appears": {"text": "Two"}}, "timeout_ms": 10000});
+        tokio::spawn(async move { d.call("s", "wait", wait).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+    let other_there = source.ways.lock().unwrap().up[1];
+    if other_there {
+        source.lose(0);
+    }
+    source.fakes[0].fail_trees(vec![dropped()]);
+    source.fakes[0].emit(DeviceEvent::Gone);
+    let e = waiting.await.unwrap().unwrap_err();
+    (e, began.elapsed().as_secs())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_run_again_over_the_other_connection_ends_when_it_was_asked_to() {
+    let (e, secs) = a_wait_of_ten_seconds_cut_at_six(TwoWays::new()).await;
+    assert!(e.message.starts_with("timed out after 10"), "{e:?}");
+    assert!((10..12).contains(&secs), "{secs} s");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_run_again_after_a_drop_ends_when_it_was_asked_to() {
+    let source = TwoWays::new();
+    source.lose(1);
+    let (e, secs) = a_wait_of_ten_seconds_cut_at_six(source).await;
+    assert!(e.message.starts_with("timed out after 10"), "{e:?}");
+    assert!((10..12).contains(&secs), "{secs} s");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_call_over_a_connection_that_stops_answering_is_carried_over_the_other() {
     let source = TwoWays::new();

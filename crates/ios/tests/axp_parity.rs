@@ -72,14 +72,17 @@ fn the_testbeds_taps_tab_renders_the_same_lines_through_either_tree() {
     same("taps");
 }
 
-/// The bar above the keys (three empty prediction slots on this screen) ends on the keyboard's top edge, where the
-/// translator cannot tell it from an app's controls (decision D322).
 #[test]
-fn the_testbeds_text_tab_with_the_keyboards_bar_is_left_to_the_runner() {
-    let Err(Unfit::Why(why)) = by_axp("keyboard") else {
-        panic!("the keyboard's bar was taken");
+fn the_testbeds_text_tab_with_the_keyboards_suggestions_renders_the_same_lines_through_either_tree()
+{
+    same("keyboard");
+    let top = |wire: &Value| {
+        let tree = map::raw_tree(wire, SCREEN).unwrap();
+        let keyboard = tree.windows.iter().find(|w| w.kind == "input_method");
+        keyboard.unwrap().bounds.y
     };
-    assert!(why.contains("keyboard's top edge"), "{why}");
+    let axp = simtree::translate(&fixture("keyboard", "axp")).unwrap();
+    assert_eq!(top(&axp.wire), top(&fixture("keyboard", "runner")));
 }
 
 /// The same screen less the bar's three slots, as the keyboard shows it with no predictions: the keys and the

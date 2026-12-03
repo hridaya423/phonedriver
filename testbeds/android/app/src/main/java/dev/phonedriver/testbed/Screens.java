@@ -176,6 +176,28 @@ final class Screens {
         return root;
     }
 
+    /** Fields whose tap opens Settings' search in a task of its own, as another app coming up under a tap does
+     * (decision D924): `leave_away` never gets focus from it, `leave_held` had focus before it. Logs
+     * {"ev":"leaving"} and each field's text. */
+    static View leaving(Activity a) {
+        LinearLayout root = column(a);
+        EditText away = editor(a, "leave_away", android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        EditText held = editor(a, "leave_held", android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        for (EditText field : new EditText[] {away, held}) {
+            field.setOnTouchListener((v, m) -> {
+                if (m.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+                    Events.emit(Events.event("leaving"));
+                    a.startActivity(new android.content.Intent("android.settings.APP_SEARCH_SETTINGS")
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                }
+                return true;
+            });
+            root.addView(field);
+        }
+        held.post(held::requestFocus);
+        return root;
+    }
+
     private static EditText editor(Activity a, String name, int action) {
         EditText e = new EditText(a);
         e.setId(id(a, name));
@@ -769,6 +791,16 @@ final class Screens {
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
     static View web(Activity a) {
         return web(a, true);
+    }
+
+    /** A page that scrolls under a fixed bar, with a field in the open, under the keyboard and under the bar. */
+    @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
+    static View webBars(Activity a) {
+        WebView w = new WebView(a);
+        w.getSettings().setJavaScriptEnabled(true);
+        w.addJavascriptInterface(new WebBridge(), "Testbed");
+        w.loadUrl("file:///android_asset/bars.html");
+        return w;
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})

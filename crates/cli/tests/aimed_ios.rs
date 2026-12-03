@@ -439,7 +439,7 @@ fn keyed(fake: &FakeDevice) -> Vec<String> {
 fn took(message: &str, end: &str) -> bool {
     ["Other", "com.other.app"]
         .iter()
-        .any(|app| message == format!("another app took the screen ({app}); {end}"))
+        .any(|app| message == format!("focus moved to {app}; {end}"))
 }
 
 /// Decision D566: keys go to whatever has the keyboard, so the app in front is asked for again before each run.

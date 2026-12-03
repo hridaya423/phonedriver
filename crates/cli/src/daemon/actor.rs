@@ -188,6 +188,10 @@ const BARE_WAIT: Duration = Duration::from_millis(1200);
 const SPINNER_WAIT: Duration = Duration::from_secs(4);
 const FOCUS_WAIT: Duration = Duration::from_secs(1);
 const FOCUS_STEP: Duration = Duration::from_millis(30);
+/// An app a tap opens takes the screen over about a second, and until then the accessibility service can still name
+/// the old one with its field focused: the testbed went inactive 11 ms after a tap that opened Settings on an iOS
+/// 26.5 Simulator, and to the background 800 ms after one on an iPhone 13 Pro Max (decision D891).
+const LEFT_SHOWS: Duration = Duration::from_secs(1);
 /// Observed in Clock's city search on the API 37 emulators: the suggestions reached the tree 300 to 600 ms after the
 /// text did, the reply showed the field and "Clear text" only, and the agent took a snapshot after every city.
 const SEARCH_WAIT: Duration = Duration::from_millis(1500);
@@ -889,6 +893,7 @@ mod sight;
 mod teach;
 mod typing;
 mod wait;
+pub(crate) use wait::waited_before;
 
 async fn next_signal(live: &mut Option<Live>) -> Signal {
     let Some(l) = live else {
@@ -1457,6 +1462,7 @@ impl Actor {
     ) -> Result<Value, Error> {
         let look = call.shows_what_landed();
         let spare = self.source.can_move(&self.id).await.then(|| call.clone());
+        let began = tokio::time::Instant::now();
         let sent = self.inputs.load(Ordering::SeqCst);
         let result = self.watched(s, call).await;
         let (Err(e), Some(again)) = (&result, spare) else {
@@ -1476,7 +1482,10 @@ impl Actor {
                 (self.once_spent, self.guarded_out) = (false, false);
             }
             self.reopen(display).await?;
-            return self.watched(s, again).await;
+            let mut again = again;
+            let earlier = again.resume_wait(began.elapsed());
+            let result = self.watched(s, again).await;
+            return result.map_err(|e| waited_before(earlier, e));
         }
         self.follow().await;
         if self.live.is_none() {

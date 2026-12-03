@@ -1069,21 +1069,24 @@ impl Daemon {
                         .insert(lane_of(&id).0.to_string());
                 }
                 self.began(session, method, params, &id);
+                let sending = Instant::now();
                 let sent = self
                     .send(&id, session, common.share, common.display, call)
                     .await;
                 let reply = match sent {
                     // The replay that stopped on `device offline` had typed; its next screenshot was what failed.
                     Err(e) if id.starts_with("android:") && dropped(&e) => {
-                        let Some(call) = repeatable(method, params) else {
+                        let Some(mut call) = repeatable(method, params) else {
                             return Err(e.into());
                         };
                         progress::say(format!(
                             "the connection to {id} dropped ({e}); running `{method}` once more"
                         ));
                         let id = self.resolve(Some(&id)).await?;
+                        let earlier = call.resume_wait(sending.elapsed());
                         self.send(&id, session, common.share, common.display, call)
-                            .await?
+                            .await
+                            .map_err(|e| actor::waited_before(earlier, e))?
                     }
                     sent => sent?,
                 };

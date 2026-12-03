@@ -188,6 +188,22 @@ pub(crate) fn is_bottom_bar(w: &RawWindow, screen: Size) -> bool {
         && w.bounds.y + w.bounds.h >= screen.h - 0.5
 }
 
+/// A bar down one side of the screen, where three-button navigation goes on a phone on its side.
+pub(crate) fn is_side_bar(w: &RawWindow, screen: Size) -> bool {
+    w.bounds.h >= 0.98 * screen.h
+        && w.bounds.w <= BAR_HEIGHT * screen.w.max(screen.h)
+        && (w.bounds.x <= 0.5 || w.bounds.x + w.bounds.w >= screen.w - 0.5)
+}
+
+/// The system's status bar where a bar `side` wide down the screen takes the rest of the top.
+pub(crate) fn is_status_bar_beside(w: &RawWindow, screen: Size, side: f32) -> bool {
+    w.kind == "system"
+        && w.package.as_deref() == Some(SYSTEM_UI)
+        && w.bounds.y <= 0.5
+        && w.bounds.h <= BAR_HEIGHT * screen.w.max(screen.h)
+        && w.bounds.w + side >= 0.98 * screen.w
+}
+
 pub(crate) fn is_bar(w: &RawWindow, screen: Size) -> bool {
     w.kind == "system"
         && w.package.as_deref() == Some(SYSTEM_UI)

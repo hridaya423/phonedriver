@@ -2180,12 +2180,8 @@ async fn execute_verb(
                     no_devices(&client.call("boot", json!({})).await?)
                 }
             } else {
-                let listed: Vec<&str> = result
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|d| d["id"].as_str())
-                    .collect();
+                let listed = listed_names(&result);
+                let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
                 with_default_device(device_table(&result), g.device.as_deref(), &listed)
                     .map_err(Failure::Local)?
             };
@@ -4725,6 +4721,24 @@ fn role_json(word: &str) -> Result<Value, Failure> {
 pub(crate) fn decode<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, Failure> {
     serde_json::from_value(v.clone())
         .map_err(|e| Failure::Local(format!("the daemon sent an unexpected reply: {e}")))
+}
+
+/// Every name `--device` finds a listed phone by: its id and the connections it also has or is driven over.
+fn listed_names(devices: &Value) -> Vec<String> {
+    let mut names = Vec::new();
+    for d in devices.as_array().into_iter().flatten() {
+        names.extend(d["id"].as_str().map(str::to_string));
+        let ways = d["also"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain([&d["over"]]);
+        names.extend(
+            ways.filter_map(Value::as_str)
+                .map(|w| format!("android:{w}")),
+        );
+    }
+    names
 }
 
 fn with_default_device(
@@ -9373,6 +9387,26 @@ mod tests {
             with_default_device(table.clone(), None, &listed).unwrap(),
             table
         );
+    }
+
+    #[test]
+    fn devices_asked_by_the_name_of_another_connection_of_a_phone_finds_it() {
+        let devices = json!([
+            {"id": "android:emulator-5558", "also": ["127.0.0.1:5559"]},
+            {"id": "android:R5CT", "over": "192.168.1.20:5555"},
+        ]);
+        let listed = listed_names(&devices);
+        let listed: Vec<&str> = listed.iter().map(String::as_str).collect();
+        let asked = |id| with_default_device("table".into(), Some(id), &listed);
+        for id in [
+            "emulator-5558",
+            "127.0.0.1:5559",
+            "android:127.0.0.1:5559",
+            "192.168.1.20:5555",
+        ] {
+            assert!(asked(id).is_ok(), "{id}: {:?}", asked(id));
+        }
+        assert!(asked("127.0.0.1:5561").is_err());
     }
 
     #[test]

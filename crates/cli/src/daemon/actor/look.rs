@@ -84,12 +84,23 @@ fn edges(b: Rect, direction: Direction) -> [f32; 2] {
 type Rows<'a> = HashMap<(Role, &'a str), Option<[f32; 2]>>;
 
 /// The edges of what scrolls, and of each labelled element under it whose role and label no other one there has.
+/// What a bar under it holds is no row: it stays put, and a page whose own rows had no name read as unmoved.
 fn rows(now: &Rendered, holder: Ref, direction: Direction) -> Option<([f32; 2], Rows<'_>)> {
     let top = now.index_of(holder)?;
     let mut rows = Rows::new();
     for (i, e) in now.elements.iter().enumerate() {
-        let under = std::iter::successors(now.parents[i], |&p| now.parents[p]).any(|p| p == top);
-        if let Some(label) = e.label.as_deref().filter(|_| under) {
+        let up: Vec<usize> = std::iter::successors(now.parents[i], |&p| now.parents[p]).collect();
+        let Some(held) = up.iter().position(|&p| p == top) else {
+            continue;
+        };
+        let web = up
+            .iter()
+            .copied()
+            .find(|&p| now.elements[p].role == Role::WebView);
+        let barred = std::iter::once(i)
+            .chain(up[..held].iter().copied())
+            .any(|p| now.is_bar(p, web));
+        if let Some(label) = e.label.as_deref().filter(|_| !barred) {
             rows.entry((e.role, label))
                 .and_modify(|twice| *twice = None)
                 .or_insert(Some(edges(e.bounds, direction)));

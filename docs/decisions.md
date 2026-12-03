@@ -8817,7 +8817,7 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Question.** idevice stamps the keyboard's and the touchscreen's reports with the wall clock in nanoseconds, and the tier sent keys 25 ms apart because 10 ms dropped the character after a Shift (spike I1). What unit does the device read?
 
-**Choice.** (The 800 ms wait is removed by D838.) Mach ticks of 24 MHz, counted from when the device was connected, in the 48 bits a report holds (`crates/ios/src/hid.rs`). Touch reports pass the stamp to `send_multitouch`; the keyboard's report is built here and sent to the surface that appeared when the keyboard was made, since idevice keeps that id to itself. Keys go 12 ms apart. Buttons go through Indigo, carry no stamp, and keep their 25 ms. A connection's first keyboard is given 800 ms to attach before its first report; every later one keeps D144's 300 ms.
+**Choice.** (The 800 ms wait is removed by D838, and keys go 25 ms apart again, D841.) Mach ticks of 24 MHz, counted from when the device was connected, in the 48 bits a report holds (`crates/ios/src/hid.rs`). Touch reports pass the stamp to `send_multitouch`; the keyboard's report is built here and sent to the surface that appeared when the keyboard was made, since idevice keeps that id to itself. Keys go 12 ms apart. Buttons go through Indigo, carry no stamp, and keep their 25 ms. A connection's first keyboard is given 800 ms to attach before its first report; every later one keeps D144's 300 ms.
 
 **Why.** Mach ticks are the unit the device counts in. DIYgod/pinky (Apache-2.0, `docs/notes/ios.md`, iPhone 13 mini, iOS 27): with nanoseconds every interval looked 41.7 times longer, a 12 ms key press opened the press-and-hold accent menu and swallowed the rest of the text; stamping in ticks fixed it.
 
@@ -9431,7 +9431,7 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Choice.** Three parts, none of which reads or changes a keyboard setting.
 - A Shift pressed and released on its own goes before each lower-case letter that does not follow a letter. With it the letter stays lower case at the start of a field and after `. `, `! ` and `? `; where nothing was to be capitalized it changes nothing; a capital typed after it stays a capital.
 - The first Shift a new keyboard hears is followed by one of its own (`touch::keystrokes`), which lets it go. D757's longer wait of 800 ms for a connection's first keyboard is removed: every keyboard waits 300 ms.
-- A keys text, not secret and not submitted, that the field on an iPhone shows with some characters as a held Shift types them is erased with as many backspaces and typed once more, and the reply says `(a Shift stayed down: typed again)`. A difference a Shift cannot make is reported, not typed again.
+- (Removed by D842.) A keys text, not secret and not submitted, that the field on an iPhone shows with some characters as a held Shift types them is erased with as many backspaces and typed once more, and the reply says `(a Shift stayed down: typed again)`. A difference a Shift cannot make is reported, not typed again.
 
 **Rejected.** Typing a spare letter first and deleting it with the arrow keys: it worked, and sends five keys where one Shift does, into fields that may act on each. Caps Lock around the letter: it did not stop the capital. A longer wait alone: it covers only the first keyboard, and costs every new daemon half a second.
 
@@ -9745,6 +9745,203 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Proof.** Live, iOS 27.0, three pages opened and turned both ways: 0.7 to 0.8 s each, where the same turns took 60.3 to 60.5 s; `type --into` on the turned page verified. On an iOS 26.5 Simulator the new `device_live::a_device_turns_without_waiting_for_a_page_safari_opened_to_go_idle` passed with the old runner too, so it did not reproduce the wait there; D78's `landscape_turns_an_app_that_can_turn_and_portrait_turns_it_back` and `a_tap_lands_in_an_upright_app_on_a_device_turned_on_its_side` pass with the new turn.
 
 **Limits.** Not run on a physical iPhone or iPad. Another call that XCTest makes wait for an idle app was not looked for.
+
+## D882. A touch near the top of an iOS Simulator looks twice for a banner, and the settle starts at the touch (2026-12-03, amends D879)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, MacBook; a banner pushed to the testbed, its place read from the Simulator's frames and from hit tests). A banner stays about 7.55 s. Its exit starts with the hit test: the translator stops finding it at once, 23 to 56 ms before the first frame that shows it moving, and the card is gone about 0.2 s later. iOS swallows a touch under the card for up to 0.11 s after the hit test lost it (at y 61 and 65; 0.1 s at y 100, 0.05 s at y 120): the app gets nothing and the banner does not open. So D879's one look, made in that time, touched into it, and `tap` answered `ok` with the banner's own pixels as the change. Coming, the banner is found about 0.14 s after it starts to move.
+
+**Choice.** A first look that finds nothing is made again 150 ms later (`BANNER_AGAIN`), and the touch follows the second. A banner found by either is waited out as before.
+
+**The settle.** The reply waited for the app from before the gesture, so a held touch had spent that time before it was made: after a wait for a banner the trace read `settle 0.1 ms`, the banner's own frames counting as the change, and the tree was read right after the touch. A device says when it made a gesture it held back (`Device::gesture_held_until`, passed through both wrappers), and `Actor::settle_probing` starts there and drops what the stream showed before.
+
+**Rejected.** Reading the banner's motion from the frames instead of waiting: the frames start after the hit test has lost the banner, so a wait of 60 to 80 ms would still be needed, and any animation near the top would hold touches. A longer single wait after a look: a coming banner would be touched, and so opened.
+
+**Proof.** `device::tests::banner` (the second look, red then green) and `daemon::a_tap_the_device_held_back_is_settled_from_when_it_was_made`, red with `+ @e7 button "Sliding"`. Live, `tap 201,100` at timed ages of a banner: before, 5 of 6 taps made 7.52 to 7.60 s after the push reached nobody; after, 6 of 6 at the same ages, 6 more at 7.35 to 7.70 s, and 20 of 20 from 6.00 to 8.85 s in steps of 0.15 s reached the app and none opened the banner.
+
+**Cost.** A tap near the top lands 0.21 s after the call instead of 0.05 s. A tap that changes nothing answers about 0.17 s later; one that changes the screen answers on the change, as before.
+
+**Limits.** Measured on iOS 27.0 only. A banner that starts to move between the two looks and reaches the point before the touch, some tens of milliseconds, is still touched. A swipe or drag near the top pays the same 150 ms.
+
+## D893. The Simulator's translator gets 3 s from when accessibility is on (2026-12-03, amends D318)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, MacBook). With the two accessibility preferences false, as after every XCTest session, an app that is launched answers nothing until they are true and `com.apple.accessibility.cache.ax` is posted; the writes took 0.95 s and the app's tree had a frame 2.68 to 2.71 s after they began, 4 of 4. The read allowed 1.5 s from its own start (D318, measured on iOS 26.5), so a fresh session's first `snapshot` went to XCTest, took 8.49 to 8.70 s (4 of 4) and the session stayed there.
+
+**Choice.** `AX_TURNED_ON_WAIT` is 3 s and is counted from when the writes and the notice are done.
+
+**Proof.** `device::tests::an_app_slow_to_answer_once_accessibility_is_on_is_still_read_by_simio`, red then green. Live, the same setup: 6 of 6 first snapshots from the translator, 2.34 to 2.61 s, median 2.45 s.
+
+**Limits.** A screen whose app never gets a frame now hands over 1.5 s or more later than before, once in a session. Not measured on iOS 26.5, where the app answered about a second after the notice (D318).
+
+## D894. The keyboard's word suggestions are left to simio's reads (2026-12-03, amends D322)
+
+**Found** (iPhone 17 Pro Simulator, iOS 27.0, MacBook, the testbed's Text tab). A tap that raised the keyboard handed the session to XCTest by D322's rule, since the suggestions end on the keyboard's top edge, and the runner started inside the tap: 7.65 s median (7.42 to 7.81, 10 fresh sessions). The translator gives each suggestion trait bit `0x20000000` (`0x220000001` on iOS 27.0, `0x220000000` on iOS 26.5, D322's dumps), which no other of 336 elements in earlier dumps had; AutoFill's `Passwords` there has the traits of an app's button.
+
+**Choice.** `simtree::translate` takes a bar on the keyboard's top edge for suggestions when every node ending there has that bit, no identifier and no child. It leaves them out, as the runner does, and adds the `inputView` that `map` reads, from their top down, so a touch under them counts as under the keyboard (D886). Anything else on the edge hands over as before. A button with `UIAccessibilityTraitKeyboardKey` that reaches below the keys is the keyboard's: on iOS 27.0 Emoji and Dictate began 5 points higher over the last keys than the rule allowed and were listed as the app's.
+
+**Rejected.** Starting the runner ahead of a tap on a text field: a Simulator session that never reads such a screen would pay for it, and the AutoFill bar is the only common case left. Telling AutoFill's bar apart by its label: it is localized, and an app's button can carry it.
+
+**Proof.** `simtree::tests::the_keyboards_word_suggestions_are_left_out_and_the_keyboard_reaches_over_them`, `a_button_with_the_keyboard_key_trait_under_the_keys_is_the_keyboards` and `axp_parity::the_testbeds_text_tab_with_the_keyboards_suggestions_renders_the_same_lines_through_either_tree` (the recorded iOS 26.5 pair: same lines, windows and keyboard top), red then green. Live, iOS 27.0, `tap` that raises the keyboard, 10 fresh sessions each in turn: 7.65 s before, 1.35 s after (1.32 to 1.41), no hand-over; the next `snapshot` 0.06 s. The default route's snapshot and tap reply were the runner's, line for line, on the Text tab's plain field and on the testbed's composer, where `tap Send` after `type` reached the app with its text 3 of 3.
+
+**Limits.** The Text tab's multiline and password fields show AutoFill's bar and still start the runner in the tap, as does a bar above an app's `inputAccessoryView` (an older rule). The trait bit is not in Apple's public headers; an app element that carried it and ended on the keyboard's top edge would be left out. Not seen on an iPad, in landscape or with another keyboard.
+
+## D895. A rect contains what ends on its edge, whatever turning pixels into points rounds off (2026-12-03)
+
+**Found** (Android 17 emulator, 2.625 pixels to the point, the testbed's new `webbars` page, keyboard up). The right button of the page's fixed bar, which ends on the screen's right edge, was not in the snapshot: `find Search` answered `no match on this screen`, and the keyboard's diff said it was gone. The platform calls a view under the keyboard invisible, and prune keeps one the keyboard's window contains. The window's right edge is 1080 px, 411.42856 pt; the button's, as its `x` 204.95238 plus its width 206.47620, is 411.42859.
+
+**Choice.** `Rect::contains` allows 0.01 pt on each side.
+
+**Proof.** `render::tests::a_control_under_the_keyboard_at_the_screens_right_edge_is_listed` on the captured tree, red then green.
+
+## D896. A bar that stays put is no row of the list under it (2026-12-03, amends D140)
+
+**Found** (Android 17 emulator, the testbed's `webbars` page: fields with a hint and no label over a fixed bar of two buttons). `tap` on a text that was not there dragged the page to its end and answered `Scrolled down to the end and right 2 times and back without finding it`, with the page still at its end and its fields gone from the snapshot (screenshot checked). The way back is measured from rows with a label, and the only ones on both screens were the bar's buttons, which had not moved, so there seemed to be nothing to drag back.
+
+**Choice.** The rows a look measures by leave out what a bar holds, `Rendered::is_bar`: a "Toolbar", or a web view's fixed bottom bar, the same bars a tap is refused under (D886). With no other row the look cannot measure the way back and says `The screen is where that left it`. The same rows tell a drag that skipped past its list (D309), which the bar's buttons also hid.
+
+**Rejected.** Dragging back by the length of the drags forward: D140 gave that up because it leaves a list short from its middle and pulls on at its top. Taking a field's hint as its row's name: on this page the last drag shared no field with the screen before it either.
+
+**Proof.** `--test all daemon::a_look_does_not_take_a_pages_fixed_bar_for_rows_that_stayed_put`, red (`Scrolled down to the end and back`) then green.
+
+**Limits.** A page's fixed top bar is not told apart from its rows. Rows with names of their own are measured as before, and the page goes back.
+
+## D913. A launcher's three-button navigation bar is left out of the phone's own display (2026-12-03, amends D784 and D827)
+
+**Observed** (API 37 emulator, three-button navigation). Android 17 draws the navigation bar in the launcher's window, which the agent does not know as a system bar. Every snapshot of every app began `@e1 image "Back"`, `@e2 image "Home"`, `@e3 image "Recents"`; `wait "Home"` and `wait "Back"` answered `ok "Home" appeared` on an app with neither, so an app's own Home tab or Back button could not be named without the bar's; and every missed target said `a the home screen window covers part of the screen, so the element may be under it: wait or dismiss it`.
+
+**Choice.** A tree of the phone's own display loses the nodes of a bar along the bottom that holds Back and Home and nothing else to read or act on but Recents, as the system's own navigation bar gives none. The window stays, so a touch aimed into it by point is still refused. A missed target blames no taskbar (D784's rule), and a cover whose name starts with `the` is said as `the home screen's window`.
+
+**Rejected.** Dropping only the three buttons from every taskbar: a tablet's taskbar would then hold apps and no Back, and `over_front` would name the home screen over every app on a tablet.
+
+**Limits.** API 37 emulator only. A taskbar with apps or an `All apps` button on it, or with a keyboard switcher or another button beside the three, keeps all of its elements, Back and Home with them. `press back`, `press home` and `press recents` are how the buttons are pressed.
+
+**Proof.** `-p phonedriver-core --lib taken::tests::a_launchers_navigation_bar` and `error::tests::a_cover_whose_name`, red then green. Live, emulator-5558, three-button navigation, old and new build on the testbed's `edgebars` screen: the old one listed the three buttons, answered `ok "Home" appeared` and blamed the home screen for a missed target; the new one listed the app's five elements, timed the wait out and said only that nothing matches. With the new one, a tap, `type --into` and `clear` on the field and the button half under the bar reached the app by its own log, with the keyboard up and down.
+
+## D914. `devices` finds a phone by the name of any of its connections (2026-12-03, #11, amends D817)
+
+**Observed** (API 37 emulator also reached as `127.0.0.1:5559`). `snapshot --device 127.0.0.1:5559` read the phone, and `devices --device 127.0.0.1:5559` said `device 127.0.0.1:5559 is not connected`, while the reference says `--device` takes either name.
+
+**Choice.** `devices` counts a listed phone's other connections, and the one it is driven over, among its names.
+
+**Proof.** `-p phonedriver --lib commands::tests::devices_asked_by_the_name_of_another_connection`, red then green. Live, the same command listed the phone and ended `default device: 127.0.0.1:5559`.
+
+## D915. A wait run again after a lost connection ends when it was asked to (2026-12-03, #11, amends D697 and D821)
+
+**Observed** (API 37 emulator, two connections). `wait "never there" --timeout 15000` with the connection in use cut 5 s in answered `timed out after 15013 ms` 20.4 s after it began: the run over the other connection started the clock again. A wait run again over the same connection (D697) did the same.
+
+**Choice.** The run again waits for what is left of the time asked for, or of the default, and at least a second so it looks over the new connection. Its timeout counts both runs.
+
+**Proof.** `-p phonedriver --test all roaming::a_wait_run_again`, two tests (another connection, the same one), red at 16 s of a 10 s wait, then green. Live, emulator-5558: a 15 s wait cut 6 s in answered `timed out after 15020 ms` at 15.1 s, twice, and once after `adb reconnect` with one connection.
+
+**Limits.** A `wait` inside a `batch` that is run again because nothing had been sent starts its own clock again.
+
+## D916. On a phone on its side, three-button navigation and the status bar beside it are bars too (2026-12-03, amends D913)
+
+**Observed** (API 37 emulator, three-button navigation, landscape). The navigation bar goes down the right side and the status bar stops short of it, so neither had the shape of a bar: every snapshot listed the three buttons, the clock, the battery and the notification icons as the app's, `wait "Home"` answered at once, a missed target blamed the home screen, and every action said `another app (the home screen) is over the screen`.
+
+**Choice.** A window down one side that holds only Back, Home and Recents is a navigation bar as in D913. Beside one, the system's status bar gives no elements and counts as a bar across the whole top. Both windows stay in the tree: leaving the status bar's window out made the agent hold back every touch (`a window appeared over the touch`, D517), as live taps showed before this form.
+
+**Limits.** API 37 emulator only; an older Android's own side bar has the same button ids and was not run.
+
+**Proof.** `-p phonedriver-core --lib taken::tests::on_its_side`, red then green, and `a_system_window_along_part_of_the_top_is_kept_without_a_bar_down_a_side`. Live, emulator-5558 in landscape: the snapshot listed the app's five elements, `wait "Home"` timed out, a tap by point on the bar was refused, and taps and `type --into` on the fields and buttons at the top and bottom reached the app by its own log. Gesture navigation in landscape listed the same five.
+
+## D841. Keys on the no-install tier are 25 ms apart again (2026-12-03, reverses D757's 12 ms)
+
+**Found** by a review, on the testbed's `Caps` field (`-tab typing`), which uppercases its text on every change: `type "abc 12" --into Caps --mode keys` arrived whole 8 of 8 times on 09537c7c and 0 of 8 on 01fc35c3 (`AB 12`, `AC 12`).
+
+**Choice.** Every keyboard report is 25 ms after the one before, as before D757, backspaces and lone Shifts included. D757's stamps in the device's ticks stay. Its faster typing is given up: nothing known before typing tells a field the app rewrites from one it does not.
+
+**Rejected.** 25 ms for characters and 12 ms for backspaces and lone Shifts: after replacing 24 characters in `Caps`, `zz` arrived whole 1 of 8 times. Waiting for the field's value to change before the next key (one read is about 30 ms, 60 to 90 ms in `Caps`): 5 of 104 letters were still lost, and 4 of 104 with 30 ms more, since the field reacts again after its value has changed. A fixed gap long enough for a run of 26 letters: about 1 letter in 10 was lost at every spacing tried up to about 100 ms, and none of 104 with 150 ms added after each key, which is some 6 letters a second for every field.
+
+**Measured** on the test iPhone (13 Pro Max, iOS 27.0.1), this build and 09537c7c taking turns, read from each reply's `shows`:
+
+| Typed into `Caps` | This build | 09537c7c |
+|---|---|---|
+| `abc 12` whole | 8 of 8 | 3 of 8 |
+| `hello World 42!` whole, characters lost | 5 of 8, 3 of 120 | 1 of 8, 12 of 120 |
+| 26 letters whole, characters lost | 0 of 8, 24 of 208 | 0 of 8, 28 of 208 |
+| 24 characters, before a replace, whole | 8 of 8 | 3 of 8 |
+| `zz` over those 24 characters whole | 5 of 8 | 8 of 8 |
+
+In the ordinary field `Exact`, replacing 24 characters was exact 8 of 8 on both; erasing and typing took 3.54 s at the median against 3.32 s on 09537c7c (the lone Shifts of D838) and 2.14 s on v0.2.0 at 12 ms. Red then green: `coredevice::tests::keys_stay_as_far_apart_as_a_field_that_rewrites_itself_was_measured_with`.
+
+**Limits.** A field the app rewrites still loses characters from longer text, at this pacing as before D757; the reply shows what the field holds. The rate moves between sessions: 09537c7c's `abc 12` was whole 8 of 8, 1 of 8 and 3 of 8 in three. Why the second `z` is lost more often here was not shown; this build types the first one in lower case (D838), so the app rewrites right before the second, where 09537c7c let iOS capitalize it.
+
+## D842. A keys text that reads back different is reported, never typed again (2026-12-03, amends D838)
+
+**Found** by the same review: D838's retype fired on a field that uppercases itself, where `HELLO WORLD 42!` had arrived whole, and typing it again there left `HELLOWORD 42!`; 5 of 7 such retypes lost characters.
+
+**Choice.** The retype is removed. The reply says `NOT verified` with what the field holds, and the caller decides.
+
+**Rejected.** Leaving out only a value that is all upper case: a field that capitalizes words or groups digits can look like a held Shift too, and typing again into any field the app rewrites can arrive shorter than what it replaced. Checking that the erase took everything does not stop the second typing from losing characters.
+
+**Evidence.** Red then green: `daemon::keys_that_read_back_different_are_reported_and_never_typed_again`. On the test iPhone no reply in the runs of D841 said `typed again`.
+
+**Limits.** A stuck Shift (D838) is now only reported. At 25 ms, 18 of 20 first texts from a stopped daemon and 49 of 50 on a kept one were verified, and the other three read `HELLO World!` and said `NOT verified`. D838 measured 58 of 58 first texts at 12 ms; the lone Shifts were not measured at 12 ms between 25 ms characters.
+
+
+## D891. On an iPhone or Simulator, `type` and `clear` send nothing unless their tap gave the field focus in the app they aimed at (2026-12-03)
+
+**Found** on the test iPhone: the tap meant for a field near the top of the testbed landed on a notification banner as it arrived, the sender's app opened, and the keys went into it. Nothing after the tap asked whether the field had focus, and the one look before the keys, the app in front (D566), still named the testbed while the switch was under way. On an iOS 26.5 Simulator, with a testbed screen whose field tap opens Settings (`-tab leaving`), `type` on the unfixed build sent its keys 8 of 8 times; the testbed logged them 126 to 188 ms after the tap, went inactive at 11 ms and to the background at 1669 ms. On the iPhone it went to the background 800 ms after such a tap.
+
+**Choice.** After the tap of a `type --into` or a `clear` on an iPhone or Simulator, in every mode and on every tier, the daemon reads the screen until the field tapped has focus, or another text field took it (a search button that opens a search field). A field that had focus before the tap proves nothing at once, so it is judged only 1 s after the tap, when an app the tap opened shows. Another app in front ends the call with `focus moved to <app>; nothing more was sent`; a field without focus 2 s after the tap ends it with `@eN did not take focus after the tap, so nothing was typed; look at the screen, then type again`. A keyboard can push the field off the screen, where only the device's own tree still marks it focused (the testbed's `-tab net` Server field), so after the same 1 s that counts when no field on the screen has focus. The words of D566's refusal before keys change to `focus moved to <app>` too. `clear` had no look at the app in front at all between its tap and its erase; it has both now.
+
+**Rejected.** Trusting a field that already had focus: the accessibility service can name the app being left with its field still focused. Asking only which app is in front: that is the look that passed here.
+
+**Evidence.** Red then green on the fake: `daemon::text_is_not_sent_once_the_tap_for_it_left_the_app_or_did_not_give_the_field_focus`, `daemon::text_for_an_iphone_field_the_keyboard_pushed_off_the_screen_is_sent`. On the Simulator's `-tab leaving`, both fields: 12 of 12 ended `focus moved to Settings; nothing more was sent`, the testbed logged none of the text. Sixteen ordinary fields (SwiftUI, secure, two in a web view, composers) took their text with the same verdicts as the build before. A banner pushed with `simctl push` does not catch an injected tap on that Simulator (4 of 4 reached the field under it), so the banner itself was not reproduced there.
+
+`clear` on `-tab leaving`: the build without the fix answered `ok cleared` 4 of 4 with Settings coming to the front; the fix 6 of 6 `focus moved to Settings; nothing more was sent`; 4 clears of ordinary fields verified.
+
+**On the test iPhone** (13 Pro Max, iOS 27.0.1, nothing installed): the testbed's `Plain`, `Exact`, `Caps`, `Secret` and the two fields of its web page were typed, retyped and cleared with the verdicts of the build before. The refusal was not provoked there.
+
+**Cost.** The reads are plain tree reads: the first version read as a snapshot does, which waits for a software keyboard the iPhone does not show while the daemon's keyboard is attached, and made the 1 s wait about 4 s (red then green: `daemon::text_for_an_iphone_field_that_had_focus_goes_about_a_second_after_its_tap`, 3.03 s). On the Simulator a field the tap focuses is not slower (0.86 s against 0.87 s) and one that already had focus waits the 1 s: 1.7 s against 0.64 s, 2.4 s against 1.3 s in a web view. On the iPhone a field the tap focuses took 0.3 to 0.6 s longer in the typing call's focus phase; retyping into a focused field took a median 6.0 s against 4.9 s in one sitting and 8.5 s in another, where 3 of 8 replies also said the screen was still animating after 5 s. Why that sitting differed was not found.
+
+**Limits.** On the iPhone with nothing installed, a field the keyboard pushes wholly off the screen is not in the tree at all, so typing into it is refused (the testbed's `-tab net` Server field); the Simulator's tree keeps it. A banner that arrives after the focus check and before the keys, and is then opened by the person, is caught only by the look at the app in front, with the lag above. A `type` with no `--into` taps nothing and has only that look. Android is not covered: its agent refuses a tap whose windows changed (D517), but on the fake an app that comes up between the tap and the text still gets the text.
+
+## D921. A field that already had focus is typed into without a tap on an iPhone or Simulator (2026-12-03, amends D891)
+
+**Why.** D891 judges a field that had focus only 1 s after its tap, which made retyping into it 1.7 s against 0.64 s on a Simulator and 6.0 s against 4.9 s on the test iPhone. That tap is also the one that can land on a banner.
+
+**Choice.** When the last screen showed the field focused, one plain read right before the keys takes the place of the tap: it must show the same field focused, in the aimed app. A tap still goes, with D891's wait, for an addition (it places the caret), for a field that holds text on a device that can neither set it nor select all, and for a field in a web page, which Safari lists as focused when none is being typed into. With no tap the caret can be anywhere, so an erase is sent long enough to select all first.
+
+**Evidence.** Red then green: `daemon::an_iphone_field_that_has_focus_is_typed_into_without_a_tap`, `daemon::a_field_that_lost_focus_or_its_app_since_it_was_seen_is_not_typed_into_without_a_tap`. On an iOS 26.5 Simulator, retyping into a focused field took 0.61 to 0.67 s in six ordinary fields (the first typing into each, 0.87 to 0.93 s), a multiline one 1.45 to 1.67 s, a secret one 0.46 s. On the testbed's `-tab leaving`, the field that had focus was never tapped (the testbed logged no tap) and took its text 6 of 6 and was cleared 6 of 6; the field without focus was refused 12 of 12 and the testbed got no text.
+
+**Limits.** A web page's field still waits the second (2.4 s for a retype on the Simulator). A banner that arrives after the read and is opened by the person before the keys is caught only by the look at the app in front.
+
+**Android too (2026-12-03).** A field that had focus is typed into and cleared without a tap there as well, a web page's field included. The tree does not say which window has input focus, so the field must be the only text field that reads as focused, in the application window on top; behind a dialog, or beside another that reads as focused, it is tapped as before. This closes D924's first limit for those sends: on the testbed's `leave_held` the build before lost 4 of 4 pastes and split 4 of 4 keys texts between the testbed and the app its tap opened; now 12 of 12 sends (paste, keys, `--submit`) and a clear landed in the testbed with no tap.
+
+A text that replaces what a field holds is now sent once the field reads empty. A Compose `TextField` shows a value it was set to only once it recomposes, and a paste before that went in after the old text: on the build before, 6, 6 and 8 of 30 retypes appended; without the tap but without this wait, 12 of 30; with it, 0 of 30 twice.
+
+Red then green: `daemon::an_android_field_that_has_focus_is_typed_into_without_a_tap`, `daemon::an_android_refusal_for_a_field_typed_without_a_tap_says_nothing_was_sent`, `daemon::text_that_replaces_a_set_value_is_sent_once_the_field_reads_empty`; that the other cases are still tapped: `daemon::an_android_field_that_may_not_get_the_keys_without_a_tap_is_tapped_first`.
+
+Median of a retype into a focused field on an API 37 emulator, build before and this one in one sitting: a web view field 1.75 to 0.74 s (keys 1.44 to 0.66 s, clear 1.41 to 0.76 s); plain 0.38 to 0.36 s; multiline 0.37 to 0.27 s; Compose 0.40 to 0.38 s; a search action field 1.97 to 1.80 s; Settings' search box 2.09 to 2.21 s.
+
+## D922. `type` without `--into` checks the app and the focus right before its keys (2026-12-03, amends D891)
+
+**Why.** A `type` with no field taps nothing, so it had only the quick look at the app in front, which still named the app being left in D891's runs. It also took the app from whatever was in front by then, not from what the agent had seen.
+
+**Choice.** On an iPhone or Simulator the keys are meant for the app of the screen the agent last got. One plain read right before them must show that app in front with a focused field or a keyboard; otherwise nothing is sent: `focus moved to <app>; nothing was sent`, or `no field has focus any more, so nothing was typed; tap the field, then type`.
+
+**Evidence.** Red then green: `daemon::text_without_into_is_not_sent_to_an_app_that_came_up_since_the_agent_looked`. On an iOS 26.5 Simulator, with Settings opened after the snapshot: 6 of 6 `focus moved to Settings; nothing was sent`, the testbed got none. With the testbed relaunched so nothing had focus: 3 of 3 refused. With the focused field untouched: 3 of 3 typed and verified in 0.52 s.
+
+## D923. The reads that check focus do not count against the settle (2026-12-03)
+
+**Found.** The 8.5 s sitting D891 could not explain. The settle's 5 s began before the tap, so the focus reads, the erase and the text took their time from it. On the test iPhone a call whose settle had less than it needed answered `still animating after 5 s` with an unsettled screen, and the next call first waited for the screen to hold still (about 3.5 s). In its traces the call settled whenever `settle_ms` was under 5000 and never when it reached it.
+
+**Choice.** The time spent checking focus is added to the settle's limit.
+
+**Evidence.** Red then green: `daemon::slow_focus_reads_do_not_use_up_the_settle` (a fake whose tree reads take 2.6 s).
+
+## D924. On Android, a send of text or Enter names its app, and the agent sends nothing when another app would get the keys (2026-12-03, closes D891's Android gap)
+
+**Found** on an API 37 emulator, with a testbed screen whose field tap opens Settings' search in a task of its own (`tab/leaving`): the build before typed into that search 9 of 9 times for a field without focus and replied `ok typed into`, and keys meant for a field that had focus landed there too.
+
+**Choice.** Each text and Enter of a `type` or `clear` carries the app it is meant for: the package of the field's window, which in split screen need not be the front one, or, with no `--into`, of the app on the screen the agent last got. Right before it injects, pastes or sets, the agent asks which window holds input focus and sends nothing when it is another package: `focus moved to <app>; nothing was sent` (`nothing more` after a tap). Two moves go through: to a screen of another package in the same task (`dumpsys activity activities`), as Settings' search is, and from the Pixel launcher to the Google app, which its search bar opens in a task of its own.
+
+**Rejected.** Comparing packages alone: it refuses Settings' search. Asking from the host before the send: the app can change between the answer and the keys.
+
+**Evidence.** Red then green: `daemon::android_text_is_not_sent_to_an_app_that_has_taken_the_keys`, `daemon::android_text_and_enter_are_meant_for_the_app_that_holds_the_field`, `keys::tests::keys_follow_a_screen_of_another_package_only_within_the_apps_task`. On the emulator: the field without focus 9 of 9 refused (paste, keys, `--submit`) with the text in neither app; the focused field with `--submit` 3 of 3 refused; Settings' search opened after the snapshot, then `type` with no `--into`, 6 of 6 refused. `type --into "Search Settings"` still typed into the search screen, 3 of 3 verified, and the home screen's search bar answered as before. The testbed's plain, multiline, web view and Compose fields and its send and search fields answered no worse than on the build before.
+
+**Limits.** A field that had focus before its tap, when that tap itself brings another app up, can pass the check before focus has moved: of 6 such sends on the emulator, the 3 in keys mode landed in the other app, of the 3 pastes 1 reached the testbed and 2 nowhere. D921 now types such a field without the tap; an addition still taps it, as does a field that is not the only one that reads as focused. D517 already refuses a tap that a new window has got under. The check is made once for each send, so focus that moves in the middle of a long keys text is not seen. `press enter` names no app. A permission dialog the app raises is in its task and counts as the app.
 
 ## D926. A `launch` over MCP whose standing order needs approval asks the person, and the allow taps that button only (2026-12-03, amends D151)
 

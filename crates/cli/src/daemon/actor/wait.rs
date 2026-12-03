@@ -11,6 +11,38 @@ use phonedriver_core::taken::{self, Took};
 /// for this long. A screen that keeps a spinner, a video or a countdown never goes quiet; `until` is for those.
 const HANDOFF_QUIET: Duration = Duration::from_secs(3);
 
+impl Call {
+    /// Takes the time already spent off a wait that is run again after a lost connection, so that it ends when it
+    /// was asked to, and leaves it a second to look over the new one. Gives what was taken off.
+    pub(crate) fn resume_wait(&mut self, spent: Duration) -> Duration {
+        let Call::Wait(p) = self else {
+            return Duration::ZERO;
+        };
+        let default = match p.condition {
+            WaitCondition::Human(_) => Duration::from_millis(HANDOFF_TIMEOUT_MS),
+            _ => Config::action().timeout,
+        };
+        let asked = p.timeout_ms.map_or(default, Duration::from_millis);
+        let left = asked.saturating_sub(spent).max(Duration::from_secs(1));
+        p.timeout_ms = Some(left.as_millis() as u64);
+        asked.saturating_sub(left)
+    }
+}
+
+/// The error of a wait that was run again, saying how long it waited in all.
+pub(crate) fn waited_before(earlier: Duration, e: Error) -> Error {
+    match e {
+        Error::Timeout {
+            waited_ms,
+            condition,
+        } => Error::Timeout {
+            waited_ms: waited_ms.saturating_add(earlier.as_millis() as u32),
+            condition,
+        },
+        e => e,
+    }
+}
+
 impl Actor {
     fn on_a_simulator(&self) -> bool {
         self.device().is_ok_and(|d| d.info().id.starts_with("sim:"))

@@ -17,6 +17,7 @@ mod faults;
 mod flutter;
 pub mod identity;
 pub mod install;
+mod keys;
 mod layouts;
 mod logs;
 pub mod map;
