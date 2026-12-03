@@ -8950,3 +8950,15 @@ On `Pixel_API_28` (held slot emulator-5570, restored to `Pixel_API_37_e` after),
 - **Gates** (v0.2.0 `defe1fcd` plus `9c5accd2`, the tree run as merge `833908da`). win-pc whole run of the four packages: 2750 passed, 16 failed, each os error 1450 (win-pc's System handles near the cap); `--test all watchphone:: secret_property:: -- --test-threads=4`: 21 passed, 0 failed, 1 ignored. `clippy --locked --workspace --all-targets -- -D warnings` exit 0, `cargo fmt --all --check` clean. Nothing OS-dependent changed.
 - **emulator-5558** restarted for the orchestrator. The first `pdv2 emu restart` failed: `emu-restart.sh` met `fork: Resource temporarily unavailable` (0xC0000142) and qemu sat 11 minutes at 131 MB with `adb shell` hanging. The second booted in 40 s; the testbed launched, screenshot looked at.
 - **openh264 (D840) and Android: untouched, by reading.** `video/src/stream.rs`, Android's decode, is unchanged since `dbf16403` and uses `h264::Decoder`; the profile rewrite is in `DisplayStream`, which only `receive::decode_stream` uses, and only `ios/src/coredevice.rs` calls that.
+
+## 2026-12-03: `hunt-android` round 5, the refused `profile new` (D884)
+
+- **Red, then green.** win-pc, `-p phonedriver-android --lib profile::`: 6 passed, 2 failed with the fake saying API 37's words; 8 passed after.
+- **Live** (emulator-5558, API 37, guest load 0.2 to 3.2): a clone profile made by `pm create-user`, then `profile new` on `+b`; then clone and work slots filled as `phonedriver-y` and `phonedriver-z`, then `+b` again. Before: both quoted `Error: android.os.ServiceSpecificException:`. After: neither does. Users removed, user 0 only.
+
+## 2026-12-03: `hunt-android` round 5, `replay --screens` and the text cursor (found, not fixed)
+
+- **Cause of ci2's step 3 failures.** OCR reads the focused field's text cursor as a letter: `hello from CI` with the cursor reads `Cll`, without it `Cl`. A screen kept with the cursor drawn fails a replay whose looks all find it off, and the reverse.
+- **Reproduced** (emulator-5558, API 37, 4 cores, 8 busy shells in the guest, load 9 to 18): `text.steps` kept, then 6 replays; run 3 exit 1, `step 3 of 4 … ~ "hello from Cll" → "hello from Cl" at 55,124`. Both pictures cropped and looked at: they differ in the cursor alone. ci2 saw 4 of 8 on a loaded host.
+- **On a quiet guest too** (load 4 to 5): the same field, 12 single `compare`s with the kept picture: 4 report `"hello from Cll" → "hello from Cl"`. `replay` hides it there by looking again every 250 ms until the cursor comes round; where a screenshot takes seconds, `STILL_FOR` and `LOOK_FOR` leave two or three looks, and they can all fall in the same half of the blink.
+- **Not fixed: needs a design.** More looks only lowers the odds, and slows every real failure. Proposed: the screenshot's `transient` areas gain the caret of the focused field (Android: `refreshWithExtraData` with `EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY` at the selection; untried), and the comparison leaves it out as it does the keyboard. iOS was not looked at.

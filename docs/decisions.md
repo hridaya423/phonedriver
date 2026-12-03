@@ -9299,3 +9299,13 @@ A tap cannot be read back, so it is never repeated. It used to fail as `device_g
 **Limits.** `tap x,y` goes where it was told. A field wholly under the status bar is still refused as not taking focus, without saying that the bar covers it. iOS reports no gesture areas, so nothing changes there; D851 is its fix.
 
 **Proof.** `--test all daemon::text_and_clear_tap_a_field_half_under_a_system_bar_where_a_tap_would`, red first (`Point { x: 180.0, y: 30.0 }`). Live, gesture and three-button navigation, the build before and after on the same screen, judged by the app's own log of touches and of each field's text: the new build typed into and cleared the top and bottom fields (touch at y 182, and 2319 or 2274 px), `verified`; the old one refused the top field in both modes and the bottom field and its `clear` in three-button navigation. The old refusals repeated in a second pass. Guest load in the passes was 6 to 13; each result was the same below 8 and above 10.
+
+## D884. A refused `profile new` says Android's reason without the Java exception (2026-12-03)
+
+**Observed** (API 37 emulator, a profile slot held by something else, and both held by phonedriver's). Both refusals quoted `pm create-user` whole: `Error: android.os.ServiceSpecificException: Cannot add more users of type …`.
+
+**Choice.** `profile::why_not` drops everything through `Exception: ` from the line the refusal quotes. Android's reason and its `(code 6)` stay.
+
+**Not changed.** The refused lane stays leased to the session, with its hidden display, until `release` or the lease lapses, as after any other refused call on a lane.
+
+**Proof.** `-p phonedriver-android --lib profile::` with the fake saying what API 37 says, 2 red, then 8 passed. Live, API 37, the build before and after: the clone refusal and the both-slots refusal read `… profile: Cannot add more …`.
