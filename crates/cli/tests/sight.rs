@@ -519,6 +519,51 @@ async fn a_compose_call_drawn_where_an_element_is_gives_its_line_and_the_closing
     assert_eq!(w["line"], "CheckoutScreen.kt:40  Button", "{w}");
 }
 
+/// A Compose screen that recomposes every frame (decision D908): the calls the reader reads are not the ones the
+/// snapshot shows, so when the app's recomposers applied changes between the snapshot and the read, nothing gets a line.
+#[tokio::test(start_paused = true)]
+async fn a_compose_screen_that_changed_while_it_was_read_gives_no_line_and_says_so() {
+    let (d, fake, _home) = setup("com.example.shop", None);
+    let mut s = sight();
+    s.framework = "Compose and Android layouts".into();
+    s.made.push(Made {
+        widget: "Button".into(),
+        file: "CheckoutScreen.kt".into(),
+        line: 40,
+        bounds: Some(phonedriver_core::geometry::Rect {
+            x: 0.0,
+            y: 417.0,
+            w: 360.0,
+            h: 54.0,
+        }),
+        boxed: true,
+        ..Made::default()
+    });
+    fake.show_sight(FakeSight::Answer(s));
+    fake.count_compose_changes(&["12345=5", "12345=6"]);
+    let r = ok(&d, "snapshot", json!({"source": true})).await;
+    let text = r["text"].as_str().unwrap();
+    assert!(text.contains("@e6 button \"Pay\"\n"), "{text}");
+    assert!(
+        text.ends_with(
+            "; the app recomposed while its screen was read, so no Compose call is given a line"
+        ),
+        "{text}"
+    );
+    fake.count_compose_changes(&["12345=6", "12345=6"]);
+    let r = ok(&d, "snapshot", json!({"source": true})).await;
+    assert!(
+        r["text"]
+            .as_str()
+            .unwrap()
+            .contains("@e6 button \"Pay\"  ← CheckoutScreen.kt:40\n"),
+        "{r}"
+    );
+    fake.count_compose_changes(&["12345=6", "12345=9"]);
+    let e = err(&d, "where", json!({"target": {"text": "Pay"}})).await;
+    assert!(e.message.contains("recomposed"), "{e:?}");
+}
+
 #[tokio::test]
 async fn a_source_read_slow_to_match_ends_within_the_limit_and_the_device_answers_after() {
     let (d, fake, _home) = setup("com.example.shop", None);

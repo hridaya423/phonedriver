@@ -17,8 +17,12 @@
 //                                                          {"app":{"bundle_id","pid"},"nodes":[{"p":parent index,
 //                                                          "t":element type,"r":role,"l":label,"v":value,"i":id,
 //                                                          "h":placeholder,"b":[x,y,w,h],"e","s","f":enabled,
-//                                                          selected, focused,"k":traits,"a":[x,y] activation point}],
-//                                                          "cut": the walk stopped at 4,000 nodes or 80 levels}
+//                                                          selected, focused,"k":traits,"w":the window's number,
+//                                                          "a":[x,y] activation point}],
+//                                                          "cut": the walk stopped at 4,000 nodes or 80 levels,
+//                                                          "unlisted": a hit test found what the walk left out}
+//                                                          A bar the walk finds empty holds what hit tests across
+//                                                          its middle find in it.
 //   {"op":"banner","x":200,"y":70}                         {"covered","frame":[x,y,w,h]}: whether a notification
 //                                                          banner covers the point, and its card
 //   {"op":"status_bar"}                                    {"bottom","items"}: where SpringBoard's status bar ends, from
@@ -271,8 +275,8 @@ static NSDictionary *PUAXAttributes(id translation, NSString *token)
                                                       sel_registerName("requestWithTranslation:"), translation);
     ((void (*)(id, SEL, unsigned long long))objc_msgSend)(request, sel_registerName("setRequestType:"), 5);
     // 61 element type, 33 label, 53 value, 25 identifier, 21 frame, 27 enabled, 30 selected, 28 focused,
-    // 42 placeholder, 8 children, 6 bundle ID, 45 role, 1 activation point, 77 traits.
-    [request setValue:@{@"attributes": @[@61, @33, @53, @25, @21, @27, @30, @28, @42, @8, @6, @45, @1, @77]}
+    // 42 placeholder, 8 children, 6 bundle ID, 45 role, 1 activation point, 77 traits, 12 window number.
+    [request setValue:@{@"attributes": @[@61, @33, @53, @25, @21, @27, @30, @28, @42, @8, @6, @45, @1, @77, @12]}
                forKey:@"parameters"];
     id response = PUAskDevice(request);
     id data = response ? PUSend(response, "resultData") : nil;
@@ -309,6 +313,7 @@ static void PUWalkTree(id translation, NSString *token, NSInteger parent, NSInte
     n[@"s"] = @([a[@30] integerValue] != 0);
     n[@"f"] = @([a[@28] integerValue] != 0);
     n[@"k"] = a[@77] ?: @0;
+    n[@"w"] = a[@12] ?: @0;
     if ([a[@1] respondsToSelector:@selector(pointValue)]) {
         CGPoint at = [a[@1] pointValue];
         n[@"a"] = @[@(at.x), @(at.y)];
@@ -322,6 +327,51 @@ static void PUWalkTree(id translation, NSString *token, NSInteger parent, NSInte
         if ([seen containsObject:identity]) continue;
         [seen addObject:identity];
         PUWalkTree(child, token, index, depth + 1, nodes, seen, bundle, cut);
+    }
+}
+
+static BOOL PUListed(NSArray *nodes, CGRect f)
+{
+    for (NSDictionary *n in nodes) {
+        NSArray *b = n[@"b"];
+        if (fabs([b[0] doubleValue] - f.origin.x) < 1 && fabs([b[1] doubleValue] - f.origin.y) < 1 &&
+            fabs([b[2] doubleValue] - f.size.width) < 1 && fabs([b[3] doubleValue] - f.size.height) < 1) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+// A navigation bar, tab bar or toolbar the walk finds with nothing in it can still hold controls a hit test finds: an
+// `inputAccessoryView`'s Done (iOS 27.0 Simulator). Hit tests 20 points apart, less than half a tap target, across the
+// bar's middle add each element of the bar's own window that lies in it. One of another window that the walk did not
+// list sets `unlisted`: under a SwiftUI keyboard toolbar the walk left out the app's tab bar (iOS 27.0).
+static void PUFillBar(NSUInteger bar, NSString *token, NSMutableArray *nodes, NSMutableSet *seen, BOOL *cut,
+                      BOOL *unlisted)
+{
+    SEL hitTest = sel_registerName("objectAtPoint:displayId:bridgeDelegateToken:");
+    if (![PUTranslator respondsToSelector:hitTest]) return;
+    NSArray *b = nodes[bar][@"b"];
+    CGRect in = CGRectMake([b[0] doubleValue], [b[1] doubleValue], [b[2] doubleValue], [b[3] doubleValue]);
+    NSNumber *window = nodes[bar][@"w"];
+    // A hit test finds a control from just outside it too, so the same one answers more than once.
+    NSMutableSet *added = [NSMutableSet set];
+    for (CGFloat x = CGRectGetMinX(in) + 10; x < CGRectGetMaxX(in); x += 20) {
+        id hit = ((id (*)(id, SEL, CGPoint, unsigned, id))objc_msgSend)(
+            PUTranslator, hitTest, CGPointMake(x, CGRectGetMidY(in)), 0, token);
+        NSDictionary *a = hit ? PUAXAttributes(hit, token) : nil;
+        if (!a || ![a[@21] respondsToSelector:@selector(rectValue)]) continue;
+        CGRect f = [a[@21] rectValue];
+        if (![window isEqual:a[@12]]) {
+            if (!CGRectIsEmpty(f) && !PUListed(nodes, f)) *unlisted = YES;
+            continue;
+        }
+        NSValue *frame = [NSValue valueWithRect:f];
+        if (CGRectIsEmpty(f) || !CGRectContainsRect(CGRectInset(in, -2, -2), f) || CGRectEqualToRect(f, in) ||
+            [added containsObject:frame]) continue;
+        [added addObject:frame];
+        PUWalkTree(hit, token, (NSInteger)bar, 1, nodes, seen, NULL, cut);
+        x = MAX(x, CGRectGetMaxX(f) - 10);
     }
 }
 
@@ -341,10 +391,25 @@ static NSDictionary *PUTree(void)
     NSMutableArray *nodes = [NSMutableArray array];
     NSString *bundle = nil;
     BOOL cut = NO;
-    PUWalkTree(app, token, -1, 0, nodes, [NSMutableSet set], &bundle, &cut);
+    NSMutableSet *seen = [NSMutableSet set];
+    PUWalkTree(app, token, -1, 0, nodes, seen, &bundle, &cut);
     if (nodes.count == 0) return @{@"ok": @NO, @"error": @"the frontmost application answered no attributes"};
+    NSMutableIndexSet *parents = [NSMutableIndexSet indexSet];
+    for (NSDictionary *n in nodes) {
+        if ([n[@"p"] integerValue] >= 0) [parents addIndex:[n[@"p"] unsignedIntegerValue]];
+    }
+    NSUInteger walked = nodes.count;
+    BOOL unlisted = NO;
+    for (NSUInteger i = 1; i < walked; i++) {
+        NSInteger type = [nodes[i][@"t"] integerValue];
+        // 21, 22 and 24 are XCUIElementTypeNavigationBar, TabBar and Toolbar.
+        if ((type == 21 || type == 22 || type == 24) && ![parents containsIndex:i]) {
+            PUFillBar(i, token, nodes, seen, &cut, &unlisted);
+        }
+    }
     int pid = ((int (*)(id, SEL))objc_msgSend)(app, sel_registerName("pid"));
-    return @{@"ok": @YES, @"app": @{@"bundle_id": bundle ?: @"", @"pid": @(pid)}, @"nodes": nodes, @"cut": @(cut)};
+    return @{@"ok": @YES, @"app": @{@"bundle_id": bundle ?: @"", @"pid": @(pid)}, @"nodes": nodes, @"cut": @(cut),
+             @"unlisted": @(unlisted)};
 }
 
 // A notification banner is SpringBoard's and lies over whatever app is in front; the translator's hit test finds the

@@ -1,6 +1,7 @@
 //! A Simulator screen read through simio's accessibility translator renders the lines the runner's snapshot of the
 //! same screen renders, or is left to the runner (decision D156). Each pair of fixtures was captured from one screen
-//! of the iOS 26.5 Simulator on 2026-11-28: the runner's snapshot reply and simio's `tree` reply.
+//! of the iOS 26.5 Simulator on 2026-11-28 (`keyboard`, `password` and `accessory` on 2026-12-03): the runner's
+//! snapshot reply and simio's `tree` reply.
 
 use phonedriver_core::element::Role;
 use phonedriver_core::geometry::Size;
@@ -102,6 +103,19 @@ fn the_testbeds_text_tab_with_the_keyboard_up_and_no_bar_renders_the_same_lines_
     assert_eq!(axp_text, text, "the lines differ");
     assert_eq!(axp_windows, windows, "the windows differ");
     assert_eq!(axp_keyboard, keyboard, "the keyboard differs");
+}
+
+/// AutoFill's "Passwords" on the keys is told by the window it is in, which is the keys' (decision D897).
+#[test]
+fn the_testbeds_password_field_under_autofills_bar_renders_the_same_lines_through_either_tree() {
+    same("password");
+}
+
+/// The field's `inputAccessoryView` is a toolbar, which the translator lists empty; simio asks along it for what it
+/// holds (decision D897).
+#[test]
+fn a_field_with_a_toolbar_above_the_keyboard_renders_the_same_lines_through_either_tree() {
+    same("accessory");
 }
 
 #[test]

@@ -9193,6 +9193,30 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 **Not proven.** Compose 1.12.1 live (the slot index API was read from its jar, where the gap buffer is the default; the review app was built on 1.9.4); a branch added after the last call of an inline lambda gets no line (D900's limit); a physical phone.
 - compose-fix merged (ad11a216): win-pc whole run 2800 passed, 1 failed (adb_source devices-silent 9 s bound under full-suite load, line 420); adb_source:: alone 3x15/15; clippy clean. A fresh re-check of D899-D903 is running.
 
+## 2026-12-03: Compose source, the re-check's blocker and smaller items (D904-D910), branch v5/compose-fix2 from v0.2.0 4acff86f
+
+**Wrong lines after a recomposition (D904-D906).** Stress app `dev.review.stress`, 20 screens × 12 steps, 1,698 reads with known lines. Baseline (offline, recorded on 1.9.4): 1,315 placed, 162 wrong. D904 alone: 925 placed, 0 wrong; with D905's containment: 1,262 placed, 0 wrong. Red: `a_recomposed_screen_gives_no_line_it_cannot_tell` (four recorded states) on the merged tree fails with `t108 got Edge.kt:36` and `t101 got Edge.kt:23`. D906: the core test rejects a `Text` claimed at a `Column`'s line and line 339 of a 5-line file.
+
+**Early return kept dropped.** Giving an untouched short list its leading entries (to place the review app's `Early head`) put `t1238`/`t1239` on `Fuzz.kt:713`: 8 wrong on each runtime, so the rule stays and cond0 places 21 of 22 (D904's limits).
+
+**Live gate, final binary**, emulator-5566, `fuzzrec.py` over screens 0-19, steps `++++++++--+`: Compose 1.9.4 (`stress-2025.10.01`) 1,255 of 1,698 placed, 0 wrong (one snapshot, s06-7-243, recomposed during the read and said so); Compose 1.12.1 (`stress-2026.09.00`) 1,262 of 1,698, 0 wrong. Review app: cond0 21/22, cond1 25/25, cond2 27/27, list0 36/36, list1 30/31.
+
+**Frozen reader (D908 fault, found by the gate).** The first final run hung at screen 8: `dev.review.compose`, started with `--source` earlier, was cached (`oom_score_adj` 900, `isFrozen=true`) and its reader never answered the count, which ran outside the 5 s limit. Fix: ask only readers of apps not cached, each for at most 1 s. Red: `a_reader_in_a_cached_app_is_not_asked_and_a_silent_one_is_not_waited_for` timed out at 4 s; green in 1.02 s. Live with the app still frozen: `snapshot --source` 153-157 ms. The wedged daemon was ended by `daemon stop` (pid 47768).
+
+**Every-frame recomposition (D908).** Heavy app H3: 0 of 296 placed, 0 wrong, each of 7 snapshots with the "recomposed while its screen was read" line (before: 223 placed, 72 wrong). H4 616 and H5 35 placed, 0 wrong.
+
+**Loop and field fixes (D907).** Core test: looped switches get the loop line, `IconButton` `"<what it does>"`, `TextField` a label, `BasicTextField` nothing.
+
+**Daemon after a timeout (D909).** `compose::made` on a blocking thread inside the limit; runtime dropped with `shutdown_background`; `daemon stop` waits on Windows. Test on Windows: a child that ends after 1 s seen ending at 1.05 s.
+
+**Release build (D910).** Live on `dev.review.stress.rel`: `snapshot --source` closes with `… is not a debuggable build, so it has no Compose reader and a layout view with no id is left out …`, and `launch … --source` refuses with the same reason.
+
+**Whole run**, win-pc, `cargo test --workspace --no-fail-fast -- --test-threads=4`: 3,198 passed, 0 failed, 115 ignored; `clippy --workspace --all-targets -D warnings` clean; `cargo fmt --check` clean.
+
+**Unmet.** The review app's cond0 is 21 of 22, not 22: `Early head` (see above).
+
+**Guest.** emulator-5566 left with `stress-2025.10.01` only; `dev.review.compose` and `dev.review.stress.rel` uninstalled; lock released.
+
 ## 2026-12-03: `hunt-android`, the install tests that failed on GitHub's macOS (D889)
 
 - Red on the Mac mini, unfixed tree: `adb_fake_server::an_install_the` 54 of 200 runs passed (ten at a time), with GitHub's message; `wireless::tests::a_failing_adb_ends` 168 of 200.
@@ -9313,6 +9337,9 @@ Evidence, on aabf4855:
 - `cargo fmt --all --check` clean; packaging tests 20 passed.
 
 Not done: nothing was run on the test iPhone. It answered `devicectl` over the local network only, with no cable, and phonedriver did not list it; the Wi-Fi switch is a setting and was not turned on. Waiting for it: installing the updated testbed (built, not installed), provoking D891's refusal 8 times on `-tab leaving`, timing a retype before D891, with D891 and now, and the proof of D925 (on branch v5/coredevice-d925: the no-install tier's long erase selects all, so a filled field that had focus needs no tap either).
+
+**After merging v0.2.0 `d619d0bf`** (`hunt-android` round 7; the changelog, decisions and progress conflicted), `6f3a5390`: win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android`, `--test-threads=4`: 2,772 passed, 0 failed, 110 ignored; workspace clippy `-D warnings` clean. The Mac mini was not run again on this tree.
+
 - coredevice-3 merged (D841, D842, D891, D921-D924): farm-test win 2847 passed 0 failed, both clippys, SDKs 4/59/60; mini 2461 passed 0 failed, clippy clean.
 
 **After merging v0.2.0 `d619d0bf`** (`hunt-android` round 7; the changelog, decisions and progress conflicted), `6f3a5390`: win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android`, `--test-threads=4`: 2,772 passed, 0 failed, 110 ignored; workspace clippy `-D warnings` clean. The Mac mini was not run again on this tree.
@@ -9337,3 +9364,19 @@ Whole runs on 4195f2f2 (local v0.2.0 aa01661a merged): win-pc `-p phonedriver -p
 - **Back, Home and Recents reappearing as the keyboard slid in** (D918, a hole in D913): the keyboard's window, still below the screen, stretched the screen the bar was judged by. Live: 5 of 30 reads against 0 of 30.
 - **D921 on Android** after the merge, API 37, both navigation modes: retype, replace, `--append`, `clear` and a fresh field all landed in the testbed's log; `type --into` right after a keyboard-raising tap under load, 10 of 10.
 - **Whole run** on `8524406e` (v0.2.0 `3a58b04c` merged): win-pc, the four packages with `--test-threads=4`: 2857 passed, 0 failed, 110 ignored; `clippy --locked --workspace --all-targets -- -D warnings` and `clippy --locked -p phonedriver --no-default-features --all-targets -- -D warnings` exit 0; `cargo fmt --all --check` clean. Linux not run: nothing changed here depends on the host.
+- compose-fix2 merged (D904-D910): farm-test win 2864 passed 0 failed, both clippys, SDKs; mini 2474 passed 1 failed (D909's stop-wait test waited on its own zombie child under kill -0); test fixed to use an orphan as the daemon is one: mini client::late_tests 3x2/2, clippy clean.
+
+
+## hunt-ios round 21: bars over the keyboard, a page's header, the guard under an overlay (D897, D898, D941 to D945, 2026-12-03, branch v5/hunt-ios)
+
+Done. (1) A password field's AutoFill bar and a field with a toolbar above the keyboard are read by simio (D897, D898): the window number tells the keyboard's bar from the app's controls, and an empty toolbar is hit-tested along its middle. A SwiftUI keyboard toolbar is read again until it fills, and the screen goes to XCTest when the walk left out what lies under it (D945). (2) A refusal that follows hiding the keyboard says so (D942). A miss on text a field holds names the field (D943). A block at the head of a web page is a bar for the search, and covers taps where the page says it can scroll up (D941). The guard asks about a payment or delete button that lies where a named tap goes (D944).
+
+Evidence, all this session:
+- Red then green: `simtree` (window rule, unlisted), `device::tests::a_toolbar_over_the_keys_that_is_still_empty_is_read_again`, `axp_parity` `keyboard`, `password`, `accessory` (recorded on a temporary iOS 26.5 Simulator), `daemon::a_refusal_under_a_bar_says_the_keyboard_was_hidden_for_it`, `daemon::a_miss_on_text_a_field_holds_names_the_field`, `render::tests::a_pages_fixed_header_covers_what_a_scrolled_page_slid_under_it`, `daemon::a_look_does_not_take_a_pages_fixed_header_for_rows_that_stayed_put`, `guard::a_tap_by_name_under_a_guarded_button_that_lies_over_it_is_held`.
+- iOS 27.0 Simulator, `tap` that raises the keyboard, 10 fresh sessions each, a5b4421e and the new build in turn: password field 7.58 s to 1.15 s, field under a UIToolbar 7.63 s to 1.60 s (XCTest 10/10 before, 0/10 after). SwiftUI number pad over nothing: 7.54 s to 1.34 s (10 each, on the build with the retry alone); with the tab bar under its toolbar it goes to XCTest, 3/3, with XCTest's lines. `tap Done` reached the app on both accessory screens.
+- API 37 emulator, testbed `-tab webtopbar`: the build before pressed the header's `Pay $5.00` on `tap "Under top field"` with no question (the page logged it); after, the approval question and nothing logged. A missed `tap`: before `and back` with the page left at its end 3/3, after `The screen is where that left it.` 3/3.
+- Whole runs on d0edc67d: win-pc `-p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video` 2859 passed, 0 failed, 110 ignored; Mac mini `-p phonedriver -p phonedriver-ios` 2480 passed, 0 failed, 124 ignored, and `e2e_ios` 18/18 on iOS 26.5; both clippys clean; SDK tools 4, TypeScript 59, Python 60; packaging 20; fmt clean.
+- After merging v0.2.0 d4c25452 (`hunt-android` round 8): win-pc again 2862 passed, 0 failed, 110 ignored, both clippys and SDKs clean. The Mac mini was not run again on that tree.
+
+Not done: the header refusal was not seen live: the testbed's WebView goes on saying it can only scroll down after it scrolled, and Chrome on the emulator stood at its terms screen. An iPad, landscape, a third-party keyboard and a physical iPhone were not tried.
+- hunt-ios round 21 merged (D897, D898, D941-D945): farm-test win 2869 passed 0 failed, both clippys, SDKs; mini 2484 passed 0 failed, clippy clean.

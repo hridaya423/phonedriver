@@ -7981,7 +7981,7 @@ fn run_daemon(trace: TraceOptions) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    rt.block_on(async {
+    let code = rt.block_on(async {
         let sources = Sources(vec![
             #[cfg(feature = "android")]
             ("android:", Arc::new(AdbSource::from_env(&socket::home()))),
@@ -8018,7 +8018,11 @@ fn run_daemon(trace: TraceOptions) -> ExitCode {
                 ExitCode::from(1)
             }
         }
-    })
+    });
+    // A source read past its limit leaves its match running on a blocking thread, which the runtime's drop would
+    // wait for: the daemon would close its socket and live on, and the next call would start a second one (D909).
+    rt.shutdown_background();
+    code
 }
 
 #[cfg(test)]

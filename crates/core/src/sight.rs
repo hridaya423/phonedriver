@@ -2,6 +2,7 @@
 //! framework's debug build reports it. A location is shown only when the app said it: an element's id names the
 //! widget that carries it, or its label is the text of the app's own widgets made at one place. Never a guess.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
@@ -72,6 +73,11 @@ pub struct Made {
     /// A Compose call's box without its own modifiers, when that differs: an element drawn inside the app's own
     /// padding matches this one (decision D901).
     pub inner: Option<Rect>,
+    /// A Compose call whose line cannot be told after a recomposition: an element it draws gets no line rather than
+    /// the line of a call around it (decision D904).
+    pub unsure: bool,
+    /// A Compose call inside a loop: each round draws another element from this one line.
+    pub repeats: bool,
 }
 
 /// Where one element was made.
@@ -93,6 +99,8 @@ pub enum Unplaced {
     NotMade,
     /// The app's widgets that carry the element's text were made in this many places.
     Places(usize),
+    /// The Compose call drawn there lost its line in a recomposition.
+    Unsure,
 }
 
 impl Sight {
@@ -231,6 +239,9 @@ impl Sight {
             }
         }
         let inner: Vec<usize> = top.iter().copied().filter(|&i| !over[i]).collect();
+        if inner.iter().any(|&i| self.made[i].unsure) {
+            return Some(Err(Unplaced::Unsure));
+        }
         Some(match self.places(&inner) {
             1 => Ok(inner[0]),
             n => Err(Unplaced::Places(n)),
@@ -291,7 +302,7 @@ impl Sight {
         let mut wanted: Vec<String> = self
             .made
             .iter()
-            .filter(|m| m.exact || m.boxed)
+            .filter(|m| (m.exact || m.boxed) && !m.unsure)
             .map(|m| m.file.clone())
             .collect();
         wanted.sort_unstable();
@@ -306,13 +317,20 @@ impl Sight {
             .map(|m| !m.exact || found.get(&m.file).is_some_and(|f| !f.is_empty()))
             .collect();
         self.keep(&kept);
+        let mut texts: HashMap<String, Option<String>> = HashMap::new();
         for m in &mut self.made {
             if let Some([one]) = found.get(&m.file).map(Vec::as_slice) {
                 m.file = one.clone();
+                let src = texts
+                    .entry(one.clone())
+                    .or_insert_with(|| std::fs::read_to_string(folder.join(one)).ok());
                 if m.exact
-                    && let Ok(src) = std::fs::read_to_string(folder.join(one))
+                    && let Some(src) = src
                 {
-                    m.line = tag_start(&src, m.line);
+                    m.line = tag_start(src, m.line);
+                }
+                if m.boxed && !m.unsure && !src.as_deref().is_some_and(|s| calls_on(s, m)) {
+                    m.unsure = true;
                 }
             }
         }
@@ -473,6 +491,16 @@ impl Spot {
         }
         s
     }
+}
+
+/// Whether a Compose call's line is in its file and names the call there (decision D906): `Text` on the line of
+/// `Text("Pay")`, `colorScheme` for the getter `<get-colorScheme>`.
+fn calls_on(src: &str, m: &Made) -> bool {
+    let name = m.widget.trim_start_matches("<get-").trim_end_matches('>');
+    m.line
+        .checked_sub(1)
+        .and_then(|at| src.lines().nth(at as usize))
+        .is_some_and(|line| !name.is_empty() && line.contains(name))
 }
 
 /// A snapshot's text with `  ← lib/main.dart:118` after each element line whose element has a location, and the
@@ -871,6 +899,40 @@ mod tests {
             ("Button.kt", 1),
             "a call's file found nowhere keeps its name and its line"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_compose_line_past_its_file_or_on_another_call_is_not_given() {
+        let dir = std::env::temp_dir().join(format!("pd-sight-calls-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("Edge.kt"),
+            "fun e() {\n    Column {\n        Text(\"a\", color = MaterialTheme.colorScheme.primary)\n    }\n}\n",
+        )
+        .unwrap();
+        let call = |widget: &str, line| Made {
+            widget: widget.into(),
+            file: "Edge.kt".into(),
+            line,
+            boxed: true,
+            ..Made::default()
+        };
+        let s = Sight {
+            framework: "Compose and Android layouts".into(),
+            root: String::new(),
+            made: vec![
+                call("Column", 2),
+                call("Text", 3),
+                call("<get-colorScheme>", 3),
+                call("Text", 2),
+                call("Box", 339),
+            ],
+            note: None,
+        }
+        .placed(Some(&dir));
+        let unsure: Vec<bool> = s.made.iter().map(|m| m.unsure).collect();
+        assert_eq!(unsure, [false, false, false, true, true]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -793,13 +793,13 @@ final class Screens {
         return web(a, true);
     }
 
-    /** A page that scrolls under a fixed bar, with a field in the open, under the keyboard and under the bar. */
+    /** A page that scrolls under a fixed bar, with a field in the open, under the keyboard and under the bar; `#top` adds a fixed top bar with a field under it. */
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
-    static View webBars(Activity a) {
+    static View webBars(Activity a, String variant) {
         WebView w = new WebView(a);
         w.getSettings().setJavaScriptEnabled(true);
         w.addJavascriptInterface(new WebBridge(), "Testbed");
-        w.loadUrl("file:///android_asset/bars.html");
+        w.loadUrl("file:///android_asset/bars.html" + variant);
         return w;
     }
 

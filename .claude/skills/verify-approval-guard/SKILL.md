@@ -60,6 +60,8 @@ Support code: `crates/cli/tests/support/guard_rig.rs` (screens `checkout()` and 
 
 2026-12-03, D825 (`actor.rs`: `carry`, `handle`; `actor/approval.rs`: `guard_button`; `actor/orders.rs`; `actor/act.rs`; `actor/typing.rs`; `commands.rs`: the replay resend): one `once` reaches the device at most once. The property gained the exhaustive drop, move and return cases (red on 26 of 36 before the fix). On win-pc: `PROPTEST_CASES=60 --test all guard_property::` 17 passed (1401 s, beside another build); `--test all -- guard:: guard_property:: replay:: roaming:: expect:: daemon:: secret` 665 passed; breaks B11 and B12 failed the new case and B1 failed 3 of 17. The sync commit is not moved.
 
+2026-12-03, D944: `guard_tap` (`actor/approval.rs`) also takes a guarded element lying over the point of a named tap (`guard::lying_over`). The property's screens hold no overlapping buttons, so it does not generate one; `--test all guard::a_tap_by_name_under_a_guarded_button_that_lies_over_it_is_held` does, and was red before the change (`expected a refusal, got Ok`), which is the break for it. `--test all -- guard:: guard_property::` passed on win-pc. The sync commit is not moved.
+
 When you finish a change, run:
 
 ```

@@ -132,10 +132,6 @@ const KEYBOARD_BOTTOM_PAD: f64 = 10.0;
 /// `UIAccessibilityTraitKeyboardKey`.
 const KEYBOARD_KEY: u64 = 0x20;
 
-/// The trait bit of the keyboard's word suggestions: `0x220000000` on an iOS 26.5 Simulator and `0x220000001` on iOS
-/// 27.0, set on no other of 336 elements in earlier dumps. AutoFill's `Passwords` beside them lacks it.
-const SUGGESTION: u64 = 0x2000_0000;
-
 /// The system alert's box around its text and buttons, in points on each side.
 const ALERT_PADDING: f64 = 16.0;
 
@@ -153,6 +149,8 @@ pub enum Unfit {
     Why(&'static str),
     /// What was found on a read that may only have come too early: the app has not answered with its elements yet.
     NotYet(&'static str),
+    /// What was found on a read that may have caught the screen on its way in.
+    Moving(&'static str),
 }
 
 /// A tree turned into the runner's wire, and whether the middle of the screen shows nothing, which is how web
@@ -177,6 +175,7 @@ struct Node {
     focused: bool,
     at: Option<[f64; 2]>,
     traits: u64,
+    window: u64,
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -214,6 +213,7 @@ fn parse(read: &Value) -> Result<Vec<Node>, Unfit> {
                 .as_array()
                 .and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?])),
             traits: n["k"].as_u64().unwrap_or(0),
+            window: n["w"].as_u64().unwrap_or(0),
         });
     }
     Ok(out)
@@ -316,7 +316,12 @@ fn unfit(nodes: &[Node]) -> Option<Unfit> {
             ));
         }
         if matches!(n.kind, TOOLBAR | NAVIGATION_BAR | TAB_BAR) && !has_children(i) {
-            return Some(Unfit::Why("a bar with nothing in it"));
+            // A SwiftUI keyboard toolbar is listed before what it holds (decision D945).
+            let why = "a bar with nothing in it";
+            return Some(match nodes.iter().any(|n| n.kind == KEY) {
+                true => Unfit::Moving(why),
+                false => Unfit::Why(why),
+            });
         }
         if n.kind == SEGMENTED_CONTROL && !has_children(i) {
             return Some(Unfit::Why("a segmented control without its segments"));
@@ -527,6 +532,11 @@ pub fn translate(read: &Value) -> Result<Translated, Unfit> {
     if read["cut"] == true {
         return Err(Unfit::Why("the tree was too large for simio to read whole"));
     }
+    if read["unlisted"] == true {
+        return Err(Unfit::Why(
+            "something under a bar is not in the translator's tree",
+        ));
+    }
     let (nodes, sheet) = sheet_region(parse(read)?);
     if let Some(why) = unfit(&nodes) {
         return Err(why);
@@ -621,24 +631,26 @@ pub fn translate(read: &Value) -> Result<Translated, Unfit> {
     };
     // The keyboard's own bar (suggestions, AutoFill's "Passwords") comes as children of the app ending on the
     // keyboard's top edge, and the runner reads it in the keyboard's window and leaves it out (iPhone 17 Pro
-    // Simulator, iOS 26.5, decision D322). Only a bar of word suggestions can be told from an app's controls there.
-    let on_the_edge: Vec<usize> = keyboard.map_or_else(Vec::new, |frame| {
-        (1..nodes.len())
-            .filter(|&i| {
-                let n = &nodes[i];
-                n.kind != KEY
-                    && !on_keyboard(n)
-                    && (n.frame[1] + n.frame[3] - frame[1]).abs() <= 1.0
-            })
-            .collect()
-    });
-    if on_the_edge.iter().any(|&i| {
-        let n = &nodes[i];
-        n.traits & SUGGESTION == 0 || n.id.is_some() || nodes.iter().any(|c| c.parent == i as i64)
-    }) {
-        return Err(Unfit::Why(
-            "something sits on the keyboard's top edge, where the keyboard's own bar and an app's controls look alike",
-        ));
+    // Simulator, iOS 26.5, decision D322). The translator numbers each element's window: the bar shares the keys'
+    // number, an app's own control and its input accessory view do not (D897).
+    let keys_window = keys.first().map_or(0, |&k| nodes[k].window);
+    let mut on_the_edge: Vec<usize> = Vec::new();
+    if let Some(frame) = keyboard {
+        for (i, n) in nodes.iter().enumerate().skip(1) {
+            if n.kind == KEY || on_keyboard(n) || (n.frame[1] + n.frame[3] - frame[1]).abs() > 1.0 {
+                continue;
+            }
+            let unnumbered = keys_window == 0 || n.window == 0;
+            if !unnumbered && n.window != keys_window {
+                continue;
+            }
+            if unnumbered || nodes.iter().any(|c| c.parent == i as i64) {
+                return Err(Unfit::Why(
+                    "something sits on the keyboard's top edge, where the keyboard's own bar and an app's controls look alike",
+                ));
+            }
+            on_the_edge.push(i);
+        }
     }
     let bar_top = on_the_edge
         .iter()
@@ -823,42 +835,80 @@ mod tests {
     fn with_keys(mut nodes: Vec<Value>) -> Vec<Value> {
         for row in 0..3 {
             for i in 0..10 {
-                nodes.push(node(
+                let key = node(
                     0,
                     20,
                     "k",
                     [5.0 + i as f64 * 39.5, 590.0 + row as f64 * 54.0, 39.0, 54.0],
-                ));
+                );
+                nodes.push(in_window(KEYS_WINDOW, key));
             }
         }
         nodes
     }
 
-    fn suggestion(label: &str, x: f64) -> Value {
-        let mut n = node(0, 0, label, [x, 539.0, 133.0, 44.0]);
-        n["k"] = 0x2_2000_0000_u64.into();
+    const KEYS_WINDOW: u64 = 5;
+
+    fn in_window(window: u64, mut n: Value) -> Value {
+        n["w"] = window.into();
         n
     }
 
-    /// The word suggestions on the keys, which the runner leaves out of the app's list: the keyboard reaches over
-    /// them (decisions D886, D894).
+    fn on_the_keys_edge(window: u64, label: &str, x: f64, w: f64) -> Value {
+        in_window(window, node(0, 9, label, [x, 539.0, w, 44.0]))
+    }
+
+    /// The word suggestions and AutoFill's "Passwords" on the keys, which the runner leaves out of the app's list:
+    /// the keyboard reaches over them (decisions D886, D894, D897).
     #[test]
-    fn the_keyboards_word_suggestions_are_left_out_and_the_keyboard_reaches_over_them() {
-        let mut nodes = vec![app(), node(0, 49, "", [32.0, 112.0, 338.0, 22.0])];
-        nodes.extend([("“he”", 0.0), ("hey", 133.0), ("he", 266.0)].map(|(l, x)| suggestion(l, x)));
-        let t = translate(&read("dev.phonedriver.testbed", with_keys(nodes))).unwrap();
-        assert!(!t.wire.to_string().contains("hey"), "{}", t.wire);
-        let tree = crate::map::raw_tree(
-            &t.wire,
-            phonedriver_core::geometry::Size { w: 400.0, h: 800.0 },
-        )
-        .unwrap();
-        let keyboard = tree
-            .windows
-            .iter()
-            .find(|w| w.kind == "input_method")
+    fn a_bar_in_the_keys_own_window_is_left_out_and_the_keyboard_reaches_over_it() {
+        let words = [("“he”", 0.0), ("hey", 133.0), ("he", 266.0)]
+            .map(|(l, x)| on_the_keys_edge(KEYS_WINDOW, l, x, 133.0))
+            .to_vec();
+        let passwords = vec![on_the_keys_edge(KEYS_WINDOW, "Passwords", 30.0, 342.0)];
+        for bar in [words, passwords] {
+            let mut nodes = vec![app(), node(0, 49, "", [32.0, 112.0, 338.0, 22.0])];
+            nodes.extend(bar);
+            let t = translate(&read("dev.phonedriver.testbed", with_keys(nodes))).unwrap();
+            let wire = t.wire.to_string();
+            assert!(
+                !wire.contains("hey") && !wire.contains("Passwords"),
+                "{wire}"
+            );
+            let tree = crate::map::raw_tree(
+                &t.wire,
+                phonedriver_core::geometry::Size { w: 400.0, h: 800.0 },
+            )
             .unwrap();
-        assert_eq!(keyboard.bounds.y, 539.0);
+            let keyboard = tree
+                .windows
+                .iter()
+                .find(|w| w.kind == "input_method")
+                .unwrap();
+            assert_eq!(keyboard.bounds.y, 539.0);
+        }
+    }
+
+    /// A composer's button held on the keys by the app's own window, and a button of an input accessory view, which
+    /// has a window of its own: both are the app's (decision D897).
+    #[test]
+    fn a_control_of_another_window_on_the_keyboards_top_edge_stays_the_apps() {
+        let nodes = vec![
+            app(),
+            on_the_keys_edge(7, "Send", 350.0, 36.0),
+            on_the_keys_edge(9, "Done", 300.0, 40.0),
+            on_the_keys_edge(KEYS_WINDOW, "Passwords", 30.0, 200.0),
+        ];
+        let t = translate(&read("dev.phonedriver.testbed", with_keys(nodes))).unwrap();
+        let listed = |label: &str| {
+            t.wire["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["text"] == label && n["p"] == 0)
+        };
+        assert!(listed("Send") && listed("Done"), "{}", t.wire);
+        assert!(!listed("Passwords"), "{}", t.wire);
     }
 
     /// On iOS 27.0 the keyboard's Emoji and Dictate started 5 points higher over its last keys than the rule that
@@ -890,22 +940,30 @@ mod tests {
         );
     }
 
-    /// Seen on `pd-v3-demo` (decision D322): AutoFill's bar, like an app's own control there, comes as a child of the
-    /// app sitting on the keyboard's top edge, with nothing that tells the two apart.
+    /// Without a window number for it or for the keys, nothing tells the keyboard's bar from an app's control on
+    /// the edge (decision D322), and a bar that holds other elements was never seen to be the keyboard's.
     #[test]
-    fn a_node_on_the_keyboards_top_edge_sends_the_screen_to_the_runner() {
+    fn a_node_on_the_keyboards_top_edge_with_nothing_to_tell_whose_it_is_sends_the_screen_to_the_runner()
+     {
         let field = node(0, 49, "", [32.0, 112.0, 338.0, 22.0]);
-        let unmarked = vec![node(0, 0, "hey", [133.0, 539.0, 133.0, 44.0])];
-        let beside_a_control = vec![
-            suggestion("hey", 0.0),
-            node(0, 9, "Send", [350.0, 539.0, 36.0, 44.0]),
+        let unnumbered = vec![
+            app(),
+            field.clone(),
+            node(0, 9, "Passwords", [30.0, 539.0, 342.0, 44.0]),
         ];
-        let passwords = vec![node(0, 9, "Passwords", [30.0, 539.0, 342.0, 44.0])];
-        let taller = vec![node(0, 9, "Use a suggestion", [30.0, 511.0, 342.0, 72.0])];
-        for bar in [unmarked, beside_a_control, passwords, taller] {
-            let mut nodes = vec![app(), field.clone()];
-            nodes.extend(bar);
-            let r = read("dev.phonedriver.testbed", with_keys(nodes));
+        let mut keys_unnumbered = with_keys(vec![app(), field.clone()]);
+        for n in &mut keys_unnumbered {
+            n.as_object_mut().unwrap().remove("w");
+        }
+        keys_unnumbered.push(on_the_keys_edge(9, "Passwords", 30.0, 342.0));
+        let holding = vec![
+            app(),
+            field,
+            on_the_keys_edge(KEYS_WINDOW, "bar", 0.0, 400.0),
+            node(2, 9, "Inside", [8.0, 545.0, 60.0, 30.0]),
+        ];
+        for nodes in [with_keys(unnumbered), keys_unnumbered, with_keys(holding)] {
+            let r = read("dev.phonedriver.testbed", nodes);
             assert_eq!(
                 translate(&r).unwrap_err(),
                 Unfit::Why(
@@ -1098,7 +1156,7 @@ mod tests {
     #[test]
     fn a_screen_the_translator_shows_with_a_gap_is_left_to_the_runner() {
         let why = |nodes: Vec<Value>| match translate(&read("a.b", nodes)) {
-            Err(Unfit::Why(w) | Unfit::NotYet(w)) => w,
+            Err(Unfit::Why(w) | Unfit::NotYet(w) | Unfit::Moving(w)) => w,
             Ok(_) => "fit",
         };
         assert!(why(vec![app(), node(0, 9, "Row", [0.0, 780.0, 400.0, 52.0])]).contains("cut off"));
@@ -1112,6 +1170,15 @@ mod tests {
                 node(0, 24, "Toolbar", [0.0, 700.0, 400.0, 100.0])
             ]),
             "a bar with nothing in it"
+        );
+        let over_the_keys = vec![
+            app(),
+            node(0, 24, "Toolbar", [0.0, 524.0, 400.0, 48.0]),
+            node(0, 20, "1", [5.0, 596.0, 132.0, 54.0]),
+        ];
+        assert_eq!(
+            translate(&read("a.b", over_the_keys)).unwrap_err(),
+            Unfit::Moving("a bar with nothing in it")
         );
         assert!(why(vec![app()]).contains("nothing in it"));
         assert!(
@@ -1142,10 +1209,26 @@ mod tests {
         assert_eq!(t.wire["nodes"][1]["sd"], "30%");
     }
 
+    /// Under a SwiftUI keyboard toolbar the translator's walk left out the app's tab bar, which a hit test along the
+    /// toolbar still found (iOS 27.0, decision D945).
+    #[test]
+    fn a_tree_that_leaves_out_what_lies_under_a_bar_is_left_to_the_runner() {
+        let mut r = read(
+            "a.b",
+            vec![app(), node(0, 9, "OK", [10.0, 200.0, 100.0, 40.0])],
+        );
+        assert!(translate(&r).is_ok());
+        r["unlisted"] = true.into();
+        assert_eq!(
+            translate(&r).unwrap_err(),
+            Unfit::Why("something under a bar is not in the translator's tree")
+        );
+    }
+
     #[test]
     fn segments_the_translator_leaves_out_and_wheels_it_counts_in_rows_are_left_to_the_runner() {
         let why = |nodes: Vec<Value>| match translate(&read("a.b", nodes)) {
-            Err(Unfit::Why(w) | Unfit::NotYet(w)) => w,
+            Err(Unfit::Why(w) | Unfit::NotYet(w) | Unfit::Moving(w)) => w,
             Ok(_) => "fit",
         };
         assert!(why(vec![app(), node(0, 37, "", [32.0, 277.0, 338.0, 31.0])]).contains("segment"));

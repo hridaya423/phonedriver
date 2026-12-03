@@ -872,6 +872,11 @@ pub trait Device: Send + Sync {
             reason: "this device gives no source lines; on Android, a Flutter or React Native debug build and an app's layout views do",
         })
     }
+    /// How many times the apps with a Compose reader have applied changes from recomposing, as one word to compare
+    /// before and after a read (decision D908); `None` when no reader runs.
+    async fn compose_changes(&self) -> Option<String> {
+        None
+    }
     /// System settings as typed reads and writes: the index of what there is, one value, or a write (which answers
     /// with the value afterwards).
     async fn setting(&self, _op: SettingOp) -> Result<SettingReply> {
