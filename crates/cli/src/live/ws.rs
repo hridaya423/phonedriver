@@ -8,6 +8,7 @@ use sha1::{Digest, Sha1};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 pub const MAX: usize = 1 << 20;
+const CONTROL_MAX: usize = 125;
 const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 pub fn accept_key(key: &str) -> String {
@@ -71,6 +72,9 @@ pub async fn read<R: AsyncRead + Unpin>(r: &mut R, joined: &mut Pieces) -> io::R
         for (i, b) in data.iter_mut().enumerate() {
             *b ^= mask[i % 4];
         }
+        if opcode >= 0x8 && (!fin || len > CONTROL_MAX) {
+            return Err(bad("a control frame in pieces or over 125 bytes"));
+        }
         match opcode {
             0x8 => return Ok(Frame::Close),
             0x9 => return Ok(Frame::Ping(data)),
@@ -111,9 +115,10 @@ fn finish(text: bool, data: Vec<u8>) -> io::Result<Frame> {
     }
 }
 
-fn frame(opcode: u8, data: &[u8]) -> Vec<u8> {
-    let mut out = vec![0x80 | opcode];
-    match data.len() {
+fn head(opcode: u8, len: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(10 + len);
+    out.push(0x80 | opcode);
+    match len {
         n if n < 126 => out.push(n as u8),
         n if n <= usize::from(u16::MAX) => {
             out.push(126);
@@ -124,6 +129,11 @@ fn frame(opcode: u8, data: &[u8]) -> Vec<u8> {
             out.extend_from_slice(&(n as u64).to_be_bytes());
         }
     }
+    out
+}
+
+fn frame(opcode: u8, data: &[u8]) -> Vec<u8> {
+    let mut out = head(opcode, data.len());
     out.extend_from_slice(data);
     out
 }
@@ -132,8 +142,9 @@ pub fn text(s: &str) -> Vec<u8> {
     frame(0x1, s.as_bytes())
 }
 
-pub fn binary(data: &[u8]) -> Vec<u8> {
-    frame(0x2, data)
+/// The start of a binary message of `len` bytes, with room for them, so that a video unit is read straight into it.
+pub fn binary_head(len: usize) -> Vec<u8> {
+    head(0x2, len)
 }
 
 pub fn pong(data: &[u8]) -> Vec<u8> {
@@ -142,6 +153,10 @@ pub fn pong(data: &[u8]) -> Vec<u8> {
 
 pub fn close() -> Vec<u8> {
     frame(0x8, &[])
+}
+
+pub fn protocol_error() -> Vec<u8> {
+    frame(0x8, &1002u16.to_be_bytes())
 }
 
 #[cfg(test)]
@@ -210,5 +225,25 @@ mod tests {
         let f = text(&long);
         assert_eq!(&f[..4], [0x81, 126, 1, 44]);
         assert_eq!(f.len(), 304);
+    }
+
+    #[tokio::test]
+    async fn a_control_frame_that_is_split_or_over_125_bytes_is_a_protocol_error() {
+        for opcode in [0x8, 0x9, 0xA] {
+            for bytes in [masked(opcode, false, b"x"), masked(opcode, true, &[1; 126])] {
+                let mut r = &bytes[..];
+                let refused = read(&mut r, &mut None).await.unwrap_err();
+                assert_eq!(refused.kind(), io::ErrorKind::InvalidData, "{opcode}");
+                assert!(
+                    r.is_empty(),
+                    "the whole frame is read, so the close reaches the page"
+                );
+            }
+        }
+        let longest = masked(0x9, true, &[1; 125]);
+        assert_eq!(
+            read(&mut &longest[..], &mut None).await.unwrap(),
+            Frame::Ping(vec![1; 125])
+        );
     }
 }

@@ -13757,3 +13757,92 @@ async fn with_no_drawing_order_a_hit_test_says_whether_a_view_over_a_button_gets
         }
     }
 }
+
+/// The SDKs hand a script the two streams apart; `output` keeps them merged for a reader, and a reply that was not
+/// asked for them carries them once only.
+#[tokio::test(start_paused = true)]
+async fn a_shell_call_that_asks_for_streams_gets_them_apart_within_the_same_head() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, _home) = daemon(source);
+    fake.answer_shell(phonedriver_core::device::ShellReply {
+        exit: 3,
+        stdout: "one\r\ntwo\nthree\n".into(),
+        stderr: "bad\nworse\n".into(),
+        timed_out: false,
+    });
+    let asked = json!({"command": "ls", "settle": false, "streams": true});
+    let r = ok(&d, "default", "shell", asked).await;
+    assert_eq!(r["exit"], 3, "{r}");
+    assert_eq!(r["stdout"], "one\ntwo\nthree", "{r}");
+    assert_eq!(r["stderr"], "bad\nworse", "{r}");
+    assert_eq!(r["output"], "one\ntwo\nthree\nstderr:\nbad\nworse", "{r}");
+    let cut = json!({"command": "ls", "settle": false, "streams": true, "head": 5});
+    let r = ok(&d, "default", "shell", cut).await;
+    assert_eq!(
+        (&r["stdout"], &r["stderr"], &r["omitted"]),
+        (&json!("one\ntwo\nthree"), &json!("bad"), &json!(1)),
+        "{r}"
+    );
+    let r = ok(
+        &d,
+        "default",
+        "shell",
+        json!({"command": "ls", "settle": false}),
+    )
+    .await;
+    assert!(
+        r.get("stdout").is_none() && r.get("stderr").is_none(),
+        "{r}"
+    );
+}
+
+/// What `check` read comes as fields too, so that a script never takes it out of the summary's words.
+#[tokio::test(start_paused = true)]
+async fn a_check_replies_with_what_it_read_as_fields() {
+    let (source, _fake) = FakeSource::with(vec![receipt("€24.99")]);
+    let (d, _home) = daemon(source);
+    let r = ok(
+        &d,
+        "default",
+        "check",
+        json!({"target": {"text": "Total"}, "as": "price_a"}),
+    )
+    .await;
+    assert_eq!(
+        r["reading"],
+        json!({"label": "Total", "value": "€24.99"}),
+        "{r}"
+    );
+    let r = ok(&d, "default", "check", json!({"target": {"text": "One"}})).await;
+    assert_eq!(r["reading"], json!({"label": "One", "value": null}), "{r}");
+}
+
+/// Both SDKs are held to `packaging/sdk/wire.json` by their own tests; this holds the daemon to it. A call may fail
+/// on the fake phone, but never because the method or a parameter is not one the daemon takes.
+#[tokio::test(start_paused = true)]
+async fn the_daemon_takes_every_request_the_sdks_send() {
+    let spec: Value =
+        serde_json::from_str(include_str!("../../../packaging/sdk/wire.json")).unwrap();
+    let (source, _fake) = FakeSource::with(vec![receipt("€24.99")]);
+    let (d, _home) = daemon(source);
+    ok(&d, "sdk", "snapshot", json!({"elements": true})).await;
+    let cwd = std::env::current_dir().unwrap();
+    let cwd = cwd.to_str().unwrap();
+    let mut refused = Vec::new();
+    for case in spec["cases"].as_array().unwrap() {
+        for send in case["sends"].as_array().unwrap() {
+            let method = send[0].as_str().unwrap();
+            let params: Value = serde_json::from_str(&send[1].to_string().replace(
+                "$CWD",
+                &serde_json::to_string(cwd).unwrap().replace('"', ""),
+            ))
+            .unwrap();
+            if let Err(e) = d.call("sdk", method, params.clone()).await
+                && matches!(e.code, -32601 | -32602)
+            {
+                refused.push(format!("{method} {params}: {}", e.message));
+            }
+        }
+    }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+}

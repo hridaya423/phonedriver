@@ -4,161 +4,631 @@ from __future__ import annotations
 from typing import Any, Dict, List, Literal, Optional, Sequence, Union
 
 from ._errors import PhonedriverError
-from ._results import Element, Reading, Reply, Screenshot
+from ._results import Apps, BatchReply, Devices, Element, Logs, Reading, Reply, Screenshot, ShellReply, Snapshot
 
 SetFields = Union[Dict[str, str], Sequence[Dict[str, Any]]]
+Step = Dict[str, Any]
 
 SPECS: Dict[str, Dict[str, Any]] = {
   "launch": {
     "tool": "launch",
-    "reply": "screen"
+    "reply": "screen",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "app",
+      "restart",
+      "grant",
+      "path",
+      "vars",
+      "expect",
+      "keep",
+      "timeout_ms",
+      "no_settle"
+    ]
   },
   "open": {
     "tool": "launch",
-    "reply": "screen"
+    "reply": "screen",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "url",
+      "app",
+      "timeout_ms",
+      "no_settle"
+    ]
   },
   "snapshot": {
     "tool": "snapshot",
-    "reply": "screen"
+    "reply": "snapshot",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "diff",
+      "interactive",
+      "within",
+      "max_lines",
+      "pixels",
+      "audit",
+      "page",
+      "notifications",
+      "source"
+    ]
   },
   "find": {
     "tool": "snapshot",
-    "reply": "elements"
+    "reply": "elements",
+    "positional": 1,
+    "options": False,
+    "takes": [
+      "find"
+    ]
   },
   "tap": {
     "tool": "tap",
-    "reply": "screen"
+    "reply": "screen",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "target",
+      "role",
+      "count",
+      "long",
+      "select",
+      "then",
+      "autonomous",
+      "expect",
+      "keep",
+      "timeout_ms",
+      "no_settle"
+    ]
   },
   "type": {
     "tool": "type",
-    "reply": "screen"
+    "reply": "screen",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "text",
+      "into",
+      "mode",
+      "submit",
+      "append",
+      "secret",
+      "then",
+      "autonomous",
+      "expect",
+      "keep",
+      "timeout_ms",
+      "no_settle"
+    ]
   },
   "set": {
     "tool": "set",
-    "reply": "screen"
+    "reply": "screen",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "fields",
+      "timeout_ms",
+      "autonomous",
+      "no_settle"
+    ]
   },
   "scroll": {
     "tool": "scroll",
-    "reply": "screen"
+    "reply": "screen",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "direction",
+      "in",
+      "until",
+      "max",
+      "collect",
+      "autonomous",
+      "expect",
+      "keep",
+      "timeout_ms",
+      "no_settle"
+    ]
   },
   "swipe": {
     "tool": "swipe",
-    "reply": "screen"
+    "reply": "screen",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "direction",
+      "from",
+      "to",
+      "pinch",
+      "distance",
+      "fast",
+      "autonomous",
+      "expect",
+      "keep",
+      "timeout_ms",
+      "no_settle"
+    ]
   },
   "press": {
     "tool": "press",
-    "reply": "screen"
+    "reply": "screen",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "key",
+      "autonomous",
+      "expect",
+      "keep",
+      "timeout_ms",
+      "no_settle"
+    ]
   },
   "back": {
     "tool": "press",
-    "fixed": {
-      "key": "back"
-    },
-    "reply": "screen"
+    "reply": "screen",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "autonomous",
+      "expect",
+      "keep",
+      "timeout_ms",
+      "no_settle"
+    ]
+  },
+  "clear": {
+    "tool": "type",
+    "reply": "screen",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "into",
+      "autonomous",
+      "expect",
+      "keep",
+      "timeout_ms",
+      "no_settle"
+    ]
+  },
+  "batch": {
+    "tool": "batch",
+    "reply": "batch",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "steps",
+      "timeout_ms",
+      "autonomous",
+      "expect",
+      "keep"
+    ]
   },
   "wait": {
     "tool": "wait",
-    "reply": "screen"
+    "reply": "screen",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "condition",
+      "vpn",
+      "log",
+      "notification",
+      "human",
+      "app",
+      "timeout_ms"
+    ]
   },
   "check": {
     "tool": "batch",
-    "step": "check",
-    "reply": "reading"
+    "reply": "reading",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "target",
+      "equals",
+      "as"
+    ]
   },
   "assert_text": {
     "tool": "batch",
-    "fixed": {
-      "that": "text"
-    },
-    "step": "assert",
-    "reply": "text"
+    "reply": "text",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "text",
+      "timeout_ms"
+    ]
   },
   "assert_no_text": {
     "tool": "batch",
-    "fixed": {
-      "that": "no-text"
-    },
-    "step": "assert",
-    "reply": "text"
+    "reply": "text",
+    "positional": 1,
+    "options": False,
+    "takes": [
+      "text"
+    ]
   },
   "assert_value": {
     "tool": "batch",
-    "fixed": {
-      "that": "value"
-    },
-    "step": "assert",
-    "reply": "text"
+    "reply": "text",
+    "positional": 2,
+    "options": True,
+    "takes": [
+      "target",
+      "equals",
+      "timeout_ms"
+    ]
   },
   "assert_screen": {
     "tool": "batch",
-    "fixed": {
-      "that": "screen"
-    },
-    "step": "assert",
-    "reply": "text"
+    "reply": "text",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "text",
+      "timeout_ms"
+    ]
   },
   "assert_pixels": {
     "tool": "batch",
-    "fixed": {
-      "that": "pixels"
-    },
-    "step": "assert",
-    "reply": "text"
+    "reply": "text",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "baseline",
+      "region",
+      "tolerance",
+      "update"
+    ]
   },
   "assert_audit": {
     "tool": "batch",
-    "fixed": {
-      "that": "audit"
-    },
-    "step": "assert",
-    "reply": "text"
+    "reply": "text",
+    "positional": 0,
+    "options": False,
+    "takes": []
   },
   "assert_net_clean": {
     "tool": "batch",
-    "fixed": {
-      "that": "net-clean"
-    },
-    "step": "assert",
-    "reply": "text"
+    "reply": "text",
+    "positional": 0,
+    "options": False,
+    "takes": []
   },
   "assert_net_seen": {
     "tool": "batch",
-    "fixed": {
-      "that": "net-seen"
-    },
-    "step": "assert",
-    "reply": "text"
+    "reply": "text",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "text",
+      "timeout_ms"
+    ]
   },
   "screenshot": {
     "tool": "screenshot",
-    "reply": "screenshot"
+    "reply": "screenshot",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "marks",
+      "compare",
+      "within",
+      "unlabeled",
+      "unexplained"
+    ]
   },
   "replay": {
     "tool": "replay",
-    "reply": "screen"
+    "reply": "screen",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "file",
+      "save",
+      "from",
+      "vars",
+      "any_build",
+      "screens",
+      "as",
+      "expect",
+      "keep"
+    ]
   },
   "logs": {
     "tool": "logs",
-    "reply": "text"
+    "reply": "logs",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "app",
+      "grep",
+      "head",
+      "since",
+      "net",
+      "failed"
+    ]
   },
   "shell": {
     "tool": "shell",
-    "reply": "text"
+    "reply": "shell",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "command",
+      "grep",
+      "head",
+      "settle",
+      "secret",
+      "timeout_ms"
+    ]
   },
   "apps": {
     "tool": "apps",
-    "reply": "text"
+    "reply": "apps",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "action",
+      "app",
+      "permissions",
+      "payload"
+    ]
   },
   "devices": {
     "tool": "devices",
-    "reply": "text"
+    "reply": "devices",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "boot"
+    ]
   },
   "release": {
     "tool": "devices",
-    "fixed": {
-      "release": True
-    },
-    "reply": "text"
+    "reply": "text",
+    "positional": 0,
+    "options": False,
+    "takes": []
+  },
+  "checkpoint": {
+    "tool": "checkpoint",
+    "reply": "text",
+    "positional": 2,
+    "options": True,
+    "takes": [
+      "action",
+      "name",
+      "app"
+    ]
+  },
+  "rewind": {
+    "tool": "checkpoint",
+    "reply": "screen",
+    "positional": 1,
+    "options": False,
+    "takes": [
+      "name"
+    ]
+  },
+  "fork": {
+    "tool": "fork",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "n",
+      "stop"
+    ]
+  },
+  "fork_list": {
+    "tool": "fork_list",
+    "reply": "text",
+    "positional": 0,
+    "options": False,
+    "takes": []
+  },
+  "fork_rm": {
+    "tool": "fork_rm",
+    "reply": "text",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "ids",
+      "all"
+    ]
+  },
+  "clipboard": {
+    "tool": "clipboard",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "set"
+    ]
+  },
+  "files": {
+    "tool": "files",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "push",
+      "pull",
+      "list",
+      "to",
+      "autonomous"
+    ]
+  },
+  "setting": {
+    "tool": "setting",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "find",
+      "key",
+      "value",
+      "values",
+      "open",
+      "restore",
+      "force"
+    ]
+  },
+  "network": {
+    "tool": "network",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "profile",
+      "clear"
+    ]
+  },
+  "location": {
+    "tool": "location",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "at",
+      "route",
+      "speed",
+      "clear"
+    ]
+  },
+  "camera": {
+    "tool": "camera",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "qr",
+      "image_b64",
+      "from",
+      "clear"
+    ]
+  },
+  "posture": {
+    "tool": "posture",
+    "reply": "text",
+    "positional": 1,
+    "options": False,
+    "takes": [
+      "state"
+    ]
+  },
+  "listen": {
+    "tool": "listen",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "seconds",
+      "start",
+      "stop",
+      "wav"
+    ]
+  },
+  "env": {
+    "tool": "env",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "action",
+      "values",
+      "scoped"
+    ]
+  },
+  "demo": {
+    "tool": "demo",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "action"
+    ]
+  },
+  "record": {
+    "tool": "screenshot",
+    "reply": "text",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "record",
+      "path"
+    ]
+  },
+  "where": {
+    "tool": "where",
+    "reply": "text",
+    "positional": 1,
+    "options": False,
+    "takes": [
+      "target"
+    ]
+  },
+  "perf": {
+    "tool": "perf",
+    "reply": "text",
+    "positional": 0,
+    "options": False,
+    "takes": []
+  },
+  "storage": {
+    "tool": "storage",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "app",
+      "begin"
+    ]
+  },
+  "drain": {
+    "tool": "drain",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "app",
+      "begin",
+      "idle_s"
+    ]
+  },
+  "routes": {
+    "tool": "routes",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "app",
+      "fuzz"
+    ]
+  },
+  "expect": {
+    "tool": "expect",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "set",
+      "clear"
+    ]
+  },
+  "resume": {
+    "tool": "devices",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "autonomous"
+    ]
   }
 }
 
@@ -167,15 +637,15 @@ class Verbs:
     def _run(self, verb: str, positional: Dict[str, Any], options: Dict[str, Any]) -> Any:
         raise NotImplementedError
 
-    def launch(self, app: str, *, restart: Optional[bool] = None, grant: Optional[List[str]] = None, path: Optional[str] = None, vars: Optional[Dict[str, str]] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None) -> Reply:
+    def launch(self, app: str, *, restart: Optional[bool] = None, grant: Optional[List[str]] = None, path: Optional[str] = None, vars: Optional[Dict[str, str]] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
         """Open an app by name or id and return its first screen."""
-        return self._run("launch", {"app": app}, {"restart": restart, "grant": grant, "path": path, "vars": vars, "expect": expect, "keep": keep})  # type: ignore[no-any-return]
+        return self._run("launch", {"app": app}, {"restart": restart, "grant": grant, "path": path, "vars": vars, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
 
-    def open(self, url: str, *, app: Optional[str] = None) -> Reply:
+    def open(self, url: str, *, app: Optional[str] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
         """Open a link or deep link, in `app` when given."""
-        return self._run("open", {"url": url}, {"app": app})  # type: ignore[no-any-return]
+        return self._run("open", {"url": url}, {"app": app, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
 
-    def snapshot(self, *, diff: Optional[bool] = None, interactive: Optional[bool] = None, within: Optional[str] = None, max_lines: Optional[int] = None, pixels: Optional[bool] = None, audit: Optional[bool] = None, page: Optional[bool] = None, notifications: Optional[bool] = None, source: Optional[bool] = None) -> Reply:
+    def snapshot(self, *, diff: Optional[bool] = None, interactive: Optional[bool] = None, within: Optional[str] = None, max_lines: Optional[int] = None, pixels: Optional[bool] = None, audit: Optional[bool] = None, page: Optional[bool] = None, notifications: Optional[bool] = None, source: Optional[bool] = None) -> Snapshot:
         """Read the screen as text: one line per element, each with a @ref to act on."""
         return self._run("snapshot", {}, {"diff": diff, "interactive": interactive, "within": within, "max_lines": max_lines, "pixels": pixels, "audit": audit, "page": page, "notifications": notifications, "source": source})  # type: ignore[no-any-return]
 
@@ -183,33 +653,41 @@ class Verbs:
         """The elements whose label or hint contains `text`, in any case."""
         return self._run("find", {"find": text}, {})  # type: ignore[no-any-return]
 
-    def tap(self, target: str, *, role: Optional[str] = None, count: Optional[int] = None, long: Optional[int] = None, select: Optional[str] = None, then: Optional[List[str]] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None) -> Reply:
+    def tap(self, target: str, *, role: Optional[str] = None, count: Optional[int] = None, long: Optional[int] = None, select: Optional[str] = None, then: Optional[List[str]] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
         """Tap an element by @ref, #id, text or x,y."""
-        return self._run("tap", {"target": target}, {"role": role, "count": count, "long": long, "select": select, "then": then, "autonomous": autonomous, "expect": expect, "keep": keep})  # type: ignore[no-any-return]
+        return self._run("tap", {"target": target}, {"role": role, "count": count, "long": long, "select": select, "then": then, "autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
 
-    def type(self, text: str, *, into: Optional[str] = None, mode: Optional[str] = None, submit: Optional[bool] = None, append: Optional[bool] = None, secret: Optional[bool] = None, then: Optional[List[str]] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None) -> Reply:
+    def type(self, text: str, *, into: Optional[str] = None, mode: Optional[str] = None, submit: Optional[bool] = None, append: Optional[bool] = None, secret: Optional[bool] = None, then: Optional[List[str]] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
         """Type text into a field (the focused one unless `into`). With `secret` the text is masked in every reply."""
-        return self._run("type", {"text": text}, {"into": into, "mode": mode, "submit": submit, "append": append, "secret": secret, "then": then, "autonomous": autonomous, "expect": expect, "keep": keep})  # type: ignore[no-any-return]
+        return self._run("type", {"text": text}, {"into": into, "mode": mode, "submit": submit, "append": append, "secret": secret, "then": then, "autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
 
-    def set(self, fields: SetFields, *, timeout_ms: Optional[int] = None, autonomous: Optional[bool] = None) -> Reply:
+    def set(self, fields: SetFields, *, timeout_ms: Optional[int] = None, autonomous: Optional[bool] = None, no_settle: Optional[bool] = None) -> Reply:
         """Put form fields in the state their values name, in order, each read back."""
-        return self._run("set", {"fields": fields}, {"timeout_ms": timeout_ms, "autonomous": autonomous})  # type: ignore[no-any-return]
+        return self._run("set", {"fields": fields}, {"timeout_ms": timeout_ms, "autonomous": autonomous, "no_settle": no_settle})  # type: ignore[no-any-return]
 
-    def scroll(self, direction: Literal["up", "down", "left", "right"], *, in_: Optional[str] = None, until: Optional[str] = None, max: Optional[int] = None, collect: Optional[int] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None) -> Reply:
+    def scroll(self, direction: Literal["up", "down", "left", "right"], *, in_: Optional[str] = None, until: Optional[str] = None, max: Optional[int] = None, collect: Optional[int] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
         """Scroll a list, or until `until` shows."""
-        return self._run("scroll", {"direction": direction}, {"in": in_, "until": until, "max": max, "collect": collect, "autonomous": autonomous, "expect": expect, "keep": keep})  # type: ignore[no-any-return]
+        return self._run("scroll", {"direction": direction}, {"in": in_, "until": until, "max": max, "collect": collect, "autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
 
-    def swipe(self, direction: Optional[Literal["up", "down", "left", "right"]] = None, *, from_: Optional[str] = None, to: Optional[str] = None, pinch: Optional[str] = None, distance: Optional[float] = None, fast: Optional[bool] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None) -> Reply:
+    def swipe(self, direction: Optional[Literal["up", "down", "left", "right"]] = None, *, from_: Optional[str] = None, to: Optional[str] = None, pinch: Optional[str] = None, distance: Optional[float] = None, fast: Optional[bool] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
         """A finger gesture: flip pages, dismiss, drag from one target to another, pinch."""
-        return self._run("swipe", {"direction": direction}, {"from": from_, "to": to, "pinch": pinch, "distance": distance, "fast": fast, "autonomous": autonomous, "expect": expect, "keep": keep})  # type: ignore[no-any-return]
+        return self._run("swipe", {"direction": direction}, {"from": from_, "to": to, "pinch": pinch, "distance": distance, "fast": fast, "autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
 
-    def press(self, key: str, *, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None) -> Reply:
+    def press(self, key: str, *, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
         """Press a key: home, back, recents, enter, hide-keyboard, lock, volume-up, and so on."""
-        return self._run("press", {"key": key}, {"autonomous": autonomous, "expect": expect, "keep": keep})  # type: ignore[no-any-return]
+        return self._run("press", {"key": key}, {"autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
 
-    def back(self, *, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None) -> Reply:
+    def back(self, *, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
         """Go back (the back key, or the navigation bar's back button on iOS)."""
-        return self._run("back", {}, {"autonomous": autonomous, "expect": expect, "keep": keep})  # type: ignore[no-any-return]
+        return self._run("back", {}, {"autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
+
+    def clear(self, target: str, *, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
+        """Empty a field."""
+        return self._run("clear", {"into": target}, {"autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
+
+    def batch(self, steps: Sequence[Step], *, timeout_ms: Optional[int] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None) -> BatchReply:
+        """Run steps in one call; stops at the first failure. A step is `{tool, ...that tool's arguments}`."""
+        return self._run("batch", {"steps": steps}, {"timeout_ms": timeout_ms, "autonomous": autonomous, "expect": expect, "keep": keep})  # type: ignore[no-any-return]
 
     def wait(self, condition: Optional[str] = None, *, vpn: Optional[str] = None, log: Optional[str] = None, notification: Optional[str] = None, human: Optional[str] = None, app: Optional[str] = None, timeout_ms: Optional[int] = None) -> Reply:
         """Wait until a condition holds: a text shows, `gone:<text>`, or `settled`; or a `log` line, a `notification`, a `vpn` state."""
@@ -259,25 +737,117 @@ class Verbs:
         """Run a saved steps file in one call; stops at the first failure."""
         return self._run("replay", {"file": file}, {"save": save, "from": from_, "vars": vars, "any_build": any_build, "screens": screens, "as": as_, "expect": expect, "keep": keep})  # type: ignore[no-any-return]
 
-    def logs(self, *, app: Optional[str] = None, grep: Optional[str] = None, head: Optional[int] = None, since: Optional[int] = None, net: Optional[bool] = None, failed: Optional[bool] = None) -> Reply:
+    def logs(self, *, app: Optional[str] = None, grep: Optional[str] = None, head: Optional[int] = None, since: Optional[int] = None, net: Optional[bool] = None, failed: Optional[bool] = None) -> Logs:
         """The app's log lines of the last seconds, oldest first."""
         return self._run("logs", {}, {"app": app, "grep": grep, "head": head, "since": since, "net": net, "failed": failed})  # type: ignore[no-any-return]
 
-    def shell(self, command: str, *, grep: Optional[str] = None, head: Optional[int] = None, settle: Optional[bool] = None, secret: Optional[bool] = None) -> Reply:
+    def shell(self, command: str, *, grep: Optional[str] = None, head: Optional[int] = None, settle: Optional[bool] = None, secret: Optional[bool] = None, timeout_ms: Optional[int] = None) -> ShellReply:
         """Run a shell command on the device."""
-        return self._run("shell", {"command": command}, {"grep": grep, "head": head, "settle": settle, "secret": secret})  # type: ignore[no-any-return]
+        return self._run("shell", {"command": command}, {"grep": grep, "head": head, "settle": settle, "secret": secret, "timeout_ms": timeout_ms})  # type: ignore[no-any-return]
 
-    def apps(self, *, action: Optional[str] = None, app: Optional[str] = None, permissions: Optional[List[str]] = None, payload: Optional[str] = None) -> Reply:
+    def apps(self, *, action: Optional[str] = None, app: Optional[str] = None, permissions: Optional[List[str]] = None, payload: Optional[str] = None) -> Apps:
         """List the launchable apps, or install, stop, clear, uninstall, grant, revoke an app, or send it a notification."""
         return self._run("apps", {}, {"action": action, "app": app, "permissions": permissions, "payload": payload})  # type: ignore[no-any-return]
 
-    def devices(self, *, boot: Optional[str] = None) -> Reply:
+    def devices(self, *, boot: Optional[str] = None) -> Devices:
         """List the connected devices."""
         return self._run("devices", {}, {"boot": boot})  # type: ignore[no-any-return]
 
     def release(self) -> Reply:
         """End this session's hold on its devices. `close()` does it too."""
         return self._run("release", {}, {})  # type: ignore[no-any-return]
+
+    def checkpoint(self, action: str, name: Optional[str] = None, *, app: Optional[str] = None) -> Reply:
+        """Save, list or remove checkpoints: a whole emulator, else an app's data."""
+        return self._run("checkpoint", {"action": action, "name": name}, {"app": app})  # type: ignore[no-any-return]
+
+    def rewind(self, name: str) -> Reply:
+        """Put the device back to a checkpoint."""
+        return self._run("rewind", {"name": name}, {})  # type: ignore[no-any-return]
+
+    def fork(self, *, n: Optional[int] = None, stop: Optional[bool] = None) -> Reply:
+        """Copy a running emulator or Simulator into new ones."""
+        return self._run("fork", {}, {"n": n, "stop": stop})  # type: ignore[no-any-return]
+
+    def fork_list(self) -> Reply:
+        """The forks that exist."""
+        return self._run("fork_list", {}, {})  # type: ignore[no-any-return]
+
+    def fork_rm(self, ids: Optional[List[str]] = None, *, all: Optional[bool] = None) -> Reply:
+        """Remove forks."""
+        return self._run("fork_rm", {"ids": ids}, {"all": all})  # type: ignore[no-any-return]
+
+    def clipboard(self, *, set: Optional[str] = None) -> Reply:
+        """Read the clipboard, or write `set`."""
+        return self._run("clipboard", {}, {"set": set})  # type: ignore[no-any-return]
+
+    def files(self, *, push: Optional[str] = None, pull: Optional[str] = None, list: Optional[str] = None, to: Optional[str] = None, autonomous: Optional[bool] = None) -> Reply:
+        """List the device's files, push one from PHONEDRIVER_FILES or pull one into it."""
+        return self._run("files", {}, {"push": push, "pull": pull, "list": list, "to": to, "autonomous": autonomous})  # type: ignore[no-any-return]
+
+    def setting(self, *, find: Optional[str] = None, key: Optional[str] = None, value: Optional[str] = None, values: Optional[Dict[str, str]] = None, open: Optional[str] = None, restore: Optional[bool] = None, force: Optional[bool] = None) -> Reply:
+        """Find, read, write, open or restore system settings by key."""
+        return self._run("setting", {}, {"find": find, "key": key, "value": value, "values": values, "open": open, "restore": restore, "force": force})  # type: ignore[no-any-return]
+
+    def network(self, *, profile: Optional[str] = None, clear: Optional[bool] = None) -> Reply:
+        """The device's networks; with `profile`, shape its traffic."""
+        return self._run("network", {}, {"profile": profile, "clear": clear})  # type: ignore[no-any-return]
+
+    def location(self, *, at: Optional[str] = None, route: Optional[str] = None, speed: Optional[float] = None, clear: Optional[bool] = None) -> Reply:
+        """Set the device's location, walk a route or clear it."""
+        return self._run("location", {}, {"at": at, "route": route, "speed": speed, "clear": clear})  # type: ignore[no-any-return]
+
+    def camera(self, *, qr: Optional[str] = None, image_b64: Optional[str] = None, from_: Optional[str] = None, clear: Optional[bool] = None) -> Reply:
+        """What the emulator's camera sees."""
+        return self._run("camera", {}, {"qr": qr, "image_b64": image_b64, "from": from_, "clear": clear})  # type: ignore[no-any-return]
+
+    def posture(self, state: str) -> Reply:
+        """Fold or unfold a foldable emulator."""
+        return self._run("posture", {"state": state}, {})  # type: ignore[no-any-return]
+
+    def listen(self, *, seconds: Optional[float] = None, start: Optional[bool] = None, stop: Optional[bool] = None, wav: Optional[bool] = None) -> Reply:
+        """Hear what the device plays."""
+        return self._run("listen", {}, {"seconds": seconds, "start": start, "stop": stop, "wav": wav})  # type: ignore[no-any-return]
+
+    def env(self, *, action: Optional[Literal["set", "restore"]] = None, values: Optional[Dict[str, str]] = None, scoped: Optional[bool] = None) -> Reply:
+        """Pin or restore what the device reports (locale, time zone, font scale)."""
+        return self._run("env", {}, {"action": action, "values": values, "scoped": scoped})  # type: ignore[no-any-return]
+
+    def demo(self, *, action: Optional[Literal["on", "off"]] = None) -> Reply:
+        """A clean status bar for screenshots."""
+        return self._run("demo", {}, {"action": action})  # type: ignore[no-any-return]
+
+    def record(self, action: str, *, path: Optional[str] = None) -> Reply:
+        """Start or stop a video of the screen."""
+        return self._run("record", {"record": action}, {"path": path})  # type: ignore[no-any-return]
+
+    def where(self, target: str) -> Reply:
+        """The source line of an element (debug builds)."""
+        return self._run("where", {"target": target}, {})  # type: ignore[no-any-return]
+
+    def perf(self) -> Reply:
+        """What the session's measured actions cost."""
+        return self._run("perf", {}, {})  # type: ignore[no-any-return]
+
+    def storage(self, *, app: Optional[str] = None, begin: Optional[bool] = None) -> Reply:
+        """What an app changed in its storage since a baseline."""
+        return self._run("storage", {}, {"app": app, "begin": begin})  # type: ignore[no-any-return]
+
+    def drain(self, *, app: Optional[str] = None, begin: Optional[bool] = None, idle_s: Optional[int] = None) -> Reply:
+        """What an app costs the battery since a baseline."""
+        return self._run("drain", {}, {"app": app, "begin": begin, "idle_s": idle_s})  # type: ignore[no-any-return]
+
+    def routes(self, *, app: Optional[str] = None, fuzz: Optional[bool] = None) -> Reply:
+        """An app's links and entry points."""
+        return self._run("routes", {}, {"app": app, "fuzz": fuzz})  # type: ignore[no-any-return]
+
+    def expect(self, *, set: Optional[List[str]] = None, clear: Optional[bool] = None) -> Reply:
+        """Standing orders for the session: set, clear or list them."""
+        return self._run("expect", {}, {"set": set, "clear": clear})  # type: ignore[no-any-return]
+
+    def resume(self, *, autonomous: Optional[bool] = None) -> Reply:
+        """Let the agent go on after a person stopped it."""
+        return self._run("resume", {}, {"autonomous": autonomous})  # type: ignore[no-any-return]
 
 
 class NoDevice(PhonedriverError):
@@ -496,4 +1066,4 @@ ERROR_CODES: Dict[int, str] = {
     -32033: "interrupted",
 }
 
-__all__ = ["Verbs", "SetFields", "SPECS", "ERROR_CLASSES", "ERROR_CODES", "NoDevice", "AmbiguousDevice", "DeviceGone", "DeviceBusy", "NeedsUser", "StaleRef", "NotFound", "Ambiguous", "OffScreen", "VersionMismatch", "Unsupported", "NotSettled", "Timeout", "AutomationConflict", "Transport", "NotReached", "NoApp", "UnknownKey", "NeedsApproval", "SecretField", "DeviceDriven", "Disabled", "NotFocused", "PointOffScreen", "Refused", "Crashed", "NotAsExpected", "NotPicked", "NotSet", "HandedBack", "UserStopped", "ScopeMismatch", "InvalidParams", "AssertFailed", "Interrupted"]
+__all__ = ["Verbs", "SetFields", "Step", "SPECS", "ERROR_CLASSES", "ERROR_CODES", "NoDevice", "AmbiguousDevice", "DeviceGone", "DeviceBusy", "NeedsUser", "StaleRef", "NotFound", "Ambiguous", "OffScreen", "VersionMismatch", "Unsupported", "NotSettled", "Timeout", "AutomationConflict", "Transport", "NotReached", "NoApp", "UnknownKey", "NeedsApproval", "SecretField", "DeviceDriven", "Disabled", "NotFocused", "PointOffScreen", "Refused", "Crashed", "NotAsExpected", "NotPicked", "NotSet", "HandedBack", "UserStopped", "ScopeMismatch", "InvalidParams", "AssertFailed", "Interrupted"]

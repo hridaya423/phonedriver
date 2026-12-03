@@ -42,6 +42,18 @@
      "name": "keep",
      "type": "bool",
      "doc": "Keep `expect` orders for the rest of the session."
+    },
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "How long the screen may take to settle, in milliseconds.",
+     "sdk_only": true
+    },
+    {
+     "name": "no_settle",
+     "type": "bool",
+     "doc": "Reply at once, without waiting for the screen to settle.",
+     "sdk_only": true
     }
    ],
    "reply": "screen"
@@ -62,6 +74,18 @@
      "name": "app",
      "type": "string",
      "doc": "The app to open it in."
+    },
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "How long the screen may take to settle, in milliseconds.",
+     "sdk_only": true
+    },
+    {
+     "name": "no_settle",
+     "type": "bool",
+     "doc": "Reply at once, without waiting for the screen to settle.",
+     "sdk_only": true
     }
    ],
    "reply": "screen"
@@ -118,7 +142,7 @@
      "doc": "Add the source line of each element (debug builds)."
     }
    ],
-   "reply": "screen"
+   "reply": "snapshot"
   },
   {
    "name": "find",
@@ -186,6 +210,18 @@
      "name": "keep",
      "type": "bool",
      "doc": "Keep `expect` orders for the rest of the session."
+    },
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "How long the screen may take to settle, in milliseconds.",
+     "sdk_only": true
+    },
+    {
+     "name": "no_settle",
+     "type": "bool",
+     "doc": "Reply at once, without waiting for the screen to settle.",
+     "sdk_only": true
     }
    ],
    "reply": "screen"
@@ -246,6 +282,18 @@
      "name": "keep",
      "type": "bool",
      "doc": "Keep `expect` orders for the rest of the session."
+    },
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "How long the screen may take to settle, in milliseconds.",
+     "sdk_only": true
+    },
+    {
+     "name": "no_settle",
+     "type": "bool",
+     "doc": "Reply at once, without waiting for the screen to settle.",
+     "sdk_only": true
     }
    ],
    "reply": "screen"
@@ -271,6 +319,12 @@
      "name": "autonomous",
      "type": "bool",
      "doc": "Say yes to an action that needs a person's approval (payment, delete, send); only when your test is meant to do it."
+    },
+    {
+     "name": "no_settle",
+     "type": "bool",
+     "doc": "Reply at once, without waiting for the screen to settle.",
+     "sdk_only": true
     }
    ],
    "reply": "screen"
@@ -321,6 +375,18 @@
      "name": "keep",
      "type": "bool",
      "doc": "Keep `expect` orders for the rest of the session."
+    },
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "How long the screen may take to settle, in milliseconds.",
+     "sdk_only": true
+    },
+    {
+     "name": "no_settle",
+     "type": "bool",
+     "doc": "Reply at once, without waiting for the screen to settle.",
+     "sdk_only": true
     }
    ],
    "reply": "screen"
@@ -377,6 +443,18 @@
      "name": "keep",
      "type": "bool",
      "doc": "Keep `expect` orders for the rest of the session."
+    },
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "How long the screen may take to settle, in milliseconds.",
+     "sdk_only": true
+    },
+    {
+     "name": "no_settle",
+     "type": "bool",
+     "doc": "Reply at once, without waiting for the screen to settle.",
+     "sdk_only": true
     }
    ],
    "reply": "screen"
@@ -407,6 +485,18 @@
      "name": "keep",
      "type": "bool",
      "doc": "Keep `expect` orders for the rest of the session."
+    },
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "How long the screen may take to settle, in milliseconds.",
+     "sdk_only": true
+    },
+    {
+     "name": "no_settle",
+     "type": "bool",
+     "doc": "Reply at once, without waiting for the screen to settle.",
+     "sdk_only": true
     }
    ],
    "reply": "screen"
@@ -434,9 +524,102 @@
      "name": "keep",
      "type": "bool",
      "doc": "Keep `expect` orders for the rest of the session."
+    },
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "How long the screen may take to settle, in milliseconds.",
+     "sdk_only": true
+    },
+    {
+     "name": "no_settle",
+     "type": "bool",
+     "doc": "Reply at once, without waiting for the screen to settle.",
+     "sdk_only": true
     }
    ],
    "reply": "screen"
+  },
+  {
+   "name": "clear",
+   "tool": "type",
+   "fixed": {
+    "text": ""
+   },
+   "doc": "Empty a field.",
+   "positional": [
+    {
+     "name": "target",
+     "type": "string",
+     "doc": "The field: an @ref, #id or its text.",
+     "wire": "into"
+    }
+   ],
+   "options": [
+    {
+     "name": "autonomous",
+     "type": "bool",
+     "doc": "Say yes to an action that needs a person's approval (payment, delete, send); only when your test is meant to do it."
+    },
+    {
+     "name": "expect",
+     "type": "string[]",
+     "doc": "Interruptions to handle for this call: `dismiss:\"No thanks\"`, `alerts:allow`, `alerts:deny`."
+    },
+    {
+     "name": "keep",
+     "type": "bool",
+     "doc": "Keep `expect` orders for the rest of the session."
+    },
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "How long the screen may take to settle, in milliseconds.",
+     "sdk_only": true
+    },
+    {
+     "name": "no_settle",
+     "type": "bool",
+     "doc": "Reply at once, without waiting for the screen to settle.",
+     "sdk_only": true
+    }
+   ],
+   "reply": "screen"
+  },
+  {
+   "name": "batch",
+   "tool": "batch",
+   "doc": "Run steps in one call; stops at the first failure. A step is `{tool, ...that tool's arguments}`.",
+   "positional": [
+    {
+     "name": "steps",
+     "type": "steps",
+     "doc": "The steps, as `{\"tool\": \"tap\", \"target\": \"Save\"}`."
+    }
+   ],
+   "options": [
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "Per-step wait in milliseconds."
+    },
+    {
+     "name": "autonomous",
+     "type": "bool",
+     "doc": "Say yes to an action that needs a person's approval (payment, delete, send); only when your test is meant to do it."
+    },
+    {
+     "name": "expect",
+     "type": "string[]",
+     "doc": "Interruptions to handle for this call: `dismiss:\"No thanks\"`, `alerts:allow`, `alerts:deny`."
+    },
+    {
+     "name": "keep",
+     "type": "bool",
+     "doc": "Keep `expect` orders for the rest of the session."
+    }
+   ],
+   "reply": "batch"
   },
   {
    "name": "wait",
@@ -816,7 +999,7 @@
      "doc": "Only failed requests."
     }
    ],
-   "reply": "text"
+   "reply": "logs"
   },
   {
    "name": "shell",
@@ -849,9 +1032,15 @@
      "name": "secret",
      "type": "bool",
      "doc": "The command holds a secret: it is never logged or traced."
+    },
+    {
+     "name": "timeout_ms",
+     "type": "int",
+     "doc": "How long the screen may take to settle, in milliseconds.",
+     "sdk_only": true
     }
    ],
-   "reply": "text"
+   "reply": "shell"
   },
   {
    "name": "apps",
@@ -880,7 +1069,7 @@
      "doc": "For notify: the push as JSON text."
     }
    ],
-   "reply": "text"
+   "reply": "apps"
   },
   {
    "name": "devices",
@@ -894,7 +1083,7 @@
      "doc": "Start an emulator or simulator."
     }
    ],
-   "reply": "text"
+   "reply": "devices"
   },
   {
    "name": "release",
@@ -906,26 +1095,498 @@
    "positional": [],
    "options": [],
    "reply": "text"
+  },
+  {
+   "name": "checkpoint",
+   "tool": "checkpoint",
+   "doc": "Save, list or remove checkpoints: a whole emulator, else an app's data.",
+   "positional": [
+    {
+     "name": "action",
+     "type": "string",
+     "doc": "`save`, `list` or `rm`."
+    },
+    {
+     "name": "name",
+     "type": "string",
+     "doc": "The checkpoint's name.",
+     "optional": true
+    }
+   ],
+   "options": [
+    {
+     "name": "app",
+     "type": "string",
+     "doc": "The app whose data to keep; default the one in front."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "rewind",
+   "tool": "checkpoint",
+   "doc": "Put the device back to a checkpoint.",
+   "positional": [
+    {
+     "name": "name",
+     "type": "string",
+     "doc": "The checkpoint's name."
+    }
+   ],
+   "options": [],
+   "reply": "screen",
+   "fixed": {
+    "action": "rewind"
+   }
+  },
+  {
+   "name": "fork",
+   "method": "fork",
+   "doc": "Copy a running emulator or Simulator into new ones.",
+   "positional": [],
+   "options": [
+    {
+     "name": "n",
+     "type": "int",
+     "doc": "How many copies."
+    },
+    {
+     "name": "stop",
+     "type": "bool",
+     "doc": "Stop the source first."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "fork_list",
+   "method": "fork_list",
+   "doc": "The forks that exist.",
+   "positional": [],
+   "options": [],
+   "reply": "text"
+  },
+  {
+   "name": "fork_rm",
+   "method": "fork_rm",
+   "doc": "Remove forks.",
+   "positional": [
+    {
+     "name": "ids",
+     "type": "string[]",
+     "doc": "The forks' device ids.",
+     "optional": true
+    }
+   ],
+   "options": [
+    {
+     "name": "all",
+     "type": "bool",
+     "doc": "Remove every fork."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "clipboard",
+   "tool": "clipboard",
+   "doc": "Read the clipboard, or write `set`.",
+   "positional": [],
+   "options": [
+    {
+     "name": "set",
+     "type": "string",
+     "doc": "The text to put there."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "files",
+   "tool": "files",
+   "doc": "List the device's files, push one from PHONEDRIVER_FILES or pull one into it.",
+   "positional": [],
+   "options": [
+    {
+     "name": "push",
+     "type": "string",
+     "doc": "A file in the allowed folder."
+    },
+    {
+     "name": "pull",
+     "type": "string",
+     "doc": "A path under Download, Pictures or DCIM."
+    },
+    {
+     "name": "list",
+     "type": "string",
+     "doc": "One of those folders."
+    },
+    {
+     "name": "to",
+     "type": "string",
+     "doc": "For a push: `photos` or `downloads`."
+    },
+    {
+     "name": "autonomous",
+     "type": "bool",
+     "doc": "Say yes to an action that needs a person's approval (payment, delete, send); only when your test is meant to do it.",
+     "sdk_only": true
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "setting",
+   "tool": "setting",
+   "doc": "Find, read, write, open or restore system settings by key.",
+   "positional": [],
+   "options": [
+    {
+     "name": "find",
+     "type": "string",
+     "doc": "Words to search keys for."
+    },
+    {
+     "name": "key",
+     "type": "string",
+     "doc": "A key to read, or write with `value`."
+    },
+    {
+     "name": "value",
+     "type": "string",
+     "doc": "What to write."
+    },
+    {
+     "name": "values",
+     "type": "map",
+     "doc": "Keys and values to write."
+    },
+    {
+     "name": "open",
+     "type": "string",
+     "doc": "A key whose screen to show."
+    },
+    {
+     "name": "restore",
+     "type": "bool",
+     "doc": "Put back what you wrote."
+    },
+    {
+     "name": "force",
+     "type": "bool",
+     "doc": "Write a setting the user must confirm on a physical device; only when asked."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "network",
+   "tool": "network",
+   "doc": "The device's networks; with `profile`, shape its traffic.",
+   "positional": [],
+   "options": [
+    {
+     "name": "profile",
+     "type": "string",
+     "doc": "A network profile to set.",
+     "sdk_only": true
+    },
+    {
+     "name": "clear",
+     "type": "bool",
+     "doc": "Stop shaping the traffic.",
+     "sdk_only": true
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "location",
+   "method": "location",
+   "doc": "Set the device's location, walk a route or clear it.",
+   "positional": [],
+   "options": [
+    {
+     "name": "at",
+     "type": "string",
+     "doc": "`latitude,longitude`."
+    },
+    {
+     "name": "route",
+     "type": "string",
+     "doc": "GPX text, or places joined by `;`."
+    },
+    {
+     "name": "speed",
+     "type": "number",
+     "doc": "Metres per second along the route."
+    },
+    {
+     "name": "clear",
+     "type": "bool",
+     "doc": "Stop faking the location."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "camera",
+   "method": "camera",
+   "doc": "What the emulator's camera sees.",
+   "positional": [],
+   "options": [
+    {
+     "name": "qr",
+     "type": "string",
+     "doc": "Text to show as a QR code."
+    },
+    {
+     "name": "image_b64",
+     "type": "string",
+     "doc": "A PNG, base64."
+    },
+    {
+     "name": "from",
+     "type": "string",
+     "doc": "Another device whose screen to show."
+    },
+    {
+     "name": "clear",
+     "type": "bool",
+     "doc": "Give the camera back."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "posture",
+   "method": "posture",
+   "doc": "Fold or unfold a foldable emulator.",
+   "positional": [
+    {
+     "name": "state",
+     "type": "string",
+     "doc": "The posture, such as `closed` or `opened`."
+    }
+   ],
+   "options": [],
+   "reply": "text"
+  },
+  {
+   "name": "listen",
+   "method": "listen",
+   "doc": "Hear what the device plays.",
+   "positional": [],
+   "options": [
+    {
+     "name": "seconds",
+     "type": "number",
+     "doc": "Listen this long."
+    },
+    {
+     "name": "start",
+     "type": "bool",
+     "doc": "Start listening."
+    },
+    {
+     "name": "stop",
+     "type": "bool",
+     "doc": "Stop and report."
+    },
+    {
+     "name": "wav",
+     "type": "bool",
+     "doc": "Send the sound as `wav_b64`."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "env",
+   "method": "env",
+   "doc": "Pin or restore what the device reports (locale, time zone, font scale).",
+   "positional": [],
+   "options": [
+    {
+     "name": "action",
+     "type": "enum:set|restore",
+     "doc": "What to do; default list."
+    },
+    {
+     "name": "values",
+     "type": "map",
+     "doc": "Keys and values to pin."
+    },
+    {
+     "name": "scoped",
+     "type": "bool",
+     "doc": "Restore when this session closes."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "demo",
+   "method": "demo",
+   "doc": "A clean status bar for screenshots.",
+   "positional": [],
+   "options": [
+    {
+     "name": "action",
+     "type": "enum:on|off",
+     "doc": "What to do; default read."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "record",
+   "tool": "screenshot",
+   "doc": "Start or stop a video of the screen.",
+   "positional": [
+    {
+     "name": "action",
+     "type": "string",
+     "doc": "`start` or `stop`.",
+     "wire": "record"
+    }
+   ],
+   "options": [
+    {
+     "name": "path",
+     "type": "string",
+     "doc": "Where to write it, for `start`.",
+     "sdk_only": true
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "where",
+   "method": "where",
+   "doc": "The source line of an element (debug builds).",
+   "positional": [
+    {
+     "name": "target",
+     "type": "string",
+     "doc": "`@e3`, `#id` or a text on screen."
+    }
+   ],
+   "options": [],
+   "reply": "text"
+  },
+  {
+   "name": "perf",
+   "method": "perf",
+   "doc": "What the session's measured actions cost.",
+   "positional": [],
+   "options": [],
+   "reply": "text"
+  },
+  {
+   "name": "storage",
+   "method": "storage",
+   "doc": "What an app changed in its storage since a baseline.",
+   "positional": [],
+   "options": [
+    {
+     "name": "app",
+     "type": "string",
+     "doc": "The app; default the one in front."
+    },
+    {
+     "name": "begin",
+     "type": "bool",
+     "doc": "Take the baseline."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "drain",
+   "method": "drain",
+   "doc": "What an app costs the battery since a baseline.",
+   "positional": [],
+   "options": [
+    {
+     "name": "app",
+     "type": "string",
+     "doc": "The app; default the one in front."
+    },
+    {
+     "name": "begin",
+     "type": "bool",
+     "doc": "Take the baseline."
+    },
+    {
+     "name": "idle_s",
+     "type": "int",
+     "doc": "Wait this many idle seconds first."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "routes",
+   "method": "routes",
+   "doc": "An app's links and entry points.",
+   "positional": [],
+   "options": [
+    {
+     "name": "app",
+     "type": "string",
+     "doc": "The app; default the one in front."
+    },
+    {
+     "name": "fuzz",
+     "type": "bool",
+     "doc": "Send them odd inputs and report crashes."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "expect",
+   "method": "expect",
+   "doc": "Standing orders for the session: set, clear or list them.",
+   "positional": [],
+   "options": [
+    {
+     "name": "set",
+     "type": "string[]",
+     "doc": "Orders such as `dismiss:\"No thanks\"` or `alerts:allow`."
+    },
+    {
+     "name": "clear",
+     "type": "bool",
+     "doc": "Forget them."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "resume",
+   "tool": "devices",
+   "doc": "Let the agent go on after a person stopped it.",
+   "positional": [],
+   "options": [
+    {
+     "name": "autonomous",
+     "type": "bool",
+     "doc": "Say yes to an action that needs a person's approval (payment, delete, send); only when your test is meant to do it."
+    }
+   ],
+   "reply": "text",
+   "fixed": {
+    "resume": true
+   }
   }
  ],
- "unwrapped_tools": [
-  "checkpoint",
-  "clipboard",
-  "files",
-  "network",
-  "setting"
- ],
+ "unwrapped_tools": [],
  "not_in_sdk": {
-  "batch": [
-   "expect"
-  ],
   "devices": [
-   "autonomous",
-   "resume",
    "use"
-  ],
-  "screenshot": [
-   "record"
   ]
  }
 }

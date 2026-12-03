@@ -517,3 +517,172 @@ async fn the_pages_stop_and_resume_reach_the_daemon_and_a_page_that_opens_later_
         "the page has no Stop button"
     );
 }
+
+async fn upgraded(addr: SocketAddr, token: &str) -> TcpStream {
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream
+        .write_all(upgrade(token, &good_host(addr), Some(&good_origin(addr))).as_bytes())
+        .await
+        .unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.unwrap());
+    }
+    assert!(head.starts_with(b"HTTP/1.1 101"));
+    stream
+}
+
+/// The next frame to the page: its opcode and payload.
+async fn any_frame(stream: &mut TcpStream) -> (u8, Vec<u8>) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let head = stream.read_u8().await.unwrap();
+        let len = match stream.read_u8().await.unwrap() {
+            126 => usize::from(stream.read_u16().await.unwrap()),
+            127 => usize::try_from(stream.read_u64().await.unwrap()).unwrap(),
+            n => usize::from(n),
+        };
+        let mut body = vec![0u8; len];
+        stream.read_exact(&mut body).await.unwrap();
+        (head & 0x0f, body)
+    })
+    .await
+    .expect("the page was sent nothing for 10 s")
+}
+
+#[tokio::test]
+async fn a_page_that_views_a_screen_is_sent_the_devices_bytes_in_binary_frames() {
+    let fake = std::sync::Arc::new(
+        phonedriver_core::testing::FakeDevice::new(vec![crate::fakes::tree(&["One"])]).streaming(),
+    );
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let addr = page(s.path.clone()).await;
+    let mut stream = upgraded(addr, &token(addr).await).await;
+    assert_eq!(frame(&mut stream).await["kind"], "devices");
+    stream
+        .write_all(&masked_text(
+            &json!({"op": "view", "device": "fake:1"}).to_string(),
+        ))
+        .await
+        .unwrap();
+    let large: Vec<u8> = (0..70_000u32).map(|i| (i % 253) as u8).collect();
+    let feeder = tokio::spawn({
+        let large = large.clone();
+        async move {
+            loop {
+                fake.send_video(phonedriver_core::device::VideoUnit {
+                    pts_us: 0x0a0b_0c0d_0e0f,
+                    config: false,
+                    keyframe: true,
+                    data: large.clone(),
+                });
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    });
+    let mut no = None;
+    let unit = loop {
+        let (opcode, body) = any_frame(&mut stream).await;
+        if opcode == 1 {
+            let said: Value = serde_json::from_slice(&body).unwrap();
+            if said["kind"] == "screen" {
+                assert_eq!(said["state"], "streaming", "{said}");
+                no = said["no"].as_u64();
+            }
+        } else if opcode == 2 {
+            break body;
+        }
+    };
+    feeder.abort();
+    assert_eq!(unit[0], 1, "the flags byte: a keyframe");
+    assert_eq!(Some(u64::from(unit[1])), no, "the screen's number");
+    assert_eq!(unit[2..10], 0x0a0b_0c0d_0e0f_u64.to_be_bytes());
+    assert!(unit[10..] == large[..], "{} bytes", unit.len() - 10);
+}
+
+async fn upgrade_status(addr: SocketAddr, token: &str) -> u16 {
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream
+        .write_all(upgrade(token, &good_host(addr), Some(&good_origin(addr))).as_bytes())
+        .await
+        .unwrap();
+    let mut head = [0u8; 12];
+    stream.read_exact(&mut head).await.unwrap();
+    std::str::from_utf8(&head[9..]).unwrap().parse().unwrap()
+}
+
+#[tokio::test]
+async fn only_the_64_sessions_used_last_are_still_let_in() {
+    let addr = page(std::path::PathBuf::from("none")).await;
+    let reused = token(addr).await;
+    let idle = token(addr).await;
+    for _ in 0..62 {
+        token(addr).await;
+    }
+    assert_eq!(upgrade_status(addr, &reused).await, 101, "64 are kept");
+    let newest = token(addr).await;
+    assert_eq!(
+        upgrade_status(addr, &idle).await,
+        401,
+        "the one unused longest is gone"
+    );
+    assert_eq!(
+        upgrade_status(addr, &reused).await,
+        101,
+        "a session in use stays"
+    );
+    assert_eq!(upgrade_status(addr, &newest).await, 101);
+}
+
+fn masked_control(first: u8, data: &[u8]) -> Vec<u8> {
+    let mask = [0x12u8, 0x34, 0x56, 0x78];
+    let mut out = vec![first];
+    if data.len() < 126 {
+        out.push(0x80 | data.len() as u8);
+    } else {
+        out.push(0x80 | 126);
+        out.extend_from_slice(&(data.len() as u16).to_be_bytes());
+    }
+    out.extend_from_slice(&mask);
+    out.extend(data.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+    out
+}
+
+#[tokio::test]
+async fn a_control_frame_the_rfc_forbids_closes_the_page_with_a_protocol_error() {
+    let s = served(fake(&["One"])).await;
+    let addr = page(s.path.clone()).await;
+    for bad in [masked_control(0x09, b"p"), masked_control(0x89, &[7; 126])] {
+        let mut stream = upgraded(addr, &token(addr).await).await;
+        assert_eq!(frame(&mut stream).await["kind"], "devices");
+        stream.write_all(&bad).await.unwrap();
+        let close = loop {
+            let (opcode, body) = any_frame(&mut stream).await;
+            assert_ne!(opcode, 0xA, "a forbidden ping was answered");
+            if opcode == 8 {
+                break body;
+            }
+        };
+        assert_eq!(close, 1002u16.to_be_bytes(), "protocol error");
+    }
+}
+
+async fn served_page() -> String {
+    let addr = page(std::path::PathBuf::from("none")).await;
+    send(addr, get("/", Some(&good_host(addr)), "")).await.body
+}
+
+#[tokio::test]
+async fn the_page_asks_for_a_flows_name_in_a_dialog_of_its_own_not_a_prompt() {
+    let body = served_page().await;
+    assert!(!body.contains("prompt("), "window.prompt stops the page");
+    assert!(body.contains("<dialog id=\"namer\""));
+}
+
+#[tokio::test]
+async fn the_page_keeps_a_bounded_memory_of_ended_calls_and_backs_off_when_it_reconnects() {
+    let body = served_page().await;
+    assert!(body.contains("const ENDED_KEPT = 2000;"));
+    assert!(body.contains("const RETRY_MS = [500, 1000, 2000, 5000];"));
+    assert!(!body.contains("setTimeout(() => open(token), 1000)"));
+}

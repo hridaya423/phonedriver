@@ -1,7 +1,7 @@
 {
   "name": "phonedriver-sdk",
-  "version": "0.1.0",
-  "description": "Write a mobile test in TypeScript: a thin client over phonedriver's MCP server, with no model in the loop.",
+  "version": "0.2.0",
+  "description": "Write a mobile test in TypeScript: a direct client of phonedriver's daemon, with no model in the loop.",
   "license": "AGPL-3.0-only",
   "homepage": "https://phonedriver.dev",
   "repository": {

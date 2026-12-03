@@ -1,23 +1,24 @@
 # The SDKs' shared description
 
-`verbs.json` says which MCP tool each SDK verb calls and with what arguments; `errors.json` lists the error kinds of [docs/protocol.md](../../docs/protocol.md#errors). `generate.mjs` writes the verb and error layers of [`sdk-ts`](../sdk-ts) and [`sdk-py`](../sdk-py) from them.
+`verbs.json` lists each SDK verb and its arguments; `errors.json` lists the error kinds of [docs/protocol.md](../../docs/protocol.md#errors). `generate.mjs` writes the verb and error layers of [`sdk-ts`](../sdk-ts) and [`sdk-py`](../sdk-py) from them. The SDKs speak to the daemon over its socket (decision D1042).
 
 ```sh
 node packaging/sdk/generate.mjs           # write sdk-ts/src/generated.ts and sdk-py/phonedriver/_generated.py
 node packaging/sdk/generate.mjs --check   # fail when a committed file is not what these two files generate
 ```
 
-A verb has a `name`, the `tool` it calls, `fixed` arguments it always sends (`back` is `press` with `key: back`), `positional` arguments, `options`, and a `reply` kind (`screen`, `text`, `elements`, `reading`, `screenshot`). An argument has a wire `name` and a `type`: `string`, `int`, `number`, `bool`, `string[]`, `map`, `fields`, or `enum:a|b`. `step: "check"` sends the verb as a step of `batch`.
+A verb has a `name`, the MCP `tool` that has the same arguments or, for a verb with no tool, the daemon `method`; `positional` arguments, `options`, and a `reply` kind (`screen`, `text`, `elements`, `reading`, `screenshot`, `snapshot`, `devices`, `apps`, `logs`, `shell`, `batch`). `fixed` arguments and `step` say how the tool is called. An argument has a wire `name` and a `type`: `string`, `int`, `number`, `bool`, `string[]`, `map`, `fields`, `steps`, or `enum:a|b`. An option marked `sdk_only` is not in the tool's schema.
 
-`unwrapped_tools` names the server's tools the SDKs reach only through `call`. `not_in_sdk` names arguments a wrapped tool takes that the SDKs leave out on purpose.
+`unwrapped_tools` names the server's tools no verb covers. `not_in_sdk` names arguments a wrapped tool takes that the SDKs leave out on purpose.
 
-## Keeping the SDKs in step with the server
+`wire.json` lists, for each verb and a sample of its arguments, the methods and parameters it sends the daemon (the session is left out). `fake-phonedriver.mjs` is the fake daemon both SDKs' tests run against, so the Python tests need `node`.
 
-`mcp::the_sdks_verbs_are_tools_the_server_has_and_arguments_it_takes` (in `crates/cli/tests/mcp.rs`) calls every verb in `verbs.json` through the server's test rig, once with only its positional arguments and then once for each option, and fails when the server answers `unknown field`, `missing field` or a type it does not take. It also fails when the server lists a tool that is neither wrapped nor in `unwrapped_tools`, or an argument of a wrapped tool that is neither in the file nor in `not_in_sdk`. So renaming a tool or an argument in the server, or adding one, is red until this file and the SDKs are updated.
+## Keeping the SDKs in step
 
-## In CI
-
-The `sdk` job of `.github/workflows/ci.yml` runs `node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver`: it fails when a generated file is stale, and when `verbs.json` differs from what `phonedriver mcp` serves in `tools/list` (a tool or an argument added, removed or renamed, an argument's type or enum changed, an argument the server now requires). `node --test packaging/sdk/test` tests that comparison against lists built to differ, so a change to it cannot loosen it unseen. The error kinds in `errors.json` are checked by a core test, `error::tests::the_sdks_error_list_names_every_error_kind_with_its_code`.
+- `daemon::the_daemon_takes_every_request_the_sdks_send` (`crates/cli/tests/daemon.rs`) sends every request of `wire.json` to the daemon on a fake phone and fails on an unknown method or parameter. Both SDKs' tests fail when a verb sends anything else than `wire.json` says.
+- `mcp::the_sdks_verbs_are_tools_the_server_has_and_arguments_it_takes` (`crates/cli/tests/mcp.rs`) calls every verb that has a `tool` through the MCP server's rig and fails on an argument it does not take, and when the server lists a tool or an argument the file neither wraps nor sets aside.
+- The `sdk` job of `.github/workflows/ci.yml` runs `node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver`: it fails when a generated file is stale, and when `verbs.json` differs from what `phonedriver mcp` serves in `tools/list`. `node --test packaging/sdk/test` tests that comparison against lists built to differ.
+- The error kinds in `errors.json` are checked by a core test, `error::tests::the_sdks_error_list_names_every_error_kind_with_its_code`.
 
 ## Live checks
 

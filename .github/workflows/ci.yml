@@ -124,6 +124,7 @@ jobs:
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         run: cargo test --locked --workspace --doc
       - run: node --test packaging/test/plugin.test.js
+      - run: node --test packaging/test/live-page.test.js
       - run: node --test packaging/npm/test/launcher.test.js
   sdk:
     runs-on: ubuntu-latest

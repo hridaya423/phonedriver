@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { compare } from "../check-tools.mjs";
 
 const spec = JSON.parse(readFileSync(new URL("../verbs.json", import.meta.url), "utf8"));
-const JSON_TYPE = { string: "string", int: "integer", number: "number", bool: "boolean", "string[]": "array", map: "object", fields: "array" };
+const JSON_TYPE = { string: "string", int: "integer", number: "number", bool: "boolean", "string[]": "array", map: "object", fields: "array", steps: "array" };
 
 function served() {
   const tools = new Map();
@@ -14,6 +14,7 @@ function served() {
   };
   const def = (type) => (type.startsWith("enum:") ? { enum: type.slice(5).split("|") } : { type: JSON_TYPE[type] });
   for (const v of spec.verbs) {
+    if (!v.tool) continue;
     const schema = tool(v.step ? "batch" : v.tool);
     if (v.step) {
       schema.properties.steps = { type: "array" };
@@ -25,7 +26,7 @@ function served() {
       schema.properties[p.wire ?? p.name] = def(p.type);
       if (!p.optional && v.tool !== "launch") schema.required.push(p.wire ?? p.name);
     }
-    for (const o of v.options) schema.properties[o.name] = def(o.type);
+    for (const o of v.options) if (!o.sdk_only) schema.properties[o.name] = def(o.type);
   }
   for (const name of spec.unwrapped_tools) tool(name);
   return [...tools.values()];
@@ -63,6 +64,13 @@ test("an argument the server renamed, retyped or newly requires is a problem", (
   const required = clone(served());
   named(required, "tap").inputSchema.required.push("role");
   assert.match(compare(spec, required).join("\n"), /`tap` requires `role` and verbs.json has it only as an option/);
+});
+
+test("a verb that speaks to the daemon alone, and an option only the SDKs have, are not looked for on the server", () => {
+  assert.ok(spec.verbs.some((v) => !v.tool && v.method === "where"));
+  assert.ok(!named(served(), "where"));
+  assert.ok(!("no_settle" in named(served(), "tap").inputSchema.properties));
+  assert.deepEqual(compare(spec, served()), []);
 });
 
 test("an argument set aside under not_in_sdk is not a problem, one not set aside is", () => {

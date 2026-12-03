@@ -6,6 +6,10 @@ const LINE_CHARS: usize = 300;
 
 pub struct Tidy {
     pub text: String,
+    /// The lines of standard output that `text` holds.
+    pub stdout: String,
+    /// The lines of standard error that `text` holds.
+    pub stderr: String,
     pub omitted: usize,
 }
 
@@ -92,6 +96,9 @@ pub fn tidy(stdout: &str, stderr: &str, grep: Option<&str>, head: usize) -> Tidy
             note = Some(format!("no line of {total} matches \"{g}\""));
         }
     }
+    let room = if head > 0 { head } else { usize::MAX };
+    let stdout = out[..out.len().min(room)].join("\n");
+    let stderr = err[..err.len().min(room.saturating_sub(out.len() + 1))].join("\n");
     let mut all = out;
     if !err.is_empty() {
         all.push("stderr:".into());
@@ -111,7 +118,12 @@ pub fn tidy(stdout: &str, stderr: &str, grep: Option<&str>, head: usize) -> Tidy
     if let Some(n) = note {
         text = n;
     }
-    Tidy { text, omitted }
+    Tidy {
+        text,
+        stdout,
+        stderr,
+        omitted,
+    }
 }
 
 fn words(segment: &str) -> Vec<String> {

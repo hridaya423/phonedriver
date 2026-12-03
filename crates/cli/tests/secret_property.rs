@@ -919,7 +919,7 @@ async fn session(
                 fake.answer_shell(ShellReply {
                     exit: 0,
                     stdout: format!("+ {command}\nok\n{earlier}"),
-                    stderr: String::new(),
+                    stderr: earlier.clone(),
                     timed_out: false,
                 });
                 if *flagged {
@@ -928,7 +928,12 @@ async fn session(
                 seen.shells += 1;
                 (
                     "shell",
-                    call("s", "shell", json!({"command": command, "secret": flagged})).await,
+                    call(
+                        "s",
+                        "shell",
+                        json!({"command": command, "secret": flagged, "streams": true}),
+                    )
+                    .await,
                 )
             }
             Step::Type {

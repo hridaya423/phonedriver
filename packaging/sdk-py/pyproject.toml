@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "phonedriver-sdk"
-version = "0.1.0"
-description = "Write a mobile test in Python: a thin client over phonedriver's MCP server, with no model in the loop."
+version = "0.2.0"
+description = "Write a mobile test in Python: a direct client of phonedriver's daemon, with no model in the loop."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "AGPL-3.0-only" }
@@ -39,3 +39,4 @@ files = ["phonedriver", "tests/test_sdk.py", "examples"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]

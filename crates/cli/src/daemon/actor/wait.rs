@@ -200,7 +200,7 @@ impl Actor {
                     }
                     acted
                 }
-                (Ok(()), Step::Check(check)) => self.check(s, check).await,
+                (Ok(()), Step::Check(check)) => self.check(s, check).await.map(|(done, _)| done),
                 (Ok(()), Step::Assert(a)) => self.assert_result(s, a).await.map(|(done, _)| done),
                 (
                     Ok(()),
@@ -464,11 +464,12 @@ impl Actor {
 
     /// Reads the value the screen shows for a target, on a fresh read of the screen the step before left settled,
     /// and fails when `equals` names another (decision D113). Nothing is touched. The session holds the screen read.
+    /// What was read comes back beside the result as `{label, value}` (decision D1043).
     pub(super) async fn check(
         &mut self,
         s: &mut Session,
         p: CheckParams,
-    ) -> Result<ActionResult, Error> {
+    ) -> Result<(ActionResult, Value), Error> {
         if matches!(p.target, Target::Point { .. }) {
             return Err(Error::Refused {
                 detail: "a check reads an element, so its target is a text or a ref, not a point; nothing was read".into(),
@@ -486,6 +487,7 @@ impl Actor {
             Target::Text { text, .. } => Some(text.as_str()),
             _ => None,
         };
+        let label = asked.map_or_else(|| format!("@{}", now.elements[i].r#ref), str::to_string);
         let reading = crate::daemon::check::read(&now, i, asked).map_err(|why| Error::Refused {
             detail: format!("{why}; nothing was read"),
         })?;
@@ -521,7 +523,8 @@ impl Actor {
         let mut step = step;
         step["summary"] = json!(summary);
         s.journal.push(step);
-        Ok(ActionResult {
+        let read = json!({"label": label, "value": reading.value});
+        let done = ActionResult {
             rows: Vec::new(),
             fields: Vec::new(),
             stopped: None,
@@ -547,7 +550,8 @@ impl Actor {
             unlocked: false,
             dismissed: Vec::new(),
             observation,
-        })
+        };
+        Ok((done, read))
     }
 
     pub(super) async fn wait(

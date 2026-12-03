@@ -2,12 +2,14 @@
 //! picture a second where it has none. It reads what the actor published (`Held::device`) and never asks the actor
 //! for anything but the one `Attach` a person's click makes, so a watcher cannot hold up an action.
 
+use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
-use phonedriver_core::device::{Device, ImageFormat, Quality, VideoFeed};
+use phonedriver_core::device::{Device, ImageFormat, Quality, VideoFeed, VideoUnit};
 use serde_json::{Value, json};
+use tokio::io::{AsyncBufRead, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, Lines};
 use tokio::sync::{broadcast, mpsc};
 
 use super::Daemon;
@@ -22,12 +24,102 @@ const POLL: Duration = Duration::from_millis(1000);
 const KEEP_ATTACHED: Duration = Duration::from_secs(60);
 const JPEG_QUALITY: Quality = Quality(60);
 
-fn flags_of(u: &phonedriver_core::device::VideoUnit) -> u8 {
+/// A binary frame is a big endian u32 length of what follows: a flags byte, the unit's time in microseconds (u64,
+/// big endian; 0 for a picture) and the bytes (`docs/protocol.md`, `video`).
+const FRAME_HEAD: usize = 9;
+/// A frame longer than this is not one of the daemon's.
+pub const FRAME_MAX: usize = 32 << 20;
+
+fn flags_of(u: &VideoUnit) -> u8 {
     (if u.keyframe { KEYFRAME } else { 0 }) | (if u.config { CONFIG } else { 0 })
 }
 
-fn b64(bytes: &[u8]) -> String {
-    base64::engine::general_purpose::STANDARD.encode(bytes)
+/// One thing a screen's watcher is sent, kept as bytes until the connection says how it wants them.
+pub(super) struct Note {
+    device: Arc<str>,
+    flags: u8,
+    seq: Option<u64>,
+    size: Option<(u32, u32)>,
+    unit: Arc<VideoUnit>,
+}
+
+impl Note {
+    fn json(&self) -> Value {
+        let data = base64::engine::general_purpose::STANDARD.encode(&self.unit.data);
+        let mut note = json!({"device": &*self.device, "flags": self.flags, "data": data});
+        if let Some(seq) = self.seq {
+            note["seq"] = json!(seq);
+            note["pts"] = json!(self.unit.pts_us);
+        }
+        if let Some((w, h)) = self.size {
+            note["w"] = json!(w);
+            note["h"] = json!(h);
+        }
+        note
+    }
+
+    pub(super) fn line(&self) -> String {
+        format!(
+            "{}\n",
+            json!({"jsonrpc": "2.0", "method": "video", "params": self.json()})
+        )
+    }
+}
+
+async fn write_frame<W: AsyncWrite + Unpin>(
+    write: &mut W,
+    flags: u8,
+    pts_us: u64,
+    data: &[u8],
+) -> io::Result<()> {
+    let Some(len) = Some(FRAME_HEAD + data.len()).filter(|n| *n <= FRAME_MAX) else {
+        return Ok(());
+    };
+    let mut head = [0u8; 4 + FRAME_HEAD];
+    head[..4].copy_from_slice(&(len as u32).to_be_bytes());
+    head[4] = flags;
+    head[5..].copy_from_slice(&pts_us.to_be_bytes());
+    write.write_all(&head).await?;
+    write.write_all(data).await?;
+    write.flush().await
+}
+
+/// The start of the next binary frame: its flags and how many bytes of it are left to read, which are the time (8
+/// bytes) and the data. `None` when the daemon closed the stream between frames.
+pub async fn read_frame_head<R: AsyncRead + Unpin>(
+    read: &mut R,
+) -> io::Result<Option<(u8, usize)>> {
+    let mut len = [0u8; 4];
+    if read.read(&mut len[..1]).await? == 0 {
+        return Ok(None);
+    }
+    read.read_exact(&mut len[1..]).await?;
+    let len = u32::from_be_bytes(len) as usize;
+    if !(FRAME_HEAD..=FRAME_MAX).contains(&len) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("a video frame of {len} bytes"),
+        ));
+    }
+    Ok(Some((read.read_u8().await?, len - 1)))
+}
+
+/// A host's `video` notification, which crosses the farm link as JSON, as the binary frame this machine's watcher
+/// asked for.
+async fn relay_frame<W: AsyncWrite + Unpin>(write: &mut W, line: &str) -> io::Result<()> {
+    let note: Value = serde_json::from_str(line).unwrap_or(Value::Null);
+    if note["method"] != "video" {
+        return Ok(());
+    }
+    let p = &note["params"];
+    let Some(data) = p["data"]
+        .as_str()
+        .and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok())
+    else {
+        return Ok(());
+    };
+    let flags = p["flags"].as_u64().unwrap_or(0) as u8;
+    write_frame(write, flags, p["pts"].as_u64().unwrap_or(0), &data).await
 }
 
 impl Daemon {
@@ -62,8 +154,9 @@ impl Daemon {
         id: String,
         session: String,
         attach: bool,
-        tx: mpsc::Sender<Value>,
+        tx: mpsc::Sender<Note>,
     ) {
+        let device_id: Arc<str> = id.as_str().into();
         let mut held = self.handle_of(&id).held;
         let mut kept = tokio::time::interval(KEEP_ATTACHED);
         kept.tick().await;
@@ -95,14 +188,14 @@ impl Daemon {
                         std::future::pending::<()>().await
                     };
                     tokio::select! {
-                        open = self.feed(&id, feed, &tx, &mut seq) => if !open || tx.is_closed() { return },
+                        open = self.feed(&device_id, feed, &tx, &mut seq) => if !open || tx.is_closed() { return },
                         () = replaced => {}
                     }
                 }
                 None => {
                     if !self
                         .pictures(
-                            &id, &device, &tx, &mut held, &mut kept, attach, &session, same,
+                            &device_id, &device, &tx, &mut held, &mut kept, attach, &session, same,
                         )
                         .await
                     {
@@ -115,18 +208,24 @@ impl Daemon {
 
     async fn feed(
         &self,
-        id: &str,
+        id: &Arc<str>,
         mut feed: VideoFeed,
-        tx: &mpsc::Sender<Value>,
+        tx: &mpsc::Sender<Note>,
         seq: &mut u64,
     ) -> bool {
-        let unit = |seq: &mut u64, u: &phonedriver_core::device::VideoUnit, flags: u8| {
+        let note = |seq: &mut u64, unit: Arc<VideoUnit>, flags: u8| {
             *seq += 1;
-            json!({"device": id, "seq": *seq, "pts": u.pts_us, "flags": flags, "data": b64(&u.data)})
+            Note {
+                device: id.clone(),
+                flags,
+                seq: Some(*seq),
+                size: None,
+                unit,
+            }
         };
         for (i, u) in feed.start.iter().enumerate() {
             let flags = flags_of(u) | if i == 0 { RESET } else { 0 };
-            if tx.send(unit(seq, u, flags)).await.is_err() {
+            if tx.send(note(seq, u.clone(), flags)).await.is_err() {
                 return false;
             }
         }
@@ -134,7 +233,7 @@ impl Daemon {
             match feed.next.recv().await {
                 Ok(u) => {
                     let flags = flags_of(&u);
-                    match tx.try_send(unit(seq, &u, flags)) {
+                    match tx.try_send(note(seq, u, flags)) {
                         Ok(()) => {}
                         Err(mpsc::error::TrySendError::Full(_)) => return true,
                         Err(mpsc::error::TrySendError::Closed(_)) => return false,
@@ -152,9 +251,9 @@ impl Daemon {
     #[allow(clippy::too_many_arguments)]
     async fn pictures(
         &self,
-        id: &str,
+        id: &Arc<str>,
         device: &Arc<dyn Device>,
-        tx: &mpsc::Sender<Value>,
+        tx: &mpsc::Sender<Note>,
         held: &mut tokio::sync::watch::Receiver<super::actor::Held>,
         kept: &mut tokio::time::Interval,
         attach: bool,
@@ -167,7 +266,13 @@ impl Daemon {
                 _ = tick.tick() => {
                     if let Ok(image) = device.screenshot(JPEG_QUALITY).await {
                         let flags = if image.format == ImageFormat::Jpeg { 8 } else { 16 };
-                        let note = json!({"device": id, "flags": flags, "w": image.width, "h": image.height, "data": b64(&image.bytes)});
+                        let note = Note {
+                            device: id.clone(),
+                            flags,
+                            seq: None,
+                            size: Some((image.width, image.height)),
+                            unit: Arc::new(VideoUnit { pts_us: 0, config: false, keyframe: false, data: image.bytes }),
+                        };
                         if tx.send(note).await.is_err() { return false }
                     }
                 }
@@ -177,6 +282,53 @@ impl Daemon {
                 }
                 _ = kept.tick(), if attach => { let _ = self.send(id, session, false, DisplayMode::Main, Call::Attach).await; }
                 _ = tx.closed() => return false,
+            }
+        }
+    }
+
+    /// The rest of a `video` connection that asked for `binary`: after the reply it carries nothing but frames, of
+    /// this machine's device (`local`) or of a host's, until either side closes it. What the client sends is not read.
+    pub(super) async fn binary_video<R, W>(
+        self: &Arc<Self>,
+        lines: &mut Lines<R>,
+        write: &mut W,
+        local: Option<(String, String, bool)>,
+        legs: &mut super::farm::Legs,
+        early: Vec<String>,
+    ) where
+        R: AsyncBufRead + Unpin,
+        W: AsyncWrite + Unpin,
+    {
+        for line in early {
+            if relay_frame(write, &line).await.is_err() {
+                return;
+            }
+        }
+        let (mut notes, _feeding) = match local {
+            Some((device, session, attach)) => {
+                let (tx, rx) = mpsc::channel(super::VIDEO_QUEUE);
+                let task = tokio::spawn(self.clone().stream_video(device, session, attach, tx));
+                (Some(rx), Some(super::AbortOnDrop(task)))
+            }
+            None => (None, None),
+        };
+        loop {
+            let sent = tokio::select! {
+                line = lines.next_line() => match line {
+                    Ok(Some(_)) => Ok(()),
+                    _ => return,
+                },
+                note = async { notes.as_mut().unwrap().recv().await }, if notes.is_some() => match note {
+                    Some(n) => write_frame(write, n.flags, n.unit.pts_us, &n.unit.data).await,
+                    None => return,
+                },
+                pushed = legs.pushed(), if notes.is_none() && legs.any() => match pushed {
+                    Some(line) => relay_frame(write, &line).await,
+                    None => return,
+                },
+            };
+            if sent.is_err() {
+                return;
             }
         }
     }

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use phonedriver::daemon::{Config, Daemon, socket};
 use phonedriver_core::testing::FakeDevice;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, ReadHalf, WriteHalf};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, ReadHalf, WriteHalf};
 
 use crate::fakes::{OneDevice, field_tree, tree};
 
@@ -339,6 +339,121 @@ async fn a_watcher_is_sent_the_devices_h264_units_as_the_device_makes_them() {
     assert_eq!(key["flags"], 1);
     assert_eq!(key["pts"], 10);
     assert_eq!(key["data"], "AAAAAWUJ");
+}
+
+/// Sends `video` with `binary` on a connection of its own and returns the reply and the connection, from which the
+/// raw frames are read.
+async fn binary_video(
+    path: &std::path::Path,
+    device: &str,
+) -> (
+    Value,
+    BufReader<ReadHalf<socket::Stream>>,
+    WriteHalf<socket::Stream>,
+) {
+    let (read, mut write) = tokio::io::split(socket::connect(path).await.unwrap());
+    let mut read = BufReader::new(read);
+    let mut reply = String::new();
+    for line in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {"version": env!("CARGO_PKG_VERSION"), "client": "live"}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "video", "params": {"device": device, "binary": true}}),
+    ] {
+        write
+            .write_all(format!("{line}\n").as_bytes())
+            .await
+            .unwrap();
+        reply.clear();
+        tokio::time::timeout(Duration::from_secs(10), read.read_line(&mut reply))
+            .await
+            .expect("the daemon said nothing for 10 s")
+            .unwrap();
+    }
+    (serde_json::from_str(&reply).unwrap(), read, write)
+}
+
+/// One raw frame: a big endian u32 length of the rest, a flags byte, the time in microseconds (u64, big endian),
+/// then the bytes.
+async fn raw_frame(read: &mut BufReader<ReadHalf<socket::Stream>>) -> (u8, u64, Vec<u8>) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let len = read.read_u32().await.unwrap() as usize;
+        assert!((9..1 << 20).contains(&len), "a frame of {len} bytes");
+        let flags = read.read_u8().await.unwrap();
+        let pts = read.read_u64().await.unwrap();
+        let mut data = vec![0; len - 9];
+        read.read_exact(&mut data).await.unwrap();
+        (flags, pts, data)
+    })
+    .await
+    .expect("no frame within 10 s")
+}
+
+#[tokio::test]
+async fn a_watcher_that_asks_for_binary_video_is_sent_the_units_as_raw_frames_after_the_reply() {
+    let (fake, device) = streaming();
+    let s = served(device).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let (reply, mut read, _write) = binary_video(&s.path, "fake:1").await;
+    assert_eq!(reply["result"]["binary"], true, "{reply}");
+    assert_eq!(reply["result"]["connected"], true, "{reply}");
+    let large: Vec<u8> = (0..70_000u32).map(|i| (i % 251) as u8).collect();
+    let feeder = tokio::spawn({
+        let (fake, large) = (fake.clone(), large.clone());
+        async move {
+            loop {
+                fake.send_video(unit(0, true, false, &[0, 0, 0, 1, 0x67, b'\n', 0]));
+                fake.send_video(unit(0x0102_0304_0506, false, true, &large));
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    });
+    let config = raw_frame(&mut read).await;
+    assert_eq!(config, (2, 0, vec![0, 0, 0, 1, 0x67, b'\n', 0]));
+    let key = raw_frame(&mut read).await;
+    feeder.abort();
+    assert_eq!((key.0, key.1), (1, 0x0102_0304_0506));
+    assert!(key.2 == large, "{} bytes", key.2.len());
+}
+
+#[tokio::test]
+async fn a_binary_screen_of_a_device_with_no_stream_is_its_picture_as_it_is() {
+    let s = served(Arc::new(
+        FakeDevice::new(vec![tree(&["One"])]).with_screenshot(phonedriver_core::device::Image {
+            format: phonedriver_core::device::ImageFormat::Jpeg,
+            width: 360,
+            height: 800,
+            bytes: vec![0xff, 0xd8, 0xff, 0xd9],
+        }),
+    ))
+    .await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let (reply, mut read, _write) = binary_video(&s.path, "fake:1").await;
+    assert_eq!(reply["result"]["binary"], true, "{reply}");
+    assert_eq!(
+        raw_frame(&mut read).await,
+        (8, 0, vec![0xff, 0xd8, 0xff, 0xd9])
+    );
+}
+
+#[tokio::test]
+async fn a_binary_screen_that_is_refused_stays_a_json_connection() {
+    let s = served(fake(&["One"])).await;
+    let (reply, mut read, mut write) = binary_video(&s.path, "android:not-there").await;
+    assert!(reply["error"]["code"].is_i64(), "{reply}");
+    let line = json!({"jsonrpc": "2.0", "id": 3, "method": "devices", "params": {}});
+    write
+        .write_all(format!("{line}\n").as_bytes())
+        .await
+        .unwrap();
+    let mut next = String::new();
+    tokio::time::timeout(Duration::from_secs(10), read.read_line(&mut next))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&next).unwrap()["id"],
+        3,
+        "{next}"
+    );
 }
 
 #[tokio::test]

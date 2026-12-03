@@ -2024,12 +2024,14 @@ impl Actor {
                 to_value(done)
             }
             Call::Check(p) => {
-                let mut done = match self.check(s, p).await {
+                let (mut done, read) = match self.check(s, p).await {
                     Ok(done) => done,
                     Err(e) => return Err(self.with_screen(s, e).await),
                 };
                 done.observation.empty = nothing_to_act_on(s);
-                to_value(done)
+                let mut reply = to_value(done);
+                reply["reading"] = read;
+                reply
             }
             Call::Assert(p) => {
                 let (done, extra) = self.assert_result(s, p).await?;
