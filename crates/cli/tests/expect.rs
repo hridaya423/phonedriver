@@ -261,17 +261,9 @@ fn asked(question: Option<&str>) -> RawTree {
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
 
-/// A launch under `alerts:deny` that meets `questions` one after another, each closing at the `takes`th tap on it.
-async fn denied(questions: &'static [&'static str], takes: usize) -> (String, usize) {
-    let fake = Arc::new(FakeDevice::new(vec![asked(questions.first().copied())]));
+/// The summary of a launch under `alerts:deny` on `fake`.
+async fn launch_denying(fake: Arc<FakeDevice>) -> String {
     fake.install(&[(APP, "Chrome")]);
-    let taps: Arc<Mutex<usize>> = Arc::default();
-    let count = taps.clone();
-    fake.on_gesture(move |_| {
-        let mut n = count.lock().unwrap();
-        *n += 1;
-        Some(vec![asked(questions.get(*n / takes).copied())])
-    });
     let home = tempfile::tempdir().unwrap();
     let device: Arc<dyn Device> = fake.clone();
     let d = Daemon::new(
@@ -282,8 +274,44 @@ async fn denied(questions: &'static [&'static str], takes: usize) -> (String, us
     );
     let p = json!({"action": {"kind": "launch", "app": "Chrome"}, "expect": ["alerts:deny"]});
     let r = d.call("s", "act", p).await.unwrap();
+    r["summary"].as_str().unwrap().to_string()
+}
+
+/// A launch under `alerts:deny` that meets `questions` one after another, each closing at the `takes`th tap on it.
+async fn denied(questions: &'static [&'static str], takes: usize) -> (String, usize) {
+    let fake = Arc::new(FakeDevice::new(vec![asked(questions.first().copied())]));
+    let taps: Arc<Mutex<usize>> = Arc::default();
+    let count = taps.clone();
+    fake.on_gesture(move |_| {
+        let mut n = count.lock().unwrap();
+        *n += 1;
+        Some(vec![asked(questions.get(*n / takes).copied())])
+    });
+    let said = launch_denying(fake).await;
     let taps = *taps.lock().unwrap();
-    (r["summary"].as_str().unwrap().to_string(), taps)
+    (said, taps)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_denial_whose_alert_closes_a_few_reads_late_is_still_counted() {
+    for reads in 1..=12 {
+        let question = Some("Use your location?");
+        let fake = Arc::new(FakeDevice::new(vec![asked(question)]));
+        let tapped = Mutex::new(false);
+        fake.on_gesture(move |_| {
+            let first = !std::mem::replace(&mut *tapped.lock().unwrap(), true);
+            first.then(|| {
+                std::iter::repeat_n(asked(question), reads)
+                    .chain([asked(None)])
+                    .collect()
+            })
+        });
+        let said = launch_denying(fake).await;
+        assert!(
+            said.contains("denied \"Don’t Allow\" (standing orders)") && !said.contains("still up"),
+            "{reads} reads: {said}"
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]

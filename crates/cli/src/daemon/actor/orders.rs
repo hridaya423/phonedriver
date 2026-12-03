@@ -1,3 +1,4 @@
+use phonedriver_core::alert::AlertLine;
 use phonedriver_core::orders::{self, Order};
 
 use super::*;
@@ -42,6 +43,15 @@ struct Dismissals {
     ran_out: bool,
     failed: Option<String>,
     latest: Option<ActionResult>,
+}
+
+fn still_up(label: &str, alert: &AlertLine, taps: usize) -> String {
+    format!(
+        "{} on {} did not close the alert: {} is still up",
+        phonedriver_core::render::plural(taps as u64, "tap"),
+        quote(label),
+        quote(alert.title.as_deref().unwrap_or(&alert.package))
+    )
 }
 
 fn said(done: &[Dismissed], ran_out: bool, failed: Option<String>) -> String {
@@ -168,9 +178,13 @@ impl Actor {
         let mut done: Vec<Dismissed> = Vec::new();
         let (mut ran_out, mut failed) = (false, None);
         let mut latest: Option<ActionResult> = None;
-        let mut taps = 0;
+        let mut unclosed: Option<(AlertLine, usize, Dismissed)> = None;
         loop {
             let (tree, nodes, now) = self.read_for_orders(s).await?;
+            if let Some((_, _, answer)) = unclosed.take_if(|(a, ..)| !now.header.alerts.contains(a))
+            {
+                done.push(answer);
+            }
             let expected = st
                 .next
                 .as_ref()
@@ -221,32 +235,32 @@ impl Actor {
             match sent {
                 Ok(r) => {
                     latest = Some(r);
-                    if let Some(alert) = alert
-                        && self
-                            .read_for_orders(s)
-                            .await?
-                            .2
-                            .header
-                            .alerts
-                            .contains(&alert)
-                    {
-                        taps += 1;
-                        if taps < ALERT_TAPS {
-                            tokio::time::sleep(ALERT_PAUSE).await;
-                            continue;
-                        }
-                        failed = Some(format!(
-                            "{taps} taps on {} did not close the alert: {} is still up",
-                            quote(&pick.label),
-                            quote(alert.title.as_deref().unwrap_or(&alert.package))
-                        ));
-                        break;
-                    }
-                    taps = 0;
-                    done.push(Dismissed {
+                    let answer = Dismissed {
                         label: pick.label,
                         did: pick.did.to_string(),
-                    });
+                    };
+                    let up = match alert {
+                        Some(a) => {
+                            let after = self.read_for_orders(s).await?.2;
+                            after.header.alerts.contains(&a).then_some(a)
+                        }
+                        None => None,
+                    };
+                    let Some(alert) = up else {
+                        unclosed = None;
+                        done.push(answer);
+                        continue;
+                    };
+                    let taps = 1 + unclosed
+                        .take()
+                        .filter(|(a, ..)| *a == alert)
+                        .map_or(0, |(_, taps, _)| taps);
+                    if taps == ALERT_TAPS {
+                        failed = Some(still_up(&answer.label, &alert, taps));
+                        break;
+                    }
+                    unclosed = Some((alert, taps, answer));
+                    tokio::time::sleep(ALERT_PAUSE).await;
                 }
                 Err(e @ (Error::NeedsApproval { .. } | Error::DeviceGone { .. })) => return Err(e),
                 Err(e) => {
@@ -257,6 +271,9 @@ impl Actor {
                     break;
                 }
             }
+        }
+        if let Some((alert, _, answer)) = unclosed {
+            failed.get_or_insert_with(|| still_up(&answer.label, &alert, 1));
         }
         Ok(Dismissals {
             done,
