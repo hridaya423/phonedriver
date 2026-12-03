@@ -7,9 +7,11 @@ use async_trait::async_trait;
 use tokio::sync::{broadcast, watch};
 
 use crate::device::{
-    App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
-    FrameRef, Gesture, Image, Installed, Key, LogReply, LogRequest, Quality, Recorded, Result,
-    ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
+    App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, DeviceApps, DeviceCore,
+    DeviceEnvironment, DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve,
+    DeviceScreen, FrameRef, Gesture, Image, Installed, Key, LogReply, LogRequest, Quality,
+    Recorded, Result, ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Touch, Url,
+    WebPage,
 };
 use crate::element::Element;
 use crate::error::{Error, Op};
@@ -1341,34 +1343,19 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 #[async_trait]
-impl Device for FakeDevice {
+impl DeviceCore for FakeDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
     }
-    async fn overlays(&self) -> Vec<(&'static str, Rect)> {
-        lock(&self.overlays).clone()
-    }
-    async fn hit(&self, _at: Point) -> Result<Option<Rect>> {
-        Ok(*lock(&self.hit))
-    }
-    async fn gesture_zones(&self) -> Vec<Rect> {
-        self.zone_reads
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        lock(&self.zones).clone()
-    }
-
     fn agent(&self) -> Option<String> {
         lock(&self.agent).clone()
     }
-
     fn hidden_display(&self) -> Option<u32> {
         self.hidden
     }
-
     fn profile(&self) -> Option<crate::device::Profile> {
         lock(&self.profile).clone()
     }
-
     async fn profile_new(&self, apps: &[AppId]) -> Result<(crate::device::Profile, bool)> {
         if !self.profiles {
             return Err(Error::Unsupported {
@@ -1390,7 +1377,6 @@ impl Device for FakeDevice {
             .clone();
         Ok((profile, made))
     }
-
     async fn profile_remove(&self) -> Result<Option<crate::device::Profile>> {
         let had = lock(&self.profile).take();
         if had.is_some() {
@@ -1398,32 +1384,58 @@ impl Device for FakeDevice {
         }
         Ok(had)
     }
-
-    fn current_screen(&self) -> Option<Size> {
-        *lock(&self.display)
-    }
-
     fn notice(&self) -> Option<&'static str> {
         self.notice
     }
-
-    fn secure_content_hidden(&self, _tree: &RawTree) -> bool {
-        self.secure_hidden.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
     fn call_begins(&self, only_looks: bool) {
         self.looking
             .store(only_looks, std::sync::atomic::Ordering::SeqCst);
     }
-
     fn take_remarks(&self) -> Vec<String> {
         std::mem::take(&mut *lock(&self.remarks))
     }
-
     fn sever(&self) {
         self.severed.send_replace(true);
     }
+    fn events(&self) -> broadcast::Receiver<DeviceEvent> {
+        self.events.subscribe()
+    }
+    fn shared_model(&self) -> Option<String> {
+        self.shared_model.clone()
+    }
+    async fn hardware_serial(&self) -> Result<Option<String>> {
+        Ok(lock(&self.hardware_serial).clone())
+    }
+    async fn screen_state(&self) -> Result<ScreenState> {
+        self.screen_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(*lock(&self.screen))
+    }
+    async fn wake(&self) -> Result<()> {
+        lock(&self.screen).on = true;
+        self.record(Call::Wake)
+    }
+}
 
+#[async_trait]
+impl DeviceScreen for FakeDevice {
+    async fn overlays(&self) -> Vec<(&'static str, Rect)> {
+        lock(&self.overlays).clone()
+    }
+    async fn hit(&self, _at: Point) -> Result<Option<Rect>> {
+        Ok(*lock(&self.hit))
+    }
+    async fn gesture_zones(&self) -> Vec<Rect> {
+        self.zone_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        lock(&self.zones).clone()
+    }
+    fn current_screen(&self) -> Option<Size> {
+        *lock(&self.display)
+    }
+    fn secure_content_hidden(&self, _tree: &RawTree) -> bool {
+        self.secure_hidden.load(std::sync::atomic::Ordering::SeqCst)
+    }
     async fn tree(&self) -> Result<RawTree> {
         lock(&self.order).push("tree");
         lock(&self.reads_may_rest).push(self.looking.load(std::sync::atomic::Ordering::SeqCst));
@@ -1461,11 +1473,9 @@ impl Device for FakeDevice {
         }
         read
     }
-
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
         Some(self.frames.tx.subscribe())
     }
-
     fn frames_after(&self, seq: u64) -> Vec<FrameRef> {
         let sent = lock(&self.frames.sent);
         match sent.iter().rposition(|f| f.seq == seq) {
@@ -1473,63 +1483,9 @@ impl Device for FakeDevice {
             None => sent.iter().filter(|f| f.seq > seq).copied().collect(),
         }
     }
-
-    fn requests(&self) -> Option<std::sync::Arc<crate::requests::Requests>> {
-        self.requests.clone()
-    }
-
     fn motion(&self) -> Option<std::sync::Arc<crate::motion::Tracker>> {
         self.motion.clone()
     }
-
-    async fn routes(&self, _app: &AppId) -> Result<crate::routes::Routes> {
-        self.routes.clone().ok_or(Error::Unsupported {
-            op: Op::Routes,
-            reason: "this device lists no routes",
-        })
-    }
-
-    async fn drain(&self, app: &AppId) -> Result<crate::drain::Reading> {
-        let Some(queue) = &self.drain else {
-            return Err(Error::Unsupported {
-                op: Op::Drain,
-                reason: "this device reads no battery counters",
-            });
-        };
-        self.record(Call::Drain(app.clone()))?;
-        Ok(lock(queue).pop_front().unwrap_or_default())
-    }
-
-    async fn storage(&self, app: &AppId) -> Result<crate::storage::Snapshot> {
-        let Some(data) = &self.storage else {
-            return Err(Error::Unsupported {
-                op: Op::Storage,
-                reason: "this device cannot read an app's data",
-            });
-        };
-        self.record(Call::Storage(app.clone()))?;
-        Ok(lock(data).clone())
-    }
-
-    async fn perf(&self, app: &AppId, reset: bool) -> Result<crate::perf::Reading> {
-        let Some(queue) = &self.perf else {
-            return Err(Error::Unsupported {
-                op: Op::Perf,
-                reason: "this device has no performance counters",
-            });
-        };
-        self.record(Call::Perf(app.clone(), reset))?;
-        if let Some(queued) = lock(queue).pop_front() {
-            return Ok(queued);
-        }
-        let mut drawn = lock(&self.drawn);
-        Ok(if reset {
-            std::mem::take(&mut *drawn)
-        } else {
-            *drawn
-        })
-    }
-
     async fn stream_current(&self) -> Option<Result<Option<u64>>> {
         let late = lock(&self.caught_up_late).take();
         if let Some((after, frames)) = late {
@@ -1562,7 +1518,6 @@ impl Device for FakeDevice {
         }
         Some(Ok(None))
     }
-
     fn video(&self) -> Option<crate::device::VideoFeed> {
         self.video.as_ref().map(|v| crate::device::VideoFeed {
             start: Vec::new(),
@@ -1570,7 +1525,6 @@ impl Device for FakeDevice {
             clock: self.video_clock.subscribe(),
         })
     }
-
     async fn screenshot(&self, _q: Quality) -> Result<Image> {
         lock(&self.order).push("screenshot");
         if let Some(e) = lock(&self.shot_failures).pop() {
@@ -1585,11 +1539,38 @@ impl Device for FakeDevice {
         }
         Ok(image)
     }
-
-    fn events(&self) -> broadcast::Receiver<DeviceEvent> {
-        self.events.subscribe()
+    fn gesture_held_until(&self) -> Option<tokio::time::Instant> {
+        *lock(&self.held_until)
     }
+    fn frames_follow(&self) -> bool {
+        self.follows || self.info.capabilities.contains(Capabilities::FRAMES)
+    }
+    fn system_bars(&self) -> Vec<Rect> {
+        self.bars.clone()
+    }
+    fn web_page_lags(&self) -> bool {
+        self.web_page_lags
+    }
+    async fn read_what_scrolls(&self) -> bool {
+        let Some(trees) = lock(&self.other_route).take() else {
+            return false;
+        };
+        self.set_trees(trees);
+        true
+    }
+    async fn calendar_names(
+        &self,
+        _app: Option<&AppId>,
+    ) -> Result<Option<crate::calendar::CalendarNames>> {
+        Ok(lock(&self.names).clone())
+    }
+    async fn compose_changes(&self) -> Option<String> {
+        lock(&self.compose_changes).pop_front()
+    }
+}
 
+#[async_trait]
+impl DeviceInput for FakeDevice {
     async fn touches(
         &self,
     ) -> Result<tokio::sync::mpsc::UnboundedReceiver<(tokio::time::Instant, Touch)>> {
@@ -1603,7 +1584,6 @@ impl Device for FakeDevice {
         *lock(&self.touches) = Some(tx);
         Ok(rx)
     }
-
     async fn landed(&self) -> Result<()> {
         self.landings
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1611,30 +1591,18 @@ impl Device for FakeDevice {
         tokio::time::sleep(wait).await;
         lock(&self.lost_inputs).pop().map_or(Ok(()), Err)
     }
-
-    fn gesture_held_until(&self) -> Option<tokio::time::Instant> {
-        *lock(&self.held_until)
-    }
-
-    fn frames_follow(&self) -> bool {
-        self.follows || self.info.capabilities.contains(Capabilities::FRAMES)
-    }
-
     fn keys_for(&self, app: Option<String>, window: Option<crate::device::FieldWindow>) {
         *lock(&self.keys_window) = window;
         *lock(&self.keys_meant) = app;
     }
-
     async fn caret_to_end(&self, app: Option<&str>) -> Result<bool> {
         lock(&self.carets_moved).push(app.map(str::to_string));
         Ok(self.moves_the_caret)
     }
-
     fn aim(&self, windows: Option<Vec<i32>>) {
         *lock(&self.aim) = windows.clone();
         lock(&self.aims_seen).push(windows);
     }
-
     async fn gesture(&self, g: Gesture) -> Result<()> {
         self.aimed_refusal()?;
         let held = *lock(&self.holds);
@@ -1657,14 +1625,12 @@ impl Device for FakeDevice {
             None => Ok(()),
         }
     }
-
     async fn scroll(&self, g: Gesture) -> Result<()> {
         self.aimed_refusal()?;
         self.scrolls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.gesture(g).await
     }
-
     async fn key(&self, k: Key) -> Result<()> {
         if k == Key::Enter {
             self.keys_refusal()?;
@@ -1675,73 +1641,20 @@ impl Device for FakeDevice {
         self.sent_keys();
         self.record(Call::Key(k))
     }
-
     async fn button(&self, b: Button) -> Result<()> {
         self.sent_keys();
         self.record(Call::Button(b))
     }
-
     fn key_maybe_twice(&self) -> bool {
         self.late.swap(false, std::sync::atomic::Ordering::SeqCst)
     }
-
     fn long_erase_empties(&self) -> bool {
         self.selects_to_erase
     }
-
-    fn system_bars(&self) -> Vec<Rect> {
-        self.bars.clone()
-    }
-
-    fn web_page_lags(&self) -> bool {
-        self.web_page_lags
-    }
-
-    fn shared_model(&self) -> Option<String> {
-        self.shared_model.clone()
-    }
-
-    async fn read_what_scrolls(&self) -> bool {
-        let Some(trees) = lock(&self.other_route).take() else {
-            return false;
-        };
-        self.set_trees(trees);
-        true
-    }
-
     async fn back(&self) -> Result<Option<&'static str>> {
         self.record(Call::Button(Button::Back))?;
         Ok(self.back_via)
     }
-
-    async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
-        lock(&self.order).push("open");
-        self.record(Call::OpenUrl(url.clone(), app.cloned()))?;
-        if lock(&self.unopenable)
-            .as_ref()
-            .is_some_and(|part| url.0.contains(part))
-        {
-            return Err(Error::Refused {
-                detail: format!("{} is not a valid URL", url.0),
-            });
-        }
-        *lock(&self.opened) = Some(tokio::time::Instant::now());
-        if let Some(hook) = lock(&self.on_open).as_ref() {
-            let crash = hook(&url.0);
-            if let Some(app) = app
-                && crash.is_some()
-            {
-                lock(&self.running).retain(|a| a != app);
-            }
-            *lock(&self.logs) = Some(LogReply {
-                text: String::new(),
-                crash,
-                pid: None,
-            });
-        }
-        Ok(app.cloned().or_else(|| lock(&self.url_handler).clone()))
-    }
-
     async fn text(&self, t: TextInput) -> Result<()> {
         self.keys_refusal()?;
         if let Some(e) = lock(&self.text_failures).pop() {
@@ -1771,7 +1684,6 @@ impl Device for FakeDevice {
         self.record(Call::Text(t))?;
         lock(&self.text_drops).pop().map_or(Ok(()), Err)
     }
-
     async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
         let answer = lock(&self.on_field).as_ref().map(|f| f(field, &t));
         let (took, trees) = answer.unwrap_or((Ok(true), None));
@@ -1781,7 +1693,6 @@ impl Device for FakeDevice {
         self.record(Call::FieldSet(app.clone(), t))?;
         took
     }
-
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         let mut clip = lock(&self.clipboard);
         match op {
@@ -1792,17 +1703,45 @@ impl Device for FakeDevice {
             }
         }
     }
+}
 
+#[async_trait]
+impl DeviceApps for FakeDevice {
+    async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
+        lock(&self.order).push("open");
+        self.record(Call::OpenUrl(url.clone(), app.cloned()))?;
+        if lock(&self.unopenable)
+            .as_ref()
+            .is_some_and(|part| url.0.contains(part))
+        {
+            return Err(Error::Refused {
+                detail: format!("{} is not a valid URL", url.0),
+            });
+        }
+        *lock(&self.opened) = Some(tokio::time::Instant::now());
+        if let Some(hook) = lock(&self.on_open).as_ref() {
+            let crash = hook(&url.0);
+            if let Some(app) = app
+                && crash.is_some()
+            {
+                lock(&self.running).retain(|a| a != app);
+            }
+            *lock(&self.logs) = Some(LogReply {
+                text: String::new(),
+                crash,
+                pid: None,
+            });
+        }
+        Ok(app.cloned().or_else(|| lock(&self.url_handler).clone()))
+    }
     async fn apps(&self) -> Result<Vec<App>> {
         self.app_lists
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(lock(&self.apps).clone())
     }
-
     async fn shortcuts(&self, _app: &AppId) -> Result<Option<Vec<Shortcut>>> {
         Ok(lock(&self.shortcuts).clone())
     }
-
     /// As Android 14 does, a start is dropped without an error while the shortcut's app is not in front.
     async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
         if lock(&self.foreground).as_ref() != Some(app) {
@@ -1813,7 +1752,6 @@ impl Device for FakeDevice {
         }
         self.record(Call::Shortcut(app.clone(), id.into()))
     }
-
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
         lock(&self.order).push("launch");
         let lasts = *lock(&self.launch_lasts);
@@ -1848,29 +1786,20 @@ impl Device for FakeDevice {
             None => Ok(()),
         }
     }
-
     fn watches_launches(&self) -> bool {
         self.watches
     }
-
-    fn requests_from_pages_only(&self) -> bool {
-        self.pages_only
-    }
-
     async fn shows_within(&self, app: &AppId, front: &AppId) -> Result<bool> {
         Ok(lock(&self.within)
             .iter()
             .any(|(a, f)| a == app && f == front))
     }
-
     fn watch_needs_restart(&self) -> bool {
         self.watch_restarts
     }
-
     async fn watching(&self, app: &AppId) -> Result<bool> {
         Ok(lock(&self.watched).as_ref() == Some(app) && lock(&self.running).contains(app))
     }
-
     async fn launch_watched(&self, app: &AppId) -> Result<()> {
         *lock(&self.watched) = Some(app.clone());
         let mut running = lock(&self.running);
@@ -1881,30 +1810,252 @@ impl Device for FakeDevice {
         *lock(&self.foreground) = Some(app.clone());
         self.record(Call::LaunchWatched(app.clone()))
     }
-
     async fn launch_sourced(&self, app: &AppId) -> Result<()> {
         lock(&self.running).retain(|a| a != app);
         lock(&self.running).push(app.clone());
         *lock(&self.foreground) = Some(app.clone());
         self.record(Call::LaunchSourced(app.clone()))
     }
-
     async fn running(&self, app: &AppId) -> Result<Option<bool>> {
         Ok(Some(lock(&self.running).contains(app)))
     }
-
     async fn grant(&self, app: &AppId, permissions: &[String]) -> Result<()> {
         self.record(Call::Grant(app.clone(), permissions.to_vec()))
     }
-
     async fn revoke(&self, app: &AppId, permissions: &[String]) -> Result<()> {
         self.record(Call::Revoke(app.clone(), permissions.to_vec()))
     }
-
     async fn push(&self, app: &AppId, payload: &str) -> Result<()> {
         self.record(Call::Push(app.clone(), payload.to_string()))
     }
+    async fn foreground(&self) -> Result<Option<AppId>> {
+        if std::mem::take(&mut *lock(&self.foreground_gone)) {
+            return Err(Error::DeviceGone {
+                id: self.info().id.clone(),
+            });
+        }
+        let mut slow = lock(&self.slow_launch);
+        if let Some((left, app)) = slow.as_mut() {
+            *left -= 1;
+            if *left == 0 {
+                *lock(&self.foreground) = Some(app.clone());
+                *slow = None;
+            }
+        }
+        Ok(lock(&self.foreground).clone())
+    }
+    async fn home_app(&self) -> Result<Option<AppId>> {
+        Ok(lock(&self.home).clone())
+    }
+    async fn updated_at(&self, _app: &AppId) -> Result<Option<String>> {
+        Ok(Some(lock(&self.updates).to_string()))
+    }
+    async fn install(&self, path: &std::path::Path) -> Result<Installed> {
+        self.record(Call::Install(path.to_path_buf()))?;
+        let front = lock(&self.foreground).clone();
+        *lock(&self.foreground_gone) = *lock(&self.drops_after_install);
+        if let (Some(returns), Some(app)) = (*lock(&self.replaces_front), front) {
+            *lock(&self.updates) += 1;
+            match returns {
+                Some(reads) => {
+                    *lock(&self.foreground) = Some(AppId("com.android.systemui".into()));
+                    *lock(&self.slow_launch) = Some((reads, app));
+                }
+                None => *lock(&self.foreground) = lock(&self.home).clone(),
+            }
+        }
+        let new = lock(&self.installs).clone();
+        let cut = match lock(&self.install_cut).clone() {
+            Some(None) => {
+                return Err(Error::Refused {
+                    detail: crate::error::INSTALL_DROPPED.into(),
+                });
+            }
+            cut => cut.flatten(),
+        };
+        Ok(Installed { new, cut })
+    }
+    async fn installed_at(&self, _app: &AppId) -> Result<Option<String>> {
+        Ok(lock(&self.installed_at).clone())
+    }
+    async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
+        lock(&self.builds_asked).push(app.clone());
+        Ok(lock(&self.app_build).clone())
+    }
+    async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
+        if let Some(e) = lock(&self.app_op_failures).pop() {
+            return Err(e);
+        }
+        self.record(Call::AppOp(op, app.clone()))
+    }
+    async fn app_data_save(&self, app: &AppId, dest: &std::path::Path) -> Result<u64> {
+        self.record(Call::DataSave(app.clone()))?;
+        let data = lock(&self.app_data).clone();
+        std::fs::write(dest.join("data"), &data).map_err(|e| Error::Transport {
+            detail: e.to_string(),
+        })?;
+        Ok(data.len() as u64)
+    }
+    async fn app_data_restore(&self, app: &AppId, from: &std::path::Path) -> Result<()> {
+        self.record(Call::DataRestore(app.clone()))?;
+        *lock(&self.app_data) = std::fs::read(from.join("data")).map_err(|e| Error::Transport {
+            detail: e.to_string(),
+        })?;
+        Ok(())
+    }
+}
 
+#[async_trait]
+impl DeviceObserve for FakeDevice {
+    fn requests(&self) -> Option<std::sync::Arc<crate::requests::Requests>> {
+        self.requests.clone()
+    }
+    async fn routes(&self, _app: &AppId) -> Result<crate::routes::Routes> {
+        self.routes.clone().ok_or(Error::Unsupported {
+            op: Op::Routes,
+            reason: "this device lists no routes",
+        })
+    }
+    async fn drain(&self, app: &AppId) -> Result<crate::drain::Reading> {
+        let Some(queue) = &self.drain else {
+            return Err(Error::Unsupported {
+                op: Op::Drain,
+                reason: "this device reads no battery counters",
+            });
+        };
+        self.record(Call::Drain(app.clone()))?;
+        Ok(lock(queue).pop_front().unwrap_or_default())
+    }
+    async fn storage(&self, app: &AppId) -> Result<crate::storage::Snapshot> {
+        let Some(data) = &self.storage else {
+            return Err(Error::Unsupported {
+                op: Op::Storage,
+                reason: "this device cannot read an app's data",
+            });
+        };
+        self.record(Call::Storage(app.clone()))?;
+        Ok(lock(data).clone())
+    }
+    async fn perf(&self, app: &AppId, reset: bool) -> Result<crate::perf::Reading> {
+        let Some(queue) = &self.perf else {
+            return Err(Error::Unsupported {
+                op: Op::Perf,
+                reason: "this device has no performance counters",
+            });
+        };
+        self.record(Call::Perf(app.clone(), reset))?;
+        if let Some(queued) = lock(queue).pop_front() {
+            return Ok(queued);
+        }
+        let mut drawn = lock(&self.drawn);
+        Ok(if reset {
+            std::mem::take(&mut *drawn)
+        } else {
+            *drawn
+        })
+    }
+    fn requests_from_pages_only(&self) -> bool {
+        self.pages_only
+    }
+    fn faults(&self) -> Option<watch::Receiver<crate::fault::Faults>> {
+        self.faults.as_ref().map(watch::Sender::subscribe)
+    }
+    fn crash_report_delay(&self) -> std::time::Duration {
+        lock(&self.late_reports).map_or(std::time::Duration::ZERO, |(_, delay)| delay)
+    }
+    async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
+        let Some(mut reply) = lock(&self.logs).clone() else {
+            return Err(Error::Unsupported {
+                op: Op::Logs,
+                reason: "this fake has no logs",
+            });
+        };
+        self.record(Call::Logs(req.app.clone(), req.crashes))?;
+        lock(&self.log_windows).push(req.since);
+        if let (Some((after, _)), Some(opened)) = (*lock(&self.late_reports), *lock(&self.opened))
+            && opened.elapsed() < after
+        {
+            reply.crash = None;
+        }
+        Ok(reply)
+    }
+    async fn app_exit(&self, _app: &AppId, _since: Duration) -> Result<AppExit> {
+        lock(&self.exit).clone().ok_or(Error::Unsupported {
+            op: Op::Logs,
+            reason: "this fake's log does not say how an app ended",
+        })
+    }
+    async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {
+        let Some(lines) = lock(&self.log_lines).clone() else {
+            return Err(Error::Unsupported {
+                op: Op::Logs,
+                reason: "this fake has no log to follow",
+            });
+        };
+        self.record(Call::LogWait(req.app.clone(), req.patterns.clone()))?;
+        let took = *lock(&self.log_wait_takes);
+        tokio::time::sleep(took).await;
+        let at = lines.iter().position(|l| req.matches(l));
+        Ok(LogWaited {
+            line: at.map(|i| lines[i].clone()),
+            seen: at.map_or(lines.len(), |i| i + 1),
+        })
+    }
+    async fn notifications(&self) -> Result<Notices> {
+        let mut lists = lock(&self.notices);
+        match lists.len() {
+            0 => Err(Error::Unsupported {
+                op: Op::Notifications,
+                reason: "this fake has no notifications",
+            }),
+            1 => Ok(lists[0].clone()),
+            _ => Ok(lists.remove(0)),
+        }
+    }
+    async fn network(&self) -> Result<NetworkView> {
+        self.network_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut views = lock(&self.networks);
+        match views.len() {
+            0 => Err(Error::Unsupported {
+                op: Op::Network,
+                reason: "this fake has no networks",
+            }),
+            1 => Ok(views[0].clone()),
+            _ => Ok(views.remove(0)),
+        }
+    }
+    async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {
+        self.record(Call::Page(app.cloned()))?;
+        if let Some(e) = lock(&self.page_failures).pop() {
+            return Err(e);
+        }
+        lock(&self.page).clone().ok_or(Error::Refused {
+            detail: "com.example has no web page that can be read".into(),
+        })
+    }
+    async fn sight(&self, app: &AppId) -> Result<crate::sight::Sight> {
+        self.record(Call::Sight(app.clone()))?;
+        let answer = lock(&self.sight).clone();
+        match answer {
+            FakeSight::Answer(sight) => Ok(sight),
+            FakeSight::Refuse => Err(Error::Refused {
+                detail: format!(
+                    "{} gives no source lines: its log has no Dart VM service",
+                    app.0
+                ),
+            }),
+            FakeSight::Hang => std::future::pending().await,
+            FakeSight::Late(sight, after) => {
+                tokio::time::sleep(after).await;
+                Ok(sight)
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl DeviceEnvironment for FakeDevice {
     async fn demo(&self, step: &crate::demo::DemoStep) -> Result<Vec<crate::demo::Before>> {
         use crate::demo::{Before, DemoStep};
         let mut demo = lock(&self.demo);
@@ -1959,7 +2110,6 @@ impl Device for FakeDevice {
             }
         }
     }
-
     async fn env(&self, step: &crate::env::EnvStep) -> Result<crate::env::Values> {
         use crate::env::EnvStep;
         let mut env = lock(&self.env);
@@ -2005,7 +2155,84 @@ impl Device for FakeDevice {
             })
             .collect())
     }
+    async fn sensor(&self, op: crate::sensor::SensorOp) -> Result<()> {
+        self.record(Call::Sensor(op))
+    }
+    async fn setting(&self, op: SettingOp) -> Result<SettingReply> {
+        let mut settings = lock(&self.settings);
+        let Some((index, values)) = settings.as_mut() else {
+            return Err(Error::Unsupported {
+                op: Op::Setting,
+                reason: "this fake has no settings",
+            });
+        };
+        lock(&self.calls).push(Call::Setting(op.clone()));
+        let read = |values: &[(String, String)], key: &str| {
+            values
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| SettingReply::Value {
+                    value: v.clone(),
+                    hint: None,
+                })
+                .ok_or(Error::Refused {
+                    detail: format!("the device reported no value for {key}"),
+                })
+        };
+        match op {
+            SettingOp::Index => Ok(SettingReply::Index(index.clone())),
+            SettingOp::Get(key) => read(values, &key),
+            SettingOp::Set { key, value } if value == "refuse" => Err(Error::Refused {
+                detail: format!("{key} was not set: Preference not enabled"),
+            }),
+            SettingOp::Set { key, value } => {
+                values.retain(|(k, _)| *k != key);
+                values.push((key.clone(), value));
+                read(values, &key)
+            }
+        }
+    }
+    async fn snapshot_save(&self, name: &str) -> Result<Option<u64>> {
+        let data = lock(&self.app_data).clone();
+        match lock(&self.snapshots).as_mut() {
+            Some(snapshots) => snapshots.insert(name.to_string(), data.clone()),
+            None => {
+                return Err(Error::Unsupported {
+                    op: Op::App,
+                    reason: "this fake cannot save its whole state",
+                });
+            }
+        };
+        self.record(Call::SnapshotSave(name.to_string()))?;
+        Ok(Some(data.len() as u64))
+    }
+    async fn snapshot_load(&self, name: &str) -> Result<()> {
+        let saved = lock(&self.snapshots)
+            .as_ref()
+            .and_then(|s| s.get(name).cloned())
+            .ok_or_else(|| Error::Transport {
+                detail: format!("no snapshot {name}"),
+            })?;
+        *lock(&self.app_data) = saved;
+        if let Some(tree) = lock(&self.after_load).clone() {
+            *lock(&self.trees) = vec![tree];
+        }
+        self.record(Call::SnapshotLoad(name.to_string()))
+    }
+    async fn snapshot_delete(&self, name: &str) -> Result<()> {
+        if let Some(snapshots) = lock(&self.snapshots).as_mut() {
+            snapshots.remove(name);
+        }
+        self.record(Call::SnapshotDelete(name.to_string()))
+    }
+    async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {
+        self.record(Call::Shell(req.clone()))?;
+        Ok(lock(&self.shell).clone())
+    }
+}
 
+#[async_trait]
+impl DeviceFiles for FakeDevice {
     async fn record_start(&self, path: &std::path::Path) -> Result<()> {
         let mut recorder = lock(&self.recorder);
         let Some(running) = recorder.as_mut() else {
@@ -2025,7 +2252,6 @@ impl Device for FakeDevice {
         *running = Some(path.to_path_buf());
         self.record(Call::RecordStart(path.to_path_buf()))
     }
-
     async fn record_stop(&self) -> Result<Option<Recorded>> {
         let mut recorder = lock(&self.recorder);
         let Some(running) = recorder.as_mut() else {
@@ -2044,89 +2270,6 @@ impl Device for FakeDevice {
             early: None,
         }))
     }
-
-    fn faults(&self) -> Option<watch::Receiver<crate::fault::Faults>> {
-        self.faults.as_ref().map(watch::Sender::subscribe)
-    }
-
-    fn crash_report_delay(&self) -> std::time::Duration {
-        lock(&self.late_reports).map_or(std::time::Duration::ZERO, |(_, delay)| delay)
-    }
-
-    async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
-        let Some(mut reply) = lock(&self.logs).clone() else {
-            return Err(Error::Unsupported {
-                op: Op::Logs,
-                reason: "this fake has no logs",
-            });
-        };
-        self.record(Call::Logs(req.app.clone(), req.crashes))?;
-        lock(&self.log_windows).push(req.since);
-        if let (Some((after, _)), Some(opened)) = (*lock(&self.late_reports), *lock(&self.opened))
-            && opened.elapsed() < after
-        {
-            reply.crash = None;
-        }
-        Ok(reply)
-    }
-
-    async fn app_exit(&self, _app: &AppId, _since: Duration) -> Result<AppExit> {
-        lock(&self.exit).clone().ok_or(Error::Unsupported {
-            op: Op::Logs,
-            reason: "this fake's log does not say how an app ended",
-        })
-    }
-
-    async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {
-        let Some(lines) = lock(&self.log_lines).clone() else {
-            return Err(Error::Unsupported {
-                op: Op::Logs,
-                reason: "this fake has no log to follow",
-            });
-        };
-        self.record(Call::LogWait(req.app.clone(), req.patterns.clone()))?;
-        let took = *lock(&self.log_wait_takes);
-        tokio::time::sleep(took).await;
-        let at = lines.iter().position(|l| req.matches(l));
-        Ok(LogWaited {
-            line: at.map(|i| lines[i].clone()),
-            seen: at.map_or(lines.len(), |i| i + 1),
-        })
-    }
-
-    async fn calendar_names(
-        &self,
-        _app: Option<&AppId>,
-    ) -> Result<Option<crate::calendar::CalendarNames>> {
-        Ok(lock(&self.names).clone())
-    }
-
-    async fn notifications(&self) -> Result<Notices> {
-        let mut lists = lock(&self.notices);
-        match lists.len() {
-            0 => Err(Error::Unsupported {
-                op: Op::Notifications,
-                reason: "this fake has no notifications",
-            }),
-            1 => Ok(lists[0].clone()),
-            _ => Ok(lists.remove(0)),
-        }
-    }
-
-    async fn network(&self) -> Result<NetworkView> {
-        self.network_reads
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut views = lock(&self.networks);
-        match views.len() {
-            0 => Err(Error::Unsupported {
-                op: Op::Network,
-                reason: "this fake has no networks",
-            }),
-            1 => Ok(views[0].clone()),
-            _ => Ok(views.remove(0)),
-        }
-    }
-
     async fn file_push(&self, to: Shelf, name: &str, bytes: &[u8]) -> Result<String> {
         let takes = *lock(&self.files_take);
         if !takes.is_zero() {
@@ -2143,7 +2286,6 @@ impl Device for FakeDevice {
         files.insert(path.clone(), bytes.to_vec());
         Ok(path)
     }
-
     async fn file_pull(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
         let takes = *lock(&self.files_take);
         if !takes.is_zero() {
@@ -2160,7 +2302,6 @@ impl Device for FakeDevice {
             }),
         }
     }
-
     async fn file_list(&self, folder: Option<&str>) -> Result<crate::files::Listing> {
         lock(&self.calls).push(Call::FileList(folder.map(str::to_string)));
         let times = lock(&self.file_times);
@@ -2197,218 +2338,6 @@ impl Device for FakeDevice {
             files,
             unnamed,
         })
-    }
-
-    async fn sensor(&self, op: crate::sensor::SensorOp) -> Result<()> {
-        self.record(Call::Sensor(op))
-    }
-
-    async fn setting(&self, op: SettingOp) -> Result<SettingReply> {
-        let mut settings = lock(&self.settings);
-        let Some((index, values)) = settings.as_mut() else {
-            return Err(Error::Unsupported {
-                op: Op::Setting,
-                reason: "this fake has no settings",
-            });
-        };
-        lock(&self.calls).push(Call::Setting(op.clone()));
-        let read = |values: &[(String, String)], key: &str| {
-            values
-                .iter()
-                .find(|(k, _)| k == key)
-                .map(|(_, v)| SettingReply::Value {
-                    value: v.clone(),
-                    hint: None,
-                })
-                .ok_or(Error::Refused {
-                    detail: format!("the device reported no value for {key}"),
-                })
-        };
-        match op {
-            SettingOp::Index => Ok(SettingReply::Index(index.clone())),
-            SettingOp::Get(key) => read(values, &key),
-            SettingOp::Set { key, value } if value == "refuse" => Err(Error::Refused {
-                detail: format!("{key} was not set: Preference not enabled"),
-            }),
-            SettingOp::Set { key, value } => {
-                values.retain(|(k, _)| *k != key);
-                values.push((key.clone(), value));
-                read(values, &key)
-            }
-        }
-    }
-
-    async fn foreground(&self) -> Result<Option<AppId>> {
-        if std::mem::take(&mut *lock(&self.foreground_gone)) {
-            return Err(Error::DeviceGone {
-                id: self.info().id.clone(),
-            });
-        }
-        let mut slow = lock(&self.slow_launch);
-        if let Some((left, app)) = slow.as_mut() {
-            *left -= 1;
-            if *left == 0 {
-                *lock(&self.foreground) = Some(app.clone());
-                *slow = None;
-            }
-        }
-        Ok(lock(&self.foreground).clone())
-    }
-
-    async fn home_app(&self) -> Result<Option<AppId>> {
-        Ok(lock(&self.home).clone())
-    }
-
-    async fn updated_at(&self, _app: &AppId) -> Result<Option<String>> {
-        Ok(Some(lock(&self.updates).to_string()))
-    }
-
-    async fn install(&self, path: &std::path::Path) -> Result<Installed> {
-        self.record(Call::Install(path.to_path_buf()))?;
-        let front = lock(&self.foreground).clone();
-        *lock(&self.foreground_gone) = *lock(&self.drops_after_install);
-        if let (Some(returns), Some(app)) = (*lock(&self.replaces_front), front) {
-            *lock(&self.updates) += 1;
-            match returns {
-                Some(reads) => {
-                    *lock(&self.foreground) = Some(AppId("com.android.systemui".into()));
-                    *lock(&self.slow_launch) = Some((reads, app));
-                }
-                None => *lock(&self.foreground) = lock(&self.home).clone(),
-            }
-        }
-        let new = lock(&self.installs).clone();
-        let cut = match lock(&self.install_cut).clone() {
-            Some(None) => {
-                return Err(Error::Refused {
-                    detail: crate::error::INSTALL_DROPPED.into(),
-                });
-            }
-            cut => cut.flatten(),
-        };
-        Ok(Installed { new, cut })
-    }
-
-    async fn installed_at(&self, _app: &AppId) -> Result<Option<String>> {
-        Ok(lock(&self.installed_at).clone())
-    }
-
-    async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
-        lock(&self.builds_asked).push(app.clone());
-        Ok(lock(&self.app_build).clone())
-    }
-
-    async fn hardware_serial(&self) -> Result<Option<String>> {
-        Ok(lock(&self.hardware_serial).clone())
-    }
-
-    async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
-        if let Some(e) = lock(&self.app_op_failures).pop() {
-            return Err(e);
-        }
-        self.record(Call::AppOp(op, app.clone()))
-    }
-
-    async fn snapshot_save(&self, name: &str) -> Result<Option<u64>> {
-        let data = lock(&self.app_data).clone();
-        match lock(&self.snapshots).as_mut() {
-            Some(snapshots) => snapshots.insert(name.to_string(), data.clone()),
-            None => {
-                return Err(Error::Unsupported {
-                    op: Op::App,
-                    reason: "this fake cannot save its whole state",
-                });
-            }
-        };
-        self.record(Call::SnapshotSave(name.to_string()))?;
-        Ok(Some(data.len() as u64))
-    }
-
-    async fn snapshot_load(&self, name: &str) -> Result<()> {
-        let saved = lock(&self.snapshots)
-            .as_ref()
-            .and_then(|s| s.get(name).cloned())
-            .ok_or_else(|| Error::Transport {
-                detail: format!("no snapshot {name}"),
-            })?;
-        *lock(&self.app_data) = saved;
-        if let Some(tree) = lock(&self.after_load).clone() {
-            *lock(&self.trees) = vec![tree];
-        }
-        self.record(Call::SnapshotLoad(name.to_string()))
-    }
-
-    async fn snapshot_delete(&self, name: &str) -> Result<()> {
-        if let Some(snapshots) = lock(&self.snapshots).as_mut() {
-            snapshots.remove(name);
-        }
-        self.record(Call::SnapshotDelete(name.to_string()))
-    }
-
-    async fn app_data_save(&self, app: &AppId, dest: &std::path::Path) -> Result<u64> {
-        self.record(Call::DataSave(app.clone()))?;
-        let data = lock(&self.app_data).clone();
-        std::fs::write(dest.join("data"), &data).map_err(|e| Error::Transport {
-            detail: e.to_string(),
-        })?;
-        Ok(data.len() as u64)
-    }
-
-    async fn app_data_restore(&self, app: &AppId, from: &std::path::Path) -> Result<()> {
-        self.record(Call::DataRestore(app.clone()))?;
-        *lock(&self.app_data) = std::fs::read(from.join("data")).map_err(|e| Error::Transport {
-            detail: e.to_string(),
-        })?;
-        Ok(())
-    }
-
-    async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {
-        self.record(Call::Page(app.cloned()))?;
-        if let Some(e) = lock(&self.page_failures).pop() {
-            return Err(e);
-        }
-        lock(&self.page).clone().ok_or(Error::Refused {
-            detail: "com.example has no web page that can be read".into(),
-        })
-    }
-
-    async fn compose_changes(&self) -> Option<String> {
-        lock(&self.compose_changes).pop_front()
-    }
-
-    async fn sight(&self, app: &AppId) -> Result<crate::sight::Sight> {
-        self.record(Call::Sight(app.clone()))?;
-        let answer = lock(&self.sight).clone();
-        match answer {
-            FakeSight::Answer(sight) => Ok(sight),
-            FakeSight::Refuse => Err(Error::Refused {
-                detail: format!(
-                    "{} gives no source lines: its log has no Dart VM service",
-                    app.0
-                ),
-            }),
-            FakeSight::Hang => std::future::pending().await,
-            FakeSight::Late(sight, after) => {
-                tokio::time::sleep(after).await;
-                Ok(sight)
-            }
-        }
-    }
-
-    async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {
-        self.record(Call::Shell(req.clone()))?;
-        Ok(lock(&self.shell).clone())
-    }
-
-    async fn screen_state(&self) -> Result<ScreenState> {
-        self.screen_reads
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(*lock(&self.screen))
-    }
-
-    async fn wake(&self) -> Result<()> {
-        lock(&self.screen).on = true;
-        self.record(Call::Wake)
     }
 }
 
@@ -2451,8 +2380,7 @@ pub fn english_names() -> crate::calendar::CalendarNames {
 mod tests {
     use super::*;
     use crate::device::{
-        Button, Capabilities, ClipboardOp, Device, DeviceEvent, FrameRef, Gesture, TextInput,
-        TimedPoint,
+        Button, Capabilities, ClipboardOp, DeviceEvent, FrameRef, Gesture, TextInput, TimedPoint,
     };
     use crate::geometry::Scale;
     use crate::raw::RawTree;

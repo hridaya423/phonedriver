@@ -7,7 +7,7 @@ use phonedriver::client::Client;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver::farm::bridge;
 use phonedriver::farm::link::{Connect, Transport};
-use phonedriver_core::device::Device;
+use phonedriver_core::device::{Device, DeviceCore};
 use phonedriver_core::error::Error;
 use phonedriver_core::testing::{Call, FakeDevice};
 use serde_json::{Value, json};

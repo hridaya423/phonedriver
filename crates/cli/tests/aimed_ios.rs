@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::{AppExit, AppId, Capabilities, Device, TextInput};
+use phonedriver_core::device::{AppExit, AppId, Capabilities, DeviceApps, TextInput};
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;

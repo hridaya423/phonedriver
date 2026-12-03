@@ -17,7 +17,8 @@ use idevice::core_device::{
 use idevice::tcp::handle::UdpSocketHandle;
 use idevice::{IdeviceError, ReadWrite, RemoteXpcClient};
 use phonedriver_core::device::{
-    App, AppId, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
+    App, AppId, Button, Capabilities, ClipboardOp, DeviceApps, DeviceCore, DeviceEnvironment,
+    DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve, DeviceScreen, FrameRef,
     Gesture, Image, ImageFormat, Key, Quality, Result, TextInput, Url,
 };
 use phonedriver_core::element::Role;
@@ -1120,36 +1121,20 @@ impl Drop for CoreDevice {
 }
 
 #[async_trait]
-impl Device for CoreDevice {
+impl DeviceCore for CoreDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
     }
-
-    fn long_erase_empties(&self) -> bool {
-        true
-    }
-
     fn notice(&self) -> Option<&'static str> {
         self.notice
     }
-
-    async fn push(&self, _app: &AppId, _payload: &str) -> Result<()> {
-        Err(Error::Unsupported {
-            op: Op::App,
-            reason: crate::simulator::PHYSICAL_PUSH,
-        })
+    fn events(&self) -> broadcast::Receiver<DeviceEvent> {
+        self.events.subscribe()
     }
+}
 
-    async fn demo(
-        &self,
-        _step: &phonedriver_core::demo::DemoStep,
-    ) -> Result<Vec<phonedriver_core::demo::Before>> {
-        Err(Error::Unsupported {
-            op: Op::Demo,
-            reason: crate::device::IPHONE_STATUS_BAR,
-        })
-    }
-
+#[async_trait]
+impl DeviceScreen for CoreDevice {
     /// The elements the accessibility service lists (decision D143). When it does not answer, as DIYgod/pinky saw
     /// on an iPad in every session of one day and on an iPhone for minutes at a time, the tree is one window and no
     /// nodes, and the session reads the screen with OCR as it did before.
@@ -1189,23 +1174,18 @@ impl Device for CoreDevice {
             ..RawTree::default()
         })
     }
-
     fn current_screen(&self) -> Option<Size> {
         Some(self.display().screen())
     }
-
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
         Some(self.store.subscribe())
     }
-
     fn frames_after(&self, seq: u64) -> Vec<FrameRef> {
         self.store.after(seq)
     }
-
     fn motion(&self) -> Option<Arc<phonedriver_core::motion::Tracker>> {
         Some(self.store.motion())
     }
-
     async fn screenshot(&self, _q: Quality) -> Result<Image> {
         if *self.ended.borrow() {
             return Err(Error::DeviceGone {
@@ -1229,11 +1209,13 @@ impl Device for CoreDevice {
             bytes,
         })
     }
+}
 
-    fn events(&self) -> broadcast::Receiver<DeviceEvent> {
-        self.events.subscribe()
+#[async_trait]
+impl DeviceInput for CoreDevice {
+    fn long_erase_empties(&self) -> bool {
+        true
     }
-
     async fn gesture(&self, g: Gesture) -> Result<()> {
         let display = self.look_at_display(DISPLAY_FRESH).await?;
         let steps = touch::schedule(&g, &display);
@@ -1247,13 +1229,11 @@ impl Device for CoreDevice {
         }
         Ok(())
     }
-
     async fn key(&self, k: Key) -> Result<()> {
         let pressed = self.press_usages(&[touch::key_usage(k)]).await;
         self.put_keyboard_away().await;
         pressed
     }
-
     async fn button(&self, b: Button) -> Result<()> {
         if matches!(b, Button::Landscape | Button::Portrait) {
             return self.rotate(b).await;
@@ -1274,7 +1254,6 @@ impl Device for CoreDevice {
             .await
             .map_err(lost)
     }
-
     async fn back(&self) -> Result<Option<&'static str>> {
         let tree = self.tree().await?;
         if tree.nodes.iter().any(|n| n.role == Role::Keyboard) {
@@ -1293,7 +1272,6 @@ impl Device for CoreDevice {
             }
         }
     }
-
     async fn hide_keyboard(&self) -> Result<Option<&'static str>> {
         let screen = self.display().screen();
         let Some(plan) = self
@@ -1308,14 +1286,6 @@ impl Device for CoreDevice {
         self.gesture(g).await?;
         Ok(Some(how))
     }
-
-    async fn open_url(&self, _url: &Url, _app: Option<&AppId>) -> Result<Option<AppId>> {
-        Err(Error::Unsupported {
-            op: Op::OpenUrl,
-            reason: "the CoreDevice tier cannot open a link yet",
-        })
-    }
-
     async fn text(&self, t: TextInput) -> Result<()> {
         match t {
             TextInput::Paste(text) | TextInput::PasteSecret(text) => {
@@ -1361,12 +1331,26 @@ impl Device for CoreDevice {
             }),
         }
     }
-
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         let mut slot = self.pasteboard.lock().await;
         pasteboard::clipboard(&mut slot, &self.tunnel, &self.info.id, &op).await
     }
+}
 
+#[async_trait]
+impl DeviceApps for CoreDevice {
+    async fn push(&self, _app: &AppId, _payload: &str) -> Result<()> {
+        Err(Error::Unsupported {
+            op: Op::App,
+            reason: crate::simulator::PHYSICAL_PUSH,
+        })
+    }
+    async fn open_url(&self, _url: &Url, _app: Option<&AppId>) -> Result<Option<AppId>> {
+        Err(Error::Unsupported {
+            op: Op::OpenUrl,
+            reason: "the CoreDevice tier cannot open a link yet",
+        })
+    }
     async fn apps(&self) -> Result<Vec<App>> {
         let listed = self
             .on_apps(|mut apps| async move {
@@ -1385,7 +1369,6 @@ impl Device for CoreDevice {
         apps.sort_by(|a, b| a.id.0.cmp(&b.id.0));
         Ok(apps)
     }
-
     /// `fresh` ends the app first: an app in front that stopped answering left the accessibility service answering
     /// no app until the app was gone (decision D265).
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
@@ -1404,24 +1387,6 @@ impl Device for CoreDevice {
         }
         launched.map(|_| ())
     }
-
-    async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
-        Ok(self.used(app).await?.map(|u| u.memory_kb))
-    }
-
-    async fn perf(&self, app: &AppId, _reset: bool) -> Result<phonedriver_core::perf::Reading> {
-        Ok(meters::perf_reading(
-            self.used(app).await?,
-            meters::NO_FRAMES_DEVICE,
-            false,
-        ))
-    }
-
-    async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
-        let used = self.used(app).await?;
-        Ok(meters::drain_reading(used, meters::up_ms(), false))
-    }
-
     async fn foreground(&self) -> Result<Option<AppId>> {
         let mut reader = self.reader.lock().await;
         let Some(session) = self.session(&mut reader).await else {
@@ -1441,6 +1406,39 @@ impl Device for CoreDevice {
         Ok(bundle.map(AppId))
     }
 }
+
+#[async_trait]
+impl DeviceObserve for CoreDevice {
+    async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
+        Ok(self.used(app).await?.map(|u| u.memory_kb))
+    }
+    async fn perf(&self, app: &AppId, _reset: bool) -> Result<phonedriver_core::perf::Reading> {
+        Ok(meters::perf_reading(
+            self.used(app).await?,
+            meters::NO_FRAMES_DEVICE,
+            false,
+        ))
+    }
+    async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
+        let used = self.used(app).await?;
+        Ok(meters::drain_reading(used, meters::up_ms(), false))
+    }
+}
+
+#[async_trait]
+impl DeviceEnvironment for CoreDevice {
+    async fn demo(
+        &self,
+        _step: &phonedriver_core::demo::DemoStep,
+    ) -> Result<Vec<phonedriver_core::demo::Before>> {
+        Err(Error::Unsupported {
+            op: Op::Demo,
+            reason: crate::device::IPHONE_STATUS_BAR,
+        })
+    }
+}
+
+impl DeviceFiles for CoreDevice {}
 
 /// The device's apps; `every` adds app clips, hidden and internal apps. They are asked for as `devicectl device info
 /// apps` asks, in a stream: an iPhone 13 Pro Max on iOS 27.0.1 never answered `listapps` and answered

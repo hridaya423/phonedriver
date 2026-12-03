@@ -7,7 +7,7 @@ use fakes::tree;
 use phonedriver::daemon::envlock::{self, Record};
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{Capabilities, Device};
+use phonedriver_core::device::{Capabilities, Device, DeviceCore};
 use phonedriver_core::env::Pin;
 use phonedriver_core::error::Error;
 use phonedriver_core::testing::FakeDevice;

@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use phonedriver_android::adb::Adb;
 use phonedriver_android::device::AndroidDevice;
-use phonedriver_core::device::{Device, DisplayMode};
+use phonedriver_core::device::{DeviceObserve, DisplayMode};
 use phonedriver_core::notice::{Notice, Notices};
 
 use crate::support;

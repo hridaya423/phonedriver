@@ -7,7 +7,7 @@ use fakes::tree;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_core::demo::DemoStep;
-use phonedriver_core::device::{Capabilities, Device};
+use phonedriver_core::device::{Capabilities, Device, DeviceCore};
 use phonedriver_core::error::Error;
 use phonedriver_core::testing::{Call, FakeDevice};
 use serde_json::{Value, json};

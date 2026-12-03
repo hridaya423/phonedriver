@@ -606,7 +606,7 @@ async fn launch(id: &str, in_front: bool, drawn: bool) -> Value {
     let (d, fake, _home) = setup(id);
     fake.install(&[("com.example", "Example")]);
     if in_front {
-        use phonedriver_core::device::Device as _;
+        use phonedriver_core::device::DeviceApps as _;
         fake.launch(
             &phonedriver_core::device::AppId("com.example".into()),
             false,

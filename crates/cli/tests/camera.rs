@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use base64::Engine;
 use fakes::tree;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{Device, ShellReply};
+use phonedriver_core::device::{Device, DeviceCore, ShellReply};
 use phonedriver_core::error::Error;
 use phonedriver_core::testing::FakeDevice;
 use serde_json::{Value, json};

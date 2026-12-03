@@ -6,7 +6,9 @@ use async_trait::async_trait;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Booted, Config, Daemon, DeviceSource, Listed, named};
 use phonedriver_core::device::{
-    AppId, Capabilities, Device, DeviceEvent, FieldWindow, FrameRef, Key, TextInput, Url, WebPage,
+    AppId, Capabilities, Device, DeviceApps, DeviceCore, DeviceEnvironment, DeviceEvent,
+    DeviceFiles, DeviceInput, DeviceObserve, DeviceScreen, FieldWindow, FrameRef, Key, TextInput,
+    Url, WebPage,
 };
 use phonedriver_core::error::{DeviceSummary, Error};
 use phonedriver_core::geometry::{Point, Rect, Scale};
@@ -5553,10 +5555,17 @@ impl AlphaList {
 }
 
 #[async_trait]
-impl Device for AlphaList {
+impl DeviceCore for AlphaList {
     fn info(&self) -> &phonedriver_core::device::DeviceInfo {
         self.inner.info()
     }
+    fn events(&self) -> tokio::sync::broadcast::Receiver<DeviceEvent> {
+        self.inner.events()
+    }
+}
+
+#[async_trait]
+impl DeviceScreen for AlphaList {
     async fn tree(&self) -> Result<RawTree, Error> {
         let top = *self.top.lock().unwrap();
         let shown: Vec<&str> = self.rows[top..(top + 5).min(self.rows.len())]
@@ -5574,9 +5583,10 @@ impl Device for AlphaList {
     ) -> Result<phonedriver_core::device::Image, Error> {
         self.inner.screenshot(q).await
     }
-    fn events(&self) -> tokio::sync::broadcast::Receiver<DeviceEvent> {
-        self.inner.events()
-    }
+}
+
+#[async_trait]
+impl DeviceInput for AlphaList {
     async fn gesture(&self, g: phonedriver_core::device::Gesture) -> Result<(), Error> {
         let path = &g.fingers[0];
         let (a, b) = (path.first().unwrap(), path.last().unwrap());
@@ -5604,13 +5614,6 @@ impl Device for AlphaList {
     async fn button(&self, b: phonedriver_core::device::Button) -> Result<(), Error> {
         self.inner.button(b).await
     }
-    async fn open_url(
-        &self,
-        u: &phonedriver_core::device::Url,
-        app: Option<&AppId>,
-    ) -> Result<Option<AppId>, Error> {
-        self.inner.open_url(u, app).await
-    }
     async fn text(&self, t: phonedriver_core::device::TextInput) -> Result<(), Error> {
         self.inner.text(t).await
     }
@@ -5619,6 +5622,17 @@ impl Device for AlphaList {
         op: phonedriver_core::device::ClipboardOp,
     ) -> Result<Option<String>, Error> {
         self.inner.clipboard(op).await
+    }
+}
+
+#[async_trait]
+impl DeviceApps for AlphaList {
+    async fn open_url(
+        &self,
+        u: &phonedriver_core::device::Url,
+        app: Option<&AppId>,
+    ) -> Result<Option<AppId>, Error> {
+        self.inner.open_url(u, app).await
     }
     async fn apps(&self) -> Result<Vec<phonedriver_core::device::App>, Error> {
         self.inner.apps().await
@@ -5634,6 +5648,12 @@ impl Device for AlphaList {
         self.inner.foreground().await
     }
 }
+
+impl DeviceObserve for AlphaList {}
+
+impl DeviceEnvironment for AlphaList {}
+
+impl DeviceFiles for AlphaList {}
 
 #[tokio::test(start_paused = true)]
 async fn scroll_until_a_name_missing_from_an_alphabetical_list_goes_on_one_way_to_the_end() {
@@ -6925,10 +6945,17 @@ async fn a_screenshot_that_is_gone_twice_is_an_error() {
 struct OneLane(Arc<FakeDevice>);
 
 #[async_trait]
-impl Device for OneLane {
+impl DeviceCore for OneLane {
     fn info(&self) -> &phonedriver_core::device::DeviceInfo {
         self.0.info()
     }
+    fn events(&self) -> tokio::sync::broadcast::Receiver<DeviceEvent> {
+        self.0.events()
+    }
+}
+
+#[async_trait]
+impl DeviceScreen for OneLane {
     async fn tree(&self) -> Result<RawTree, Error> {
         self.0.tree().await
     }
@@ -6941,9 +6968,10 @@ impl Device for OneLane {
     ) -> Result<phonedriver_core::device::Image, Error> {
         self.0.screenshot(q).await
     }
-    fn events(&self) -> tokio::sync::broadcast::Receiver<DeviceEvent> {
-        self.0.events()
-    }
+}
+
+#[async_trait]
+impl DeviceInput for OneLane {
     async fn gesture(&self, g: phonedriver_core::device::Gesture) -> Result<(), Error> {
         self.0.gesture(g).await
     }
@@ -6953,9 +6981,6 @@ impl Device for OneLane {
     async fn button(&self, b: phonedriver_core::device::Button) -> Result<(), Error> {
         self.0.button(b).await
     }
-    async fn open_url(&self, u: &Url, app: Option<&AppId>) -> Result<Option<AppId>, Error> {
-        self.0.open_url(u, app).await
-    }
     async fn text(&self, t: TextInput) -> Result<(), Error> {
         self.0.text(t).await
     }
@@ -6964,6 +6989,13 @@ impl Device for OneLane {
         op: phonedriver_core::device::ClipboardOp,
     ) -> Result<Option<String>, Error> {
         self.0.clipboard(op).await
+    }
+}
+
+#[async_trait]
+impl DeviceApps for OneLane {
+    async fn open_url(&self, u: &Url, app: Option<&AppId>) -> Result<Option<AppId>, Error> {
+        self.0.open_url(u, app).await
     }
     async fn apps(&self) -> Result<Vec<phonedriver_core::device::App>, Error> {
         self.0.apps().await
@@ -6975,6 +7007,12 @@ impl Device for OneLane {
         self.0.foreground().await
     }
 }
+
+impl DeviceObserve for OneLane {}
+
+impl DeviceEnvironment for OneLane {}
+
+impl DeviceFiles for OneLane {}
 
 struct OneLaneSource {
     fake: Arc<FakeDevice>,
@@ -8296,10 +8334,17 @@ struct SlowPolled {
 }
 
 #[async_trait]
-impl Device for SlowPolled {
+impl DeviceCore for SlowPolled {
     fn info(&self) -> &phonedriver_core::device::DeviceInfo {
         &self.info
     }
+    fn events(&self) -> tokio::sync::broadcast::Receiver<DeviceEvent> {
+        self.inner.events()
+    }
+}
+
+#[async_trait]
+impl DeviceScreen for SlowPolled {
     async fn tree(&self) -> Result<RawTree, Error> {
         let moved = self
             .inner
@@ -8320,9 +8365,10 @@ impl Device for SlowPolled {
     ) -> Result<phonedriver_core::device::Image, Error> {
         self.inner.screenshot(q).await
     }
-    fn events(&self) -> tokio::sync::broadcast::Receiver<DeviceEvent> {
-        self.inner.events()
-    }
+}
+
+#[async_trait]
+impl DeviceInput for SlowPolled {
     async fn gesture(&self, g: phonedriver_core::device::Gesture) -> Result<(), Error> {
         tokio::time::sleep(Duration::from_millis(400)).await;
         self.inner.gesture(g).await
@@ -8333,13 +8379,6 @@ impl Device for SlowPolled {
     async fn button(&self, b: phonedriver_core::device::Button) -> Result<(), Error> {
         self.inner.button(b).await
     }
-    async fn open_url(
-        &self,
-        u: &phonedriver_core::device::Url,
-        app: Option<&AppId>,
-    ) -> Result<Option<AppId>, Error> {
-        self.inner.open_url(u, app).await
-    }
     async fn text(&self, t: phonedriver_core::device::TextInput) -> Result<(), Error> {
         self.inner.text(t).await
     }
@@ -8348,6 +8387,17 @@ impl Device for SlowPolled {
         op: phonedriver_core::device::ClipboardOp,
     ) -> Result<Option<String>, Error> {
         self.inner.clipboard(op).await
+    }
+}
+
+#[async_trait]
+impl DeviceApps for SlowPolled {
+    async fn open_url(
+        &self,
+        u: &phonedriver_core::device::Url,
+        app: Option<&AppId>,
+    ) -> Result<Option<AppId>, Error> {
+        self.inner.open_url(u, app).await
     }
     async fn apps(&self) -> Result<Vec<phonedriver_core::device::App>, Error> {
         self.inner.apps().await
@@ -8363,6 +8413,12 @@ impl Device for SlowPolled {
         self.inner.foreground().await
     }
 }
+
+impl DeviceObserve for SlowPolled {}
+
+impl DeviceEnvironment for SlowPolled {}
+
+impl DeviceFiles for SlowPolled {}
 
 struct OneDevice(Arc<dyn Device>);
 

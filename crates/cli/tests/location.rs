@@ -6,7 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use fakes::tree;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed, progress};
-use phonedriver_core::device::Device;
+use phonedriver_core::device::{Device, DeviceCore};
 use phonedriver_core::error::Error;
 use phonedriver_core::sensor::{Fix, SensorOp};
 use phonedriver_core::testing::{Call, FakeDevice};

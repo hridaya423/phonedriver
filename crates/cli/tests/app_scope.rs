@@ -6,7 +6,7 @@ use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::trace::TraceOptions;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_core::device::{
-    App, Capabilities, Device, Image, ImageFormat, LogReply, ShellReply, TextInput,
+    App, Capabilities, Device, DeviceCore, Image, ImageFormat, LogReply, ShellReply, TextInput,
 };
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;

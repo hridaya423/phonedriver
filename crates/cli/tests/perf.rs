@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{AppId, Capabilities, Device};
+use phonedriver_core::device::{AppId, Capabilities, Device, DeviceCore};
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::perf::{Reading, Sample};

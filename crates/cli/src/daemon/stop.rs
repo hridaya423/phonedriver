@@ -11,9 +11,11 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
-    App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FieldWindow,
-    FrameRef, Gesture, Image, Installed, Key, LogReply, LogRequest, Quality, Recorded, Result,
-    ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Url, VideoFeed, WebPage, lane_of,
+    App, AppExit, AppId, AppOp, Button, ClipboardOp, Device, DeviceApps, DeviceCore,
+    DeviceEnvironment, DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve,
+    DeviceScreen, FieldWindow, FrameRef, Gesture, Image, Installed, Key, LogReply, LogRequest,
+    Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest, Shortcut, TextInput, Url,
+    VideoFeed, WebPage, lane_of,
 };
 use phonedriver_core::element::Element;
 use phonedriver_core::error::{Error, StoppedOn};
@@ -299,7 +301,7 @@ impl Stoppable {
 }
 
 #[async_trait]
-impl Device for Stoppable {
+impl DeviceCore for Stoppable {
     fn info(&self) -> &DeviceInfo {
         self.inner.info()
     }
@@ -335,6 +337,29 @@ impl Device for Stoppable {
     fn take_remarks(&self) -> Vec<String> {
         self.inner.take_remarks()
     }
+    fn shared_model(&self) -> Option<String> {
+        self.inner.shared_model()
+    }
+    fn events(&self) -> broadcast::Receiver<DeviceEvent> {
+        self.inner.events()
+    }
+    async fn hardware_serial(&self) -> Result<Option<String>> {
+        self.inner.hardware_serial().await
+    }
+    async fn screen_state(&self) -> Result<ScreenState> {
+        self.inner.screen_state().await
+    }
+    async fn wake(&self) -> Result<()> {
+        self.gate()?;
+        self.inner.wake().await
+    }
+    async fn resume(&self) -> Result<()> {
+        self.inner.resume().await
+    }
+}
+
+#[async_trait]
+impl DeviceScreen for Stoppable {
     async fn tree(&self) -> Result<RawTree> {
         self.inner.tree().await
     }
@@ -350,28 +375,6 @@ impl Device for Stoppable {
     async fn stream_current(&self) -> Option<Result<Option<u64>>> {
         self.inner.stream_current().await
     }
-    fn faults(&self) -> Option<tokio::sync::watch::Receiver<phonedriver_core::fault::Faults>> {
-        self.inner.faults()
-    }
-    fn requests(&self) -> Option<Arc<phonedriver_core::requests::Requests>> {
-        self.inner.requests()
-    }
-    fn requests_from_pages_only(&self) -> bool {
-        self.inner.requests_from_pages_only()
-    }
-    async fn touches(
-        &self,
-    ) -> Result<
-        tokio::sync::mpsc::UnboundedReceiver<(
-            tokio::time::Instant,
-            phonedriver_core::device::Touch,
-        )>,
-    > {
-        self.inner.touches().await
-    }
-    async fn landed(&self) -> Result<()> {
-        self.inner.landed().await
-    }
     fn frames_follow(&self) -> bool {
         self.inner.frames_follow()
     }
@@ -384,9 +387,6 @@ impl Device for Stoppable {
     fn web_page_lags(&self) -> bool {
         self.inner.web_page_lags()
     }
-    fn shared_model(&self) -> Option<String> {
-        self.inner.shared_model()
-    }
     async fn read_what_scrolls(&self) -> bool {
         self.inner.read_what_scrolls().await
     }
@@ -395,9 +395,6 @@ impl Device for Stoppable {
     }
     async fn screenshot_pixels(&self) -> Result<Image> {
         self.inner.screenshot_pixels().await
-    }
-    fn events(&self) -> broadcast::Receiver<DeviceEvent> {
-        self.inner.events()
     }
     fn video(&self) -> Option<VideoFeed> {
         self.inner.video()
@@ -410,6 +407,38 @@ impl Device for Stoppable {
     }
     async fn hit(&self, at: Point) -> Result<Option<Rect>> {
         self.inner.hit(at).await
+    }
+    async fn calendar_names(&self, app: Option<&AppId>) -> Result<Option<CalendarNames>> {
+        self.inner.calendar_names(app).await
+    }
+    async fn compose_changes(&self) -> Option<String> {
+        self.inner.compose_changes().await
+    }
+    fn current_screen(&self) -> Option<Size> {
+        self.inner.current_screen()
+    }
+    fn secure_content_hidden(&self, tree: &RawTree) -> bool {
+        self.inner.secure_content_hidden(tree)
+    }
+    async fn capture_tree(&self) -> Result<Option<String>> {
+        self.inner.capture_tree().await
+    }
+}
+
+#[async_trait]
+impl DeviceInput for Stoppable {
+    async fn touches(
+        &self,
+    ) -> Result<
+        tokio::sync::mpsc::UnboundedReceiver<(
+            tokio::time::Instant,
+            phonedriver_core::device::Touch,
+        )>,
+    > {
+        self.inner.touches().await
+    }
+    async fn landed(&self) -> Result<()> {
+        self.inner.landed().await
     }
     fn aim(&self, windows: Option<Vec<i32>>) {
         self.inner.aim(windows);
@@ -447,10 +476,6 @@ impl Device for Stoppable {
         self.gate()?;
         self.inner.button(b).await
     }
-    async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
-        self.gate()?;
-        self.inner.open_url(url, app).await
-    }
     async fn text(&self, t: TextInput) -> Result<()> {
         self.gate()?;
         self.inner.text(t).await
@@ -464,6 +489,22 @@ impl Device for Stoppable {
             self.gate()?;
         }
         self.inner.clipboard(op).await
+    }
+    async fn back(&self) -> Result<Option<&'static str>> {
+        self.gate()?;
+        self.inner.back().await
+    }
+    async fn hide_keyboard(&self) -> Result<Option<&'static str>> {
+        self.gate()?;
+        self.inner.hide_keyboard().await
+    }
+}
+
+#[async_trait]
+impl DeviceApps for Stoppable {
+    async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
+        self.gate()?;
+        self.inner.open_url(url, app).await
     }
     async fn apps(&self) -> Result<Vec<App>> {
         let mut apps = self.inner.apps().await?;
@@ -524,74 +565,6 @@ impl Device for Stoppable {
         self.gate()?;
         self.inner.push(app, payload).await
     }
-    async fn demo(
-        &self,
-        step: &phonedriver_core::demo::DemoStep,
-    ) -> Result<Vec<phonedriver_core::demo::Before>> {
-        self.sent();
-        self.inner.demo(step).await
-    }
-    async fn env(
-        &self,
-        step: &phonedriver_core::env::EnvStep,
-    ) -> Result<phonedriver_core::env::Values> {
-        self.sent();
-        self.inner.env(step).await
-    }
-    async fn record_start(&self, path: &Path) -> Result<()> {
-        self.sent();
-        self.inner.record_start(path).await
-    }
-    async fn record_stop(&self) -> Result<Option<Recorded>> {
-        self.sent();
-        self.inner.record_stop().await
-    }
-    fn crash_report_delay(&self) -> std::time::Duration {
-        self.inner.crash_report_delay()
-    }
-
-    async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
-        self.inner.logs(req).await
-    }
-    async fn app_exit(&self, app: &AppId, since: std::time::Duration) -> Result<AppExit> {
-        self.inner.app_exit(app, since).await
-    }
-    async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {
-        self.inner.log_wait(req).await
-    }
-    async fn network(&self) -> Result<NetworkView> {
-        self.inner.network().await
-    }
-    async fn file_push(&self, to: Shelf, name: &str, bytes: &[u8]) -> Result<String> {
-        self.gate()?;
-        self.inner.file_push(to, name, bytes).await
-    }
-    async fn file_pull(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
-        self.inner.file_pull(path, limit).await
-    }
-    async fn file_list(&self, folder: Option<&str>) -> Result<Listing> {
-        self.inner.file_list(folder).await
-    }
-    async fn calendar_names(&self, app: Option<&AppId>) -> Result<Option<CalendarNames>> {
-        self.inner.calendar_names(app).await
-    }
-    async fn notifications(&self) -> Result<Notices> {
-        self.gate()?;
-        self.inner.notifications().await
-    }
-    async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {
-        self.inner.page(app).await
-    }
-    async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
-        self.inner.sight(app).await
-    }
-    async fn compose_changes(&self) -> Option<String> {
-        self.inner.compose_changes().await
-    }
-    async fn setting(&self, op: SettingOp) -> Result<SettingReply> {
-        self.gate()?;
-        self.inner.setting(op).await
-    }
     async fn install(&self, path: &Path) -> Result<Installed> {
         self.gate()?;
         self.inner.install(path).await
@@ -604,6 +577,56 @@ impl Device for Stoppable {
     }
     async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
         self.inner.app_build(app).await
+    }
+    async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
+        self.gate()?;
+        self.inner.app_op(op, app).await
+    }
+    async fn app_data_save(&self, app: &AppId, dest: &Path) -> Result<u64> {
+        self.sent();
+        self.inner.app_data_save(app, dest).await
+    }
+    async fn app_data_restore(&self, app: &AppId, from: &Path) -> Result<()> {
+        self.gate()?;
+        self.inner.app_data_restore(app, from).await
+    }
+}
+
+#[async_trait]
+impl DeviceObserve for Stoppable {
+    fn faults(&self) -> Option<tokio::sync::watch::Receiver<phonedriver_core::fault::Faults>> {
+        self.inner.faults()
+    }
+    fn requests(&self) -> Option<Arc<phonedriver_core::requests::Requests>> {
+        self.inner.requests()
+    }
+    fn requests_from_pages_only(&self) -> bool {
+        self.inner.requests_from_pages_only()
+    }
+    fn crash_report_delay(&self) -> std::time::Duration {
+        self.inner.crash_report_delay()
+    }
+    async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
+        self.inner.logs(req).await
+    }
+    async fn app_exit(&self, app: &AppId, since: std::time::Duration) -> Result<AppExit> {
+        self.inner.app_exit(app, since).await
+    }
+    async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {
+        self.inner.log_wait(req).await
+    }
+    async fn network(&self) -> Result<NetworkView> {
+        self.inner.network().await
+    }
+    async fn notifications(&self) -> Result<Notices> {
+        self.gate()?;
+        self.inner.notifications().await
+    }
+    async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {
+        self.inner.page(app).await
+    }
+    async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
+        self.inner.sight(app).await
     }
     async fn routes(&self, app: &AppId) -> Result<phonedriver_core::routes::Routes> {
         self.inner.routes(app).await
@@ -623,12 +646,27 @@ impl Device for Stoppable {
         }
         self.inner.perf(app, reset).await
     }
-    async fn hardware_serial(&self) -> Result<Option<String>> {
-        self.inner.hardware_serial().await
+}
+
+#[async_trait]
+impl DeviceEnvironment for Stoppable {
+    async fn demo(
+        &self,
+        step: &phonedriver_core::demo::DemoStep,
+    ) -> Result<Vec<phonedriver_core::demo::Before>> {
+        self.sent();
+        self.inner.demo(step).await
     }
-    async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
+    async fn env(
+        &self,
+        step: &phonedriver_core::env::EnvStep,
+    ) -> Result<phonedriver_core::env::Values> {
+        self.sent();
+        self.inner.env(step).await
+    }
+    async fn setting(&self, op: SettingOp) -> Result<SettingReply> {
         self.gate()?;
-        self.inner.app_op(op, app).await
+        self.inner.setting(op).await
     }
     async fn snapshot_save(&self, name: &str) -> Result<Option<u64>> {
         self.sent();
@@ -642,14 +680,6 @@ impl Device for Stoppable {
         self.sent();
         self.inner.snapshot_delete(name).await
     }
-    async fn app_data_save(&self, app: &AppId, dest: &Path) -> Result<u64> {
-        self.sent();
-        self.inner.app_data_save(app, dest).await
-    }
-    async fn app_data_restore(&self, app: &AppId, from: &Path) -> Result<()> {
-        self.gate()?;
-        self.inner.app_data_restore(app, from).await
-    }
     async fn sensor(&self, op: phonedriver_core::sensor::SensorOp) -> Result<()> {
         self.gate()?;
         self.inner.sensor(op).await
@@ -658,42 +688,50 @@ impl Device for Stoppable {
         self.gate()?;
         self.inner.shell(req).await
     }
-    async fn screen_state(&self) -> Result<ScreenState> {
-        self.inner.screen_state().await
+}
+
+#[async_trait]
+impl DeviceFiles for Stoppable {
+    async fn record_start(&self, path: &Path) -> Result<()> {
+        self.sent();
+        self.inner.record_start(path).await
     }
-    async fn wake(&self) -> Result<()> {
+    async fn record_stop(&self) -> Result<Option<Recorded>> {
+        self.sent();
+        self.inner.record_stop().await
+    }
+    async fn file_push(&self, to: Shelf, name: &str, bytes: &[u8]) -> Result<String> {
         self.gate()?;
-        self.inner.wake().await
+        self.inner.file_push(to, name, bytes).await
     }
-    fn current_screen(&self) -> Option<Size> {
-        self.inner.current_screen()
+    async fn file_pull(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
+        self.inner.file_pull(path, limit).await
     }
-    fn secure_content_hidden(&self, tree: &RawTree) -> bool {
-        self.inner.secure_content_hidden(tree)
-    }
-    async fn capture_tree(&self) -> Result<Option<String>> {
-        self.inner.capture_tree().await
-    }
-    async fn back(&self) -> Result<Option<&'static str>> {
-        self.gate()?;
-        self.inner.back().await
-    }
-    async fn hide_keyboard(&self) -> Result<Option<&'static str>> {
-        self.gate()?;
-        self.inner.hide_keyboard().await
-    }
-    async fn resume(&self) -> Result<()> {
-        self.inner.resume().await
+    async fn file_list(&self, folder: Option<&str>) -> Result<Listing> {
+        self.inner.file_list(folder).await
     }
 }
 
 #[cfg(test)]
 mod tests {
+    /// The bodies of every block of `source` whose first line holds `of`, as one text.
+    fn blocks(source: &str, of: &str) -> String {
+        let mut all = String::new();
+        let mut rest = source;
+        while let Some(at) = rest.find(of) {
+            let body = &rest[at..];
+            let end = body.find("\n}\n").unwrap_or(body.len());
+            all.push_str(&body[..end]);
+            all.push('\n');
+            rest = &body[end..];
+        }
+        assert!(!all.is_empty(), "no `{of}`");
+        all
+    }
+
     fn methods(source: &str, of: &str) -> Vec<String> {
-        let body = &source[source.find(of).unwrap_or_else(|| panic!("no `{of}`"))..];
-        body.lines()
-            .skip(1)
-            .take_while(|l| !l.starts_with('}'))
+        blocks(source, of)
+            .lines()
             .filter_map(|l| {
                 let l = l.strip_prefix("    ")?;
                 let l = l.strip_prefix("async ").unwrap_or(l);
@@ -702,6 +740,16 @@ mod tests {
             })
             .collect()
     }
+
+    const TRAIT: [&str; 7] = [
+        include_str!("../../../core/src/device/identity.rs"),
+        include_str!("../../../core/src/device/screen.rs"),
+        include_str!("../../../core/src/device/input.rs"),
+        include_str!("../../../core/src/device/apps.rs"),
+        include_str!("../../../core/src/device/observe.rs"),
+        include_str!("../../../core/src/device/environment.rs"),
+        include_str!("../../../core/src/device/files.rs"),
+    ];
 
     /// Calls that change nothing on the device, or change the same thing again when sent twice.
     const MAY_BE_SENT_AGAIN: &[&str] = &[
@@ -747,9 +795,7 @@ mod tests {
 
     #[test]
     fn every_call_that_may_change_the_device_is_counted_so_that_a_cut_one_is_not_sent_again() {
-        let source = include_str!("stop.rs");
-        let body = &source[source.find("impl Device for Stoppable").unwrap()..];
-        let body = &body[..body.find("\n}\n").unwrap()];
+        let body = blocks(include_str!("stop.rs"), " for Stoppable {");
         let mut seen = 0;
         let uncounted: Vec<&str> = body
             .split("\n    async fn ")
@@ -768,14 +814,14 @@ mod tests {
 
     #[test]
     fn a_device_that_wraps_another_passes_on_every_method_of_the_trait() {
-        let all = methods(
-            include_str!("../../../core/src/device.rs"),
-            "pub trait Device",
-        );
-        assert!(all.len() > 50, "{all:?}");
+        let all: Vec<String> = TRAIT
+            .iter()
+            .flat_map(|source| methods(source, "pub trait Device"))
+            .collect();
+        assert_eq!(all.len(), 107, "{all:?}");
         for (file, wrapper) in [
-            (include_str!("stop.rs"), "impl Device for Stoppable"),
-            (include_str!("scope.rs"), "impl Device for ScopedDevice"),
+            (include_str!("stop.rs"), " for Stoppable {"),
+            (include_str!("scope.rs"), " for ScopedDevice {"),
         ] {
             let passed_on = methods(file, wrapper);
             let dropped: Vec<&String> = all.iter().filter(|m| !passed_on.contains(m)).collect();

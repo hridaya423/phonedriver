@@ -1,0 +1,86 @@
+use async_trait::async_trait;
+use tokio::sync::mpsc;
+
+use super::{
+    AppId, Button, ClipboardOp, DeviceCore, FieldWindow, Gesture, Key, Result, TextInput, Touch,
+};
+use crate::element::Element;
+use crate::error::{Error, Op};
+
+/// Touches, keys, text and the clipboard.
+#[async_trait]
+pub trait DeviceInput: DeviceCore {
+    /// Returns once every input sent before has been confirmed, with the failure of one that was not delivered. The
+    /// iOS runner answers a tap when the finger is up, before XCTest confirms it (decision D672), and the daemon asks
+    /// here before it settles (D673). Other inputs answer once confirmed.
+    async fn landed(&self) -> Result<()> {
+        Ok(())
+    }
+    async fn gesture(&self, g: Gesture) -> Result<()>;
+    /// Tells the device which windows, by id, the next touch was checked against. A device that can list its own
+    /// windows just before it touches sends nothing and refuses with `AIM_CHANGED` when a window outside them (not the
+    /// keyboard, a bar or an overlay of the accessibility service) has appeared since. `None` forgets it.
+    fn aim(&self, _windows: Option<Vec<i32>>) {}
+    /// Names the app the next `text` or Enter key is meant for, and the window of the field when it is aimed at one.
+    /// A device that can ask which app and window would get the keys right before it sends them sends nothing, and
+    /// refuses with `KEYS_ELSEWHERE` for another app and with `KEYS_IN_WINDOW` for a window that was beside the
+    /// field's. Both are for that one send.
+    fn keys_for(&self, _app: Option<String>, _window: Option<FieldWindow>) {}
+    /// Puts the caret of the focused field of `app` after its last character without a touch. `false` when the device
+    /// cannot, and the caller taps there instead.
+    async fn caret_to_end(&self, _app: Option<&str>) -> Result<bool> {
+        Ok(false)
+    }
+    /// A scroll: a drag after which the list rests where the finger held still before the lift. A device whose
+    /// `gesture` already stops it there plays it as a gesture.
+    async fn scroll(&self, g: Gesture) -> Result<()> {
+        self.gesture(g).await
+    }
+    /// A drag that ends held still before the lift (`drag`), after which what it moved rests where the finger held. A
+    /// device whose `gesture` already rests it there plays it as a gesture.
+    async fn drag(&self, g: Gesture) -> Result<()> {
+        self.gesture(g).await
+    }
+    async fn key(&self, k: Key) -> Result<()>;
+    async fn button(&self, b: Button) -> Result<()>;
+    /// Whether a key sent since the last call waited past the time an app gives the keyboard to answer it (2.5 s on
+    /// Android): the app then handles the key itself and handles it again when the keyboard answers (decision D319).
+    /// Reading it forgets it.
+    fn key_maybe_twice(&self) -> bool {
+        false
+    }
+    /// Whether more than [`LONG_ERASE`] backspaces sent at once empty the focused field whatever it holds, because
+    /// the device selects all and deletes once.
+    fn long_erase_empties(&self) -> bool {
+        false
+    }
+    async fn text(&self, t: TextInput) -> Result<()>;
+    /// Sets the value of `field` as read on `app`'s screen, on that app's own element. `false` when nothing was set:
+    /// `app` is not in front, no element of it is where the field was read, or the element is not the field (a web
+    /// page's field is drawn by another process and cannot be set).
+    async fn set_field(&self, _app: &AppId, _field: &Element, _t: TextInput) -> Result<bool> {
+        Err(Error::Unsupported {
+            op: Op::Text,
+            reason: "this device cannot set a field where it is",
+        })
+    }
+    async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>>;
+    /// The touches a person makes on the device itself, from now until the receiver is dropped (decision D230), each
+    /// with the moment it arrived here: a caller busy with the device reads them later (decision D654).
+    async fn touches(&self) -> Result<mpsc::UnboundedReceiver<(tokio::time::Instant, Touch)>> {
+        Err(Error::Unsupported {
+            op: Op::Teach,
+            reason: "this device's own touches cannot be read; on Android they can, and on any device the live page's takeover can teach",
+        })
+    }
+    /// Goes back. Returns how, when the platform has more than one way (`nav-button`, `edge-swipe`).
+    async fn back(&self) -> Result<Option<&'static str>> {
+        self.button(Button::Back).await.map(|()| None)
+    }
+    /// Closes the on-screen keyboard, which the caller has seen is shown. Returns how. Android's back button closes
+    /// it before it goes back.
+    async fn hide_keyboard(&self) -> Result<Option<&'static str>> {
+        self.back().await?;
+        Ok(Some("back"))
+    }
+}
