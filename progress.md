@@ -9028,3 +9028,14 @@ On the Mac mini, with 9 s put into the daemon's start and an `xcrun` on `PATH` t
 
 **On the later v0.2.0** (`9ab8a441`: compose-source, D854 and the macOS CI fix merged), Mac mini: clippy clean, `cargo test -p phonedriver --test all` 1,605 passed, 0 failed, 89 ignored. The conflicts were in `CHANGELOG.md`, `docs/reference.md` and this file.
 - hunt-ios round 18 merged (4541451e): win-pc whole run on the merged tree all passed, 0 failed, clippy clean; mini runs by the agent.
+
+
+## 2026-12-03, ci2: `replay --screens` on Linux CI and on a host that reads no text
+
+**Cause** (GitHub runs 47042220975 and 47048181084, `test (ubuntu-latest)`). The runner has Tesseract; the Linux reader refused the tests' grayscale pictures before running it, so a change with no text counted as unread and the replay stopped.
+
+**Changed.** The Linux reader decodes pictures with the comparison's own decoder, so it takes any PNG. A host that reads no text stops at a lasting change of pixels, as before, and the hint says so (D89, amended).
+
+**Proof**, on the Mac mini with the Linux reader compiled in by a scratch edit of the `cfg` lines, Tesseract 5.5.5 installed for the run. Red: the new grayscale test and the two replay tests failed, `text not compared: ocr is not supported on this device: Tesseract could not read this screenshot`; later, the new no-Tesseract test failed on the missing hint. Green on that path: the 8 `ocr::` and `cli::replay_with_screens` tests picked pass with Tesseract on the `PATH` and again without it, the 5 loop tests in `commands.rs` pass, clippy `-D warnings` is clean (allowing the lint on the scratch `cfg(all())`). On the unedited tree: macOS 11 `ocr::`, replay-screens tests and 16 lib tests pass, Windows the same counts, clippy clean on both.
+
+**Not run.** No real Linux host: WSL on win-pc is stopped and nothing was pushed.
