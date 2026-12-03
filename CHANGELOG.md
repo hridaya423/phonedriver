@@ -4,6 +4,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **A device that stops answering adb no longer hangs the daemon** (D855, Android): a `launch --restart` on a stalled emulator never ended, and later calls on the device waited behind it. An adb exchange that says nothing for 60 s (300 s for an install or an app's data unpacking) now fails, names the command and says the device may be stalled.
 - **On Linux, a grayscale or palette screenshot is read** (D89): `replay --screens` and `compare` answered `Tesseract could not read this screenshot` for such a PNG, a kept screen run through an optimizer for one, so any changed pixel stopped a replay. A host that cannot read text still stops there, and the hint now says why.
 - **A taller tile no longer lists after its right-hand neighbour** (D878): in Maps' Map Modes `Public Transport`, with a label of two lines, listed after `Satellite`.
 - **A touch under a leaving iOS banner is no longer lost** (D877): the runner touched as soon as the banner was gone from the tree, while iOS 27 still took the touch, so a `type --into` a field under it typed nothing.
