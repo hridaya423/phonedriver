@@ -195,8 +195,11 @@ pub async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
     } else {
         None
     };
+    let drawn = reply
+        .as_ref()
+        .and_then(|(pid, r)| crate::compose::drawn(pid, r));
     let calls = match reply {
-        Some(r) => {
+        Some((_, r)) => {
             let own = parsed.own.clone();
             let calls = tokio::task::spawn_blocking(move || crate::compose::made(&r, &own))
                 .await
@@ -212,7 +215,9 @@ pub async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
             .await?
             .stdout_text()
             .contains("uid=");
-    sight_of(&parsed, &app.0, calls, debuggable)
+    let mut sight = sight_of(&parsed, &app.0, calls, debuggable)?;
+    sight.drawn = drawn;
+    Ok(sight)
 }
 
 /// The app's layout views, and its Compose calls when its reader answered.
@@ -257,6 +262,7 @@ fn sight_of(
         root: String::new(),
         made,
         note: unread,
+        drawn: None,
     })
 }
 

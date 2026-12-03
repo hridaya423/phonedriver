@@ -10,10 +10,18 @@ use super::*;
 /// never answers its VM service.
 const SIGHT_LIMIT: Duration = Duration::from_secs(5);
 
-const REDRAWN: &str =
-    "the app recomposed while its screen was read, so no Compose call is given a line";
+const REDRAWN: &str = "the app's screen changed while it was read (it recomposed, or its layout moved), so no Compose call is given a line";
 
-const UNSURE: &str = "Compose's record of the calls drawn there fell out of order in a recomposition, or changed while it was read, so which call made it cannot be told";
+const OLD_READER: &str = "the app's Compose reader is older than this phonedriver and cannot tell whether the screen changed while it was read, so no Compose call is given a line; start the app again with `phonedriver launch <app> --source`";
+
+/// When a source read's limit began, and what the device's Compose readers counted then: each reader's
+/// `pid=changes:layout`, before the screen was read (decision D908).
+pub(super) struct Before {
+    began: Instant,
+    count: Option<String>,
+}
+
+const UNSURE: &str = "Compose's record of the calls there does not say which one drew it: a function that returned early, a loop that can skip part of a round, and a recomposition that dropped or moved calls leave the same record";
 
 fn why(e: &Error) -> String {
     match e {
@@ -28,32 +36,58 @@ fn front(rendered: &Rendered) -> Option<AppId> {
 }
 
 impl Actor {
-    /// The app's source read and what `work` makes of it, within `SIGHT_LIMIT` in all. `work` runs off the actor's
-    /// thread, so a reply that is slow to match cannot hold the daemon (decision D899).
+    /// Starts a source read's limit and takes the device's Compose readers' count, before the screen is read.
+    pub(super) async fn before_read(&self) -> Before {
+        let began = Instant::now();
+        let count = match self.device() {
+            Ok(device) => tokio::time::timeout(SIGHT_LIMIT, device.compose_changes())
+                .await
+                .ok()
+                .flatten(),
+            Err(_) => None,
+        };
+        Before { began, count }
+    }
+
+    /// The app's source read and what `work` makes of it, within `SIGHT_LIMIT` of `before.began` in all. `work` runs
+    /// off the actor's thread, so a reply that is slow to match cannot hold the daemon (decision D899).
     ///
-    /// `before` is what the device's Compose readers counted before the screen was read: when they count otherwise
-    /// now, the app recomposed in between and no Compose call gets a line (decision D908).
+    /// A Compose reader tells what it counted as it read the screen. When the count before the screen was read is
+    /// not the same, the app recomposed or its layout moved in between, and no Compose call gets a line (decision
+    /// D908).
     async fn sight_then<T: Send + 'static>(
         &self,
         rendered: &Rendered,
-        before: Option<String>,
+        before: Before,
         work: impl FnOnce(sight::Sight) -> T + Send + 'static,
     ) -> Result<T, String> {
         let app = front(rendered).ok_or("no app is in front")?;
         let device = self.device().map_err(|e| why(&e))?;
         let job = async {
             let mut sight = device.sight(&app).await.map_err(|e| why(&e))?;
-            if before.is_some() && device.compose_changes().await != before {
+            let held = |d: &str| {
+                before
+                    .count
+                    .as_deref()
+                    .is_some_and(|b| b.split(' ').any(|w| w == d))
+            };
+            let note = match (&sight.drawn, &before.count) {
+                (None, None) => None,
+                (Some(d), _) if held(d) => None,
+                (Some(_), _) => Some(REDRAWN.to_string()),
+                (None, Some(_)) => Some(OLD_READER.replace("<app>", &app.0)),
+            };
+            if let Some(note) = note.filter(|_| sight.made.iter().any(|m| m.boxed)) {
                 for m in sight.made.iter_mut().filter(|m| m.boxed) {
                     m.unsure = true;
                 }
-                sight.note = Some(REDRAWN.into());
+                sight.note = Some(note);
             }
             tokio::task::spawn_blocking(move || work(sight))
                 .await
                 .map_err(|e| e.to_string())
         };
-        tokio::time::timeout(SIGHT_LIMIT, job)
+        tokio::time::timeout_at(before.began + SIGHT_LIMIT, job)
             .await
             .unwrap_or_else(|_| {
                 Err(format!(
@@ -71,7 +105,7 @@ impl Actor {
         rendered: &Rendered,
         text: String,
         folder: Option<&Path>,
-        before: Option<String>,
+        before: Before,
     ) -> (String, Option<sight::Sight>) {
         let (shown, on, from) = (
             text.clone(),
@@ -93,7 +127,7 @@ impl Actor {
         s: &mut Session,
         p: crate::wire::WhereParams,
     ) -> Result<Value, Error> {
-        let before = self.device()?.compose_changes().await;
+        let before = self.before_read().await;
         let now = self.fresh(s).await?;
         let found = s.resolve_read(&p.target, &now)?;
         let e = found.element.ok_or_else(|| Error::Refused {

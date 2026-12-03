@@ -364,6 +364,7 @@ pub(crate) async fn read<S: AsyncRead + AsyncWrite + Unpin>(
     Ok(Sight {
         framework: "Flutter debug build".into(),
         note: None,
+        drawn: None,
         root,
         made,
     })

@@ -275,3 +275,16 @@ async fn a_secret_set_on_the_hidden_display_keeps_its_sensitive_mark() {
         [TextInput::SetSecret("hunter2-x".into())]
     );
 }
+
+#[tokio::test]
+async fn turning_a_hidden_display_is_refused_and_the_phones_own_screen_is_not_turned() {
+    for key in ["landscape", "portrait"] {
+        let (d, source, _home) = setup(true);
+        snapshot(&d, json!({"display": "hidden"})).await.unwrap();
+        let press = json!({"display": "hidden", "action": {"kind": "press", "key": key}});
+        let e = d.call("default", "act", press).await.unwrap_err();
+        assert_eq!(e.data["code_name"], "unsupported", "{e:?}");
+        assert!(e.message.contains("the phone's own screen"), "{e:?}");
+        assert!(source.hidden.as_ref().unwrap().calls().is_empty());
+    }
+}
