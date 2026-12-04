@@ -117,6 +117,14 @@
   {"verb": "clear", "args": ["Email"], "options": {"expect": ["alerts:allow"], "keep": true}, "sends": [["expect", {"set": ["alerts:allow"]}], ["act", {"action": {"kind": "clear", "target": {"text": "Email"}}, "device": "fake:1"}]]},
   {"verb": "launch", "args": ["Testbed"], "options": {"timeout_ms": 100, "no_settle": true}, "sends": [["act", {"action": {"kind": "launch", "app": "Testbed"}, "settle": false, "timeout_ms": 100, "device": "fake:1"}]]},
   {"verb": "batch", "args": [[{"tool": "press", "key": "back"}]], "options": {"expect": ["alerts:allow"], "keep": true}, "sends": [["expect", {"set": ["alerts:allow"]}], ["batch", {"steps": [{"kind": "press", "key": "back"}], "device": "fake:1"}]]},
-  {"verb": "camera", "args": [], "options": {"image_b64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "from": "fake:9"}, "sends": [["camera", {"image_b64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "from": "fake:9", "device": "fake:1"}]]}
+  {"verb": "camera", "args": [], "options": {"image_b64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "from": "fake:9"}, "sends": [["camera", {"image_b64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "from": "fake:9", "device": "fake:1"}]]},
+  {"verb": "assert_perf", "args": [], "options": {"jank": 5, "slow_ui": 2.5, "worst_ms": 32, "mem_mb": 250}, "sends": [["assert", {"that": "perf", "jank": 5, "slow_ui": 2.5, "worst_ms": 32, "mem_mb": 250, "device": "fake:1"}]]},
+  {"verb": "assert_perf", "args": [], "options": {"cpu": 50, "threads": 40}, "sends": [["assert", {"that": "perf", "cpu": 50, "threads": 40, "device": "fake:1"}]]},
+  {"verb": "assert_storage", "args": [], "options": {"clean": true}, "sends": [["assert", {"that": "storage", "clean": true, "device": "fake:1"}]]},
+  {"verb": "assert_storage", "args": [], "options": {"max_added": 1000, "no_secrets": true}, "sends": [["assert", {"that": "storage", "max_added": 1000, "no_secrets": true, "device": "fake:1"}]]},
+  {"verb": "batch", "args": [[{"tool": "assert", "that": "perf", "mem_mb": 500}, {"tool": "assert", "that": "storage", "max_added": 10, "no_secrets": true}]], "options": {}, "sends": [["batch", {"steps": [{"kind": "assert", "that": "perf", "mem_mb": 500}, {"kind": "assert", "that": "storage", "max_added": 10, "no_secrets": true}], "device": "fake:1"}]]},
+  {"verb": "record", "args": ["start"], "options": {"fps": 60, "ripples": true}, "sends": [["record", {"action": "start", "fps": 60, "ripples": true, "device": "fake:1"}]]},
+  {"verb": "mark_shot", "args": ["home"], "options": {}, "sends": [["mark", {"name": "home", "device": "fake:1"}]]},
+  {"verb": "env", "args": [], "options": {"action": "set", "values": {"time": "9:41", "battery": "15:unplugged", "wifi": "off"}}, "sends": [["env", {"action": "set", "values": {"time": "9:41", "battery": "15:unplugged", "wifi": "off"}, "device": "fake:1"}]]}
  ]
 }

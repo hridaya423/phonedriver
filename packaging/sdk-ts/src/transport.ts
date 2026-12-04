@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Socket } from "node:net";
-import { run, type Binary } from "./cli.js";
+import { run, type Binary, type Ran } from "./cli.js";
 import { PhonedriverError, ServerError } from "./errors.js";
 import { ERROR_CLASSES, ERROR_CODES } from "./generated.js";
 import { dial, socketPath } from "./socket.js";
@@ -51,7 +51,6 @@ interface Pending {
 
 class Connection {
   private readonly pending = new Map<number, Pending>();
-  private readonly overdue = new Set<number>();
   private next = 1;
   private parts: string[] = [];
   private gone: Error | null = null;
@@ -64,9 +63,13 @@ class Connection {
     socket.on("close", () => this.fail(new ServerError("the daemon closed the connection")));
   }
 
-  /** A call is still running at the daemon, which runs the calls of a connection one at a time. */
+  get alive(): boolean {
+    return this.gone === null && !this.socket.destroyed;
+  }
+
+  /** A call is waiting for its answer. */
   get busy(): boolean {
-    return this.pending.size > 0 || this.overdue.size > 0;
+    return this.pending.size > 0;
   }
 
   private read(chunk: string): void {
@@ -90,7 +93,6 @@ class Connection {
       return;
     }
     if (typeof message.id !== "number") return;
-    this.overdue.delete(message.id);
     const p = this.pending.get(message.id);
     if (!p) return;
     this.pending.delete(message.id);
@@ -112,11 +114,8 @@ class Connection {
     return new Promise((resolve, reject) => {
       if (this.gone) return reject(this.gone);
       const id = this.next++;
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        this.overdue.add(id);
-        reject(new ServerError(`${method} got no answer in ${timeoutMs} ms`));
-      }, timeoutMs);
+      // The daemon runs a connection's calls one at a time, and hanging up is how it is told to stop one.
+      const timer = setTimeout(() => void this.hangUp(`${method} got no answer in ${timeoutMs} ms; the connection was closed, and the next call opens a new session`), timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       this.socket.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
     });
@@ -136,6 +135,11 @@ export interface SessionOptions {
   binary: Binary;
   appScope: string;
   callTimeoutMs: number;
+}
+
+interface Link {
+  id: string;
+  connection: Connection;
 }
 
 async function listening(path: string): Promise<Socket | null> {
@@ -183,7 +187,7 @@ async function gone(path: string): Promise<void> {
   for (let socket = await listening(path); socket; socket = await listening(path)) {
     socket.destroy();
     if (Date.now() >= deadline) throw new ServerError(`the daemon of another version did not stop in ${READY_WAIT_MS / 1000} s: run \`phonedriver daemon stop\`, then connect again`);
-    await new Promise((r) => setTimeout(r, 20));
+    await sleep(20);
   }
 }
 
@@ -194,74 +198,184 @@ async function join(path: string, options: SessionOptions, session: string): Pro
     const deadline = Date.now() + READY_WAIT_MS;
     while (!(socket = await listening(path))) {
       if (Date.now() >= deadline) throw new ServerError(`the daemon was started and nothing listens at ${path}`);
-      await new Promise((r) => setTimeout(r, 20));
+      await sleep(20);
     }
   }
   return new Connection(socket);
 }
 
-/** One session of the daemon over its socket. Calls run one at a time, as the phone is one shared screen. */
+// Shutting a daemon down ends every session it holds. It is shut down only when it says no other client is connected
+// and no device is leased by a session still at work, such as a command line's between two of its commands.
+async function unused(connection: Connection, session: string, refused: RpcError): Promise<boolean> {
+  if (refused.data?.others !== 0) return false;
+  try {
+    const listed = await connection.request("devices", { session }, START_TIMEOUT_MS);
+    return Array.isArray(listed) && !listed.some((d) => d?.lease_live);
+  } catch {
+    return false;
+  }
+}
+
+async function greet(options: SessionOptions): Promise<Link> {
+  const id = `sdk-${process.pid}-${randomBytes(4).toString("hex")}`;
+  const path = socketPath(options.binary.env);
+  const timeout = Math.max(options.callTimeoutMs, START_TIMEOUT_MS);
+  let connection = await join(path, options, id);
+  const hello = (version: string) => connection.request("hello", { version, client: "sdk", progress: false, session: id, app_scope: options.appScope }, timeout);
+  try {
+    try {
+      await hello(VERSION);
+    } catch (e) {
+      if (!(e instanceof Refused) || e.error.code !== VERSION_MISMATCH) throw e;
+      const installed = await installedVersion(options.binary);
+      if (installed === null || !speaks(installed)) throw tooOld(installed, e.error);
+      try {
+        await hello(installed);
+      } catch (again) {
+        if (!(again instanceof Refused) || again.error.code !== VERSION_MISMATCH) throw again;
+        if (!(await unused(connection, id, again.error))) {
+          const hint = "Another client or a live session may be using this daemon, so the SDK left it running. When they are done, run `phonedriver daemon stop`, then connect again.";
+          throw new Refused({ ...again.error, data: { ...again.error.data, hint } });
+        }
+        await connection.request("shutdown", { session: id }, READY_WAIT_MS).catch(() => undefined);
+        await connection.hangUp("restarting the daemon");
+        await gone(path);
+        connection = await join(path, options, id);
+        await hello(installed);
+      }
+    }
+  } catch (e) {
+    await connection.hangUp("the session did not open");
+    throw e instanceof Refused ? refusal(e.error) : e;
+  }
+  return { id, connection };
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * One session of the daemon over its socket. Calls run one at a time, as the phone is one shared screen. A call that
+ * times out, or a daemon that goes away, ends the connection; the next call opens a new session, with the standing
+ * orders the old one kept. A call that was sent is never sent again.
+ */
 export class Session {
   private queue: Promise<unknown> = Promise.resolve();
   private closing: Promise<void> | null = null;
+  private readonly former = new Set<string>();
+  private orders: unknown[] = [];
+  private readonly commands = new Map<AbortController, Promise<Ran>>();
 
   private constructor(
-    readonly id: string,
-    private readonly connection: Connection,
-    private readonly callTimeoutMs: number,
+    private readonly options: SessionOptions,
+    private link: Link,
   ) {}
 
   static async open(options: SessionOptions): Promise<Session> {
-    const id = `sdk-${process.pid}-${randomBytes(4).toString("hex")}`;
-    const path = socketPath(options.binary.env);
-    const timeout = Math.max(options.callTimeoutMs, START_TIMEOUT_MS);
-    let connection = await join(path, options, id);
-    const hello = (version: string) => connection.request("hello", { version, client: "sdk", progress: false, session: id, app_scope: options.appScope }, timeout);
-    try {
+    return new Session(options, await greet(options));
+  }
+
+  get id(): string {
+    return this.link.id;
+  }
+
+  request(method: string, params: Record<string, unknown>, timeoutMs = this.options.callTimeoutMs): Promise<unknown> {
+    return this.exclusive(timeoutMs, async (session) => {
       try {
-        await hello(VERSION);
+        const result: any = await this.link.connection.request(method, { ...params, session }, timeoutMs);
+        if (method === "expect" && Array.isArray(result?.orders)) this.orders = result.orders;
+        return result;
       } catch (e) {
-        if (!(e instanceof Refused) || e.error.code !== VERSION_MISMATCH) throw e;
-        const installed = await installedVersion(options.binary);
-        if (installed === null || !speaks(installed)) throw tooOld(installed, e.error);
+        throw e instanceof Refused ? refusal(e.error) : e;
+      }
+    }, true);
+  }
+
+  /** Runs the binary for this phone, which `close()` stops. */
+  async run(binary: Binary, args: string[], timeoutMs: number): Promise<Ran> {
+    const stop = new AbortController();
+    const done = run(binary, args, timeoutMs, stop.signal);
+    this.commands.set(stop, done);
+    try {
+      return await done;
+    } finally {
+      this.commands.delete(stop);
+    }
+  }
+
+  /**
+   * Runs `work` after the calls before it, on a live connection, once the sessions this phone was hung up on have let
+   * their devices go. Only a refused request (`again`) is sent again: a command that started is never run twice.
+   */
+  exclusive<T>(timeoutMs: number, work: (session: string) => Promise<T>, again = false): Promise<T> {
+    if (this.closing) return Promise.reject(new ServerError("this phone is closed"));
+    const done = this.queue.then(async () => {
+      const deadline = Date.now() + timeoutMs;
+      for (;;) {
+        await this.reconnect();
+        await this.released(deadline);
         try {
-          await hello(installed);
-        } catch (again) {
-          if (!(again instanceof Refused) || again.error.code !== VERSION_MISMATCH || Number(again.error.data?.others ?? 0) > 0) throw again;
-          await connection.request("shutdown", { session: id }, READY_WAIT_MS).catch(() => undefined);
-          await connection.hangUp("restarting the daemon");
-          await gone(path);
-          connection = await join(path, options, id);
-          await hello(installed);
+          return await work(this.id);
+        } catch (e) {
+          // The daemon lets a session's devices go only once the call it was hung up on has ended.
+          if (!again || !this.heldByFormer(e) || Date.now() >= deadline) throw e;
+          await sleep(100);
         }
       }
-    } catch (e) {
-      await connection.hangUp("the session did not open");
-      throw e instanceof Refused ? refusal(e.error) : e;
+    });
+    this.queue = done.catch(() => undefined);
+    return done;
+  }
+
+  /** The device is held by a session of this phone that was hung up on. */
+  private heldByFormer(e: unknown): boolean {
+    return e instanceof PhonedriverError && [...this.former].some((id) => e.reason.includes(`leased by session ${id}`));
+  }
+
+  /** Waits, within the call's time, until no device is leased by a session this phone was hung up on. */
+  private async released(deadline: number): Promise<void> {
+    while (this.former.size) {
+      let listed: unknown;
+      try {
+        listed = await this.link.connection.request("devices", { session: this.id }, Math.max(1, Math.min(START_TIMEOUT_MS, deadline - Date.now())));
+      } catch {
+        return;
+      }
+      const holding = new Set(Array.isArray(listed) ? listed.map((d) => d?.leased_by) : []);
+      for (const id of this.former) if (!holding.has(id)) this.former.delete(id);
+      if (!this.former.size || Date.now() >= deadline) return;
+      await sleep(100);
     }
-    return new Session(id, connection, options.callTimeoutMs);
   }
 
-  request(method: string, params: Record<string, unknown>): Promise<unknown> {
-    if (this.closing) return Promise.reject(new ServerError("this phone is closed"));
-    const sent = this.queue.then(() => this.send(method, params, this.callTimeoutMs));
-    this.queue = sent.catch(() => undefined);
-    return sent;
-  }
-
-  private async send(method: string, params: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
+  private async reconnect(): Promise<void> {
+    // Lets a hang-up that has already arrived be seen before anything is written.
+    await new Promise(setImmediate);
+    if (this.closing) throw new ServerError("this phone is closed");
+    if (this.link.connection.alive) return;
+    this.former.add(this.id);
+    const link = await greet(this.options);
     try {
-      return await this.connection.request(method, { ...params, session: this.id }, timeoutMs);
+      if (this.closing) throw new ServerError("this phone is closed");
+      if (this.orders.length) await link.connection.request("expect", { set: this.orders, session: link.id }, this.options.callTimeoutMs);
     } catch (e) {
+      await link.connection.hangUp("the session did not open");
       throw e instanceof Refused ? refusal(e.error) : e;
     }
+    this.link = link;
   }
 
-  /** Releases the session's leases and hangs up. With a call still running, hanging up alone ends the session. */
+  /**
+   * Stops the commands in flight, releases the session's leases and hangs up. With a request still running, hanging up
+   * alone ends the session.
+   */
   close(): Promise<void> {
     this.closing ??= (async () => {
-      if (!this.connection.busy) await this.send("release", {}, Math.min(this.callTimeoutMs, RELEASE_TIMEOUT_MS)).catch(() => undefined);
-      await this.connection.hangUp("this phone is closed");
+      const running = [...this.commands];
+      for (const [stop] of running) stop.abort(new ServerError("this phone is closed"));
+      await Promise.all(running.map(([, done]) => done.catch(() => undefined)));
+      const { connection, id } = this.link;
+      if (connection.alive && !connection.busy) await connection.request("release", { session: id }, Math.min(this.options.callTimeoutMs, RELEASE_TIMEOUT_MS)).catch(() => undefined);
+      await connection.hangUp("this phone is closed");
     })();
     return this.closing;
   }

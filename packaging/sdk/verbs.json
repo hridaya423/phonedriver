@@ -54,6 +54,12 @@
      "type": "bool",
      "doc": "Reply at once, without waiting for the screen to settle.",
      "sdk_only": true
+    },
+    {
+     "name": "call_timeout_ms",
+     "type": "int",
+     "doc": "How long this call may take, in milliseconds; default the phone's `callTimeoutMs`.",
+     "sdk_only": true
     }
    ],
    "reply": "screen"
@@ -820,6 +826,12 @@
      "name": "update",
      "type": "bool",
      "doc": "Keep the screen as it is now as the baseline, inside the working folder."
+    },
+    {
+     "name": "call_timeout_ms",
+     "type": "int",
+     "doc": "How long this call may take, in milliseconds; default the phone's `callTimeoutMs`.",
+     "sdk_only": true
     }
    ],
    "reply": "text"
@@ -874,6 +886,77 @@
    "reply": "text"
   },
   {
+   "name": "assert_perf",
+   "tool": "batch",
+   "step": "assert",
+   "fixed": {
+    "that": "perf"
+   },
+   "doc": "Fail with AssertFailed when the app in front is over any of these limits; frames count from the last start of the count.",
+   "positional": [],
+   "options": [
+    {
+     "name": "jank",
+     "type": "number",
+     "doc": "The most percent of frames that were janky."
+    },
+    {
+     "name": "slow_ui",
+     "type": "number",
+     "doc": "The most percent of frames in which the UI thread ran late."
+    },
+    {
+     "name": "worst_ms",
+     "type": "int",
+     "doc": "The slowest frame allowed, in milliseconds."
+    },
+    {
+     "name": "mem_mb",
+     "type": "int",
+     "doc": "The most resident memory, in megabytes."
+    },
+    {
+     "name": "cpu",
+     "type": "int",
+     "doc": "iOS: the most percent of one core."
+    },
+    {
+     "name": "threads",
+     "type": "int",
+     "doc": "iOS: the most threads."
+    }
+   ],
+   "reply": "text"
+  },
+  {
+   "name": "assert_storage",
+   "tool": "batch",
+   "step": "assert",
+   "fixed": {
+    "that": "storage"
+   },
+   "doc": "Fail with AssertFailed when the app's data differs from the `storage` baseline as these say.",
+   "positional": [],
+   "options": [
+    {
+     "name": "clean",
+     "type": "bool",
+     "doc": "Nothing may have changed."
+    },
+    {
+     "name": "max_added",
+     "type": "int",
+     "doc": "The most bytes added."
+    },
+    {
+     "name": "no_secrets",
+     "type": "bool",
+     "doc": "Nothing that looks like a secret may have been written."
+    }
+   ],
+   "reply": "text"
+  },
+  {
    "name": "screenshot",
    "tool": "screenshot",
    "doc": "A picture of the screen.",
@@ -903,6 +986,12 @@
      "name": "unexplained",
      "type": "bool",
      "doc": "Only the parts with detail the snapshot has no text for."
+    },
+    {
+     "name": "call_timeout_ms",
+     "type": "int",
+     "doc": "How long this call may take, in milliseconds; default the phone's `callTimeoutMs`.",
+     "sdk_only": true
     }
    ],
    "reply": "screenshot"
@@ -958,9 +1047,318 @@
      "name": "keep",
      "type": "bool",
      "doc": "Keep `expect` orders for the rest of the session."
+    },
+    {
+     "name": "call_timeout_ms",
+     "type": "int",
+     "doc": "How long this call may take, in milliseconds; default the phone's `callTimeoutMs`.",
+     "sdk_only": true
     }
    ],
-   "reply": "screen"
+   "reply": "replay"
+  },
+  {
+   "name": "matrix",
+   "cli": true,
+   "doc": "Run a saved run under every combination of these settings; a run that fails raises with the report.",
+   "positional": [
+    {
+     "name": "file",
+     "type": "string",
+     "doc": "The steps file."
+    }
+   ],
+   "options": [
+    {
+     "name": "locale",
+     "type": "string[]",
+     "doc": "Locales, such as `de-DE`."
+    },
+    {
+     "name": "theme",
+     "type": "string[]",
+     "doc": "`light`, `dark`."
+    },
+    {
+     "name": "font",
+     "type": "string[]",
+     "doc": "Font scales, such as `1.3`."
+    },
+    {
+     "name": "size",
+     "type": "string[]",
+     "doc": "Screen sizes, such as `default` or `720x1280@320`."
+    },
+    {
+     "name": "tz",
+     "type": "string[]",
+     "doc": "Time zones."
+    },
+    {
+     "name": "clock",
+     "type": "string[]",
+     "doc": "`12`, `24`."
+    },
+    {
+     "name": "network",
+     "type": "string[]",
+     "doc": "`full`, `3g`, `edge`, `lossy`, `offline`."
+    },
+    {
+     "name": "battery",
+     "type": "string[]",
+     "doc": "Such as `100:charged`, `15:unplugged`."
+    },
+    {
+     "name": "wifi",
+     "type": "string[]",
+     "doc": "`on`, `off`."
+    },
+    {
+     "name": "time",
+     "type": "string[]",
+     "doc": "Times the status bar shows, such as `09:41`."
+    },
+    {
+     "name": "on",
+     "type": "string[]",
+     "doc": "Devices to spread the runs over."
+    },
+    {
+     "name": "text",
+     "type": "bool",
+     "doc": "Check each screen for cut or untranslated text."
+    },
+    {
+     "name": "keep",
+     "type": "string[]",
+     "doc": "With `text`: strings the same in every language."
+    },
+    {
+     "name": "layout",
+     "type": "bool",
+     "doc": "Check each screen for what is drawn wrong."
+    },
+    {
+     "name": "all",
+     "type": "bool",
+     "doc": "With `layout`: also contrast findings on stock iOS controls."
+    },
+    {
+     "name": "out",
+     "type": "string",
+     "doc": "Where failure screenshots go."
+    },
+    {
+     "name": "vars",
+     "type": "map",
+     "doc": "Values for `{{name}}` in the file."
+    },
+    {
+     "name": "call_timeout_ms",
+     "type": "int",
+     "doc": "How long this call may take, in milliseconds; default the phone's `callTimeoutMs`.",
+     "sdk_only": true
+    }
+   ],
+   "reply": "matrix"
+  },
+  {
+   "name": "store_shots",
+   "cli": true,
+   "doc": "Take the app store pictures at each `shot` step of a saved run; a picture that fails raises with the manifest.",
+   "positional": [
+    {
+     "name": "file",
+     "type": "string",
+     "doc": "The steps file."
+    }
+   ],
+   "options": [
+    {
+     "name": "sizes",
+     "type": "string[]",
+     "doc": "Store sizes, such as `iphone-6.9`, `android-phone`."
+    },
+    {
+     "name": "locales",
+     "type": "string[]",
+     "doc": "Locales."
+    },
+    {
+     "name": "on",
+     "type": "string[]",
+     "doc": "Devices to share the sizes and languages."
+    },
+    {
+     "name": "out",
+     "type": "string",
+     "doc": "Where the pictures and `manifest.json` go."
+    },
+    {
+     "name": "vars",
+     "type": "map",
+     "doc": "Values for `{{name}}` in the file."
+    },
+    {
+     "name": "call_timeout_ms",
+     "type": "int",
+     "doc": "How long this call may take, in milliseconds; default the phone's `callTimeoutMs`.",
+     "sdk_only": true
+    }
+   ],
+   "reply": "store_shots"
+  },
+  {
+   "name": "mark_shot",
+   "method": "mark",
+   "doc": "Mark this moment of the session as a store screenshot, a `shot` step of the run `replay` saves.",
+   "positional": [
+    {
+     "name": "name",
+     "type": "string",
+     "doc": "Letters, digits, `-`, `_` and `.`."
+    }
+   ],
+   "options": [],
+   "reply": "text"
+  },
+  {
+   "name": "diff_builds",
+   "cli": true,
+   "doc": "Play one saved run on an old and a new build and say what differs.",
+   "positional": [
+    {
+     "name": "file",
+     "type": "string",
+     "doc": "The steps file."
+    },
+    {
+     "name": "old_build",
+     "type": "string",
+     "doc": "The old `.apk` or `.app`."
+    },
+    {
+     "name": "new_build",
+     "type": "string",
+     "doc": "The new build."
+    }
+   ],
+   "options": [
+    {
+     "name": "runs",
+     "type": "int",
+     "doc": "Runs of each build (default 3)."
+    },
+    {
+     "name": "on",
+     "type": "string[]",
+     "doc": "Devices to spread the pairs over."
+    },
+    {
+     "name": "out",
+     "type": "string",
+     "doc": "Where the report goes."
+    },
+    {
+     "name": "vars",
+     "type": "map",
+     "doc": "Values for `{{name}}` in the file."
+    },
+    {
+     "name": "call_timeout_ms",
+     "type": "int",
+     "doc": "How long this call may take, in milliseconds; default the phone's `callTimeoutMs`.",
+     "sdk_only": true
+    }
+   ],
+   "reply": "diff_builds"
+  },
+  {
+   "name": "bug",
+   "cli": true,
+   "doc": "Write a bug report of the device's last calls as one HTML page, or as text.",
+   "positional": [],
+   "options": [
+    {
+     "name": "output",
+     "type": "string",
+     "doc": "The page, or a folder for it."
+    },
+    {
+     "name": "last",
+     "type": "int",
+     "doc": "Keep only the last steps in the steps file."
+    },
+    {
+     "name": "text",
+     "type": "bool",
+     "doc": "Hand back text to paste and write no page."
+    },
+    {
+     "name": "md",
+     "type": "bool",
+     "doc": "Hand back Markdown and write nothing."
+    },
+    {
+     "name": "call_timeout_ms",
+     "type": "int",
+     "doc": "How long this call may take, in milliseconds; default the phone's `callTimeoutMs`.",
+     "sdk_only": true
+    }
+   ],
+   "reply": "bug"
+  },
+  {
+   "name": "dev",
+   "cli": true,
+   "doc": "Install a build, go down a saved path to the screen being worked on and say what changed (`dev --once`); a path that does not arrive raises.",
+   "positional": [
+    {
+     "name": "artifact",
+     "type": "string",
+     "doc": "The `.apk` or iOS Simulator `.app`."
+    },
+    {
+     "name": "path",
+     "type": "string",
+     "doc": "The saved path, `<name>` or `<app id>/<name>`."
+    }
+   ],
+   "options": [
+    {
+     "name": "vars",
+     "type": "map",
+     "doc": "Values for `{{name}}` in the file."
+    },
+    {
+     "name": "hot_reload",
+     "type": "enum:auto|flutter|rn|off",
+     "doc": "Reload a Flutter or React Native app in place."
+    },
+    {
+     "name": "vm_service",
+     "type": "string",
+     "doc": "Flutter's VM service address or file."
+    },
+    {
+     "name": "metro_port",
+     "type": "int",
+     "doc": "Metro's port (default 8081)."
+    },
+    {
+     "name": "build",
+     "type": "string[]",
+     "doc": "A build command to run first."
+    },
+    {
+     "name": "call_timeout_ms",
+     "type": "int",
+     "doc": "How long this call may take, in milliseconds; default the phone's `callTimeoutMs`.",
+     "sdk_only": true
+    }
+   ],
+   "reply": "dev"
   },
   {
    "name": "logs",
@@ -1156,7 +1554,7 @@
      "doc": "Stop the source first."
     }
    ],
-   "reply": "text"
+   "reply": "forked"
   },
   {
    "name": "fork_list",
@@ -1164,7 +1562,7 @@
    "doc": "The forks that exist.",
    "positional": [],
    "options": [],
-   "reply": "text"
+   "reply": "forks"
   },
   {
    "name": "fork_rm",
@@ -1289,7 +1687,7 @@
     {
      "name": "profile",
      "type": "string",
-     "doc": "A network profile to set.",
+     "doc": "`offline`, `2g`, `3g`, `lte` or `lossy` on an Android emulator; `full` puts its own network back.",
      "sdk_only": true
     },
     {
@@ -1362,7 +1760,7 @@
   {
    "name": "env",
    "method": "env",
-   "doc": "Pin or restore what the device reports (locale, time zone, font scale).",
+   "doc": "Pin or restore what the device reports: locale, time zone, font scale, clock, theme, animations, time, battery, wifi and demo.",
    "positional": [],
    "options": [
     {
@@ -1373,7 +1771,7 @@
     {
      "name": "values",
      "type": "map",
-     "doc": "Keys and values to pin."
+     "doc": "Keys and values to pin, such as `{\"time\": \"9:41\", \"battery\": \"15:unplugged\", \"wifi\": \"off\"}`."
     },
     {
      "name": "scoped",
@@ -1415,9 +1813,21 @@
      "type": "string",
      "doc": "Where to write it, for `start`.",
      "sdk_only": true
+    },
+    {
+     "name": "fps",
+     "type": "int",
+     "doc": "For `start`: a constant frame rate, 1 to 60.",
+     "sdk_only": true
+    },
+    {
+     "name": "ripples",
+     "type": "bool",
+     "doc": "For `start`: draw a ripple where each tap went.",
+     "sdk_only": true
     }
    ],
-   "reply": "text"
+   "reply": "record"
   },
   {
    "name": "where",

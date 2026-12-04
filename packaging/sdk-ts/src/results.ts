@@ -173,6 +173,238 @@ export class BatchReply extends Reply {
   }
 }
 
+export interface ForkedDevice {
+  id: string;
+  model: string | null;
+  os: string | null;
+}
+
+const forked = (f: Json): ForkedDevice => ({ id: f?.id ?? null, model: f?.model ?? null, os: f?.os ?? null });
+
+/** What `fork` made. */
+export class Forked extends Reply {
+  /** The device that was copied. */
+  readonly of: string | null;
+  readonly ofModel: string | null;
+  readonly forks: ForkedDevice[];
+  readonly ms: number | null;
+
+  constructor(text: string, data: any) {
+    super(text, data);
+    this.of = data?.of ?? null;
+    this.ofModel = data?.of_model ?? null;
+    this.forks = (data?.forks ?? []).map(forked);
+    this.ms = data?.ms ?? null;
+  }
+}
+
+export interface Fork extends ForkedDevice {
+  of: string | null;
+  /** `booted` or `off`. */
+  state: string | null;
+  leasedBy: string | null;
+}
+
+export class Forks extends Reply {
+  readonly forks: Fork[];
+
+  constructor(text: string, data: any) {
+    super(text, data);
+    this.forks = (data?.forks ?? []).map((f: Json) => ({ ...forked(f), of: f?.of ?? null, state: f?.state ?? null, leasedBy: f?.leased_by ?? null }));
+  }
+}
+
+/** A recording that began (`path`), or the finished video with its length, size and steps file. */
+export class Recording extends Reply {
+  readonly path: string | null;
+  readonly ms: number | null;
+  readonly bytes: number | null;
+  readonly frames: number | null;
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly fps: number | null;
+  /** How many steps were done meanwhile. */
+  readonly steps: number | null;
+  readonly stepsPath: string | null;
+  /** Why the video ended before `stop`, when it did. */
+  readonly early: string | null;
+
+  constructor(text: string, data: any) {
+    super(text, data);
+    this.path = data?.path ?? null;
+    this.ms = data?.ms ?? null;
+    this.bytes = data?.bytes ?? null;
+    this.frames = data?.frames ?? null;
+    this.width = data?.width ?? null;
+    this.height = data?.height ?? null;
+    this.fps = data?.fps ?? null;
+    this.steps = data?.steps ?? null;
+    this.stepsPath = data?.steps_path ?? null;
+    this.early = data?.early ?? null;
+  }
+}
+
+/** An assertion step of a replay, held or not. */
+export interface Assertion {
+  step: number;
+  ok: boolean;
+  summary?: string;
+  kind?: string;
+  expected?: string;
+  actual?: string;
+  waited_ms?: number;
+  error?: string;
+}
+
+/** A step with `within_ms`: how long what it waited for took. */
+export interface Latency {
+  step: number | null;
+  /** The person of a scene, when the step names one. */
+  as: string | null;
+  ms: number | null;
+  withinMs: number | null;
+}
+
+/**
+ * What `replay --json` reports: how many steps ran and, one by one, the assertions and the timed (`within_ms`)
+ * steps. With `save`, `steps` were written to `path` and nothing ran.
+ */
+export class ReplayReply extends Reply {
+  readonly ok: boolean;
+  readonly steps: number;
+  readonly verified: number;
+  readonly ms: number | null;
+  readonly asserted: number;
+  readonly assertions: Assertion[];
+  readonly latency: Latency[];
+  /** The text the path's last step waited for. */
+  readonly arrived: string | null;
+  /** How many devices a scene ran on. */
+  readonly devices: number | null;
+  readonly path: string | null;
+
+  constructor(text: string, data: any) {
+    super(text, data);
+    this.ok = data?.ok !== false;
+    this.steps = data?.steps ?? 0;
+    this.verified = data?.verified ?? 0;
+    this.ms = data?.ms ?? null;
+    this.asserted = data?.asserted ?? 0;
+    this.assertions = data?.assertions ?? [];
+    this.latency = (data?.latency ?? []).map((l: Json) => ({ step: l?.step ?? null, as: l?.as ?? null, ms: l?.ms ?? null, withinMs: l?.within_ms ?? null }));
+    this.arrived = data?.arrived ?? null;
+    this.devices = data?.devices ?? null;
+    this.path = data?.path ?? null;
+  }
+}
+
+export interface MatrixFailure {
+  run: string;
+  device: string | null;
+  why: string;
+  screenshot: string | null;
+}
+
+export interface Finding {
+  kind: string;
+  step: number;
+  what: string;
+  runs: string[];
+}
+
+export class MatrixReply extends Reply {
+  readonly runs: number;
+  readonly failed: MatrixFailure[];
+  readonly findings: Finding[];
+
+  constructor(text: string, data: any) {
+    super(text, data);
+    this.runs = data.runs;
+    this.failed = data.failed ?? [];
+    this.findings = data.findings ?? [];
+  }
+}
+
+export interface Shot {
+  name: string;
+  locale: string | null;
+  size: string;
+  file: string;
+  width: number;
+  height: number;
+  expected: [number, number];
+  exact: boolean;
+}
+
+export class StoreShots extends Reply {
+  readonly shots: Shot[];
+
+  constructor(text: string, data: any) {
+    super(text, data);
+    this.shots = data.shots ?? [];
+  }
+}
+
+export interface Difference {
+  step: number;
+  kind: string;
+  what: string;
+}
+
+/** What `diff-builds` found; `data` is its `report.json`. A difference is an answer, not an error. */
+export class BuildDiff extends Reply {
+  readonly differs: boolean;
+  readonly differences: Difference[];
+
+  constructor(
+    text: string,
+    data: any,
+    differs: boolean,
+    /** The report page. */
+    readonly report: string,
+  ) {
+    super(text, data);
+    this.differs = differs;
+    this.differences = data.differences ?? [];
+  }
+}
+
+/** A bug report: the page written, or with `md` or `text` the report itself as `text`. */
+export class BugReport extends Reply {
+  readonly path: string | null;
+  readonly stepsPath: string | null;
+  readonly steps: number | null;
+  readonly calls: number | null;
+  readonly crashes: number | null;
+
+  constructor(text: string, data: any) {
+    super(text, data);
+    this.path = data.path ?? null;
+    this.stepsPath = data.steps_path ?? null;
+    this.steps = data.steps ?? null;
+    this.calls = data.calls ?? null;
+    this.crashes = data.crashes ?? null;
+  }
+}
+
+/** A round of `dev` that went down its path. */
+export class DevRound extends Reply {
+  readonly arrived: boolean;
+  readonly path: string;
+  /** What changed on the path's screen since `dev` last saw it. */
+  readonly changes: string[];
+  /** The screen's header, the first time. */
+  readonly screen: string | null;
+
+  constructor(text: string, data: any) {
+    super(text, data);
+    this.arrived = data.arrived;
+    this.path = data.path;
+    this.changes = data.changes ?? [];
+    this.screen = data.screen ?? null;
+  }
+}
+
 type Json = Record<string, any>;
 
 const ROLE_WORDS: Readonly<Record<string, string>> = {

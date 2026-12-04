@@ -149,7 +149,148 @@ class ShellReply(Reply):
 class BatchReply(Reply):
     def __init__(self, text: str, data: Dict[str, Any]) -> None:
         super().__init__(text, data)
-        self.steps: List[Dict[str, Any]] = data["steps"]
+        self.steps: List[Dict[str, Any]] = (data or {}).get("steps") or []
+
+
+@dataclass(frozen=True)
+class ForkedDevice:
+    id: Optional[str]
+    model: Optional[str]
+    os: Optional[str]
+
+
+@dataclass(frozen=True)
+class Fork(ForkedDevice):
+    of: Optional[str]
+    state: Optional[str]
+    """`booted` or `off`."""
+    leased_by: Optional[str]
+
+
+def _each(data: Any, key: str) -> List[Dict[str, Any]]:
+    return [f for f in (data or {}).get(key) or [] if isinstance(f, dict)]
+
+
+class Forked(Reply):
+    def __init__(self, text: str, data: Dict[str, Any]) -> None:
+        super().__init__(text, data)
+        data = data or {}
+        self.of: Optional[str] = data.get("of")
+        """The device that was copied."""
+        self.of_model: Optional[str] = data.get("of_model")
+        self.forks = [ForkedDevice(f.get("id"), f.get("model"), f.get("os")) for f in _each(data, "forks")]
+        self.ms: Optional[int] = data.get("ms")
+
+
+class Forks(Reply):
+    def __init__(self, text: str, data: Dict[str, Any]) -> None:
+        super().__init__(text, data)
+        self.forks = [
+            Fork(f.get("id"), f.get("model"), f.get("os"), f.get("of"), f.get("state"), f.get("leased_by")) for f in _each(data, "forks")
+        ]
+
+
+class Recording(Reply):
+    """A recording that began (`path`), or the finished video with its length, size and steps file."""
+
+    def __init__(self, text: str, data: Dict[str, Any]) -> None:
+        super().__init__(text, data)
+        data = data or {}
+        self.path: Optional[str] = data.get("path")
+        self.ms: Optional[int] = data.get("ms")
+        self.bytes: Optional[int] = data.get("bytes")
+        self.frames: Optional[int] = data.get("frames")
+        self.width: Optional[int] = data.get("width")
+        self.height: Optional[int] = data.get("height")
+        self.fps: Optional[int] = data.get("fps")
+        self.steps: Optional[int] = data.get("steps")
+        """How many steps were done meanwhile."""
+        self.steps_path: Optional[str] = data.get("steps_path")
+        self.early: Optional[str] = data.get("early")
+        """Why the video ended before `stop`, when it did."""
+
+
+@dataclass(frozen=True)
+class Latency:
+    """A step with `within_ms`: how long what it waited for took."""
+
+    step: Optional[int]
+    as_: Optional[str]
+    """The person of a scene, when the step names one."""
+    ms: Optional[int]
+    within_ms: Optional[int]
+
+
+class ReplayReply(Reply):
+    """What `replay --json` reports: how many steps ran and, one by one, the assertions and the timed (`within_ms`)
+    steps. With `save`, `steps` were written to `path` and nothing ran.
+    """
+
+    def __init__(self, text: str, data: Dict[str, Any]) -> None:
+        super().__init__(text, data)
+        data = data or {}
+        self.ok: bool = data.get("ok") is not False
+        self.steps: int = data.get("steps") or 0
+        self.verified: int = data.get("verified") or 0
+        self.ms: Optional[int] = data.get("ms")
+        self.asserted: int = data.get("asserted") or 0
+        self.assertions: List[Dict[str, Any]] = data.get("assertions") or []
+        self.latency = [Latency(l.get("step"), l.get("as"), l.get("ms"), l.get("within_ms")) for l in _each(data, "latency")]
+        self.arrived: Optional[str] = data.get("arrived")
+        """The text the path's last step waited for."""
+        self.devices: Optional[int] = data.get("devices")
+        """How many devices a scene ran on."""
+        self.path: Optional[str] = data.get("path")
+
+
+class MatrixReply(Reply):
+    def __init__(self, text: str, data: Dict[str, Any]) -> None:
+        super().__init__(text, data)
+        self.runs: int = data["runs"]
+        self.failed: List[Dict[str, Any]] = data.get("failed") or []
+        self.findings: List[Dict[str, Any]] = data.get("findings") or []
+
+
+class StoreShots(Reply):
+    def __init__(self, text: str, data: Dict[str, Any]) -> None:
+        super().__init__(text, data)
+        self.shots: List[Dict[str, Any]] = data.get("shots") or []
+
+
+class BuildDiff(Reply):
+    """What `diff_builds` found; `data` is its `report.json`. A difference is an answer, not an error."""
+
+    def __init__(self, text: str, data: Dict[str, Any], differs: bool, report: str) -> None:
+        super().__init__(text, data)
+        self.differs = differs
+        self.differences: List[Dict[str, Any]] = data.get("differences") or []
+        self.report = report
+        """The report page."""
+
+
+class BugReport(Reply):
+    """A bug report: the page written, or with `md` or `text` the report itself as `text`."""
+
+    def __init__(self, text: str, data: Dict[str, Any]) -> None:
+        super().__init__(text, data)
+        self.path: Optional[str] = data.get("path")
+        self.steps_path: Optional[str] = data.get("steps_path")
+        self.steps: Optional[int] = data.get("steps")
+        self.calls: Optional[int] = data.get("calls")
+        self.crashes: Optional[int] = data.get("crashes")
+
+
+class DevRound(Reply):
+    """A round of `dev` that went down its path."""
+
+    def __init__(self, text: str, data: Dict[str, Any]) -> None:
+        super().__init__(text, data)
+        self.arrived: bool = data["arrived"]
+        self.path: str = data["path"]
+        self.changes: List[str] = data.get("changes") or []
+        """What changed on the path's screen since `dev` last saw it."""
+        self.screen: Optional[str] = data.get("screen")
+        """The screen's header, the first time."""
 
 
 def _flags(raw: Any) -> Tuple[str, ...]:

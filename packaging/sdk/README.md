@@ -7,11 +7,11 @@ node packaging/sdk/generate.mjs           # write sdk-ts/src/generated.ts and sd
 node packaging/sdk/generate.mjs --check   # fail when a committed file is not what these two files generate
 ```
 
-A verb has a `name`, the MCP `tool` that has the same arguments or, for a verb with no tool, the daemon `method`; `positional` arguments, `options`, and a `reply` kind (`screen`, `text`, `elements`, `reading`, `screenshot`, `snapshot`, `devices`, `apps`, `logs`, `shell`, `batch`). `fixed` arguments and `step` say how the tool is called. An argument has a wire `name` and a `type`: `string`, `int`, `number`, `bool`, `string[]`, `map`, `fields`, `steps`, or `enum:a|b`. An option marked `sdk_only` is not in the tool's schema.
+A verb has a `name`, the MCP `tool` that has the same arguments or, for a verb with no tool, the daemon `method` (or `"cli": true` for one the SDKs run the binary for); `positional` arguments, `options`, and a `reply` kind (`screen`, `text`, `elements`, `reading`, `screenshot`, `snapshot`, `devices`, `apps`, `logs`, `shell`, `batch`, `forked`, `forks`, `record`, `replay`, `matrix`, `store_shots`, `diff_builds`, `bug`, `dev`). `fixed` arguments and `step` say how the tool is called. An argument has a wire `name` and a `type`: `string`, `int`, `number`, `bool`, `string[]`, `map`, `fields`, `steps`, or `enum:a|b`. An option marked `sdk_only` is not in the tool's schema.
 
 `unwrapped_tools` names the server's tools no verb covers. `not_in_sdk` names arguments a wrapped tool takes that the SDKs leave out on purpose.
 
-`wire.json` lists, for each verb and a sample of its arguments, the methods and parameters it sends the daemon (the session is left out). `fake-phonedriver.mjs` is the fake daemon both SDKs' tests run against, so the Python tests need `node`.
+`wire.json` lists, for each verb and a sample of its arguments, the methods and parameters it sends the daemon (the session is left out). `cli.json` lists the command line each CLI-backed verb runs, and both SDKs' tests hold to it. `test/socket-vectors.json` holds environments and the socket or pipe path `crates/cli/src/daemon/socket.rs` computes for each; both SDKs' tests check every case on every OS. `fake-phonedriver.mjs` is the fake daemon both SDKs' tests run against, so the Python tests need `node`.
 
 ## Keeping the SDKs in step
 

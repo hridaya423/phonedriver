@@ -26,7 +26,7 @@ def phonedriver_options(request: pytest.FixtureRequest) -> Dict[str, Any]:
 def phone(request: pytest.FixtureRequest, phonedriver_options: Dict[str, Any]) -> Iterator[Phone]:
     """A connected phone for one test. The device is released when the test ends, passed or failed."""
     device = request.config.getoption("--phonedriver-device")
-    session = Phone(device, **phonedriver_options)
+    session = Phone.connect(device, **phonedriver_options)
     try:
         yield session
     finally:

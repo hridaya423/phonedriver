@@ -12,10 +12,10 @@ const U64 = (n: bigint) => BigInt.asUintN(64, n);
 const under = (base: string, part: string) => (base === "" || base.endsWith("/") ? `${base}${part}` : `${base}/${part}`);
 
 /** The daemon's socket, or on Windows its named pipe, as the binary computes it. */
-export function socketPath(env: Env = process.env): string {
+export function socketPath(env: Env = process.env, platform: NodeJS.Platform = process.platform): string {
   if (env.PHONEDRIVER_SOCKET !== undefined) return env.PHONEDRIVER_SOCKET;
   const own = env.PHONEDRIVER_HOME;
-  if (process.platform === "win32") {
+  if (platform === "win32") {
     const scope = own === undefined ? "" : `-${Buffer.from(own).reduce((a, b) => U64(a * 131n + BigInt(b)), 0n).toString(16)}`;
     return `\\\\.\\pipe\\phonedriver-${env.USERNAME ?? "user"}${scope}`;
   }

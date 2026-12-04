@@ -13,12 +13,18 @@ const REPLIES = {
   screen: ["Reply", "Reply"], text: ["Reply", "Reply"], elements: ["Element[]", "List[Element]"], reading: ["Reading", "Reading"],
   screenshot: ["Screenshot", "Screenshot"], snapshot: ["Snapshot", "Snapshot"], devices: ["Devices", "Devices"], apps: ["Apps", "Apps"],
   logs: ["Logs", "Logs"], shell: ["ShellReply", "ShellReply"], batch: ["BatchReply", "BatchReply"],
+  replay: ["ReplayReply", "ReplayReply"], matrix: ["MatrixReply", "MatrixReply"], store_shots: ["StoreShots", "StoreShots"],
+  diff_builds: ["BuildDiff", "BuildDiff"], bug: ["BugReport", "BugReport"], dev: ["DevRound", "DevRound"],
+  record: ["Recording", "Recording"], forked: ["Forked", "Forked"], forks: ["Forks", "Forks"],
 };
-const CLASSES = ["Apps", "BatchReply", "Devices", "Element", "Logs", "Reading", "Reply", "Screenshot", "ShellReply", "Snapshot"];
+const CLASSES = ["Apps", "BatchReply", "BugReport", "BuildDiff", "DevRound", "Devices", "Element", "Forked", "Forks", "Logs", "MatrixReply", "Reading", "Recording", "ReplayReply", "Reply", "Screenshot", "ShellReply", "Snapshot", "StoreShots"];
+// Python counts its timeouts in seconds.
+const PY_OPTION = { call_timeout_ms: { name: "call_timeout", type: "number" } };
+const pyOption = (o) => ({ ...o, ...PY_OPTION[o.name] });
 
 function specOf(v) {
   const takes = [...v.positional.map((p) => p.wire ?? p.name), ...v.options.map((o) => o.name)];
-  return { tool: v.tool ?? v.method, reply: v.reply, positional: v.positional.length, options: v.options.length > 0, takes };
+  return { tool: v.tool ?? v.method ?? v.name, reply: v.reply, positional: v.positional.length, options: v.options.length > 0, takes };
 }
 
 const camel = (s) => s.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
@@ -79,19 +85,22 @@ function py() {
   const out = [`# ${HEADER}`, "from __future__ import annotations", "", "from typing import Any, Dict, List, Literal, Optional, Sequence, Union", "",
     "from ._errors import PhonedriverError", `from ._results import ${CLASSES.join(", ")}`, "",
     `SetFields = Union[Dict[str, str], Sequence[Dict[str, Any]]]`, `Step = Dict[str, Any]`, ""];
-  const spec = Object.fromEntries(verbs.map((v) => [v.name, specOf(v)]));
+  const spec = Object.fromEntries(verbs.map((v) => [v.name, specOf({ ...v, options: v.options.map(pyOption) })]));
   out.push(`SPECS: Dict[str, Dict[str, Any]] = ${JSON.stringify(spec, null, 2).replace(/\btrue\b/g, "True").replace(/\bfalse\b/g, "False")}`, "");
-  out.push("", "class Verbs:", `    def _run(self, verb: str, positional: Dict[str, Any], options: Dict[str, Any]) -> Any:`, `        raise NotImplementedError`, "");
-  for (const v of verbs) {
-    const ret = REPLIES[v.reply][1];
-    const sig = ["self"];
-    for (const p of v.positional) sig.push(p.optional ? `${pyName(p.name)}: Optional[${pyType(p.type)}] = None` : `${pyName(p.name)}: ${pyType(p.type)}`);
-    if (v.options.length) sig.push("*");
-    for (const o of v.options) sig.push(`${pyName(o.name)}: Optional[${pyType(o.type)}] = None`);
-    const pos = v.positional.map((p) => `${JSON.stringify(p.wire ?? p.name)}: ${pyName(p.name)}`).join(", ");
-    const opts = v.options.map((o) => `${JSON.stringify(o.name)}: ${pyName(o.name)}`).join(", ");
-    out.push(`    def ${v.name}(${sig.join(", ")}) -> ${ret}:`, `        """${v.doc}"""`,
-      `        return self._run(${JSON.stringify(v.name)}, {${pos}}, {${opts}})  # type: ignore[no-any-return]`, "");
+  for (const [cls, def, wait] of [["Verbs", "def", ""], ["AsyncVerbs", "async def", "await "]]) {
+    out.push("", `class ${cls}:`, `    ${def} _run(self, verb: str, positional: Dict[str, Any], options: Dict[str, Any]) -> Any:`, `        raise NotImplementedError`, "");
+    for (const v of verbs) {
+      const ret = REPLIES[v.reply][1];
+      const options = v.options.map(pyOption);
+      const sig = ["self"];
+      for (const p of v.positional) sig.push(p.optional ? `${pyName(p.name)}: Optional[${pyType(p.type)}] = None` : `${pyName(p.name)}: ${pyType(p.type)}`);
+      if (options.length) sig.push("*");
+      for (const o of options) sig.push(`${pyName(o.name)}: Optional[${pyType(o.type)}] = None`);
+      const pos = v.positional.map((p) => `${JSON.stringify(p.wire ?? p.name)}: ${pyName(p.name)}`).join(", ");
+      const opts = options.map((o) => `${JSON.stringify(o.name)}: ${pyName(o.name)}`).join(", ");
+      out.push(`    ${def} ${v.name}(${sig.join(", ")}) -> ${ret}:`, `        """${v.doc}"""`,
+        `        return ${wait}self._run(${JSON.stringify(v.name)}, {${pos}}, {${opts}})  # type: ignore[no-any-return]`, "");
+    }
   }
   out.push("");
   for (const e of errors) {
@@ -104,7 +113,7 @@ function py() {
   out.push(`}`, "", `ERROR_CODES: Dict[int, str] = {`);
   for (const e of errors.filter((e) => e.code !== null)) out.push(`    ${e.code}: ${JSON.stringify(e.name)},`);
   out.push(`}`, "");
-  const names = ["Verbs", "SetFields", "Step", "SPECS", "ERROR_CLASSES", "ERROR_CODES", ...errors.map((e) => pascal(e.name))];
+  const names = ["Verbs", "AsyncVerbs", "SetFields", "Step", "SPECS", "ERROR_CLASSES", "ERROR_CODES", ...errors.map((e) => pascal(e.name))];
   out.push(`__all__ = [${names.map((n) => JSON.stringify(n)).join(", ")}]`, "");
   return out.join("\n");
 }
