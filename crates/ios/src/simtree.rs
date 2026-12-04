@@ -107,6 +107,7 @@ const SEGMENTED_CONTROL: i64 = 37;
 const PICKER_WHEEL: i64 = 39;
 const BUTTON: i64 = 9;
 const WEB_VIEW: i64 = 58;
+const SEARCH_FIELD: i64 = 45;
 const TABLE: i64 = 26;
 const COLLECTION_VIEW: i64 = 32;
 const SCROLL_VIEW: i64 = 46;
@@ -176,6 +177,8 @@ struct Node {
     at: Option<[f64; 2]>,
     traits: u64,
     window: u64,
+    /// A scroll view's content size, which the translator gives in place of a scroll bar.
+    content: Option<[f64; 2]>,
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -214,6 +217,9 @@ fn parse(read: &Value) -> Result<Vec<Node>, Unfit> {
                 .and_then(|a| Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?])),
             traits: n["k"].as_u64().unwrap_or(0),
             window: n["w"].as_u64().unwrap_or(0),
+            content: n["cs"]
+                .as_array()
+                .and_then(|c| Some([c.first()?.as_f64()?, c.get(1)?.as_f64()?])),
         });
     }
     Ok(out)
@@ -310,6 +316,7 @@ fn unfit(nodes: &[Node]) -> Option<Unfit> {
                 || y < screen[1] - 1.0
                 || x + w > screen[0] + screen[2] + 1.0
                 || y + h > screen[1] + screen[3] + 1.0)
+            && list_of(nodes, i).is_none()
         {
             return Some(Unfit::Why(
                 "an element is cut off by the screen's edge, so the screen scrolls",
@@ -334,6 +341,125 @@ fn unfit(nodes: &[Node]) -> Option<Unfit> {
         }
     }
     None
+}
+
+fn descends(nodes: &[Node], mut k: usize, from: usize) -> bool {
+    while let Ok(p) = usize::try_from(nodes[k].parent) {
+        if p == from {
+            return true;
+        }
+        k = p;
+    }
+    false
+}
+
+/// The translator lists a search field's Dictate button beside the field, where XCUI lists it inside (Settings'
+/// search bar, iPhone 17 Pro Simulator, iOS 26.5): an element listed right after a search field, under its parent and
+/// inside its frame, is the field's. The node order stays a preorder.
+fn search_fields_hold_their_buttons(nodes: &mut [Node]) {
+    let inside = |outer: [f64; 4], inner: [f64; 4]| {
+        inner[0] >= outer[0] - 1.0
+            && inner[1] >= outer[1] - 1.0
+            && inner[0] + inner[2] <= outer[0] + outer[2] + 1.0
+            && inner[1] + inner[3] <= outer[1] + outer[3] + 1.0
+    };
+    for i in 1..nodes.len() {
+        if nodes[i].kind != SEARCH_FIELD {
+            continue;
+        }
+        let mut end = i + 1;
+        loop {
+            while end < nodes.len() && descends(nodes, end, i) {
+                end += 1;
+            }
+            if end < nodes.len()
+                && nodes[end].parent == nodes[i].parent
+                && inside(nodes[i].frame, nodes[end].frame)
+            {
+                nodes[end].parent = i as i64;
+                end += 1;
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+fn is_list(n: &Node) -> bool {
+    matches!(n.kind, TABLE | COLLECTION_VIEW | SCROLL_VIEW)
+}
+
+/// The nearest table, collection view or scroll view that holds node `i`.
+fn list_of(nodes: &[Node], i: usize) -> Option<usize> {
+    let mut at = usize::try_from(nodes[i].parent).ok();
+    while let Some(a) = at {
+        if is_list(&nodes[a]) {
+            return Some(a);
+        }
+        at = usize::try_from(nodes[a].parent).ok();
+    }
+    None
+}
+
+/// The translator's tree has no scroll bars, so a list cut off by its edge or the screen's says which way it
+/// scrolls through what it holds past them, and how many pages it has through its content size, as the runner's
+/// scroll bar does (`map::tidy`): Settings' root list, 402 x 1,100 in a 874-point screen, is `2 pages` in both
+/// (iPhone 17 Pro Simulator, iOS 26.5, decision D1156).
+fn scroll_ways(nodes: &[Node], wire: &mut [Value], place: &[i64]) {
+    let Some(screen) = nodes.first().map(|n| n.frame) else {
+        return;
+    };
+    let mut ways = vec![[false; 4]; nodes.len()];
+    for i in 1..nodes.len() {
+        let Some(owner) = list_of(nodes, i) else {
+            continue;
+        };
+        let [x, y, w, h] = nodes[i].frame;
+        if w <= 0.0 || h <= 0.0 {
+            continue;
+        }
+        let seen = nodes[owner].frame;
+        let top = seen[1].max(screen[1]);
+        let bottom = (seen[1] + seen[3]).min(screen[1] + screen[3]);
+        let left = seen[0].max(screen[0]);
+        let right = (seen[0] + seen[2]).min(screen[0] + screen[2]);
+        let way = &mut ways[owner];
+        way[0] |= y < top - 1.0;
+        way[1] |= y + h > bottom + 1.0;
+        way[2] |= x < left - 1.0;
+        way[3] |= x + w > right + 1.0;
+    }
+    for (owner, way) in ways.iter().enumerate() {
+        let Some(out) = usize::try_from(place[owner])
+            .ok()
+            .and_then(|at| wire.get_mut(at))
+        else {
+            continue;
+        };
+        let names = ["scroll_up", "scroll_down", "scroll_left", "scroll_right"];
+        let wanted: Vec<Value> = names
+            .iter()
+            .zip(way)
+            .filter(|&(_, &w)| w)
+            .map(|(name, _)| (*name).into())
+            .collect();
+        if wanted.is_empty() {
+            continue;
+        }
+        let actions = out["a"].as_array().cloned().unwrap_or_default();
+        out["a"] = actions.into_iter().chain(wanted).collect::<Vec<_>>().into();
+        let frame = nodes[owner].frame;
+        if (way[0] || way[1])
+            && out["sd"].is_null()
+            && let Some([_, content]) = nodes[owner].content
+            && frame[3] > 0.0
+        {
+            let pages = (content / frame[3] - 0.01).ceil();
+            if pages > 1.0 {
+                out["sd"] = format!("{pages} pages").into();
+            }
+        }
+    }
 }
 
 fn middle_empty(nodes: &[Node]) -> bool {
@@ -459,7 +585,12 @@ fn wire_node(n: &Node, parent: i64, screen: [f64; 4]) -> Value {
             hundredths(frame[1] + frame[3])
         ]),
     );
-    if let Some(l) = &n.label {
+    // XCUI names a search field by its placeholder; the translator gives the field no label.
+    if let Some(l) = n
+        .label
+        .as_ref()
+        .or(n.hint.as_ref().filter(|_| n.kind == SEARCH_FIELD))
+    {
         m.insert("text".into(), l.clone().into());
     }
     if let Some(i) = &n.id {
@@ -519,6 +650,15 @@ fn prompt_shaped(nodes: &[Node]) -> bool {
 
 /// Whether a read holds a table, a collection view or a scroll view: something that may scroll, though the
 /// translator does not say how far it has (decision D312).
+/// Whether a read shows the software keyboard while something still holds the focus, or nothing does: `None` while a
+/// field is focused and its keyboard is not up.
+pub fn keyboard_settled(read: &Value) -> Option<bool> {
+    let nodes = read["nodes"].as_array()?;
+    let keys = nodes.iter().filter(|n| n["t"] == KEY).count() >= KEYS_OF_A_KEYBOARD;
+    let focus = nodes.iter().any(|n| n["f"] == true || n["f"] == 1);
+    (keys || !focus).then_some(keys)
+}
+
 pub fn holds_a_list(read: &Value) -> bool {
     read["nodes"].as_array().is_some_and(|nodes| {
         nodes
@@ -537,7 +677,8 @@ pub fn translate(read: &Value) -> Result<Translated, Unfit> {
             "something under a bar is not in the translator's tree",
         ));
     }
-    let (nodes, sheet) = sheet_region(parse(read)?);
+    let (mut nodes, sheet) = sheet_region(parse(read)?);
+    search_fields_hold_their_buttons(&mut nodes);
     if let Some(why) = unfit(&nodes) {
         return Err(why);
     }
@@ -710,6 +851,10 @@ pub fn translate(read: &Value) -> Result<Translated, Unfit> {
         place[i] = out.len() as i64;
         out.push(wire_node(n, parent, screen));
     }
+    for &i in &on_the_edge {
+        place[i] = -1;
+    }
+    scroll_ways(&nodes, &mut out, &place);
     Ok(Translated {
         wire: json!({
             "app": {"bundle_id": bundle, "pid": read["app"]["pid"]},
@@ -1151,6 +1296,49 @@ mod tests {
             node(0, 44, "Maps", [20.0, 90.0, 70.0, 90.0]),
         ];
         assert!(translate(&read(SPRINGBOARD, home)).is_ok());
+    }
+
+    #[test]
+    fn a_list_cut_off_by_the_screen_is_read_with_the_ways_it_scrolls_and_its_pages() {
+        let mut list = node(0, 32, "", [0.0, 0.0, 402.0, 874.0]);
+        list["cs"] = json!([402.0, 1100.33]);
+        let nodes = vec![
+            node(-1, 1, "Settings", [0.0, 0.0, 402.0, 874.0]),
+            list,
+            node(1, 9, "General", [16.0, 293.33, 370.0, 52.0]),
+            node(1, 9, "Passcode", [16.0, 831.33, 370.0, 52.0]),
+        ];
+        let t = translate(&read("com.apple.Preferences", nodes)).unwrap();
+        let wire = &t.wire["nodes"][1];
+        assert_eq!(wire["a"], json!(["scroll_down"]));
+        assert_eq!(wire["sd"], "2 pages");
+
+        let mut list = node(0, 32, "", [0.0, 0.0, 402.0, 874.0]);
+        list["cs"] = json!([402.0, 3000.0]);
+        let nodes = vec![
+            node(-1, 1, "Settings", [0.0, 0.0, 402.0, 874.0]),
+            list,
+            node(1, 9, "Above", [16.0, -20.0, 370.0, 52.0]),
+            node(1, 9, "Below", [16.0, 850.0, 370.0, 52.0]),
+        ];
+        let t = translate(&read("com.apple.Preferences", nodes)).unwrap();
+        assert_eq!(t.wire["nodes"][1]["a"], json!(["scroll_up", "scroll_down"]));
+        assert_eq!(t.wire["nodes"][1]["sd"], "4 pages");
+    }
+
+    #[test]
+    fn a_list_that_fits_has_no_scroll_ways_and_a_carousel_scrolls_sideways() {
+        let nodes = vec![
+            app(),
+            node(0, 26, "", [0.0, 0.0, 400.0, 800.0]),
+            node(1, 9, "Row", [0.0, 100.0, 400.0, 52.0]),
+            node(0, 46, "", [0.0, 300.0, 400.0, 100.0]),
+            node(3, 9, "Card", [300.0, 300.0, 200.0, 100.0]),
+        ];
+        let t = translate(&read("a.b", nodes)).unwrap();
+        assert!(t.wire["nodes"][1].get("sd").is_none());
+        assert!(t.wire["nodes"][1]["a"].is_null());
+        assert_eq!(t.wire["nodes"][3]["a"], json!(["scroll_right"]));
     }
 
     #[test]

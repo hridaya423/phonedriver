@@ -9827,3 +9827,32 @@ The guest was left as found: the form's Chrome history entry removed, Settings s
 
 **Not covered.** No physical phone was touched. `set --persona` fills only the fields on screen. A testbed screen reached by a link is not restored when the app is started from its launcher, so a `kill` there fails the next step; that is the testbed's behaviour, and the proof of `kill` ran on its first screen. `--persona` and `--invariant` are command line only, not MCP arguments.
 
+
+## Wave 4D: runner-less Simulator typing and lists, CMIO capture helper (D1155 to D1158, 2026-12-04)
+
+**Done.** `ios-runner/SimIO/simio.m` gains `keys` (HID keyboard with Shift and Command, a hardware keyboard attached for the call) and reads attribute 127 (a scroll view's content size). `crates/ios/src/simio.rs` maps text and keys to usages (`keys_for`, `key_for`); `device.rs` sends `text`, `key` and `open http(s)` there on a Simulator simio serves whose runner is not running, and waits for the software keyboard to come back. `simtree.rs` keeps a list cut off by the screen's edge on simio with `scroll_up/down/left/right` and `N pages`, and nests a search field's Dictate button as XCUI does. New `ios-runner/CMIO/cmio.m` and `crates/ios/src/cmio.rs` (record protocol, UDID and name matching, compile-once cache, `Unsupported` off a Mac), wired into a physical iPhone's `screenshot` behind `PHONEDRIVER_IOS_CMIO=1`.
+
+**Live on the Mac mini** (a new `pd-w4d-spike` iPhone 17 Pro Simulator, iOS 26.5, deleted afterwards; debug build; a fresh daemon each run; "runner" counts `xcodebuild` and `PhonedriverRunner` processes for that Simulator after each step):
+
+| step | simio (this change) | `PHONEDRIVER_SIM_RUNNER=1` |
+|---|---|---|
+| `launch com.apple.Preferences` | 3,196 ms | 5,358 ms (runner started at connect) |
+| `snapshot` | 44 | 74 |
+| `scroll down` / `scroll up` | 733 / 1,176 | 786 / 929 |
+| `tap 200,822` (search field) | 1,691 | 1,660 |
+| `type "Wi-Fi Gary@Mail.com x1!"` | 4,084, `verified` | 1,218, `verified` |
+| `press enter` | 616 | 735 |
+| `clear @e14` | 1,177, `verified` | 1,604 |
+| `type "General"` | 2,126, `verified` | 824 |
+| `screenshot` | 45 | 144 |
+| runner processes | 0 at every step | 2 from `launch` |
+
+`daemon.log` stayed empty in the simio run (no hand-over to XCTest). Before the simtree change the same `launch` took 14,657 ms because Settings' list handed the reads over (`an element is cut off by the screen's edge`) and started the runner. The screenshot after `type "General"` shows the field and the software keyboard (viewed). The trace of the 23-character `type` puts 3,509 ms in `text`: the daemon types in 16-character runs and each waits ~1.1 s for the keyboard to come back.
+
+**How the keyboard was made exact** (simio driven directly from Python on the same Simulator, field value read back through `tree`): unpaced and without a hardware keyboard Shift was lost (`wi-fi gary2mail.com x11`); with one attached the first Shift was dropped (`wi-Fi …`); detaching at once lost the last key (`x1` for `x1!`); with a bare Shift first and 100 ms before detaching, 12 of 12 exact over four strings with capitals and symbols, 427 to 781 ms each. The software keyboard came back 1,037 to 1,126 ms after detaching (3 runs). `AutomaticMinimizationEnabled=NO` did not keep it up.
+
+**CMIO helper on the mini** (no iPhone attached; none touched): `xcrun clang -Wall` builds it with no warning; `cmio list 2000` → `J {"devices":[],"ok":true}` in 2.46 s; `cmio capture nope png 1` over ssh → `{"code":"permission",…}`; bad arguments → the usage record. `cargo test -p phonedriver-ios --lib -- --ignored the_helper_compiles` → `capture devices: 0`, 1 passed.
+
+**Checks.** Mac mini: `cargo clippy --locked --workspace --all-targets -- -D warnings` and `-p phonedriver --no-default-features` clean; `cargo test --locked --workspace`: 1737 + 485 + 447 + 422 + 262 + 43 + 39 + 33 + 10 + 9 + 7 passed, 0 failed. `cargo fmt --all --check` and `node packaging/sdk/generate.mjs --check` clean on the MacBook; `SKILL.md` untouched. win-pc (slug `w4d`): the first clippy run failed on `cmio::hash` and `cmio::answered`, which only macOS uses (now `allow(dead_code)` off a Mac); then `cargo fmt --all --check`, both clippy runs with `-D warnings` clean, and `cargo test --locked --workspace --no-fail-fast`: 1714 + 485 + 439 + 387 + 257 + 42 + 35 + 29 + 10 + 9 + 7 passed, 0 failed, `cmio::tests::off_a_mac_the_capture_is_unsupported` among them. `~/pd-v2/w4d/target`, `.home` and the spike folder were deleted on the mini.
+
+**Not covered.** No physical device was touched, so `PHONEDRIVER_IOS_CMIO=1` has never captured a phone; it stays off by default (D1158). After phonedriver types on a Simulator its hardware keyboard is detached, whatever Simulator.app had set. Text with quotes, `--`, characters a US keyboard lacks or over 200 characters still starts the runner, as does `tap` on text off screen in a list (D312), several fingers, a turned screen and web content.

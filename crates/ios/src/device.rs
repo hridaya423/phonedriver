@@ -249,8 +249,9 @@ where
 const AX_TURNED_ON_WAIT: Duration = Duration::from_secs(3);
 /// Characters per second for paste mode. A synthesized Cmd+V does not paste text another app put on the
 /// pasteboard (observed on the iOS 26.5 Simulator), so paste types through the runner's text input at a speed
-/// that still entered 102 mixed characters exactly in 267 ms; keys mode types at the runner's default 60. Not through
-/// the Simulator's HID keys: those lost shift and took smart punctuation where the runner's text was exact (D93).
+/// that still entered 102 mixed characters exactly in 267 ms; keys mode types at the runner's default 60. A Simulator
+/// whose runner is not started types through simio's HID keys instead, paced so Shift holds, where no smart
+/// punctuation can change the text (D93, D1155).
 const PASTE_SPEED: u32 = 5000;
 
 /// The runner requests that enter `t`. The first modified key after an app starts is dropped (iOS 26.5), so a bare
@@ -279,6 +280,12 @@ fn typed(t: &TextInput) -> Result<Vec<serde_json::Value>> {
         }
     })
 }
+
+/// The software keyboard goes while simio's hardware keyboard is attached and comes back 1.04 to 1.13 s after it is
+/// detached (3 of 3, iPhone 17 Pro Simulator, iOS 26.5), so keys typed into a focused field wait for it, as the
+/// runner's typing leaves it up (decision D1155).
+const KEYBOARD_BACK_WAIT: Duration = Duration::from_secs(2);
+const KEYBOARD_BACK_POLL: Duration = Duration::from_millis(100);
 
 /// `1` types a Simulator's secrets as keys, as any text, instead of setting them on their field: for a web page's
 /// field, which cannot be set. Keys can reach an app that comes up while they are sent (decision D625).
@@ -408,6 +415,10 @@ pub struct IosDevice {
     info: DeviceInfo,
     /// A Simulator's device type, for a report; its name is its owner's.
     shared_model: Option<String>,
+    /// The device's own name, which its QuickTime capture device carries (decision D1158).
+    capture_name: Option<String>,
+    /// A physical iPhone's QuickTime capture: unset until a screenshot asks for it, `None` once it could not start.
+    capture: tokio::sync::Mutex<Option<Option<crate::cmio::Capture>>>,
     screen: Mutex<Size>,
     udid: String,
     runner: Arc<Lazy>,
@@ -735,6 +746,7 @@ impl IosDevice {
     /// port over the cable or the network.
     pub async fn connect_physical(
         device: &crate::transport::Attached,
+        name: &str,
         model: &str,
         team: &str,
         home: &Path,
@@ -750,13 +762,14 @@ impl IosDevice {
             Link::Usb { .. } => Host::Cable(provider),
             Link::Network { .. } => Host::Network,
         };
-        IosDevice::physical(host, id, &device.udid, model, home, runner)
+        IosDevice::physical(host, id, &device.udid, name, model, home, runner)
     }
 
     /// A device whose runner the person installed, started without Xcode (architecture 7.3): on the cable, or over
     /// Wi-Fi through the remote pairing `phonedriver wifi on` made (decision D103).
     pub async fn connect_installed(
         device: &crate::transport::Attached,
+        name: &str,
         model: &str,
         home: &Path,
     ) -> Result<IosDevice> {
@@ -768,19 +781,20 @@ impl IosDevice {
             Services::Lockdown(provider) => Host::Cable(provider),
             Services::Tunnel(tunnel) => Host::Tunnel(tunnel),
         };
-        IosDevice::physical(host, id, &device.udid, model, home, runner)
+        IosDevice::physical(host, id, &device.udid, name, model, home, runner)
     }
 
     fn physical(
         host: Host,
         id: String,
         udid: &str,
+        name: &str,
         model: &str,
         home: &Path,
         runner: Runner,
     ) -> Result<IosDevice> {
         let hello = runner.hello.clone();
-        IosDevice::assemble(Parts {
+        let mut device = IosDevice::assemble(Parts {
             host,
             id,
             udid: udid.to_string(),
@@ -799,7 +813,9 @@ impl IosDevice {
             ready_wait: Duration::ZERO,
             accessibility: None,
             home_indicator: None,
-        })
+        })?;
+        device.capture_name = Some(name.to_string());
+        Ok(device)
     }
 
     fn assemble(parts: Parts) -> Result<IosDevice> {
@@ -851,6 +867,8 @@ impl IosDevice {
         ));
         Ok(IosDevice {
             shared_model: None,
+            capture_name: None,
+            capture: Default::default(),
             host,
             info: DeviceInfo {
                 id,
@@ -1059,6 +1077,97 @@ impl IosDevice {
     /// `landed` before an input that goes past the runner: a tap XCTest failed is this input's error.
     async fn landed_to_act(&self) -> Result<()> {
         self.landed().await.map_err(before_this)
+    }
+
+    /// A screenshot through the phone's QuickTime capture, when it is asked for and works (decision D1158); `None`
+    /// sends the screenshot to the runner. A capture that cannot start or fails is not tried again this session, and
+    /// why goes to the daemon's log once.
+    async fn captured(&self) -> Option<Image> {
+        if !matches!(self.host, Host::Cable(_))
+            || !crate::cmio::wanted(
+                &self.info.os,
+                std::env::var(crate::cmio::ENV).ok().as_deref(),
+            )
+        {
+            return None;
+        }
+        let mut slot = self.capture.lock().await;
+        if slot.is_none() {
+            let started = async {
+                let devices = crate::cmio::list(&self.runner.home).await?;
+                let device = crate::cmio::pick(&devices, &self.udid, self.capture_name.as_deref())
+                    .ok_or_else(|| Error::Transport {
+                        detail: format!(
+                            "none of the {} QuickTime capture devices is this phone",
+                            devices.len()
+                        ),
+                    })?;
+                crate::cmio::Capture::start(&self.runner.home, &device.id, 1.0 / self.info.density)
+                    .await
+            }
+            .await;
+            *slot = Some(
+                started
+                    .map_err(|e| eprintln!("{} is captured through XCTest: {e}", self.info.id))
+                    .ok(),
+            );
+        }
+        let capture = slot.as_mut()?.as_mut()?;
+        match capture.png().await {
+            Ok(bytes) => {
+                let (width, height) = phonedriver_core::device::png_size(&bytes)?;
+                Some(Image {
+                    width,
+                    height,
+                    format: ImageFormat::Png,
+                    bytes,
+                })
+            }
+            Err(e) => {
+                eprintln!("{}'s QuickTime capture stopped: {e}", self.info.id);
+                *slot = Some(None);
+                None
+            }
+        }
+    }
+
+    /// simio's HID keyboard, on a Simulator whose reads and touches it serves (decision D1155): text and keys go
+    /// there and the runner is not started for them. `PHONEDRIVER_SIM_RUNNER=1` and `PHONEDRIVER_SIM_HID=0` send them to
+    /// the runner as before.
+    /// A runner that already runs types 102 characters in 267 ms and leaves the keyboard up, so it keeps the text.
+    fn keyboard(&self) -> Option<&Arc<tokio::sync::Mutex<SimIo>>> {
+        self.simio
+            .as_ref()
+            .filter(|_| self.reads.direct && self.reads.hid && self.runner.peek().is_none())
+    }
+
+    async fn press_keys(
+        &self,
+        simio: &tokio::sync::Mutex<SimIo>,
+        keys: &[crate::simio::HidKey],
+    ) -> Result<()> {
+        let _busy = Busy::new(&self.activity);
+        self.landed_to_act().await?;
+        let mut io = simio.lock().await;
+        let keyboard_was_up = io
+            .tree()
+            .await
+            .is_ok_and(|read| simtree::keyboard_settled(&read) == Some(true));
+        if let Err(e) = io.keys(keys).await {
+            return Err(self.gone_if_shut_down(e).await);
+        }
+        if keyboard_was_up {
+            let until = Instant::now() + KEYBOARD_BACK_WAIT;
+            while Instant::now() < until
+                && io
+                    .tree()
+                    .await
+                    .is_ok_and(|read| simtree::keyboard_settled(&read).is_none())
+            {
+                tokio::time::sleep(KEYBOARD_BACK_POLL).await;
+            }
+        }
+        Ok(())
     }
 
     /// One finger on an upright screen goes through simio, once no banner covers where it starts; the rest goes to
@@ -1831,6 +1940,9 @@ impl DeviceScreen for IosDevice {
                 bytes,
             });
         }
+        if let Some(shot) = self.captured().await {
+            return Ok(shot);
+        }
         let reply = self
             .request(
                 Op::Screenshot,
@@ -1911,6 +2023,9 @@ impl DeviceInput for IosDevice {
         self.play(g, true).await
     }
     async fn key(&self, k: Key) -> Result<()> {
+        if let Some(simio) = self.keyboard() {
+            return self.press_keys(simio, &[crate::simio::key_for(k)]).await;
+        }
         let req = match k {
             Key::Enter => json!({"op": "type", "text": "\n"}),
             // XCTest's delete key, sent as a key, hid the keyboard and erased nothing (iOS 26.5, decision D675).
@@ -2002,6 +2117,9 @@ impl DeviceInput for IosDevice {
         }
     }
     async fn text(&self, t: TextInput) -> Result<()> {
+        if let (Some(simio), Some(keys)) = (self.keyboard(), crate::simio::keys_for(&t)) {
+            return self.press_keys(simio, &keys).await;
+        }
         for request in typed(&t)? {
             self.input(Op::Text, request).await?;
         }
@@ -2060,6 +2178,16 @@ impl DeviceApps for IosDevice {
                     phonedriver_core::device::HOST_SHELL
                 ),
             });
+        }
+        // `simctl openurl` raises a confirmation for a custom scheme and none for a web address (iOS 26.5).
+        if matches!(self.host, Host::Simulator)
+            && self.reads.direct
+            && map::url_handler(&url.0, true).is_some()
+        {
+            simctl(&["openurl", &self.udid, &url.0])
+                .await
+                .map_err(|e| map::unhandled_url(e, &url.0))?;
+            return Ok(map::url_handler(&url.0, true));
         }
         self.input(Op::OpenUrl, json!({"op": "open_url", "url": url.0}))
             .await
@@ -3516,6 +3644,132 @@ done
         assert_eq!(read["nodes"][1]["text"], "Settings");
     }
 
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn text_and_keys_on_a_simulator_simio_serves_go_to_its_keyboard_and_start_no_runner() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  printf '%s\n' "$line" | sed -E 's/.*"op":"([a-z_]+)".*/\1/' >> "$(dirname "$0")/ops"
+  echo "{\"id\":$id,\"ok\":true}"
+done
+"#,
+        );
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-KEYS".into(),
+            udid: "U-KEYS".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-KEYS", home.path()),
+            simio: Some(SimIo::start(home.path(), "U-KEYS").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        device
+            .text(TextInput::Keystrokes("Gary@Mail.com".into()))
+            .await
+            .unwrap();
+        device
+            .text(TextInput::PasteSecret("hunter2".into()))
+            .await
+            .unwrap();
+        device.key(Key::Enter).await.unwrap();
+        let ops = std::fs::read_dir(home.path().join("simio"))
+            .unwrap()
+            .map(|dir| std::fs::read_to_string(dir.unwrap().path().join("ops")).unwrap())
+            .next()
+            .unwrap();
+        assert_eq!(
+            ops.lines().collect::<Vec<_>>(),
+            ["tree", "keys", "tree", "keys", "tree", "keys"]
+        );
+        assert!(
+            device.runner.cell.lock().await.is_none(),
+            "no runner started"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn keys_typed_into_a_focused_field_wait_for_its_keyboard_to_come_back() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+keys=$(for i in $(seq 10); do printf ',{"t":20,"f":0}'; done)
+typed=0; reads=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  case "$line" in
+    *'"op":"keys"'*) typed=1; echo "{\"id\":$id,\"ok\":true}";;
+    *)
+      if [ $typed = 1 ]; then reads=$((reads+1)); echo $reads > "$(dirname "$0")/reads"; fi
+      if [ $typed = 1 ] && [ $reads -lt 3 ]; then shown=""; else shown="$keys"; fi
+      echo "{\"id\":$id,\"ok\":true,\"nodes\":[{\"t\":49,\"f\":1}$shown]}";;
+  esac
+done
+"#,
+        );
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-BACK".into(),
+            udid: "U-BACK".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-BACK", home.path()),
+            simio: Some(SimIo::start(home.path(), "U-BACK").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        let began = Instant::now();
+        device
+            .text(TextInput::Keystrokes("ok".into()))
+            .await
+            .unwrap();
+        let reads = std::fs::read_dir(home.path().join("simio"))
+            .unwrap()
+            .map(|dir| std::fs::read_to_string(dir.unwrap().path().join("reads")).unwrap())
+            .next()
+            .unwrap();
+        assert_eq!(reads.trim(), "3", "read until the keys came back");
+        assert!(began.elapsed() < KEYBOARD_BACK_WAIT);
+    }
+
+    #[test]
+    fn a_keyboard_is_settled_once_its_keys_show_or_nothing_holds_the_focus() {
+        let keys: Vec<Value> = (0..10).map(|_| json!({"t": 20, "f": 0})).collect();
+        let read = |focused: bool, with_keys: bool| {
+            let mut nodes = vec![json!({"t": 49, "f": focused})];
+            if with_keys {
+                nodes.extend(keys.clone());
+            }
+            json!({ "nodes": nodes })
+        };
+        assert_eq!(simtree::keyboard_settled(&read(true, true)), Some(true));
+        assert_eq!(simtree::keyboard_settled(&read(true, false)), None);
+        assert_eq!(simtree::keyboard_settled(&read(false, false)), Some(false));
+    }
+
     /// A SwiftUI keyboard toolbar was listed without its `Done` from 0.39 to 0.49 s after the tap that raised a
     /// number pad, and the read took that for a gap and left the session to XCTest (iOS 27.0, decision D945).
     #[cfg(target_os = "macos")]
@@ -4589,7 +4843,15 @@ done
             let received = fake::runner(&token, udid, name, None).await;
             let runner = Runner::start(udid, home.path()).await.unwrap();
             let id = format!("ios:{udid}");
-            let phone = IosDevice::physical(Host::Network, id, udid, "iPhone", home.path(), runner);
+            let phone = IosDevice::physical(
+                Host::Network,
+                id,
+                udid,
+                "Test iPhone",
+                "iPhone",
+                home.path(),
+                runner,
+            );
             (phone.unwrap(), received, home)
         }
 
