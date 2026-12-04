@@ -10000,3 +10000,41 @@ All Wave 1, Wave 2A/2B, Wave 3A–3D, and Wave 4A–4D branches are merged into 
 **Green.** win-pc: `cargo clippy --workspace --all-targets -- -D warnings` exit 0; `cargo test -p phonedriver --lib` 457 passed, 1 ignored; `cargo test -p phonedriver --test all -- mcp cli guard` 330 passed, 3 ignored; `cargo build -p phonedriver --bin phonedriver && node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver.exe` exit 0; `target/` removed afterwards. Local: `cargo fmt --all --check` clean; `cmp SKILL.md packaging/plugin/skills/phonedriver/SKILL.md` exit 0 (4,638 bytes); `node --test packaging/test/*.test.js` 18/18; `node --test packaging/sdk/test/check-tools.test.mjs` 5/5.
 
 **Not done.** No device or emulator touched; all MCP tests run on fake devices.
+
+## 2026-12-04: Wave 5D developer UX (D1176-D1180), branch t3/w5d-developer-ux-live-dev
+
+**Changed.**
+- Scenes (D1176, D1177): `within_ms` caps the wait's `timeout_ms`; a `together` block connects every person first, passes one barrier, then starts the clock; `app` and `screenshot` run in blocks, and a test now holds a `launch` in one.
+- `live` (D1178): the key of a `--port` survives a restart; late pictures are dropped; a decoder error or backlog asks for a keyframe; replies go ahead of video; devices without video are pictured every 175 ms with a `snapshot` badge; no Mac notification from an SSH daemon, and a one-time `terminal-notifier` hint.
+- `matrix --on` (D1179): one shared queue; a device that fails costs only its own runs and the exit is 1.
+- `bug` and `dev` (D1180): `bug --video x.mp4|x.h264`, a warning in the HTML for calls before the video, a true empty message; `dev` watches with `notify` 9.0.0, finds `.dart_tool/phonedriver.vm`, and hot reloads Flutter and Metro without the `android` feature.
+- Outside the wave's file list, for these fixes: `commands/verb_fields.rs` (the `--video` flag), `why/page.html` (the warning), `packaging/test/live-screen.test.js` and `why-page.test.js` (new). `Cargo.lock` gains `notify` and moves four existing crates to the `windows-sys` and `getrandom` versions already in the tree.
+
+**Red, then green.** Tests before code, win-pc `--test all -- scenes:: live:: matrix_conditions:: replay::bug dev::dev_finds dev::dev_lists`: 44 passed, 11 failed. Two of those tests used fakes with no screen capture, and the touches test first passed on the old code; all were corrected and run again with the old `live/mod.rs`, `ws.rs`, `video.rs`, `scene.rs` and `replay.rs` put back: 4 of 4 failed (`never.steps took 20.57 s`, `0 of 150 touches were answered`, no `mode` message, `a together block ... has a screenshot step`), and with the new files 4 of 4 passed. The two page tests in `packaging/test` failed before the page changes.
+
+**Whole runs, win-pc.** `cargo clippy --locked --workspace --all-targets -- -D warnings` and `--no-default-features` clean; `-p phonedriver --lib` 449 passed (1 ignored); `-p phonedriver --test all` 1759 passed (68 ignored); with `--no-default-features`, `--lib dev::` 9 and `--test all -- dev::` 27 passed; `generate.mjs --check` exit 0. MacBook: `cargo fmt --all --check` clean, `node --test packaging/test/*.test.js` 22 passed, no `target/`.
+
+**Mac mini.** The whole run did not happen: its disk had about 200 MB free with no build running, and every compile failed with `No space left on device`. Instead the watcher code cut from `dev.rs` was built there as a throwaway crate with `notify` 9.0.0 (`macos_fsevent`) on FSEvents: `system watch: true`; `idle 3 s: returned false · listings 1`; `.git write and a read: returned false · listings 1`; `save: seen 922 ms after the write · listings 4`; clippy exit 0. The crate and `~/pd-v2/w5d` were removed there, and `target/` on win-pc.
+
+**Looked at.** Both pages rendered in headless Chrome with made-up data: the `snapshot` badge sits bottom right of the screen; the `bug` page marks the two early calls with ∅ under the warning.
+
+**Not covered.** The rest of the workspace was not compiled or tested on macOS or Linux, so the owner-only mode of `run/live-N.key` was not checked on a Unix. No emulator, Simulator or physical device was driven: the pictures-per-second of a real Simulator, a real `flutter run` or Metro against the moved clients, and a real browser's `VideoDecoder` error were not seen. `docs/reference.md`, `SKILL.md` and `CHANGELOG.md` do not yet name `bug --video` or the new block steps.
+
+## 2026-12-04: Wave 5D review fixes (D1178-D1180 amended), branch t3/w5d-developer-ux-live-dev
+
+**Changed.**
+- B1, `live` page: a screen's first burst (the units since the last keyframe, flagged `RESET`) is never judged as lag. The catch-up ends when the decoder's queue, having grown past 4, drains back to 4, or at the next keyframe. After that, more than 24 queued drops deltas until the next keyframe and asks for nothing. Only a `VideoDecoder` error sends `keyframe`. Server: at most one restart a device every 2 s whatever the page sends (`Screens::keyframe`), and stream numbers skip the ones still held (`Screens::number`).
+- SF1: a restart reuses the `attach` the screen was viewed with.
+- SF2: pictures of a device without video come every 250 ms at most, `max(250 ms, 2 × screenshot time)` from the start of one to the next, and none is taken while 2 wait for the watcher (`picture_gap`, `PICTURES_QUEUED`).
+- SF3: under `auto`, the VM service in `.dart_tool/phonedriver.vm` is asked first; when nothing answers, hot reload is off with a note and `dev` builds or installs as without it (`answering`).
+- SF5: the watch is set up in `spawn_blocking`. `.git`, `node_modules`, `target`, `build`, `.dart_tool`, `Pods`, `.gradle` and `DerivedData` are not watched (`watch_plan`: clean trees get one recursive watch, a folder holding one of those is watched alone and its other folders on their own; a folder made later in one watched alone is added on the next change). Ignored names are matched only below the root.
+- SF6/SF7: `bug --video` that writes no file exits 1, with `video_error` under `--json`; the report is still written. The two `u64` subtractions saturate.
+- SF8: under `--on`, a device that refuses `--network` is lost, not the whole matrix. Results are kept as each run ends, and a worker that panics is named by its device.
+- Nits: `.catch` on `createImageBitmap`; `mode` counts only for the screen it names (`screenMode`); `replay` uses `assert`'s `WAIT` (`ASSERT_WAIT`).
+- The JS tests are in `packaging/test/live-screen.test.js` (the screen part of the page), not `live-page.test.js` (the connection part).
+
+**Red, then green.** `live-screen.test.js` against the old page: 4 of the 4 new tests failed; against the new page, 6 of 6 passed. win-pc with the old `live/mod.rs` and `matrix.rs`: `keyframes_asked_in_a_loop_restart_the_screen_once` failed (`left: 6, right: 2`), and `a_device_of_on_that_cannot_shape_the_network_costs_only_its_own_runs` failed (`no run started: ... fake:2 said: ...`). With the new files, both passed.
+
+**Runs.** MacBook: `cargo fmt --all --check` clean; `node --test packaging/test/*.test.*` 25 passed. win-pc: `cargo clippy --workspace --all-targets -- -D warnings` and `--no-default-features` clean; `cargo test -p phonedriver --lib` 454 passed (1 ignored); `--test all -- scenes:: matrix_conditions:: replay:: live:: dev:: bug::` 160 passed.
+
+**Not covered.** No device, Simulator or real browser `VideoDecoder` was driven. The catch-up rule was checked only against a fake decoder's queue sizes. The watch plan was unit tested on a tree; inotify watch counts on a real RN or Flutter repo were not measured.

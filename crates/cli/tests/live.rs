@@ -686,3 +686,244 @@ async fn the_page_keeps_a_bounded_memory_of_ended_calls_and_backs_off_when_it_re
     assert!(body.contains("const RETRY_MS = [500, 1000, 2000, 5000];"));
     assert!(!body.contains("setTimeout(() => open(token), 1000)"));
 }
+
+fn said(opcode: u8, body: &[u8]) -> Value {
+    if opcode == 1 {
+        serde_json::from_slice(body).unwrap()
+    } else {
+        Value::Null
+    }
+}
+
+async fn view(stream: &mut TcpStream) {
+    assert_eq!(frame(stream).await["kind"], "devices");
+    stream
+        .write_all(&masked_text(
+            &json!({"op": "view", "device": "fake:1"}).to_string(),
+        ))
+        .await
+        .unwrap();
+}
+
+/// A device with no video stream (an iOS Simulator, an iPhone) is shown as pictures several times a second, and the
+/// page is told that this screen is snapshots (decision D1178).
+#[tokio::test]
+async fn a_screen_without_video_is_sent_pictures_several_times_a_second_and_says_so() {
+    let device = phonedriver_core::testing::FakeDevice::new(vec![crate::fakes::tree(&["One"])])
+        .with_screenshot(phonedriver_core::device::Image {
+            width: 1,
+            height: 1,
+            format: phonedriver_core::device::ImageFormat::Png,
+            bytes: vec![0x89, 0x50, 0x4e, 0x47],
+        });
+    let s = served(std::sync::Arc::new(device)).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let addr = page(s.path.clone()).await;
+    let mut stream = upgraded(addr, &token(addr).await).await;
+    view(&mut stream).await;
+    let mut mode = None;
+    let mut pictures = 0;
+    let until = tokio::time::Instant::now() + Duration::from_millis(1600);
+    while let Ok((opcode, body)) = tokio::time::timeout_at(until, any_frame(&mut stream)).await {
+        let told = said(opcode, &body);
+        if told["kind"] == "mode" {
+            assert_eq!(pictures, 0, "the mode comes before the first picture");
+            mode = told["mode"].as_str().map(str::to_string);
+        }
+        if opcode == 2 {
+            pictures += 1;
+        }
+    }
+    assert_eq!(mode.as_deref(), Some("snapshot"));
+    assert!(pictures >= 5, "{pictures} pictures in 1.6 s");
+}
+
+fn busy_stream() -> std::sync::Arc<phonedriver_core::testing::FakeDevice> {
+    std::sync::Arc::new(
+        phonedriver_core::testing::FakeDevice::new(vec![crate::fakes::tree(&["One"])]).streaming(),
+    )
+}
+
+fn feeding(
+    fake: std::sync::Arc<phonedriver_core::testing::FakeDevice>,
+    size: usize,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            fake.send_video(phonedriver_core::device::VideoUnit {
+                pts_us: 1,
+                config: false,
+                keyframe: true,
+                data: vec![7; size],
+            });
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+}
+
+/// A page that reads its screen slowly still gets an answer for every touch it sent: `busy` and `refused` go by a
+/// channel of their own and are never dropped behind video (decision D1178).
+#[tokio::test(flavor = "multi_thread")]
+async fn every_touch_is_answered_while_video_backs_up() {
+    let fake = busy_stream();
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let addr = page(s.path.clone()).await;
+    let mut stream = upgraded(addr, &token(addr).await).await;
+    view(&mut stream).await;
+    let feeder = feeding(fake, 200_000);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    const TOUCHES: usize = 150;
+    for _ in 0..TOUCHES {
+        stream
+            .write_all(&masked_text(
+                &json!({"op": "input", "device": "fake:1", "input": {"kind": "button", "button": "home"}})
+                    .to_string(),
+            ))
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let mut answered = 0;
+    let all = tokio::time::timeout(Duration::from_secs(30), async {
+        while answered < TOUCHES {
+            let (opcode, body) = any_frame(&mut stream).await;
+            let kind = said(opcode, &body)["kind"].as_str().map(str::to_string);
+            if matches!(kind.as_deref(), Some("busy" | "refused")) {
+                answered += 1;
+            }
+            if opcode == 2 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    })
+    .await;
+    feeder.abort();
+    assert!(all.is_ok(), "{answered} of {TOUCHES} touches were answered");
+}
+
+/// A page whose decoder broke asks for a keyframe and gets the stream started again (decision D1178).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_asks_for_a_keyframe_gets_the_screen_started_again() {
+    let fake = busy_stream();
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let addr = page(s.path.clone()).await;
+    let mut stream = upgraded(addr, &token(addr).await).await;
+    view(&mut stream).await;
+    let next_screen = async |stream: &mut TcpStream| {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let (opcode, body) = any_frame(stream).await;
+                let told = said(opcode, &body);
+                if told["kind"] == "screen" && told["state"] == "streaming" {
+                    break told["no"].as_u64().unwrap();
+                }
+            }
+        })
+        .await
+        .expect("a screen starts")
+    };
+    let first = next_screen(&mut stream).await;
+    stream
+        .write_all(&masked_text(
+            &json!({"op": "keyframe", "device": "fake:1"}).to_string(),
+        ))
+        .await
+        .unwrap();
+    assert_ne!(next_screen(&mut stream).await, first);
+}
+
+/// A page that asks for keyframes in a loop restarts its screen at most once in two seconds: each restart replays the
+/// units since the last keyframe (decision D1178).
+#[tokio::test(flavor = "multi_thread")]
+async fn keyframes_asked_in_a_loop_restart_the_screen_once() {
+    let fake = busy_stream();
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let addr = page(s.path.clone()).await;
+    let mut stream = upgraded(addr, &token(addr).await).await;
+    view(&mut stream).await;
+    let mut starts = 0;
+    let mut until = tokio::time::Instant::now() + Duration::from_secs(10);
+    for asked in 0..=5 {
+        while let Ok((opcode, body)) = tokio::time::timeout_at(until, any_frame(&mut stream)).await
+        {
+            let told = said(opcode, &body);
+            if told["kind"] == "screen" && told["state"] == "streaming" {
+                starts += 1;
+                if asked == 0 {
+                    break;
+                }
+            }
+        }
+        if asked == 5 {
+            break;
+        }
+        stream
+            .write_all(&masked_text(
+                &json!({"op": "keyframe", "device": "fake:1"}).to_string(),
+            ))
+            .await
+            .unwrap();
+        until = tokio::time::Instant::now() + Duration::from_millis(300);
+    }
+    assert_eq!(starts, 2, "the first view and one restart");
+}
+
+fn live_on(home: &std::path::Path, socket: &std::path::Path, port: u16) -> String {
+    use std::io::BufRead;
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("phonedriver"))
+        .args(["live", "--port", &port.to_string()])
+        .env("PHONEDRIVER_HOME", home)
+        .env("PHONEDRIVER_SOCKET", socket)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    line.split_whitespace()
+        .find(|w| w.starts_with("http://"))
+        .unwrap_or_else(|| panic!("no address in {line:?}"))
+        .to_string()
+}
+
+/// With `--port`, a restarted `live` takes the same key, so a page left open comes back by itself; without it every
+/// run has a new one (decision D1178).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_page_on_a_given_port_keeps_its_key_across_restarts() {
+    let s = served(fake(&["One"])).await;
+    let home = tempfile::tempdir().unwrap();
+    let port = {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        free.local_addr().unwrap().port()
+    };
+    let socket = s.path.clone();
+    let at = home.path().to_path_buf();
+    let (one, two, other) = tokio::task::spawn_blocking(move || {
+        (
+            live_on(&at, &socket, port),
+            live_on(&at, &socket, port),
+            live_on(&at, &socket, 0),
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(one, two);
+    assert_ne!(one.split("#k=").nth(1), other.split("#k=").nth(1));
+    let key = home.path().join("run").join(format!("live-{port}.key"));
+    assert_eq!(
+        std::fs::read_to_string(&key).unwrap().trim(),
+        one.split("#k=").nth(1).unwrap()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&key).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}

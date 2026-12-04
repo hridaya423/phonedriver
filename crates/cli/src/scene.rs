@@ -14,9 +14,18 @@ pub(crate) const WHO: &str = "as";
 pub(crate) const TOGETHER: &str = "together";
 
 /// What a step of a `together` block may do: each runs on a connection of its own, and none of these needs the
-/// replay's own state (an install path, the camera's feed, a screenshot folder, the files folder, a person).
-const AT_ONCE: [&str; 8] = [
-    "act", "wait", "check", "assert", "shell", "setting", "location", "network",
+/// replay's own state (the camera's feed, a screenshot folder, the files folder, a person). A `launch` is an `act`.
+const AT_ONCE: [&str; 10] = [
+    "act",
+    "wait",
+    "check",
+    "assert",
+    "shell",
+    "setting",
+    "location",
+    "network",
+    "app",
+    "screenshot",
 ];
 
 /// The field of a wait, check or assert that bounds how long after the step before it what it waits for may come

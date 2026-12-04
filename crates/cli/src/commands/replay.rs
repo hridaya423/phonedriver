@@ -375,6 +375,7 @@ impl Replay {
                 )
             }
             "shot" => format!("shot \"{}\"", params["name"].as_str().unwrap_or_default()),
+            "screenshot" => "screenshot".into(),
             method => format!("{method} {params}"),
         }
     }
@@ -387,9 +388,12 @@ impl Replay {
         last: usize,
         with: &(dyn Fn(&Value, Value) -> Value + Sync),
     ) -> Result<(), Failure> {
-        let steps = &self.steps[self.from - 1..last];
+        let steps: Vec<&Value> = self.steps[self.from - 1..last]
+            .iter()
+            .flat_map(crate::scene::each)
+            .collect();
         let mut taken = std::collections::BTreeSet::new();
-        for step in steps {
+        for step in &steps {
             let who = step[crate::scene::WHO].as_str();
             if !taken.insert(who) {
                 continue;
@@ -536,22 +540,21 @@ impl Replay {
         Ok(r)
     }
 
-    /// One step of a `together` block, on a connection of its own beside `client` so that it runs beside the others
-    /// (decision D1141): its answer, the milliseconds from `since` to it, and the secrets it typed. It is not healed or
-    /// tapped again.
+    /// One step of a `together` block, on its own connection `client`, started when every step of the block has one
+    /// (decision D1141): its answer, the milliseconds from that start to it, and the secrets it typed. It is not
+    /// healed or tapped again.
     async fn branch(
-        client: &Client,
+        &self,
+        mut client: Client,
         step: &Value,
         act: impl Fn(Value) -> Value + Sync,
         with: impl Fn(Value) -> Value + Sync,
-        since: std::time::Instant,
+        start: &tokio::sync::Barrier,
         any_field: bool,
     ) -> (Result<Value, Failure>, u64, Vec<String>) {
         let mut typed = Vec::new();
-        let mut client = match client.beside().await {
-            Ok(c) => c,
-            Err(f) => return (Err(f), 0, typed),
-        };
+        start.wait().await;
+        let since = std::time::Instant::now();
         let outcome = match step["method"].as_str() {
             Some("act") => match with_secret(&step["params"]["action"]) {
                 Ok((action, secret)) => {
@@ -570,7 +573,12 @@ impl Replay {
                 }
                 Err(why) => Err(refused(&why.message())),
             },
-            Some(method) => client.call(method, with(own_params(&step["params"]))).await,
+            Some("app") => match from_here(own_params(&step["params"]), self.folder.as_deref()) {
+                Ok(params) => client.call("app", with(params)).await,
+                Err(e) => Err(e),
+            },
+            Some("screenshot") => picture(&mut client, with(own_params(&step["params"]))).await,
+            Some(method) => client.call(method, with(bounded(step, since))).await,
             None => Err(refused("this is not a step this version can run")),
         };
         (outcome, since.elapsed().as_millis() as u64, typed)
@@ -744,9 +752,35 @@ impl Replay {
             if let Some(block) = step[crate::scene::TOGETHER].as_array() {
                 crate::client::doing(format!("step {} of {total}", i + 1));
                 let beside: &Client = client;
-                let ran = at_once(block.iter().map(|inner| {
-                    Replay::branch(
-                        beside,
+                let mut connections = Vec::new();
+                let mut unconnected = Vec::new();
+                for (inner, made) in block
+                    .iter()
+                    .zip(at_once(block.iter().map(|_| beside.beside())).await)
+                {
+                    match made {
+                        Ok(c) => connections.push(c),
+                        Err(failure) => unconnected.push((inner, failure)),
+                    }
+                }
+                if let Some((first, failure)) = together_failed(unconnected) {
+                    return Err(self
+                        .stopped(
+                            client,
+                            &|params| on(first, with(params)),
+                            i + 1,
+                            &done,
+                            failure,
+                            None,
+                            &typed,
+                        )
+                        .await);
+                }
+                let start = tokio::sync::Barrier::new(block.len());
+                let since = std::time::Instant::now();
+                let ran = at_once(block.iter().zip(connections).map(|(inner, connection)| {
+                    self.branch(
+                        connection,
                         inner,
                         |action| {
                             let mut params = on(inner, act(action));
@@ -756,7 +790,7 @@ impl Replay {
                             params
                         },
                         |params| on(inner, with(params)),
-                        since,
+                        &start,
                         any_field,
                     )
                 }))
@@ -771,11 +805,7 @@ impl Replay {
                 let mut crash = None;
                 for (inner, (outcome, ms, secret)) in block.iter().zip(ran) {
                     typed.extend(secret);
-                    let mut timed = None;
-                    let outcome = outcome.and_then(|r| {
-                        timed = in_time(inner, ms)?;
-                        Ok(r)
-                    });
+                    let (outcome, timed) = in_time(inner, ms, outcome);
                     let crashed = outcome
                         .as_ref()
                         .ok()
@@ -1006,7 +1036,7 @@ impl Replay {
                     )))
                 }
                 (None, Some("assert")) => {
-                    let mut params = own_params(&step["params"]);
+                    let mut params = bounded(step, since);
                     let folder = std::path::Path::new(&self.file)
                         .parent()
                         .unwrap_or(std::path::Path::new(""));
@@ -1024,7 +1054,10 @@ impl Replay {
                     Some(
                         method @ ("wait" | "check" | "shell" | "setting" | "location" | "network"),
                     ),
-                ) => client.call(method, with(own_params(&step["params"]))).await,
+                ) => client.call(method, with(bounded(step, since))).await,
+                (None, Some("screenshot")) => {
+                    picture(client, with(own_params(&step["params"]))).await
+                }
                 (None, Some("app")) => {
                     match from_here(own_params(&step["params"]), self.folder.as_deref()) {
                         Ok(params) => client.call("app", with(params)).await,
@@ -1069,11 +1102,7 @@ impl Replay {
                 _ => Err(refused("this is not a step this version can run")),
             };
             let ms = since.elapsed().as_millis() as u64;
-            let mut timed = None;
-            let outcome = outcome.and_then(|r| {
-                timed = in_time(step, ms)?;
-                Ok(r)
-            });
+            let (outcome, timed) = in_time(step, ms, outcome);
             let crashed = outcome
                 .as_ref()
                 .ok()
@@ -1574,18 +1603,70 @@ fn together_failed(failures: Vec<(&Value, Failure)>) -> Option<(&Value, Failure)
     Some((first, failure))
 }
 
-/// `ms`, a step's milliseconds from the start of its line, against its `within_ms`, and that budget; a refusal when
-/// what the step waited for came later than that (decision D1142).
-fn in_time(step: &Value, ms: u64) -> Result<Option<(u64, u64)>, Failure> {
+/// How long past its `within_ms` a wait is still read, so that something that came right at the budget is seen and
+/// measured rather than cut off by the clock's grain.
+const WITHIN_SLACK_MS: u64 = 50;
+
+/// The step's own parameters, with the timeout of a wait or assert that has `within_ms` cut to what is left of that
+/// budget since `since`, so that what never comes fails at the budget (decision D1176).
+fn bounded(step: &Value, since: std::time::Instant) -> Value {
+    let mut params = own_params(&step["params"]);
     let Some(within) = step[crate::scene::WITHIN].as_u64() else {
-        return Ok(None);
+        return params;
     };
-    if ms > within {
-        return Err(refused(&format!(
-            "what it waited for arrived after {ms} ms, over its {within} ms (\"within_ms\"), counted from the end of the step before it"
-        )));
+    let asked = match step["method"].as_str() {
+        Some("wait") if params["condition"]["human"].is_object() => crate::wire::HANDOFF_TIMEOUT_MS,
+        Some("wait") => phonedriver_core::settle::Config::action()
+            .timeout
+            .as_millis() as u64,
+        Some("assert") => crate::daemon::actor::ASSERT_WAIT.as_millis() as u64,
+        _ => return params,
+    };
+    let spent = since.elapsed().as_millis() as u64;
+    let left = within.saturating_add(WITHIN_SLACK_MS).saturating_sub(spent);
+    params["timeout_ms"] = json!(params["timeout_ms"].as_u64().unwrap_or(asked).min(left));
+    params
+}
+
+/// A step's answer and `ms`, its milliseconds from the start of its line, against its `within_ms`: what came later
+/// than that is a refusal, and a wait that gave up at the budget says so (decisions D1142, D1176).
+fn in_time(
+    step: &Value,
+    ms: u64,
+    outcome: Result<Value, Failure>,
+) -> (Result<Value, Failure>, Option<(u64, u64)>) {
+    let Some(within) = step[crate::scene::WITHIN].as_u64() else {
+        return (outcome, None);
+    };
+    let over =
+        format!("over its {within} ms (\"within_ms\"), counted from the end of the step before it");
+    match outcome {
+        Ok(_) if ms > within => (
+            Err(refused(&format!(
+                "what it waited for arrived after {ms} ms, {over}"
+            ))),
+            None,
+        ),
+        Ok(r) => (Ok(r), Some((ms, within))),
+        Err(Failure::Rpc(mut e)) if ms >= within && matches!(e.code, -32013 | -32032) => {
+            e.message = format!("{} · not there after {ms} ms, {over}", e.message);
+            (Err(Failure::Rpc(e)), None)
+        }
+        Err(f) => (Err(f), None),
     }
-    Ok(Some((ms, within)))
+}
+
+/// A `screenshot` step: the daemon keeps the picture and the replay says where.
+async fn picture(client: &mut Client, params: Value) -> Result<Value, Failure> {
+    let mut r = client.call("screenshot", params).await?;
+    let summary = format!(
+        "screenshot {} {}x{}",
+        r["path"].as_str().unwrap_or_default(),
+        r["width"],
+        r["height"]
+    );
+    r["summary"] = json!(summary);
+    Ok(r)
 }
 
 fn timed_note(timed: Option<(u64, u64)>) -> String {

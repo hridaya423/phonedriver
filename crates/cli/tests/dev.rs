@@ -1528,3 +1528,68 @@ async fn dev_refuses_a_vm_service_off_this_machine_and_flutter_reload_without_on
     }
     assert_eq!(installs(&shop.fake), 0);
 }
+
+/// `flutter run --vmservice-out-file=.dart_tool/phonedriver.vm` is found without `--vm-service` (decision D1180).
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_finds_the_vm_service_file_flutter_run_writes_in_a_flutter_project() {
+    let shop = shop();
+    shop.fake.set_tree(page("Shop", &["Cart"]));
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    flutter_project(folder.path());
+    let fake = shop.fake.clone();
+    let (vm, calls) = vm_service(move || fake.set_tree(page("Checkout", &["Place order"]))).await;
+    put(folder.path(), ".dart_tool/phonedriver.vm", &vm);
+    let dev = watching(folder.path(), &home, &socket, &[]);
+    let first = tokio::task::block_in_place(|| dev.until("attached to `flutter run`"));
+    assert_eq!(
+        first[0],
+        "watching this folder, hot reloading Flutter through the VM service · path checkout (2 steps)",
+        "{first:#?}"
+    );
+    put(folder.path(), "lib/main.dart", "void main() { print(1); }");
+    tokio::task::block_in_place(|| dev.until("hot reloaded ("));
+    assert_eq!(calls.lock().unwrap().len(), 1);
+}
+
+/// While nothing is saved `dev` runs no git and lists nothing: it waits for the operating system to say a file
+/// changed, and a save then still starts a round (decision D1180).
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_lists_the_folder_only_after_the_system_says_a_file_changed() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let at = folder.path().to_path_buf();
+    let script = build_script(&at);
+    let traced = tempfile::tempdir().unwrap();
+    let trace = traced.path().join("git.log");
+    let dev = dev_building(
+        &at,
+        &home,
+        &socket,
+        &script,
+        &[("GIT_TRACE", trace.to_str().unwrap())],
+    );
+    let mut seen = Vec::new();
+    tokio::task::block_in_place(|| {
+        dev.rounds(&mut seen, 1);
+        dev.quiet(&mut seen, Duration::from_secs(2));
+    });
+    let listed = || {
+        std::fs::read_to_string(&trace)
+            .unwrap_or_default()
+            .matches("ls-files")
+            .count()
+    };
+    let before = listed();
+    assert!(before > 0, "git is traced");
+    tokio::task::block_in_place(|| dev.quiet(&mut seen, Duration::from_secs(3)));
+    assert!(
+        listed() <= before + 1,
+        "{} listings while idle",
+        listed() - before
+    );
+    let rounds_before = rounds(&seen);
+    put(&at, "src/version.txt", "2");
+    tokio::task::block_in_place(|| dev.rounds(&mut seen, rounds_before + 1));
+}

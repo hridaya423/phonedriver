@@ -18,7 +18,8 @@ const LOOK_AGAIN: Duration = Duration::from_millis(250);
 const LOOK_FOR: Duration = Duration::from_secs(5);
 const BAR_LEARNED: Duration = Duration::from_millis(600);
 const POLL: Duration = Duration::from_millis(200);
-const WAIT: Duration = Duration::from_secs(5);
+/// How long an assert waits for its answer when the step gives no `timeout_ms`.
+pub(crate) const WAIT: Duration = Duration::from_secs(5);
 const DARK_BELOW: f32 = 110.0;
 
 /// What an assertion came to: the reply's summary and what the client keeps (a baseline's picture and what it was

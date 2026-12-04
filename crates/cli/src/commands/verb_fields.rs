@@ -808,6 +808,9 @@ pub(crate) struct BugVerb {
     /// Keep only the last N steps in the steps file.
     #[arg(long, value_name = "N", value_parser = at_least_one)]
     pub(crate) last: Option<usize>,
+    /// Also write the kept video, about the last 30 s of the screen, to PATH: `.mp4`, or `.h264` for the raw stream.
+    #[arg(long, value_name = "PATH", conflicts_with = "md")]
+    pub(crate) video: Option<PathBuf>,
 }
 
 #[derive(Args, Clone)]

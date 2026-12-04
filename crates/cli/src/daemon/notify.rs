@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -454,14 +455,27 @@ fn window_of(listing: &str, port: u16) -> Option<&str> {
 
 /// Whether this process can reach a screen a person looks at, from the environment it started in. On Windows that
 /// is a session other than 0: services and ssh logons run in session 0, which has no desktop, and a task started in
-/// the person's own session has no `SESSIONNAME` either (seen on Windows 11 under the Task Scheduler).
+/// the person's own session has no `SESSIONNAME` either (seen on Windows 11 under the Task Scheduler). A Mac process
+/// started over SSH has none of this person's: its notifications would show to whoever sits at that Mac.
 pub fn has_session(os: Os, env: impl Fn(&str) -> Option<String>, interactive: bool) -> bool {
     let set = |name: &str| env(name).is_some_and(|v| !v.is_empty());
     match os {
-        Os::Mac => true,
+        Os::Mac => !set("SSH_CONNECTION") && !set("SSH_TTY"),
         Os::Windows => interactive,
         Os::Linux => set("DISPLAY") || set("WAYLAND_DISPLAY") || set("DBUS_SESSION_BUS_ADDRESS"),
     }
+}
+
+/// `notice`, and on a Mac without terminal-notifier, the first time, what to install: a click on the plain notice
+/// opens Script Editor.
+fn hinted(os: Os, tools: Tools, notice: &Notice, told: &AtomicBool) -> Notice {
+    let mut notice = notice.clone();
+    if os == Os::Mac && !tools.terminal_notifier && !told.swap(true, Ordering::Relaxed) {
+        notice.body.push_str(
+            " (To open the device with a click instead of Script Editor, run `brew install terminal-notifier`.)",
+        );
+    }
+    notice
 }
 
 /// Whether the person turned notifications off: `PHONEDRIVER_NOTIFY=off`, any case.
@@ -493,7 +507,8 @@ impl Notifier {
             return;
         }
         let tools = Tools::here();
-        self.to(move |notice| start(spec(os, notice, tools)));
+        let told = AtomicBool::new(false);
+        self.to(move |notice| start(spec(os, &hinted(os, tools, notice, &told), tools)));
     }
 
     /// Tells the person that `device` needs them for `need`, unless it has already, since the device last worked.
@@ -1040,6 +1055,38 @@ mod tests {
             only("DBUS_SESSION_BUS_ADDRESS"),
             false
         ));
+    }
+
+    /// A daemon started over SSH on a Mac does not pop notifications onto whoever sits at that Mac (decision D1178).
+    #[test]
+    fn a_mac_reached_over_ssh_has_no_screen_of_this_persons() {
+        for name in ["SSH_CONNECTION", "SSH_TTY"] {
+            let env = |n: &str| (n == name).then(|| "x".to_string());
+            assert!(!has_session(Os::Mac, env, false), "{name}");
+        }
+        assert!(has_session(Os::Mac, |_: &str| None, false));
+    }
+
+    /// Without terminal-notifier a click on a Mac notification opens Script Editor: the first notice says what to
+    /// install, and no later one repeats it (decision D1178).
+    #[test]
+    fn a_mac_without_terminal_notifier_is_told_once_what_to_install() {
+        let said = std::sync::atomic::AtomicBool::new(false);
+        let notice = Notice::new("Pixel 9", "Unlock it.");
+        let first = hinted(Os::Mac, Tools::default(), &notice, &said);
+        assert!(
+            first.body.contains("brew install terminal-notifier"),
+            "{}",
+            first.body
+        );
+        assert!(first.body.starts_with(&notice.body));
+        assert_eq!(hinted(Os::Mac, Tools::default(), &notice, &said), notice);
+        let unsaid = std::sync::atomic::AtomicBool::new(false);
+        assert_eq!(hinted(Os::Mac, ALL, &notice, &unsaid), notice);
+        assert_eq!(
+            hinted(Os::Linux, Tools::default(), &notice, &unsaid),
+            notice
+        );
     }
 
     #[test]

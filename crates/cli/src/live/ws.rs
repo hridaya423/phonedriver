@@ -151,6 +151,9 @@ pub fn pong(data: &[u8]) -> Vec<u8> {
     frame(0xA, data)
 }
 
+/// The first byte of a close frame.
+pub const CLOSE_HEAD: u8 = 0x88;
+
 pub fn close() -> Vec<u8> {
     frame(0x8, &[])
 }

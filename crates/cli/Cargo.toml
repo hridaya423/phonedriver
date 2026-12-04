@@ -40,6 +40,7 @@ sha1 = "0.10"
 getrandom = "0.3"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
+notify = { version = "9.0.0", default-features = false, features = ["macos_fsevent"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"

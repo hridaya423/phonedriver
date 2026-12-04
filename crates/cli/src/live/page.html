@@ -277,6 +277,8 @@ body[data-view="none"] #wall { display: none; }
 .screen .wait button:hover { background: #ffffff; }
 .screen .wait button:active { transform: scale(0.97); }
 .layer { position: absolute; inset: 0; pointer-events: none; }
+.screen .mode { position: absolute; right: 8px; bottom: 8px; padding: 2px 8px; border-radius: 999px; background: rgba(16, 16, 18, 0.72); color: #d9d7d1; font-size: 11px; pointer-events: none; }
+.screen .mode[hidden] { display: none; }
 .layer svg { width: 100%; height: 100%; overflow: visible; display: block; }
 .boxes { position: absolute; inset: 0; pointer-events: none; display: none; }
 .phone[data-inspect="true"] .boxes { display: block; }
@@ -839,9 +841,11 @@ function phone(id) {
   const boxes = el("div", "boxes");
   const target = el("div", "target");
   const layer = el("div", "layer");
+  const badge = el("span", "mode");
+  badge.hidden = true;
   const svg = document.createElementNS(NS, "svg");
   layer.append(svg);
-  screen.append(canvas, wait, boxes, target, layer);
+  screen.append(canvas, wait, boxes, target, layer, badge);
   device.append(screen);
   const notice = el("div", "notice");
   notice.hidden = true;
@@ -887,7 +891,7 @@ function phone(id) {
   runbox.append(runHead, run, jump);
   li.append(top, stage, dock, runbox);
   wall.append(li);
-  p = { id, li, name, meta, key, word, on, tick, detail, lastline, stage, device, screen, canvas, wait, waitText, show, boxes, target, svg, notice, tip, take, stop, inspect, backKey, homeKey, teachKey, how, run, none, jump, who, tally,
+  p = { id, li, name, meta, key, word, on, tick, detail, lastline, stage, device, screen, canvas, badge, wait, waitText, show, boxes, target, svg, notice, tip, take, stop, inspect, backKey, homeKey, teachKey, how, run, none, jump, who, tally,
     viewing: false, connected: false, size: null, elements: [], inspecting: false, yours: false, pending: [], keptDivider: null, info: null,
     running: 0, count: 0, failed: 0, lastT: 0, lastSaid: "", lastFailed: null, startedAt: 0, doing: "", progress: "", held: null, boxFor: null };
   phones.set(id, p);
@@ -1623,6 +1627,7 @@ function onEvent(e) {
       break;
     }
     case "screen": screenState(e); break;
+    case "mode": screenMode(e); break;
     case "daemon_gone": setStatus("lost", "The daemon stopped"); break;
   }
 }
@@ -1675,12 +1680,28 @@ function view(id, attach) {
 }
 function screenState(e) {
   const p = phone(e.device);
-  if (e.state === "streaming") { screens.set(e.no, { p, decoder: null, config: null }); return; }
+  if (e.state === "streaming") {
+    for (const [no, old] of screens) {
+      if (old.p !== p) continue;
+      if (old.decoder && old.decoder.state !== "closed") old.decoder.close();
+      screens.delete(no);
+    }
+    screens.set(e.no, { p, decoder: null, config: null });
+    return;
+  }
+  p.painted = p.seq = (p.seq || 0) + 1;
+  p.badge.hidden = true;
   p.viewing = false;
   p.canvas.dataset.shown = "false";
   p.wait.hidden = false;
   p.waitText.textContent = e.state === "error" ? e.message : "The screen stopped";
   p.show.hidden = false;
+}
+function screenMode(e) {
+  const sc = screens.get(e.no);
+  if (!sc || sc.p !== phone(e.device)) return;
+  sc.p.badge.textContent = e.mode;
+  sc.p.badge.hidden = false;
 }
 function codecOf(unit) {
   for (let i = 0; i + 4 < unit.length; i++) {
@@ -1706,16 +1727,33 @@ function sized(p, w, h) {
   roomDirty = quiet.matches ? 1 : 6;
 }
 function drawn(sc, frame) {
+  sc.p.painted = sc.p.seq = (sc.p.seq || 0) + 1;
   sized(sc.p, frame.displayWidth, frame.displayHeight);
   sc.p.canvas.getContext("2d").drawImage(frame, 0, 0);
 }
+const KEYFRAME_EVERY_MS = 2000;
+/* A view starts with the units since the last keyframe, up to the agent's 10 s of them, sent at once: the decoder's
+   queue grows while it catches up, and that is not lag. The catch-up ends when the queue, having grown past
+   CAUGHT_UP, drains back to it, or at the stream's next keyframe. After it, a queue past LAG_MAX drops deltas until
+   the next keyframe. Only a decoder error asks the server for one. */
+const CAUGHT_UP = 4;
+const LAG_MAX = 24;
+function askKeyframe(sc) {
+  if (sc.asked) return;
+  sc.asked = true;
+  const p = sc.p;
+  setTimeout(() => { p.askedAt = Date.now(); send({ op: "keyframe", device: p.id }); }, Math.max(0, (p.askedAt || 0) + KEYFRAME_EVERY_MS - Date.now()));
+}
 function decode(sc, flags, pts, data) {
   if (flags & 8 || flags & 16) {
+    const n = (sc.p.seq = (sc.p.seq || 0) + 1);
     createImageBitmap(new Blob([data], { type: flags & 8 ? "image/jpeg" : "image/png" })).then((bitmap) => {
+      if (n < (sc.p.painted || 0)) { bitmap.close(); return; }
+      sc.p.painted = n;
       sized(sc.p, bitmap.width, bitmap.height);
       sc.p.canvas.getContext("2d").drawImage(bitmap, 0, 0);
       bitmap.close();
-    });
+    }).catch(() => {});
     return;
   }
   if (typeof VideoDecoder === "undefined") { sc.p.waitText.textContent = "This browser cannot decode the phone's video"; return; }
@@ -1723,14 +1761,30 @@ function decode(sc, flags, pts, data) {
     if (sc.decoder && sc.decoder.state !== "closed") sc.decoder.close();
     sc.decoder = null;
     sc.config = null;
+    sc.catchingUp = true;
+    sc.grew = false;
+    sc.keys = 0;
+    sc.behind = false;
   }
   if (flags & 2) { sc.config = data; return; }
   if (!sc.decoder) {
     if (!(flags & 1) || !sc.config) return;
-    sc.decoder = new VideoDecoder({ output: (frame) => { drawn(sc, frame); frame.close(); }, error: () => { sc.decoder = null; } });
-    sc.decoder.configure({ codec: codecOf(sc.config), avc: { format: "annexb" }, optimizeForLatency: true });
+    const made = new VideoDecoder({
+      output: (frame) => { drawn(sc, frame); frame.close(); },
+      error: () => { if (sc.decoder !== made) return; sc.decoder = null; askKeyframe(sc); },
+    });
+    sc.decoder = made;
+    made.configure({ codec: codecOf(sc.config), avc: { format: "annexb" }, optimizeForLatency: true });
   }
   if (sc.decoder.state !== "configured") return;
+  if (flags & 1 && ++sc.keys > 1) sc.catchingUp = false;
+  if (sc.catchingUp) {
+    if (sc.decoder.decodeQueueSize > CAUGHT_UP) sc.grew = true;
+    else if (sc.grew) sc.catchingUp = false;
+  }
+  if (flags & 1) sc.behind = sc.asked = false;
+  else if (sc.behind) return;
+  else if (!sc.catchingUp && sc.decoder.decodeQueueSize > LAG_MAX) { sc.behind = true; return; }
   let chunk = data;
   if (flags & 1) {
     chunk = new Uint8Array(sc.config.length + data.length);

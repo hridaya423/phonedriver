@@ -218,6 +218,9 @@ header nav a { color: var(--ink-2); text-decoration: none; }
 header nav a:hover { color: var(--ink); text-decoration: underline; }
 #lane .tap { position: absolute; top: 2px; width: 8px; height: 8px; margin-left: 2px; border-radius: 50%; border: 2px solid var(--took); background: var(--panel); }
 #more { border-top: 1px solid var(--line); }
+.bugmeta.unseen { background: var(--notice-wash); color: var(--notice); font-family: var(--font); }
+.step[data-unseen] .no::after { content: " ∅"; }
+#lane .call[data-unseen] { opacity: 0.45; }
 .part { padding: var(--s6) var(--s5); border-bottom: 1px solid var(--line); scroll-margin-top: 0; }
 .part h2 { margin: 0 0 var(--s2); font: 600 var(--t-title)/1.2 var(--display); letter-spacing: -0.015em; }
 .part p { margin: 0 0 var(--s4); color: var(--ink-3); font-size: var(--t-small); max-width: 70ch; }
@@ -304,6 +307,7 @@ header nav a:hover { color: var(--ink); text-decoration: underline; }
   <section id="story" aria-label="Steps">
     <div class="story-head"><h1>What happened</h1><span class="count" id="count"></span></div>
     <div class="bugmeta" id="bugmeta"></div>
+    <div class="bugmeta unseen" id="unseen" role="note" hidden></div>
     <ol id="steps"></ol>
     <div class="bugmeta" id="again" hidden></div>
   </section>
@@ -412,12 +416,19 @@ if (troubles.length) {
   $("alarm-detail").textContent = t.detail;
   $("alarm-go").onclick = () => watch(i);
 }
+const unseen = (c) => units.length > 0 && c.t1 < units[0].t;
+const early = calls.filter(unseen).length;
+if (early) {
+  $("unseen").textContent = early + (early === 1 ? " call" : " calls") + " (marked ∅) happened before the video begins: phonedriver keeps only the last 30 s of video, so there is no picture of " + (early === 1 ? "it." : "them.");
+  $("unseen").hidden = false;
+}
 let n = 0;
 const rows = calls.map((c, i) => {
   const li = document.createElement("li");
   const step = STEPS.has(c.method);
   li.className = "step" + (step ? "" : " look");
   if (trouble(c)) li.dataset.crash = "";
+  if (unseen(c)) li.dataset.unseen = "";
   const lines = (c.lines || []).filter((l) => !l.startsWith("hint: "));
   li.innerHTML = '<span class="no">' + (step ? ++n : "") + '</span><span class="cmd">' + esc(c.what || c.method) + '</span><span class="ms">' + secs(c.t1 - c.t0) + "</span>" +
     (step || !c.ok ? lines.map((l) => '<span class="out' + (l.startsWith("error:") ? " bad" : "") + '">' + esc(l) + "</span>").join("") : "") +
@@ -436,6 +447,7 @@ calls.forEach((c, i) => {
   b.style.left = Math.min(x(c.t0), 100 - wide) + "%";
   b.style.width = wide + "%";
   b.title = c.what;
+  if (unseen(c)) b.dataset.unseen = "";
   $("lane").appendChild(b);
   const k = stepCalls.indexOf(c);
   if (k >= 0 || trouble(c)) {
@@ -528,8 +540,8 @@ function unitAt(t) {
 function mark(t) {
   const i = unitAt(t);
   let say = "";
-  if (!D.video.timed) say = "The phone's clock was not read, so this picture may be from up to a few seconds earlier";
-  else if (i < 0) say = "No picture of this moment: the video starts " + secs(units[0].t - t) + " later";
+  if (i < 0) say = "No picture of this moment: it was before the video begins, " + secs(units[0].t - t) + " later. phonedriver keeps only the last 30 s of video.";
+  else if (!D.video.timed) say = "The phone's clock was not read, so this picture may be from up to a few seconds earlier";
   else if (i === units.length - 1 && t > caughtUp && t - units[i].t >= 1) say = "Picture from " + secs(t - units[i].t) + " earlier: the phone sent none after it";
   if (say) { glass.dataset.stale = ""; $("stale").textContent = say; } else delete glass.dataset.stale;
 }
