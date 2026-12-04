@@ -1,10 +1,13 @@
 //! Desktop notifications for the moments a phone needs a person (decision D164).
 //!
 //! The daemon calls `Notifier::raise` where a call ends in a state only a person can leave. It returns at once: the
-//! system's own tool is started and never waited for, and a system with no tool gets nothing and fails nothing.
+//! system's own tool runs apart from the call, and a system with no tool gets nothing and fails nothing. A click
+//! brings the device's window forward, or opens the live page, where the system's tools can do that (decision D1137).
 
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 pub const TITLE: &str = "phonedriver needs you";
 
@@ -15,6 +18,155 @@ const BODY_CHARS: usize = 200;
 pub struct Notice {
     pub title: String,
     pub body: String,
+    /// The window on this computer that shows the device.
+    pub window: Option<Window>,
+    pub live: Option<LiveLink>,
+}
+
+/// A window on this computer that shows a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Window {
+    Simulator,
+    /// An Android emulator, by the console port its window's title ends in.
+    Emulator(u16),
+}
+
+impl Window {
+    /// The window a device id names; a phone has none here.
+    pub fn of(id: &str) -> Option<Window> {
+        let id = phonedriver_core::device::lane_of(id).0;
+        if id.starts_with("sim:") {
+            return Some(Window::Simulator);
+        }
+        id.strip_prefix("android:emulator-")?
+            .parse()
+            .ok()
+            .map(Window::Emulator)
+    }
+}
+
+/// The running live page, as `phonedriver live --notify-link` left it: its address, which holds the run's key, and
+/// the owner-only page that goes there.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LiveLink {
+    pub url: String,
+    pub page: PathBuf,
+}
+
+impl std::fmt::Debug for LiveLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LiveLink")
+            .field("page", &self.page)
+            .finish_non_exhaustive()
+    }
+}
+
+const LINK_FILE: &str = "live-focus.html";
+const LINK_PREFIX: &str = "live-focus-";
+const LINK_SUFFIX: &str = ".html";
+const LINK_START: &str = "content=\"0;url=";
+const LINK_ANSWER_WAIT: Duration = Duration::from_millis(500);
+
+impl LiveLink {
+    /// Writes the page that goes to `url`, owner-only, under `home`, keyed by process id so concurrent `live` runs do
+    /// not remove each other's file.
+    pub fn write(home: &Path, url: &str) -> std::io::Result<LiveLink> {
+        Self::write_named(
+            home,
+            &format!("{LINK_PREFIX}{}{LINK_SUFFIX}", std::process::id()),
+            url,
+        )
+    }
+
+    fn write_named(home: &Path, name: &str, url: &str) -> std::io::Result<LiveLink> {
+        use std::io::Write;
+        crate::private::dir(home)?;
+        let page = home.join(name);
+        match std::fs::remove_file(&page) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let html = format!(
+            "<!doctype html>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"refresh\" {LINK_START}{url}\">\n<title>phonedriver live</title>\n"
+        );
+        crate::private::options()
+            .write(true)
+            .create_new(true)
+            .open(&page)?
+            .write_all(html.as_bytes())?;
+        Ok(LiveLink {
+            url: url.to_string(),
+            page,
+        })
+    }
+
+    fn parse_file(page: PathBuf) -> Option<(LiveLink, u16)> {
+        let page = std::path::absolute(page).ok()?;
+        let html = std::fs::read_to_string(&page).ok()?;
+        let url = html.split_once(LINK_START)?.1.split_once('"')?.0;
+        let (port, key) = url.strip_prefix("http://127.0.0.1:")?.split_once("/#k=")?;
+        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let port = port.parse().ok()?;
+        Some((
+            LiveLink {
+                url: url.to_string(),
+                page,
+            },
+            port,
+        ))
+    }
+
+    /// Valid link files under `home`, newest first.
+    fn candidates(home: &Path) -> Vec<(LiveLink, u16)> {
+        let Ok(entries) = std::fs::read_dir(home) else {
+            return Vec::new();
+        };
+        let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name();
+                let s = name.to_str()?;
+                let matches =
+                    s == LINK_FILE || (s.starts_with(LINK_PREFIX) && s.ends_with(LINK_SUFFIX));
+                if !matches {
+                    return None;
+                }
+                let modified = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                Some((modified, e.path()))
+            })
+            .collect();
+        files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        files
+            .into_iter()
+            .filter_map(|(_, path)| Self::parse_file(path))
+            .collect()
+    }
+
+    /// The newest valid link left under `home`, with its port; `None` when there is none or none holds the live
+    /// page's address.
+    #[cfg(test)]
+    fn read(home: &Path) -> Option<(LiveLink, u16)> {
+        Self::candidates(home).into_iter().next()
+    }
+
+    /// The newest link under `home` whose live page still answers.
+    async fn running(home: &Path) -> Option<LiveLink> {
+        for (link, port) in Self::candidates(home) {
+            let connect = tokio::net::TcpStream::connect(("127.0.0.1", port));
+            if matches!(
+                tokio::time::timeout(LINK_ANSWER_WAIT, connect).await,
+                Ok(Ok(_))
+            ) {
+                return Some(link);
+            }
+        }
+        None
+    }
 }
 
 impl Notice {
@@ -22,6 +174,8 @@ impl Notice {
         Notice {
             title: TITLE.into(),
             body: clean(&format!("{device}: {what}"), BODY_CHARS),
+            window: None,
+            live: None,
         }
     }
 }
@@ -83,11 +237,91 @@ impl Os {
 
 /// The system tool's command line. The notice's text is only ever an argument or an environment variable of the
 /// tool, never a part of code it runs, so a name holding quotes or a newline cannot run anything.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Spec {
     pub program: &'static str,
     pub args: Vec<String>,
     pub env: Vec<(&'static str, String)>,
+    /// What to do when the tool prints that the notification was clicked.
+    pub on_focus: Option<Focus>,
+    /// The plainer command to run when this one fails.
+    pub fallback: Option<Box<Spec>>,
+}
+
+/// The live page's address is left out, since it holds the run's key.
+impl std::fmt::Debug for Spec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let env: Vec<&str> = self.env.iter().map(|(k, _)| *k).collect();
+        f.debug_struct("Spec")
+            .field("program", &self.program)
+            .field("args", &self.args)
+            .field("env", &env)
+            .field("on_focus", &self.on_focus)
+            .field("fallback", &self.fallback)
+            .finish()
+    }
+}
+
+impl Spec {
+    fn new(program: &'static str, args: Vec<String>) -> Spec {
+        Spec {
+            program,
+            args,
+            env: Vec::new(),
+            on_focus: None,
+            fallback: None,
+        }
+    }
+}
+
+/// What phonedriver does on a click, where the tool only reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Focus {
+    /// `xdg-open` of this `file:` URL.
+    Open(String),
+    /// `wmctrl`, to the emulator window of this console port.
+    Emulator(u16),
+}
+
+/// The tools beside the system's own that a click needs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tools {
+    pub terminal_notifier: bool,
+    pub wmctrl: bool,
+    pub xdg_open: bool,
+}
+
+impl Tools {
+    fn here() -> Tools {
+        let found = |name: &str| crate::init::on_path(name).is_some();
+        Tools {
+            terminal_notifier: found("terminal-notifier"),
+            wmctrl: found("wmctrl"),
+            xdg_open: found("xdg-open"),
+        }
+    }
+}
+
+fn file_url(path: &Path) -> String {
+    let mut url = "file://".to_string();
+    for b in path.to_string_lossy().bytes() {
+        match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'.' | b'-' | b'_' | b'~' => {
+                url.push(char::from(b));
+            }
+            _ => url.push_str(&format!("%{b:02X}")),
+        }
+    }
+    url
+}
+
+/// terminal-notifier reads its arguments as macOS user defaults, where a value that starts like a property list or an
+/// option is taken for one; it drops a leading backslash.
+fn literal(value: &str) -> String {
+    match value.starts_with(['[', '{', '(', '<', '-', '"', '\\']) {
+        true => format!("\\{value}"),
+        false => value.to_string(),
+    }
 }
 
 const MAC_SCRIPT: [&str; 3] = [
@@ -106,45 +340,116 @@ $null = $text.Item(1).AppendChild($xml.CreateTextNode($env:PHONEDRIVER_NOTICE_BO
 $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); \
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show($toast)";
 
-pub fn spec(os: Os, notice: &Notice) -> Spec {
+/// Windows PowerShell as above, with the toast set to open the live page's address, read from the environment, when
+/// it is clicked. A failure ends the script with an error so the plain toast is raised instead.
+fn windows_linked_script() -> String {
+    let (head, show) = WINDOWS_SCRIPT
+        .split_once("$toast = ")
+        .expect("the script builds the toast");
+    format!(
+        "$ErrorActionPreference = 'Stop'; {head}$xml.DocumentElement.SetAttribute('activationType', 'protocol'); \
+$xml.DocumentElement.SetAttribute('launch', $env:PHONEDRIVER_NOTICE_URL); $toast = {show}"
+    )
+}
+
+pub fn spec(os: Os, notice: &Notice, tools: Tools) -> Spec {
     match os {
-        Os::Mac => Spec {
-            program: "osascript",
-            args: MAC_SCRIPT
-                .iter()
-                .flat_map(|line| ["-e".to_string(), (*line).to_string()])
-                .chain(["--".to_string(), notice.body.clone(), notice.title.clone()])
-                .collect(),
-            env: Vec::new(),
-        },
-        Os::Windows => Spec {
-            program: "powershell.exe",
-            args: [
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                WINDOWS_SCRIPT,
-            ]
-            .map(String::from)
-            .to_vec(),
-            env: vec![
-                ("PHONEDRIVER_NOTICE_TITLE", notice.title.clone()),
-                ("PHONEDRIVER_NOTICE_BODY", notice.body.clone()),
-            ],
-        },
-        Os::Linux => Spec {
-            program: "notify-send",
-            args: vec![
-                "--app-name=phonedriver".into(),
-                "--".into(),
-                notice.title.clone(),
-                notice.body.clone(),
-            ],
-            env: Vec::new(),
-        },
+        Os::Mac => {
+            let plain = Spec::new(
+                "osascript",
+                MAC_SCRIPT
+                    .iter()
+                    .flat_map(|line| ["-e".to_string(), (*line).to_string()])
+                    .chain(["--".to_string(), notice.body.clone(), notice.title.clone()])
+                    .collect(),
+            );
+            let click = match (&notice.live, notice.window) {
+                (Some(live), _) => ["-open".to_string(), file_url(&live.page)],
+                (None, Some(Window::Simulator)) => [
+                    "-activate".to_string(),
+                    "com.apple.iphonesimulator".to_string(),
+                ],
+                _ => return plain,
+            };
+            if !tools.terminal_notifier {
+                return plain;
+            }
+            let said = [
+                "-title".to_string(),
+                literal(&notice.title),
+                "-message".to_string(),
+                literal(&notice.body),
+            ];
+            Spec {
+                fallback: Some(Box::new(plain)),
+                ..Spec::new("terminal-notifier", said.into_iter().chain(click).collect())
+            }
+        }
+        Os::Windows => {
+            let toast = |script: &str| Spec {
+                env: vec![
+                    ("PHONEDRIVER_NOTICE_TITLE", notice.title.clone()),
+                    ("PHONEDRIVER_NOTICE_BODY", notice.body.clone()),
+                ],
+                ..Spec::new(
+                    "powershell.exe",
+                    [
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-Command",
+                        script,
+                    ]
+                    .map(String::from)
+                    .to_vec(),
+                )
+            };
+            let plain = toast(WINDOWS_SCRIPT);
+            let Some(live) = &notice.live else {
+                return plain;
+            };
+            let mut linked = toast(&windows_linked_script());
+            linked
+                .env
+                .push(("PHONEDRIVER_NOTICE_URL", live.url.clone()));
+            linked.fallback = Some(Box::new(plain));
+            linked
+        }
+        Os::Linux => {
+            let send = |action: bool| {
+                let mut args = vec!["--app-name=phonedriver".to_string()];
+                if action {
+                    args.push("--action=focus=Focus".into());
+                }
+                args.extend(["--".into(), notice.title.clone(), notice.body.clone()]);
+                Spec::new("notify-send", args)
+            };
+            let focus = match (&notice.live, notice.window) {
+                (Some(live), _) if tools.xdg_open => Focus::Open(file_url(&live.page)),
+                (_, Some(Window::Emulator(port))) if tools.wmctrl => Focus::Emulator(port),
+                _ => return send(false),
+            };
+            Spec {
+                on_focus: Some(focus),
+                fallback: Some(Box::new(send(false))),
+                ..send(true)
+            }
+        }
     }
+}
+
+/// The id of the emulator window with console port `port` in what `wmctrl -l` lists.
+fn window_of(listing: &str, port: u16) -> Option<&str> {
+    let ends = format!(":{port}");
+    listing
+        .lines()
+        .filter(|l| l.contains("Android Emulator - ") && l.trim_end().ends_with(&ends))
+        .find_map(|l| {
+            l.split_whitespace()
+                .next()
+                .filter(|id| id.starts_with("0x"))
+        })
 }
 
 /// Whether this process can reach a screen a person looks at, from the environment it started in. On Windows that
@@ -187,7 +492,8 @@ impl Notifier {
         if switched_off(env) || !has_session(os, env, interactive_session()) {
             return;
         }
-        self.to(move |notice| start(&spec(os, notice)));
+        let tools = Tools::here();
+        self.to(move |notice| start(spec(os, notice, tools)));
     }
 
     /// Tells the person that `device` needs them for `need`, unless it has already, since the device last worked.
@@ -228,17 +534,20 @@ pub struct Desk {
     pub notifier: Notifier,
     secrets: std::sync::Arc<super::secrets::Secrets>,
     source: std::sync::Arc<dyn super::DeviceSource>,
+    home: PathBuf,
 }
 
 impl Desk {
     pub fn new(
         source: std::sync::Arc<dyn super::DeviceSource>,
         secrets: std::sync::Arc<super::secrets::Secrets>,
+        home: PathBuf,
     ) -> std::sync::Arc<Desk> {
         std::sync::Arc::new(Desk {
             notifier: Notifier::default(),
             secrets,
             source,
+            home,
         })
     }
 
@@ -251,7 +560,11 @@ impl Desk {
         let (desk, device) = (self.clone(), device.to_string());
         tokio::spawn(async move {
             let name = device_name(&*desk.source, &device).await;
-            let notice = Notice::new(&name, &desk.secrets.masked(&what));
+            let notice = Notice {
+                window: Window::of(&device),
+                live: LiveLink::running(&desk.home).await,
+                ..Notice::new(&name, &desk.secrets.masked(&what))
+            };
             desk.notifier.raise(&device, &need, &notice);
         });
     }
@@ -273,12 +586,13 @@ fn interactive_session() -> bool {
     false
 }
 
-/// Starts the tool and does not wait for it: a call is never held up by a notification. A thread reaps the child.
-fn start(spec: &Spec) {
-    let mut command = std::process::Command::new(spec.program);
+/// How long a tool that reports a click is waited for; it is stopped then, and the notification can no longer focus.
+const CLICK_WAIT: Duration = Duration::from_secs(600);
+const CLICK_LOOK: Duration = Duration::from_millis(200);
+
+fn command(program: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
     command
-        .args(&spec.args)
-        .envs(spec.env.iter().map(|(k, v)| (*k, v)))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -287,10 +601,66 @@ fn start(spec: &Spec) {
         use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    if let Ok(mut child) = command.spawn() {
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
+    command
+}
+
+/// Starts the tool and does not wait for it: a call is never held up by a notification. A thread sees it end.
+fn start(spec: Spec) {
+    std::thread::spawn(move || deliver(spec, CLICK_WAIT));
+}
+
+fn deliver(spec: Spec, wait: Duration) {
+    let mut tool = command(spec.program);
+    tool.args(&spec.args)
+        .envs(spec.env.iter().map(|(k, v)| (*k, v)));
+    if spec.on_focus.is_some() {
+        tool.stdout(std::process::Stdio::piped());
+    }
+    let ended = tool.spawn().ok().and_then(|mut child| {
+        let Some(focus) = &spec.on_focus else {
+            return child.wait().ok().map(|s| s.success());
+        };
+        let started = std::time::Instant::now();
+        while child.try_wait().ok()?.is_none() {
+            if started.elapsed() >= wait {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Some(true);
+            }
+            std::thread::sleep(CLICK_LOOK);
+        }
+        let out = child.wait_with_output().ok()?;
+        if String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .any(|l| l.trim() == "focus")
+        {
+            act(focus);
+        }
+        Some(out.status.success())
+    });
+    if ended != Some(true)
+        && let Some(plain) = spec.fallback
+    {
+        deliver(*plain, wait);
+    }
+}
+
+fn act(focus: &Focus) {
+    match focus {
+        Focus::Open(url) => {
+            let _ = command("xdg-open").arg(url).status();
+        }
+        Focus::Emulator(port) => {
+            let listed = command("wmctrl")
+                .arg("-l")
+                .stdout(std::process::Stdio::piped())
+                .output();
+            let Ok(listed) = listed else { return };
+            let listed = String::from_utf8_lossy(&listed.stdout);
+            if let Some(id) = window_of(&listed, *port) {
+                let _ = command("wmctrl").args(["-i", "-a", id]).status();
+            }
+        }
     }
 }
 
@@ -385,7 +755,7 @@ mod tests {
     #[test]
     fn a_name_with_quotes_runs_nothing_on_a_mac() {
         let notice = hostile();
-        let s = spec(Os::Mac, &notice);
+        let s = spec(Os::Mac, &notice, Tools::default());
         let at = s.args.iter().position(|a| a == "--").unwrap();
         assert_eq!(
             &s.args[at + 1..],
@@ -401,7 +771,7 @@ mod tests {
     #[test]
     fn a_name_with_quotes_runs_nothing_on_windows() {
         let notice = hostile();
-        let s = spec(Os::Windows, &notice);
+        let s = spec(Os::Windows, &notice, Tools::default());
         assert!(
             s.args
                 .iter()
@@ -417,9 +787,243 @@ mod tests {
     #[test]
     fn a_name_with_quotes_runs_nothing_on_linux() {
         let notice = hostile();
-        let s = spec(Os::Linux, &notice);
+        let s = spec(Os::Linux, &notice, Tools::default());
         let at = s.args.iter().position(|a| a == "--").unwrap();
         assert_eq!(&s.args[at + 1..], [notice.title, notice.body]);
+    }
+
+    const ALL: Tools = Tools {
+        terminal_notifier: true,
+        wmctrl: true,
+        xdg_open: true,
+    };
+
+    fn on(id: &str, live: bool) -> Notice {
+        Notice {
+            window: Window::of(id),
+            live: live.then(|| LiveLink {
+                url: "http://127.0.0.1:4100/#k=0a1b2c".into(),
+                page: PathBuf::from("/home/a b/.phonedriver/live-focus.html"),
+            }),
+            ..hostile()
+        }
+    }
+
+    const PAGE_URL: &str = "file:///home/a%20b/.phonedriver/live-focus.html";
+
+    #[test]
+    fn a_device_id_names_its_window_on_this_computer() {
+        assert_eq!(Window::of("sim:B3FA"), Some(Window::Simulator));
+        assert_eq!(
+            Window::of("android:emulator-5556"),
+            Some(Window::Emulator(5556))
+        );
+        assert_eq!(
+            Window::of("android:emulator-5556+b"),
+            Some(Window::Emulator(5556))
+        );
+        for phone in ["android:R5CT1", "ios:00008110", "android:emulator-x", "d"] {
+            assert_eq!(Window::of(phone), None, "{phone}");
+        }
+    }
+
+    #[test]
+    fn a_mac_with_terminal_notifier_focuses_and_without_it_shows_the_plain_notice() {
+        let plain = spec(Os::Mac, &on("sim:A", false), Tools::default());
+        assert_eq!((plain.program, &plain.fallback), ("osascript", &None));
+
+        let s = spec(Os::Mac, &on("sim:A", false), ALL);
+        assert_eq!(s.program, "terminal-notifier");
+        let body = hostile().body;
+        assert_eq!(
+            s.args,
+            [
+                "-title",
+                TITLE,
+                "-message",
+                &body,
+                "-activate",
+                "com.apple.iphonesimulator"
+            ]
+        );
+        assert_eq!(s.fallback.as_deref(), Some(&plain));
+
+        let s = spec(Os::Mac, &on("android:emulator-5554", true), ALL);
+        assert_eq!(&s.args[4..], ["-open", PAGE_URL]);
+        assert!(s.args.iter().all(|a| !a.contains("#k=") && a != "-execute"));
+
+        for nothing in [
+            on("android:emulator-5554", false),
+            on("ios:00008110", false),
+        ] {
+            assert_eq!(spec(Os::Mac, &nothing, ALL).program, "osascript");
+        }
+    }
+
+    #[test]
+    fn terminal_notifier_is_given_a_text_that_starts_like_a_list_as_text() {
+        let notice = Notice {
+            window: Some(Window::Simulator),
+            ..Notice::new("[x] -execute", "unlock")
+        };
+        let s = spec(Os::Mac, &notice, ALL);
+        assert_eq!(s.args[3], "\\[x] -execute: unlock");
+        assert_eq!(literal("-execute"), "\\-execute");
+        assert_eq!(literal("Pixel 9: unlock"), "Pixel 9: unlock");
+    }
+
+    #[test]
+    fn linux_offers_focus_only_where_a_click_can_be_acted_on() {
+        let notice = on("android:emulator-5554", false);
+        let s = spec(Os::Linux, &notice, ALL);
+        assert_eq!(s.program, "notify-send");
+        assert_eq!(s.args[1], "--action=focus=Focus");
+        assert!(matches!(s.on_focus, Some(Focus::Emulator(5554))));
+        let plain = s.fallback.as_deref().unwrap();
+        assert!(plain.on_focus.is_none() && !plain.args.iter().any(|a| a.starts_with("--action")));
+        assert_eq!(
+            &plain.args[plain.args.len() - 2..],
+            [notice.title, notice.body]
+        );
+
+        let s = spec(Os::Linux, &on("android:emulator-5554", true), ALL);
+        assert!(matches!(&s.on_focus, Some(Focus::Open(url)) if url == PAGE_URL));
+
+        for (notice, tools) in [
+            (on("android:emulator-5554", true), Tools::default()),
+            (on("sim:A", false), ALL),
+            (on("android:R5CT1", false), ALL),
+        ] {
+            let s = spec(Os::Linux, &notice, tools);
+            assert!(s.on_focus.is_none() && s.fallback.is_none() && s.args.len() == 4);
+        }
+    }
+
+    #[test]
+    fn windows_opens_the_live_page_on_a_click_and_the_address_is_never_part_of_the_script() {
+        let s = spec(Os::Windows, &on("android:emulator-5554", true), ALL);
+        let script = s.args.last().unwrap();
+        assert!(script.contains("SetAttribute('launch', $env:PHONEDRIVER_NOTICE_URL)"));
+        assert!(script.contains("'protocol'") && !script.contains('"'));
+        assert!(
+            s.args
+                .iter()
+                .all(|a| !a.contains("#k=") && !a.contains("calc"))
+        );
+        assert!(s.env.contains(&(
+            "PHONEDRIVER_NOTICE_URL",
+            "http://127.0.0.1:4100/#k=0a1b2c".into()
+        )));
+        assert!(!format!("{s:?}").contains("0a1b2c"));
+        let plain = s.fallback.as_deref().unwrap();
+        assert_eq!(
+            plain,
+            &spec(Os::Windows, &on("android:emulator-5554", false), ALL)
+        );
+        assert_eq!(plain.args.last().unwrap(), WINDOWS_SCRIPT);
+    }
+
+    #[test]
+    fn the_emulator_window_is_the_one_whose_title_ends_in_its_port() {
+        let listing = "0x01 0 host Terminal :5554\n\
+                       0x02 0 host Android Emulator - Pixel:15554\n\
+                       0x03 0 host Android Emulator - Pixel_API_37:5554\n";
+        assert_eq!(window_of(listing, 5554), Some("0x03"));
+        assert_eq!(window_of(listing, 5556), None);
+    }
+
+    #[test]
+    fn a_link_is_read_only_when_it_is_the_live_page_s_own_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        assert!(LiveLink::read(home).is_none());
+        LiveLink::write(home, "http://127.0.0.1:4100/#k=0a1b").unwrap();
+        let written = LiveLink::write(home, "http://127.0.0.1:4101/#k=0c2d").unwrap();
+        let (read, port) = LiveLink::read(home).unwrap();
+        assert_eq!((&read.url, port), (&written.url, 4101));
+        assert!(!format!("{read:?}").contains("0c2d"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&read.page).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        for other in [
+            "http://10.0.0.2:4100/#k=0a",
+            "http://127.0.0.1:4100/#k=",
+            "http://127.0.0.1:4100/#k=$(x)",
+            "http://127.0.0.1:x/#k=0a",
+            "javascript:alert(1)",
+        ] {
+            LiveLink::write(home, other).unwrap();
+            assert!(LiveLink::read(home).is_none(), "{other}");
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_live_links_do_not_clobber_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let second = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let p1 = first.local_addr().unwrap().port();
+        let p2 = second.local_addr().unwrap().port();
+        let l1 = LiveLink::write_named(
+            dir.path(),
+            "live-focus-1001.html",
+            &format!("http://127.0.0.1:{p1}/#k=0a"),
+        )
+        .unwrap();
+        let l2 = LiveLink::write_named(
+            dir.path(),
+            "live-focus-1002.html",
+            &format!("http://127.0.0.1:{p2}/#k=0b"),
+        )
+        .unwrap();
+        assert!(l1.page.exists() && l2.page.exists());
+        drop(second);
+        let picked = LiveLink::running(dir.path()).await.unwrap();
+        assert_eq!(picked.page, std::path::absolute(&l1.page).unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_link_counts_only_while_its_page_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        LiveLink::write(dir.path(), &format!("http://127.0.0.1:{port}/#k=0a")).unwrap();
+        assert!(LiveLink::running(dir.path()).await.is_some());
+        // Not a dropped listener: macOS marks a new socket close-on-exec after making it, so a tool another test
+        // spawns in between keeps the listener open (25 of 100 runs of this module).
+        let quiet = tokio::net::TcpSocket::new_v4().unwrap();
+        quiet.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let port = quiet.local_addr().unwrap().port();
+        LiveLink::write(dir.path(), &format!("http://127.0.0.1:{port}/#k=0a")).unwrap();
+        assert!(LiveLink::running(dir.path()).await.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_that_fails_or_is_missing_gives_way_to_the_plain_one_and_a_slow_one_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let mark = dir.path().join("plain ran");
+        let touch = Spec::new("touch", vec![mark.to_string_lossy().into_owned()]);
+        let with = |first: Spec| Spec {
+            fallback: Some(Box::new(touch.clone())),
+            ..first
+        };
+        for fails in ["false", "phonedriver-no-such-tool"] {
+            deliver(with(Spec::new(fails, Vec::new())), CLICK_WAIT);
+            assert!(std::fs::remove_file(&mark).is_ok(), "{fails}");
+        }
+        deliver(with(Spec::new("true", Vec::new())), CLICK_WAIT);
+        assert!(!mark.exists());
+        let slow = Spec {
+            on_focus: Some(Focus::Emulator(1)),
+            ..Spec::new("sleep", vec!["30".into()])
+        };
+        let started = std::time::Instant::now();
+        deliver(with(slow), Duration::from_millis(300));
+        assert!(started.elapsed() < Duration::from_secs(10) && !mark.exists());
     }
 
     #[test]

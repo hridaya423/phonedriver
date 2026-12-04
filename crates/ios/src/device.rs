@@ -2490,7 +2490,8 @@ impl DeviceObserve for IosDevice {
 
 #[async_trait]
 impl DeviceEnvironment for IosDevice {
-    /// The Simulator's theme, text size, language and 24-hour clock (decision D465).
+    /// The Simulator's theme, text size, language and 24-hour clock (decision D465), and its status bar's time,
+    /// battery and Wi-Fi (decision D1135).
     async fn env(
         &self,
         step: &phonedriver_core::env::EnvStep,
@@ -2532,11 +2533,25 @@ impl DeviceEnvironment for IosDevice {
             }
             EnvStep::Read(keys) => keys.clone(),
             EnvStep::Put(values) => {
-                for (key, value) in values {
+                let (bar, rest): (phonedriver_core::env::Values, phonedriver_core::env::Values) =
+                    values
+                        .iter()
+                        .cloned()
+                        .partition(|(k, _)| phonedriver_core::env::on_status_bar(k, true));
+                for (key, value) in &rest {
                     for command in
                         crate::simenv::write(&self.udid, key, value.as_deref()).map_err(refused)?
                     {
                         crate::simenv::run_write(command, &run).await?;
+                    }
+                }
+                if !bar.is_empty() {
+                    let list = crate::simenv::read(&self.udid, &bar[0].0).map_err(refused)?;
+                    let listed = run(list).await?;
+                    for command in crate::simenv::status_bar_writes(&self.udid, &listed, &bar)
+                        .map_err(refused)?
+                    {
+                        run(command).await?;
                     }
                 }
                 values.iter().map(|(k, _)| k.clone()).collect()

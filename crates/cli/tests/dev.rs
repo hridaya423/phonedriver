@@ -10,6 +10,8 @@ use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::testing::{Call, FakeDevice};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 struct One(Arc<FakeDevice>);
 
@@ -1081,4 +1083,448 @@ async fn dev_takes_a_listing_that_fails_as_no_change() {
         std::fs::read_to_string(at.join("app.apk")).unwrap().trim(),
         "2"
     );
+}
+
+fn watching(folder: &Path, home: &tempfile::TempDir, socket: &Path, args: &[&str]) -> Watching {
+    let mut c = phonedriver(folder, home, socket);
+    c.args(["dev", "app.apk", "--path", "checkout"])
+        .args(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit());
+    let mut child = c.spawn().unwrap();
+    let out = std::io::BufReader::new(child.stdout.take().unwrap());
+    let (tx, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in out.lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    Watching { child, lines }
+}
+
+fn put(folder: &Path, name: &str, text: &str) {
+    let file = folder.join(name);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, text).unwrap();
+}
+
+fn flutter_project(folder: &Path) {
+    put(
+        folder,
+        "pubspec.yaml",
+        "name: shop\ndependencies:\n  flutter:\n    sdk: flutter\n",
+    );
+    put(folder, "lib/main.dart", "void main() {}");
+}
+
+fn launches(fake: &FakeDevice) -> usize {
+    fake.calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Launch(..)))
+        .count()
+}
+
+async fn head(stream: &mut tokio::net::TcpStream) -> String {
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let Ok(byte) = stream.read_u8().await else {
+            break;
+        };
+        head.push(byte);
+    }
+    String::from_utf8_lossy(&head).into_owned()
+}
+
+async fn frame(stream: &mut tokio::net::TcpStream) -> Option<Value> {
+    stream.read_u8().await.ok()?;
+    let second = stream.read_u8().await.ok()?;
+    let length = match second & 0x7F {
+        126 => u64::from(stream.read_u16().await.ok()?),
+        n => u64::from(n),
+    };
+    let mut mask = [0; 4];
+    stream.read_exact(&mut mask).await.ok()?;
+    let mut data = vec![0; length as usize];
+    stream.read_exact(&mut data).await.ok()?;
+    for (i, b) in data.iter_mut().enumerate() {
+        *b ^= mask[i % 4];
+    }
+    serde_json::from_slice(&data).ok()
+}
+
+async fn say(stream: &mut tokio::net::TcpStream, message: Value) {
+    let data = message.to_string().into_bytes();
+    let mut out = vec![0x81];
+    if data.len() < 126 {
+        out.push(data.len() as u8);
+    } else {
+        out.push(126);
+        out.extend((data.len() as u16).to_be_bytes());
+    }
+    out.extend(data);
+    let _ = stream.write_all(&out).await;
+}
+
+/// A VM service with a `flutter run` attached, which registered `reloadSources` as `s1.reloadSources`; `reload` is
+/// what the reload does to the app.
+async fn vm_service(reload: impl Fn() + Send + Sync + 'static) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!(
+        "ws://127.0.0.1:{}/c0de=/ws",
+        listener.local_addr().unwrap().port()
+    );
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (log, reload) = (calls.clone(), Arc::new(reload));
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let (log, reload) = (log.clone(), reload.clone());
+            tokio::spawn(async move {
+                if !head(&mut s).await.starts_with("GET /c0de=/ws ") {
+                    return;
+                }
+                let _ = s
+                    .write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+                    .await;
+                while let Some(call) = frame(&mut s).await {
+                    let result = match call["method"].as_str().unwrap_or_default() {
+                        "streamListen" => {
+                            say(&mut s, json!({"jsonrpc": "2.0", "method": "streamNotify", "params": {"streamId": "Service", "event": {"kind": "ServiceRegistered", "service": "reloadSources", "method": "s1.reloadSources", "alias": "Flutter Tools"}}})).await;
+                            json!({"type": "Success"})
+                        }
+                        "getVM" => json!({"isolates": [{"id": "isolates/7", "name": "main"}]}),
+                        "s1.reloadSources" => {
+                            log.lock().unwrap().push(call["params"].clone());
+                            reload();
+                            json!({"type": "Success"})
+                        }
+                        _ => json!(null),
+                    };
+                    say(
+                        &mut s,
+                        json!({"jsonrpc": "2.0", "id": call["id"], "result": result}),
+                    )
+                    .await;
+                }
+            });
+        }
+    });
+    (address, calls)
+}
+
+/// A Metro that lists `com.example` and counts the reloads it is asked for.
+async fn metro() -> (u16, Arc<Mutex<usize>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let reloads = Arc::new(Mutex::new(0));
+    let counted = reloads.clone();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let counted = counted.clone();
+            tokio::spawn(async move {
+                let asked = head(&mut s).await;
+                let body = if asked.starts_with("GET /json/list ") {
+                    r#"[{"appId":"com.example","webSocketDebuggerUrl":"ws://127.0.0.1:1/inspector"}]"#
+                } else if asked.starts_with("GET /reload ") {
+                    *counted.lock().unwrap() += 1;
+                    "OK"
+                } else {
+                    ""
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(reply.as_bytes()).await;
+                let _ = s.shutdown().await;
+            });
+        }
+    });
+    (port, reloads)
+}
+
+async fn closed_port() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+/// Decision D1136. With the VM service of a `flutter run`, a Dart change is hot reloaded in the running app: nothing
+/// is installed or started again, and the screen is compared as after a build.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_hot_reloads_a_dart_change_through_flutter_run_s_vm_service() {
+    let shop = shop();
+    shop.fake.set_tree(page("Shop", &["Cart"]));
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    flutter_project(folder.path());
+    let fake = shop.fake.clone();
+    let (vm, calls) = vm_service(move || fake.set_tree(page("Checkout", &["Place order"]))).await;
+    let dev = watching(folder.path(), &home, &socket, &["--vm-service", &vm]);
+
+    let first = tokio::task::block_in_place(|| dev.until("attached to `flutter run`"));
+    assert_eq!(
+        first[0],
+        "watching this folder, hot reloading Flutter through the VM service · path checkout (2 steps)",
+        "{first:#?}"
+    );
+    assert!(
+        first.iter().any(|l| l.contains("replayed checkout")),
+        "{first:#?}"
+    );
+    assert!(
+        !first.iter().any(|l| l.contains("c0de")),
+        "the auth code: {first:#?}"
+    );
+
+    put(
+        folder.path(),
+        "dev.log",
+        "a file that is neither Dart nor part of the build",
+    );
+    put(folder.path(), "lib/main.dart", "void main() { print(1); }");
+    let next = tokio::task::block_in_place(|| dev.until("hot reloaded ("));
+    let said = next.join("\n");
+    assert!(!said.contains("native files changed"), "{said}");
+    assert!(
+        said.contains("- button \"Pay now\"") && said.contains("+ button \"Place order\""),
+        "{said}"
+    );
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    assert_eq!(calls.lock().unwrap()[0]["isolateId"], "isolates/7");
+
+    put(
+        folder.path(),
+        "android/app/src/main/kotlin/Main.kt",
+        "class Main",
+    );
+    let native = tokio::task::block_in_place(|| dev.until("native files changed"));
+    assert!(
+        native
+            .iter()
+            .any(|l| l == "native files changed (android/app/src/main/kotlin/Main.kt): restart `flutter run` to take them"),
+        "{native:#?}"
+    );
+    assert_eq!((installs(&shop.fake), launches(&shop.fake)), (0, 0));
+    assert_eq!(
+        calls.lock().unwrap().len(),
+        1,
+        "a native change is not reloaded"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_builds_a_native_change_and_reloads_a_dart_one_with_a_build_command() {
+    let shop = shop();
+    shop.fake.set_tree(page("Shop", &["Cart"]));
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let at = folder.path().to_path_buf();
+    std::fs::remove_file(at.join("app.apk")).unwrap();
+    let script = build_script(&at);
+    flutter_project(&at);
+    let fake = shop.fake.clone();
+    let (vm, calls) = vm_service(move || fake.set_tree(page("Checkout", &["Place order"]))).await;
+    let dev = watching(
+        &at,
+        &home,
+        &socket,
+        &["--vm-service", &vm, "--", script.to_str().unwrap()],
+    );
+    tokio::task::block_in_place(|| dev.until("attached to `flutter run`"));
+    assert_eq!(installs(&shop.fake), 0);
+
+    put(&at, "lib/main.dart", "void main() { print(2); }");
+    tokio::task::block_in_place(|| dev.until("hot reloaded ("));
+    assert_eq!(installs(&shop.fake), 0);
+
+    put(&at, "android/app/build.gradle.kts", "plugins {}");
+    let built = tokio::task::block_in_place(|| dev.until("built ("));
+    assert!(
+        built.iter().any(|l| {
+            l == "native files changed (android/app/build.gradle.kts): building (restart `flutter run` if hot reload stops)"
+        }),
+        "{built:#?}"
+    );
+    assert_eq!(installs(&shop.fake), 1);
+    assert_eq!(calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_builds_instead_when_no_flutter_run_answers() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let at = folder.path().to_path_buf();
+    std::fs::remove_file(at.join("app.apk")).unwrap();
+    let script = build_script(&at);
+    flutter_project(&at);
+    let vm = format!("http://127.0.0.1:{}/s3cretC0de=/", closed_port().await);
+    let dev = watching(
+        &at,
+        &home,
+        &socket,
+        &["--vm-service", &vm, "--", script.to_str().unwrap()],
+    );
+    let first = tokio::task::block_in_place(|| dev.until("replayed checkout"));
+    assert!(
+        first.iter().any(|l| l
+            .starts_with("hot reload unavailable (nothing answers at the VM service")
+            && l.ends_with("): building")),
+        "{first:#?}"
+    );
+    assert_eq!(installs(&shop.fake), 1);
+
+    put(&at, "lib/main.dart", "void main() { print(3); }");
+    let next = tokio::task::block_in_place(|| dev.until("replayed checkout"));
+    assert!(
+        next.iter()
+            .any(|l| l.starts_with("hot reload unavailable (")),
+        "{next:#?}"
+    );
+    assert!(next.iter().any(|l| l.contains("built (")), "{next:#?}");
+    assert_eq!(installs(&shop.fake), 2);
+    assert!(
+        !first.iter().chain(&next).any(|l| l.contains("s3cretC0de")),
+        "the auth code: {first:#?} {next:#?}"
+    );
+}
+
+/// Decision D1136. A React Native dev build takes its JavaScript from Metro: a change to it is reloaded through
+/// Metro and the path gone down again with nothing built or installed; a change to native code waits for a build.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_reloads_a_react_native_change_through_metro_and_installs_a_native_one() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    put(
+        folder.path(),
+        "package.json",
+        r#"{"dependencies":{"react-native":"0.88.1"}}"#,
+    );
+    put(folder.path(), "App.tsx", "export default () => null");
+    let (port, reloads) = metro().await;
+    let port = port.to_string();
+    let dev = watching(folder.path(), &home, &socket, &["--metro-port", &port]);
+    let first = tokio::task::block_in_place(|| dev.until("replayed checkout"));
+    assert_eq!(
+        first[0],
+        format!(
+            "watching this folder and app.apk, reloading React Native through Metro at 127.0.0.1:{port} · path checkout (2 steps)"
+        ),
+        "{first:#?}"
+    );
+    assert_eq!(installs(&shop.fake), 1);
+
+    *shop.checkout.lock().unwrap() = vec!["Place order"];
+    put(
+        folder.path(),
+        "App.tsx",
+        "export default () => 'Place order'",
+    );
+    let next = tokio::task::block_in_place(|| dev.until("reloaded through Metro ("));
+    let said = next.join("\n");
+    assert!(
+        said.contains("replayed checkout") && said.contains("+ button \"Place order\""),
+        "{said}"
+    );
+    assert_eq!((installs(&shop.fake), *reloads.lock().unwrap()), (1, 1));
+
+    put(
+        folder.path(),
+        "android/app/build.gradle",
+        "apply plugin: 'x'",
+    );
+    let native = tokio::task::block_in_place(|| dev.until("native files changed"));
+    assert!(
+        native.iter().any(|l| l
+            == "native files changed (android/app/build.gradle): build the app; dev installs app.apk when it changes"),
+        "{native:#?}"
+    );
+    build(folder.path(), &[b"build 2"], Duration::ZERO);
+    tokio::task::block_in_place(|| dev.until("installed ("));
+    assert_eq!((installs(&shop.fake), *reloads.lock().unwrap()), (2, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_once_asked_to_reload_without_metro_says_why_and_installs() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let port = closed_port().await.to_string();
+    let mut c = phonedriver(folder.path(), &home, &socket);
+    c.args([
+        "dev",
+        "app.apk",
+        "--path",
+        "checkout",
+        "--once",
+        "--hot-reload",
+        "rn",
+        "--metro-port",
+        &port,
+    ]);
+    let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+        .await
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains(&format!(
+            "hot reload unavailable (no Metro answers at 127.0.0.1:{port})"
+        )),
+        "{said}"
+    );
+    assert_eq!(installs(&shop.fake), 1);
+
+    let (port, reloads) = metro().await;
+    let port = port.to_string();
+    let mut c = phonedriver(folder.path(), &home, &socket);
+    c.args([
+        "dev",
+        "app.apk",
+        "--path",
+        "checkout",
+        "--once",
+        "--hot-reload",
+        "rn",
+        "--metro-port",
+        &port,
+        "--json",
+    ]);
+    let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+        .await
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    let round: Value = serde_json::from_str(said.trim()).unwrap_or_else(|e| panic!("{e}: {said}"));
+    assert_eq!(round["reloaded"]["by"], "metro", "{round}");
+    assert_eq!(round["arrived"], true, "{round}");
+    assert!(round["installed_ms"].is_null(), "{round}");
+    assert_eq!((installs(&shop.fake), *reloads.lock().unwrap()), (1, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_refuses_a_vm_service_off_this_machine_and_flutter_reload_without_one() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    for (args, said) in [
+        (
+            &["--hot-reload", "flutter"][..],
+            "--hot-reload flutter needs --vm-service",
+        ),
+        (
+            &["--vm-service", "http://192.168.1.20:8181/c0de=/"][..],
+            "not a VM service on this machine",
+        ),
+    ] {
+        let mut c = phonedriver(folder.path(), &home, &socket);
+        c.args(["dev", "app.apk", "--path", "checkout", "--once"])
+            .args(args);
+        let out = tokio::task::spawn_blocking(move || c.output().unwrap())
+            .await
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && err.contains(said), "{err}");
+        assert!(!err.contains("c0de"), "{err}");
+    }
+    assert_eq!(installs(&shop.fake), 0);
 }

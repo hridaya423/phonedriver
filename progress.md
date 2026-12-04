@@ -9784,3 +9784,29 @@ The guest was left as found: the form's Chrome history entry removed, Settings s
 **Live, iOS Simulator** (mini, iOS 26.5, `iPhone 17` made for this and deleted). `3.1 s, 1206x2622, 189 frames at 60 fps (154 from the device)`, `ripples: 3 taps drawn`; frames looked at: each ripple on General, About and the back chevron as the row highlights. A first recording composed again with the fix matched ffmpeg's decode frame for frame (max mean difference 0.30 of 255). `bug` there wrote the page and steps with `no video`.
 
 **Not done.** Not run on a phone or an iPhone. The page was only opened in Chrome. On the emulator a tap's reaction shows about 0.3 s after its ripple starts. MCP's `screenshot record` does not take `fps` or `ripples`. The copy is made while the call waits (about half the recording's length at 1080x2424 on win-pc).
+
+## 2026-12-04: Wave 3D, `env` time/battery/wifi, `dev` hot reload, click-to-focus notifications (D1135 to D1137), branch t3/wave-3d-env-hot-reload-notify
+
+**Changed.**
+- `env` pins `time` (clock or instant with zone), `battery` (level, `:unplugged|:charging|:charged`) and `wifi` (`on|off`) on Android emulators and the iOS Simulator; `env restore`, replay and a new daemon put them back. The `demo` verb refuses while `env` holds a status bar pin; `env set demo=on|off` dresses under the pins (D1135).
+- `dev --hot-reload [auto|flutter|rn|off]`, `--vm-service ADDRESS|FILE`, `--metro-port`: Dart through the running `flutter run`'s VM service, React Native through Metro's `/reload`; native code and build files are built or named; other files do not block a reload (D1136).
+- A notification click focuses the Simulator or emulator, or opens the live page left by `live --notify-link` (owner-only, opt-in), with `terminal-notifier`, `notify-send --action`, or a Windows protocol toast, each falling back to the plain command (D1137).
+
+**Found by running it.**
+- API 37 emulator: `demo off` under a time pin left demo mode and the bar showed the real time while `env` still listed the pin.
+- iOS 26.5 Simulator: `status_bar list` shows an instant pin as a clock, so the first `demo` refusal missed it and told the person to clear the bar with `simctl`. The check now reads `env`'s record.
+- Flutter 3.50.1 on API 37: a `dev.log` written into the project counted as a native change, swallowed the Dart edit in the same batch and repeated the notice 440 times. Only native and build files count now.
+- Flutter 3.50.1: a change that does not compile comes back with an empty error message, so the line read `said ""`.
+- macOS: a socket another test had just opened was inherited by a tool a parallel test spawned, so `a_link_counts_only_while_its_page_answers` failed 25 of 100 module runs; it now uses a bound, never listening socket (0 of 200).
+
+**Red, then green.** `cargo test -p phonedriver-core --lib -- env::` 2 failed before the keys existed, 8 passed after; `--test all -- env::` 7 failed, then passed. `demo_off_over_a_pinned_status_bar_is_refused_and_takes_nothing_off` 1 failed of 88 before the refusal. The Flutter and `kind` findings were red on the live runs above before their tests.
+
+**Live.**
+- Android (win-pc, API 37): `env set time=09:41 battery=15 wifi=off` showed 9:41, a red 15% battery and no Wi-Fi icon (screenshot), `dumpsys battery` `UPDATES STOPPED`, level 15; `env restore` put AC power, level 100, Wi-Fi 1, `sysui_demo_allowed` 0 and the real clock back. `time=2026-12-01T23:15:00Z battery=50:charging` with `env set demo=on` showed 11:15 dressed; restore left no demo mode and no props.
+- iOS 26.5 Simulator (mini): 09:41, red 15% battery and the failed Wi-Fi icon (screenshot); `demo on` refused; `env set demo=on|off` kept the pins; `env restore` left `status_bar list` empty.
+- Flutter (win-pc, API 37, `testbeds/flutter` copy, `flutter run --vmservice-out-file`): attached in 1.1 s, `~ button "Elevated" → "Reloaded live"` hot reloaded in 0.6 s (screenshot), a compile error refused, reverted in 0.5 s, `MainActivity.kt` named as native.
+- Windows toast XML: built by Windows PowerShell on win-pc with `activationType="protocol"`, the launch address and hostile text escaped (not shown on a desktop).
+
+**Green.** win-pc (slug `w3d`): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: lib 433 (1 ignored), all 1681 (68 ignored), android 257 (1 ignored) + 29 (40 ignored), core 481 + 7, video 33 + 33, 0 failed; clippy `--workspace --all-targets` and `-p phonedriver --no-default-features` clean; fmt clean; `generate.mjs --check --bin` exit 0. After that run, the empty-message and one-line fixes were rechecked there: `-p phonedriver-android --lib -- flutter` 8, `-p phonedriver --lib -- dev::` 9, `--test all -- dev::` 25 passed, both clippy runs and fmt clean. Mac mini: `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-ios`: lib 441 (1 ignored), all 1703 passed and 1 failed (`dx::help_says_what_snapshot_source_assert_and_env_clock_do_not_do`, the new help had dropped its sentence; fixed, then `--test all -- dx:: env:: dev::` 58 passed), ios 405 + 8 (34 ignored); clippy both clean; fmt clean.
+
+**Not done.** React Native reload was not run against a real Metro and app (the testbed embeds its bundle, and win-pc has no `node_modules` for it); it is held by a local Metro mock. No click was seen on a real notification: `terminal-notifier` is not installed on the mini, Linux was not used, and no toast was shown. Android's low-battery notification posted under a pin of 15% stays after restore. No physical device was touched.

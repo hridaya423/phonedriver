@@ -450,6 +450,19 @@ pub(crate) struct DevVerb {
     /// fails prints its last lines and installs nothing.
     #[arg(last = true, value_name = "BUILD")]
     pub(crate) build: Vec<String>,
+    /// Reload a Flutter or React Native app in place after a change to its Dart or JavaScript instead of building
+    /// and installing; a change to native code, build files or dependencies is built (with a build command) or waits
+    /// for your build. `auto` reloads Flutter when `--vm-service` is given and React Native when this folder is a
+    /// React Native project. With `--once`, only `flutter` or `rn` reload.
+    #[arg(long, value_name = "WHICH", value_enum, num_args = 0..=1, default_value_t, default_missing_value = "auto")]
+    pub(crate) hot_reload: crate::dev::HotReload,
+    /// Flutter: the VM service of a running `flutter run`, as the `http://127.0.0.1:…` address it prints, or the
+    /// file it writes with `--vmservice-out-file`.
+    #[arg(long, value_name = "ADDRESS|FILE")]
+    pub(crate) vm_service: Option<String>,
+    /// React Native: the port Metro listens on, on this machine.
+    #[arg(long, value_name = "PORT", default_value_t = 8081)]
+    pub(crate) metro_port: u16,
 }
 
 #[derive(Args, Clone)]
@@ -498,7 +511,7 @@ pub(crate) struct EnvVerb {
     /// `set` or `restore`; without one, say what is pinned.
     #[arg(value_parser = ["set", "restore"])]
     pub(crate) action: Option<String>,
-    /// With `set`: `key=value` pairs. The keys are locale, tz, clock, font, theme, animations and demo. `clock` is `12` or `24`, the hour format: it does not set or freeze the time.
+    /// With `set`: `key=value` pairs. The keys are locale, tz, clock, font, theme, animations, time, battery, wifi and demo. `clock` is `12` or `24`, the hour format: it does not set or freeze the time. `time` pins the time the status bar shows (`9:41` or `2026-12-01T09:41:00Z`); `battery` is `15`, `15:unplugged`, `100:charging` or `100:charged`; `wifi` is `on` or `off`. On the Simulator `time`, `battery` and `wifi` change only the status bar.
     pub(crate) pairs: Vec<String>,
     /// With `set`: read the pairs from this file (pairs on the command line win).
     #[arg(long, value_name = "FILE")]
@@ -843,6 +856,10 @@ pub(crate) struct LiveVerb {
     /// The port to listen on, on 127.0.0.1. By default one the system picks.
     #[arg(long, default_value_t = 0)]
     pub(crate) port: u16,
+    /// Let a click on a desktop notification open this page: its address, key and all, is kept in an owner-only file
+    /// under phonedriver's home while this runs.
+    #[arg(long)]
+    pub(crate) notify_link: bool,
 }
 
 #[derive(Args, Clone)]

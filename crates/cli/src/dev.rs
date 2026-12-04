@@ -1,5 +1,6 @@
 //! `phonedriver dev` (decision D235): watch a built app, and after each build install it, go down a saved path to the
-//! screen being worked on and say what changed there since the last arrival.
+//! screen being worked on and say what changed there since the last arrival. A Flutter or React Native project is
+//! reloaded in place instead when only its Dart or JavaScript changed (decision D1136).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -37,6 +38,245 @@ pub(crate) struct Dev {
     pub vars: Vec<(String, String)>,
     /// The build command given after `--`; with it the source folder is watched instead of the artifact.
     pub build: Vec<String>,
+    pub hot_reload: HotReload,
+    pub vm_service: Option<String>,
+    pub metro_port: u16,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum HotReload {
+    #[default]
+    Auto,
+    Flutter,
+    Rn,
+    Off,
+}
+
+/// What a change to the project's own language is reloaded through.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Channel {
+    /// `--vm-service`: an address, or the file `flutter run` writes it to.
+    Flutter(String),
+    Metro(u16),
+}
+
+impl Channel {
+    fn by(&self) -> &'static str {
+        match self {
+            Channel::Flutter(_) => "flutter",
+            Channel::Metro(_) => "metro",
+        }
+    }
+
+    fn described(&self) -> String {
+        match self {
+            Channel::Flutter(_) => "hot reloading Flutter through the VM service".into(),
+            Channel::Metro(port) => {
+                format!("reloading React Native through Metro at 127.0.0.1:{port}")
+            }
+        }
+    }
+
+    /// What a change to `file`, as the folder's listing names it, calls for: a reload carries the project's own
+    /// language to the running app, and native code, build files, dependencies and the bundler's settings need a
+    /// build. Anything else, such as a README or a log written into the folder, is neither.
+    fn kind(&self, file: &str) -> Kind {
+        let name = file.rsplit('/').next().unwrap_or_default();
+        if file
+            .rsplit_once('/')
+            .map(|(dirs, _)| dirs)
+            .unwrap_or_default()
+            .split('/')
+            .any(|seg| matches!(seg, "android" | "ios" | "macos" | "windows" | "linux"))
+        {
+            return Kind::Native;
+        }
+        let ext = name
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        let ext = ext.as_str();
+        let settings = matches!(
+            name,
+            "pubspec.yaml"
+                | "pubspec.lock"
+                | "l10n.yaml"
+                | "package.json"
+                | "package-lock.json"
+                | "yarn.lock"
+                | "pnpm-lock.yaml"
+                | "bun.lock"
+                | "bun.lockb"
+                | "app.json"
+                | "Podfile"
+                | "Podfile.lock"
+                | "Gemfile"
+                | "CMakeLists.txt"
+        ) || ["metro.config.", "babel.config.", "app.config."]
+            .iter()
+            .any(|p| name.starts_with(p));
+        let code = matches!(
+            ext,
+            "kt" | "java"
+                | "swift"
+                | "m"
+                | "mm"
+                | "h"
+                | "c"
+                | "cc"
+                | "cpp"
+                | "gradle"
+                | "kts"
+                | "pbxproj"
+                | "plist"
+                | "xcconfig"
+                | "podspec"
+                | "properties"
+                | "xml"
+                | "storyboard"
+                | "xib"
+                | "entitlements"
+                | "arb"
+                | "so"
+                | "aar"
+                | "jar"
+        );
+        if settings || code {
+            return Kind::Native;
+        }
+        let asset = matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg");
+        let font = matches!(ext, "ttf" | "otf");
+        match self {
+            Channel::Flutter(_) if ext == "dart" || asset => Kind::Reload,
+            Channel::Flutter(_) if font => Kind::Native,
+            Channel::Metro(_)
+                if asset || matches!(ext, "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "json") =>
+            {
+                Kind::Reload
+            }
+            Channel::Metro(_) if font => Kind::Native,
+            _ => Kind::Other,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Reload,
+    Native,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Framework {
+    Flutter,
+    ReactNative,
+}
+
+fn framework(folder: &Path) -> Option<Framework> {
+    let read = |name: &str| std::fs::read_to_string(folder.join(name)).ok();
+    if read("pubspec.yaml").is_some_and(|p| p.lines().any(|l| l.trim() == "sdk: flutter")) {
+        return Some(Framework::Flutter);
+    }
+    let depends = read("package.json")
+        .and_then(|p| serde_json::from_str::<Value>(&p).ok())
+        .is_some_and(|p| {
+            ["dependencies", "devDependencies"]
+                .iter()
+                .any(|k| p[k]["react-native"].is_string())
+        });
+    let configured = ["js", "cjs", "mjs", "ts", "json"]
+        .iter()
+        .any(|ext| folder.join(format!("metro.config.{ext}")).is_file());
+    (depends || configured).then_some(Framework::ReactNative)
+}
+
+const VM_FILE: &str = ".dart_tool/phonedriver.vm";
+
+/// What to reload through, and what to say when this folder could be reloaded but cannot be yet.
+fn channel(
+    hot: HotReload,
+    vm: Option<&str>,
+    port: u16,
+    folder: &Path,
+    once: bool,
+) -> Result<(Option<Channel>, Option<String>), String> {
+    if let Some(vm) = vm.filter(|v| v.contains("://")) {
+        vm_address(vm)?;
+    }
+    let flutter = |vm: &str| Some(Channel::Flutter(vm.to_string()));
+    Ok(match (hot, vm) {
+        (HotReload::Off, _) => (None, None),
+        (HotReload::Flutter, Some(vm)) => (flutter(vm), None),
+        (HotReload::Flutter, None) => {
+            return Err(format!(
+                "--hot-reload flutter needs --vm-service: the address `flutter run` prints, or the file it writes with `flutter run --vmservice-out-file={VM_FILE}`"
+            ));
+        }
+        (HotReload::Rn, _) => (Some(Channel::Metro(port)), None),
+        (HotReload::Auto, _) if once => (None, None),
+        (HotReload::Auto, Some(vm)) => (flutter(vm), None),
+        (HotReload::Auto, None) => match framework(folder) {
+            Some(Framework::ReactNative) => (Some(Channel::Metro(port)), None),
+            Some(Framework::Flutter) => (
+                None,
+                Some(format!(
+                    "hot reload off: for this Flutter project, run `flutter run --vmservice-out-file={VM_FILE}` and give `--vm-service {VM_FILE}`"
+                )),
+            ),
+            None => (None, None),
+        },
+    })
+}
+
+/// How a try at reloading ended.
+#[cfg_attr(not(feature = "android"), allow(dead_code))]
+enum Reloaded {
+    Done,
+    Unavailable(String),
+    Refused(String),
+}
+
+#[cfg(feature = "android")]
+fn vm_address(value: &str) -> Result<phonedriver_android::VmService, String> {
+    let text = match value.contains("://") {
+        true => value.to_string(),
+        false => std::fs::read_to_string(value)
+            .map_err(|e| format!("cannot read the VM service file {value}: {e}"))?,
+    };
+    phonedriver_android::VmService::parse(&text).ok_or_else(|| {
+        "--vm-service is not a VM service on this machine: give `http://127.0.0.1:<port>/<code>=/` as `flutter run` prints it, or the file it writes".to_string()
+    })
+}
+
+#[cfg(not(feature = "android"))]
+fn vm_address(_: &str) -> Result<(), String> {
+    Ok(())
+}
+
+/// Reloads through `channel`; with `ask_only`, only finds out whether a `flutter run` is there to ask.
+#[cfg(feature = "android")]
+async fn reload(channel: &Channel, app: &str, ask_only: bool) -> Reloaded {
+    let ended = match channel {
+        Channel::Flutter(vm) => match vm_address(vm) {
+            Err(why) => return Reloaded::Unavailable(why),
+            Ok(vm) if ask_only => phonedriver_android::flutter_attached(&vm).await,
+            Ok(vm) => phonedriver_android::flutter_reload(&vm).await,
+        },
+        Channel::Metro(port) => phonedriver_android::metro_reload(*port, app).await,
+    };
+    match ended {
+        phonedriver_android::Reload::Done => Reloaded::Done,
+        phonedriver_android::Reload::Unavailable(why) => Reloaded::Unavailable(why),
+        phonedriver_android::Reload::Refused(why) => Reloaded::Refused(why),
+    }
+}
+
+#[cfg(not(feature = "android"))]
+async fn reload(_: &Channel, _: &str, _: bool) -> Reloaded {
+    Reloaded::Unavailable(
+        "this phonedriver was built without Android support, which holds hot reload".into(),
+    )
 }
 
 /// The size, newest time and count of a file, or of every file in a folder (an iOS `.app`).
@@ -162,7 +402,14 @@ fn git_listed(folder: &Path) -> Result<Sources, String> {
 
 const WALK_LIMIT: usize = 20_000;
 
-const NOT_SOURCES: &[&str] = &["target", "node_modules", "build", "DerivedData", "dist"];
+const NOT_SOURCES: &[&str] = &[
+    "target",
+    "node_modules",
+    "build",
+    "DerivedData",
+    "Pods",
+    "dist",
+];
 
 /// The files under `folder` in name order, up to `WALK_LIMIT`, leaving out hidden entries and build output.
 fn walked(folder: &Path) -> Result<Sources, String> {
@@ -348,6 +595,8 @@ enum End {
     NotResponding(Option<usize>, String),
     /// Starting the app, or putting its checkpoint back, failed.
     NotStarted(String),
+    /// The reload was refused, as for a change that does not compile.
+    ReloadRefused(String),
     /// The build command failed: its exit code and last lines. Nothing was installed.
     BuildFailed(Option<i32>, Vec<String>),
 }
@@ -356,10 +605,18 @@ struct Round {
     at: String,
     built: Option<Duration>,
     install: Option<Duration>,
+    reloaded: Option<Reload>,
     /// The checkpoint put back after the install, and how long that took.
     rewound: Option<(String, Duration)>,
-    path: Duration,
+    /// `None` for a reload that kept the app where it was.
+    path: Option<Duration>,
     end: End,
+}
+
+enum Reload {
+    Reloaded(&'static str, Duration),
+    /// The first round of a Flutter reload: the app `flutter run` started is used as it is.
+    Attached,
 }
 
 fn secs(d: Duration) -> String {
@@ -388,24 +645,45 @@ impl Round {
                 indent(&mut lines.iter().map(String::as_str))
             );
         }
+        if let End::ReloadRefused(why) = &self.end {
+            return format!("{} hot reload refused: {why}", self.at);
+        }
         if let Some(built) = self.built {
             done.push(format!("built ({})", secs(built)));
         }
         if let Some(install) = self.install {
             done.push(format!("installed ({})", secs(install)));
         }
+        match &self.reloaded {
+            Some(Reload::Reloaded("flutter", took)) => {
+                done.push(format!("hot reloaded ({})", secs(*took)));
+            }
+            Some(Reload::Reloaded(_, took)) => {
+                done.push(format!("reloaded through Metro ({})", secs(*took)));
+            }
+            Some(Reload::Attached) => done.push("attached to `flutter run`".into()),
+            None => {}
+        }
         let mut done = vec![done.join(" ")];
         if let Some((checkpoint, took)) = &self.rewound {
             done.push(format!("rewound to {checkpoint:?} ({})", secs(*took)));
         }
+        let path = self.path.map(secs).unwrap_or_default();
+        if let End::Arrived { lines, .. } = &self.end
+            && self.path.is_none()
+        {
+            let shown = match lines.is_empty() {
+                true => " · no change on the screen".to_string(),
+                false => indent(&mut lines.iter().map(String::as_str)),
+            };
+            return done.join(" · ") + &shown;
+        }
         done.push(match &self.end {
-            End::Arrived { lines, .. } if lines.is_empty() => format!(
-                "replayed {name} ({}) · no change on the screen",
-                secs(self.path)
-            ),
+            End::Arrived { lines, .. } if lines.is_empty() => {
+                format!("replayed {name} ({path}) · no change on the screen")
+            }
             End::Arrived { lines, .. } => format!(
-                "replayed {name} ({}){}",
-                secs(self.path),
+                "replayed {name} ({path}){}",
                 indent(&mut lines.iter().map(String::as_str))
             ),
             End::Crashed(Some(n), what) => format!("crashed at step {n}: {what}"),
@@ -416,6 +694,7 @@ impl Round {
                 format!("{head}\n  screen it met:{}", indent(&mut screen.lines()))
             }
             End::NotStarted(why) => why.clone(),
+            End::ReloadRefused(_) => unreachable!("returned above"),
             End::BuildFailed(..) => unreachable!("returned above"),
         });
         done.join(" · ")
@@ -430,7 +709,17 @@ impl Round {
         }
         if let Some(d) = self.install {
             v["installed_ms"] = json!(ms(d));
-            v["path_ms"] = json!(ms(self.path));
+        }
+        if let Some(d) = self
+            .path
+            .filter(|_| !matches!(self.end, End::BuildFailed(..)))
+        {
+            v["path_ms"] = json!(ms(d));
+        }
+        match &self.reloaded {
+            Some(Reload::Reloaded(by, d)) => v["reloaded"] = json!({"by": by, "ms": ms(*d)}),
+            Some(Reload::Attached) => v["attached"] = json!(true),
+            None => {}
         }
         if let Some((checkpoint, d)) = &self.rewound {
             v["rewound"] = json!({"checkpoint": checkpoint, "ms": ms(*d)});
@@ -444,6 +733,7 @@ impl Round {
             }
             End::Stopped(error, screen) => v["stopped"] = json!({"error": error, "screen": screen}),
             End::NotStarted(error) => v["error"] = json!(error),
+            End::ReloadRefused(why) => v["refused"] = json!(why),
             End::BuildFailed(code, lines) => {
                 v["build_failed"] = json!({"exit": code, "lines": lines});
             }
@@ -533,15 +823,24 @@ impl Dev {
         let artifact = std::path::absolute(&self.artifact).map_err(|e| {
             Failure::Local(format!("cannot resolve {}: {e}", self.artifact.display()))
         })?;
-        let by = match self.build.is_empty() {
-            true => Lister::Walk,
-            false => Lister::of(&folder),
+        let (hot, note) = channel(
+            self.hot_reload,
+            self.vm_service.as_deref(),
+            self.metro_port,
+            &folder,
+            self.once,
+        )
+        .map_err(Failure::Local)?;
+        let reads_sources = !self.build.is_empty() || hot.is_some();
+        let by = match reads_sources {
+            false => Lister::Walk,
+            true => Lister::of(&folder),
         };
-        let baseline = match self.build.is_empty() {
-            true => None,
-            false => Some(sources(&folder, by).map_err(|why| {
+        let baseline = match reads_sources {
+            false => None,
+            true => Some(sources(&folder, by).map_err(|why| {
                 Failure::Local(format!(
-                    "with a build command, dev watches the files in this folder: {why}"
+                    "to build or reload on a change, dev watches the files in this folder: {why}"
                 ))
             })?),
         };
@@ -569,10 +868,25 @@ impl Dev {
             true => println!("{}", json_safe(&round.json(&name).to_string())),
             false => println!("{}", round.show(&name)),
         };
+        let full_then = match self.build.is_empty() {
+            true => format!("installing {}", self.artifact.display()),
+            false => "building".to_string(),
+        };
         if self.once {
-            let round = match self.build.is_empty() {
-                true => on.round(None).await?,
-                false => on.built(&self.build, &folder, None).await?.0,
+            let reloaded = match &hot {
+                Some(channel) => match on.hot(channel).await? {
+                    Ok(round) => Some(round),
+                    Err(why) => {
+                        say_unavailable(g.json, &why, &full_then);
+                        None
+                    }
+                },
+                None => None,
+            };
+            let round = match reloaded {
+                Some(round) => round,
+                None if self.build.is_empty() => on.round(None).await?,
+                None => on.built(&self.build, &folder, None).await?.0,
             };
             say(&round);
             return Ok(if round.arrived() {
@@ -581,15 +895,36 @@ impl Dev {
                 ExitCode::from(1)
             });
         }
+        if let Some(note) = note {
+            match g.json {
+                true => println!("{}", json!({"hot_reload": "off", "why": note})),
+                false => println!("{note}"),
+            }
+        }
+        let build = self.build.join(" ");
         match g.json {
-            true => println!(
-                "{}",
-                json!({"watching": self.artifact, "path": name, "steps": steps, "build": self.build})
-            ),
+            true => {
+                let mut v = json!({"watching": self.artifact, "path": name, "steps": steps, "build": self.build});
+                if let Some(channel) = &hot {
+                    v["hot_reload"] = json!(channel.by());
+                }
+                println!("{v}");
+            }
             false => println!(
                 "watching {} · path {name} ({})",
-                match &baseline {
-                    Some(_) => format!("this folder, building with `{}`", self.build.join(" ")),
+                match &hot {
+                    Some(c) if !self.build.is_empty() => format!(
+                        "this folder, {}, building native changes with `{build}`",
+                        c.described()
+                    ),
+                    Some(c @ Channel::Flutter(_)) => format!("this folder, {}", c.described()),
+                    Some(c) => format!(
+                        "this folder and {}, {}",
+                        self.artifact.display(),
+                        c.described()
+                    ),
+                    None if !self.build.is_empty() =>
+                        format!("this folder, building with `{build}`"),
                     None if !artifact.exists() =>
                         format!("{}, which does not exist yet", self.artifact.display()),
                     None => self.artifact.display().to_string(),
@@ -597,21 +932,43 @@ impl Dev {
                 plural(steps as u64, "step")
             ),
         }
-        if let Some(mut before) = baseline {
+        let mut own = BTreeSet::new();
+        if let Ok(inside) = artifact.strip_prefix(std::path::absolute(&folder).unwrap_or_default())
+        {
+            own.insert(inside.to_string_lossy().replace('\\', "/"));
+        }
+        if let Some(mut before) = baseline
+            .as_ref()
+            .filter(|_| !self.build.is_empty())
+            .cloned()
+        {
             // The artifact is what the build is for: its own change during a build is not a person's save.
             // Decision D311: a file saved while a round runs starts one more round when it ends. A file that changed
             // during the build in two rounds running, and at no other time, is the build's own and no longer starts
             // one; a change to it while no build runs is a person's again. A listing that fails keeps the last good
             // one: an empty one would make every file look changed.
-            let mut own = BTreeSet::new();
-            if let Ok(inside) =
-                artifact.strip_prefix(std::path::absolute(&folder).unwrap_or_default())
-            {
-                own.insert(inside.to_string_lossy().replace('\\', "/"));
-            }
             let (mut wrote, mut in_a_row) = (BTreeSet::new(), 0);
+            let mut next = match &hot {
+                Some(Channel::Flutter(_)) => Next::Attach,
+                _ => Next::Build,
+            };
             loop {
-                let (round, built) = on.built(&self.build, &folder, Some(by)).await?;
+                let reloaded = match (&hot, next) {
+                    (Some(channel), Next::Reload) => Some(on.hot(channel).await?),
+                    (Some(channel), Next::Attach) => Some(on.attach(channel).await?),
+                    _ => None,
+                };
+                let mut building = false;
+                let (round, built) = match reloaded {
+                    Some(Ok(round)) => (round, None),
+                    other => {
+                        if let Some(Err(why)) = other {
+                            say_unavailable(g.json, &why, "building");
+                        }
+                        building = true;
+                        on.built(&self.build, &folder, Some(by)).await?
+                    }
+                };
                 let built = built.unwrap_or_else(|| before.clone());
                 // Observed on Windows under load (2026-11-30, 3 of 11 runs): with the round printed first, a file
                 // saved on seeing it was read into the listing after the round and never built.
@@ -633,11 +990,14 @@ impl Dev {
                     .chain(during.difference(&own))
                     .cloned()
                     .collect();
-                wrote = during;
+                if building {
+                    wrote = during;
+                }
                 before = ended;
                 if !starting.is_empty() {
                     if in_a_row < ROUNDS_IN_A_ROW {
                         in_a_row += 1;
+                        next = after(hot.as_ref(), &starting, g.json);
                         continue;
                     }
                     match g.json {
@@ -657,6 +1017,63 @@ impl Dev {
                 let edited = changed(&before, &now);
                 own.retain(|f| !edited.contains(f));
                 before = now;
+                next = after(hot.as_ref(), &edited, g.json);
+            }
+        }
+        if let (Some(mut before), Some(channel)) = (baseline, &hot) {
+            let mut installed = stamp(&artifact);
+            let first = match channel {
+                Channel::Flutter(_) => match on.attach(channel).await? {
+                    Ok(round) => Some(round),
+                    Err(why) => {
+                        say_unavailable(g.json, &why, &full_then);
+                        None
+                    }
+                },
+                Channel::Metro(_) => None,
+            };
+            match first {
+                Some(round) => say(&round),
+                None if installed.is_some() => say(&on.round(None).await?),
+                None => {}
+            }
+            let then = match channel {
+                Channel::Flutter(_) => "restart `flutter run` to take them".to_string(),
+                Channel::Metro(_) => format!(
+                    "build the app; dev installs {} when it changes",
+                    self.artifact.display()
+                ),
+            };
+            loop {
+                let base = before.clone();
+                tokio::select! {
+                    now = settled(SOURCES_POLL, Some(&base), || sources(&folder, by).ok()) => {
+                        let edited: BTreeSet<String> =
+                            changed(&base, &now).difference(&own).cloned().collect();
+                        before = now;
+                        if edited.is_empty() {
+                            continue;
+                        }
+                        let native = of_kind(channel, &edited, Kind::Native);
+                        if !native.is_empty() {
+                            say_native(g.json, &native, &then);
+                            continue;
+                        }
+                        if of_kind(channel, &edited, Kind::Reload).is_empty() {
+                            continue;
+                        }
+                        match on.hot(channel).await? {
+                            Ok(round) => say(&round),
+                            Err(why) => say_unavailable(g.json, &why, &then),
+                        }
+                    }
+                    stamped = settled(POLL, installed.as_ref(), || stamp(&artifact)),
+                        if matches!(channel, Channel::Metro(_)) =>
+                    {
+                        installed = Some(stamped);
+                        say(&on.round(None).await?);
+                    }
+                }
             }
         }
         let mut installed = match stamp(&artifact) {
@@ -717,8 +1134,9 @@ impl Loop<'_> {
                 at,
                 built: Some(took),
                 install: None,
+                reloaded: None,
                 rewound: None,
-                path: Duration::ZERO,
+                path: None,
                 end: End::BuildFailed(code, lines),
             },
         };
@@ -731,30 +1149,101 @@ impl Loop<'_> {
         let install = json!({"action": "install", "path": self.artifact});
         self.client.call("app", self.with(install)).await?;
         let install = started.elapsed();
+        let mut round = self.arrive(at, false).await?;
+        round.built = built;
+        round.install = Some(install);
+        Ok(round)
+    }
+
+    /// Puts the checkpoint back and goes down the path; `running` says the app is up already, so a path that opens
+    /// with `launch` is gone down from after it.
+    async fn arrive(&mut self, at: String, running: bool) -> Result<Round, Failure> {
         let started = Instant::now();
-        let rewound = match self.rewind().await? {
+        let mut round = Round {
+            at,
+            built: None,
+            install: None,
+            reloaded: None,
+            rewound: None,
+            path: None,
+            end: End::NotStarted(String::new()),
+        };
+        let rewound = match running {
+            true => Ok(None),
+            false => self.rewind().await?,
+        };
+        round.rewound = match rewound {
             Ok(rewound) => rewound.map(|r| (r, started.elapsed())),
             Err(why) => {
-                return Ok(Round {
-                    at,
-                    built,
-                    install: Some(install),
-                    rewound: None,
-                    path: Duration::ZERO,
-                    end: End::NotStarted(why),
-                });
+                round.end = End::NotStarted(why);
+                return Ok(round);
             }
         };
         let started = Instant::now();
-        let end = self.go_down(rewound.is_some()).await?;
-        Ok(Round {
-            at,
-            built,
-            install: Some(install),
-            rewound,
-            path: started.elapsed(),
-            end,
-        })
+        round.end = self.go_down(running || round.rewound.is_some()).await?;
+        round.path = Some(started.elapsed());
+        Ok(round)
+    }
+
+    /// Reloads the app through `channel`. A Flutter app stays where it is and its screen is compared; a React Native
+    /// app's script starts over, so the path is gone down again. `Err` says why nothing could reload it.
+    async fn hot(&mut self, channel: &Channel) -> Result<Result<Round, String>, Failure> {
+        let at = chrono::Local::now().format("%H:%M:%S").to_string();
+        let started = Instant::now();
+        let ended = reload(channel, self.app, false).await;
+        let took = started.elapsed();
+        let mut round = Round {
+            at: at.clone(),
+            built: None,
+            install: None,
+            reloaded: None,
+            rewound: None,
+            path: None,
+            end: End::NotStarted(String::new()),
+        };
+        match ended {
+            Reloaded::Unavailable(why) => return Ok(Err(why)),
+            Reloaded::Refused(why) => {
+                round.end = End::ReloadRefused(why);
+                return Ok(Ok(round));
+            }
+            Reloaded::Done => {}
+        }
+        self.settle().await?;
+        match channel {
+            Channel::Flutter(_) => {
+                let (first, lines) = self.changes().await?;
+                round.end = End::Arrived { first, lines };
+            }
+            Channel::Metro(_) => round = self.arrive(at, false).await?,
+        }
+        round.reloaded = Some(Reload::Reloaded(channel.by(), took));
+        Ok(Ok(round))
+    }
+
+    /// The first round of a Flutter reload: nothing is installed or started again, since that would end the
+    /// `flutter run` that reloads the app; the path is gone down from the screen the app is on.
+    async fn attach(&mut self, channel: &Channel) -> Result<Result<Round, String>, Failure> {
+        let at = chrono::Local::now().format("%H:%M:%S").to_string();
+        if let Reloaded::Unavailable(why) | Reloaded::Refused(why) =
+            reload(channel, self.app, true).await
+        {
+            return Ok(Err(why));
+        }
+        let mut round = self.arrive(at, true).await?;
+        round.reloaded = Some(Reload::Attached);
+        Ok(Ok(round))
+    }
+
+    /// Waits for what a reload draws to come to rest.
+    async fn settle(&mut self) -> Result<(), Failure> {
+        let asked = self.with(
+            json!({"condition": {"settled": true}, "expect_change_ms": 1000, "timeout_ms": 10_000}),
+        );
+        match self.client.call("wait", asked).await {
+            Err(f) if f.exit_code() == 4 => Err(f),
+            _ => Ok(()),
+        }
     }
 
     /// Puts back the app's checkpoint named as the path (decision D160), which also starts the app. A checkpoint
@@ -884,6 +1373,63 @@ impl Loop<'_> {
     }
 }
 
+/// The round the build loop does next.
+#[derive(Debug, Clone, Copy)]
+enum Next {
+    Build,
+    Reload,
+    Attach,
+}
+
+/// What a change to `files` calls for in the build loop, where a change that is neither reloadable nor native is
+/// built as any change is without hot reload.
+fn after(hot: Option<&Channel>, files: &BTreeSet<String>, json_out: bool) -> Next {
+    let Some(channel) = hot else {
+        return Next::Build;
+    };
+    let native = of_kind(channel, files, Kind::Native);
+    if !native.is_empty() {
+        let then = match channel {
+            Channel::Flutter(_) => "building (restart `flutter run` if hot reload stops)",
+            Channel::Metro(_) => "building",
+        };
+        say_native(json_out, &native, then);
+        return Next::Build;
+    }
+    match of_kind(channel, files, Kind::Reload).is_empty() {
+        true => Next::Build,
+        false => Next::Reload,
+    }
+}
+
+fn of_kind(channel: &Channel, files: &BTreeSet<String>, kind: Kind) -> BTreeSet<String> {
+    files
+        .iter()
+        .filter(|f| channel.kind(f) == kind)
+        .cloned()
+        .collect()
+}
+
+fn say_native(json_out: bool, files: &BTreeSet<String>, then: &str) {
+    match json_out {
+        true => println!(
+            "{}",
+            json_safe(&json!({"native_changed": files, "then": then}).to_string())
+        ),
+        false => println!("native files changed ({}): {then}", some(files)),
+    }
+}
+
+fn say_unavailable(json_out: bool, why: &str, then: &str) {
+    match json_out {
+        true => println!(
+            "{}",
+            json_safe(&json!({"hot_reload": "unavailable", "why": why, "then": then}).to_string())
+        ),
+        false => println!("hot reload unavailable ({why}): {then}"),
+    }
+}
+
 /// Each labelled element of a screen by its ref, in screen order, as `line` writes it.
 type Seen = Vec<(String, String)>;
 
@@ -993,6 +1539,160 @@ mod tests {
         assert_eq!(
             changed(&listed, &sources(root, Lister::Walk).unwrap()),
             BTreeSet::from(["lib/main.dart".to_string()])
+        );
+    }
+
+    #[test]
+    fn a_flutter_or_react_native_folder_is_told_from_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(framework(root), None);
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"dependencies":{"next":"1"}}"#,
+        )
+        .unwrap();
+        assert_eq!(framework(root), None);
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"devDependencies":{"react-native":"0.88.1"}}"#,
+        )
+        .unwrap();
+        assert_eq!(framework(root), Some(Framework::ReactNative));
+        std::fs::remove_file(root.join("package.json")).unwrap();
+        std::fs::write(root.join("metro.config.js"), "module.exports = {}").unwrap();
+        assert_eq!(framework(root), Some(Framework::ReactNative));
+        std::fs::write(
+            root.join("pubspec.yaml"),
+            "name: shop\ndependencies:\n  flutter:\n    sdk: flutter\n",
+        )
+        .unwrap();
+        assert_eq!(framework(root), Some(Framework::Flutter));
+    }
+
+    #[test]
+    fn a_reload_carries_the_project_s_own_language_and_native_files_need_a_build() {
+        let flutter = Channel::Flutter("x".into());
+        let metro = Channel::Metro(8081);
+        let each = |channel: &Channel, kind: Kind, files: &[&str]| {
+            for file in files {
+                assert_eq!(channel.kind(file), kind, "{file}");
+            }
+        };
+        each(
+            &flutter,
+            Kind::Reload,
+            &["lib/main.dart", "packages/ui/lib/a.DART", "assets/logo.png"],
+        );
+        each(
+            &flutter,
+            Kind::Native,
+            &[
+                "pubspec.yaml",
+                "l10n.yaml",
+                "lib/l10n/app_en.arb",
+                "android/app/src/main/kotlin/Main.kt",
+                "android/app/build.gradle.kts",
+                "packages/foo/android/src/main/AndroidManifest.xml",
+                "example/ios/Runner/Main.storyboard",
+                "ios/Podfile",
+                "ios/Runner/AppDelegate.swift",
+                "macos/Runner/x.dart",
+                "fonts/Inter.ttf",
+            ],
+        );
+        each(
+            &flutter,
+            Kind::Other,
+            &["README.md", "dev.log", "Makefile", "notes.txt"],
+        );
+        each(
+            &metro,
+            Kind::Reload,
+            &[
+                "App.tsx",
+                "src/screens/Home.js",
+                "src/strings.json",
+                "assets/logo@2x.png",
+                "index.mjs",
+            ],
+        );
+        each(
+            &metro,
+            Kind::Native,
+            &[
+                "android/app/src/main/java/com/x/MainActivity.java",
+                "android/gradle.properties",
+                "ios/AppDelegate.mm",
+                "ios/Podfile",
+                "ios/Images.xcassets/Contents.json",
+                "modules/x/Thing.kt",
+                "modules/x/Thing.m",
+                "package.json",
+                "package-lock.json",
+                "yarn.lock",
+                "app.json",
+                "metro.config.js",
+                "babel.config.js",
+                "fonts/Inter.ttf",
+            ],
+        );
+        each(
+            &metro,
+            Kind::Other,
+            &["README.md", "dev.log", ".env.example"],
+        );
+    }
+
+    #[test]
+    fn auto_reloads_what_it_can_tell_and_once_reloads_only_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let pick = |hot, vm: Option<&str>, once| channel(hot, vm, 8081, root, once);
+        assert_eq!(pick(HotReload::Auto, None, false).unwrap(), (None, None));
+        std::fs::write(root.join("metro.config.js"), "").unwrap();
+        assert_eq!(
+            pick(HotReload::Auto, None, false).unwrap().0,
+            Some(Channel::Metro(8081))
+        );
+        assert_eq!(pick(HotReload::Auto, None, true).unwrap(), (None, None));
+        assert_eq!(pick(HotReload::Off, None, false).unwrap(), (None, None));
+        std::fs::write(root.join("pubspec.yaml"), "  sdk: flutter\n").unwrap();
+        let (none, note) = pick(HotReload::Auto, None, false).unwrap();
+        assert_eq!(none, None);
+        assert!(note.unwrap().contains("--vmservice-out-file"));
+        assert_eq!(
+            pick(HotReload::Auto, Some("vm.txt"), false).unwrap().0,
+            Some(Channel::Flutter("vm.txt".into()))
+        );
+        assert!(
+            pick(HotReload::Flutter, None, false)
+                .unwrap_err()
+                .contains("needs --vm-service")
+        );
+        if cfg!(feature = "android") {
+            let why = pick(HotReload::Auto, Some("http://10.0.0.2:1/s3cret=/"), false).unwrap_err();
+            assert!(
+                why.contains("on this machine") && !why.contains("s3cret"),
+                "{why}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_reload_is_one_line() {
+        let round = Round {
+            at: "14:03:05".into(),
+            built: None,
+            install: None,
+            reloaded: None,
+            rewound: None,
+            path: None,
+            end: End::ReloadRefused("`flutter run` could not reload the change".into()),
+        };
+        assert_eq!(
+            round.show("checkout"),
+            "14:03:05 hot reload refused: `flutter run` could not reload the change"
         );
     }
 

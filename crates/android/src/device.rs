@@ -1471,7 +1471,45 @@ impl DeviceEnvironment for AndroidDevice {
         };
         let refused = |detail: String| Error::Refused { detail };
         let keys = match step {
-            EnvStep::Check(_) => return Ok(Vec::new()),
+            EnvStep::Check(values) => {
+                let time = values
+                    .iter()
+                    .any(|(k, v)| k == phonedriver_core::env::TIME && v.is_some());
+                if time
+                    && !sh(crate::env::DEMO_MODE_DUMP.into())
+                        .await?
+                        .contains("isInDemoMode=")
+                {
+                    return Err(refused(
+                        "time: this Android's SystemUI does not say whether the status bar is in demo mode, so a pinned time could not be read back or put back (seen on Android 8)".into(),
+                    ));
+                }
+                let must_have_current: Vec<String> = values
+                    .iter()
+                    .filter(|(k, v)| {
+                        v.is_some()
+                            && matches!(
+                                k.as_str(),
+                                phonedriver_core::env::LOCALE
+                                    | phonedriver_core::env::TZ
+                                    | phonedriver_core::env::WIFI
+                            )
+                    })
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                if !must_have_current.is_empty() {
+                    let cmd = crate::env::read_command(&must_have_current).map_err(refused)?;
+                    let current = crate::env::parse_read(&sh(cmd).await?);
+                    for (k, v) in current {
+                        if v.is_none() {
+                            return Err(refused(format!(
+                                "{k}: this device did not report a current {k}, so it could not be put back"
+                            )));
+                        }
+                    }
+                }
+                return Ok(Vec::new());
+            }
             EnvStep::Read(keys) => keys.clone(),
             EnvStep::Put(values) => {
                 sh(crate::env::put_command(values).map_err(refused)?).await?;

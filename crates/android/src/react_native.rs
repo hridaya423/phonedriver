@@ -15,6 +15,7 @@ use tokio::net::TcpStream;
 
 use crate::adb::Adb;
 use crate::devtools::{message, send, upgrade_to};
+use crate::flutter::Reload;
 
 const READ_FIBERS: &str = include_str!("react_native.js");
 const DEFAULT_PORT: u16 = 8081;
@@ -149,12 +150,67 @@ fn ws_path(target: &Value) -> Option<String> {
     Some(rest[rest.find('/')?..].to_string())
 }
 
+/// Seen on Windows: a connection to a loopback port nobody listens on is retried for about 2 s before it fails.
+const RELOAD_CONNECT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+const RELOAD_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Asks the Metro on this machine at `port` to reload `app`, which it must list as running a build that loads its
+/// JavaScript from it (decision D1136). Metro reloads every app connected to it.
+pub async fn metro_reload(port: u16, app: &str) -> Reload {
+    let open = || async move {
+        tokio::time::timeout(RELOAD_CONNECT_WAIT, TcpStream::connect(("127.0.0.1", port)))
+            .await
+            .ok()
+            .and_then(std::result::Result::ok)
+    };
+    let nobody = || Reload::Unavailable(format!("no Metro answers at 127.0.0.1:{port}"));
+    let Some(mut s) = open().await else {
+        return nobody();
+    };
+    let listed =
+        tokio::time::timeout(RELOAD_ANSWER_WAIT, http(&mut s, "GET", "/json/list", None)).await;
+    let Ok(Ok(targets)) = listed else {
+        return Reload::Unavailable(format!("what answers at 127.0.0.1:{port} is not Metro"));
+    };
+    if !targets
+        .as_array()
+        .is_some_and(|t| t.iter().any(|t| t["appId"] == app))
+    {
+        return Reload::Unavailable(format!(
+            "Metro at 127.0.0.1:{port} lists no running {app}: a debug build that loads its JavaScript from Metro is the one it reloads (on Android, `adb reverse tcp:{port} tcp:{port}`)"
+        ));
+    }
+    let Some(mut s) = open().await else {
+        return nobody();
+    };
+    match tokio::time::timeout(RELOAD_ANSWER_WAIT, exchange(&mut s, "GET", "/reload", None)).await {
+        Ok(Ok((true, _))) => Reload::Done,
+        _ => Reload::Refused(format!(
+            "Metro at 127.0.0.1:{port} did not take `/reload`; press `r` in its terminal"
+        )),
+    }
+}
+
 async fn http<S: AsyncRead + AsyncWrite + Unpin>(
     s: &mut S,
     method: &str,
     path: &str,
     body: Option<&Value>,
 ) -> Result<Value> {
+    let (ok, body) = exchange(s, method, path, body).await?;
+    if !ok {
+        return Err(silent("the app"));
+    }
+    serde_json::from_slice(&body).map_err(|_| silent("the app"))
+}
+
+/// One request to Metro: whether it answered 200, and the body.
+async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
+    s: &mut S,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<(bool, Vec<u8>)> {
     let body = body.map(Value::to_string).unwrap_or_default();
     let request = format!(
         "{method} {path} HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
@@ -173,10 +229,8 @@ async fn http<S: AsyncRead + AsyncWrite + Unpin>(
         .position(|w| w == b"\r\n\r\n")
         .ok_or_else(|| silent("the app"))?
         + 4;
-    if !answer.starts_with(b"HTTP/1.1 200") && !answer.starts_with(b"HTTP/1.0 200") {
-        return Err(silent("the app"));
-    }
-    serde_json::from_slice(&answer[start..]).map_err(|_| silent("the app"))
+    let ok = answer.starts_with(b"HTTP/1.1 200") || answer.starts_with(b"HTTP/1.0 200");
+    Ok((ok, answer.split_off(start)))
 }
 
 #[derive(Deserialize)]
@@ -720,6 +774,48 @@ mod tests {
             .local_addr()
             .unwrap()
             .port()
+    }
+
+    #[tokio::test]
+    async fn metro_is_asked_to_reload_only_an_app_it_lists_and_each_other_case_says_why() {
+        let listed = r#"[{"appId":"dev.example.shop"}]"#;
+        let why = |r: Reload| match r {
+            Reload::Done => "done".to_string(),
+            Reload::Unavailable(why) => format!("unavailable: {why}"),
+            Reload::Refused(why) => format!("refused: {why}"),
+        };
+        let app = "dev.example.shop";
+        assert_eq!(why(metro_reload(serve(listed).await, app).await), "done");
+        let e = why(metro_reload(serve("[]").await, app).await);
+        assert!(
+            e.starts_with("unavailable: ") && e.contains("lists no running dev.example.shop"),
+            "{e}"
+        );
+        let e = why(metro_reload(serve("<html>").await, app).await);
+        assert!(
+            e.starts_with("unavailable: ") && e.contains("is not Metro"),
+            "{e}"
+        );
+        let e = why(metro_reload(closed().await, app).await);
+        assert!(e.starts_with("unavailable: no Metro answers"), "{e}");
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let (status, body) = match buf[..n].starts_with(b"GET /json/list ") {
+                    true => ("200 OK", listed),
+                    false => ("500 Internal Server Error", ""),
+                };
+                let _ = s
+                    .write_all(format!("HTTP/1.1 {status}\r\n\r\n{body}").as_bytes())
+                    .await;
+            }
+        });
+        let e = why(metro_reload(port, app).await);
+        assert!(e.starts_with("refused: ") && e.contains("press `r`"), "{e}");
     }
 
     #[tokio::test]

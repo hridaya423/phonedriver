@@ -10907,3 +10907,47 @@ A ripple is placed by when the gesture was sent. On the API 37 emulator the scre
 **Choice.** While a recording with ripples runs, the daemon's device wrapper keeps each gesture that went through, with when it was sent. A finger that stayed within 10 points of where it went down is a ripple, a long press included. Swipes, scrolls and drags are not drawn.
 
 **Why.** The gesture is where the coordinates and the time are, for every verb that touches. A touch phonedriver did not send (a person's finger, an activation with no touch) is not seen and not drawn.
+
+## D1135. `env` pins the time, the battery and Wi-Fi (2026-12-04, amends D465, D315)
+
+**Choice.** Three keys join `env`. `time` is a clock (`9:41`, `23:15`) or an instant with its zone (`2026-12-01T09:41:00Z`). `battery` is a level from 0 to 100, then `:unplugged` (the default), `:charging` or `:charged`. `wifi` is `on` or `off`.
+
+On Android, `time` sets the status bar's clock through SystemUI demo mode, entering it when `demo on` has not, and hands the bar the real battery on the way in, since demo mode freezes the icon and hides the network ones. `battery` is `dumpsys battery unplug`, `set ac`, `set status` and `set level`, and its pin-off is `dumpsys battery reset`; the value read is one only while `dumpsys battery` says `UPDATES STOPPED`. `wifi` is `svc wifi enable|disable`, with `settings get global wifi_on` as the value put back. Android 8 has no demo mode state to read, so `time` is refused there.
+
+On the iOS Simulator all three are `simctl status_bar` overrides. There is no per-field clear, so taking one off clears the bar and sets the others again, and a line of `status_bar list` that cannot be set again stops the clear with its text. The reply says the Simulator changes only the status bar: apps keep the real clock and battery, and the Mac's network. A physical phone refuses all three, as it refuses every key.
+
+**With `demo`.** `demo` dresses the same bar. `env set demo=on` under a status bar pin takes the pin off, dresses, and sets the pin again; `demo off` under a pin keeps the pin and records the undressed values as the ones to put back. The `demo` verb refuses to turn the dressing on or off while `env` holds a status bar pin, by its record and not by reading the bar, and names the `env` commands. Found live on the API 37 emulator: `demo off` under a time pin left demo mode, so the bar showed the real time while `env` still listed the pin. Found live on the iOS 26.5 Simulator: `status_bar list` shows an instant as a clock, so reading the bar missed the pin and `demo on` told the person to clear it with `simctl`.
+
+**Why.** A screenshot or a replay that shows a clock, a battery or a Wi-Fi icon differs on every run, and an app that behaves differently on a low battery or without Wi-Fi could not be put there for a run and back.
+
+**Rejected.** Setting the Android system clock: it needs root, and a clock that jumps breaks certificates and alarms.
+
+**Limits.** A battery pinned at 15 or less, unplugged, makes Android post its low-battery notification, which `env restore` does not remove (seen on API 37; neither a level back up nor SystemUI's dismiss broadcast removed it).
+
+## D1136. `dev` reloads a Flutter or React Native app in place (2026-12-04, amends D235, D237)
+
+**Choice.** `phonedriver dev` takes `--hot-reload [auto|flutter|rn|off]` (default `auto`), `--vm-service ADDRESS|FILE` and `--metro-port` (default 8081). A change to the project's own language is reloaded; a change to native code or build files (a file under `android/`, `ios/`, `macos/`, `windows/` or `linux/`, native sources, Gradle, CocoaPods, the dependencies, the bundler's settings, fonts, and for Flutter images) is built when a build command was given, and otherwise named with what to do. Other files neither reload nor block a reload. Found live on the API 37 emulator: when every non-Dart file counted as native, a log `dev` wrote into the project folder swallowed each Dart change and repeated the notice 440 times.
+
+Flutter is reloaded by the `flutter run` that is already attached: `dev` connects to its VM service on this machine, learns the `reloadSources` method `flutter run` registered, and calls it on the main isolate, then compares the screen where the app is. It installs and starts nothing, since that would end `flutter run`. `auto` reloads Flutter only when `--vm-service` is given; for a Flutter folder without it, it prints how to get one.
+
+React Native is reloaded through Metro: `dev` checks that `/json/list` lists the app, calls `/reload`, waits for the screen to settle and goes down the path again, since the script starts over. `auto` finds React Native from `package.json` or a `metro.config.*`.
+
+`--once` reloads only when `--hot-reload flutter` or `rn` is given, and builds or installs when nothing answers. A VM service address anywhere but this machine is refused before anything connects, and neither the address nor its code is printed.
+
+**Why.** A full build and reinstall takes minutes on both stacks, and loses the app's state on Flutter; the reload tools are already running in the developer's other terminal.
+
+**Rejected.** Starting `flutter run` or Metro from phonedriver: it would own their output and their keyboard. Reloading through `adb shell input keyevent` for React Native: it needs the dev menu and does not say whether it worked.
+
+**Limits.** Metro's `/reload` reloads every app connected to it. A reload that `flutter run` refuses (code that does not compile) says its words; its terminal says why.
+
+## D1137. A click on a notification focuses the device or opens the live page (2026-12-04, amends D164, D168)
+
+**Choice.** A notice carries the window on this computer that shows the device (the Simulator, or the emulator by its console port) and, when asked for, the live page. On macOS `terminal-notifier` is used when it is on `PATH` and there is something to click: `-open` the live page's file, else `-activate com.apple.iphonesimulator` for a Simulator; never `-execute`. On Linux `notify-send --action=focus=Focus` is used only when the click can be acted on, with `xdg-open` for the live page or `wmctrl` for the emulator window, and waited for in a thread for at most ten minutes. On Windows the toast opens the live page by protocol activation, its address read from the environment, never part of the script. Every richer command falls back to the plain one of D164 when it fails.
+
+The live page's address holds the run's key, which D168 prints on its terminal and nowhere else. So the link is opt-in: `phonedriver live --notify-link` writes `live-focus.html`, a page that goes to the address, owner-only under phonedriver's home, and removes it when it ends. The daemon uses it only while its port answers and only when the address is `http://127.0.0.1:<port>/#k=<hex>`. On macOS and Linux a command line holds only the file's path. On Windows the address is in the toast process's environment and in the toast the system keeps in the action center.
+
+**Why.** A notification that says a phone needs a person, and then leaves them to find the window, loses the point of it.
+
+**Rejected.** A URL handler or a helper app of our own: both need an install step. Putting the key in every notification without asking: it would undo D168 for people who never click.
+
+**Limits.** No click on macOS for an Android emulator without the live page (its window has no app of its own to activate), none on Windows without the live page, and none for a physical phone without it.

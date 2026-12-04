@@ -230,6 +230,7 @@ pub struct FakeDevice {
     demo: Mutex<Option<FakeDemo>>,
     env: Mutex<Option<std::collections::BTreeMap<String, Option<String>>>>,
     env_ignores: Mutex<Vec<String>>,
+    demo_clears: Mutex<Vec<String>>,
     env_refuses: Mutex<Vec<(String, String, String)>>,
     text_shows: Mutex<Option<(Duration, Duration)>>,
     follows: bool,
@@ -410,6 +411,7 @@ impl FakeDevice {
             demo: Mutex::new(None),
             env: Mutex::new(None),
             env_ignores: Mutex::new(Vec::new()),
+            demo_clears: Mutex::new(Vec::new()),
             env_refuses: Mutex::new(Vec::new()),
             text_shows: Mutex::new(None),
             follows: false,
@@ -886,6 +888,11 @@ impl FakeDevice {
     /// The device does not have `value` for `key`, and says `why` when asked.
     pub fn env_refuses(&self, key: &str, value: &str, why: &str) {
         lock(&self.env_refuses).push((key.into(), value.into(), why.into()));
+    }
+
+    /// Taking the demo dressing away also takes these keys away, as `simctl status_bar clear` does.
+    pub fn demo_off_clears(&self, keys: &[&str]) {
+        *lock(&self.demo_clears) = keys.iter().map(|k| (*k).to_string()).collect();
     }
 
     /// What the device holds for each key of its environment.
@@ -2119,6 +2126,11 @@ impl DeviceEnvironment for FakeDevice {
             DemoStep::Off { was } => {
                 for b in was {
                     demo.values.insert(b.key.clone(), b.was.clone());
+                }
+                if let Some(env) = lock(&self.env).as_mut() {
+                    for key in lock(&self.demo_clears).iter() {
+                        env.insert(key.clone(), None);
+                    }
                 }
                 Ok(Vec::new())
             }

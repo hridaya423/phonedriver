@@ -3,15 +3,18 @@
 //! stream, so no port opens on this machine and no forward is left behind. Its auth code is read from the app's log,
 //! used only in the WebSocket path, and never put in an error.
 
+use std::time::Duration;
+
 use phonedriver_core::device::{AppId, Result};
 use phonedriver_core::error::Error;
 use phonedriver_core::sight::{Made, Sight};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
 
 use crate::adb::Adb;
 use crate::device::package_name;
-use crate::devtools::{message, send, upgrade};
+use crate::devtools::{message, send, upgrade, upgrade_to};
 
 const GROUP: &str = "phonedriver-sight";
 const SERVICE_LINE: &str = "Dart VM service is listening on http://127.0.0.1:";
@@ -213,6 +216,220 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Rpc<'_, S> {
     }
 }
 
+/// How a hot reload ended (decision D1136).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reload {
+    Done,
+    /// Nothing there can reload the app, so a build is the way to the change.
+    Unavailable(String),
+    /// The reload was tried and refused, as for a change that does not compile.
+    Refused(String),
+}
+
+/// A `flutter run`'s VM service on this machine. Its path holds the auth code, so it has no `Debug`.
+pub struct VmService {
+    address: &'static str,
+    port: u16,
+    ws_path: String,
+}
+
+impl VmService {
+    /// The address `flutter run` prints (`http://127.0.0.1:<port>/<code>=/`) or writes with `--vmservice-out-file`
+    /// (`ws://127.0.0.1:<port>/<code>=/ws`). Only an address on this machine is taken.
+    pub fn parse(text: &str) -> Option<VmService> {
+        let text = text.trim();
+        let rest = text
+            .strip_prefix("http://")
+            .or_else(|| text.strip_prefix("ws://"))?;
+        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let (host, port) = authority.rsplit_once(':')?;
+        let address = match host {
+            "127.0.0.1" | "localhost" => "127.0.0.1",
+            "[::1]" => "::1",
+            _ => return None,
+        };
+        let path = path.trim_end_matches('/');
+        let code = match path.strip_suffix("ws") {
+            Some(before) if before.is_empty() || before.ends_with('/') => {
+                before.trim_end_matches('/')
+            }
+            _ => path,
+        };
+        if !code
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '=' | '-' | '_'))
+        {
+            return None;
+        }
+        let ws_path = match code {
+            "" => "/ws".to_string(),
+            code => format!("/{code}/ws"),
+        };
+        Some(VmService {
+            address,
+            port: port.parse().ok()?,
+            ws_path,
+        })
+    }
+}
+
+/// Seen on Windows: a connection to a loopback port nobody listens on is retried for about 2 s before it fails.
+const VM_CONNECT_WAIT: Duration = Duration::from_secs(3);
+/// How long registrations still on their way after `getVM`'s answer are waited for.
+const REGISTRATION_WAIT: Duration = Duration::from_millis(500);
+const ANSWER_WAIT: Duration = Duration::from_secs(10);
+/// A reload compiles what changed; a large change on a slow machine takes tens of seconds.
+const RELOAD_WAIT: Duration = Duration::from_secs(120);
+
+/// Whether a `flutter run` is attached at `vm` to reload through.
+pub async fn attached(vm: &VmService) -> Reload {
+    connected(vm, false).await
+}
+
+/// Asks the `flutter run` attached at `vm` to hot reload: it compiles what changed, sends it to the app and
+/// reassembles it, keeping the app's state. Without it nothing compiles the change, so that is `Unavailable`.
+pub async fn hot_reload(vm: &VmService) -> Reload {
+    connected(vm, true).await
+}
+
+async fn connected(vm: &VmService, reload: bool) -> Reload {
+    let connect = TcpStream::connect((vm.address, vm.port));
+    let Ok(Ok(mut s)) = tokio::time::timeout(VM_CONNECT_WAIT, connect).await else {
+        return Reload::Unavailable(
+            "nothing answers at the VM service: is `flutter run` still running?".into(),
+        );
+    };
+    let host = match vm.address {
+        "::1" => format!("[::1]:{}", vm.port),
+        addr => format!("{addr}:{}", vm.port),
+    };
+    reload_over(&mut s, &vm.ws_path, &host, reload).await
+}
+
+/// Reads until the answer to call `id`, keeping the method a `reloadSources` registration names on the way.
+async fn answer<S: AsyncRead + Unpin>(
+    s: &mut S,
+    id: &str,
+    method: &mut Option<String>,
+) -> Option<Value> {
+    loop {
+        let reply: Value = serde_json::from_str(&message(s).await.ok()?).ok()?;
+        registered(&reply, method);
+        if reply["id"] == id {
+            return Some(reply);
+        }
+    }
+}
+
+fn registered(message: &Value, method: &mut Option<String>) {
+    let event = &message["params"]["event"];
+    if event["kind"] == "ServiceRegistered"
+        && event["service"] == "reloadSources"
+        && let Some(name) = event["method"].as_str()
+    {
+        *method = Some(name.to_string());
+    }
+}
+
+async fn reload_over<S: AsyncRead + AsyncWrite + Unpin>(
+    s: &mut S,
+    ws_path: &str,
+    host: &str,
+    reload: bool,
+) -> Reload {
+    let gone = || Reload::Unavailable("the VM service closed the connection".into());
+    let found = tokio::time::timeout(ANSWER_WAIT, async {
+        if upgrade_to(s, ws_path, host, None).await.is_err() {
+            return Err(Reload::Unavailable(
+                "the VM service refused the connection: use the address `flutter run` printed last"
+                    .into(),
+            ));
+        }
+        let mut method = None;
+        let call =
+            async |s: &mut S, id: &str, name: &str, params: Value, method: &mut Option<String>| {
+                send(
+                    s,
+                    &json!({"jsonrpc": "2.0", "id": id, "method": name, "params": params}),
+                )
+                .await
+                .ok()?;
+                answer(s, id, method).await
+            };
+        call(
+            s,
+            "1",
+            "streamListen",
+            json!({"streamId": "Service"}),
+            &mut method,
+        )
+        .await
+        .ok_or_else(gone)?;
+        let vm = call(s, "2", "getVM", json!({}), &mut method)
+            .await
+            .ok_or_else(gone)?;
+        if method.is_none() {
+            let _ = tokio::time::timeout(REGISTRATION_WAIT, async {
+                while method.is_none() {
+                    let Ok(text) = message(s).await else { break };
+                    if let Ok(m) = serde_json::from_str(&text) {
+                        registered(&m, &mut method);
+                    }
+                }
+            })
+            .await;
+        }
+        let method = method.ok_or_else(|| {
+            Reload::Unavailable(
+                "no `flutter run` is attached to this VM service, so nothing compiles the change"
+                    .into(),
+            )
+        })?;
+        let isolates = vm["result"]["isolates"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let isolate = isolates
+            .iter()
+            .find(|i| i["name"] == "main")
+            .or_else(|| isolates.first())
+            .and_then(|i| i["id"].as_str())
+            .ok_or_else(|| Reload::Unavailable("the VM service lists no running isolate".into()))?
+            .to_string();
+        Ok((method, isolate))
+    })
+    .await;
+    let (method, isolate) = match found {
+        Ok(Ok(found)) => found,
+        Ok(Err(why)) => return why,
+        Err(_) => return Reload::Unavailable("the VM service did not answer".into()),
+    };
+    if !reload {
+        return Reload::Done;
+    }
+    let call = json!({"jsonrpc": "2.0", "id": "3", "method": method, "params": {"isolateId": isolate, "force": false, "pause": false}});
+    if send(s, &call).await.is_err() {
+        return gone();
+    }
+    match tokio::time::timeout(RELOAD_WAIT, answer(s, "3", &mut None)).await {
+        Err(_) => Reload::Refused(format!(
+            "`flutter run` did not finish the reload in {} s",
+            RELOAD_WAIT.as_secs()
+        )),
+        Ok(None) => gone(),
+        Ok(Some(reply)) if reply.get("error").is_none() => Reload::Done,
+        // Seen with Flutter 3.50.1: a change that does not compile comes back as an error with an empty message.
+        Ok(Some(reply)) => match reply["error"]["message"].as_str() {
+            Some(why) if !why.is_empty() => {
+                Reload::Refused(format!("`flutter run` said {why:?}; its terminal says why"))
+            }
+            _ => Reload::Refused(
+                "`flutter run` could not reload the change; its terminal says why".into(),
+            ),
+        },
+    }
+}
+
 /// A `file:` URI as a path with `/` between folders: `file:///C:/app/lib/main.dart` is `C:/app/lib/main.dart`.
 fn path_of(uri: &str) -> Option<String> {
     let raw = uri.strip_prefix("file://")?;
@@ -376,6 +593,128 @@ pub(crate) mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
     const CODE: &str = "s3cr3tC0de=";
+
+    #[test]
+    fn a_vm_service_is_an_address_on_this_machine_as_flutter_run_prints_or_writes_it() {
+        for (given, port, path) in [
+            ("http://127.0.0.1:53812/AbC-d_9=/", 53812, "/AbC-d_9=/ws"),
+            ("ws://127.0.0.1:53812/AbC=/ws\n", 53812, "/AbC=/ws"),
+            ("http://localhost:1/x=", 1, "/x=/ws"),
+            ("http://[::1]:8181/", 8181, "/ws"),
+            ("ws://127.0.0.1:8181/ws", 8181, "/ws"),
+            ("ws://127.0.0.1:8181/news/ws", 8181, "/news/ws"),
+        ] {
+            let vm = VmService::parse(given).unwrap_or_else(|| panic!("{given}"));
+            assert_eq!((vm.port, vm.ws_path.as_str()), (port, path), "{given}");
+        }
+        for refused in [
+            "http://192.168.1.20:8181/x=/",
+            "http://example.com:80/x=/",
+            "http://127.0.0.1.example.com:80/x=/",
+            "http://127.0.0.1@example.com:80/x=/",
+            "https://127.0.0.1:80/x=/",
+            "http://127.0.0.1/x=/",
+            "http://127.0.0.1:99999/x=/",
+            "http://127.0.0.1:80/x=/y",
+            "http://127.0.0.1:80/x\r\nHost: e/",
+            "127.0.0.1:80",
+            "",
+        ] {
+            assert!(VmService::parse(refused).is_none(), "{refused}");
+        }
+    }
+
+    /// A VM service as a DDS answers one that subscribes to `Service`: the registrations before the answer. With
+    /// `refusal`, the reload comes back as an error holding that message.
+    async fn tool(mut s: DuplexStream, registered: bool, refusal: Option<&str>) -> Vec<Value> {
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(s.read_u8().await.unwrap());
+        }
+        s.write_all(b"HTTP/1.1 101 Switching Protocols\r\n\r\n")
+            .await
+            .unwrap();
+        let mut asked = Vec::new();
+        while let Some(call) = client_frame(&mut s).await {
+            if call["method"] == "streamListen" && registered {
+                for (service, method) in [
+                    ("hotRestart", "s3.hotRestart"),
+                    ("reloadSources", "s3.reloadSources"),
+                ] {
+                    s.write_all(&server_frame(&json!({"method": "streamNotify", "params": {"streamId": "Service", "event": {"kind": "ServiceRegistered", "service": service, "method": method}}}).to_string()))
+                        .await
+                        .unwrap();
+                }
+            }
+            let reply = match call["method"].as_str().unwrap() {
+                "getVM" => {
+                    json!({"id": call["id"], "result": {"isolates": [{"id": "isolates/9", "name": "other"}, {"id": "isolates/1", "name": "main"}]}})
+                }
+                "s3.reloadSources" if refusal.is_some() => {
+                    json!({"id": call["id"], "error": {"code": -32603, "message": refusal}})
+                }
+                _ => json!({"id": call["id"], "result": {"type": "Success"}}),
+            };
+            asked.push(call);
+            if s.write_all(&server_frame(&reply.to_string()))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+        asked
+    }
+
+    async fn reload(
+        registered: bool,
+        refusal: Option<&'static str>,
+        send: bool,
+    ) -> (Reload, Vec<Value>) {
+        let (mut client, server) = tokio::io::duplex(1 << 16);
+        let tool = tokio::spawn(tool(server, registered, refusal));
+        let ended = reload_over(&mut client, &format!("/{CODE}/ws"), "127.0.0.1:1", send).await;
+        drop(client);
+        (ended, tool.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_hot_reload_calls_the_reload_flutter_run_registered_on_the_main_isolate() {
+        let (ended, asked) = reload(true, None, true).await;
+        assert_eq!(ended, Reload::Done);
+        let call = asked.last().unwrap();
+        assert_eq!(call["method"], "s3.reloadSources");
+        assert_eq!(call["params"]["isolateId"], "isolates/1");
+        let (ended, asked) = reload(true, None, false).await;
+        assert_eq!(ended, Reload::Done);
+        assert_eq!(asked.len(), 2, "attached asks nothing to reload");
+    }
+
+    #[tokio::test]
+    async fn without_flutter_run_a_reload_is_unavailable_and_a_refused_one_says_so() {
+        let (ended, asked) = reload(false, None, true).await;
+        let Reload::Unavailable(why) = ended else {
+            panic!("{ended:?}")
+        };
+        assert!(why.contains("no `flutter run` is attached"), "{why}");
+        assert_eq!(asked.len(), 2);
+        let (ended, _) = reload(true, Some("Unable to reload sources"), true).await;
+        let Reload::Refused(why) = ended else {
+            panic!("{ended:?}")
+        };
+        assert!(
+            why.contains("Unable to reload sources") && !why.contains(CODE),
+            "{why}"
+        );
+        let (ended, _) = reload(true, Some(""), true).await;
+        let Reload::Refused(why) = ended else {
+            panic!("{ended:?}")
+        };
+        assert!(
+            why.contains("could not reload the change") && !why.contains("\"\""),
+            "{why}"
+        );
+    }
 
     #[test]
     fn a_plain_app_s_process_is_kept_until_the_app_runs_as_another() {

@@ -10,6 +10,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **`diff-builds --on a,b` runs the pairs on several devices at once** (D1131 to D1133): each pair, old build then new, stays on one device. The devices have to have one system version and one screen size.
 - **`manifest.json` lists the pictures by size, language and name** (D1130), and the combinations that failed under `failures`.
 - **`store-shots` takes the Android sizes on a farm host's emulator** (D1130): it refused them with `this device is an iPhone or iPad`.
+- **`env` pins `time`, `battery` and `wifi`** (D1135), on an Android emulator and the iOS Simulator, and `env restore` puts each back. On the Simulator they change only the status bar.
+- **`dev` hot reloads Flutter and React Native** (D1136): a Dart or JavaScript change goes through `flutter run`'s VM service (`--vm-service`) or Metro, and a native change is built.
+- **A click on a notification focuses the Simulator or emulator, or opens the live page** (D1137) where the system's tools allow; the live page's address is kept for it only with `live --notify-link`.
 
 ## 0.2.0
 

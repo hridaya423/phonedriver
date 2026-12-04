@@ -23,12 +23,23 @@ fn listed(pins: &[Pin]) -> Value {
     )
 }
 
-fn put(pins: &[Pin]) -> EnvStep {
-    EnvStep::Put(
-        pins.iter()
-            .map(|p| (p.key.clone(), p.was.clone()))
-            .collect(),
-    )
+/// The writes that put `pins` back.
+fn back(pins: &[Pin]) -> Vec<(String, Option<String>)> {
+    pins.iter()
+        .map(|p| (p.key.clone(), p.was.clone()))
+        .collect()
+}
+
+/// What a pin of the status bar does not change, said where an agent could take it to change more.
+fn bar_note(wants: &[(String, String)], simulator: bool) -> &'static str {
+    let any = |key: &str| wants.iter().any(|(k, _)| k == key);
+    match simulator {
+        true if any(env::TIME) || any(env::BATTERY) || any(env::WIFI) => {
+            " · the Simulator changes only the status bar: apps keep the real clock and battery, and the Mac's network"
+        }
+        false if any(env::TIME) => " · time sets only the status bar's clock",
+        _ => "",
+    }
 }
 
 fn kept(key: &str, want: &Option<String>, got: &Values) -> bool {
@@ -289,25 +300,15 @@ impl Actor {
                 }
             }
         }
-        let mut dressed = None;
-        match demo {
+        let dressed = match demo {
             Some(true) if dressing::read(&self.home, store).map_err(stored)?.is_none() => {
-                Box::pin(self.demo(DemoParams {
-                    action: Some(DemoAction::On),
-                }))
-                .await?;
-                record.demo = true;
-                dressed = Some(true);
+                Some(true)
             }
-            Some(false) if record.demo => {
-                Box::pin(self.demo(DemoParams {
-                    action: Some(DemoAction::Off),
-                }))
-                .await?;
-                record.demo = false;
-                dressed = Some(false);
-            }
-            _ => {}
+            Some(false) if record.demo => Some(false),
+            _ => None,
+        };
+        if let Some(on) = dressed {
+            self.env_dress(device, store, &mut record, on).await?;
         }
         envlock::write(&self.home, store, Some(&record)).map_err(stored)?;
         let mut parts: Vec<String> = added
@@ -326,12 +327,93 @@ impl Actor {
             Some(false) => parts.push("demo=off".into()),
             None => {}
         }
+        let note = bar_note(&wants, self.id.starts_with("sim:"));
         Ok(json!({
             "state": "pinned",
             "pins": listed(&record.pins),
             "demo": record.demo,
-            "line": format!("ok pinned {} · `phonedriver env restore` puts it back", parts.join(", ")),
+            "line": format!("ok pinned {}{note} · `phonedriver env restore` puts it back", parts.join(", ")),
         }))
+    }
+
+    /// Turns the demo dressing on or off under `record`'s pins. The dressing takes the status bar over, so a pin
+    /// that lives there is taken off it first and put on again. Once the dressing is off, what a restore puts back
+    /// is what the bar then holds, not the dressing it was read under.
+    async fn env_dress(
+        &mut self,
+        device: &std::sync::Arc<dyn Device>,
+        store: &str,
+        record: &mut Record,
+        on: bool,
+    ) -> Result<(), Error> {
+        let stored = |detail| Error::Transport { detail };
+        let simulator = self.id.starts_with("sim:");
+        let held: Vec<Pin> = record
+            .pins
+            .iter()
+            .filter(|p| env::on_status_bar(&p.key, simulator))
+            .cloned()
+            .collect();
+        let sets: Vec<(String, Option<String>)> = held
+            .iter()
+            .map(|p| (p.key.clone(), Some(p.set.clone())))
+            .collect();
+        if on && !held.is_empty() {
+            written(device, &back(&held)).await?;
+        }
+        let action = if on { DemoAction::On } else { DemoAction::Off };
+        let turned = Box::pin(self.demo_turn(DemoParams {
+            action: Some(action),
+        }))
+        .await;
+        if let Err(e) = turned {
+            if on && !sets.is_empty() {
+                let _ = written(device, &sets).await;
+            }
+            return Err(e);
+        }
+        record.demo = on;
+        if held.is_empty() {
+            return Ok(());
+        }
+        if !on {
+            let keys = held.iter().map(|p| p.key.clone()).collect();
+            let now = device.env(&EnvStep::Read(keys)).await?;
+            for pin in &mut record.pins {
+                if let Some((_, value)) = now.iter().find(|(k, _)| k == &pin.key) {
+                    pin.was = value.clone();
+                }
+            }
+        }
+        envlock::write(&self.home, store, Some(record)).map_err(stored)?;
+        let after = written(device, &sets).await?;
+        match sets.iter().find(|(k, w)| !kept(k, w, &after)) {
+            Some((key, want)) => Err(Error::Transport {
+                detail: format!(
+                    "env: {key}={} did not come back after `demo {}`; `phonedriver env restore` puts everything back",
+                    env::shown(want),
+                    if on { "on" } else { "off" }
+                ),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// The pins `env` holds on the status bar, which the `demo` verb would dress over or take off. They are taken
+    /// from the record, not the device: a Simulator lists an instant as the clock it shows.
+    pub(super) fn env_bar_pins(&self, store: &str) -> Result<Option<String>, Error> {
+        let stored = |detail| Error::Transport { detail };
+        let simulator = self.id.starts_with("sim:");
+        let Some(record) = envlock::read(&self.home, store).map_err(stored)? else {
+            return Ok(None);
+        };
+        let held: Vec<String> = record
+            .pins
+            .iter()
+            .filter(|p| env::on_status_bar(&p.key, simulator))
+            .map(|p| format!("{}={}", p.key, p.set))
+            .collect();
+        Ok((!held.is_empty()).then(|| held.join(", ")))
     }
 
     async fn env_unpin(
@@ -342,7 +424,7 @@ impl Actor {
         added: &[Pin],
     ) {
         if !added.is_empty() {
-            let _ = device.env(&put(added)).await;
+            let _ = device.env(&EnvStep::Put(back(added))).await;
         }
         record
             .pins
@@ -365,12 +447,7 @@ impl Actor {
         let mut parts: Vec<String> = Vec::new();
         let mut failed: Vec<String> = Vec::new();
         if !record.pins.is_empty() {
-            let writes: Vec<(String, Option<String>)> = record
-                .pins
-                .iter()
-                .map(|p| (p.key.clone(), p.was.clone()))
-                .collect();
-            let after = written(device, &writes).await?;
+            let after = written(device, &back(&record.pins)).await?;
             record.pins.retain(|p| {
                 if kept(&p.key, &p.was, &after) {
                     parts.push(format!("{}={}", p.key, env::shown(&p.was)));
@@ -386,7 +463,7 @@ impl Actor {
             });
         }
         if record.demo && dressing::read(&self.home, store).map_err(stored)?.is_some() {
-            Box::pin(self.demo(DemoParams {
+            Box::pin(self.demo_turn(DemoParams {
                 action: Some(DemoAction::Off),
             }))
             .await?;
