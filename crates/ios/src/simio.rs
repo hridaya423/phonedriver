@@ -405,9 +405,20 @@ impl SimIo {
     }
 
     /// Presses `keys` in turn on the Simulator's HID keyboard (decision D1155). Only their usages go to the helper,
-    /// over its stdin, and its reply never names them, so a secret typed here reaches no argument list or log.
-    pub async fn keys(&mut self, keys: &[HidKey]) -> Result<()> {
-        self.hid(json!({"op": "keys", "keys": keys})).await
+    /// over its stdin, and its reply never names them, so a secret typed here reaches no argument list or log. With
+    /// `hold` the hardware keyboard stays attached for the next keys, so the software keyboard does not come back
+    /// between the runs of one text (decision D1172).
+    pub async fn keys(&mut self, keys: &[HidKey], hold: bool) -> Result<()> {
+        let mut request = json!({"op": "keys", "keys": keys});
+        if hold {
+            request["hold"] = true.into();
+        }
+        self.hid(request).await
+    }
+
+    /// Detaches a hardware keyboard that `keys` with `hold` left attached.
+    pub async fn release_keys(&mut self) -> Result<()> {
+        self.hid(json!({"op": "release_keys"})).await
     }
 
     /// Plays one finger's path, in portrait points: down at the first point, through the others at their times, up
@@ -769,7 +780,7 @@ done
     async fn a_secret_typed_as_keys_reaches_the_helper_as_usages_alone() {
         let (mut io, home) = helper_answering(":").await;
         let keys = keys_for(&TextInput::PasteSecret("hunter2".into())).unwrap();
-        io.keys(&keys).await.unwrap();
+        io.keys(&keys, false).await.unwrap();
         assert_eq!(ops(home.path()), ["keys"]);
         let sent = json!({"op": "keys", "keys": keys}).to_string();
         assert!(!sent.contains("hunter"), "{sent}");

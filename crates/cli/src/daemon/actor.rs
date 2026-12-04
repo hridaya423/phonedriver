@@ -351,6 +351,8 @@ pub fn spawn(
         recording: None,
         tape: Arc::default(),
         ended_by_release: None,
+        copying: None,
+        copies: Arc::default(),
         secrets,
         ledger,
         settings_store: None,
@@ -519,6 +521,9 @@ struct Actor {
     /// Shared with every connection of this actor, which adds the gestures it sends while a recording draws them.
     tape: Arc<super::stop::Tape>,
     ended_by_release: Option<Value>,
+    /// The copy a `record stop` began, which its reply waits for off the actor.
+    copying: Option<live::Copying>,
+    copies: live::Copies,
     secrets: Arc<Secrets>,
     ledger: Arc<Ledger>,
     /// The name of this device's record of changed settings, once a call has needed it; a release reads the
@@ -581,6 +586,12 @@ mod wait;
 
 use self::finding::*;
 use self::live::*;
+
+/// Whether `device` declares `FRAMES` and its frames still follow the screen: a Simulator's simio follower can end
+/// while the session goes on, and then nothing waits on its frames (decision D1171).
+fn frames_flow(device: &dyn Device) -> bool {
+    device.info().capabilities.contains(Capabilities::FRAMES) && device.frames_follow()
+}
 use self::reads::*;
 pub use self::timing::*;
 pub(crate) use wait::waited_before;
@@ -707,14 +718,23 @@ impl Actor {
                         self.settles.extend(remarks.into_iter().map(|r| json!({"remark": r})));
                     }
                     let settles = std::mem::take(&mut self.settles);
+                    let copying = self.copying.take();
                     match self.teaching.as_mut().filter(|t| teaches && result.is_ok() && t.reply.is_none()) {
                         Some(t) => {
                             t.reply = Some(reply);
                             t.tell = tell;
                         }
-                        None => {
-                            let _ = reply.send((result, phases, settles));
-                        }
+                        None => match (copying, result) {
+                            (Some(copying), Ok(done)) => {
+                                tokio::spawn(crate::daemon::progress::told(tell, async move {
+                                    let done = copying.fill(done).await;
+                                    let _ = reply.send((Ok(done), phases, settles));
+                                }));
+                            }
+                            (_, result) => {
+                                let _ = reply.send((result, phases, settles));
+                            }
+                        },
                     }
                 }
                 () = async {

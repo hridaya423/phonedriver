@@ -11301,6 +11301,56 @@ A refusal's message gets the same rewrite as its hint (`message_for_mcp`), so `p
 
 **Evidence.** `mcp::tests::a_refusal_no_one_answered_says_what_to_do_once_and_briefly` and `guard::no_answer_resumes_nothing_and_names_the_way_on_*` assert the text names no `autonomous`.
 
+## D1170. A runner that hangs holds no call and no tap for good; the Simulator's recorder is stopped without a process and never killed mid-file (2026-12-04)
+
+**Problem.** `Client::request` waited for the runner's reply without end, and the task that waits for `landed` after a tap answered at its lift held the `tap` lock while it waited. A runner that stopped answering without closing its socket wedged that request and, through the lock, every later input. `IosDevice::drop` ran `/bin/kill` as a child process to interrupt `simctl io recordVideo`, and a recorder whose `record_start` was cut short (its call dropped while it waited for `Recording started`) was left recording.
+
+**Choice.** A request fails with `the XCTest runner did not answer <op> in N s` after a wait past what the request itself asks for (its last point's offset, or its text at the runner's typing speed): 90 s for `activate`, `terminate`, `open_url` and `snapshot`, which XCTest answers only after waiting up to 60 s for the app to go idle, and 60 s for the rest. The runner's own deadlines (a gesture's end plus 10 s, typing plus 10 s, a button 30 s) stay inside that. The wait for `landed` gives up after 15 s, 5 s past the runner's own 10 s deadline for a tap after its lift, and the next input fails once with `XCTest did not finish the last tap within 15 s of its lift`.
+
+The recorder is not `kill_on_drop`. `simctl io recordVideo` writes the MP4's index after SIGINT, and a SIGKILL then leaves a file no player opens, so a `record stop` whose call is dropped, a device dropped while it records and a daemon that shuts down all leave the interrupted recorder to finish on its own. SIGINT goes out with `libc::kill`. A `record_start` dropped before `Recording started` interrupts its recorder the same way. Only a recorder that never said `Recording started` within `RECORDER_START`, and one that has not finished 30 s (`RECORDER_FINISH`) after a `record stop`, are killed. `PHONEDRIVER_IOS_CMIO` takes `1`, `true`, `on` and `yes` in any case, as `PHONEDRIVER_CRASH_PUSH` does; anything else is off.
+
+**Evidence.** On the v0.2.0 code with the new tests (Mac mini): `runner::a_runner_that_never_answers...`, `device::lost_runner::a_runner_that_never_confirms_a_tap...` and `cmio::only_an_asked_for_phone...` failed; on this branch they pass. `device::a_recorder_left_by_a_device_or_a_dropped_stop_finishes_its_file_and_is_never_killed` spawns a stand-in recorder through the same `spawn_recorder` as `record_start`, whose SIGINT handler takes 300 ms to write `finished`: after `finish_behind` and a runtime shut down at once, and after a stop's wait dropped mid-way, it writes `finished` both times.
+
+**Limits.** A hung runner is not restarted: each call fails after its wait until the runner answers again or the daemon is restarted. A recorder left to finish by a daemon that exits is reaped by no one until it exits.
+
+## D1171. A Simulator whose screen simio follows declares `FRAMES` while it follows (2026-12-04, amends D156)
+
+**Choice.** `IosDevice::assemble` adds `FRAMES` when simio's frame follower started. The daemon's three waits that lean on frames (a launch's `app_content`, a scroll's fling, the next-step probe in a report) ask `frames_flow()`: `FRAMES` declared and `frames_follow()` still true. A follower that ends clears `frames_follow()`, so from then on that Simulator waits as a polled device does: three equal reads for a launch, no fling. A Simulator read through the runner alone keeps polled thumbnails and no `FRAMES`.
+
+**Evidence** (Mac mini, `pd-v3-demo`, iOS 26.5, debug builds of v0.2.0 and this branch, alternating). `launch com.apple.Preferences --restart`, 8 each: 2,334 to 3,010 ms (`app_content` 649 to 657 ms) against 1,780 to 1,918 ms (`app_content` 110 to 113 ms). Five launches each compared with a `snapshot` right after: the same 15 element lines every time. `daemon::scroll_until_never_flings_on_a_device_whose_frames_stopped` (a fake that declares `FRAMES` but no longer follows) sends no fling; it failed with the capability check alone.
+
+## D1172. One `type` keeps the Simulator's hardware keyboard attached across its runs (2026-12-04, amends D1155)
+
+**Problem.** A Simulator types text over 16 characters in runs (D93's field checks between them). With D1155 each run attached simio's hardware keyboard, typed, detached it and waited about 1.1 s for the software keyboard to come back, so 23 characters cost two of those waits.
+
+**Choice.** `text_runs_for` tells the device the whole text; while the HID keyboard handles all of it (the 200-character cap, no quotes, no `--`, US keys, as before), each run but the last is sent with `"hold": true`, which leaves the hardware keyboard attached, and the last detaches it and waits for the software keyboard once. A held keyboard is never left behind:
+
+- a `type` cut short between runs marks a release due; it is sent on a task at once, and the next input through `landed_to_act` sends it itself if the task has not, under the simio lock, so no tap or key reaches the Simulator before the keyboard is detached;
+- a held run whose `keys` fails sends `release_keys` before the error is answered;
+- simio detaches it on `release_keys`, on a `keys` request whose keys are not a list, at its start (a helper killed while a text held it left it attached) and when it exits.
+
+**Evidence.** `device::the_runs_of_one_text_keep_the_hardware_keyboard_attached_until_the_last` failed on v0.2.0 and passes here; it also checks that a text cut short is followed by `release` before the next `keys`, and that a failed held run is followed by `release`. Live (Mac mini, `pd-v3-demo`, testbed Text tab `Plain`, two 23-character texts in turn with `--into`, 4 alternating blocks, 20 samples each after warm-up, load 5.7 to 7.3, debug builds): v0.2.0 `type` p50 3,630 ms (3,559 to 3,929), its `text` phase p50 3,024 ms; this branch p50 2,309 ms (1,995 to 2,606), `text` phase p50 1,692 ms. 20 of 20 verified on both. `snapshot` p50 56 against 55 ms.
+
+**Limits.** The software keyboard still comes back once per call (about 1.1 s), and the erase of `--into` before the text is its own attach and detach. Detaching at simio's start also turns off a hardware keyboard the person connected in Simulator's menu, as every typed text already did.
+
+## D1173. Withdrawn (2026-12-04)
+
+A per-call `same` in the Android agent's tree cache was tried on this branch and taken out before merge: its agent side had no test that runs on Android, and the tap-then-diff benchmark it was meant to speed up moved within the noise (`docs/bench/speed.md`). D636 and D640 stand as they were.
+
+## D1174. Waits that need no device leave the device's path (2026-12-04)
+
+**Choice.** `record stop` with fps or ripples stops the device's recording on the actor and starts the 60 fps OpenH264 copy on a blocking thread of its own; the reply waits for the copy on a task, so the device takes its next call at once. The copy runs to its end whether or not its reply is still wanted. While it runs, its path is held, and a `record start` to that path is refused (`the copy of the last recording to <path> is still being made`) instead of being overwritten by it. The H.264 decoder takes back a frame its caller is done with and decodes the next picture into its planes, and the copy reuses one canvas for its ripples, instead of new planes of about 3.6 MB a 1080 by 2400 picture.
+
+**Evidence.** `record::a_call_after_record_stop_is_answered_while_the_copy_is_made` runs on a runtime with one blocking thread that the test holds, so the copy cannot start until the test lets it: a `snapshot` sent after `record stop` is answered while the stop is not, a `record start` to the same path is refused, and once the copy is let go the stop answers with 60 fps and a new start to the path is taken. It failed on v0.2.0 (the snapshot waited for the copy). `h264::a_frame_given_back_holds_the_next_picture_and_the_pictures_stay_ffmpegs`: 94 of 95 pictures decoded into the planes given back, all equal to ffmpeg's.
+
+**Limits.** The live stream's frames are kept by the frame store and are not given back.
+
+## D1175. Leaner launches and one render per report (2026-12-04, amends D207)
+
+**Choice.** `launch` and `open` read the screen for System UI's update screen (D207) only when System UI is the app in front, which it is while that screen shows (D776); otherwise they read no tree before they send anything. A report that did not stabilize renders the tree it already rendered to decide whether the screen still shows a change, instead of rendering it twice. The host side of the Compose reader stays as D908 left it.
+
+**Evidence.** `daemon::a_launch_or_link_with_an_app_in_front_reads_no_tree_before_it_goes_out` failed on v0.2.0 and passes here; `a_launch_or_link_waits_while_the_system_shows_the_app_it_is_updating` passes with System UI in front.
+
 ## D1176. `within_ms` is a deadline, and a block's clock starts when every person is connected (2026-12-04, amends D1142)
 
 **Choice.** A wait, check or assert with `within_ms: N` sends a `timeout_ms` of the smaller of its own (5 s for a wait or an assert, 5 min for a wait on a person, when the step gives none) and N + 50 less the time already spent since the clock started. One that arrives after N still fails, and a daemon timeout or `assert_failed` reached at or after N appends `not there after <ms> ms, over its <N> ms ("within_ms")`. In a `together` block every person's connection is opened first, the steps then pass one barrier together, and the clock starts after that. A connection that cannot be opened stops the replay before any step of the block runs.

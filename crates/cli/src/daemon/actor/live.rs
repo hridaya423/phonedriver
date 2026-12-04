@@ -1,3 +1,5 @@
+use phonedriver_video::compose;
+
 use super::*;
 
 /// A recording in progress: its file, when it began, how many actions are in its steps file, and the copy it is
@@ -14,6 +16,102 @@ pub(super) struct Copied {
     pub(super) fps: u32,
     pub(super) ripples: bool,
     pub(super) screen: Size,
+}
+
+/// The paths whose copy is being made; a `record start` to one of them is refused, so the copy cannot overwrite the
+/// new recording.
+pub(super) type Copies = Arc<Mutex<HashSet<PathBuf>>>;
+
+/// A copy being made off the actor (decision D1174): the `record stop` reply waits for it, the device does not. The
+/// copy runs to its end whether or not anyone waits for it.
+pub(super) struct Copying {
+    fps: u32,
+    ripples: bool,
+    path: PathBuf,
+    work: tokio::task::JoinHandle<Result<compose::Composed, String>>,
+}
+
+/// Holds a path in [`Copies`] while its copy is made.
+struct Making {
+    copies: Copies,
+    path: PathBuf,
+}
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        self.copies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.path);
+    }
+}
+
+/// The key a recording's path has in [`Copies`].
+pub(super) fn copy_key(path: &std::path::Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+impl Copying {
+    pub(super) fn begin(
+        copies: &Copies,
+        path: PathBuf,
+        copy: &Copied,
+        taps: Vec<compose::Tap>,
+    ) -> Copying {
+        let spec = compose::Composition {
+            fps: copy.fps,
+            screen: (copy.screen.w, copy.screen.h),
+            taps,
+        };
+        let key = copy_key(&path);
+        copies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.clone());
+        let making = Making {
+            copies: copies.clone(),
+            path: key,
+        };
+        let source = path.clone();
+        let work = tokio::task::spawn_blocking(move || {
+            let _making = making;
+            compose::compose(&source, &source, &spec).map_err(|e| e.to_string())
+        });
+        Copying {
+            fps: copy.fps,
+            ripples: copy.ripples,
+            path,
+            work,
+        }
+    }
+
+    /// `reply` with what the copy made, once it is made.
+    pub(super) async fn fill(self, mut reply: Value) -> Value {
+        let fps = self.fps;
+        let made = crate::daemon::progress::after_a_second(
+            || format!("making the {fps} fps copy"),
+            self.work,
+        )
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|made| made);
+        match made {
+            Ok(made) => {
+                reply["ms"] = json!(made.recorded.ms);
+                reply["frames"] = json!(made.recorded.frames);
+                reply["width"] = json!(made.recorded.width);
+                reply["height"] = json!(made.recorded.height);
+                reply["fps"] = json!(fps);
+                reply["pictures"] = json!(made.pictures);
+                if self.ripples {
+                    reply["ripples"] = json!(made.ripples);
+                }
+            }
+            Err(why) => reply["uncomposed"] = json!(why),
+        }
+        reply["bytes"] = json!(std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0));
+        reply
+    }
 }
 
 impl Taping {

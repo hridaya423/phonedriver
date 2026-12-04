@@ -39,6 +39,14 @@ const MAX_FRAME: usize = 64 << 20;
 const WRITE_WAIT: Duration = Duration::from_secs(10);
 /// Frames made and not yet written; a request past them waits.
 const OUTBOX: usize = 64;
+/// The runner ends an input by its own deadlines: a gesture by its last point's offset plus 10 s, typing by the text's
+/// time at its speed plus 10 s, a button's press in 30 s. A reply this much past what the request itself asks for is
+/// from a runner that hangs, and the request fails rather than hold its caller (decision D1170).
+const REPLY_WAIT: Duration = Duration::from_secs(60);
+/// What an app's launch, its end, a link and a tree read may take: XCTest itself waits up to 60 s for an app to go
+/// idle before it answers them, so they get that and 30 s more.
+const APP_REPLY_WAIT: Duration = Duration::from_secs(90);
+const TYPING_SPEED: u64 = 60;
 
 /// The runner's sources, built into the binary so the daemon can build the runner wherever it runs.
 pub const SOURCES: &[(&str, &str)] = &[
@@ -293,6 +301,29 @@ fn close(waiting: &Mutex<Waiting>) {
     w.replies.clear();
 }
 
+/// How long the runner may take over `req`: [`REPLY_WAIT`] past the time its points or its text ask for.
+fn reply_wait(req: &Value) -> Duration {
+    let held = req["pointers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p["path"].as_array()?.last()?["t_ms"].as_u64())
+        .max()
+        .unwrap_or(0);
+    let typed = req["text"].as_str().map_or(0, |t| {
+        let speed = req["speed"]
+            .as_u64()
+            .filter(|s| *s > 0)
+            .unwrap_or(TYPING_SPEED);
+        t.encode_utf16().count() as u64 * 1000 / speed
+    });
+    let base = match req["op"].as_str() {
+        Some("activate" | "terminate" | "open_url" | "snapshot") => APP_REPLY_WAIT,
+        _ => REPLY_WAIT,
+    };
+    base + Duration::from_millis(held + typed)
+}
+
 /// Stops waiting for the answer to `id` when its request ends, answered or given up.
 struct Forget<'a> {
     waiting: &'a Mutex<Waiting>,
@@ -396,7 +427,17 @@ impl Client {
             id,
         };
         self.outbox.send(frame).await.map_err(|_| gone())?;
-        let reply = answered.await.map_err(|_| gone())?;
+        let wait = reply_wait(&req);
+        let reply = timeout(wait, answered)
+            .await
+            .map_err(|_| Error::Transport {
+                detail: format!(
+                    "the XCTest runner did not answer {} in {} s; the next call asks it again",
+                    req["op"].as_str().unwrap_or_default(),
+                    wait.as_secs()
+                ),
+            })?
+            .map_err(|_| gone())?;
         crate::rax::log(format_args!(
             "runner {} {} ms, {} out",
             req["op"].as_str().unwrap_or_default(),
@@ -1767,6 +1808,45 @@ mod tests {
                 .any(|l| l.contains(" runner snapshot ") && l.ends_with(", 2 out")),
             "{written:?}"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_runner_that_never_answers_fails_the_request_and_leaves_nothing_waiting() {
+        let (host, far) = tokio::io::duplex(1024);
+        let client = Client::over(host, "ios:U");
+        let (mut from_host, _to_host) = tokio::io::split(far);
+        let began = Instant::now();
+        let out = client.request(Op::Gesture, json!({"op": "landed"}));
+        let read = async { read_frame(&mut from_host).await.unwrap() };
+        let (out, _) = timeout(REPLY_WAIT * 2, async { tokio::join!(out, read) })
+            .await
+            .expect("the request ends by itself");
+        assert!(
+            matches!(&out, Err(Error::Transport { detail }) if detail.contains("did not answer landed in 60 s")),
+            "{out:?}"
+        );
+        assert_eq!(began.elapsed(), REPLY_WAIT);
+        assert!(client.waiting_for().is_empty());
+    }
+
+    #[test]
+    fn a_request_is_given_the_time_its_points_and_its_text_take() {
+        for op in ["activate", "terminate", "open_url", "snapshot"] {
+            assert_eq!(reply_wait(&json!({"op": op})), APP_REPLY_WAIT, "{op}");
+        }
+        assert_eq!(reply_wait(&json!({"op": "landed"})), REPLY_WAIT);
+        let long_press = json!({"op": "gesture", "pointers": [
+            {"path": [{"x": 1, "y": 1, "t_ms": 0}, {"x": 1, "y": 1, "t_ms": 30_000}]},
+            {"path": [{"x": 2, "y": 2, "t_ms": 0}, {"x": 2, "y": 2, "t_ms": 500}]},
+        ]});
+        assert_eq!(
+            reply_wait(&long_press),
+            REPLY_WAIT + Duration::from_secs(30)
+        );
+        let typed = json!({"op": "type", "text": "x".repeat(600)});
+        assert_eq!(reply_wait(&typed), REPLY_WAIT + Duration::from_secs(10));
+        let pasted = json!({"op": "type", "text": "x".repeat(600), "speed": 600});
+        assert_eq!(reply_wait(&pasted), REPLY_WAIT + Duration::from_secs(1));
     }
 
     #[tokio::test]

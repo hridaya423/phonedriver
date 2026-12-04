@@ -5687,6 +5687,25 @@ async fn scroll_until_a_name_missing_from_an_alphabetical_list_goes_on_one_way_t
     assert!(e.message.contains("list ended"), "{e:?}");
 }
 
+/// A Simulator declares `FRAMES` while simio follows its screen; once the follower ends, it no longer flings
+/// (decision D1171).
+#[tokio::test(start_paused = true)]
+async fn scroll_until_never_flings_on_a_device_whose_frames_stopped() {
+    let (source, fake) =
+        FakeSource::of(FakeDevice::new(vec![list_tree(&["Row 0", "Row 1"])]).frames_lost());
+    let (d, _home) = daemon(source);
+    let _ = err(
+        &d,
+        "default",
+        "act",
+        scroll(json!({"until": {"text": "Row 500"}})),
+    )
+    .await;
+    let calls = fake.calls();
+    assert!(!calls.is_empty());
+    assert!(calls.iter().all(|c| !is_fling(c)), "{calls:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn scroll_until_never_flings_on_a_polled_device_where_a_fling_moves_nothing() {
     let (source, fake) = FakeSource::polled(vec![list_tree(&["Row 0", "Row 1"])]);
@@ -6387,6 +6406,9 @@ async fn a_launch_or_link_waits_while_the_system_shows_the_app_it_is_updating() 
         trees.push(tree_of("dev.phonedriver.testbed", &["Notify me"]));
         let (source, fake) = FakeSource::of(FakeDevice::new(trees));
         fake.install(&[("dev.phonedriver.testbed", "phonedriver testbed")]);
+        fake.launch(&AppId("com.android.systemui".into()), false)
+            .await
+            .unwrap();
         let (d, _home) = daemon(source);
         let r = ok(&d, "default", "act", act_with(action)).await;
         let text = r["observation"]["text"].as_str().unwrap_or_default();
@@ -6395,8 +6417,44 @@ async fn a_launch_or_link_waits_while_the_system_shows_the_app_it_is_updating() 
             "{sent}: {r}"
         );
         let order = fake.order();
-        let before = order.iter().take_while(|o| **o != sent).count();
+        let sent_at = order.iter().rposition(|o| *o == sent).unwrap();
+        let before = order[..sent_at].iter().filter(|o| **o == "tree").count();
         assert!(before >= 20, "the {sent} went out after {before} reads");
+    }
+}
+
+/// The update screen is System UI's, so only a launch or link that finds System UI in front reads the screen for it
+/// first (decision D1175).
+#[tokio::test(start_paused = true)]
+async fn a_launch_or_link_with_an_app_in_front_reads_no_tree_before_it_goes_out() {
+    for (sent, action) in [
+        (
+            "launch",
+            json!({"kind": "launch", "app": "dev.phonedriver.testbed"}),
+        ),
+        (
+            "open",
+            json!({"kind": "open", "url": "dev.phonedriver.testbed://tab/form", "app": "dev.phonedriver.testbed"}),
+        ),
+    ] {
+        let (source, fake) = FakeSource::of(FakeDevice::new(vec![tree_of(
+            "dev.phonedriver.testbed",
+            &["Notify me"],
+        )]));
+        fake.install(&[("dev.phonedriver.testbed", "phonedriver testbed")]);
+        fake.launch(&AppId("com.launcher".into()), false)
+            .await
+            .unwrap();
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "act", act_with(action)).await;
+        let order = fake.order();
+        let launched = order.iter().rposition(|o| *o == sent).unwrap();
+        let before = order[..launched]
+            .iter()
+            .rev()
+            .take_while(|o| **o == "tree")
+            .count();
+        assert_eq!(before, 0, "{sent}: {order:?}");
     }
 }
 

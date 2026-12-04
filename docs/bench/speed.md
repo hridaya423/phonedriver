@@ -11,6 +11,32 @@ The README chart comes from the run of 2026-11-11 with phonedriver 0.1.1. The ru
 
 The bar is p50 and the tick is p95. The headline chart in the README uses four of these seven rows.
 
+## 0.2.0 against its speed fixes (2026-12-04)
+
+A before-and-after pass, not a rerun of the chart. The large, repeatable wins are on the iOS Simulator; on Android the difference stayed inside the noise.
+
+**iOS Simulator** (Mac mini, iOS 26.5, `pd-v3-demo`, **debug builds** of phonedriver 0.2.0 `5682f5c6` and of the fixes, alternating):
+
+| Row | 0.2.0 | With the fixes |
+|---|---|---|
+| `type --into`, 23 characters (4 blocks of 20) | p50 3,630 ms (3,559 to 3,929) | p50 2,309 ms (1,995 to 2,606) |
+| `launch com.apple.Preferences --restart` (8 each) | 2,334 to 3,010 ms | 1,780 to 1,918 ms |
+| `snapshot` | p50 56 ms | p50 55 ms |
+
+The typing win is one hardware keyboard attach per `type` instead of one per 16-character run (D1172), 20 of 20 texts verified in both builds. The launch win is the Simulator declaring `FRAMES` while simio follows its screen (D1171): `app_content` fell from 649 to 657 ms to 110 to 113 ms, and five launch replies each listed the same 15 element lines as a `snapshot` right after. Raw typing samples: `docs/bench/data/speed-2026-12-04/simulator-type.jsonl`.
+
+Two more changes make no row here but take work off the device's path: `record stop` with fps or ripples answers once its copy is made without holding the device meanwhile (D1174), and a report that did not stabilize renders its tree once instead of twice (D1175).
+
+**Android** (win-pc, one Android 17 emulator, same image as below, 1080x2424 at 420 dpi, **release builds** of both, taking turns in 5 blocks with 20 warm-ups, 50 samples each). The guest load stayed under 3.3 at the start and end of every block; the host's processor was 24 to 67 % busy with other builds. Raw samples: `docs/bench/data/speed-2026-12-04/`.
+
+| Row | 0.2.0 p50 (p95) | With the fixes p50 (p95) |
+|---|---|---|
+| Tap, then what changed (Dark theme switch) | 385 ms (533) | 363 ms (444) |
+| UI tree, 1,000-row list, settled | 11.2 ms (15.0) | 9.6 ms (13.1) |
+| UI tree, Settings, settled | 5.3 ms (53.6) | 15.8 ms (38.9) |
+
+None of these differences is a measured gain. The tap row's block medians overlap (0.2.0 357 to 448 ms, the fixes 335 to 400 ms) under a busy host, and the list row's differ by less than its blocks vary. Settings is bimodal in both builds: about 4 ms when the agent answers `same` and 30 ms when it walks again, because Settings stirs itself in runs. The two medians fall on either side of that line (20 walks of 50 against 25); each mode is the same in both builds (`same` 4.3 against 3.8 ms, a walk 31.2 against 30.4 ms). The "fixes" build here also carried two agent changes (D1173, D1174's timer thread) that were later taken out unproven, so the branch as merged runs the 0.2.0 agent.
+
 ## The current run (2026-11-11)
 
 phonedriver 0.1.1, built in release mode on the host from main `c3c3598`. Same host (`win-ts`), same emulator image (`google/sdk_gphone64_x86_64/emu64xa:17/CE2A.260420.051.A3/16571990:userdebug/dev-keys`, 1080x2424 at 420 dpi, software rendering), same phone-harness 0.3.3, same script and method as the 7 November run described below. Raw samples: `docs/bench/data/speed-2026-11-11/`; `second-pass/` holds the two tree rows, measured a second time.

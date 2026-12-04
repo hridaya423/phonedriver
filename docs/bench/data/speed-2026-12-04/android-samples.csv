@@ -1,0 +1,501 @@
+op,tool,i,ms
+"tap, then what changed",base,0,332.818
+"tap, then what changed",base,1,407.790
+"tap, then what changed",base,2,335.994
+"tap, then what changed",base,3,379.022
+"tap, then what changed",base,4,348.064
+"tap, then what changed",base,5,385.251
+"tap, then what changed",base,6,533.137
+"tap, then what changed",base,7,553.673
+"tap, then what changed",base,8,373.689
+"tap, then what changed",base,9,341.405
+"tap, then what changed",base,10,417.726
+"tap, then what changed",base,11,457.018
+"tap, then what changed",base,12,410.268
+"tap, then what changed",base,13,418.126
+"tap, then what changed",base,14,3269.617
+"tap, then what changed",base,15,340.848
+"tap, then what changed",base,16,329.111
+"tap, then what changed",base,17,366.793
+"tap, then what changed",base,18,333.653
+"tap, then what changed",base,19,385.154
+"tap, then what changed",base,20,406.488
+"tap, then what changed",base,21,476.391
+"tap, then what changed",base,22,385.505
+"tap, then what changed",base,23,480.363
+"tap, then what changed",base,24,429.344
+"tap, then what changed",base,25,476.569
+"tap, then what changed",base,26,400.367
+"tap, then what changed",base,27,478.954
+"tap, then what changed",base,28,413.291
+"tap, then what changed",base,29,465.768
+"tap, then what changed",base,30,357.654
+"tap, then what changed",base,31,437.636
+"tap, then what changed",base,32,349.407
+"tap, then what changed",base,33,425.084
+"tap, then what changed",base,34,441.527
+"tap, then what changed",base,35,405.123
+"tap, then what changed",base,36,342.065
+"tap, then what changed",base,37,402.048
+"tap, then what changed",base,38,347.922
+"tap, then what changed",base,39,431.422
+"tap, then what changed",base,40,378.303
+"tap, then what changed",base,41,373.466
+"tap, then what changed",base,42,326.117
+"tap, then what changed",base,43,368.996
+"tap, then what changed",base,44,14496.633
+"tap, then what changed",base,45,331.520
+"tap, then what changed",base,46,330.202
+"tap, then what changed",base,47,345.263
+"tap, then what changed",base,48,327.750
+"tap, then what changed",base,49,380.978
+"tap, then what changed",new,0,355.431
+"tap, then what changed",new,1,343.542
+"tap, then what changed",new,2,335.133
+"tap, then what changed",new,3,334.392
+"tap, then what changed",new,4,362.903
+"tap, then what changed",new,5,333.399
+"tap, then what changed",new,6,330.440
+"tap, then what changed",new,7,331.197
+"tap, then what changed",new,8,331.335
+"tap, then what changed",new,9,361.943
+"tap, then what changed",new,10,347.147
+"tap, then what changed",new,11,360.066
+"tap, then what changed",new,12,345.888
+"tap, then what changed",new,13,353.996
+"tap, then what changed",new,14,337.085
+"tap, then what changed",new,15,374.559
+"tap, then what changed",new,16,328.813
+"tap, then what changed",new,17,369.650
+"tap, then what changed",new,18,353.573
+"tap, then what changed",new,19,375.927
+"tap, then what changed",new,20,367.371
+"tap, then what changed",new,21,384.496
+"tap, then what changed",new,22,334.394
+"tap, then what changed",new,23,375.785
+"tap, then what changed",new,24,3188.479
+"tap, then what changed",new,25,388.343
+"tap, then what changed",new,26,340.993
+"tap, then what changed",new,27,325.510
+"tap, then what changed",new,28,330.662
+"tap, then what changed",new,29,345.668
+"tap, then what changed",new,30,354.155
+"tap, then what changed",new,31,448.011
+"tap, then what changed",new,32,452.711
+"tap, then what changed",new,33,377.166
+"tap, then what changed",new,34,400.270
+"tap, then what changed",new,35,370.814
+"tap, then what changed",new,36,399.982
+"tap, then what changed",new,37,417.514
+"tap, then what changed",new,38,393.731
+"tap, then what changed",new,39,443.594
+"tap, then what changed",new,40,363.046
+"tap, then what changed",new,41,368.254
+"tap, then what changed",new,42,338.722
+"tap, then what changed",new,43,366.574
+"tap, then what changed",new,44,339.544
+"tap, then what changed",new,45,368.558
+"tap, then what changed",new,46,375.527
+"tap, then what changed",new,47,367.563
+"tap, then what changed",new,48,376.181
+"tap, then what changed",new,49,367.121
+"tree, Settings",base,0,2.027
+"tree, Settings",base,1,3.080
+"tree, Settings",base,2,2.926
+"tree, Settings",base,3,2.339
+"tree, Settings",base,4,2.988
+"tree, Settings",base,5,3.183
+"tree, Settings",base,6,2.832
+"tree, Settings",base,7,2.886
+"tree, Settings",base,8,3.663
+"tree, Settings",base,9,2.533
+"tree, Settings",base,10,51.502
+"tree, Settings",base,11,42.490
+"tree, Settings",base,12,47.054
+"tree, Settings",base,13,40.921
+"tree, Settings",base,14,4.111
+"tree, Settings",base,15,4.597
+"tree, Settings",base,16,4.530
+"tree, Settings",base,17,4.802
+"tree, Settings",base,18,3.799
+"tree, Settings",base,19,3.328
+"tree, Settings",base,20,59.044
+"tree, Settings",base,21,69.677
+"tree, Settings",base,22,79.144
+"tree, Settings",base,23,71.144
+"tree, Settings",base,24,5.187
+"tree, Settings",base,25,6.704
+"tree, Settings",base,26,5.516
+"tree, Settings",base,27,4.888
+"tree, Settings",base,28,4.614
+"tree, Settings",base,29,5.728
+"tree, Settings",base,30,65.176
+"tree, Settings",base,31,72.631
+"tree, Settings",base,32,62.867
+"tree, Settings",base,33,7.103
+"tree, Settings",base,34,4.099
+"tree, Settings",base,35,5.403
+"tree, Settings",base,36,3.759
+"tree, Settings",base,37,4.735
+"tree, Settings",base,38,4.885
+"tree, Settings",base,39,4.512
+"tree, Settings",base,40,29.279
+"tree, Settings",base,41,33.095
+"tree, Settings",base,42,33.567
+"tree, Settings",base,43,27.731
+"tree, Settings",base,44,32.293
+"tree, Settings",base,45,40.930
+"tree, Settings",base,46,26.182
+"tree, Settings",base,47,4.155
+"tree, Settings",base,48,3.567
+"tree, Settings",base,49,2.472
+"tree, Settings",new,0,3.274
+"tree, Settings",new,1,3.295
+"tree, Settings",new,2,4.789
+"tree, Settings",new,3,4.945
+"tree, Settings",new,4,3.611
+"tree, Settings",new,5,3.842
+"tree, Settings",new,6,4.895
+"tree, Settings",new,7,6.634
+"tree, Settings",new,8,4.621
+"tree, Settings",new,9,4.882
+"tree, Settings",new,10,46.710
+"tree, Settings",new,11,52.683
+"tree, Settings",new,12,48.528
+"tree, Settings",new,13,7.412
+"tree, Settings",new,14,5.993
+"tree, Settings",new,15,5.398
+"tree, Settings",new,16,6.007
+"tree, Settings",new,17,6.190
+"tree, Settings",new,18,4.574
+"tree, Settings",new,19,4.694
+"tree, Settings",new,20,36.678
+"tree, Settings",new,21,37.080
+"tree, Settings",new,22,35.688
+"tree, Settings",new,23,41.819
+"tree, Settings",new,24,27.459
+"tree, Settings",new,25,3.345
+"tree, Settings",new,26,3.889
+"tree, Settings",new,27,3.419
+"tree, Settings",new,28,3.681
+"tree, Settings",new,29,3.633
+"tree, Settings",new,30,34.758
+"tree, Settings",new,31,36.908
+"tree, Settings",new,32,34.049
+"tree, Settings",new,33,34.299
+"tree, Settings",new,34,35.367
+"tree, Settings",new,35,32.119
+"tree, Settings",new,36,4.414
+"tree, Settings",new,37,3.643
+"tree, Settings",new,38,3.819
+"tree, Settings",new,39,3.066
+"tree, Settings",new,40,29.291
+"tree, Settings",new,41,29.101
+"tree, Settings",new,42,42.693
+"tree, Settings",new,43,27.413
+"tree, Settings",new,44,34.822
+"tree, Settings",new,45,34.890
+"tree, Settings",new,46,26.889
+"tree, Settings",new,47,3.284
+"tree, Settings",new,48,3.375
+"tree, Settings",new,49,3.722
+"tree, Settings","base, settled",0,4.690
+"tree, Settings","base, settled",1,4.028
+"tree, Settings","base, settled",2,4.651
+"tree, Settings","base, settled",3,2.771
+"tree, Settings","base, settled",4,3.730
+"tree, Settings","base, settled",5,3.635
+"tree, Settings","base, settled",6,2.854
+"tree, Settings","base, settled",7,2.821
+"tree, Settings","base, settled",8,2.979
+"tree, Settings","base, settled",9,3.916
+"tree, Settings","base, settled",10,48.023
+"tree, Settings","base, settled",11,39.265
+"tree, Settings","base, settled",12,58.970
+"tree, Settings","base, settled",13,55.037
+"tree, Settings","base, settled",14,4.810
+"tree, Settings","base, settled",15,8.241
+"tree, Settings","base, settled",16,4.712
+"tree, Settings","base, settled",17,5.504
+"tree, Settings","base, settled",18,5.080
+"tree, Settings","base, settled",19,4.168
+"tree, Settings","base, settled",20,30.919
+"tree, Settings","base, settled",21,28.985
+"tree, Settings","base, settled",22,37.239
+"tree, Settings","base, settled",23,25.830
+"tree, Settings","base, settled",24,5.032
+"tree, Settings","base, settled",25,4.447
+"tree, Settings","base, settled",26,4.156
+"tree, Settings","base, settled",27,3.305
+"tree, Settings","base, settled",28,3.416
+"tree, Settings","base, settled",29,3.466
+"tree, Settings","base, settled",30,30.341
+"tree, Settings","base, settled",31,33.957
+"tree, Settings","base, settled",32,45.735
+"tree, Settings","base, settled",33,54.401
+"tree, Settings","base, settled",34,53.586
+"tree, Settings","base, settled",35,5.618
+"tree, Settings","base, settled",36,5.583
+"tree, Settings","base, settled",37,4.645
+"tree, Settings","base, settled",38,4.878
+"tree, Settings","base, settled",39,5.868
+"tree, Settings","base, settled",40,31.477
+"tree, Settings","base, settled",41,28.361
+"tree, Settings","base, settled",42,29.909
+"tree, Settings","base, settled",43,28.823
+"tree, Settings","base, settled",44,22.111
+"tree, Settings","base, settled",45,30.503
+"tree, Settings","base, settled",46,25.502
+"tree, Settings","base, settled",47,3.659
+"tree, Settings","base, settled",48,4.856
+"tree, Settings","base, settled",49,2.905
+"tree, Settings","new, settled",0,3.163
+"tree, Settings","new, settled",1,3.133
+"tree, Settings","new, settled",2,3.850
+"tree, Settings","new, settled",3,4.620
+"tree, Settings","new, settled",4,3.785
+"tree, Settings","new, settled",5,4.934
+"tree, Settings","new, settled",6,5.621
+"tree, Settings","new, settled",7,4.113
+"tree, Settings","new, settled",8,3.326
+"tree, Settings","new, settled",9,2.970
+"tree, Settings","new, settled",10,27.284
+"tree, Settings","new, settled",11,25.307
+"tree, Settings","new, settled",12,36.057
+"tree, Settings","new, settled",13,26.000
+"tree, Settings","new, settled",14,27.821
+"tree, Settings","new, settled",15,27.975
+"tree, Settings","new, settled",16,29.773
+"tree, Settings","new, settled",17,2.616
+"tree, Settings","new, settled",18,2.856
+"tree, Settings","new, settled",19,3.173
+"tree, Settings","new, settled",20,39.492
+"tree, Settings","new, settled",21,38.896
+"tree, Settings","new, settled",22,35.023
+"tree, Settings","new, settled",23,30.082
+"tree, Settings","new, settled",24,28.356
+"tree, Settings","new, settled",25,31.447
+"tree, Settings","new, settled",26,27.655
+"tree, Settings","new, settled",27,3.229
+"tree, Settings","new, settled",28,3.532
+"tree, Settings","new, settled",29,2.973
+"tree, Settings","new, settled",30,56.267
+"tree, Settings","new, settled",31,36.428
+"tree, Settings","new, settled",32,46.475
+"tree, Settings","new, settled",33,34.973
+"tree, Settings","new, settled",34,6.103
+"tree, Settings","new, settled",35,6.267
+"tree, Settings","new, settled",36,4.176
+"tree, Settings","new, settled",37,5.783
+"tree, Settings","new, settled",38,4.499
+"tree, Settings","new, settled",39,4.397
+"tree, Settings","new, settled",40,26.932
+"tree, Settings","new, settled",41,30.412
+"tree, Settings","new, settled",42,31.660
+"tree, Settings","new, settled",43,31.107
+"tree, Settings","new, settled",44,28.702
+"tree, Settings","new, settled",45,30.898
+"tree, Settings","new, settled",46,29.688
+"tree, Settings","new, settled",47,3.807
+"tree, Settings","new, settled",48,4.151
+"tree, Settings","new, settled",49,3.682
+"tree, list",base,0,12.199
+"tree, list",base,1,9.767
+"tree, list",base,2,12.420
+"tree, list",base,3,9.017
+"tree, list",base,4,8.897
+"tree, list",base,5,9.820
+"tree, list",base,6,8.080
+"tree, list",base,7,7.604
+"tree, list",base,8,15.402
+"tree, list",base,9,10.889
+"tree, list",base,10,12.830
+"tree, list",base,11,10.741
+"tree, list",base,12,9.001
+"tree, list",base,13,9.522
+"tree, list",base,14,11.671
+"tree, list",base,15,18.665
+"tree, list",base,16,15.440
+"tree, list",base,17,13.960
+"tree, list",base,18,15.513
+"tree, list",base,19,14.471
+"tree, list",base,20,15.376
+"tree, list",base,21,16.769
+"tree, list",base,22,25.454
+"tree, list",base,23,20.795
+"tree, list",base,24,16.354
+"tree, list",base,25,19.275
+"tree, list",base,26,18.038
+"tree, list",base,27,16.897
+"tree, list",base,28,25.989
+"tree, list",base,29,13.411
+"tree, list",base,30,10.341
+"tree, list",base,31,8.494
+"tree, list",base,32,11.501
+"tree, list",base,33,13.907
+"tree, list",base,34,9.426
+"tree, list",base,35,11.464
+"tree, list",base,36,9.185
+"tree, list",base,37,10.787
+"tree, list",base,38,13.060
+"tree, list",base,39,8.701
+"tree, list",base,40,7.754
+"tree, list",base,41,7.580
+"tree, list",base,42,12.216
+"tree, list",base,43,8.528
+"tree, list",base,44,7.653
+"tree, list",base,45,8.384
+"tree, list",base,46,7.328
+"tree, list",base,47,10.022
+"tree, list",base,48,11.462
+"tree, list",base,49,8.561
+"tree, list",new,0,9.089
+"tree, list",new,1,11.896
+"tree, list",new,2,10.286
+"tree, list",new,3,8.798
+"tree, list",new,4,8.744
+"tree, list",new,5,11.987
+"tree, list",new,6,9.309
+"tree, list",new,7,2.908
+"tree, list",new,8,3.150
+"tree, list",new,9,3.578
+"tree, list",new,10,9.907
+"tree, list",new,11,9.730
+"tree, list",new,12,8.794
+"tree, list",new,13,9.641
+"tree, list",new,14,9.098
+"tree, list",new,15,13.220
+"tree, list",new,16,10.008
+"tree, list",new,17,8.858
+"tree, list",new,18,7.751
+"tree, list",new,19,8.821
+"tree, list",new,20,10.529
+"tree, list",new,21,11.021
+"tree, list",new,22,11.904
+"tree, list",new,23,10.556
+"tree, list",new,24,10.149
+"tree, list",new,25,8.638
+"tree, list",new,26,10.270
+"tree, list",new,27,11.911
+"tree, list",new,28,16.348
+"tree, list",new,29,12.537
+"tree, list",new,30,9.257
+"tree, list",new,31,8.669
+"tree, list",new,32,10.996
+"tree, list",new,33,14.169
+"tree, list",new,34,11.701
+"tree, list",new,35,9.446
+"tree, list",new,36,15.966
+"tree, list",new,37,10.314
+"tree, list",new,38,13.620
+"tree, list",new,39,9.163
+"tree, list",new,40,8.314
+"tree, list",new,41,7.669
+"tree, list",new,42,7.881
+"tree, list",new,43,9.188
+"tree, list",new,44,7.581
+"tree, list",new,45,6.850
+"tree, list",new,46,7.395
+"tree, list",new,47,9.814
+"tree, list",new,48,11.289
+"tree, list",new,49,9.236
+"tree, list","base, settled",0,14.324
+"tree, list","base, settled",1,10.964
+"tree, list","base, settled",2,9.638
+"tree, list","base, settled",3,10.703
+"tree, list","base, settled",4,12.306
+"tree, list","base, settled",5,4.391
+"tree, list","base, settled",6,4.562
+"tree, list","base, settled",7,5.291
+"tree, list","base, settled",8,4.611
+"tree, list","base, settled",9,2.946
+"tree, list","base, settled",10,13.363
+"tree, list","base, settled",11,9.161
+"tree, list","base, settled",12,9.052
+"tree, list","base, settled",13,9.194
+"tree, list","base, settled",14,8.967
+"tree, list","base, settled",15,13.699
+"tree, list","base, settled",16,9.388
+"tree, list","base, settled",17,7.872
+"tree, list","base, settled",18,8.471
+"tree, list","base, settled",19,8.848
+"tree, list","base, settled",20,12.100
+"tree, list","base, settled",21,8.888
+"tree, list","base, settled",22,7.972
+"tree, list","base, settled",23,9.620
+"tree, list","base, settled",24,8.867
+"tree, list","base, settled",25,11.362
+"tree, list","base, settled",26,11.341
+"tree, list","base, settled",27,9.332
+"tree, list","base, settled",28,9.339
+"tree, list","base, settled",29,8.201
+"tree, list","base, settled",30,14.581
+"tree, list","base, settled",31,16.755
+"tree, list","base, settled",32,22.001
+"tree, list","base, settled",33,12.561
+"tree, list","base, settled",34,12.640
+"tree, list","base, settled",35,9.907
+"tree, list","base, settled",36,12.583
+"tree, list","base, settled",37,14.643
+"tree, list","base, settled",38,15.041
+"tree, list","base, settled",39,12.403
+"tree, list","base, settled",40,13.167
+"tree, list","base, settled",41,12.563
+"tree, list","base, settled",42,16.071
+"tree, list","base, settled",43,13.090
+"tree, list","base, settled",44,11.907
+"tree, list","base, settled",45,13.351
+"tree, list","base, settled",46,13.586
+"tree, list","base, settled",47,13.091
+"tree, list","base, settled",48,12.725
+"tree, list","base, settled",49,10.263
+"tree, list","new, settled",0,9.885
+"tree, list","new, settled",1,13.724
+"tree, list","new, settled",2,8.562
+"tree, list","new, settled",3,7.417
+"tree, list","new, settled",4,8.146
+"tree, list","new, settled",5,7.034
+"tree, list","new, settled",6,7.565
+"tree, list","new, settled",7,8.359
+"tree, list","new, settled",8,7.825
+"tree, list","new, settled",9,7.167
+"tree, list","new, settled",10,8.512
+"tree, list","new, settled",11,8.891
+"tree, list","new, settled",12,7.512
+"tree, list","new, settled",13,8.740
+"tree, list","new, settled",14,10.028
+"tree, list","new, settled",15,11.528
+"tree, list","new, settled",16,11.378
+"tree, list","new, settled",17,9.697
+"tree, list","new, settled",18,8.534
+"tree, list","new, settled",19,8.316
+"tree, list","new, settled",20,9.183
+"tree, list","new, settled",21,9.768
+"tree, list","new, settled",22,14.952
+"tree, list","new, settled",23,10.323
+"tree, list","new, settled",24,8.725
+"tree, list","new, settled",25,11.092
+"tree, list","new, settled",26,12.477
+"tree, list","new, settled",27,8.830
+"tree, list","new, settled",28,13.884
+"tree, list","new, settled",29,8.652
+"tree, list","new, settled",30,10.404
+"tree, list","new, settled",31,9.762
+"tree, list","new, settled",32,12.755
+"tree, list","new, settled",33,9.970
+"tree, list","new, settled",34,7.855
+"tree, list","new, settled",35,7.971
+"tree, list","new, settled",36,10.134
+"tree, list","new, settled",37,11.030
+"tree, list","new, settled",38,9.191
+"tree, list","new, settled",39,13.125
+"tree, list","new, settled",40,9.559
+"tree, list","new, settled",41,9.916
+"tree, list","new, settled",42,11.075
+"tree, list","new, settled",43,7.506
+"tree, list","new, settled",44,8.095
+"tree, list","new, settled",45,10.347
+"tree, list","new, settled",46,10.052
+"tree, list","new, settled",47,12.069
+"tree, list","new, settled",48,10.585
+"tree, list","new, settled",49,8.354

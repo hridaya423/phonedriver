@@ -14,7 +14,7 @@ const BACK_WITHIN: Duration = Duration::from_secs(20);
 /// This long with another app or the home screen in front, and the replaced app is not coming back.
 const CLOSED_AFTER: Duration = Duration::from_secs(4);
 /// The package of the "Updating..." screen.
-const UPDATE_SCREEN: &str = "com.android.systemui";
+pub(super) const SYSTEM_UI: &str = "com.android.systemui";
 
 /// An install refusal after which the connection that carried it is of no more use.
 fn lost_the_device(e: &Error) -> bool {
@@ -320,6 +320,17 @@ impl Actor {
                         detail: format!("cannot create {}: {e}", dir.display()),
                     })?;
                 }
+                if self
+                    .copies
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(&copy_key(&path))
+                {
+                    return refused(&format!(
+                        "the copy of the last recording to {} is still being made; wait for its `record stop` answer or record to another path",
+                        path.display()
+                    ));
+                }
                 device
                     .record_start(&path, fps.filter(|fps| *fps > DEVICE_FPS))
                     .await
@@ -403,30 +414,18 @@ impl Actor {
             "height": done.height,
             "steps": taping.steps,
         });
-        if let Some(copy) = &taping.copy {
-            let taps = taps(&tape.unwrap_or_default(), taping.began);
-            match composed(done.path.clone(), copy, taps).await {
-                Ok(made) => {
-                    reply["ms"] = json!(made.recorded.ms);
-                    reply["frames"] = json!(made.recorded.frames);
-                    reply["width"] = json!(made.recorded.width);
-                    reply["height"] = json!(made.recorded.height);
-                    reply["fps"] = json!(copy.fps);
-                    reply["pictures"] = json!(made.pictures);
-                    if copy.ripples {
-                        reply["ripples"] = json!(made.ripples);
-                    }
-                }
-                Err(why) => reply["uncomposed"] = json!(why),
-            }
-        }
-        reply["bytes"] = json!(std::fs::metadata(&done.path).map(|m| m.len()).unwrap_or(0));
         if taping.steps > 0 {
             reply["steps_path"] = json!(taping.steps_path());
         }
         if let Some(why) = done.early {
             reply["early"] = json!(why);
         }
+        let Some(copy) = taping.copy else {
+            reply["bytes"] = json!(std::fs::metadata(&done.path).map(|m| m.len()).unwrap_or(0));
+            return Ok(reply);
+        };
+        let taps = taps(&tape.unwrap_or_default(), taping.began);
+        self.copying = Some(Copying::begin(&self.copies, done.path, &copy, taps));
         Ok(reply)
     }
 
@@ -438,7 +437,10 @@ impl Actor {
             self.tape.lock().unwrap_or_else(|e| e.into_inner()).take();
             return None;
         };
-        let ended = self.finish_recording(&*device, taping).await.ok()?;
+        let mut ended = self.finish_recording(&*device, taping).await.ok()?;
+        if let Some(copying) = self.copying.take() {
+            ended = copying.fill(ended).await;
+        }
         self.ended_by_release = Some(ended.clone());
         Some(ended)
     }
@@ -498,7 +500,7 @@ impl Actor {
                         );
                     }
                 }
-                Some(front) if front.0 != UPDATE_SCREEN => {
+                Some(front) if front.0 != SYSTEM_UI => {
                     if elsewhere
                         .get_or_insert_with(tokio::time::Instant::now)
                         .elapsed()
@@ -1769,24 +1771,4 @@ fn taps(sent: &[(Instant, Gesture)], began: Instant) -> Vec<compose::Tap> {
             })
         })
         .collect()
-}
-
-/// Replaces the recording at `path` with its copy. On a failure the device's own file stays, and the reason is
-/// answered.
-async fn composed(
-    path: PathBuf,
-    copy: &Copied,
-    taps: Vec<compose::Tap>,
-) -> Result<compose::Composed, String> {
-    let fps = copy.fps;
-    let spec = compose::Composition {
-        fps,
-        screen: (copy.screen.w, copy.screen.h),
-        taps,
-    };
-    let work = tokio::task::spawn_blocking(move || compose::compose(&path, &path, &spec));
-    super::super::progress::after_a_second(|| format!("making the {fps} fps copy"), work)
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
 }
