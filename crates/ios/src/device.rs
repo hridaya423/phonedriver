@@ -393,6 +393,10 @@ struct Reads {
     direct: bool,
     /// Whether simio sends a Simulator's touches: true unless [`SIM_HID`] is `0`.
     hid: bool,
+    /// Whether simio can send HID keyboard events with a hardware keyboard toggle; cleared on attach failure.
+    simio_keyboard: AtomicBool,
+    /// True while `type_in_runs` is sending a whole string that simio's HID keyboard cannot handle intact.
+    skip_simio_keys: AtomicBool,
     /// How long a read waits for an app that answers with itself alone.
     ready_wait: Duration,
     /// Accessibility being turned on as the Simulator connected, which a read that finds no frame waits for before
@@ -891,6 +895,8 @@ impl IosDevice {
                 simio: AtomicBool::new(simio_reads),
                 direct: simio_reads,
                 hid: std::env::var(SIM_HID).as_deref() != Ok("0"),
+                simio_keyboard: AtomicBool::new(simio.as_ref().is_some_and(|io| io.keyboard)),
+                skip_simio_keys: AtomicBool::new(false),
                 ready_wait,
                 accessibility: Mutex::new(accessibility),
             },
@@ -1136,9 +1142,13 @@ impl IosDevice {
     /// the runner as before.
     /// A runner that already runs types 102 characters in 267 ms and leaves the keyboard up, so it keeps the text.
     fn keyboard(&self) -> Option<&Arc<tokio::sync::Mutex<SimIo>>> {
-        self.simio
-            .as_ref()
-            .filter(|_| self.reads.direct && self.reads.hid && self.runner.peek().is_none())
+        self.simio.as_ref().filter(|_| {
+            self.reads.direct
+                && self.reads.hid
+                && self.reads.simio_keyboard.load(Ordering::Relaxed)
+                && !self.reads.skip_simio_keys.load(Ordering::Relaxed)
+                && self.runner.peek().is_none()
+        })
     }
 
     async fn press_keys(
@@ -1154,6 +1164,9 @@ impl IosDevice {
             .await
             .is_ok_and(|read| simtree::keyboard_settled(&read) == Some(true));
         if let Err(e) = io.keys(keys).await {
+            if matches!(e, Error::Unsupported { .. }) {
+                return Err(e);
+            }
             return Err(self.gone_if_shut_down(e).await);
         }
         if keyboard_was_up {
@@ -2013,6 +2026,10 @@ impl DeviceInput for IosDevice {
     fn long_erase_empties(&self) -> bool {
         true
     }
+    fn text_runs_for(&self, whole: Option<&TextInput>) {
+        let skip = whole.is_some_and(|w| crate::simio::keys_for(w).is_none());
+        self.reads.skip_simio_keys.store(skip, Ordering::Relaxed);
+    }
     async fn landed(&self) -> Result<()> {
         self.tap.lock().await.take().map_or(Ok(()), Err)
     }
@@ -2024,7 +2041,13 @@ impl DeviceInput for IosDevice {
     }
     async fn key(&self, k: Key) -> Result<()> {
         if let Some(simio) = self.keyboard() {
-            return self.press_keys(simio, &[crate::simio::key_for(k)]).await;
+            match self.press_keys(simio, &[crate::simio::key_for(k)]).await {
+                Ok(()) => return Ok(()),
+                Err(Error::Unsupported { .. }) => {
+                    self.reads.simio_keyboard.store(false, Ordering::Relaxed);
+                }
+                Err(e) => return Err(e),
+            }
         }
         let req = match k {
             Key::Enter => json!({"op": "type", "text": "\n"}),
@@ -2118,7 +2141,13 @@ impl DeviceInput for IosDevice {
     }
     async fn text(&self, t: TextInput) -> Result<()> {
         if let (Some(simio), Some(keys)) = (self.keyboard(), crate::simio::keys_for(&t)) {
-            return self.press_keys(simio, &keys).await;
+            match self.press_keys(simio, &keys).await {
+                Ok(()) => return Ok(()),
+                Err(Error::Unsupported { .. }) => {
+                    self.reads.simio_keyboard.store(false, Ordering::Relaxed);
+                }
+                Err(e) => return Err(e),
+            }
         }
         for request in typed(&t)? {
             self.input(Op::Text, request).await?;
@@ -3651,7 +3680,7 @@ done
         crate::simio::stand_in(
             home.path(),
             r#"#!/bin/bash
-echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+echo '{"ok":true,"axp":true,"keyboard":true,"screen":{"w":402,"h":874,"scale":3}}'
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
   printf '%s\n' "$line" | sed -E 's/.*"op":"([a-z_]+)".*/\1/' >> "$(dirname "$0")/ops"
@@ -3708,7 +3737,7 @@ done
         crate::simio::stand_in(
             home.path(),
             r#"#!/bin/bash
-echo '{"ok":true,"axp":true,"screen":{"w":402,"h":874,"scale":3}}'
+echo '{"ok":true,"axp":true,"keyboard":true,"screen":{"w":402,"h":874,"scale":3}}'
 keys=$(for i in $(seq 10); do printf ',{"t":20,"f":0}'; done)
 typed=0; reads=0
 while IFS= read -r line; do
@@ -3753,6 +3782,122 @@ done
             .unwrap();
         assert_eq!(reads.trim(), "3", "read until the keys came back");
         assert!(began.elapsed() < KEYBOARD_BACK_WAIT);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn simio_without_keyboard_capability_or_when_runs_disallow_it_skips_hid_keyboard() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"keyboard":false,"screen":{"w":402,"h":874,"scale":3}}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  echo "{\"id\":$id,\"ok\":true}"
+done
+"#,
+        );
+        let no_kb = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-NOKB".into(),
+            udid: "U-NOKB".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-NOKB", home.path()),
+            simio: Some(SimIo::start(home.path(), "U-NOKB").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        assert!(no_kb.keyboard().is_none());
+
+        let home2 = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home2.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"keyboard":true,"screen":{"w":402,"h":874,"scale":3}}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  echo "{\"id\":$id,\"ok\":true}"
+done
+"#,
+        );
+        let with_kb = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-RUNS".into(),
+            udid: "U-RUNS".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-RUNS", home2.path()),
+            simio: Some(SimIo::start(home2.path(), "U-RUNS").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        assert!(with_kb.keyboard().is_some());
+        // "--" straddling a 16-char run boundary or >200 chars must bypass simio keyboard for all runs.
+        with_kb.text_runs_for(Some(&TextInput::Paste("123456789012345--abc".into())));
+        assert!(with_kb.keyboard().is_none());
+        with_kb.text_runs_for(Some(&TextInput::Paste("a".repeat(201))));
+        assert!(with_kb.keyboard().is_none());
+        // Plain ASCII <= 200 chars keeps simio keyboard.
+        with_kb.text_runs_for(Some(&TextInput::Paste("a".repeat(40))));
+        assert!(with_kb.keyboard().is_some());
+        with_kb.text_runs_for(None);
+        assert!(with_kb.keyboard().is_some());
+
+        // Runtime hardware-keyboard attach failure returns no_keyboard:true -> Unsupported -> disables simio_keyboard.
+        let home3 = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home3.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"keyboard":true,"screen":{"w":402,"h":874,"scale":3}}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  case "$line" in
+    *'"op":"keys"'*) echo "{\"id\":$id,\"ok\":false,\"no_keyboard\":true,\"error\":\"refused\"}";;
+    *) echo "{\"id\":$id,\"ok\":true}";;
+  esac
+done
+"#,
+        );
+        let fail_kb = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-FAILKB".into(),
+            udid: "U-FAILKB".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-FAILKB", home3.path()),
+            simio: Some(SimIo::start(home3.path(), "U-FAILKB").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        let simio = fail_kb.keyboard().unwrap();
+        let err = fail_kb
+            .press_keys(simio, &[crate::simio::key_for(Key::Enter)])
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Unsupported { .. }), "got {err:?}");
     }
 
     #[test]

@@ -173,11 +173,16 @@ static CGImageRef CMImage(CVPixelBufferRef picture, double scale)
     if (image && scale < 1) {
         size_t sw = MAX(1, (size_t)lround(w * scale)), sh = MAX(1, (size_t)lround(h * scale));
         CGContextRef scaled = CGBitmapContextCreate(NULL, sw, sh, 8, 0, rgb, layout);
-        CGContextSetInterpolationQuality(scaled, kCGInterpolationHigh);
-        CGContextDrawImage(scaled, CGRectMake(0, 0, sw, sh), image);
-        CGImageRelease(image);
-        image = CGBitmapContextCreateImage(scaled);
-        CGContextRelease(scaled);
+        if (!scaled) {
+            CGImageRelease(image);
+            image = NULL;
+        } else {
+            CGContextSetInterpolationQuality(scaled, kCGInterpolationHigh);
+            CGContextDrawImage(scaled, CGRectMake(0, 0, sw, sh), image);
+            CGImageRelease(image);
+            image = CGBitmapContextCreateImage(scaled);
+            CGContextRelease(scaled);
+        }
     }
     CGColorSpaceRelease(rgb);
     return image;
@@ -187,6 +192,10 @@ static void CMSend(CGImageRef image, NSString *format)
 {
     if ([format isEqual:@"bgra"]) {
         CFDataRef pixels = CGDataProviderCopyData(CGImageGetDataProvider(image));
+        if (!pixels) {
+            CMJSON(@{@"ok": @NO, @"code": @"cmio", @"error": @"cannot read picture bytes"});
+            return;
+        }
         uint32_t head[3] = {htonl((uint32_t)CGImageGetWidth(image)), htonl((uint32_t)CGImageGetHeight(image)),
                             htonl((uint32_t)CGImageGetBytesPerRow(image))};
         NSMutableData *payload = [NSMutableData dataWithBytes:head length:sizeof head];
@@ -199,10 +208,18 @@ static void CMSend(CGImageRef image, NSString *format)
     NSMutableData *encoded = [NSMutableData data];
     CGImageDestinationRef out = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)encoded,
                                                                  png ? CFSTR("public.png") : CFSTR("public.jpeg"), 1, NULL);
+    if (!out) {
+        CMJSON(@{@"ok": @NO, @"code": @"cmio", @"error": @"cannot create image encoder"});
+        return;
+    }
     NSDictionary *options = png ? @{} : @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @0.8};
     CGImageDestinationAddImage(out, image, (__bridge CFDictionaryRef)options);
-    CGImageDestinationFinalize(out);
+    BOOL finalized = CGImageDestinationFinalize(out);
     CFRelease(out);
+    if (!finalized) {
+        CMJSON(@{@"ok": @NO, @"code": @"cmio", @"error": @"cannot encode picture"});
+        return;
+    }
     CMWrite(png ? 'P' : 'K', encoded);
 }
 

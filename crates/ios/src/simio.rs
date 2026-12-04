@@ -37,6 +37,8 @@ pub struct SimIo {
     pub family: Option<u64>,
     /// The device type's `HomeButtonType` (2: no Home button, a home indicator instead), when it says.
     pub home_button: Option<u64>,
+    /// Whether this SimulatorKit and CoreSimulator support HID keyboard input with a hardware keyboard toggle.
+    pub keyboard: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -149,6 +151,11 @@ async fn next_reply(stdout: &mut Lines<BufReader<ChildStdout>>) -> Result<Value>
 fn answered(reply: Value) -> Result<Value> {
     if reply["ok"] == true {
         Ok(reply)
+    } else if reply["no_keyboard"] == true {
+        Err(Error::Unsupported {
+            op: Op::Key,
+            reason: "simio HID keyboard is unavailable",
+        })
     } else {
         Err(failed(format!(
             "simio: {}",
@@ -247,12 +254,14 @@ impl SimIo {
             translator,
             family: ready["family"].as_u64(),
             home_button: ready["home_button"].as_u64(),
+            keyboard: ready["keyboard"] == true,
         })
     }
 
     async fn restart(&mut self) -> Result<()> {
-        let (child, stdin, stdout, _) = spawn(&self.home, &self.udid, &["touch"]).await?;
+        let (child, stdin, stdout, ready) = spawn(&self.home, &self.udid, &["touch"]).await?;
         (self.child, self.stdin, self.stdout) = (child, stdin, stdout);
+        self.keyboard = ready["keyboard"] == true;
         Ok(())
     }
 

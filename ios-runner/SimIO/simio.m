@@ -6,9 +6,10 @@
 // The device is looked up in the set at $SIMIO_DEVICE_SET when it is set, otherwise in the default set.
 //
 // It prints {"ok":true,...} once it holds the device, or {"ok":false,"error":...} and exits. In touch mode the
-// first reply also says whether the accessibility translator answers ("axp":true, or false and "why"), the
-// screen's size in points and its scale, and what the device type says of itself: "family" (1 iPhone, 2 iPad) and
-// "home_button" (MobileGestalt's HomeButtonType: 2 is none, a home indicator instead).
+// first reply also says whether the accessibility translator answers ("axp":true, or false and "why"), whether
+// HID keyboard input is supported ("keyboard":true|false), the screen's size in points and its scale, and what the
+// device type says of itself: "family" (1 iPhone, 2 iPad) and "home_button" (MobileGestalt's HomeButtonType: 2 is
+// none, a home indicator instead).
 // touch: each line on stdin is a request and gets one line of reply, carrying the request's "id" when it has one:
 //   {"op":"touch","path":[{"x":10,"y":20,"t_ms":0},...]}  one finger, in portrait points, down at the first point,
 //                                                          moved through the others at their times, up at the last.
@@ -617,12 +618,19 @@ static NSDictionary *PUPressButton(NSString *name)
 // each, 25 ms after a modifier changes, typed exactly (docs/spikes/ios.md, I1).
 static const useconds_t PUModifierGap = 25000, PUKeyGap = 4000, PUDetachWait = 100000;
 
-static void PUHardwareKeyboard(BOOL attached)
+static NSString *PUHardwareKeyboard(BOOL attached)
 {
     SEL set = sel_registerName("setHardwareKeyboardEnabled:keyboardType:error:");
-    if ([PUSimDevice respondsToSelector:set]) {
-        ((BOOL (*)(id, SEL, BOOL, unsigned int, NSError **))objc_msgSend)(PUSimDevice, set, attached, 0, NULL);
+    if (![PUSimDevice respondsToSelector:set]) {
+        return @"this CoreSimulator cannot toggle the hardware keyboard";
     }
+    NSError *error = nil;
+    BOOL ok = ((BOOL (*)(id, SEL, BOOL, unsigned int, NSError **))objc_msgSend)(
+        PUSimDevice, set, attached, 0, &error);
+    if (!ok) {
+        return error ? error.localizedDescription : @"CoreSimulator refused to toggle the hardware keyboard";
+    }
+    return nil;
 }
 
 // Seen on an iOS 26.5 Simulator: with no hardware keyboard attached the keys arrived and Shift and Command were
@@ -630,17 +638,24 @@ static void PUHardwareKeyboard(BOOL attached)
 // after attaching it was dropped, so a bare Shift goes first.
 static NSDictionary *PUKeys(NSArray *keys)
 {
-    if (!PUKeyboard) return @{@"ok": @NO, @"error": @"this Xcode's SimulatorKit has no Indigo keyboard message"};
+    if (!PUKeyboard) {
+        return @{@"ok": @NO, @"no_keyboard": @YES,
+                 @"error": @"this Xcode's SimulatorKit has no Indigo keyboard message"};
+    }
     if (![keys isKindOfClass:NSArray.class]) return @{@"ok": @NO, @"error": @"keys is not a list"};
+    NSString *attachError = PUHardwareKeyboard(YES);
+    if (attachError) {
+        return @{@"ok": @NO, @"no_keyboard": @YES, @"error": attachError};
+    }
     static const uint32_t modifiers[][2] = {{1, 0xE1}, {2, 0xE3}};
     uint32_t held = 0;
-    PUHardwareKeyboard(YES);
     NSString *failure = PUDeliver(PUKeyboard(0xE1, PUDown));
     usleep(PUKeyGap);
     if (!failure) failure = PUDeliver(PUKeyboard(0xE1, PUUp));
     usleep(PUModifierGap);
     for (NSArray *key in failure ? @[] : keys) {
-        if (![key isKindOfClass:NSArray.class] || key.count != 2) {
+        if (![key isKindOfClass:NSArray.class] || key.count != 2 ||
+            ![key[0] isKindOfClass:NSNumber.class] || ![key[1] isKindOfClass:NSNumber.class]) {
             failure = @"a key is [usage, modifiers]";
             break;
         }
@@ -831,7 +846,9 @@ int main(int argc, const char *argv[])
         PUScale = [[type valueForKey:@"mainScreenScale"] doubleValue];
         if (PUPixels.width <= 0 || PUPixels.height <= 0 || PUScale <= 0) PUFail(@"the device type has no screen size");
         NSString *translator = PUSetupTranslator();
-        NSMutableDictionary *ready = [@{@"ok": @YES, @"axp": translator ? @NO : @YES,
+        BOOL hasKeyboard = PUKeyboard != NULL &&
+            [device respondsToSelector:sel_registerName("setHardwareKeyboardEnabled:keyboardType:error:")];
+        NSMutableDictionary *ready = [@{@"ok": @YES, @"axp": translator ? @NO : @YES, @"keyboard": @(hasKeyboard),
                                         @"screen": @{@"w": @(PUPixels.width / PUScale), @"h": @(PUPixels.height / PUScale),
                                                      @"scale": @(PUScale)}} mutableCopy];
         if (translator) ready[@"why"] = translator;
@@ -850,7 +867,7 @@ int main(int argc, const char *argv[])
         size_t capacity = 0;
         while (getline(&line, &capacity, stdin) > 0) {
             @autoreleasepool {
-                NSData *data = [NSData dataWithBytes:line length:strlen(line)];
+                NSData *data = [NSData dataWithBytesNoCopy:line length:strlen(line) freeWhenDone:NO];
                 NSDictionary *request = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
                 NSDictionary *answer;
                 if (![request isKindOfClass:NSDictionary.class]) {

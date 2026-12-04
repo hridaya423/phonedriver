@@ -2553,6 +2553,14 @@ impl Actor {
                             } else {
                                 before.chars().count()
                             };
+                            struct ClearRuns(Arc<dyn Device>);
+                            impl Drop for ClearRuns {
+                                fn drop(&mut self) {
+                                    self.0.text_runs_for(None);
+                                }
+                            }
+                            device.text_runs_for(Some(&input));
+                            let _clear_runs = ClearRuns(Arc::clone(&device));
                             let run = one_run(mode, secure);
                             self.type_in_runs(s, f.r#ref, app, &text, held, run).await
                         }

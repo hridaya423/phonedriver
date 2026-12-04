@@ -25,6 +25,12 @@ const MAX_RECORD: u32 = 64 << 20;
 /// How long `list` waits for devices to show up; P5 measured the first picture 3.2 s after the property was set.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const LIST_WAIT_MS: u32 = 2_500;
+#[cfg(target_os = "macos")]
+const LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+#[cfg(target_os = "macos")]
+const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+#[cfg(target_os = "macos")]
+const SHOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct CaptureDevice {
@@ -276,7 +282,10 @@ pub async fn list(home: &Path) -> Result<Vec<CaptureDevice>> {
             .spawn()
             .map_err(|e| failed(format!("cannot start cmio: {e}")))?;
         let mut stdout = child.stdout.take().expect("piped stdout");
-        let v = answered(read_record(&mut stdout).await?)?;
+        let rec = tokio::time::timeout(LIST_TIMEOUT, read_record(&mut stdout))
+            .await
+            .map_err(|_| failed("cmio list timed out".into()))??;
+        let v = answered(rec)?;
         serde_json::from_value(v["devices"].clone())
             .map_err(|e| failed(format!("cmio listed devices oddly: {e}")))
     }
@@ -299,7 +308,10 @@ impl Capture {
                 .map_err(|e| failed(format!("cannot start cmio: {e}")))?;
             let stdin = child.stdin.take().expect("piped stdin");
             let mut stdout = child.stdout.take().expect("piped stdout");
-            let ready = answered(read_record(&mut stdout).await?)?;
+            let rec = tokio::time::timeout(START_TIMEOUT, read_record(&mut stdout))
+                .await
+                .map_err(|_| failed("cmio capture timed out waiting for first picture".into()))??;
+            let ready = answered(rec)?;
             Ok(Capture {
                 _child: child,
                 stdin,
@@ -320,7 +332,10 @@ impl Capture {
         #[cfg(target_os = "macos")]
         {
             mac::ask(&mut self.stdin).await?;
-            match read_record(&mut self.stdout).await? {
+            let rec = tokio::time::timeout(SHOT_TIMEOUT, read_record(&mut self.stdout))
+                .await
+                .map_err(|_| failed("cmio timed out taking a picture".into()))??;
+            match rec {
                 Some(Record::Png(png)) => Ok(png),
                 Some(Record::Json(v)) => Err(answered(Some(Record::Json(v)))
                     .err()
