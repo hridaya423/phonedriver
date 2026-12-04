@@ -26,9 +26,23 @@ const HIDDEN: &[(&str, &[&str])] = &[
     ("logs", &["head", "since", "net", "failed", "paths"]),
     (
         "replay",
-        &["screens", "from", "any_build", "expect", "keep", "as"],
+        &[
+            "screens",
+            "from",
+            "any_build",
+            "expect",
+            "keep",
+            "as",
+            "persona",
+            "invariants",
+            "chaos",
+        ],
     ),
-    ("screenshot", &["within", "unlabeled", "unexplained"]),
+    (
+        "screenshot",
+        &["within", "unlabeled", "unexplained", "fps", "ripples"],
+    ),
+    ("apps", &["grep"]),
     ("files", &["list", "to"]),
     ("launch", &["vars"]),
 ];
