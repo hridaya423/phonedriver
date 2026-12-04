@@ -8,7 +8,8 @@ use async_trait::async_trait;
 use fakes::tree;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_core::device::{
-    AppOp, Capabilities, Device, DeviceCore, Image, ImageFormat, TextInput,
+    AppId, AppOp, Button, Capabilities, Device, DeviceCore, Image, ImageFormat, ShellReply,
+    TextInput,
 };
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
@@ -3925,4 +3926,206 @@ async fn a_tap_sent_again_still_says_the_crash_of_the_first_touch() {
     assert!(!replayed, "{said}");
     assert!(said.contains("it changed nothing this time"), "{said}");
     assert!(said.contains(BOOM), "{said}");
+}
+
+const TWO_PRESSES: &str = concat!(
+    r#"{"method":"act","params":{"action":{"kind":"tap","target":{"text":"One"}}},"summary":"tapped \"One\""}"#,
+    "\n",
+    r#"{"method":"act","params":{"action":{"kind":"tap","target":{"text":"One"}}},"summary":"tapped \"One\""}"#,
+    "\n"
+);
+
+fn shaken(id: &str) -> Arc<FakeDevice> {
+    let fake = Arc::new(
+        FakeDevice::new(vec![tree(&["One"])])
+            .lacking(Capabilities::FRAMES)
+            .with_id(id),
+    );
+    fake.install(&[("com.example", "Example")]);
+    fake.set_foreground(Some(AppId("com.example".into())));
+    fake
+}
+
+/// Replays two taps with `--chaos seed:100`, so the one gap before step 2 is interrupted, and gives what the device
+/// was sent between the two taps.
+async fn shake(fake: Arc<FakeDevice>, seed: u32) -> (bool, String, Vec<Call>) {
+    let (home, socket) = served(fake.clone()).await;
+    let steps = home.path().join("two.steps");
+    std::fs::write(&steps, TWO_PRESSES).unwrap();
+    let spec = format!("{seed}:100");
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &["replay", steps.to_str().unwrap(), "--chaos", &spec],
+    )
+    .await;
+    let calls = fake.calls();
+    let taps: Vec<usize> = calls
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| matches!(c, Call::Gesture(_)))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(taps.len(), 2, "{said}\n{calls:?}");
+    let between = calls[taps[0] + 1..taps[1]]
+        .iter()
+        .filter(|c| {
+            matches!(
+                c,
+                Call::Shell(_)
+                    | Call::Button(_)
+                    | Call::AppOp(..)
+                    | Call::Launch(_)
+                    | Call::Push(..)
+            )
+        })
+        .cloned()
+        .collect();
+    (ok, said, between)
+}
+
+fn shells(calls: &[Call]) -> Vec<&str> {
+    calls
+        .iter()
+        .filter_map(|c| match c {
+            Call::Shell(r) => Some(r.command.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chaos_kill_on_an_emulator_ends_the_process_in_the_background_and_brings_the_app_back() {
+    let (ok, said, between) = shake(shaken("android:emulator-5554"), 1).await;
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("chaos seed 1 (100%): kill before step 2"),
+        "{said}"
+    );
+    let sent = shells(&between);
+    assert_eq!(sent.len(), 1, "{between:?}");
+    let at = |part: &str| {
+        sent[0]
+            .find(part)
+            .unwrap_or_else(|| panic!("no {part}: {}", sent[0]))
+    };
+    assert!(at("KEYCODE_HOME") < at("am kill $P"), "{}", sent[0]);
+    assert!(
+        at("am kill $P") < at("android.intent.category.LAUNCHER"),
+        "{}",
+        sent[0]
+    );
+    assert!(
+        !sent[0].contains("force-stop"),
+        "a force stop drops the saved state: {}",
+        sent[0]
+    );
+    let (_, again, _) = shake(shaken("android:emulator-5554"), 1).await;
+    assert!(
+        again.contains("chaos seed 1 (100%): kill before step 2"),
+        "{again}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chaos_says_when_the_emulator_could_not_do_an_interruption_and_goes_on() {
+    let fake = shaken("android:emulator-5554");
+    fake.answer_shell(ShellReply {
+        exit: 0,
+        stdout: "chaos-skip: com.example would not die in the background\n".into(),
+        stderr: String::new(),
+        timed_out: false,
+    });
+    let (ok, said, _) = shake(fake, 1).await;
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("kill skipped before step 2 (com.example would not die in the background)"),
+        "{said}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chaos_on_a_simulator_kills_backgrounds_rotates_and_notifies_through_the_simulator() {
+    let app = AppId("com.example".into());
+    let (ok, said, between) = shake(shaken("sim:CHAOS"), 1).await;
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("chaos seed 1 (100%): kill before step 2"),
+        "{said}"
+    );
+    assert_eq!(
+        between,
+        vec![
+            Call::Button(Button::Home),
+            Call::AppOp(AppOp::Stop, app.clone()),
+            Call::Launch(app.clone()),
+        ],
+        "{said}"
+    );
+    let (ok, said, between) = shake(shaken("sim:CHAOS"), 12).await;
+    assert!(ok && said.contains("background before step 2"), "{said}");
+    assert_eq!(
+        between,
+        vec![Call::Button(Button::Home), Call::Launch(app.clone())]
+    );
+    let (ok, said, between) = shake(shaken("sim:CHAOS"), 20).await;
+    assert!(ok && said.contains("rotate before step 2"), "{said}");
+    assert_eq!(
+        between,
+        vec![
+            Call::Button(Button::Landscape),
+            Call::Button(Button::Portrait)
+        ]
+    );
+    let (ok, said, between) = shake(shaken("sim:CHAOS"), 7).await;
+    assert!(ok && said.contains("notification before step 2"), "{said}");
+    assert!(
+        matches!(between.as_slice(), [Call::Push(to, payload)] if *to == app && payload.contains("\"alert\"")),
+        "{between:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chaos_on_a_simulator_skips_what_the_simulator_cannot_do_and_the_replay_still_passes() {
+    for (seed, kind) in [(14, "network"), (4, "memory")] {
+        let (ok, said, between) = shake(shaken("sim:CHAOS"), seed).await;
+        assert!(ok, "{kind}: {said}");
+        assert!(
+            said.contains(&format!("{kind} skipped before step 2 (")),
+            "{kind}: {said}"
+        );
+        assert!(between.is_empty(), "{kind}: {between:?}");
+    }
+    let mut springboard = tree(&["One"]);
+    springboard.windows[0].package = Some("com.apple.springboard".into());
+    let home = Arc::new(
+        FakeDevice::new(vec![springboard])
+            .lacking(Capabilities::FRAMES)
+            .with_id("sim:CHAOS"),
+    );
+    let (ok, said, between) = shake(home, 1).await;
+    assert!(
+        ok && said.contains("kill skipped before step 2 ("),
+        "{said}"
+    );
+    assert!(between.is_empty(), "{between:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chaos_is_refused_on_a_phone() {
+    let fake = shaken("android:R5CT0000");
+    let (home, socket) = served(fake.clone()).await;
+    let steps = home.path().join("two.steps");
+    std::fs::write(&steps, TWO_PRESSES).unwrap();
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &["replay", steps.to_str().unwrap(), "--chaos", "1"],
+    )
+    .await;
+    assert!(
+        !ok && said.contains("--chaos shakes an Android emulator or an iOS Simulator"),
+        "{said}"
+    );
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
 }

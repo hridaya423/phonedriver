@@ -4,12 +4,118 @@
 use std::path::Path;
 
 use base64::Engine;
+use phonedriver_core::perf::Limits;
 use serde_json::{Value, json};
 
 use crate::client::{Client, Failure};
 use crate::commands::parse_target;
+use crate::wire::Assertion;
 
-pub const FORMS: &str = "`assert text TEXT`, `no-text TEXT`, `value TARGET EXPECTED`, `screen TEXT`, `pixels FILE`, `audit`, `net clean`, `net seen TEXT`";
+pub const FORMS: &str = "`assert text TEXT`, `no-text TEXT`, `value TARGET EXPECTED`, `screen TEXT`, `pixels FILE`, `audit`, `net clean`, `net seen TEXT`, `perf LIMIT...`, `storage CHECK...`";
+
+/// The limits `assert perf` takes.
+pub const LIMITS: &str = "`jank<=5` (percent of the frames that were janky), `slow_ui<=5` (percent in which the app's UI thread ran late), `worst_ms<=32` or `mem_mb<=250`; `=` reads as `<=`";
+
+/// The checks `assert storage` takes.
+pub const CHECKS: &str =
+    "`clean` (nothing changed since `storage --begin`), `max-added=N` or `no-secrets`";
+
+/// The conditions `replay --invariant` takes.
+pub const INVARIANTS: &str = "`text:TEXT`, `no-text:TEXT`, `screen:TEXT`, `audit`, `net-clean`, `perf:LIMIT[,LIMIT]` or `storage:CHECK[,CHECK]`";
+
+fn words_of<'a>(specs: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
+    specs
+        .iter()
+        .flat_map(|s| s.split([',', ' ']))
+        .filter(|s| !s.is_empty())
+}
+
+fn perf_params(specs: &[&str]) -> Result<Value, String> {
+    let mut limits = Limits::default();
+    let mut any = false;
+    for spec in words_of(specs) {
+        let bad = || format!("assert perf takes {LIMITS}, not `{spec}`");
+        let (key, value) = spec
+            .split_once("<=")
+            .or_else(|| spec.split_once('='))
+            .ok_or_else(bad)?;
+        let share = || {
+            value
+                .trim_end_matches('%')
+                .parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .ok_or_else(bad)
+        };
+        let count = || value.parse::<u32>().map_err(|_| bad());
+        let twice = match key {
+            "jank" => limits.jank.replace(share()?).is_some(),
+            "slow_ui" => limits.slow_ui.replace(share()?).is_some(),
+            "worst_ms" => limits.worst_ms.replace(count()?).is_some(),
+            "mem_mb" => limits.mem_mb.replace(count()?).is_some(),
+            _ => return Err(bad()),
+        };
+        if twice {
+            return Err(format!("assert perf has two limits on `{key}`"));
+        }
+        any = true;
+    }
+    if !any {
+        return Err(format!("assert perf takes at least one limit: {LIMITS}"));
+    }
+    serde_json::to_value(Assertion::Perf { limits }).map_err(|e| e.to_string())
+}
+
+fn storage_params(specs: &[&str]) -> Result<Value, String> {
+    let (mut clean, mut max_added, mut no_secrets) = (false, None, false);
+    for spec in words_of(specs) {
+        let bad = || format!("assert storage takes {CHECKS}, not `{spec}`");
+        match spec.split_once('=') {
+            None if spec == "clean" => clean = true,
+            None if spec == "no-secrets" => no_secrets = true,
+            Some(("max-added", n)) => max_added = Some(n.parse::<u64>().map_err(|_| bad())?),
+            _ => return Err(bad()),
+        }
+    }
+    if !clean && max_added.is_none() && !no_secrets {
+        return Err(format!("assert storage takes {CHECKS}"));
+    }
+    serde_json::to_value(Assertion::Storage {
+        clean,
+        max_added,
+        no_secrets,
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// A condition `replay --invariant` holds after every step.
+#[derive(Debug, Clone)]
+pub struct Invariant {
+    pub spec: String,
+    pub params: Value,
+}
+
+impl Invariant {
+    pub fn is(&self, that: &str) -> bool {
+        self.params["that"] == that
+    }
+}
+
+pub fn invariant(spec: &str) -> Result<Invariant, String> {
+    let (kind, rest) = spec.split_once(':').unwrap_or((spec, ""));
+    let bad = || format!("`{spec}` is not an invariant: it is {INVARIANTS}");
+    let params = match kind {
+        "text" | "no-text" | "screen" if !rest.is_empty() => json!({"that": kind, "text": rest}),
+        "audit" | "net-clean" if rest.is_empty() => json!({"that": kind}),
+        "perf" => perf_params(&[rest])?,
+        "storage" => storage_params(&[rest])?,
+        _ => return Err(bad()),
+    };
+    Ok(Invariant {
+        spec: spec.to_string(),
+        params,
+    })
+}
 
 fn local(m: String) -> Failure {
     Failure::Local(m)
@@ -75,8 +181,8 @@ fn words(
         ["pixels", ..] => Err(local(
             "assert pixels takes the baseline picture's file".into(),
         )),
-        ["perf"] => Ok(("assert", json!({"that": "perf"}))),
-        ["storage"] => Ok(("assert", json!({"that": "storage"}))),
+        ["perf", specs @ ..] => perf_params(specs).map(|p| ("assert", p)).map_err(local),
+        ["storage", specs @ ..] => storage_params(specs).map(|p| ("assert", p)).map_err(local),
         _ => Err(local(format!("assert takes {FORMS}"))),
     }
 }
@@ -187,6 +293,23 @@ pub fn describe(params: &Value) -> String {
         "no-text" => format!("assert no-text \"{text}\""),
         "screen" => format!("assert screen \"{text}\""),
         "net-clean" => "assert net clean".into(),
+        "perf" => {
+            let limits: Limits = serde_json::from_value(params.clone()).unwrap_or_default();
+            format!("assert perf {}", limits.words().join(" "))
+        }
+        "storage" => {
+            let mut checks = Vec::new();
+            if params["clean"] == true {
+                checks.push("clean".to_string());
+            }
+            if let Some(n) = params["max_added"].as_u64() {
+                checks.push(format!("max-added={n}"));
+            }
+            if params["no_secrets"] == true {
+                checks.push("no-secrets".to_string());
+            }
+            format!("assert storage {}", checks.join(" "))
+        }
         "net-seen" => format!("assert net seen \"{text}\""),
         "value" => format!(
             "assert value {} = \"{}\"",
@@ -238,6 +361,43 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn perf_and_storage_words_become_the_wire_form_and_are_described_back() {
+        for (typed, said) in [
+            (
+                &["perf", "jank<=5", "worst_ms=32", "mem_mb<=250"][..],
+                "assert perf jank<=5 worst_ms<=32 mem_mb<=250",
+            ),
+            (
+                &["perf", "slow_ui<=2.5%,mem_mb<=9"],
+                "assert perf slow_ui<=2.5 mem_mb<=9",
+            ),
+            (&["storage", "clean"], "assert storage clean"),
+            (
+                &["storage", "max-added=2", "no-secrets"],
+                "assert storage max-added=2 no-secrets",
+            ),
+        ] {
+            let args: Vec<String> = typed.iter().map(|s| s.to_string()).collect();
+            let (_, params) = call(&args, None, None, false, None).unwrap();
+            assert_eq!(describe(&params), said);
+            serde_json::from_value::<crate::wire::AssertParams>(params).unwrap();
+        }
+        for bad in [
+            "perf:jank<=5,jank<=6",
+            "perf:jank<=-1",
+            "storage:max-added=x",
+            "text:",
+            "audit:x",
+        ] {
+            assert!(invariant(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            invariant("no-text:Error: 500").unwrap().params["text"],
+            "Error: 500"
+        );
+    }
 
     #[test]
     fn what_a_baseline_was_taken_on_goes_with_it() {

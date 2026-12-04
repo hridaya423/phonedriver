@@ -10839,3 +10839,32 @@ Each video unit was base64-encoded into a JSON line on the daemon's socket, then
 **Choice.** When `git ls-files` fails (not a work tree, or no git), `dev`'s build mode lists the folder itself: entries in name order, hidden entries and `target`, `node_modules`, `build`, `DerivedData` and `dist` left out, at most 20,000 files. On Unix, `daemon stop` waits for the pid with `kill(pid, 0)` (alive when it succeeds or fails with `EPERM`, gone with `ESRCH`) instead of starting `kill -0` every 20 ms.
 
 **Why.** `dev -- <build>` refused to run in a project that was not a git checkout, and the stop loop started up to 250 processes.
+
+## D1120. `assert` reads performance and storage (2026-12-04, amends D380, D406)
+
+**Choice.** `assert perf` takes positional limits on the app in front (`jank<=P`, `slow_ui<=P`, `worst_ms<=N`, `mem_mb<=N`; `=` reads as `<=`), reads the frame count without restarting it, and fails with every observed value over its limit. `assert storage` takes `clean`, `max-added=N` and `no-secrets` against the session's `storage --begin` baseline; `max-added` counts new preference keys, database rows and files, and `no-secrets` reads only what was written since, by key name, by value shape, and by the texts the daemon was given as secrets. Both are read once, after the screen settled. Anything that cannot be read (no baseline, no frames where frames are limited, no memory from an app that is not running) is a refusal that says nothing was checked, never a pass.
+
+**Why.** The two were refused by name. Waiting for a limit to come true would hide the slow frame or the written token it is there to catch. Positional words keep one grammar with the other assertions and need no new flags.
+
+## D1121. `replay --invariant` holds a condition after every step (2026-12-04)
+
+**Choice.** A repeatable `--invariant SPEC` (`text:`, `no-text:`, `screen:`, `audit`, `net-clean`, `perf:`, `storage:`) runs as an `assert` with `unsaved` after every step, also after an assertion that failed under `--keep-going`. The first that does not hold ends the replay with exit 6, naming the step and the spec. A `perf` invariant adds the `perf` order to every action so each step counts its own frames; a `storage` invariant takes a baseline before the first step with `storage {begin, if_none}`, so a baseline the person took stays.
+
+**Why.** A property that must always hold (no error text, no failed request, no token written) otherwise has to be written between every pair of steps in the file.
+
+## D1122. `set --persona` fills the form on the screen (2026-12-04, amends D147, D536)
+
+**Choice.** `set --persona NAME` matches each visible, enabled text field by the words of its label, else its id, to a persona blank (`zip` is new) or to the persona's password, which is not a blank, so `replay --persona` still never fills a secret. Matching is by whole words with a short list of qualifiers: a field it is not sure of ("Name on card", "Address line 2", "Promo code") is left empty and named in the reply. A caller's `field=value` beats the match for its field. The password is typed and masked as a secret. The journal keeps the persona's name and the caller's pairs, and a stopped one is not kept, because the fields it chose are not in the action.
+
+**Why.** A wrong value typed into a field costs more than an empty field. Keeping the name keeps a saved run free of the values and lets a changed form be matched again.
+
+## D1123. `--chaos` kills the process, and runs on an iOS Simulator (2026-12-04, amends D474 to D476)
+
+**Choice.** A sixth kind, `kill`: on an Android emulator the home button, `am kill`, and the app brought back through its launcher with `am start -W`, so the next step meets a drawn screen, never `force-stop`; on a Simulator the home button, terminate, launch. On a Simulator `rotate`, `background` and `notification` go through the daemon's own calls, and `memory`, `network` and an interruption with no app in front are skipped and said in the chaos line; an emulator that could not kill says so the same way. A skip never fails the run. Phones are still refused.
+
+**Why.** Sending an app to the background never tests what it restores after the system took its memory. `force-stop` drops the saved instance state, which is the thing under test. A whole chaos run that fails because one platform lacks one kind tells nothing about the app.
+
+**Found.** On the API 37 emulators `dumpsys window` answers `mCurrentFocus=null` with an app in front, so `background` sent the app home and could not bring it back; every interruption that needs the app now reads `mFocusedApp`. The first live `kill` used `monkey` and the next step met a screen not yet drawn.
+
+**Consequence.** The seed now picks among six kinds, so a seed of 0.1.8 picks other interruptions.
+

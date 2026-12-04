@@ -5,9 +5,11 @@ use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon};
 use phonedriver_core::device::{AppId, Device, Image, ImageFormat};
 use phonedriver_core::geometry::{Rect, Scale};
+use phonedriver_core::perf::Reading;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::requests::Outcome;
-use phonedriver_core::testing::FakeDevice;
+use phonedriver_core::storage::{File, Snapshot};
+use phonedriver_core::testing::{Call, FakeDevice};
 use serde_json::{Value, json};
 
 fn screen(nodes: &[&str]) -> RawTree {
@@ -454,19 +456,6 @@ async fn net_on_an_app_started_without_net_checks_nothing_and_says_how_to_start_
 }
 
 #[tokio::test(start_paused = true)]
-async fn perf_and_storage_are_not_asserted_yet_and_name_the_command_that_shows_them() {
-    let r = rig(cart(), None);
-    let e = r.fails(json!({"that": "perf"})).await;
-    assert!(e.message.contains("`phonedriver perf`"), "{}", e.message);
-    let e = r.fails(json!({"that": "storage"})).await;
-    assert!(
-        e.message.contains("`phonedriver storage <app>`"),
-        "{}",
-        e.message
-    );
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_picture_within_the_tolerance_of_its_baseline_passes_and_a_changed_region_fails_naming_it()
  {
     let base = picture(None);
@@ -875,4 +864,454 @@ async fn on_a_simulator_a_tap_that_ends_the_apps_process_is_a_crash_before_any_r
             "running={running}: {r}"
         );
     }
+}
+
+fn perf_reading(frames: u32, janky: u32, worst_ms: u32, memory_mb: u64) -> Reading {
+    Reading {
+        frames,
+        janky,
+        worst_ms,
+        slow_ui: janky / 2,
+        memory_kb: Some(memory_mb * 1024),
+        stall_ms: None,
+        emulator: true,
+        frames_unread: None,
+    }
+}
+
+fn measured(fake: FakeDevice) -> Rig {
+    let fake = Arc::new(fake);
+    fake.install(&[("com.example", "Example")]);
+    fake.set_foreground(Some(AppId("com.example".into())));
+    let home = tempfile::tempdir().unwrap();
+    let device: Arc<dyn Device> = fake.clone();
+    let d = Daemon::new(
+        Arc::new(OneDevice(device)),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    Rig { d, fake, home }
+}
+
+#[tokio::test(start_paused = true)]
+async fn assert_perf_holds_within_its_limits_and_names_every_observed_value_over_one() {
+    let r = measured(FakeDevice::new(vec![cart()]).with_perf());
+    r.fake.queue_perf(perf_reading(20, 5, 48, 262));
+    let held = r
+        .ok(json!({"that": "perf", "jank": 30, "slow_ui": 10, "worst_ms": 50, "mem_mb": 300}))
+        .await;
+    assert_eq!(
+        held["summary"],
+        "asserted perf of com.example: jank 25% <= 30%, slow ui 10% <= 10%, worst frame 48 ms <= 50 ms, memory 262 MB <= 300 MB (20 frames)",
+        "{held}"
+    );
+    r.fake.queue_perf(perf_reading(20, 5, 48, 262));
+    let e = r
+        .fails(json!({"that": "perf", "jank": 5, "worst_ms": 32, "mem_mb": 250}))
+        .await;
+    assert_eq!(e.code, -32032, "{e:?}");
+    assert_eq!(
+        e.message,
+        "assert failed: perf of com.example is over its limits: jank 25% > 5% (5 of 20 frames), worst frame 48 ms > 32 ms, memory 262 MB > 250 MB"
+    );
+    assert_eq!(e.data["kind"], "perf");
+    assert_eq!(e.data["expected"], "jank<=5, worst_ms<=32, mem_mb<=250");
+    assert_eq!(e.data["actual"], "jank=25, worst_ms=48, mem_mb=262");
+    assert_eq!(e.data["waited_ms"], 0);
+    let reads: Vec<Call> = r
+        .fake
+        .calls()
+        .into_iter()
+        .filter(|c| matches!(c, Call::Perf(..)))
+        .collect();
+    assert_eq!(
+        reads,
+        vec![Call::Perf(AppId("com.example".into()), false); 2],
+        "an assert reads the counters and leaves them counting"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn assert_perf_refuses_what_it_cannot_check_instead_of_passing_it() {
+    let r = measured(FakeDevice::new(vec![cart()]).with_perf());
+    let unread = Reading {
+        frames: 0,
+        janky: 0,
+        worst_ms: 0,
+        slow_ui: 0,
+        frames_unread: Some("a Simulator keeps no frame times per app"),
+        ..perf_reading(0, 0, 0, 90)
+    };
+    r.fake.queue_perf(unread);
+    let e = r.fails(json!({"that": "perf", "jank": 5})).await;
+    assert_eq!(e.data["code_name"], "refused", "{e:?}");
+    assert!(
+        e.message
+            .contains("a Simulator keeps no frame times per app")
+            && e.message.contains("nothing was checked"),
+        "{}",
+        e.message
+    );
+    r.fake.queue_perf(unread);
+    let held = r.ok(json!({"that": "perf", "mem_mb": 100})).await;
+    assert_eq!(
+        held["summary"], "asserted perf of com.example: memory 90 MB <= 100 MB",
+        "{held}"
+    );
+    r.fake.queue_perf(Reading {
+        memory_kb: None,
+        ..perf_reading(10, 0, 8, 1)
+    });
+    let e = r.fails(json!({"that": "perf", "mem_mb": 100})).await;
+    assert!(e.message.contains("memory"), "{}", e.message);
+    assert_eq!(e.data["code_name"], "refused");
+    let e = r.fails(json!({"that": "perf"})).await;
+    assert!(e.message.contains("at least one limit"), "{}", e.message);
+    let blind = measured(FakeDevice::new(vec![cart()]));
+    let e = blind.fails(json!({"that": "perf", "mem_mb": 100})).await;
+    assert_eq!(e.data["code_name"], "unsupported", "{e:?}");
+}
+
+fn stored(entries: &[(&str, &str)], files: &[&str]) -> Snapshot {
+    let mut s = Snapshot::default();
+    s.preferences.insert(
+        "settings".into(),
+        entries
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    );
+    for f in files {
+        s.files.insert(
+            f.to_string(),
+            File {
+                size: 7,
+                modified: 1,
+            },
+        );
+    }
+    s
+}
+
+const JWT: &str = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiJ9.c2lnbmF0dXJlLWJ5dGVz";
+
+#[tokio::test(start_paused = true)]
+async fn assert_storage_holds_the_apps_data_to_the_baseline_and_names_what_changed() {
+    let r = measured(FakeDevice::new(vec![cart()]).with_storage());
+    r.fake.set_storage(stored(&[("dark_mode", "false")], &[]));
+    let e = r.fails(json!({"that": "storage", "clean": true})).await;
+    assert_eq!(e.data["code_name"], "refused", "{e:?}");
+    assert!(
+        e.message.contains("storage com.example --begin")
+            && e.message.contains("nothing was checked"),
+        "{}",
+        e.message
+    );
+    r.d.call("s", "storage", json!({"app": "com.example", "begin": true}))
+        .await
+        .unwrap();
+    let held = r.ok(json!({"that": "storage", "clean": true})).await;
+    assert_eq!(
+        held["summary"], "asserted the storage of com.example is as it was at the baseline",
+        "{held}"
+    );
+    r.fake.set_storage(stored(
+        &[("dark_mode", "true"), ("auth_token", JWT), ("note", "tea")],
+        &["files/receipt.txt"],
+    ));
+    let e = r.fails(json!({"that": "storage", "clean": true})).await;
+    assert_eq!(e.code, -32032, "{e:?}");
+    assert_eq!(
+        e.message,
+        "assert failed: the storage of com.example changed since the baseline: pref settings auth_token: added •••(58); pref settings dark_mode: false -> true; pref settings note: added tea; file files/receipt.txt: added (7 B)"
+    );
+    assert_eq!(e.data["kind"], "storage");
+    let e = r.fails(json!({"that": "storage", "max_added": 2})).await;
+    assert_eq!(
+        e.message,
+        "assert failed: com.example added 3 entries since the baseline where at most 2 are allowed: pref settings auth_token; pref settings note; file files/receipt.txt"
+    );
+    r.ok(json!({"that": "storage", "max_added": 3})).await;
+    r.fake
+        .set_storage(stored(&[("dark_mode", "false"), ("note", "tea")], &[]));
+    let held = r.ok(json!({"that": "storage", "max_added": 3})).await;
+    assert_eq!(
+        held["summary"], "asserted com.example added 1 entry since the baseline, at most 3",
+        "{held}"
+    );
+    r.fake.set_storage(stored(
+        &[("dark_mode", "true"), ("auth_token", JWT), ("note", "tea")],
+        &["files/receipt.txt"],
+    ));
+    let e = r
+        .fails(json!({"that": "storage", "no_secrets": true}))
+        .await;
+    assert_eq!(
+        e.message,
+        "assert failed: com.example wrote what looks like a secret since the baseline: pref settings auth_token: added •••(58)"
+    );
+    assert!(!e.message.contains("eyJhbGci"), "{}", e.message);
+}
+
+#[tokio::test(start_paused = true)]
+async fn assert_storage_no_secrets_finds_a_typed_secret_kept_under_an_ordinary_key() {
+    let r = measured(FakeDevice::new(vec![cart()]).with_storage());
+    r.fake.set_storage(stored(&[], &[]));
+    r.d.call("s", "storage", json!({"app": "com.example", "begin": true}))
+        .await
+        .unwrap();
+    r.d.call(
+        "s",
+        "shell",
+        json!({"command": "login tiger-lily-77", "secret": true, "settle": false}),
+    )
+    .await
+    .unwrap();
+    r.fake
+        .set_storage(stored(&[("last_input", "login tiger-lily-77")], &[]));
+    let e = r
+        .fails(json!({"that": "storage", "no_secrets": true}))
+        .await;
+    assert!(
+        e.message.contains("pref settings last_input: added"),
+        "{}",
+        e.message
+    );
+    assert!(!e.message.contains("tiger-lily-77"), "{}", e.message);
+    r.fake.set_storage(stored(&[("last_screen", "cart")], &[]));
+    r.ok(json!({"that": "storage", "no_secrets": true})).await;
+}
+
+fn shop(label: &str) -> RawTree {
+    screen(&[
+        &format!(
+            r#"{{"p":0,"w":1,"cls":"android.widget.TextView","text":"{label}","b":[0,20,360,60],"f":"vVe"}}"#
+        ),
+        r#"{"p":0,"w":1,"cls":"android.widget.Button","text":"Next","b":[0,300,360,360],"f":"vVe","a":["tap"]}"#,
+    ])
+}
+
+const THREE_TAPS: &str = concat!(
+    r#"{"method":"act","params":{"action":{"kind":"tap","target":{"text":"Next"}}},"summary":"tapped \"Next\""}"#,
+    "\n",
+    r#"{"method":"act","params":{"action":{"kind":"tap","target":{"text":"Next"}}},"summary":"tapped \"Next\""}"#,
+    "\n",
+    r#"{"method":"act","params":{"action":{"kind":"tap","target":{"text":"Next"}}},"summary":"tapped \"Next\""}"#,
+    "\n"
+);
+
+fn taps(fake: &FakeDevice) -> usize {
+    fake.calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Gesture(_)))
+        .count()
+}
+
+/// A shop whose nth tap shows the nth label, and the last of them from then on.
+fn walking(fake: FakeDevice, labels: &'static [&'static str]) -> Rig {
+    let r = measured(fake);
+    let seen = std::sync::atomic::AtomicUsize::new(0);
+    r.fake.on_gesture(move |_| {
+        let n = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(vec![shop(labels[n.min(labels.len() - 1)])])
+    });
+    std::fs::write(r.home.path().join("walk.steps"), THREE_TAPS).unwrap();
+    r
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replay_invariant_is_held_after_every_step_and_fails_at_the_first_step_that_breaks_it() {
+    let r = walking(
+        FakeDevice::new(vec![shop("Home")]),
+        &["Cart", "Error", "Done"],
+    );
+    let socket = r.serve().await;
+    let (code, out, err) = r
+        .cli(
+            &socket,
+            &[
+                "replay",
+                "walk.steps",
+                "--invariant",
+                "no-text:Error",
+                "--invariant",
+                "text:Next",
+            ],
+        )
+        .await;
+    assert_eq!(code, Some(6), "{out}{err}");
+    assert!(
+        err.contains(
+            "step 2 of 3 (tap \"Next\") failed: invariant `no-text:Error` broke after it: "
+        ) && err.contains("\"Error\" is on the screen"),
+        "{err}"
+    );
+    assert_eq!(taps(&r.fake), 2, "nothing ran after the step that broke it");
+
+    let r = walking(
+        FakeDevice::new(vec![shop("Home")]),
+        &["Cart", "Pay", "Done"],
+    );
+    let socket = r.serve().await;
+    let (code, out, err) = r
+        .cli(
+            &socket,
+            &[
+                "replay",
+                "walk.steps",
+                "--invariant",
+                "no-text:Error",
+                "--invariant",
+                "audit",
+            ],
+        )
+        .await;
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.contains("2 invariants held after each step"), "{out}");
+    let (code, out, err) = r.cli(&socket, &["save", "after.steps"]).await;
+    assert_eq!(code, Some(0), "{out}{err}");
+    let saved = std::fs::read_to_string(r.home.path().join("after.steps")).unwrap();
+    assert!(
+        !saved.contains("no-text") && !saved.contains("audit"),
+        "an invariant is not a step: {saved}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_perf_invariant_measures_each_step_and_names_the_step_that_went_over() {
+    let r = walking(
+        FakeDevice::new(vec![shop("Home")]).with_perf(),
+        &["Cart", "Pay", "Done"],
+    );
+    for (janky, mem) in [(0, 100), (9, 100)] {
+        r.fake.queue_perf(perf_reading(0, 0, 0, 100));
+        r.fake.queue_perf(perf_reading(10, janky, 20, mem));
+        r.fake.queue_perf(perf_reading(10, janky, 20, mem));
+    }
+    let socket = r.serve().await;
+    let (code, out, err) = r
+        .cli(
+            &socket,
+            &[
+                "replay",
+                "walk.steps",
+                "--invariant",
+                "perf:jank<=50,mem_mb<=200",
+            ],
+        )
+        .await;
+    assert_eq!(code, Some(6), "{out}{err}");
+    assert!(
+        err.contains("step 2 of 3")
+            && err.contains("invariant `perf:jank<=50,mem_mb<=200` broke after it")
+            && err.contains("jank 90% > 50% (9 of 10 frames)"),
+        "{err}"
+    );
+    let resets = r
+        .fake
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Perf(_, true)))
+        .count();
+    assert_eq!(resets, 2, "each step's frames are counted from before it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_storage_invariant_takes_a_baseline_before_the_first_step_unless_the_session_has_one() {
+    let r = walking(
+        FakeDevice::new(vec![shop("Home")]).with_storage(),
+        &["Cart", "Pay", "Done"],
+    );
+    r.fake.set_storage(stored(&[("old_token", JWT)], &[]));
+    let fake = Arc::downgrade(&r.fake);
+    let seen = std::sync::atomic::AtomicUsize::new(0);
+    r.fake.on_gesture(move |_| {
+        let n = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if n == 2 {
+            fake.upgrade()
+                .unwrap()
+                .set_storage(stored(&[("old_token", JWT), ("api_key", "abc123")], &[]));
+        }
+        Some(vec![shop(["Cart", "Pay", "Done"][n.min(2)])])
+    });
+    let socket = r.serve().await;
+    let (code, out, err) = r
+        .cli(
+            &socket,
+            &["replay", "walk.steps", "--invariant", "storage:no-secrets"],
+        )
+        .await;
+    assert_eq!(code, Some(6), "{out}{err}");
+    assert!(
+        err.contains("step 3 of 3")
+            && err.contains("invariant `storage:no-secrets` broke after it")
+            && err.contains("pref settings api_key: added •••(6)"),
+        "{err}"
+    );
+    let (code, out, err) = r
+        .cli(
+            &socket,
+            &["replay", "walk.steps", "--invariant", "storage:clean"],
+        )
+        .await;
+    assert_eq!(
+        code,
+        Some(6),
+        "the session's own baseline is the one compared: {out}{err}"
+    );
+    assert!(err.contains("step 1 of 3"), "{err}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn assert_perf_and_storage_are_typed_as_words_and_a_wrong_one_says_what_they_are() {
+    let r = measured(FakeDevice::new(vec![cart()]).with_perf().with_storage());
+    r.fake.set_storage(stored(&[], &[]));
+    let socket = r.serve().await;
+    r.fake.queue_perf(perf_reading(20, 5, 48, 262));
+    let (code, out, err) = r
+        .cli(
+            &socket,
+            &["assert", "perf", "jank<=30", "worst_ms=50", "mem_mb<=300"],
+        )
+        .await;
+    assert_eq!(code, Some(0), "{out}{err}");
+    r.fake.queue_perf(perf_reading(20, 5, 48, 262));
+    let (code, out, err) = r.cli(&socket, &["assert", "perf", "mem_mb<=250"]).await;
+    assert_eq!(code, Some(6), "{out}{err}");
+    assert!(err.contains("memory 262 MB > 250 MB"), "{err}");
+    let (code, _, _) = r.cli(&socket, &["storage", "com.example", "--begin"]).await;
+    assert_eq!(code, Some(0));
+    let (code, out, err) = r
+        .cli(&socket, &["assert", "storage", "max-added=0", "no-secrets"])
+        .await;
+    assert_eq!(code, Some(0), "{out}{err}");
+    let (code, out, err) = r.cli(&socket, &["assert", "storage", "clean"]).await;
+    assert_eq!(code, Some(0), "{out}{err}");
+    for (words, wanted) in [
+        (&["assert", "perf"][..], "assert perf takes"),
+        (&["assert", "perf", "fps>=60"], "assert perf takes"),
+        (&["assert", "perf", "jank<=x"], "assert perf takes"),
+        (&["assert", "storage"], "assert storage takes"),
+        (&["assert", "storage", "dirty"], "assert storage takes"),
+        (
+            &["replay", "x.steps", "--invariant", "bogus"],
+            "is not an invariant",
+        ),
+        (
+            &["replay", "x.steps", "--invariant", "perf:"],
+            "assert perf takes",
+        ),
+    ] {
+        let (code, out, err) = r.cli(&socket, words).await;
+        assert_ne!(code, Some(0), "{words:?}: {out}{err}");
+        assert!(err.contains(wanted), "{words:?}: {err}");
+    }
+    let (code, out, err) = r.cli(&socket, &["save", "held.steps"]).await;
+    assert_eq!(code, Some(0), "{out}{err}");
+    let saved = std::fs::read_to_string(r.home.path().join("held.steps")).unwrap();
+    assert!(
+        saved.contains(r#""that":"perf""#) && saved.contains(r#""max_added":0"#),
+        "{saved}"
+    );
 }

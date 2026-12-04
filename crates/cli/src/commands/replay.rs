@@ -29,10 +29,21 @@ pub(crate) struct Replay {
     pub shots: Option<crate::storeshots::Sink>,
     /// Interruptions between the steps, for `--chaos`.
     pub chaos: Option<crate::chaos::Chaos>,
+    /// Conditions held after every step, for `--invariant` (decision D1121).
+    pub invariants: Vec<crate::assertion::Invariant>,
     /// Reads the screen, picture and time after each step, for `diff-builds`.
     pub watch: Option<crate::diffbuilds::Watch>,
     /// Where a step's install path is looked for: the MCP server's folder, else the working directory.
     pub folder: Option<PathBuf>,
+}
+
+/// An action of a replay with a `perf` invariant counts its own frames, so the check reads that step's.
+fn count_frames(params: &mut Value) {
+    let mut orders: Vec<Value> = params["expect"].as_array().cloned().unwrap_or_default();
+    if !orders.iter().any(|o| o == "perf") {
+        orders.push(json!("perf"));
+    }
+    params["expect"] = Value::Array(orders);
 }
 
 /// A replayed step's outcome after its reply was turned into a failure or its touch sent again, still saying the
@@ -193,6 +204,7 @@ impl Replay {
             probe: None,
             shots: None,
             chaos: None,
+            invariants: Vec::new(),
             watch: None,
             folder: None,
         })
@@ -221,6 +233,9 @@ impl Replay {
             };
         match step["method"].as_str().unwrap_or_default() {
             "act" if action["kind"] == "set" => {
+                let persona = action["persona"]
+                    .as_str()
+                    .map(|name| format!("--persona {name}"));
                 let fields: Vec<String> = action["fields"]
                     .as_array()
                     .into_iter()
@@ -243,7 +258,8 @@ impl Replay {
                         }
                     })
                     .collect();
-                format!("set {}", fields.join(" "))
+                let said: Vec<String> = persona.into_iter().chain(fields).collect();
+                format!("set {}", said.join(" "))
             }
             "act" => {
                 let kind = action["kind"].as_str().unwrap_or("act");
@@ -357,6 +373,86 @@ impl Replay {
             "shot" => format!("shot \"{}\"", params["name"].as_str().unwrap_or_default()),
             method => format!("{method} {params}"),
         }
+    }
+
+    /// A storage invariant compares with how the app's data was before the first step, unless the session already
+    /// has a baseline for it. One per device.
+    async fn baselines(
+        &self,
+        client: &mut Client,
+        last: usize,
+        with: &(dyn Fn(&Value, Value) -> Value + Sync),
+    ) -> Result<(), Failure> {
+        let steps = &self.steps[self.from - 1..last];
+        let mut taken = std::collections::BTreeSet::new();
+        for step in steps {
+            let who = step[crate::scene::WHO].as_str();
+            if !taken.insert(who) {
+                continue;
+            }
+            let launched = steps
+                .iter()
+                .filter(|s| s[crate::scene::WHO].as_str() == who)
+                .map(|s| &s["params"]["action"])
+                .filter(|a| a["kind"] == "launch")
+                .find_map(|a| a["app"].as_str());
+            let mut params = json!({"begin": true, "if_none": true});
+            if let Some(app) = launched {
+                params["app"] = json!(app);
+            }
+            client.call("storage", with(step, params)).await?;
+        }
+        Ok(())
+    }
+
+    /// Every `--invariant` after step `n`: the first that does not hold, and how to go on from there.
+    async fn still_holds(
+        &self,
+        client: &mut Client,
+        with: &(dyn Fn(Value) -> Value + Sync),
+        n: usize,
+    ) -> Result<(), (Failure, String)> {
+        for invariant in &self.invariants {
+            let mut params = invariant.params.clone();
+            params["unsaved"] = json!(true);
+            let Err(failure) = client.call("assert", with(params)).await else {
+                continue;
+            };
+            let spec = &invariant.spec;
+            let failure = match failure {
+                Failure::Rpc(mut e) => {
+                    let how = match e.code {
+                        -32032 => "broke",
+                        _ => "could not be checked",
+                    };
+                    e.message = format!("invariant `{spec}` {how} after it: {}", e.message);
+                    if let Some(data) = e.data.as_object_mut() {
+                        data.insert("invariant".into(), json!(spec));
+                    }
+                    Failure::Rpc(e)
+                }
+                Failure::Local(m) => Failure::Local(format!(
+                    "invariant `{spec}` could not be checked after it: {m}"
+                )),
+                report @ Failure::Report(_) => report,
+            };
+            let total = self.steps.len();
+            let on = if n < total {
+                format!(
+                    "or go on without this step: `phonedriver replay {}{} --from {}`",
+                    self.file,
+                    crate::scene::flags(&self.people),
+                    n + 1
+                )
+            } else {
+                "it was the last one".into()
+            };
+            return Err((
+                failure,
+                format!("Step {n} ran. Fix what the invariant names and replay again, {on}."),
+            ));
+        }
+        Ok(())
     }
 
     /// Runs one saved action. Typed text must be confirmed in its field, as a live `type` reply confirms it: a step
@@ -526,6 +622,13 @@ impl Replay {
             })
             .await?;
         }
+        let measured = self.invariants.iter().any(|i| i.is("perf"));
+        if self.invariants.iter().any(|i| i.is("storage")) {
+            self.baselines(client, last, &|step: &Value, params: Value| {
+                on(step, with(params))
+            })
+            .await?;
+        }
         let started = std::time::Instant::now();
         let any_field = std::env::var(variables::SECRET_ANY_FIELD).is_ok_and(|v| v == "1");
         let mut typed = Vec::new();
@@ -536,9 +639,16 @@ impl Replay {
         let mut healed: Vec<Value> = Vec::new();
         let (mut kept, mut same) = (0u64, 0u64);
         for (i, step) in self.steps.iter().enumerate().take(last).skip(self.from - 1) {
-            let (act, with) = (&|action| on(step, act(action)), &|params| {
-                on(step, with(params))
-            });
+            let (act, with) = (
+                &|action| {
+                    let mut params = on(step, act(action));
+                    if measured {
+                        count_frames(&mut params);
+                    }
+                    params
+                },
+                &|params| on(step, with(params)),
+            );
             let mut hint = None;
             let mended;
             let mut mended_note = None;
@@ -843,6 +953,11 @@ impl Replay {
                         Replay::describe(step),
                         e.message
                     ));
+                    if let Err((failure, hint)) = self.still_holds(client, with, i + 1).await {
+                        return Err(self
+                            .stopped(client, with, i + 1, &done, failure, Some(hint), &typed)
+                            .await);
+                    }
                     continue;
                 }
                 Err(failure) => {
@@ -879,6 +994,11 @@ impl Replay {
             }
             if let (Some(watch), Some((times, crashed))) = (&self.watch, replied) {
                 watch.look(client, with, i + 1, times, crashed).await;
+            }
+            if let Err((failure, hint)) = self.still_holds(client, with, i + 1).await {
+                return Err(self
+                    .stopped(client, with, i + 1, &done, failure, Some(hint), &typed)
+                    .await);
             }
         }
         let with = &|params| on(&self.steps[last - 1], with(params));
@@ -969,6 +1089,9 @@ impl Replay {
                 out["asserted"] = json!(asserted);
                 out["assertions"] = json!(held);
             }
+            if !self.invariants.is_empty() {
+                out["invariants"] = self.invariants.iter().map(|i| json!(i.spec)).collect();
+            }
             if !healed.is_empty() {
                 out["healed"] = json!(healed);
                 out["written"] = json!(self.write);
@@ -1008,6 +1131,12 @@ impl Replay {
         };
         if asserted > 0 {
             checked.push_str(&format!(", {} held", plural(asserted, "assertion")));
+        }
+        if !self.invariants.is_empty() {
+            checked.push_str(&format!(
+                ", {} held after each step",
+                plural(self.invariants.len() as u64, "invariant")
+            ));
         }
         if !healed.is_empty() {
             checked.push_str(&format!(", {} healed", plural(healed.len() as u64, "step")));

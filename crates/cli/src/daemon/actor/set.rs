@@ -4,6 +4,7 @@ use super::pick::{WHEEL_STOP_WAIT, Want, eased, shows as picker_shows, wheels_sh
 use super::*;
 use crate::daemon::check;
 use crate::wire::{FieldResult, SetField, SetStop};
+use phonedriver_core::personas::{self, Persona};
 
 const DEAD_ZONE: f32 = 12.0;
 
@@ -11,8 +12,13 @@ const DEAD_ZONE: f32 = 12.0;
 /// and one of 214 moved it 51% (iPhone 17 Simulator).
 const SLIDE_MAX: f32 = 200.0;
 
-pub fn refusal(fields: &[SetField]) -> Option<String> {
-    if fields.is_empty() {
+const LEFT_SHOWN: usize = 5;
+
+pub fn refusal(fields: &[SetField], persona: Option<&str>) -> Option<String> {
+    if let Some(name) = persona.filter(|name| personas::get(name).is_none()) {
+        return Some(unknown_persona(name));
+    }
+    if fields.is_empty() && persona.is_none() {
         return Some("a set needs at least one field".into());
     }
     fields
@@ -24,6 +30,108 @@ pub fn refusal(fields: &[SetField]) -> Option<String> {
                 i + 1
             )
         })
+}
+
+pub fn unknown_persona(name: &str) -> String {
+    format!(
+        "`{name}` is not a persona; the personas are {}",
+        personas::names()
+    )
+}
+
+/// The fields a `set --persona` fills on this screen, each with the name a reply calls it by, and the text fields it
+/// has nothing for. A field the caller also named takes the caller's value in the persona's place; the caller's other
+/// fields come after, in the order given.
+type Plan = (Vec<(SetField, String)>, Vec<String>);
+
+fn persona_plan(
+    s: &mut Session,
+    now: &Rendered,
+    persona: &Persona,
+    given: Vec<SetField>,
+) -> Result<Plan, Error> {
+    let mut filled: Vec<(Ref, SetField, String)> = Vec::new();
+    let mut left: Vec<(Ref, String)> = Vec::new();
+    for e in now
+        .elements
+        .iter()
+        .filter(|e| e.role.is_text_entry() && e.state.contains(ElementState::ENABLED))
+    {
+        let label = e.label.as_deref().or(e.hint.as_deref());
+        let called = label
+            .or(e.id.as_deref())
+            .map_or_else(|| format!("@{}", e.r#ref), quote);
+        match personas::blank_for(label, e.id.as_deref(), is_secure(e))
+            .and_then(|blank| Some((blank, persona.value(blank)?)))
+        {
+            Some((blank, value)) => filled.push((
+                e.r#ref,
+                SetField {
+                    field: Target::Ref { r#ref: e.r#ref },
+                    value: value.to_string(),
+                    secret: blank == "password",
+                },
+                called,
+            )),
+            None => left.push((e.r#ref, called)),
+        }
+    }
+    let mut overridden = HashSet::new();
+    let mut extra = Vec::new();
+    for f in given {
+        let found = match s.resolve_read(&f.field, now) {
+            Err(Error::Ambiguous { .. }) => s.resolve_field(&f.field, now),
+            other => other,
+        };
+        let at = found
+            .ok()
+            .and_then(|r| r.element)
+            .map(|e| field_of(now, e))
+            .and_then(|e| match e.role.is_text_entry() {
+                true => Some(e.r#ref),
+                false => text_entry_within(now, e.r#ref).map(|inner| inner.r#ref),
+            });
+        left.retain(|(r, _)| Some(*r) != at);
+        let called = name(&f.field);
+        match filled
+            .iter_mut()
+            .find(|(r, ..)| Some(*r) == at && !overridden.contains(r))
+        {
+            Some(own) => {
+                overridden.insert(own.0);
+                (own.1, own.2) = (f, called);
+            }
+            None => extra.push((f, called)),
+        }
+    }
+    let left: Vec<String> = left.into_iter().map(|(_, called)| called).collect();
+    let plan: Vec<(SetField, String)> = filled
+        .into_iter()
+        .map(|(_, f, called)| (f, called))
+        .chain(extra)
+        .collect();
+    if plan.is_empty() {
+        let shown = match left.is_empty() {
+            true => "it shows no text field".to_string(),
+            false => format!("its text fields are {}", some_of(&left)),
+        };
+        return Err(Error::NotSet {
+            detail: format!(
+                "no field on this screen takes a value of the persona {}: {shown}; nothing was touched",
+                persona.name
+            ),
+        });
+    }
+    Ok((plan, left))
+}
+
+fn some_of(names: &[String]) -> String {
+    let rest = names.len().saturating_sub(LEFT_SHOWN);
+    let mut listed = names[..names.len() - rest].join(", ");
+    if rest > 0 {
+        listed.push_str(&format!(" and {rest} more"));
+    }
+    listed
 }
 
 fn name(target: &Target) -> String {
@@ -160,8 +268,24 @@ impl Actor {
         s: &mut Session,
         p: ActParams,
         fields: Vec<SetField>,
+        persona: Option<String>,
     ) -> Result<ActionResult, Error> {
         let baseline = s.last.clone();
+        let (fields, called, left) = match persona.as_deref() {
+            Some(wanted) => {
+                let persona = personas::get(wanted).ok_or_else(|| Error::Refused {
+                    detail: unknown_persona(wanted),
+                })?;
+                let now = self.set_read(s).await?;
+                let (plan, left) = persona_plan(s, &now, persona, fields)?;
+                let (fields, called): (Vec<SetField>, Vec<String>) = plan.into_iter().unzip();
+                (fields, called, left)
+            }
+            None => {
+                let called = fields.iter().map(|f| name(&f.field)).collect();
+                (fields, called, Vec::new())
+            }
+        };
         let mut done: Vec<FieldResult> = Vec::new();
         let mut last: Option<ActionResult> = None;
         let mut set_refs = Vec::new();
@@ -169,7 +293,7 @@ impl Actor {
         let mut orders = Standing::of(&p, false, None)?;
         for (i, f) in fields.iter().enumerate() {
             let attempt = match self.stops.check(&self.id) {
-                Ok(()) => Box::pin(self.set_field(s, &p, f)).await,
+                Ok(()) => Box::pin(self.set_field(s, &p, f, called[i].clone())).await,
                 Err(e) => Err(e),
             };
             match attempt {
@@ -179,15 +303,15 @@ impl Actor {
                     if let Some(acted) = acted {
                         last = Some(acted);
                     }
-                    if let (Some(c), Some(next)) = (self.stuck.clone(), fields.get(i + 1)) {
+                    if let (Some(c), Some(next)) = (self.stuck.clone(), called.get(i + 1)) {
                         done.push(field);
                         stopped = Some(StepFailure {
                             step: i + 2,
                             error: faults::left_unread(&c).to_rpc(),
                             set: Some(SetStop {
                                 done: done.clone(),
-                                field: name(&next.field),
-                                not_tried: fields[i + 2..].iter().map(|f| name(&f.field)).collect(),
+                                field: next.clone(),
+                                not_tried: called[i + 2..].to_vec(),
                             }),
                         });
                         break;
@@ -204,19 +328,14 @@ impl Actor {
                             Err(e @ Error::DeviceGone { .. }) => return Err(e),
                             Err(e) => {
                                 done.push(field);
-                                let next = fields.get(i + 1).unwrap_or(f);
+                                let next = called.get(i + 1).unwrap_or(&called[i]);
                                 stopped = Some(StepFailure {
                                     step: done.len() + 1,
                                     error: e.to_rpc(),
                                     set: Some(SetStop {
                                         done: done.clone(),
-                                        field: name(&next.field),
-                                        not_tried: fields
-                                            .get(i + 2..)
-                                            .unwrap_or_default()
-                                            .iter()
-                                            .map(|f| name(&f.field))
-                                            .collect(),
+                                        field: next.clone(),
+                                        not_tried: called.get(i + 2..).unwrap_or_default().to_vec(),
                                     }),
                                 });
                                 break;
@@ -241,8 +360,8 @@ impl Actor {
                         error,
                         set: Some(SetStop {
                             done: done.clone(),
-                            field: name(&f.field),
-                            not_tried: fields[i + 1..].iter().map(|f| name(&f.field)).collect(),
+                            field: called[i].clone(),
+                            not_tried: called[i + 1..].to_vec(),
                         }),
                     });
                     break;
@@ -265,18 +384,18 @@ impl Actor {
         }
         result.ok = stopped.is_none();
         let already = done.iter().filter(|f| f.already).count();
+        let all = plural(fields.len() as u64, "field");
+        let by = persona.map(|p| format!(" as {p}")).unwrap_or_default();
         result.summary = match &stopped {
-            Some(_) => format!(
-                "set {} of {}",
-                done.len(),
-                plural(fields.len() as u64, "field")
-            ),
-            None if already > 0 => format!(
-                "set {} · {already} already",
-                plural(fields.len() as u64, "field")
-            ),
-            None => format!("set {}", plural(fields.len() as u64, "field")),
+            Some(_) => format!("set {} of {all}{by}", done.len()),
+            None if already > 0 => format!("set {all}{by} · {already} already"),
+            None => format!("set {all}{by}"),
         };
+        if !left.is_empty() {
+            result
+                .summary
+                .push_str(&format!(" · no persona value for {}", some_of(&left)));
+        }
         result.fields = if stopped.is_none() { done } else { Vec::new() };
         result.stopped = stopped;
         Ok(result)
@@ -297,8 +416,8 @@ impl Actor {
         s: &mut Session,
         p: &ActParams,
         f: &SetField,
+        label: String,
     ) -> Result<Done, Error> {
-        let label = name(&f.field);
         let mut cfg = Config::action();
         if let Some(t) = p.timeout_ms {
             cfg.timeout = Duration::from_millis(t);

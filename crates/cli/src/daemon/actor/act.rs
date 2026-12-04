@@ -1087,8 +1087,8 @@ impl Actor {
             r.summary = r.summary.replacen("typed into", "cleared", 1);
             return Ok(r);
         }
-        if let Action::Set { fields } = p.action.clone() {
-            return Box::pin(self.set(s, p, fields)).await;
+        if let Action::Set { fields, persona } = p.action.clone() {
+            return Box::pin(self.set(s, p, fields, persona)).await;
         }
         if let Action::Tap {
             target,

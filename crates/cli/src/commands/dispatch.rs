@@ -46,6 +46,7 @@ pub(super) async fn execute_verb(
                 no_env: true,
                 chaos: None,
                 persona: Vec::new(),
+                invariants: Vec::new(),
             });
             return Box::pin(execute_with(client, down, None, g)).await;
         }

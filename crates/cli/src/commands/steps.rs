@@ -125,6 +125,7 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
         Verb::Set(SetVerb {
             fields,
             secret: named,
+            persona,
             ..
         }) => {
             let mut all = Vec::new();
@@ -139,7 +140,16 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             if let Some(field) = named {
                 all.push(json!({"field": set_target(field)?, "value": secret.unwrap_or_default(), "secret": true}));
             }
-            json!({"kind": "set", "fields": all})
+            let mut set = json!({"kind": "set", "fields": all});
+            if let Some(name) = persona {
+                if phonedriver_core::personas::get(name).is_none() {
+                    return Err(Failure::Local(crate::daemon::actor::set::unknown_persona(
+                        name,
+                    )));
+                }
+                set["persona"] = json!(name);
+            }
+            set
         }
         Verb::Clear(ClearVerb { target, .. }) => {
             json!({"kind": "clear", "target": parse_target(target)})

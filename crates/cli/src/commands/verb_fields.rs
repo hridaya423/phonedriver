@@ -314,8 +314,14 @@ pub(crate) struct TypeVerb {
 #[group(skip)]
 pub(crate) struct SetVerb {
     /// One `field=value` each: the field is the text beside it or an `@ref`, and the first `=` splits.
-    #[arg(required_unless_present = "secret")]
+    #[arg(required_unless_present_any = ["secret", "persona"])]
     pub(crate) fields: Vec<String>,
+    /// Fill every text field on the screen that asks for a value of this test persona (name, email, phone,
+    /// password, address, city, zip and the others) in one call: edge-unicode, rtl-arabic, long-names, leap-day
+    /// or invalid-email. A `field=value` given too beats the persona's value, and one it has nothing for is added.
+    /// The persona's password is typed as a secret.
+    #[arg(long, value_name = "NAME")]
+    pub(crate) persona: Option<String>,
     /// A field whose value is read from stdin or PHONEDRIVER_SECRET, never from arguments; set last.
     #[arg(long, value_name = "FIELD")]
     pub(crate) secret: Option<String>,
@@ -416,19 +422,29 @@ pub(crate) struct ReplayVerb {
     /// Leave the `.env` file beside the steps alone: run on the device as it is.
     #[arg(long)]
     pub(crate) no_env: bool,
-    /// Shake the run on an Android emulator: between steps, a rotation, the app sent to the background and
-    /// back, a low-memory signal, a notification, or three seconds without network, chosen by this seed
-    /// (`--chaos 7`, or `--chaos 7:50` for an interruption in half of the gaps; 30 percent otherwise). The same
-    /// seed shakes the same places. The reply names the interruptions and the step that broke. A step that
-    /// spends money or deletes is never interrupted before it.
+    /// Shake the run on an Android emulator or an iOS Simulator: between steps, a rotation, the app sent to the
+    /// background and back, its process killed in the background and the app brought back, a low-memory signal,
+    /// a notification, or three seconds without network, chosen by this seed (`--chaos 7`, or `--chaos 7:50`
+    /// for an interruption in half of the gaps; 30 percent otherwise). A Simulator has no low-memory signal and
+    /// no network of its own, so those two are skipped there and the reply says so. The same seed shakes the
+    /// same places. The reply names the interruptions and the step that broke. A step that spends money or
+    /// deletes is never interrupted before it.
     #[arg(long, value_name = "SEED[:PERCENT]")]
     pub(crate) chaos: Option<String>,
     /// Run once for each test persona and say how each went (`edge-unicode,rtl-arabic`): a persona is a fixed
     /// set of values that fill the file's `{{name}}`, `{{first}}`, `{{last}}`, `{{email}}`, `{{phone}}`,
-    /// `{{username}}`, `{{birthday}}`, `{{address}}`, `{{city}}`, `{{company}}` and `{{bio}}`. The personas are
-    /// edge-unicode, rtl-arabic, long-names, leap-day and invalid-email. A `--var` beats a persona's value.
+    /// `{{username}}`, `{{birthday}}`, `{{address}}`, `{{city}}`, `{{zip}}`, `{{company}}` and `{{bio}}`. The
+    /// personas are edge-unicode, rtl-arabic, long-names, leap-day and invalid-email. A `--var` beats a persona's
+    /// value.
     #[arg(long, value_name = "PERSONA", value_delimiter = ',')]
     pub(crate) persona: Vec<String>,
+    /// A condition held after every step, such as `--invariant no-text:Error`; repeat it for more. It is
+    /// `text:TEXT`, `no-text:TEXT`, `screen:TEXT`, `audit`, `net-clean`, `perf:LIMIT[,LIMIT]` (as `assert perf`,
+    /// each step's frames counted from before it) or `storage:CHECK[,CHECK]` (as `assert storage`, against the
+    /// session's baseline, else one taken before the first step). The first that does not hold stops the replay
+    /// and names the step.
+    #[arg(long = "invariant", value_name = "SPEC", value_parser = crate::assertion::invariant)]
+    pub(crate) invariants: Vec<crate::assertion::Invariant>,
 }
 
 #[derive(Args, Clone)]
@@ -855,7 +871,11 @@ pub(crate) struct IosVerb {
 #[derive(Args, Clone)]
 #[group(skip)]
 pub(crate) struct AssertVerb {
-    /// What to hold the screen to, and the text, target or file it takes.
+    /// What to hold the screen to, and the text, target or file it takes. `perf` takes limits on the app in front,
+    /// all of which must hold: `jank<=P` (percent of the frames that were janky), `slow_ui<=P`, `worst_ms<=N`,
+    /// `mem_mb<=N`; `=` reads as `<=`. Frames are those drawn since the count was last started (`--expect perf`
+    /// on the action before starts it); an emulator's frame times say little about a phone's. `storage` takes
+    /// `clean`, `max-added=N` or `no-secrets`, against the session's `storage --begin`.
     pub(crate) args: Vec<String>,
     /// With `pixels`: only this part of the screen, `x,y,width,height` in points.
     #[arg(long)]

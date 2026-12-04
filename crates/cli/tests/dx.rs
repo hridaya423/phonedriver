@@ -225,7 +225,9 @@ fn help_says_what_snapshot_source_assert_and_env_clock_do_not_do() {
     );
     let assert_help = one_line(&["assert", "--help"]);
     assert!(
-        assert_help.contains("`perf` and `storage` are refused"),
+        assert_help.contains("`jank<=P`")
+            && assert_help.contains("`clean`, `max-added=N` or `no-secrets`")
+            && !assert_help.contains("refused"),
         "{assert_help}"
     );
     let env = one_line(&["env", "--help"]);

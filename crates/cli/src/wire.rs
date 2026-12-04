@@ -150,7 +150,12 @@ pub enum Action {
     },
     /// Put each field in the state its value names, in order, and read each back (decision D147).
     Set {
+        #[serde(default)]
         fields: Vec<SetField>,
+        /// A test persona whose values fill the matching text fields on screen; `fields` override and extend it
+        /// (decision D1122).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        persona: Option<String>,
     },
 }
 
@@ -225,8 +230,8 @@ pub const MAX_LONG_PRESS_MS: u32 = 10_000;
 impl Action {
     /// Why the daemon will not run this action, when its parameters alone say so.
     pub fn refusal(&self) -> Option<String> {
-        if let Action::Set { fields } = self {
-            return crate::daemon::actor::set::refusal(fields);
+        if let Action::Set { fields, persona } = self {
+            return crate::daemon::actor::set::refusal(fields, persona.as_deref());
         }
         let Action::Tap {
             count,
@@ -290,7 +295,10 @@ impl std::fmt::Debug for Action {
                 f,
                 "Scroll({direction:?}, until {until:?}, collect {collect:?})"
             ),
-            Action::Set { fields } => write!(f, "Set({fields:?})"),
+            Action::Set { fields, persona } => match persona {
+                Some(persona) => write!(f, "Set({persona}, {fields:?})"),
+                None => write!(f, "Set({fields:?})"),
+            },
         }
     }
 }
@@ -840,6 +848,9 @@ pub struct StorageParams {
     pub app: Option<String>,
     #[serde(default)]
     pub begin: bool,
+    /// With `begin`: keep the session's baseline of this app when it holds one, as a replay's storage invariant asks.
+    #[serde(default)]
+    pub if_none: bool,
 }
 
 /// The web page in front, whole (`docs/protocol.md`, `page`).
@@ -1179,6 +1190,9 @@ pub struct AssertParams {
     pub baseline_png: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_meta: Option<serde_json::Value>,
+    /// Checked and not kept as a step: a replay's invariant is the replay's, not the run's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsaved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1213,8 +1227,20 @@ pub enum Assertion {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         update: bool,
     },
-    Perf,
-    Storage,
+    /// The frames and memory of the app in front against limits, each the most allowed (decision D1120).
+    Perf {
+        #[serde(flatten)]
+        limits: phonedriver_core::perf::Limits,
+    },
+    /// The app's data against the session's `storage --begin` baseline (decision D1120).
+    Storage {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        clean: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_added: Option<u64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_secrets: bool,
+    },
 }
 
 /// `heal` (decision D385): whether the control a saved step names is still there, and if not, which one took its place.

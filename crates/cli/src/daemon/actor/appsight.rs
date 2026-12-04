@@ -35,7 +35,18 @@ impl Actor {
         s: &mut Session,
         p: crate::wire::StorageParams,
     ) -> Result<Value, Error> {
+        let kept = |app: &str| json!({"app": app, "begun": false});
+        if p.begin
+            && p.if_none
+            && p.app.is_none()
+            && let Some((began, _)) = &s.storage
+        {
+            return Ok(kept(began));
+        }
         let app = self.named_or_front(s, p.app, Op::Storage).await?;
+        if p.begin && p.if_none && s.storage.as_ref().is_some_and(|(began, _)| *began == app.0) {
+            return Ok(kept(&app.0));
+        }
         let device = self.device()?;
         let now = device.storage(&app).await?;
         if p.begin {

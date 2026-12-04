@@ -964,6 +964,8 @@ asserted the screen matches home.png (0.0% differs, up to 1% allowed)
 | `audit` | `snapshot --audit` finds nothing | no |
 | `net clean` | no request failed since the last action (on Android, a page in Chrome or a debug web view; on iOS, an app started with `launch <app> --net`) | no |
 | `net seen TEXT` | a request whose address holds the text was seen since the last action | yes |
+| `perf LIMIT...` | the app in front is within every limit (below) | no |
+| `storage CHECK...` | the app's stored data passes every check against the session's baseline (below) | no |
 
 On iOS requests are heard only from an app started to be watched (D420). `net clean` and `net seen` with nothing heard and such an app not in front are refused, because silence would say nothing: start it with `launch <app> --net`, and a saved run keeps that on its launch step. On Android only a web page's requests are seen, so `net clean` with nothing heard and no web page on the screen is refused too. A release build's web view is on the screen and its requests are not seen, so there it still holds with `0 seen` (D987).
 
@@ -971,7 +973,31 @@ A condition that can come true by itself waits for it: up to 5 s, or `--timeout`
 
 `pixels` compares against a picture you keep with `assert pixels home.png --update`, which also writes `home.png.json`, what it was taken on (size, light or dark, the system). A baseline taken on another screen fails and says so: `baseline was 1080x2424 light on Android 17, this device is 1170x2532 dark on iOS 27`, not `3 regions changed`. A part that moves between pictures (a clock, a cursor, a looping animation) is left out. A device that does not say where its status bar ends (a Simulator held sideways, for one) cannot have its whole screen held, because the clock in the bar changes by itself: `--region x,y,w,h` below the bar is required there, and the reply says so. `--update` is refused when `CI` is set unless `PHONEDRIVER_BASELINE_UPDATE=1`, because a run that keeps what it sees as the baseline can never fail. A saved run keeps its baseline beside its steps file or below it; a path that leaves that folder is refused.
 
-`assert perf` and `assert storage` are refused: `assert` reads neither yet (`phonedriver perf` and `phonedriver storage <app>` show them), and nothing is checked.
+`assert perf` holds the app in front to limits on what `perf` reads: `jank<=P` (percent of the frames that were janky), `slow_ui<=P` (percent in which the app's UI thread ran late), `worst_ms<=N` (the longest frame) and `mem_mb<=N` (the memory it holds). `=` reads as `<=`, so `assert perf jank=5 mem_mb=250` needs no quotes in a shell. The frames are those drawn since the count was last started: run the action with `--expect perf` first, and the numbers are that action's. The check reads the count and leaves it running. A limit it cannot read (no frames on a Simulator or an iPhone, no memory from an app that is not running) refuses the call and says nothing was checked, and `mem_mb` alone works where frames cannot be read. An Android emulator draws on the computer's GPU, so its frame times say little about a phone's.
+
+```
+$ phonedriver tap "Jank" --expect perf
+$ phonedriver assert perf "jank<=5" "worst_ms<=32" "mem_mb<=20"
+error: assert failed: perf of dev.phonedriver.testbed is over its limits: jank 96.43% > 5% (27 of 28 frames), worst frame 350 ms > 32 ms, memory 197 MB > 20 MB
+```
+
+`assert storage` compares the app's preferences, databases and files with the baseline `phonedriver storage <app> --begin` took in this session; without one it refuses and names the command. `clean` holds when nothing changed, `max-added=N` when at most N preference keys, database rows and files are new, and `no-secrets` when nothing written since the baseline looks like a secret: a new or changed value under a key or column named as one (token, password, secret), a value shaped as one (a JWT, a long random key), or a text this daemon was given as a secret, under any name. Values are never printed, only their length. The contents of files are not read. An app can write by itself a moment after its first start (androidx writes `files/profileInstalled`), which breaks `clean`: take the baseline after that, or use `max-added`.
+
+```
+$ phonedriver storage dev.phonedriver.testbed --begin
+$ phonedriver tap "Write token"
+$ phonedriver assert storage no-secrets
+error: assert failed: dev.phonedriver.testbed wrote what looks like a secret since the baseline: pref settings auth_token: added •••(58)
+```
+
+`replay <file> --invariant SPEC` holds a condition after every step, and `--invariant` repeats: `text:TEXT`, `no-text:TEXT`, `screen:TEXT`, `audit`, `net-clean`, `perf:LIMIT[,LIMIT]` and `storage:CHECK[,CHECK]`. The first that does not hold stops the replay with exit 6 and names the step and the invariant; no later step runs. With a `perf` invariant each step's action counts its own frames. With a `storage` invariant the replay takes a baseline before the first step, unless the session already has one for the app. Invariants are not steps and are not saved.
+
+```
+$ phonedriver replay writes.steps --invariant storage:no-secrets
+error: step 2 of 3 (tap "Write token") failed: invariant `storage:no-secrets` broke after it: assert failed: dev.phonedriver.testbed wrote what looks like a secret since the baseline: pref settings auth_token: added •••(58)
+```
+
+Decisions D1120 and D1121.
 
 `replay` stops at the first failed assertion (exit 6), and `replay --keep-going` goes on and lists every one that failed. `--json` gives one object each: `{"kind", "expected", "actual", "waited_ms", "step", "ok"}`. Exit 6 is a test that failed; exit 1 and 4 are a run that could not run. Over MCP an assertion is a `batch` step: `{"tool":"assert","that":"text","text":"Order placed"}`, `{"tool":"assert","that":"value","target":"Total","equals":"€24.99"}`, and a failure's error data has `kind`, `expected`, `actual` and `waited_ms`. `pixels` reads a file, so it is the only step of its batch: `{"tool":"assert","that":"pixels","baseline":"home.png","region":"0,80,360,300","tolerance":1}`. The server reads the baseline from its working folder, and `"update": true` keeps one only inside that folder, as a new `.png` or over a baseline `assert` kept before. Decisions D380 to D384 and D658.
 
@@ -1011,6 +1037,17 @@ A field below the fold is scrolled to as a `tap` scrolls to text, and a text fie
 | A slider | `50%` or a number | drags to that share of the track, or to that number, reads the number back and corrects; a value within one step of the one asked is set, and the line shows the value it reached |
 | A date or time button | `2026-12-18` or `19:45` | sets the picker as `tap --select` does, and reads the button's text |
 | A dropdown | the option's text | taps it open, taps that option, and reads what the dropdown shows |
+
+`set --persona NAME` fills the form on the screen with a test persona in one call: every visible, enabled text field whose label (or id) plainly asks for a full, first or last name, an email, a phone number, a password, a username, a birthday, an address, a city, a ZIP or postal code, a company or a bio. The password goes into every password field as a secret. A `field=value` given beside it beats the persona's value for that field, and one the persona has nothing for is added. A field it does not recognise is left alone and named in the reply. A screen where nothing matches and no pair is given is refused untouched. Fields below the fold are not filled: scroll and run it again. `save` keeps the persona's name and the pairs given, not the values, and `replay` matches the fields again. The personas are those of `replay --persona`. Decision D1122.
+
+```
+$ phonedriver set --persona leap-day "I accept the terms=on"
+ok set 4 fields as leap-day
+✓ "Email" leap.day+0229@example.com
+✓ "Password" •••
+✓ "Confirm password" •••
+✓ "I accept the terms" on
+```
 
 An Android slider shows a percentage whatever its range, so on Android `Volume=50` and `Volume=50%` are the same. A slider that shows a plain number is dragged to both ends first, so a number outside them (`Brightness=70` on a track of 0 to 10) fails with the ends in the message. `50%` of a slider that shows a plain number is dragged there and the line shows the number read. A dropdown option that is not on the open list fails with the options it shows.
 
@@ -1892,7 +1929,7 @@ ok leap-day
 ok invalid-email
 ```
 
-A persona is a fixed set of values, kept in phonedriver: no model and no network. Write blanks in a saved run (`set "Full name={{name}}" "Email={{email}}"`, or edit the file) and one `--persona` runs the whole file once for each, with the personas' values in those blanks. Every persona gives `{{name}}`, `{{first}}`, `{{last}}`, `{{email}}`, `{{phone}}`, `{{username}}`, `{{birthday}}`, `{{address}}`, `{{city}}`, `{{company}}` and `{{bio}}`. The personas: `edge-unicode` (accents, CJK, an apostrophe and a plus in the address, an emoji sequence), `rtl-arabic`, `long-names` (values past the lengths forms plan for), `leap-day` (a birthday on 29 February) and `invalid-email`. A `--var` beats a persona's value. Before any step runs it refuses an unknown persona, a blank a persona does not give (`persona leap-day does not give {{promo}}`), and a blank in a step that types a secret that only a persona would fill: no persona holds a secret. A run that fails keeps its first line of why and a screenshot in `personas-<file>/`, and the command exits non-zero, as in `matrix`; runs that all pass leave no folder. A persona run passes when every step of the file ran: end the file with a `check` or `wait` to make the app's answer part of it. It takes `--var` and no other `replay` option; the `.env` beside the file is pinned as in `matrix`. Decisions D536 and D537.
+A persona is a fixed set of values, kept in phonedriver: no model and no network. Write blanks in a saved run (`set "Full name={{name}}" "Email={{email}}"`, or edit the file) and one `--persona` runs the whole file once for each, with the personas' values in those blanks. Every persona gives `{{name}}`, `{{first}}`, `{{last}}`, `{{email}}`, `{{phone}}`, `{{username}}`, `{{birthday}}`, `{{address}}`, `{{city}}`, `{{zip}}`, `{{company}}` and `{{bio}}`. The personas: `edge-unicode` (accents, CJK, an apostrophe and a plus in the address, an emoji sequence), `rtl-arabic`, `long-names` (values past the lengths forms plan for), `leap-day` (a birthday on 29 February) and `invalid-email`. A `--var` beats a persona's value. Before any step runs it refuses an unknown persona, a blank a persona does not give (`persona leap-day does not give {{promo}}`), and a blank in a step that types a secret that only a persona would fill: no persona fills a secret blank (the password `set --persona` types is not a blank). A run that fails keeps its first line of why and a screenshot in `personas-<file>/`, and the command exits non-zero, as in `matrix`; runs that all pass leave no folder. A persona run passes when every step of the file ran: end the file with a `check` or `wait` to make the app's answer part of it. It takes `--var` and no other `replay` option; the `.env` beside the file is pinned as in `matrix`. Decisions D536 and D537.
 
 ### Shaking a run: `replay --chaos`
 
@@ -1902,7 +1939,9 @@ $ phonedriver replay checkout.steps --chaos 7:50
 chaos seed 7 (50%): rotate before step 2, notification before step 3
 ```
 
-Between steps, a seeded choice of: the screen rotated for three seconds, the app sent to the background and back, a low-memory signal, a notification, three seconds without Wi-Fi and mobile data (not injected on a device in airplane mode, such as one a scene put on `network offline`: it has nothing to cut, D492). The same seed injects the same ones in the same gaps (`SEED:PERCENT`, 30 percent without one). When a step fails, its message is followed by that line: the interruptions that came before it. Nothing is injected before a step that spends money, deletes or changes an account, and the settings an interruption changes are put back by the device itself, also if phonedriver is killed. Android emulators only: a phone and the iOS Simulator refuse. Decision D474.
+Between steps, a seeded choice of: the screen rotated for three seconds, the app sent to the background and back, the app's process killed in the background and the app brought back (so what it restores after the system took its memory is tested), a low-memory signal, a notification, three seconds without Wi-Fi and mobile data (not injected on a device in airplane mode, such as one a scene put on `network offline`: it has nothing to cut, D492). The same seed injects the same ones in the same gaps (`SEED:PERCENT`, 30 percent without one). When a step fails, its message is followed by that line: the interruptions that came before it. Nothing is injected before a step that spends money, deletes or changes an account, and the settings an interruption changes are put back by the device itself, also if phonedriver is killed. On an Android emulator the kill is `am kill` after the home button, never a force stop, which would drop the saved state, and the next step waits for the app to have started again; an app that will not die there is brought back and the line says `kill skipped before step N (...)`. An app that comes back from its launcher on another screen than it left fails the next step, which is what the kill is for.
+
+An iOS Simulator has the rotation, the background, the notification (a push) and the kill (the app is sent home, terminated and launched again). It has no low-memory signal phonedriver can send and no network of its own, so those two are skipped there and said, and so is an interruption with no app in front. A phone refuses. A seed picks from six kinds, so it picks other interruptions than in 0.1.8. Decisions D474 and D1123.
 
 ### The clipboard
 

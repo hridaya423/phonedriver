@@ -298,6 +298,80 @@ pub struct Snapshot {
     pub unread_databases: BTreeSet<String>,
 }
 
+/// Each preference entry, table row and file the app holds now and did not at the baseline, with how many entries it
+/// counts for.
+pub fn added(before: &Snapshot, after: &Snapshot) -> Vec<(String, u64)> {
+    let mut out = Vec::new();
+    for (file, entries) in &after.preferences {
+        let had = before.preferences.get(file);
+        for key in entries.keys() {
+            if had.is_none_or(|had| !had.contains_key(key)) {
+                out.push((format!("pref {file} {key}"), 1));
+            }
+        }
+    }
+    for (name, table) in &after.tables {
+        let had = before.tables.get(name);
+        let rows = match (had.map(|t| (t.rows, &t.small)), &table.small) {
+            (Some((_, Some(old))), Some(now)) => {
+                now.keys().filter(|id| !old.contains_key(*id)).count() as u64
+            }
+            (had, _) => table.rows.saturating_sub(had.map_or(0, |(rows, _)| rows)),
+        };
+        if rows > 0 {
+            let s = if rows == 1 { "" } else { "s" };
+            out.push((format!("row {name} ({rows} row{s})"), rows));
+        }
+    }
+    for path in after.files.keys() {
+        if !before.files.contains_key(path) {
+            out.push((format!("file {path}"), 1));
+        }
+    }
+    out
+}
+
+/// The preference entries and table rows written since the baseline that hold a secret: a key that names one, a value
+/// shaped like one, or a value `typed` knows as text the caller marked secret. Each is shown masked. A file's contents
+/// are not read, so a secret written to a plain file is not found.
+pub fn secrets(before: &Snapshot, after: &Snapshot, typed: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let masked = |value: &str| format!("•••({})", value.chars().count());
+    let mut out = Vec::new();
+    for (file, entries) in &after.preferences {
+        for (key, value) in entries {
+            let old = before.preferences.get(file).and_then(|had| had.get(key));
+            let named = !matches!(value.as_str(), "" | "true" | "false")
+                && (key_names_a_secret(key) || value_looks_secret(value));
+            if old == Some(value) || !(named || typed(value)) {
+                continue;
+            }
+            let did = if old.is_none() { "added" } else { "changed to" };
+            out.push(format!("pref {file} {key}: {did} {}", masked(value)));
+        }
+    }
+    let secret = |cell: &str| value_looks_secret(cell) || typed(cell);
+    for (name, table) in &after.tables {
+        let old = before.tables.get(name).and_then(|t| t.small.as_ref());
+        for (id, row) in table.small.iter().flatten() {
+            if old.and_then(|old| old.get(id)) == Some(row) || !row.split('|').any(secret) {
+                continue;
+            }
+            let cells: Vec<String> = row
+                .split('|')
+                .map(|cell| {
+                    if secret(cell) {
+                        masked(cell)
+                    } else {
+                        shown("", cell)
+                    }
+                })
+                .collect();
+            out.push(format!("row {name}: wrote {}", cells.join("|")));
+        }
+    }
+    out
+}
+
 /// The lines that say what changed between two snapshots, in the order preferences, rows, files.
 pub fn diff(before: &Snapshot, after: &Snapshot) -> Vec<String> {
     let mut out = Vec::new();
@@ -524,6 +598,57 @@ mod tests {
             "{out}"
         );
         assert!(!out.contains("eyJ"), "{out}");
+    }
+
+    #[test]
+    fn added_counts_new_entries_rows_and_files_and_secrets_name_only_what_was_written() {
+        let mut before = Snapshot::default();
+        before.preferences.insert(
+            "s".into(),
+            [("auth_token".to_string(), "old".to_string())].into(),
+        );
+        before.tables.insert(
+            "a.db/t".into(),
+            Table {
+                rows: 60,
+                small: None,
+            },
+        );
+        let mut after = before.clone();
+        after
+            .preferences
+            .get_mut("s")
+            .unwrap()
+            .insert("pin_enabled".into(), "true".into());
+        after.tables.get_mut("a.db/t").unwrap().rows = 63;
+        after.tables.insert(
+            "a.db/u".into(),
+            Table {
+                rows: 1,
+                small: Some([("1".to_string(), "1|sk-live1234".to_string())].into()),
+            },
+        );
+        assert_eq!(
+            added(&before, &after),
+            [
+                ("pref s pin_enabled".to_string(), 1),
+                ("row a.db/t (3 rows)".to_string(), 3),
+                ("row a.db/u (1 row)".to_string(), 1),
+            ]
+        );
+        assert_eq!(
+            secrets(&before, &after, &|_| false),
+            ["row a.db/u: wrote 1|•••(11)"]
+        );
+        after
+            .preferences
+            .get_mut("s")
+            .unwrap()
+            .insert("auth_token".into(), "new".into());
+        assert_eq!(
+            secrets(&before, &after, &|_| false)[0],
+            "pref s auth_token: changed to •••(3)"
+        );
     }
 
     #[test]

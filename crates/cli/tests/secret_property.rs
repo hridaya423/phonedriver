@@ -236,6 +236,12 @@ enum Step {
         in_batch: bool,
         password_first: bool,
     },
+    /// A `set --persona`, whose password the caller never typed, beside a note marked secret or no field at all
+    /// (decision D1122).
+    Persona {
+        in_batch: bool,
+        noted: bool,
+    },
 }
 
 fn steps() -> impl Strategy<Value = Vec<Step>> {
@@ -298,6 +304,7 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
                 password_first,
             }
         ),
+        1 => any::<(bool, bool)>().prop_map(|(in_batch, noted)| Step::Persona { in_batch, noted }),
     ];
     prop::collection::vec(step, 1..7)
 }
@@ -1021,6 +1028,24 @@ async fn session(
                 };
                 ("set", said)
             }
+            Step::Persona { in_batch, noted } => {
+                let who = if *noted { "edge-unicode" } else { "leap-day" };
+                let persona = phonedriver_core::personas::get(who).unwrap();
+                secrets.push(persona.password.to_string());
+                let mut fields = Vec::new();
+                if *noted {
+                    let note = format!("Pn{i}mW4zR8nB3c");
+                    secrets.push(note.clone());
+                    fields.push(json!({"field": {"text": "Note"}, "value": note, "secret": true}));
+                }
+                let action = json!({"kind": "set", "persona": who, "fields": fields});
+                let said = if *in_batch {
+                    call("s", "batch", json!({"steps": [action]})).await
+                } else {
+                    call("s", "act", json!({"action": action})).await
+                };
+                ("set --persona", said)
+            }
         };
         let on_disk: Vec<(PathBuf, String)> = files(home)
             .into_iter()
@@ -1156,7 +1181,7 @@ fn typed(flagged: bool, into: Aim, in_batch: bool) -> Step {
 
 #[test]
 fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
-    let found: [(&str, Vec<Step>, bool); 15] = [
+    let found: [(&str, Vec<Step>, bool); 16] = [
         (
             "D860, one and two characters of a secret before iOS's cut",
             vec![
@@ -1299,6 +1324,22 @@ fn the_sessions_that_leaked_before_the_fixes_stay_closed() {
             false,
         ),
         (
+            "D1122, a set with a persona, whose password the caller never typed",
+            vec![
+                Step::Persona {
+                    in_batch: false,
+                    noted: false,
+                },
+                Step::Persona {
+                    in_batch: true,
+                    noted: true,
+                },
+                Step::Snapshot,
+                Step::Journal,
+            ],
+            false,
+        ),
+        (
             "F3, the focus moved under a step that failed",
             vec![
                 Step::Tap(Field::Note),
@@ -1396,6 +1437,10 @@ fn every_kind_of_step_works_on_the_fake_phone() {
             shows: 12,
             halved: true,
         },
+        Step::Persona {
+            in_batch: true,
+            noted: false,
+        },
         Step::Snapshot,
         Step::Journal,
     ];
@@ -1420,8 +1465,8 @@ fn every_kind_of_step_works_on_the_fake_phone() {
     );
     assert_eq!(
         (set.typed_ok, set.typed_refused, set.placed),
-        (2, 1, 2),
-        "on a Simulator two secrets are set, and one cannot be added to a password field's dots"
+        (2, 1, 3),
+        "on a Simulator two typed secrets and a persona's password are set, and one cannot be added to a password field's dots"
     );
     let seen = run(session(
         &steps,
@@ -1442,7 +1487,7 @@ fn every_kind_of_step_works_on_the_fake_phone() {
             seen.secrets,
             seen.by_hand
         ),
-        (3, 0, 1, 1, 2, 6, 1)
+        (3, 0, 1, 1, 2, 7, 1)
     );
     assert_eq!(
         seen.cuts, 2,
