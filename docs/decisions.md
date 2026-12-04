@@ -10799,3 +10799,43 @@ Each video unit was base64-encoded into a JSON line on the daemon's socket, then
 **Choice.** `why` is `bug --html` (the page) and `bug --text`; `--last` trims the steps in every mode, and the page's default name is `bug-<date>-<time>.html`. `i18n` is `matrix --locale ... --text` (`--locales` is an alias). `shot` and `store-shots` are `store-shots mark <name>` and `store-shots run <file>`. `rewind` is `checkpoint rewind <name>` (`checkpoint save <name>` is the long form of `checkpoint <name>`). `compare` is `screenshot --compare BEFORE [AFTER]` with `--diff-image`. `up`, `down` and `status` are `farm up|down|status`. `pair`, `untether` and `ios wifi on|off` are `wifi pair|untether|on|off`. `camera`, `location` and `network` are `sensor camera|location|network`. Top-level verbs go from 84 to 65 (63 shown).
 
 **Kept.** The daemon methods (`why`, `checkpoint` with `rewind`, `camera`, `location`, `network`), the MCP tools (`network`, `screenshot` with `compare`, `checkpoint` with `rewind`) and the SDK methods (`rewind`, `camera`, `location`, `network`) keep their names, so agents and SDK callers see no change; the SDKs' `compare` now runs `screenshot --compare`. Saved steps keep `shot "<name>"`. Replies and hints name the new command lines.
+
+## D1112. `Device` is the sum of seven domain traits (2026-12-03, amends architecture 4.8)
+
+**Choice.** The 107 methods of `Device` are split by what they are about into `DeviceCore` (identity, events, power, profiles), `DeviceScreen` (tree, frames, pictures, hit tests), `DeviceInput` (touches, keys, text, clipboard), `DeviceApps` (install, launch, permissions, app data), `DeviceObserve` (faults, requests, perf, storage, drain, routes, logs, network, notifications, page, sight), `DeviceEnvironment` (demo, env, sensor, setting, shell, whole-device snapshots) and `DeviceFiles` (file push, pull and list, recording), one file each in `crates/core/src/device/`. Each has `DeviceCore` as its supertrait. `Device` is their sum with a blanket impl, so `Arc<dyn Device>` and `&dyn Device` reach every method without importing a domain trait. Every implementation (`AndroidDevice`, `IosDevice`, `CoreDevice`, `FakeDevice`, `ScopedDevice`, `Stoppable` and the test fakes) has one impl block per trait. No method, signature or default changed.
+
+**Why.** One trait of 107 methods was 560 lines that every reader of any one method had to scroll, and the forwarding wrappers mixed reads with inputs. The groups were already the sections the comments named.
+
+**Rejected.** A trait per capability flag (too many, and the flags do not map one to one onto methods). A `Device` that names the domain traits as associated types or getters: every call site would change.
+
+**Limits.** Code that calls a method on a concrete type, such as `AndroidDevice::screenshot` in a live test, imports the trait that declares it. The wrapper tests in `daemon/stop.rs` read the seven trait files and every `impl … for Stoppable` and `for ScopedDevice` block.
+
+## D1113. `commands.rs` and `actor.rs` are split by verb family and by concern (2026-12-03)
+
+**Choice.** `crates/cli/src/commands.rs` (9,350 lines) is `crates/cli/src/commands/`: `cli.rs` (the `Cli` struct, `command()`, `start`, the globals a verb does not use), `verbs.rs` (`Verb` and its subcommands), `verb_fields.rs` (each verb's fields, D1114), `run.rs` (the verbs that need no daemon, `Globals`, `execute`), `dispatch.rs` (`execute_verb`: one table that sends each verb to `look_verb`, `act_verb`, `device_verb` or `scenes_verb`), the four family files, and the helpers they use (`environment.rs`, `teach.rs`, `steps.rs`, `save.rs`, `replay.rs`, `screens.rs`, `show.rs`, `daemon.rs`). Items keep their visibility as seen from outside `commands`. `daemon/actor.rs` (3,030 lines) keeps the actor's types, `spawn`, `run` and small helpers (885 lines); its waits and limits move to `actor/timing.rs`, the connection's state and its following (`observe` to `watched`) to `actor/live.rs`, `carry`, `handle` and `dispatch` to `actor/calls.rs`, the free functions about what a screen shows to `actor/reads.rs`, finding an app by name to `actor/finding.rs`, and the tests to `actor/tests.rs`. The tests are `commands/tests.rs` (parsing) and `commands/reply_tests.rs` (what a reply prints). No file is over 1,200 lines.
+
+**Why.** Every verb's request, its printing and the parser were one file, so each change touched it and each merge conflicted in it, and `execute_verb` was one 1,300-line async function.
+
+**Also.** `bug --last` parsed with `value_parser!(usize).range(1..)`, which clap does not have for `usize`; the base did not compile. It is a function that refuses `0` with clap's words (`0 is not in 1..`).
+
+## D1114. No 16 MiB stacks: smaller frames instead (2026-12-03, supersedes the stack notes of #29 and 2026-11-29)
+
+**Choice.** `main` runs on the process's first thread (1 MB on Windows, 8 MB on macOS), the daemon on tokio's default 2 MiB workers, and tests on libtest's default 2 MiB threads: `STACK` in `main.rs`, `DAEMON_STACK` in the daemon's runtime and `RUST_MIN_STACK` in `.cargo/config.toml` are gone. In their place:
+
+- `phonedriver`, `phonedriver-core`, `phonedriver-android`, `phonedriver-ios` and `idevice` build at `opt-level = 1` in the dev profile (root `Cargo.toml`).
+- Each `Verb` variant's fields are their own `#[derive(Args)]` struct (`TapVerb`, `ReplayVerb`, ...), so clap derives one small `augment_args` per verb, and `size_of::<Verb>()` is a pointer's worth per variant.
+- `execute_verb` sends each verb family to its own boxed function, every `block_on` of the command line, daemon, `doctor`, `start`, `live`, `mcp`, `farm`, `wifi` and `ios` gets a boxed future, and every nested `act_now` is boxed.
+
+**Found.** The overflows were frame sizes, not depth or future sizes. At opt-level 0 rustc gives every temporary its own stack slot, so a frame is the sum of every branch of its function; boxing a call does not help, since the callee's future is still laid out in the caller's frame before it moves to the heap. Measured from the macOS debug test binary's prologues (`llvm-objdump`, the `sub sp` and probe sizes): `Actor::run` 430 KB, `Actor::act_once` 419 KB, `Verb::augment_subcommands` 370 KB with the fields inline (more before), `Actor::dispatch` 151 KB, the picker's `clock_time` 142 KB, and in the `idevice` dependency `connect_rsd_stack_once` 385 KB. A picker's nested `act_now` passes `act_once` twice. Future sizes were at most 64 KB (`-Zprint-type-sizes`). With the five crates at level 1, the largest frame of ours is 253 KB (`phonedriver_ios::remote::open`, the physical-iPhone tunnel), the actor's below 64 KB, and `augment_subcommands` 58 KB.
+
+**Rejected.** Splitting every large function by hand: `act_once`, `run` and `dispatch` alone would be dozens of new functions, and the dependency's frames are not ours to split. A larger stack for one thread: it hides the next arm that grows.
+
+**Cost.** The five crates compile slower in a debug build and a debugger shows fewer locals. Tests that relied on the debug build's slowness were made heavier: `sight::a_source_read_slow_to_match…` matches 120,000 calls, not 30,000.
+
+**Proof.** `commands::tests::a_command_is_parsed_and_run_on_a_quarter_of_the_windows_main_thread` parses `--help`, `tap --help`, `set --help` and runs `version` on a 256 KiB thread; `a_verb_and_the_futures_that_run_it_stay_small` keeps `Verb`, `Cli` and the `execute` future under 4 KiB. The whole debug suite, the picker tests among them, passes on win-pc and on the mini with the default stacks (progress.md, Wave 2B). Not proven: `doctor` with a physical iPhone over Wi-Fi on Windows (#29), which needs a phone.
+
+## D1115. `dev` outside git walks the folder, and `daemon stop` asks the kernel (2026-12-03, amends D237, D909)
+
+**Choice.** When `git ls-files` fails (not a work tree, or no git), `dev`'s build mode lists the folder itself: entries in name order, hidden entries and `target`, `node_modules`, `build`, `DerivedData` and `dist` left out, at most 20,000 files. On Unix, `daemon stop` waits for the pid with `kill(pid, 0)` (alive when it succeeds or fails with `EPERM`, gone with `ESRCH`) instead of starting `kill -0` every 20 ms.
+
+**Why.** `dev -- <build>` refused to run in a project that was not a git checkout, and the stop loop started up to 250 processes.
