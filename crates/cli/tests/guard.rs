@@ -730,7 +730,7 @@ async fn a_dismissed_prompt_is_no_answer_and_names_the_way_forward(v: ProtocolVe
     );
     assert!(
         t.contains("no answer")
-            && t.contains("Calling this tool again asks them again")
+            && t.contains("Do not call this tool again until they say yes")
             && !t.contains("autonomous"),
         "{t}"
     );
@@ -750,7 +750,7 @@ async fn a_client_that_cannot_ask_gets_the_question_and_nothing_is_tapped(v: Pro
     );
     assert!(
         t.contains("Total $34.10")
-            && t.contains("Calling this tool again asks them again")
+            && t.contains("Do not call this tool again until they say yes")
             && !t.contains("autonomous"),
         "{t}"
     );
@@ -913,7 +913,7 @@ async fn a_client_that_cannot_ask_gets_the_question_for_a_swipe_too(v: ProtocolV
     let m = mcp(None, v).await;
     let r = m.call("swipe", zero_swipe()).await;
     assert!(
-        text(&r).contains("Calling this tool again asks them again"),
+        text(&r).contains("Do not call this tool again until they say yes"),
         "{}",
         text(&r)
     );
@@ -1269,7 +1269,10 @@ async fn a_page_that_closes_before_it_answers_leaves_the_question_to_the_chat(v:
         t.contains("Needs the human's approval; nothing was tapped"),
         "{t}"
     );
-    assert!(t.contains("Calling this tool again asks them again"), "{t}");
+    assert!(
+        t.contains("Do not call this tool again until they say yes"),
+        "{t}"
+    );
     assert_eq!(m.rig.gestures(), 0);
 }
 
@@ -1851,7 +1854,7 @@ async fn no_answer_resumes_nothing_and_names_the_way_on(v: ProtocolVersion) {
         assert!(
             said.starts_with(&format!(
                 "Needs the human's approval; the agent stays stopped ({why}"
-            )) && said.contains("Calling this tool again asks them again")
+            )) && said.contains("Do not call this tool again until they say yes")
                 && !said.contains("autonomous"),
             "{said}"
         );

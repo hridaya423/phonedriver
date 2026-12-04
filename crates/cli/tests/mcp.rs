@@ -1145,6 +1145,37 @@ async fn a_pixels_update_over_mcp_writes_only_a_baseline_inside_the_servers_fold
     let r = rig.call("batch", two).await;
     assert_eq!(r.is_error, Some(true), "{r:?}");
     assert!(texts(&r)[0].contains("the only step of its batch"), "{r:?}");
+    for that in ["Pixels", " pixels", "PIXELS "] {
+        let r = rig
+            .call(
+                "batch",
+                pixels(json!({"that": that, "baseline": "../a.png", "update": true})),
+            )
+            .await;
+        assert_eq!(r.is_error, Some(true), "{that:?}: {r:?}");
+        assert!(texts(&r)[0].contains("`..`"), "{that:?}: {r:?}");
+        let r = rig
+            .call(
+                "batch",
+                pixels(json!({"that": that, "baseline_png": "aGk="})),
+            )
+            .await;
+        assert!(
+            texts(&r)[0].contains("no `baseline_png`"),
+            "{that:?}: {r:?}"
+        );
+        let mut two = pixels(json!({"that": that}));
+        two["steps"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"tool": "assert", "that": "audit"}));
+        let r = rig.call("batch", two).await;
+        assert!(
+            texts(&r)[0].contains("the only step of its batch"),
+            "{that:?}: {r:?}"
+        );
+    }
+    assert!(!outside.path().join("a.png").exists());
 
     let on_ci = std::env::var("CI").is_ok_and(|v| !v.is_empty() && v != "false" && v != "0")
         && std::env::var("PHONEDRIVER_BASELINE_UPDATE").as_deref() != Ok("1");
@@ -3841,6 +3872,14 @@ async fn apps_with_grep_lists_only_the_apps_whose_name_or_id_holds_a_word() {
     );
     let r = rig.call("apps", json!({"grep": "maps"})).await;
     assert_eq!(texts(&r), ["no app's name or id holds maps"]);
+    for empty in ["|", " | ", ""] {
+        let r = rig.call("apps", json!({"grep": empty})).await;
+        assert_eq!(r.is_error, Some(true), "{empty:?}: {r:?}");
+        assert!(
+            texts(&r)[0].contains("words to look for"),
+            "{empty:?}: {r:?}"
+        );
+    }
     let r = rig
         .call("apps", json!({"grep": "shop", "action": "stop"}))
         .await;
@@ -3865,11 +3904,18 @@ async fn a_recording_over_mcp_takes_its_frame_rate_and_ripples() {
         json!({"record": "stop", "ripples": true}),
         json!({"record": "start", "fps": 61}),
         json!({"fps": 30}),
+        json!({"ripples": true}),
     ] {
         let r = rig.call("screenshot", args.clone()).await;
         assert_eq!(r.is_error, Some(true), "{args}: {r:?}");
         assert!(texts(&r)[0].contains("`fps`"), "{args}: {:?}", texts(&r));
     }
+    let r = rig.call("screenshot", json!({"ripples": false})).await;
+    assert!(
+        !texts(&r).concat().contains("go with `record"),
+        "`ripples: false` asks for nothing: {:?}",
+        texts(&r)
+    );
 }
 
 #[tokio::test]

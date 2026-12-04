@@ -46,10 +46,13 @@ const MESSAGE_WORDS: &[(&str, &str)] = &[
     ("`type --mode paste`", "`type` with `mode: \"paste\"`"),
 ];
 
+/// A refusal's message in tool vocabulary: its own words, then what `for_mcp` says of a hint.
 pub(super) fn message_for_mcp(message: &str) -> String {
-    MESSAGE_WORDS
-        .iter()
-        .fold(launch_watched(message), |m, (from, to)| m.replace(from, to))
+    for_mcp(
+        &MESSAGE_WORDS
+            .iter()
+            .fold(message.to_string(), |m, (from, to)| m.replace(from, to)),
+    )
 }
 
 const LAUNCH_NET: &str = "`launch <app> --net`";
@@ -160,6 +163,10 @@ const PHRASES: &[(&str, &str)] = &[
         "(it does not know `daemon --stdio`)",
         "(it is older than the farm needs)",
     ),
+    (
+        "run the same command again with `--autonomous` only when they say yes or have granted full autonomy.",
+        "do not call the tool again until they say yes and open the live page, where it asks them.",
+    ),
 ];
 
 /// What precedes a command the person runs already: it is left as it is.
@@ -244,9 +251,7 @@ fn as_tool(line: &str) -> Option<String> {
     let (&verb, rest) = words.split_first()?;
     let plain = |w: &&str| !w.starts_with('-');
     let call = match (verb, rest) {
-        ("replay", _) if rest.contains(&"--as") => scene_call(rest),
-        ("replay", [file]) => format!("`replay` with `file` {file}"),
-        ("replay", [file, "--from", n]) => format!("`replay` with `file` {file} and `from` {n}"),
+        ("replay", [_, ..]) => replay_call(rest)?,
         ("save", [file]) => format!("`replay` with `file` {file} and `save: true`"),
         ("logs", [app]) if plain(app) => format!("`logs` with `app` {app}"),
         ("scroll", _) => {
@@ -295,8 +300,22 @@ fn as_tool(line: &str) -> Option<String> {
         ("wait", [condition]) if plain(condition) => {
             format!("`wait` with condition `{condition}`")
         }
-        ("apps", [action, app, ..]) if plain(action) && plain(app) => {
+        ("apps", [action, app]) if plain(action) && plain(app) => {
             format!("`apps` with `action` {action} and `app` {app}")
+        }
+        ("apps", ["notify", app, payload @ ..]) if plain(app) && payload.iter().all(plain) => {
+            format!(
+                "`apps` with `action` notify, `app` {app} and `payload` {}",
+                payload.join(" ")
+            )
+        }
+        ("apps", [action, app, permissions @ ..])
+            if plain(action) && plain(app) && permissions.iter().all(plain) =>
+        {
+            format!(
+                "`apps` with `action` {action}, `app` {app} and `permissions` {}",
+                serde_json::to_string(permissions).unwrap_or_default()
+            )
         }
         ("files", ["list", folder]) => format!("`files` with `list` {folder}"),
         ("checkpoint", [name, "--app", app]) => {
@@ -325,28 +344,50 @@ fn as_tool(line: &str) -> Option<String> {
     })
 }
 
-/// `replay FILE --as alice=a --as bob=b --from 3` as the arguments of the `replay` tool.
-fn scene_call(words: &[&str]) -> String {
-    let file = words.first().copied().unwrap_or_default();
+/// `replay FILE --as alice=a --as bob=b --from 3` as the arguments of the `replay` tool. The file is every word before
+/// the first flag, so a path with spaces (`my runs/a.steps`, `"my runs/a.steps"`) stays one file. `None` for a flag
+/// the tool has no argument for.
+fn replay_call(words: &[&str]) -> Option<String> {
+    let flags = words
+        .iter()
+        .position(|w| w.starts_with("--"))
+        .unwrap_or(words.len());
+    let joined = words[..flags].join(" ");
+    let file = joined.trim_matches(['"', '\'']);
+    if file.is_empty() {
+        return None;
+    }
     let mut people = std::collections::BTreeMap::new();
     let mut from = None;
-    let mut rest = words.iter().skip(1);
+    let mut rest = words[flags..].iter();
     while let Some(word) = rest.next() {
         match (*word, rest.next()) {
             ("--as", Some(pair)) => {
-                if let Some((name, device)) = pair.split_once('=') {
-                    people.insert(name, device);
-                }
+                let (name, device) = pair.split_once('=')?;
+                people.insert(name, device);
             }
             ("--from", Some(n)) => from = Some(*n),
-            _ => {}
+            _ => return None,
         }
     }
-    let people = serde_json::to_string(&people).unwrap_or_default();
-    match from {
-        Some(n) => format!("`replay` with `file` {file}, `as` {people} and `from` {n}"),
-        None => format!("`replay` with `file` {file} and `as` {people}"),
+    let file = if file.contains(char::is_whitespace) && !file.starts_with('<') {
+        serde_json::to_string(file).ok()?
+    } else {
+        file.to_string()
+    };
+    let mut args = vec![format!("`file` {file}")];
+    if !people.is_empty() {
+        args.push(format!("`as` {}", serde_json::to_string(&people).ok()?));
     }
+    if let Some(n) = from {
+        args.push(format!("`from` {n}"));
+    }
+    let last = args.pop()?;
+    Some(if args.is_empty() {
+        format!("`replay` with {last}")
+    } else {
+        format!("`replay` with {} and {last}", args.join(", "))
+    })
 }
 
 #[cfg(test)]
@@ -581,6 +622,84 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_refusal_s_message_names_tools_too() {
+        for (from, to) in [
+            (
+                "there is no baseline at home.png; `phonedriver assert pixels home.png --update` keeps this screen there. Nothing was checked",
+                "there is no baseline at home.png; `batch` with one `assert` step: `that: \"pixels\"`, `baseline` home.png and `update: true` keeps this screen there. Nothing was checked",
+            ),
+            (
+                "sim:A cannot be forked: a fork is a copy of an Android emulator or an iOS Simulator; `phonedriver boot` starts one, and `phonedriver fork` copies it",
+                "sim:A cannot be forked: a fork is a copy of an Android emulator or an iOS Simulator; `devices` with `boot` starts one, and the user's terminal command `phonedriver fork` copies it",
+            ),
+            (
+                "the field would not clear; `phonedriver snapshot` shows what it holds",
+                "the field would not clear; `snapshot` shows what it holds",
+            ),
+            (
+                "`record stop` first; then run `phonedriver snapshot`",
+                "`screenshot` with `record: \"stop\"` first; then call `snapshot`",
+            ),
+        ] {
+            assert_eq!(message_for_mcp(from), to);
+        }
+    }
+
+    #[test]
+    fn a_replay_file_with_spaces_and_an_app_s_permissions_are_kept_whole() {
+        for (from, to) in [
+            (
+                "go on without this step: `phonedriver replay my runs/a.steps --from 4`",
+                "go on without this step: `replay` with `file` \"my runs/a.steps\" and `from` 4",
+            ),
+            (
+                "go on: `phonedriver replay \"my runs/a.steps\" --from 4`",
+                "go on: `replay` with `file` \"my runs/a.steps\" and `from` 4",
+            ),
+            (
+                "run it with `phonedriver replay <steps file> --as alice=<device> --from 2`",
+                "run it with `replay` with `file` <steps file>, `as` {\"alice\":\"<device>\"} and `from` 2",
+            ),
+            (
+                "`phonedriver replay a.steps --keep-going` lists them all",
+                "The user's terminal command `phonedriver replay a.steps --keep-going` lists them all",
+            ),
+            (
+                "`phonedriver apps revoke Maps location` takes it back",
+                "`apps` with `action` revoke, `app` Maps and `permissions` [\"location\"] takes it back",
+            ),
+            (
+                "`phonedriver apps grant Maps location camera` gives both",
+                "`apps` with `action` grant, `app` Maps and `permissions` [\"location\",\"camera\"] gives both",
+            ),
+            (
+                "`phonedriver apps stop Maps` stops it",
+                "`apps` with `action` stop and `app` Maps stops it",
+            ),
+        ] {
+            assert_eq!(for_mcp(from), to);
+        }
+    }
+
+    #[test]
+    fn the_approval_hint_over_mcp_never_names_the_bypass() {
+        let hint = phonedriver_core::error::Error::NeedsApproval {
+            label: "Pay".into(),
+            category: phonedriver_core::error::Category::Payment,
+            app: None,
+            details: Vec::new(),
+        }
+        .hint();
+        assert!(hint.contains("--autonomous"), "{hint}");
+        let said = for_mcp(&hint);
+        assert!(!said.contains("autonomous"), "{said}");
+        assert_eq!(
+            said,
+            "Ask the user in chat whether to do it; do not call the tool again until they say yes and open the live page, where it asks them."
+        );
+    }
+
     fn source_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
             let p = e.path();
@@ -638,8 +757,14 @@ mod tests {
     fn every_command_line_in_a_hint_becomes_a_real_tool_or_the_user_s_own_command() {
         let tools = crate::mcp::tool_names();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut files = vec![root.join("../core/src/error.rs")];
-        source_files(&root.join("src"), &mut files);
+        let mut files = vec![
+            root.join("../core/src/error.rs"),
+            root.join("../core/src/render.rs"),
+            root.join("../core/src/nochange.rs"),
+        ];
+        for dir in ["src", "../android/src", "../ios/src"] {
+            source_files(&root.join(dir), &mut files);
+        }
         let mut seen = 0;
         for file in files {
             let text = std::fs::read_to_string(&file).unwrap();
@@ -658,11 +783,17 @@ mod tests {
                     let from = line[..start].rfind('"').map_or(0, |q| q + 1);
                     alone(&tools, &line[start..end], &for_mcp(&line[start..end]));
                     in_context(&tools, &line[from..end], &for_mcp(&line[from..end]));
+                    alone(
+                        &tools,
+                        &line[start..end],
+                        &message_for_mcp(&line[start..end]),
+                    );
+                    in_context(&tools, &line[from..end], &message_for_mcp(&line[from..end]));
                     seen += 1;
                     at = end;
                 }
             }
         }
-        assert!(seen > 200, "only {seen} command lines found");
+        assert!(seen > 220, "only {seen} command lines found");
     }
 }

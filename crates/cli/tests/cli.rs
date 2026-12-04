@@ -430,10 +430,7 @@ fn a_verb_folded_in_0_2_0_still_runs_as_the_one_that_does_it_now_and_is_not_in_h
         .assert()
         .success();
     let help = String::from_utf8_lossy(&help.get_output().stdout).to_string();
-    for old in [
-        "pair", "untether", "compare", "network", "location", "camera", "rewind", "why", "i18n",
-        "shot", "up", "down", "status",
-    ] {
+    for old in ["pair", "untether", "compare", "network"] {
         assert!(
             !help
                 .lines()
@@ -450,6 +447,17 @@ fn a_verb_folded_in_0_2_0_still_runs_as_the_one_that_does_it_now_and_is_not_in_h
     assert!(
         stderr.contains("nonsense") && !stderr.contains("note:"),
         "{stderr}"
+    );
+    let out = Command::cargo_bin("phonedriver")
+        .unwrap()
+        .env("PHONEDRIVER_HOME", dir.path())
+        .arg("down")
+        .assert()
+        .code(2);
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+    assert!(
+        stderr.contains("unrecognized subcommand 'down'") && !stderr.contains("note:"),
+        "a verb no release shipped is not forwarded: {stderr}"
     );
 }
 
