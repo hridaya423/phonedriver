@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
-from typing import Mapping
+from typing import Mapping, Optional
 
 from ._errors import ServerError
 
@@ -19,16 +20,17 @@ def _under(base: str, part: str) -> str:
     return f"{base}{part}" if base == "" or base.endswith("/") else f"{base}/{part}"
 
 
-def socket_path(env: Mapping[str, str] = os.environ) -> str:
+def socket_path(env: Mapping[str, str] = os.environ, platform: str = sys.platform) -> str:
     """The daemon's socket, or on Windows its named pipe."""
     if "PHONEDRIVER_SOCKET" in env:
         return env["PHONEDRIVER_SOCKET"]
     own = env.get("PHONEDRIVER_HOME")
-    if sys.platform == "win32":
+    if platform == "win32":
         scope = ""
         if own is not None:
             folded = 0
-            for byte in own.encode("utf-8", "replace"):
+            # The daemon reads the variable with Rust's `to_string_lossy`: a lone surrogate is U+FFFD to it.
+            for byte in re.sub("[\ud800-\udfff]", "\ufffd", own).encode("utf-8"):
                 folded = (folded * 131 + byte) & _U64
             scope = f"-{folded:x}"
         return rf"\\.\pipe\phonedriver-{env.get('USERNAME', 'user')}{scope}"
@@ -58,6 +60,8 @@ if sys.platform == "win32":
 
     class Stream:
         def __init__(self, path: str) -> None:
+            self._pending: Optional["_winapi.Overlapped"] = None
+            self._aborted = False
             deadline = time.monotonic() + 5
             while True:
                 try:
@@ -80,11 +84,17 @@ if sys.platform == "win32":
                         pass
 
         def _finish(self, operation: "_winapi.Overlapped", started: int, deadline: float) -> int:
+            self._pending = operation
+            if self._aborted:
+                operation.cancel()
             if started == _winapi.ERROR_IO_PENDING:
                 milliseconds = max(0, int((deadline - time.monotonic()) * 1000))
                 if _winapi.WaitForSingleObject(operation.event, milliseconds) != _winapi.WAIT_OBJECT_0:
                     operation.cancel()
             moved, _ = operation.GetOverlappedResult(True)
+            self._pending = None
+            if self._aborted:
+                raise BrokenPipeError("the call was cancelled")
             return moved
 
         def send(self, data: bytes, deadline: float) -> None:
@@ -101,6 +111,24 @@ if sys.platform == "win32":
             except BrokenPipeError:
                 return b""
             return bytes(operation.getbuffer() or b"")
+
+        def alive(self) -> bool:
+            """False once the other end has gone."""
+            try:
+                _winapi.PeekNamedPipe(self._handle)
+            except OSError:
+                return False
+            return True
+
+        def abort(self) -> None:
+            """From another thread: what is waiting on the stream ends."""
+            self._aborted = True
+            pending = self._pending
+            if pending is not None:
+                try:
+                    pending.cancel()
+                except OSError:
+                    pass
 
         def close(self) -> None:
             _winapi.CloseHandle(self._handle)
@@ -146,6 +174,23 @@ else:
                 raise TimeoutError from None
             except ConnectionResetError:
                 return b""
+
+        def alive(self) -> bool:
+            """False once the other end has gone."""
+            try:
+                self._socket.settimeout(0)
+                return self._socket.recv(1, socket.MSG_PEEK) != b""
+            except BlockingIOError:
+                return True
+            except OSError:
+                return False
+
+        def abort(self) -> None:
+            """From another thread: what is waiting on the stream ends."""
+            try:
+                self._socket.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
         def close(self) -> None:
             self._socket.close()

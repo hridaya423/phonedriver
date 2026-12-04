@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Literal, Optional, Sequence, Union
 
 from ._errors import PhonedriverError
-from ._results import Apps, BatchReply, Devices, Element, Logs, Reading, Reply, Screenshot, ShellReply, Snapshot
+from ._results import Apps, BatchReply, BugReport, BuildDiff, DevRound, Devices, Element, Forked, Forks, Logs, MatrixReply, Reading, Recording, ReplayReply, Reply, Screenshot, ShellReply, Snapshot, StoreShots
 
 SetFields = Union[Dict[str, str], Sequence[Dict[str, Any]]]
 Step = Dict[str, Any]
@@ -24,7 +24,8 @@ SPECS: Dict[str, Dict[str, Any]] = {
       "expect",
       "keep",
       "timeout_ms",
-      "no_settle"
+      "no_settle",
+      "call_timeout"
     ]
   },
   "open": {
@@ -282,7 +283,8 @@ SPECS: Dict[str, Dict[str, Any]] = {
       "baseline",
       "region",
       "tolerance",
-      "update"
+      "update",
+      "call_timeout"
     ]
   },
   "assert_audit": {
@@ -309,6 +311,31 @@ SPECS: Dict[str, Dict[str, Any]] = {
       "timeout_ms"
     ]
   },
+  "assert_perf": {
+    "tool": "batch",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "jank",
+      "slow_ui",
+      "worst_ms",
+      "mem_mb",
+      "cpu",
+      "threads"
+    ]
+  },
+  "assert_storage": {
+    "tool": "batch",
+    "reply": "text",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "clean",
+      "max_added",
+      "no_secrets"
+    ]
+  },
   "screenshot": {
     "tool": "screenshot",
     "reply": "screenshot",
@@ -319,12 +346,13 @@ SPECS: Dict[str, Dict[str, Any]] = {
       "compare",
       "within",
       "unlabeled",
-      "unexplained"
+      "unexplained",
+      "call_timeout"
     ]
   },
   "replay": {
     "tool": "replay",
-    "reply": "screen",
+    "reply": "replay",
     "positional": 1,
     "options": True,
     "takes": [
@@ -336,7 +364,104 @@ SPECS: Dict[str, Dict[str, Any]] = {
       "screens",
       "as",
       "expect",
-      "keep"
+      "keep",
+      "call_timeout"
+    ]
+  },
+  "matrix": {
+    "tool": "matrix",
+    "reply": "matrix",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "file",
+      "locale",
+      "theme",
+      "font",
+      "size",
+      "tz",
+      "clock",
+      "network",
+      "battery",
+      "wifi",
+      "time",
+      "on",
+      "text",
+      "keep",
+      "layout",
+      "all",
+      "out",
+      "vars",
+      "call_timeout"
+    ]
+  },
+  "store_shots": {
+    "tool": "store_shots",
+    "reply": "store_shots",
+    "positional": 1,
+    "options": True,
+    "takes": [
+      "file",
+      "sizes",
+      "locales",
+      "on",
+      "out",
+      "vars",
+      "call_timeout"
+    ]
+  },
+  "mark_shot": {
+    "tool": "mark",
+    "reply": "text",
+    "positional": 1,
+    "options": False,
+    "takes": [
+      "name"
+    ]
+  },
+  "diff_builds": {
+    "tool": "diff_builds",
+    "reply": "diff_builds",
+    "positional": 3,
+    "options": True,
+    "takes": [
+      "file",
+      "old_build",
+      "new_build",
+      "runs",
+      "on",
+      "out",
+      "vars",
+      "call_timeout"
+    ]
+  },
+  "bug": {
+    "tool": "bug",
+    "reply": "bug",
+    "positional": 0,
+    "options": True,
+    "takes": [
+      "output",
+      "last",
+      "text",
+      "md",
+      "call_timeout"
+    ]
+  },
+  "dev": {
+    "tool": "dev",
+    "reply": "dev",
+    "positional": 2,
+    "options": True,
+    "takes": [
+      "artifact",
+      "path",
+      "vars",
+      "hot_reload",
+      "vm_service",
+      "metro_port",
+      "build",
+      "call_timeout"
     ]
   },
   "logs": {
@@ -417,7 +542,7 @@ SPECS: Dict[str, Dict[str, Any]] = {
   },
   "fork": {
     "tool": "fork",
-    "reply": "text",
+    "reply": "forked",
     "positional": 0,
     "options": True,
     "takes": [
@@ -427,7 +552,7 @@ SPECS: Dict[str, Dict[str, Any]] = {
   },
   "fork_list": {
     "tool": "fork_list",
-    "reply": "text",
+    "reply": "forks",
     "positional": 0,
     "options": False,
     "takes": []
@@ -535,12 +660,14 @@ SPECS: Dict[str, Dict[str, Any]] = {
   },
   "record": {
     "tool": "screenshot",
-    "reply": "text",
+    "reply": "record",
     "positional": 1,
     "options": True,
     "takes": [
       "record",
-      "path"
+      "path",
+      "fps",
+      "ripples"
     ]
   },
   "where": {
@@ -616,9 +743,9 @@ class Verbs:
     def _run(self, verb: str, positional: Dict[str, Any], options: Dict[str, Any]) -> Any:
         raise NotImplementedError
 
-    def launch(self, app: str, *, restart: Optional[bool] = None, grant: Optional[List[str]] = None, path: Optional[str] = None, vars: Optional[Dict[str, str]] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
+    def launch(self, app: str, *, restart: Optional[bool] = None, grant: Optional[List[str]] = None, path: Optional[str] = None, vars: Optional[Dict[str, str]] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None, call_timeout: Optional[float] = None) -> Reply:
         """Open an app by name or id and return its first screen."""
-        return self._run("launch", {"app": app}, {"restart": restart, "grant": grant, "path": path, "vars": vars, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
+        return self._run("launch", {"app": app}, {"restart": restart, "grant": grant, "path": path, "vars": vars, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle, "call_timeout": call_timeout})  # type: ignore[no-any-return]
 
     def open(self, url: str, *, app: Optional[str] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
         """Open a link or deep link, in `app` when given."""
@@ -692,9 +819,9 @@ class Verbs:
         """Fail with AssertFailed unless a screen named by this label comes to be shown."""
         return self._run("assert_screen", {"text": landmark}, {"timeout_ms": timeout_ms})  # type: ignore[no-any-return]
 
-    def assert_pixels(self, baseline: str, *, region: Optional[str] = None, tolerance: Optional[float] = None, update: Optional[bool] = None) -> Reply:
+    def assert_pixels(self, baseline: str, *, region: Optional[str] = None, tolerance: Optional[float] = None, update: Optional[bool] = None, call_timeout: Optional[float] = None) -> Reply:
         """Fail with AssertFailed when the screen differs from the baseline picture, a .png the server reads in its working folder."""
-        return self._run("assert_pixels", {"baseline": baseline}, {"region": region, "tolerance": tolerance, "update": update})  # type: ignore[no-any-return]
+        return self._run("assert_pixels", {"baseline": baseline}, {"region": region, "tolerance": tolerance, "update": update, "call_timeout": call_timeout})  # type: ignore[no-any-return]
 
     def assert_audit(self) -> Reply:
         """Fail with AssertFailed when the screen has a control `snapshot` audit finds fault with."""
@@ -708,13 +835,45 @@ class Verbs:
         """Fail with AssertFailed unless a request whose address holds this text is seen since the last action."""
         return self._run("assert_net_seen", {"text": request}, {"timeout_ms": timeout_ms})  # type: ignore[no-any-return]
 
-    def screenshot(self, *, marks: Optional[bool] = None, compare: Optional[bool] = None, within: Optional[str] = None, unlabeled: Optional[bool] = None, unexplained: Optional[bool] = None) -> Screenshot:
-        """A picture of the screen."""
-        return self._run("screenshot", {}, {"marks": marks, "compare": compare, "within": within, "unlabeled": unlabeled, "unexplained": unexplained})  # type: ignore[no-any-return]
+    def assert_perf(self, *, jank: Optional[float] = None, slow_ui: Optional[float] = None, worst_ms: Optional[int] = None, mem_mb: Optional[int] = None, cpu: Optional[int] = None, threads: Optional[int] = None) -> Reply:
+        """Fail with AssertFailed when the app in front is over any of these limits; frames count from the last start of the count."""
+        return self._run("assert_perf", {}, {"jank": jank, "slow_ui": slow_ui, "worst_ms": worst_ms, "mem_mb": mem_mb, "cpu": cpu, "threads": threads})  # type: ignore[no-any-return]
 
-    def replay(self, file: str, *, save: Optional[bool] = None, from_: Optional[int] = None, vars: Optional[Dict[str, str]] = None, any_build: Optional[bool] = None, screens: Optional[str] = None, as_: Optional[Dict[str, str]] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None) -> Reply:
+    def assert_storage(self, *, clean: Optional[bool] = None, max_added: Optional[int] = None, no_secrets: Optional[bool] = None) -> Reply:
+        """Fail with AssertFailed when the app's data differs from the `storage` baseline as these say."""
+        return self._run("assert_storage", {}, {"clean": clean, "max_added": max_added, "no_secrets": no_secrets})  # type: ignore[no-any-return]
+
+    def screenshot(self, *, marks: Optional[bool] = None, compare: Optional[bool] = None, within: Optional[str] = None, unlabeled: Optional[bool] = None, unexplained: Optional[bool] = None, call_timeout: Optional[float] = None) -> Screenshot:
+        """A picture of the screen."""
+        return self._run("screenshot", {}, {"marks": marks, "compare": compare, "within": within, "unlabeled": unlabeled, "unexplained": unexplained, "call_timeout": call_timeout})  # type: ignore[no-any-return]
+
+    def replay(self, file: str, *, save: Optional[bool] = None, from_: Optional[int] = None, vars: Optional[Dict[str, str]] = None, any_build: Optional[bool] = None, screens: Optional[str] = None, as_: Optional[Dict[str, str]] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, call_timeout: Optional[float] = None) -> ReplayReply:
         """Run a saved steps file in one call; stops at the first failure."""
-        return self._run("replay", {"file": file}, {"save": save, "from": from_, "vars": vars, "any_build": any_build, "screens": screens, "as": as_, "expect": expect, "keep": keep})  # type: ignore[no-any-return]
+        return self._run("replay", {"file": file}, {"save": save, "from": from_, "vars": vars, "any_build": any_build, "screens": screens, "as": as_, "expect": expect, "keep": keep, "call_timeout": call_timeout})  # type: ignore[no-any-return]
+
+    def matrix(self, file: str, *, locale: Optional[List[str]] = None, theme: Optional[List[str]] = None, font: Optional[List[str]] = None, size: Optional[List[str]] = None, tz: Optional[List[str]] = None, clock: Optional[List[str]] = None, network: Optional[List[str]] = None, battery: Optional[List[str]] = None, wifi: Optional[List[str]] = None, time: Optional[List[str]] = None, on: Optional[List[str]] = None, text: Optional[bool] = None, keep: Optional[List[str]] = None, layout: Optional[bool] = None, all: Optional[bool] = None, out: Optional[str] = None, vars: Optional[Dict[str, str]] = None, call_timeout: Optional[float] = None) -> MatrixReply:
+        """Run a saved run under every combination of these settings; a run that fails raises with the report."""
+        return self._run("matrix", {"file": file}, {"locale": locale, "theme": theme, "font": font, "size": size, "tz": tz, "clock": clock, "network": network, "battery": battery, "wifi": wifi, "time": time, "on": on, "text": text, "keep": keep, "layout": layout, "all": all, "out": out, "vars": vars, "call_timeout": call_timeout})  # type: ignore[no-any-return]
+
+    def store_shots(self, file: str, *, sizes: Optional[List[str]] = None, locales: Optional[List[str]] = None, on: Optional[List[str]] = None, out: Optional[str] = None, vars: Optional[Dict[str, str]] = None, call_timeout: Optional[float] = None) -> StoreShots:
+        """Take the app store pictures at each `shot` step of a saved run; a picture that fails raises with the manifest."""
+        return self._run("store_shots", {"file": file}, {"sizes": sizes, "locales": locales, "on": on, "out": out, "vars": vars, "call_timeout": call_timeout})  # type: ignore[no-any-return]
+
+    def mark_shot(self, name: str) -> Reply:
+        """Mark this moment of the session as a store screenshot, a `shot` step of the run `replay` saves."""
+        return self._run("mark_shot", {"name": name}, {})  # type: ignore[no-any-return]
+
+    def diff_builds(self, file: str, old_build: str, new_build: str, *, runs: Optional[int] = None, on: Optional[List[str]] = None, out: Optional[str] = None, vars: Optional[Dict[str, str]] = None, call_timeout: Optional[float] = None) -> BuildDiff:
+        """Play one saved run on an old and a new build and say what differs."""
+        return self._run("diff_builds", {"file": file, "old_build": old_build, "new_build": new_build}, {"runs": runs, "on": on, "out": out, "vars": vars, "call_timeout": call_timeout})  # type: ignore[no-any-return]
+
+    def bug(self, *, output: Optional[str] = None, last: Optional[int] = None, text: Optional[bool] = None, md: Optional[bool] = None, call_timeout: Optional[float] = None) -> BugReport:
+        """Write a bug report of the device's last calls as one HTML page, or as text."""
+        return self._run("bug", {}, {"output": output, "last": last, "text": text, "md": md, "call_timeout": call_timeout})  # type: ignore[no-any-return]
+
+    def dev(self, artifact: str, path: str, *, vars: Optional[Dict[str, str]] = None, hot_reload: Optional[Literal["auto", "flutter", "rn", "off"]] = None, vm_service: Optional[str] = None, metro_port: Optional[int] = None, build: Optional[List[str]] = None, call_timeout: Optional[float] = None) -> DevRound:
+        """Install a build, go down a saved path to the screen being worked on and say what changed (`dev --once`); a path that does not arrive raises."""
+        return self._run("dev", {"artifact": artifact, "path": path}, {"vars": vars, "hot_reload": hot_reload, "vm_service": vm_service, "metro_port": metro_port, "build": build, "call_timeout": call_timeout})  # type: ignore[no-any-return]
 
     def logs(self, *, app: Optional[str] = None, grep: Optional[str] = None, head: Optional[int] = None, since: Optional[int] = None, net: Optional[bool] = None, failed: Optional[bool] = None) -> Logs:
         """The app's log lines of the last seconds, oldest first."""
@@ -744,11 +903,11 @@ class Verbs:
         """Put the device back to a checkpoint."""
         return self._run("rewind", {"name": name}, {})  # type: ignore[no-any-return]
 
-    def fork(self, *, n: Optional[int] = None, stop: Optional[bool] = None) -> Reply:
+    def fork(self, *, n: Optional[int] = None, stop: Optional[bool] = None) -> Forked:
         """Copy a running emulator or Simulator into new ones."""
         return self._run("fork", {}, {"n": n, "stop": stop})  # type: ignore[no-any-return]
 
-    def fork_list(self) -> Reply:
+    def fork_list(self) -> Forks:
         """The forks that exist."""
         return self._run("fork_list", {}, {})  # type: ignore[no-any-return]
 
@@ -781,16 +940,16 @@ class Verbs:
         return self._run("camera", {}, {"qr": qr, "image_b64": image_b64, "from": from_, "clear": clear})  # type: ignore[no-any-return]
 
     def env(self, *, action: Optional[Literal["set", "restore"]] = None, values: Optional[Dict[str, str]] = None, scoped: Optional[bool] = None) -> Reply:
-        """Pin or restore what the device reports (locale, time zone, font scale)."""
+        """Pin or restore what the device reports: locale, time zone, font scale, clock, theme, animations, time, battery, wifi and demo."""
         return self._run("env", {}, {"action": action, "values": values, "scoped": scoped})  # type: ignore[no-any-return]
 
     def demo(self, *, action: Optional[Literal["on", "off"]] = None) -> Reply:
         """A clean status bar for screenshots."""
         return self._run("demo", {}, {"action": action})  # type: ignore[no-any-return]
 
-    def record(self, action: str, *, path: Optional[str] = None) -> Reply:
+    def record(self, action: str, *, path: Optional[str] = None, fps: Optional[int] = None, ripples: Optional[bool] = None) -> Recording:
         """Start or stop a video of the screen."""
-        return self._run("record", {"record": action}, {"path": path})  # type: ignore[no-any-return]
+        return self._run("record", {"record": action}, {"path": path, "fps": fps, "ripples": ripples})  # type: ignore[no-any-return]
 
     def where(self, target: str) -> Reply:
         """The source line of an element (debug builds)."""
@@ -819,6 +978,247 @@ class Verbs:
     def resume(self, *, autonomous: Optional[bool] = None) -> Reply:
         """Let the agent go on after a person stopped it."""
         return self._run("resume", {}, {"autonomous": autonomous})  # type: ignore[no-any-return]
+
+
+class AsyncVerbs:
+    async def _run(self, verb: str, positional: Dict[str, Any], options: Dict[str, Any]) -> Any:
+        raise NotImplementedError
+
+    async def launch(self, app: str, *, restart: Optional[bool] = None, grant: Optional[List[str]] = None, path: Optional[str] = None, vars: Optional[Dict[str, str]] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None, call_timeout: Optional[float] = None) -> Reply:
+        """Open an app by name or id and return its first screen."""
+        return await self._run("launch", {"app": app}, {"restart": restart, "grant": grant, "path": path, "vars": vars, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle, "call_timeout": call_timeout})  # type: ignore[no-any-return]
+
+    async def open(self, url: str, *, app: Optional[str] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
+        """Open a link or deep link, in `app` when given."""
+        return await self._run("open", {"url": url}, {"app": app, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
+
+    async def snapshot(self, *, diff: Optional[bool] = None, interactive: Optional[bool] = None, within: Optional[str] = None, max_lines: Optional[int] = None, pixels: Optional[bool] = None, audit: Optional[bool] = None, page: Optional[bool] = None, notifications: Optional[bool] = None, source: Optional[bool] = None) -> Snapshot:
+        """Read the screen as text: one line per element, each with a @ref to act on."""
+        return await self._run("snapshot", {}, {"diff": diff, "interactive": interactive, "within": within, "max_lines": max_lines, "pixels": pixels, "audit": audit, "page": page, "notifications": notifications, "source": source})  # type: ignore[no-any-return]
+
+    async def find(self, text: str) -> List[Element]:
+        """The elements whose label or hint contains `text`, in any case."""
+        return await self._run("find", {"find": text}, {})  # type: ignore[no-any-return]
+
+    async def tap(self, target: str, *, role: Optional[str] = None, count: Optional[int] = None, long: Optional[int] = None, select: Optional[str] = None, then: Optional[List[str]] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
+        """Tap an element by @ref, #id, text or x,y."""
+        return await self._run("tap", {"target": target}, {"role": role, "count": count, "long": long, "select": select, "then": then, "autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
+
+    async def type(self, text: str, *, into: Optional[str] = None, mode: Optional[str] = None, submit: Optional[bool] = None, append: Optional[bool] = None, secret: Optional[bool] = None, then: Optional[List[str]] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
+        """Type text into a field (the focused one unless `into`). With `secret` the text is masked in every reply."""
+        return await self._run("type", {"text": text}, {"into": into, "mode": mode, "submit": submit, "append": append, "secret": secret, "then": then, "autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
+
+    async def set(self, fields: SetFields, *, timeout_ms: Optional[int] = None, autonomous: Optional[bool] = None, no_settle: Optional[bool] = None) -> Reply:
+        """Put form fields in the state their values name, in order, each read back."""
+        return await self._run("set", {"fields": fields}, {"timeout_ms": timeout_ms, "autonomous": autonomous, "no_settle": no_settle})  # type: ignore[no-any-return]
+
+    async def scroll(self, direction: Literal["up", "down", "left", "right"], *, in_: Optional[str] = None, until: Optional[str] = None, max: Optional[int] = None, collect: Optional[int] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
+        """Scroll a list, or until `until` shows."""
+        return await self._run("scroll", {"direction": direction}, {"in": in_, "until": until, "max": max, "collect": collect, "autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
+
+    async def swipe(self, direction: Optional[Literal["up", "down", "left", "right"]] = None, *, from_: Optional[str] = None, to: Optional[str] = None, pinch: Optional[str] = None, distance: Optional[float] = None, fast: Optional[bool] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
+        """A finger gesture: flip pages, dismiss, drag from one target to another, pinch."""
+        return await self._run("swipe", {"direction": direction}, {"from": from_, "to": to, "pinch": pinch, "distance": distance, "fast": fast, "autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
+
+    async def press(self, key: str, *, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
+        """Press a key: home, back, recents, enter, hide-keyboard, lock, volume-up, and so on."""
+        return await self._run("press", {"key": key}, {"autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
+
+    async def back(self, *, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
+        """Go back (the back key, or the navigation bar's back button on iOS)."""
+        return await self._run("back", {}, {"autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
+
+    async def clear(self, target: str, *, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
+        """Empty a field."""
+        return await self._run("clear", {"into": target}, {"autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
+
+    async def batch(self, steps: Sequence[Step], *, timeout_ms: Optional[int] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None) -> BatchReply:
+        """Run steps in one call; stops at the first failure. A step is `{tool, ...that tool's arguments}`."""
+        return await self._run("batch", {"steps": steps}, {"timeout_ms": timeout_ms, "autonomous": autonomous, "expect": expect, "keep": keep})  # type: ignore[no-any-return]
+
+    async def wait(self, condition: Optional[str] = None, *, vpn: Optional[str] = None, log: Optional[str] = None, notification: Optional[str] = None, human: Optional[str] = None, app: Optional[str] = None, timeout_ms: Optional[int] = None) -> Reply:
+        """Wait until a condition holds: a text shows, `gone:<text>`, or `settled`; or a `log` line, a `notification`, a `vpn` state."""
+        return await self._run("wait", {"condition": condition}, {"vpn": vpn, "log": log, "notification": notification, "human": human, "app": app, "timeout_ms": timeout_ms})  # type: ignore[no-any-return]
+
+    async def check(self, target: str, *, equals: Optional[str] = None, as_: Optional[str] = None) -> Reading:
+        """Read an element and, with `equals`, require its value. Touches nothing."""
+        return await self._run("check", {"target": target}, {"equals": equals, "as": as_})  # type: ignore[no-any-return]
+
+    async def assert_text(self, text: str, *, timeout_ms: Optional[int] = None) -> Reply:
+        """Fail with AssertFailed unless this text comes to be on the screen."""
+        return await self._run("assert_text", {"text": text}, {"timeout_ms": timeout_ms})  # type: ignore[no-any-return]
+
+    async def assert_no_text(self, text: str) -> Reply:
+        """Fail with AssertFailed when this text is on the screen once it has settled."""
+        return await self._run("assert_no_text", {"text": text}, {})  # type: ignore[no-any-return]
+
+    async def assert_value(self, target: str, expected: str, *, timeout_ms: Optional[int] = None) -> Reply:
+        """Fail with AssertFailed unless the target comes to show this value."""
+        return await self._run("assert_value", {"target": target, "equals": expected}, {"timeout_ms": timeout_ms})  # type: ignore[no-any-return]
+
+    async def assert_screen(self, landmark: str, *, timeout_ms: Optional[int] = None) -> Reply:
+        """Fail with AssertFailed unless a screen named by this label comes to be shown."""
+        return await self._run("assert_screen", {"text": landmark}, {"timeout_ms": timeout_ms})  # type: ignore[no-any-return]
+
+    async def assert_pixels(self, baseline: str, *, region: Optional[str] = None, tolerance: Optional[float] = None, update: Optional[bool] = None, call_timeout: Optional[float] = None) -> Reply:
+        """Fail with AssertFailed when the screen differs from the baseline picture, a .png the server reads in its working folder."""
+        return await self._run("assert_pixels", {"baseline": baseline}, {"region": region, "tolerance": tolerance, "update": update, "call_timeout": call_timeout})  # type: ignore[no-any-return]
+
+    async def assert_audit(self) -> Reply:
+        """Fail with AssertFailed when the screen has a control `snapshot` audit finds fault with."""
+        return await self._run("assert_audit", {}, {})  # type: ignore[no-any-return]
+
+    async def assert_net_clean(self) -> Reply:
+        """Fail with AssertFailed when a request failed since the last action."""
+        return await self._run("assert_net_clean", {}, {})  # type: ignore[no-any-return]
+
+    async def assert_net_seen(self, request: str, *, timeout_ms: Optional[int] = None) -> Reply:
+        """Fail with AssertFailed unless a request whose address holds this text is seen since the last action."""
+        return await self._run("assert_net_seen", {"text": request}, {"timeout_ms": timeout_ms})  # type: ignore[no-any-return]
+
+    async def assert_perf(self, *, jank: Optional[float] = None, slow_ui: Optional[float] = None, worst_ms: Optional[int] = None, mem_mb: Optional[int] = None, cpu: Optional[int] = None, threads: Optional[int] = None) -> Reply:
+        """Fail with AssertFailed when the app in front is over any of these limits; frames count from the last start of the count."""
+        return await self._run("assert_perf", {}, {"jank": jank, "slow_ui": slow_ui, "worst_ms": worst_ms, "mem_mb": mem_mb, "cpu": cpu, "threads": threads})  # type: ignore[no-any-return]
+
+    async def assert_storage(self, *, clean: Optional[bool] = None, max_added: Optional[int] = None, no_secrets: Optional[bool] = None) -> Reply:
+        """Fail with AssertFailed when the app's data differs from the `storage` baseline as these say."""
+        return await self._run("assert_storage", {}, {"clean": clean, "max_added": max_added, "no_secrets": no_secrets})  # type: ignore[no-any-return]
+
+    async def screenshot(self, *, marks: Optional[bool] = None, compare: Optional[bool] = None, within: Optional[str] = None, unlabeled: Optional[bool] = None, unexplained: Optional[bool] = None, call_timeout: Optional[float] = None) -> Screenshot:
+        """A picture of the screen."""
+        return await self._run("screenshot", {}, {"marks": marks, "compare": compare, "within": within, "unlabeled": unlabeled, "unexplained": unexplained, "call_timeout": call_timeout})  # type: ignore[no-any-return]
+
+    async def replay(self, file: str, *, save: Optional[bool] = None, from_: Optional[int] = None, vars: Optional[Dict[str, str]] = None, any_build: Optional[bool] = None, screens: Optional[str] = None, as_: Optional[Dict[str, str]] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, call_timeout: Optional[float] = None) -> ReplayReply:
+        """Run a saved steps file in one call; stops at the first failure."""
+        return await self._run("replay", {"file": file}, {"save": save, "from": from_, "vars": vars, "any_build": any_build, "screens": screens, "as": as_, "expect": expect, "keep": keep, "call_timeout": call_timeout})  # type: ignore[no-any-return]
+
+    async def matrix(self, file: str, *, locale: Optional[List[str]] = None, theme: Optional[List[str]] = None, font: Optional[List[str]] = None, size: Optional[List[str]] = None, tz: Optional[List[str]] = None, clock: Optional[List[str]] = None, network: Optional[List[str]] = None, battery: Optional[List[str]] = None, wifi: Optional[List[str]] = None, time: Optional[List[str]] = None, on: Optional[List[str]] = None, text: Optional[bool] = None, keep: Optional[List[str]] = None, layout: Optional[bool] = None, all: Optional[bool] = None, out: Optional[str] = None, vars: Optional[Dict[str, str]] = None, call_timeout: Optional[float] = None) -> MatrixReply:
+        """Run a saved run under every combination of these settings; a run that fails raises with the report."""
+        return await self._run("matrix", {"file": file}, {"locale": locale, "theme": theme, "font": font, "size": size, "tz": tz, "clock": clock, "network": network, "battery": battery, "wifi": wifi, "time": time, "on": on, "text": text, "keep": keep, "layout": layout, "all": all, "out": out, "vars": vars, "call_timeout": call_timeout})  # type: ignore[no-any-return]
+
+    async def store_shots(self, file: str, *, sizes: Optional[List[str]] = None, locales: Optional[List[str]] = None, on: Optional[List[str]] = None, out: Optional[str] = None, vars: Optional[Dict[str, str]] = None, call_timeout: Optional[float] = None) -> StoreShots:
+        """Take the app store pictures at each `shot` step of a saved run; a picture that fails raises with the manifest."""
+        return await self._run("store_shots", {"file": file}, {"sizes": sizes, "locales": locales, "on": on, "out": out, "vars": vars, "call_timeout": call_timeout})  # type: ignore[no-any-return]
+
+    async def mark_shot(self, name: str) -> Reply:
+        """Mark this moment of the session as a store screenshot, a `shot` step of the run `replay` saves."""
+        return await self._run("mark_shot", {"name": name}, {})  # type: ignore[no-any-return]
+
+    async def diff_builds(self, file: str, old_build: str, new_build: str, *, runs: Optional[int] = None, on: Optional[List[str]] = None, out: Optional[str] = None, vars: Optional[Dict[str, str]] = None, call_timeout: Optional[float] = None) -> BuildDiff:
+        """Play one saved run on an old and a new build and say what differs."""
+        return await self._run("diff_builds", {"file": file, "old_build": old_build, "new_build": new_build}, {"runs": runs, "on": on, "out": out, "vars": vars, "call_timeout": call_timeout})  # type: ignore[no-any-return]
+
+    async def bug(self, *, output: Optional[str] = None, last: Optional[int] = None, text: Optional[bool] = None, md: Optional[bool] = None, call_timeout: Optional[float] = None) -> BugReport:
+        """Write a bug report of the device's last calls as one HTML page, or as text."""
+        return await self._run("bug", {}, {"output": output, "last": last, "text": text, "md": md, "call_timeout": call_timeout})  # type: ignore[no-any-return]
+
+    async def dev(self, artifact: str, path: str, *, vars: Optional[Dict[str, str]] = None, hot_reload: Optional[Literal["auto", "flutter", "rn", "off"]] = None, vm_service: Optional[str] = None, metro_port: Optional[int] = None, build: Optional[List[str]] = None, call_timeout: Optional[float] = None) -> DevRound:
+        """Install a build, go down a saved path to the screen being worked on and say what changed (`dev --once`); a path that does not arrive raises."""
+        return await self._run("dev", {"artifact": artifact, "path": path}, {"vars": vars, "hot_reload": hot_reload, "vm_service": vm_service, "metro_port": metro_port, "build": build, "call_timeout": call_timeout})  # type: ignore[no-any-return]
+
+    async def logs(self, *, app: Optional[str] = None, grep: Optional[str] = None, head: Optional[int] = None, since: Optional[int] = None, net: Optional[bool] = None, failed: Optional[bool] = None) -> Logs:
+        """The app's log lines of the last seconds, oldest first."""
+        return await self._run("logs", {}, {"app": app, "grep": grep, "head": head, "since": since, "net": net, "failed": failed})  # type: ignore[no-any-return]
+
+    async def shell(self, command: str, *, grep: Optional[str] = None, head: Optional[int] = None, settle: Optional[bool] = None, secret: Optional[bool] = None, timeout_ms: Optional[int] = None) -> ShellReply:
+        """Run a shell command on the device."""
+        return await self._run("shell", {"command": command}, {"grep": grep, "head": head, "settle": settle, "secret": secret, "timeout_ms": timeout_ms})  # type: ignore[no-any-return]
+
+    async def apps(self, *, action: Optional[str] = None, app: Optional[str] = None, permissions: Optional[List[str]] = None, payload: Optional[str] = None) -> Apps:
+        """List the launchable apps, or install, stop, clear, uninstall, grant, revoke an app, or send it a notification."""
+        return await self._run("apps", {}, {"action": action, "app": app, "permissions": permissions, "payload": payload})  # type: ignore[no-any-return]
+
+    async def devices(self, *, boot: Optional[str] = None) -> Devices:
+        """List the connected devices."""
+        return await self._run("devices", {}, {"boot": boot})  # type: ignore[no-any-return]
+
+    async def release(self) -> Reply:
+        """End this session's hold on its devices. `close()` does it too."""
+        return await self._run("release", {}, {})  # type: ignore[no-any-return]
+
+    async def checkpoint(self, action: str, name: Optional[str] = None, *, app: Optional[str] = None) -> Reply:
+        """Save, list or remove checkpoints: a whole emulator, else an app's data."""
+        return await self._run("checkpoint", {"action": action, "name": name}, {"app": app})  # type: ignore[no-any-return]
+
+    async def rewind(self, name: str) -> Reply:
+        """Put the device back to a checkpoint."""
+        return await self._run("rewind", {"name": name}, {})  # type: ignore[no-any-return]
+
+    async def fork(self, *, n: Optional[int] = None, stop: Optional[bool] = None) -> Forked:
+        """Copy a running emulator or Simulator into new ones."""
+        return await self._run("fork", {}, {"n": n, "stop": stop})  # type: ignore[no-any-return]
+
+    async def fork_list(self) -> Forks:
+        """The forks that exist."""
+        return await self._run("fork_list", {}, {})  # type: ignore[no-any-return]
+
+    async def fork_rm(self, ids: Optional[List[str]] = None, *, all: Optional[bool] = None) -> Reply:
+        """Remove forks."""
+        return await self._run("fork_rm", {"ids": ids}, {"all": all})  # type: ignore[no-any-return]
+
+    async def clipboard(self, *, set: Optional[str] = None) -> Reply:
+        """Read the clipboard, or write `set`."""
+        return await self._run("clipboard", {}, {"set": set})  # type: ignore[no-any-return]
+
+    async def files(self, *, push: Optional[str] = None, pull: Optional[str] = None, list: Optional[str] = None, to: Optional[str] = None, autonomous: Optional[bool] = None) -> Reply:
+        """List the device's files, push one from PHONEDRIVER_FILES or pull one into it."""
+        return await self._run("files", {}, {"push": push, "pull": pull, "list": list, "to": to, "autonomous": autonomous})  # type: ignore[no-any-return]
+
+    async def setting(self, *, find: Optional[str] = None, key: Optional[str] = None, value: Optional[str] = None, values: Optional[Dict[str, str]] = None, open: Optional[str] = None, restore: Optional[bool] = None, force: Optional[bool] = None) -> Reply:
+        """Find, read, write, open or restore system settings by key."""
+        return await self._run("setting", {}, {"find": find, "key": key, "value": value, "values": values, "open": open, "restore": restore, "force": force})  # type: ignore[no-any-return]
+
+    async def network(self, *, profile: Optional[str] = None, clear: Optional[bool] = None) -> Reply:
+        """The device's networks; with `profile`, shape its traffic."""
+        return await self._run("network", {}, {"profile": profile, "clear": clear})  # type: ignore[no-any-return]
+
+    async def location(self, *, at: Optional[str] = None, route: Optional[str] = None, speed: Optional[float] = None, clear: Optional[bool] = None) -> Reply:
+        """Set the device's location, walk a route or clear it."""
+        return await self._run("location", {}, {"at": at, "route": route, "speed": speed, "clear": clear})  # type: ignore[no-any-return]
+
+    async def camera(self, *, qr: Optional[str] = None, image_b64: Optional[str] = None, from_: Optional[str] = None, clear: Optional[bool] = None) -> Reply:
+        """What the emulator's camera sees."""
+        return await self._run("camera", {}, {"qr": qr, "image_b64": image_b64, "from": from_, "clear": clear})  # type: ignore[no-any-return]
+
+    async def env(self, *, action: Optional[Literal["set", "restore"]] = None, values: Optional[Dict[str, str]] = None, scoped: Optional[bool] = None) -> Reply:
+        """Pin or restore what the device reports: locale, time zone, font scale, clock, theme, animations, time, battery, wifi and demo."""
+        return await self._run("env", {}, {"action": action, "values": values, "scoped": scoped})  # type: ignore[no-any-return]
+
+    async def demo(self, *, action: Optional[Literal["on", "off"]] = None) -> Reply:
+        """A clean status bar for screenshots."""
+        return await self._run("demo", {}, {"action": action})  # type: ignore[no-any-return]
+
+    async def record(self, action: str, *, path: Optional[str] = None, fps: Optional[int] = None, ripples: Optional[bool] = None) -> Recording:
+        """Start or stop a video of the screen."""
+        return await self._run("record", {"record": action}, {"path": path, "fps": fps, "ripples": ripples})  # type: ignore[no-any-return]
+
+    async def where(self, target: str) -> Reply:
+        """The source line of an element (debug builds)."""
+        return await self._run("where", {"target": target}, {})  # type: ignore[no-any-return]
+
+    async def perf(self) -> Reply:
+        """What the session's measured actions cost."""
+        return await self._run("perf", {}, {})  # type: ignore[no-any-return]
+
+    async def storage(self, *, app: Optional[str] = None, begin: Optional[bool] = None) -> Reply:
+        """What an app changed in its storage since a baseline."""
+        return await self._run("storage", {}, {"app": app, "begin": begin})  # type: ignore[no-any-return]
+
+    async def drain(self, *, app: Optional[str] = None, begin: Optional[bool] = None, idle_s: Optional[int] = None) -> Reply:
+        """What an app costs the battery since a baseline."""
+        return await self._run("drain", {}, {"app": app, "begin": begin, "idle_s": idle_s})  # type: ignore[no-any-return]
+
+    async def routes(self, *, app: Optional[str] = None, fuzz: Optional[bool] = None) -> Reply:
+        """An app's links and entry points."""
+        return await self._run("routes", {}, {"app": app, "fuzz": fuzz})  # type: ignore[no-any-return]
+
+    async def expect(self, *, set: Optional[List[str]] = None, clear: Optional[bool] = None) -> Reply:
+        """Standing orders for the session: set, clear or list them."""
+        return await self._run("expect", {}, {"set": set, "clear": clear})  # type: ignore[no-any-return]
+
+    async def resume(self, *, autonomous: Optional[bool] = None) -> Reply:
+        """Let the agent go on after a person stopped it."""
+        return await self._run("resume", {}, {"autonomous": autonomous})  # type: ignore[no-any-return]
 
 
 class NoDevice(PhonedriverError):
@@ -1037,4 +1437,4 @@ ERROR_CODES: Dict[int, str] = {
     -32033: "interrupted",
 }
 
-__all__ = ["Verbs", "SetFields", "Step", "SPECS", "ERROR_CLASSES", "ERROR_CODES", "NoDevice", "AmbiguousDevice", "DeviceGone", "DeviceBusy", "NeedsUser", "StaleRef", "NotFound", "Ambiguous", "OffScreen", "VersionMismatch", "Unsupported", "NotSettled", "Timeout", "AutomationConflict", "Transport", "NotReached", "NoApp", "UnknownKey", "NeedsApproval", "SecretField", "DeviceDriven", "Disabled", "NotFocused", "PointOffScreen", "Refused", "Crashed", "NotAsExpected", "NotPicked", "NotSet", "HandedBack", "UserStopped", "ScopeMismatch", "InvalidParams", "AssertFailed", "Interrupted"]
+__all__ = ["Verbs", "AsyncVerbs", "SetFields", "Step", "SPECS", "ERROR_CLASSES", "ERROR_CODES", "NoDevice", "AmbiguousDevice", "DeviceGone", "DeviceBusy", "NeedsUser", "StaleRef", "NotFound", "Ambiguous", "OffScreen", "VersionMismatch", "Unsupported", "NotSettled", "Timeout", "AutomationConflict", "Transport", "NotReached", "NoApp", "UnknownKey", "NeedsApproval", "SecretField", "DeviceDriven", "Disabled", "NotFocused", "PointOffScreen", "Refused", "Crashed", "NotAsExpected", "NotPicked", "NotSet", "HandedBack", "UserStopped", "ScopeMismatch", "InvalidParams", "AssertFailed", "Interrupted"]

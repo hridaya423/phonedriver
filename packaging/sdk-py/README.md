@@ -1,6 +1,6 @@
 # phonedriver-sdk (Python)
 
-Write a mobile test in Python. It drives a real device or an emulator through [phonedriver](https://phonedriver.dev) with no model in the loop: each call goes straight to the phonedriver daemon, each result is typed, each refusal is an exception class with its hint and the screen it happened on. Python 3.9 or later, standard library only, synchronous.
+Write a mobile test in Python. It drives a real device or an emulator through [phonedriver](https://phonedriver.dev) with no model in the loop: each call goes straight to the phonedriver daemon, each result is typed, each refusal is an exception class with its hint and the screen it happened on. Python 3.9 or later, standard library only, with a synchronous `Phone` and an asyncio `AsyncPhone`.
 
 ```python
 from phonedriver import connect
@@ -19,7 +19,26 @@ It needs the `phonedriver` binary (`npx -y phonedriver --version` fetches it; or
 
 ## How it works
 
-`connect()` opens the daemon's socket (a named pipe on Windows) and speaks its JSON-RPC protocol directly. When no daemon listens, the `phonedriver` binary starts one. The SDK needs phonedriver 0.2.0 or newer: with an older one `connect()` raises `VersionMismatch`. Each phone is a session of its own: it holds the device's lease until `close()` runs or your test process dies. Calls on one phone run one at a time. A call with no answer in `call_timeout` (300 s) raises `ServerError`; the daemon is still running it, so the next call waits behind it, and `close()` hangs up on both.
+`connect()` opens the daemon's socket (a named pipe on Windows) and speaks its JSON-RPC protocol directly. When no daemon listens, the `phonedriver` binary starts one. The SDK needs phonedriver 0.2.0 or newer: with an older one `connect()` raises `VersionMismatch`. Each phone is a session of its own: it holds the device's lease until `close()` runs or your test process dies. Calls on one phone run one at a time. `Phone(...)` alone does nothing until its first call or `with`; `connect()`, `with_phone()` and the pytest fixture connect at once.
+
+A call with no answer in `call_timeout` (300 s) raises `ServerError` and closes the connection, which tells the daemon to end the call. The next call opens a new session (`phone.session` changes) and, if the daemon still holds the device for the old one, waits for it within its own timeout. When the daemon goes away or is restarted, the next call reconnects the same way. A call that was already sent is never sent again.
+
+A daemon of another version is shut down and replaced only when it reports no other client and no device is leased by a session still at work. Otherwise `connect()` raises `VersionMismatch` and leaves it running: run `phonedriver daemon stop` when the others are done.
+
+## asyncio
+
+`AsyncPhone` has the same calls, arguments and replies, awaited. Each runs on a thread of the phone's own, so the event loop is never blocked; calls on one phone still run one at a time, in order.
+
+```python
+from phonedriver import async_phone
+
+async def test_signs_in() -> None:
+    async with async_phone("android:emulator-5554") as phone:
+        await phone.launch("com.example.app", restart=True)
+        await phone.tap("Sign in")
+```
+
+Cancelling a call (`asyncio.wait_for`, a task group) drops it if it has not started; a running one has its connection closed or its command stopped, and the next call carries on. `await async_connect(...)` and `await phone.close()` do the same without the block. `AsyncPhone(...)` alone does no I/O.
 
 ## The calls
 
@@ -40,24 +59,32 @@ The same names and arguments as the TypeScript SDK, in snake_case; an argument t
 | `wait(condition=, log=, notification=, vpn=, human=, app=, timeout_ms=)` | a text shows, `gone:<text>`, `settled`, a log line |
 | `check(target, equals=, as_=)` | a `Reading` (`label`, `value`); with `equals`, a different value raises `NotAsExpected` |
 | `screenshot(marks=, compare=, within=, unlabeled=, unexplained=)` | a `Screenshot` with `.png`, `.width`, `.height` and `.save(path)` |
-| `replay(file, save=, from_=, vars=, any_build=, screens=, as_=)` | run a saved steps file |
+| `replay(file, save=, from_=, vars=, any_build=, screens=, as_=)` | run a saved steps file; a `ReplayReply` with `.steps`, `.ms`, `.verified`, `.assertions`, `.latency` (the `within_ms` steps), `.arrived`, `.devices`. With `save=True`, write the session's steps to the file |
+| `matrix(file, locale=, theme=, font=, size=, tz=, clock=, network=, battery=, wifi=, time=, on=, text=, keep=, layout=, all=, out=, vars=)` | a saved run under every combination; `.runs`, `.findings`. A run that fails raises, with the report in `data` |
+| `store_shots(file, sizes=, locales=, on=, out=, vars=)` | the app store pictures at each `shot` step (`mark_shot` names one); `.shots`. A picture not taken at its size raises |
+| `diff_builds(file, old_build, new_build, runs=, on=, out=, vars=)` | one saved run on two builds; `.differs`, `.differences`, `.report`. A difference is an answer, not an error |
+| `bug(output=, last=, text=, md=)` | a bug report of the last calls; `.path`, `.steps_path`, or with `md` or `text` the report as `.text` |
+| `dev(artifact, path, vars=, hot_reload=, vm_service=, metro_port=, build=)` | one round of `phonedriver dev --once`: `.arrived`, `.changes`; a path that does not arrive raises |
 | `devices(boot=)`, `apps(action=, app=)`, `logs(...)` | `.devices[]`, `.apps[]`, and `.app`, `.output`, `.omitted`, `.crash` |
 | `shell(command, grep=, head=, settle=, secret=)` | `.exit`, `.stdout`, `.stderr`, `.timed_out`, `.ms`; a nonzero exit is not an error. The two streams are tidied, see below |
 | `batch(steps, autonomous=, expect=, timeout_ms=)` | steps such as `{"tool": "tap", "target": "Save"}`; the step that fails raises its own error with `data["step"]` |
-| `clear`, `record`, `checkpoint`, `rewind`, `fork`, `fork_list`, `fork_rm`, `release` | a field emptied, a recording, saved app states and copies of an emulator |
+| `record(action, path=, fps=, ripples=)` | `"start"` or `"stop"`; a `Recording` with `.path` and, once stopped, `.ms`, `.bytes`, `.frames`, `.width`, `.height`, `.steps`, `.steps_path` |
+| `fork(n=, stop=)`, `fork_list()`, `fork_rm(...)` | copies of an emulator or Simulator: `.of`, `.forks` |
+| `clear`, `checkpoint`, `rewind`, `release` | a field emptied, saved app states, the device let go |
 | `clipboard`, `files`, `setting`, `network`, `location`, `camera`, `env`, `demo` | the device's own controls, with the options of the command of the same name (`network`, `location` and `camera` are `sensor network`, `sensor location` and `sensor camera`) |
 | `where`, `perf`, `storage`, `drain`, `routes`, `expect`, `resume` | what the daemon measured or holds; `reply.data` is its object |
 | `call(name, args)` | a verb by name with the server's argument names, or any method of the daemon |
 | `assert_text(text, timeout_ms=)`, `assert_no_text(text)`, `assert_value(target, expected, timeout_ms=)`, `assert_screen(landmark, timeout_ms=)` | hold the screen to a condition; one that does not hold raises `AssertFailed` |
 | `assert_pixels(baseline, region=, tolerance=, update=)` | the screen against a baseline `.png` in the `cwd` of `connect`; `update=True` keeps one |
 | `assert_audit()`, `assert_net_clean()`, `assert_net_seen(request, timeout_ms=)` | no unnamed or faulty controls; no failed request; a request seen |
+| `assert_perf(jank=, slow_ui=, worst_ms=, mem_mb=, cpu=, threads=)`, `assert_storage(clean=, max_added=, no_secrets=)` | frame, memory and storage budgets |
 | `close()` | release the device and end the session |
 
 `shell` does not hand back raw bytes. ANSI codes, carriage returns and trailing blank lines are removed, a line is cut at 300 characters, and `head` (40 by default) caps the lines of `stdout` and `stderr` together, standard output first, one of them spent on the `stderr:` mark between them. `omitted` counts the lines `head` left out; `head=0` keeps every line.
 
 Calls that act also take `timeout_ms` and `no_settle`. Every result has `.text`, a short rendering for people and logs, and `.data`, the daemon's object. `AssertFailed` carries `data["kind"]`, `data["expected"]`, `data["actual"]` and `data["waited_ms"]`.
 
-`replay`, `launch` with `path` or `vars`, `assert_pixels` and `screenshot(compare=True)` run the binary in the same session; a failure is typed by its exit code.
+`replay`, `matrix`, `store_shots`, `diff_builds`, `bug`, `dev`, `assert_pixels`, `launch` with `path` or `vars` and `screenshot(compare=True)` run the binary in the same session; a failure is typed by its exit code. `call_timeout` covers them too, and each takes a `call_timeout` of its own for a long run: a command past it is stopped. `replay` with `as_`, and `matrix`, `diff_builds` or `store_shots` with `on`, name their devices themselves, so the phone's device is not passed.
 
 ## Refusals are typed
 
@@ -102,4 +129,4 @@ mypy        # strict
 pytest      # unit tests against a fake daemon (needs node)
 ```
 
-Not published: no version is on PyPI. There is no async API yet.
+Not published: no version is on PyPI.

@@ -37,7 +37,7 @@ _STEP_KEYS = {
     "launch": ("app", "url", "restart", "grant"),
     "wait": ("condition", "vpn", "log", "notification", "human", "app", "timeout_ms"),
     "check": ("target", "equals", "as"),
-    "assert": ("that", "target", "text", "equals", "timeout_ms"),
+    "assert": ("that", "target", "text", "equals", "timeout_ms", "jank", "slow_ui", "worst_ms", "mem_mb", "cpu", "threads", "clean", "max_added", "no_secrets"),
     "set": ("fields",),
 }
 
@@ -342,7 +342,9 @@ def _calls(verb: str, a: Args, at: Context) -> List[Call]:
         return [("screenshot", _compact({"inline": True, **_pick(a, "marks", "unlabeled", "unexplained"), "within": _maybe_target(a.get("within"))}))]
     if verb == "record":
         path = a.get("path")
-        return [("record", _compact({"action": a.get("record"), "path": None if path is None else os.path.join(at.cwd, path)}))]
+        return [("record", _compact({"action": a.get("record"), "path": None if path is None else os.path.join(at.cwd, path), **_pick(a, "fps", "ripples")}))]
+    if verb == "mark_shot":
+        return [("mark", _pick(a, "name"))]
     if verb == "logs":
         return [("logs", _compact({**_pick(a, "app", "grep", "head", "net", "failed"), "since_s": a.get("since")}))]
     if verb == "shell":

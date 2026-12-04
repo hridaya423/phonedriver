@@ -15,11 +15,17 @@ await phone.check("Welcome", { equals: "Ada" });
 await phone.close();
 ```
 
-It needs the `phonedriver` binary (`npx -y phonedriver --version` fetches it; or pass `bin`, or set `PHONEDRIVER_BIN`) and Node 18 or later. It has no runtime dependencies.
+It needs the `phonedriver` binary (`npx -y phonedriver --version` fetches it; or pass `bin`, or set `PHONEDRIVER_BIN`) and Node 18 or later. It has no runtime dependencies. The npm package `phonedriver` is the binary's launcher; this library is `phonedriver-sdk`.
+
+It ships ES modules (`dist/esm`) and CommonJS (`dist/cjs`), each with its own types, so `import` works in ESM and TypeScript projects and `require("phonedriver-sdk")` works in Jest as React Native and Detox projects set it up.
 
 ## How it works
 
-`connect()` opens the daemon's socket (a named pipe on Windows) and speaks its JSON-RPC protocol directly. When no daemon listens, the `phonedriver` binary starts one. The SDK needs phonedriver 0.2.0 or newer: with an older one `connect()` raises `VersionMismatch`. Each phone is a session of its own: it holds the device's lease until `close()` runs or your test process dies. Calls on one phone run one at a time. A call with no answer in `callTimeoutMs` (300 s) throws `ServerError`; the daemon is still running it, so the next call waits behind it, and `close()` hangs up on both.
+`connect()` opens the daemon's socket (a named pipe on Windows) and speaks its JSON-RPC protocol directly. When no daemon listens, the `phonedriver` binary starts one. The SDK needs phonedriver 0.2.0 or newer: with an older one `connect()` raises `VersionMismatch`. Each phone is a session of its own: it holds the device's lease until `close()` runs or your test process dies. Calls on one phone run one at a time.
+
+A call with no answer in `callTimeoutMs` (300 s) throws `ServerError` and closes the connection, which tells the daemon to end the call. The next call opens a new session (`phone.session` changes) and, if the daemon still holds the device for the old one, waits for it within its own timeout. When the daemon goes away or is restarted, the next call reconnects the same way. A call that was already sent is never sent again.
+
+A daemon of another version is shut down and replaced only when it reports no other client and no device is leased by a session still at work. Otherwise `connect()` throws `VersionMismatch` and leaves it running: run `phonedriver daemon stop` when the others are done.
 
 ## The calls
 
@@ -38,24 +44,32 @@ It needs the `phonedriver` binary (`npx -y phonedriver --version` fetches it; or
 | `wait(condition?, {log, notification, vpn, human, app, timeoutMs})` | a text shows, `gone:<text>`, `settled`, a log line |
 | `check(target, {equals, as})` | a `Reading` (`label`, `value`); with `equals`, a different value throws `NotAsExpected` |
 | `screenshot({marks, compare, within, unlabeled, unexplained})` | a `Screenshot` with `.png`, `.width`, `.height` and `await .save(path)` |
-| `replay(file, {save, from, vars, anyBuild, screens, as})` | run a saved steps file |
+| `replay(file, {save, from, vars, anyBuild, screens, as})` | run a saved steps file; a `ReplayReply` with `.steps`, `.ms`, `.verified`, `.assertions[]`, `.latency[]` (the `within_ms` steps), `.arrived`, `.devices`. With `save: true`, write the session's steps to the file |
+| `matrix(file, {locale, theme, font, size, tz, clock, network, battery, wifi, time, on, text, keep, layout, all, out, vars})` | a saved run under every combination; `.runs`, `.findings[]`. A run that fails throws, with the report in `data` |
+| `storeShots(file, {sizes, locales, on, out, vars})` | the app store pictures at each `shot` step (`markShot` names one); `.shots[]`. A picture not taken at its size throws |
+| `diffBuilds(file, oldBuild, newBuild, {runs, on, out, vars})` | one saved run on two builds; `.differs`, `.differences[]`, `.report`. A difference is an answer, not an error |
+| `bug({output, last, text, md})` | a bug report of the last calls; `.path`, `.stepsPath`, or with `md` or `text` the report as `.text` |
+| `dev(artifact, path, {vars, hotReload, vmService, metroPort, build})` | one round of `phonedriver dev --once`: `.arrived`, `.changes[]`; a path that does not arrive throws |
 | `devices({boot})`, `apps({action, app})`, `logs(...)` | `.devices[]`, `.apps[]`, and `.app`, `.output`, `.omitted`, `.crash` |
 | `shell(command, {grep, head, settle, secret})` | `.exit`, `.stdout`, `.stderr`, `.timedOut`, `.ms`; a nonzero exit is not an error. The two streams are tidied, see below |
 | `batch(steps, {autonomous, expect, timeoutMs})` | steps such as `{tool: "tap", target: "Save"}`; the step that fails throws its own error with `data.step` |
-| `clear`, `record`, `checkpoint`, `rewind`, `fork`, `forkList`, `forkRm`, `release` | a field emptied, a recording, saved app states and copies of an emulator |
+| `record(action, {path, fps, ripples})` | `"start"` or `"stop"`; a `Recording` with `.path` and, once stopped, `.ms`, `.bytes`, `.frames`, `.width`, `.height`, `.steps`, `.stepsPath` |
+| `fork({n, stop})`, `forkList()`, `forkRm(...)` | copies of an emulator or Simulator: `.of`, `.forks[]` |
+| `clear`, `checkpoint`, `rewind`, `release` | a field emptied, saved app states, the device let go |
 | `clipboard`, `files`, `setting`, `network`, `location`, `camera`, `env`, `demo` | the device's own controls, with the options of the command of the same name (`network`, `location` and `camera` are `sensor network`, `sensor location` and `sensor camera`) |
 | `where`, `perf`, `storage`, `drain`, `routes`, `expect`, `resume` | what the daemon measured or holds; `reply.data` is its object |
 | `call(name, args)` | a verb by name with the server's argument names, or any method of the daemon |
 | `assertText(text, {timeoutMs})`, `assertNoText(text)`, `assertValue(target, expected, {timeoutMs})`, `assertScreen(landmark, {timeoutMs})` | hold the screen to a condition; one that does not hold throws `AssertFailed` |
 | `assertPixels(baseline, {region, tolerance, update})` | the screen against a baseline `.png` in the `cwd` of `connect`; `update: true` keeps one |
 | `assertAudit()`, `assertNetClean()`, `assertNetSeen(request, {timeoutMs})` | no unnamed or faulty controls; no failed request; a request seen |
+| `assertPerf({jank, slowUi, worstMs, memMb, cpu, threads})`, `assertStorage({clean, maxAdded, noSecrets})` | frame, memory and storage budgets |
 | `close()` | release the device and end the session |
 
 `shell` does not hand back raw bytes. ANSI codes, carriage returns and trailing blank lines are removed, a line is cut at 300 characters, and `head` (40 by default) caps the lines of `stdout` and `stderr` together, standard output first, one of them spent on the `stderr:` mark between them. `omitted` counts the lines `head` left out; `head: 0` keeps every line.
 
 Calls that act also take `timeoutMs` and `noSettle`. Every result has `.text`, a short rendering for people and logs, and `.data`, the daemon's object. `AssertFailed` carries `data.kind`, `data.expected`, `data.actual` and `data.waited_ms`.
 
-`replay`, `launch` with `path` or `vars`, `assertPixels` and `screenshot({compare: true})` run the binary in the same session; a failure is typed by its exit code.
+`replay`, `matrix`, `storeShots`, `diffBuilds`, `bug`, `dev`, `assertPixels`, `launch` with `path` or `vars` and `screenshot({compare: true})` run the binary in the same session; a failure is typed by its exit code. `callTimeoutMs` covers them too, and each takes a `callTimeoutMs` of its own for a long run: a command past it is stopped. `replay` with `as`, and `matrix`, `diffBuilds` or `storeShots` with `on`, name their devices themselves, so the phone's device is not passed.
 
 ## Refusals are typed
 

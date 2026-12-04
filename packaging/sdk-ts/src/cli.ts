@@ -15,6 +15,8 @@ export interface Ran {
   stderr: string;
 }
 
+const KILL_MS = 2000;
+
 export function run(bin: Binary, args: string[], timeoutMs: number): Promise<Ran> {
   const [command, ...lead] = bin.command as [string, ...string[]];
   return new Promise((resolve, reject) => {
@@ -22,7 +24,14 @@ export function run(bin: Binary, args: string[], timeoutMs: number): Promise<Ran
     const ran: Ran = { code: null, stdout: "", stderr: "" };
     child.stdout!.setEncoding("utf8").on("data", (chunk: string) => (ran.stdout += chunk));
     child.stderr!.setEncoding("utf8").on("data", (chunk: string) => (ran.stderr += chunk));
-    const timer = setTimeout(() => child.kill(), timeoutMs);
+    const timer = setTimeout(() => {
+      child.kill();
+      setTimeout(() => child.kill("SIGKILL"), KILL_MS).unref();
+      // A process the command started may hold the pipes open after it is gone.
+      child.stdout!.destroy();
+      child.stderr!.destroy();
+      reject(new ServerError(`${args[0]} did not end in ${timeoutMs} ms, and its process was stopped`));
+    }, timeoutMs);
     child.once("error", (e: NodeJS.ErrnoException) => {
       clearTimeout(timer);
       reject(new ServerError(e.code === "ENOENT" ? `${command} was not found: install phonedriver or pass \`bin\` (or set PHONEDRIVER_BIN)` : `could not run ${command}: ${e.message}`));
@@ -44,7 +53,9 @@ export function failure(ran: Ran): PhonedriverError {
   let data: Record<string, unknown> = {};
   if (kind === "assert_failed") {
     try {
-      data = JSON.parse(ran.stdout).assertions[0];
+      const all = JSON.parse(ran.stdout).assertions;
+      data = { ...(all.find((a: { ok?: boolean }) => a.ok !== true) ?? all[0]) };
+      if (all.length > 1) data.assertions = all;
     } catch {}
   }
   const reason = after("error: ") ?? (ran.stderr.trim() || `phonedriver ended with ${ran.code === null ? "no exit code" : `code ${ran.code}`}`);

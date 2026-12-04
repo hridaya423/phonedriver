@@ -1,0 +1,33 @@
+{
+ "about": "The daemon's socket path (a named pipe on Windows) for an environment, as crates/cli/src/daemon/socket.rs computes it. `env` is the whole environment. Both SDKs' tests hold to every case on every OS.",
+ "cases": [
+  {"platform": "unix", "name": "PHONEDRIVER_SOCKET wins over everything", "env": {"PHONEDRIVER_SOCKET": "/x/y.sock", "PHONEDRIVER_HOME": "/pd", "XDG_RUNTIME_DIR": "/run/user/1", "HOME": "/home/ada"}, "path": "/x/y.sock"},
+  {"platform": "unix", "name": "an empty PHONEDRIVER_SOCKET is still taken", "env": {"PHONEDRIVER_SOCKET": "", "HOME": "/home/ada"}, "path": ""},
+  {"platform": "unix", "name": "HOME", "env": {"HOME": "/home/ada"}, "path": "/home/ada/.phonedriver/run/daemon.sock"},
+  {"platform": "unix", "name": "HOME with a trailing slash", "env": {"HOME": "/home/ada/"}, "path": "/home/ada/.phonedriver/run/daemon.sock"},
+  {"platform": "unix", "name": "USERPROFILE when there is no HOME", "env": {"USERPROFILE": "/profiles/ada"}, "path": "/profiles/ada/.phonedriver/run/daemon.sock"},
+  {"platform": "unix", "name": "neither HOME nor USERPROFILE", "env": {}, "path": "./.phonedriver/run/daemon.sock"},
+  {"platform": "unix", "name": "XDG_RUNTIME_DIR", "env": {"HOME": "/home/ada", "XDG_RUNTIME_DIR": "/run/user/1000"}, "path": "/run/user/1000/phonedriver/daemon.sock"},
+  {"platform": "unix", "name": "XDG_RUNTIME_DIR with a trailing slash", "env": {"XDG_RUNTIME_DIR": "/run/user/1000/"}, "path": "/run/user/1000/phonedriver/daemon.sock"},
+  {"platform": "unix", "name": "an empty XDG_RUNTIME_DIR is relative", "env": {"HOME": "/home/ada", "XDG_RUNTIME_DIR": ""}, "path": "phonedriver/daemon.sock"},
+  {"platform": "unix", "name": "a long XDG_RUNTIME_DIR is not shortened", "env": {"XDG_RUNTIME_DIR": "/run/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}, "path": "/run/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/phonedriver/daemon.sock"},
+  {"platform": "unix", "name": "PHONEDRIVER_HOME beats XDG_RUNTIME_DIR", "env": {"PHONEDRIVER_HOME": "/pd", "XDG_RUNTIME_DIR": "/run/user/1000"}, "path": "/pd/run/daemon.sock"},
+  {"platform": "unix", "name": "an empty PHONEDRIVER_HOME is relative", "env": {"PHONEDRIVER_HOME": "", "XDG_RUNTIME_DIR": "/run/user/1000"}, "path": "run/daemon.sock"},
+  {"platform": "unix", "name": "a path of exactly 100 bytes is kept", "env": {"PHONEDRIVER_HOME": "/hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh", "USER": "ada", "TMPDIR": "/tmp/t"}, "path": "/hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh/run/daemon.sock"},
+  {"platform": "unix", "name": "a path of 101 bytes moves under TMPDIR", "env": {"PHONEDRIVER_HOME": "/hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh", "USER": "ada", "TMPDIR": "/tmp/t"}, "path": "/tmp/t/phonedriver-59e656daa41ccfe9/daemon.sock"},
+  {"platform": "unix", "name": "macOS: a long home moves under a long TMPDIR that still fits", "env": {"PHONEDRIVER_HOME": "/Users/ada/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/deep/", "USER": "ada", "TMPDIR": "/var/folders/ab/cdefghijklmnopqrstuvwxyz0123456789/T/"}, "path": "/var/folders/ab/cdefghijklmnopqrstuvwxyz0123456789/T/phonedriver-0405b8dafce125a8/daemon.sock"},
+  {"platform": "unix", "name": "macOS: a long HOME moves under TMPDIR", "env": {"HOME": "/Users/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "USER": "ada", "TMPDIR": "/var/folders/ab/cdefghijklmnopqrstuvwxyz0123456789/T/"}, "path": "/var/folders/ab/cdefghijklmnopqrstuvwxyz0123456789/T/phonedriver-a9b7ba2659cd0455/daemon.sock"},
+  {"platform": "unix", "name": "no TMPDIR means /tmp", "env": {"PHONEDRIVER_HOME": "/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "USER": "ada"}, "path": "/tmp/phonedriver-a4470c0d3b1ac0a9/daemon.sock"},
+  {"platform": "unix", "name": "no USER hashes an empty name", "env": {"PHONEDRIVER_HOME": "/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}, "path": "/tmp/phonedriver-7c7688f0a6f2615b/daemon.sock"},
+  {"platform": "unix", "name": "a TMPDIR too long falls back to /tmp", "env": {"PHONEDRIVER_HOME": "/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "USER": "ada", "TMPDIR": "/tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt"}, "path": "/tmp/phonedriver-a4470c0d3b1ac0a9/daemon.sock"},
+  {"platform": "unix", "name": "bytes are counted, not characters", "env": {"PHONEDRIVER_HOME": "/home/ééééééééééééééééééééééééééééééééééééééééééééé", "USER": "zoë", "TMPDIR": "/tmp"}, "path": "/tmp/phonedriver-2aa620cfecf16a9c/daemon.sock"},
+  {"platform": "win32", "name": "PHONEDRIVER_SOCKET wins on Windows", "env": {"PHONEDRIVER_SOCKET": "\\\\.\\pipe\\mine", "PHONEDRIVER_HOME": "C:\\pd", "USERNAME": "ada"}, "path": "\\\\.\\pipe\\mine"},
+  {"platform": "win32", "name": "the pipe of a user", "env": {"USERNAME": "ada"}, "path": "\\\\.\\pipe\\phonedriver-ada"},
+  {"platform": "win32", "name": "no USERNAME", "env": {}, "path": "\\\\.\\pipe\\phonedriver-user"},
+  {"platform": "win32", "name": "XDG_RUNTIME_DIR and HOME are not read on Windows", "env": {"USERNAME": "ada", "XDG_RUNTIME_DIR": "/run/user/1", "HOME": "C:\\Users\\ada"}, "path": "\\\\.\\pipe\\phonedriver-ada"},
+  {"platform": "win32", "name": "PHONEDRIVER_HOME scopes the pipe", "env": {"USERNAME": "ada", "PHONEDRIVER_HOME": "C:\\pd"}, "path": "\\\\.\\pipe\\phonedriver-ada-49ff49d41"},
+  {"platform": "win32", "name": "an empty PHONEDRIVER_HOME still scopes the pipe", "env": {"USERNAME": "ada", "PHONEDRIVER_HOME": ""}, "path": "\\\\.\\pipe\\phonedriver-ada-0"},
+  {"platform": "win32", "name": "a long PHONEDRIVER_HOME wraps the fold around 64 bits", "env": {"USERNAME": "ada", "PHONEDRIVER_HOME": "C:\\Users\\ada\\AppData\\Local\\Temp\\nested\\nested\\nested\\nested\\nested\\nested\\nested\\nested\\nested\\nested\\nested\\nested\\"}, "path": "\\\\.\\pipe\\phonedriver-ada-794a4ccb088ef783"},
+  {"platform": "win32", "name": "the fold runs over UTF-8 bytes", "env": {"USERNAME": "Zoë", "PHONEDRIVER_HOME": "D:\\téléphones\\電話 📱"}, "path": "\\\\.\\pipe\\phonedriver-Zoë-e1899bfec6945ce9"}
+ ]
+}

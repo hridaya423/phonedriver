@@ -6,9 +6,9 @@ import re
 import secrets
 import threading
 import time
-from typing import Any, Callable, Dict, Optional, Set
+from typing import Any, Callable, Dict, Optional, Set, TypeVar
 
-from ._cli import Binary
+from ._cli import Binary, cancelled
 from ._errors import PhonedriverError, ServerError
 from ._generated import ERROR_CLASSES, ERROR_CODES
 from ._socket import Stream, socket_path
@@ -47,43 +47,67 @@ class _Refused(Exception):
 
 
 class _Connection:
-    def __init__(self, stream: Stream) -> None:
+    def __init__(self, stream: Stream, cancel: Callable[[], bool]) -> None:
         self._stream: Optional[Stream] = stream
+        self._cancel = cancel
         self._buffer = bytearray()
         self._next = 1
         self._gone = ServerError("this phone is closed")
-        self.overdue: Set[int] = set()
-        """Calls still running at the daemon, which runs the calls of a connection one at a time."""
+        self._busy = False
+
+    @property
+    def alive(self) -> bool:
+        if self._stream is None:
+            return False
+        if self._stream.alive():
+            return True
+        self.hang_up("the daemon closed the connection")
+        return False
+
+    def abort(self) -> None:
+        """From another thread: ends the call in flight, and the connection with it."""
+        stream = self._stream
+        if self._busy and stream is not None:
+            stream.abort()
 
     def request(self, method: str, params: Dict[str, Any], timeout: float) -> Any:
         if self._stream is None:
             raise self._gone
+        self._busy = True
+        try:
+            if self._cancel():
+                raise cancelled()
+            return self._answer(method, params, timeout)
+        except (_Refused, PhonedriverError):
+            raise
+        except BaseException:
+            self.hang_up("the call was interrupted")
+            raise
+        finally:
+            self._busy = False
+
+    def _answer(self, method: str, params: Dict[str, Any], timeout: float) -> Any:
+        assert self._stream is not None
         ident = self._next
         self._next += 1
         deadline = time.monotonic() + timeout
         line = json.dumps({"jsonrpc": "2.0", "id": ident, "method": method, "params": params}) + "\n"
         try:
             self._stream.send(line.encode("utf-8"), deadline)
+            while True:
+                answer = self._line(deadline)
+                if answer.get("id") != ident:
+                    continue
+                if "error" in answer:
+                    raise _Refused(answer["error"])
+                return answer.get("result")
         except TimeoutError:
-            self.hang_up(f"{method} could not be sent in {timeout:g} s")
+            # The daemon runs a connection's calls one at a time, and hanging up is how it is told to stop one.
+            self.hang_up(f"{method} got no answer in {timeout:g} s; the connection was closed, and the next call opens a new session")
             raise self._gone from None
         except OSError as e:
             self.hang_up(f"lost the daemon: {e.strerror or e}")
             raise self._gone from None
-        while True:
-            try:
-                answer = self._line(deadline)
-            except TimeoutError:
-                self.overdue.add(ident)
-                raise ServerError(f"{method} got no answer in {timeout:g} s") from None
-            if not isinstance(answer.get("id"), int):
-                continue
-            if answer["id"] != ident:
-                self.overdue.discard(answer["id"])
-                continue
-            if "error" in answer:
-                raise _Refused(answer["error"])
-            return answer.get("result")
 
     def _line(self, deadline: float) -> Dict[str, Any]:
         searched = 0
@@ -100,13 +124,7 @@ class _Connection:
                 return message
             searched = len(self._buffer)
             assert self._stream is not None
-            try:
-                chunk = self._stream.receive(deadline)
-            except TimeoutError:
-                raise
-            except OSError as e:
-                self.hang_up(f"lost the daemon: {e.strerror or e}")
-                raise self._gone from None
+            chunk = self._stream.receive(deadline)
             if not chunk:
                 self.hang_up("the daemon closed the connection")
                 raise self._gone
@@ -150,7 +168,7 @@ def _too_old(installed: Optional[str], refused: Optional[Dict[str, Any]] = None)
 
 def _start_daemon(binary: Binary, session: str) -> None:
     env = {k: v for k, v in binary.env.items() if k != "PHONEDRIVER_DEVICE"}
-    ran = Binary(binary.command, env, binary.cwd).run(["expect", "--session", session], _START_TIMEOUT)
+    ran = binary.run(["expect", "--session", session], _START_TIMEOUT, env)
     if ran.returncode == 0:
         return
     # phonedriver 0.1 has no `expect`, so an old binary fails here before it can be greeted.
@@ -171,7 +189,7 @@ def _gone(path: str) -> None:
         time.sleep(0.02)
 
 
-def _join(path: str, binary: Binary, session: str) -> _Connection:
+def _join(path: str, binary: Binary, session: str) -> Stream:
     stream = _listening(path)
     if stream is None:
         _start_daemon(binary, session)
@@ -180,74 +198,173 @@ def _join(path: str, binary: Binary, session: str) -> _Connection:
             if time.monotonic() >= deadline:
                 raise ServerError(f"the daemon was started and nothing listens at {path}")
             time.sleep(0.02)
-    return _Connection(stream)
+    return stream
+
+
+# Shutting a daemon down ends every session it holds. It is shut down only when it says no other client is connected
+# and no device is leased by a session still at work, such as a command line's between two of its commands.
+def _unused(connection: _Connection, session: str, refused: Dict[str, Any]) -> bool:
+    if (refused.get("data") or {}).get("others") != 0:
+        return False
+    try:
+        listed = connection.request("devices", {"session": session}, _START_TIMEOUT)
+    except (_Refused, PhonedriverError):
+        return False
+    return isinstance(listed, list) and not any(d.get("lease_live") for d in listed)
+
+
+def _new_session() -> str:
+    return f"sdk-{os.getpid()}-{secrets.token_hex(4)}"
+
+
+T = TypeVar("T")
 
 
 class Session:
-    """One session of the daemon over its socket. Calls run one at a time, as the phone is one shared screen."""
+    """One session of the daemon over its socket. Calls run one at a time, as the phone is one shared screen.
+
+    It connects at the first call. A call that times out, or a daemon that goes away, ends the connection; the next
+    call opens a new session. A call that was sent is never sent again.
+    """
 
     def __init__(self, binary: Binary, app_scope: str, call_timeout: float) -> None:
-        self.id = f"sdk-{os.getpid()}-{secrets.token_hex(4)}"
-        self._call_timeout = call_timeout
+        self.id = _new_session()
+        self.call_timeout = call_timeout
+        self._binary = binary
+        self._app_scope = app_scope
+        self._path = socket_path(binary.env)
         self._lock = threading.Lock()
         self._closed = False
-        path = socket_path(binary.env)
-        timeout = max(call_timeout, _START_TIMEOUT)
-        connection = _join(path, binary, self.id)
-        greet: Callable[[str], Any] = lambda version: connection.request(
-            "hello", {"version": version, "client": "sdk", "progress": False, "session": self.id, "app_scope": app_scope}, timeout
-        )
+        self._former: Set[str] = set()
+        self._connection: Optional[_Connection] = None
+        self._greeting: Optional[_Connection] = None
+
+    def _cancel(self) -> bool:
+        return self._binary.cancelled.is_set()
+
+    def follow(self, token: threading.Event) -> None:
+        """The calls from here on end when `token` is set and `abort` is called with it."""
+        self._binary.cancelled = token
+
+    def abort(self, token: threading.Event) -> None:
+        """From another thread: ends the call that follows `token`."""
+        token.set()
+        if self._binary.cancelled is token:
+            for connection in (self._greeting, self._connection):
+                if connection is not None:
+                    connection.abort()
+
+    def _dial(self, session: str) -> _Connection:
+        self._greeting = _Connection(_join(self._path, self._binary, session), self._cancel)
+        return self._greeting
+
+    def _greet(self, session: str) -> _Connection:
+        timeout = max(self.call_timeout, _START_TIMEOUT)
+        connection = self._dial(session)
+
+        def hello(version: str) -> None:
+            params = {"version": version, "client": "sdk", "progress": False, "session": session, "app_scope": self._app_scope}
+            connection.request("hello", params, timeout)
+
         try:
             try:
-                greet(VERSION)
+                hello(VERSION)
             except _Refused as e:
                 if e.error.get("code") != _VERSION_MISMATCH:
                     raise
-                installed = _installed_version(binary)
+                installed = _installed_version(self._binary)
                 if installed is None or not _speaks(installed):
                     raise _too_old(installed, e.error)
                 try:
-                    greet(installed)
+                    hello(installed)
                 except _Refused as again:
-                    if again.error.get("code") != _VERSION_MISMATCH or (again.error.get("data") or {}).get("others", 0) > 0:
+                    if again.error.get("code") != _VERSION_MISMATCH:
                         raise
+                    if not _unused(connection, session, again.error):
+                        hint = (
+                            "Another client or a live session may be using this daemon, so the SDK left it running. "
+                            "When they are done, run `phonedriver daemon stop`, then connect again."
+                        )
+                        raise _Refused({**again.error, "data": {**(again.error.get("data") or {}), "hint": hint}}) from None
                     try:
-                        connection.request("shutdown", {"session": self.id}, _READY_WAIT)
+                        connection.request("shutdown", {"session": session}, _READY_WAIT)
                     except (_Refused, ServerError):
                         pass
                     connection.hang_up("restarting the daemon")
-                    _gone(path)
-                    connection = _join(path, binary, self.id)
-                    greet(installed)
+                    _gone(self._path)
+                    connection = self._dial(session)
+                    hello(installed)
         except _Refused as e:
             connection.hang_up("the session did not open")
             raise refusal(e.error) from None
         except BaseException:
             connection.hang_up("the session did not open")
             raise
-        self._connection = connection
+        finally:
+            self._greeting = None
+        return connection
 
-    def request(self, method: str, params: Dict[str, Any]) -> Any:
+    def _connected(self) -> _Connection:
+        if self._cancel():
+            raise cancelled()
+        current = self._connection
+        if current is not None and current.alive:
+            return current
+        session = self.id
+        if current is not None:
+            self._former.add(self.id)
+            session = _new_session()
+        self._connection = self._greet(session)
+        self.id = session
+        return self._connection
+
+    def held_by_former(self, error: PhonedriverError) -> bool:
+        """The device is held by a session of this phone that was hung up on."""
+        return any(f"leased by session {former}" in error.reason for former in self._former)
+
+    def exclusive(self, timeout: float, work: Callable[[_Connection], T]) -> T:
+        """Runs `work` after the calls before it, on a live connection."""
         with self._lock:
             if self._closed:
                 raise ServerError("this phone is closed")
-            return self._send(method, params, self._call_timeout)
+            deadline = time.monotonic() + timeout
+            while True:
+                connection = self._connected()
+                try:
+                    return work(connection)
+                except PhonedriverError as e:
+                    # The daemon lets a session's devices go only once the call it was hung up on has ended.
+                    if not self.held_by_former(e) or time.monotonic() >= deadline:
+                        raise
+                    if self._binary.cancelled.wait(0.1):
+                        raise cancelled() from None
 
-    def _send(self, method: str, params: Dict[str, Any], timeout: float) -> Any:
-        try:
-            return self._connection.request(method, {**params, "session": self.id}, timeout)
-        except _Refused as e:
-            raise refusal(e.error) from None
+    def open(self) -> None:
+        self.exclusive(self.call_timeout, lambda _: None)
+
+    def request(self, method: str, params: Dict[str, Any], timeout: Optional[float] = None) -> Any:
+        limit = self.call_timeout if timeout is None else timeout
+
+        def send(connection: _Connection) -> Any:
+            try:
+                return connection.request(method, {**params, "session": self.id}, limit)
+            except _Refused as e:
+                raise refusal(e.error) from None
+
+        return self.exclusive(limit, send)
 
     def close(self) -> None:
-        """Releases the session's leases and hangs up. With a call still running, hanging up alone ends the session."""
+        """Releases the session's leases and hangs up."""
         with self._lock:
             if self._closed:
                 return
             self._closed = True
-            if not self._connection.overdue:
+            connection = self._connection
+            if connection is None:
+                return
+            if connection.alive:
                 try:
-                    self._send("release", {}, min(self._call_timeout, _RELEASE_TIMEOUT))
-                except PhonedriverError:
+                    connection.request("release", {"session": self.id}, min(self.call_timeout, _RELEASE_TIMEOUT))
+                except (_Refused, PhonedriverError):
                     pass
-            self._connection.hang_up("this phone is closed")
+            connection.hang_up("this phone is closed")

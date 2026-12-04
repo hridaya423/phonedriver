@@ -147,7 +147,7 @@ const STEP_KEYS: Readonly<Record<string, string[]>> = {
   launch: ["app", "url", "restart", "grant"],
   wait: ["condition", "vpn", "log", "notification", "human", "app", "timeout_ms"],
   check: ["target", "equals", "as"],
-  assert: ["that", "target", "text", "equals", "timeout_ms"],
+  assert: ["that", "target", "text", "equals", "timeout_ms", "jank", "slow_ui", "worst_ms", "mem_mb", "cpu", "threads", "clean", "max_added", "no_secrets"],
   set: ["fields"],
 };
 
@@ -252,7 +252,9 @@ function calls(verb: string, a: Args, at: Context): Call[] {
     case "assert_screen":
     case "assert_audit":
     case "assert_net_clean":
-    case "assert_net_seen": {
+    case "assert_net_seen":
+    case "assert_perf":
+    case "assert_storage": {
       const that = verb.slice(7).replace(/_/g, "-");
       return [["assert", assertParams({ that, ...a })]];
     }
@@ -265,7 +267,9 @@ function calls(verb: string, a: Args, at: Context): Call[] {
     case "screenshot":
       return [["screenshot", compact({ inline: true, ...pick(a, "marks", "unlabeled", "unexplained"), within: maybeTarget(a.within) })]];
     case "record":
-      return [["record", compact({ action: a.record, path: a.path == null ? undefined : resolve(at.cwd, a.path) })]];
+      return [["record", compact({ action: a.record, path: a.path == null ? undefined : resolve(at.cwd, a.path), ...pick(a, "fps", "ripples") })]];
+    case "mark_shot":
+      return asIs("mark", "name");
     case "logs":
       return [["logs", compact({ ...pick(a, "app", "grep", "head", "net", "failed"), since_s: a.since })]];
     case "shell":
