@@ -105,6 +105,7 @@ fn copy(input: &Path, output: &Path, spec: &Composition) -> io::Result<Composed>
     }
 
     let mut held: Option<Frame> = None;
+    let mut canvas: Option<Frame> = None;
     let mut coming = pictures.next()?;
     let mut given = 0;
     let mut drawn = vec![false; spec.taps.len()];
@@ -121,7 +122,9 @@ fn copy(input: &Path, output: &Path, spec: &Composition) -> io::Result<Composed>
                 if frame.width < width || frame.height < height {
                     return Err(other("the recording changes size"));
                 }
-                held = Some(frame.cropped(width, height));
+                if let Some(old) = held.replace(frame.cropped(width, height)) {
+                    pictures.decoder.recycle(old);
+                }
                 fresh = true;
             }
             coming = pictures.next()?;
@@ -130,21 +133,29 @@ fn copy(input: &Path, output: &Path, spec: &Composition) -> io::Result<Composed>
             return Err(other("no picture of the recording could be decoded"));
         };
         given += u32::from(fresh);
-        let mut painted: Option<Frame> = None;
+        let mut painted = false;
         for (i, tap) in spec.taps.iter().enumerate() {
             let since = match now.checked_sub(tap.at_ms * 1000) {
                 Some(since) if since < RIPPLE_US => since,
                 _ => continue,
             };
+            let on = canvas.get_or_insert_with(|| frame.clone());
+            if !painted {
+                on.copy_from(frame);
+                painted = true;
+            }
             ripple(
-                painted.get_or_insert_with(|| frame.clone()),
+                on,
                 (tap.x * unit, tap.y * unit),
                 unit,
                 since as f32 / RIPPLE_US as f32,
             );
             drawn[i] = true;
         }
-        let shown = painted.as_ref().unwrap_or(frame);
+        let shown = match &canvas {
+            Some(on) if painted => on,
+            _ => frame,
+        };
         let (w, h) = (width as usize, height as usize);
         let planes = YUVSlices::new((&shown.y, &shown.u, &shown.v), (w, h), (w, w / 2, w / 2));
         let encoded = encoder.encode(&planes).map_err(other)?;

@@ -37,7 +37,9 @@
 //                                                          modifiers 1 Shift and 2 Command held around them. The
 //                                                          reply never repeats what was typed. A hardware keyboard
 //                                                          is attached for them and detached after, so the software
-//                                                          keyboard shows again.
+//                                                          keyboard shows again; with "hold":true it stays attached
+//                                                          for the next keys.
+//   {"op":"release_keys"}                                  {}: detaches a keyboard "hold" left attached.
 //   {"op":"set_value","app":bundle id,"frame":[x,y,w,h],   {"took": whether the value was set}: a text field's value
 //     "value":..,"identifier","label","secure"}            on that app's own element (the last three as it was read).
 //                                                          "untold": the element is one whose app a set does not tell.
@@ -636,23 +638,38 @@ static NSString *PUHardwareKeyboard(BOOL attached)
 // Seen on an iOS 26.5 Simulator: with no hardware keyboard attached the keys arrived and Shift and Command were
 // ignored (`Gary@Mail` came as `gary2mail`); with one attached the software keyboard went away, and the first Shift
 // after attaching it was dropped, so a bare Shift goes first.
-static NSDictionary *PUKeys(NSArray *keys)
+static BOOL PUKeyboardHeld;
+
+static NSDictionary *PUReleaseKeys(void)
+{
+    if (PUKeyboardHeld) {
+        PUKeyboardHeld = NO;
+        usleep(PUDetachWait);
+        PUHardwareKeyboard(NO);
+    }
+    return @{@"ok": @YES};
+}
+
+static NSDictionary *PUKeys(NSArray *keys, BOOL hold)
 {
     if (!PUKeyboard) {
         return @{@"ok": @NO, @"no_keyboard": @YES,
                  @"error": @"this Xcode's SimulatorKit has no Indigo keyboard message"};
     }
     if (![keys isKindOfClass:NSArray.class]) return @{@"ok": @NO, @"error": @"keys is not a list"};
-    NSString *attachError = PUHardwareKeyboard(YES);
-    if (attachError) {
-        return @{@"ok": @NO, @"no_keyboard": @YES, @"error": attachError};
-    }
     static const uint32_t modifiers[][2] = {{1, 0xE1}, {2, 0xE3}};
     uint32_t held = 0;
-    NSString *failure = PUDeliver(PUKeyboard(0xE1, PUDown));
-    usleep(PUKeyGap);
-    if (!failure) failure = PUDeliver(PUKeyboard(0xE1, PUUp));
-    usleep(PUModifierGap);
+    NSString *failure = nil;
+    if (!PUKeyboardHeld) {
+        NSString *attachError = PUHardwareKeyboard(YES);
+        if (attachError) {
+            return @{@"ok": @NO, @"no_keyboard": @YES, @"error": attachError};
+        }
+        failure = PUDeliver(PUKeyboard(0xE1, PUDown));
+        usleep(PUKeyGap);
+        if (!failure) failure = PUDeliver(PUKeyboard(0xE1, PUUp));
+        usleep(PUModifierGap);
+    }
     for (NSArray *key in failure ? @[] : keys) {
         if (![key isKindOfClass:NSArray.class] || key.count != 2 ||
             ![key[0] isKindOfClass:NSNumber.class] || ![key[1] isKindOfClass:NSNumber.class]) {
@@ -676,6 +693,11 @@ static NSDictionary *PUKeys(NSArray *keys)
     for (size_t m = 0; m < 2; m++) {
         if (held & modifiers[m][0]) PUDeliver(PUKeyboard(modifiers[m][1], PUUp));
     }
+    if (hold && !failure) {
+        PUKeyboardHeld = YES;
+        return @{@"ok": @YES};
+    }
+    PUKeyboardHeld = NO;
     // Detached at once, the keyboard took the keys still on their way with it: `x1!` came as `x1`.
     usleep(PUDetachWait);
     PUHardwareKeyboard(NO);
@@ -891,9 +913,11 @@ int main(int argc, const char *argv[])
                 } else if ([request[@"op"] isEqual:@"screenshot"]) {
                     answer = PUScreenshot();
                 } else if ([request[@"op"] isEqual:@"keys"]) {
-                    answer = PUKeys(request[@"keys"]);
+                    answer = PUKeys(request[@"keys"], [request[@"hold"] isEqual:@YES]);
                     // The keys may spell a secret; the line that carried them is not left in this process's memory.
                     memset_s(line, capacity, 0, capacity);
+                } else if ([request[@"op"] isEqual:@"release_keys"]) {
+                    answer = PUReleaseKeys();
                 } else {
                     answer = @{@"ok": @NO, @"error": [NSString stringWithFormat:@"unknown op %@", request[@"op"]]};
                 }

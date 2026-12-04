@@ -831,9 +831,6 @@ impl DeviceScreen for AndroidDevice {
         }
         found
     }
-    async fn compose_changes(&self) -> Option<String> {
-        compose_changes(&self.adb, &self.serial).await
-    }
     async fn calendar_names(&self, app: Option<&AppId>) -> Result<Option<CalendarNames>> {
         if self.profile().is_some() {
             return Ok(None);
@@ -1149,15 +1146,12 @@ impl DeviceApps for AndroidDevice {
     }
     async fn launch_sourced(&self, app: &AppId) -> Result<()> {
         self.main_user_only("starting an app with its Compose reader")?;
-        if !crate::native::COMPOSE_LINES {
-            return Err(Error::Refused {
-                detail: format!(
-                    "Compose source lines are not in this release, so `launch {} --source` has nothing to start; launch it without `--source`",
-                    app.0
-                ),
-            });
-        }
-        crate::compose::launch(&self.adb, &self.serial, app).await
+        Err(Error::Refused {
+            detail: format!(
+                "Compose source lines are not in this release, so `launch {} --source` has nothing to start; launch it without `--source`",
+                app.0
+            ),
+        })
     }
     async fn foreground(&self) -> Result<Option<AppId>> {
         let reply = self.simple(Op::Foreground, json!({"op": "state"})).await?;
@@ -2210,13 +2204,6 @@ async fn app_list(control: &Control) -> Result<Value> {
         .await
 }
 
-async fn compose_changes(adb: &Adb, serial: &str) -> Option<String> {
-    if !crate::native::COMPOSE_LINES {
-        return None;
-    }
-    crate::compose::changes(adb, serial).await
-}
-
 #[cfg(test)]
 mod app_list_tests {
     use std::time::Duration;
@@ -2254,28 +2241,6 @@ mod app_list_tests {
         .await
         .unwrap();
         listed.await.unwrap().unwrap();
-    }
-}
-
-#[cfg(test)]
-mod compose_changes_tests {
-    use tokio::net::TcpListener;
-
-    use super::compose_changes;
-    use crate::adb::Adb;
-
-    #[tokio::test]
-    async fn with_compose_lines_off_the_device_is_not_asked_for_readers() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let adb = Adb::with_addr(&listener.local_addr().unwrap().to_string());
-        let asked = tokio::select! {
-            counted = compose_changes(&adb, "emulator-5554") => {
-                assert_eq!(counted, None);
-                false
-            }
-            _ = listener.accept() => true,
-        };
-        assert!(!asked, "adb was asked for a reader that cannot be used");
     }
 }
 

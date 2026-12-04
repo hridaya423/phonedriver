@@ -1,9 +1,9 @@
 //! Source Sight for an app's own Android views (decision D495): the layout file and line that declares a view,
 //! read from the layouts compiled into the app's APK. Nothing runs on the device but `pm path` and `stat`; the
-//! APK is read over adb's sync service and its parse is kept until the file changes. Compose calls come from the
-//! reader that `launch --source` starts in a debug build (decision D864).
+//! APK is read over adb's sync service and its parse is kept until the file changes. A Compose app gets its layout
+//! lines only (decisions D908, D1175).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use phonedriver_core::device::{AppId, Result};
@@ -34,12 +34,10 @@ const LIBRARY: [&str; 12] = [
     "androidx_",
 ];
 
-/// What an APK says about the app's views: its layouts, whether it carries Compose, and, while Compose lines are on,
-/// the package hashes of its own code (decision D867).
+/// What an APK says about the app's views: its layouts, and whether it carries Compose.
 struct Parsed {
     views: Vec<LayoutView>,
     compose: bool,
-    own: HashSet<String>,
 }
 
 type Read = Arc<Parsed>;
@@ -128,31 +126,14 @@ fn parse(apk: &[u8]) -> std::result::Result<Parsed, String> {
         .map(|n| n.into_owned())
         .collect();
     let mut compose = false;
-    let mut packages = HashSet::new();
     for name in names {
         let mut entry = zip.by_name(&name).map_err(|e| e.to_string())?;
-        if !COMPOSE_LINES {
-            compose = mentions(&mut entry, COMPOSE_VIEW).map_err(|e| e.to_string())?;
-            if compose {
-                break;
-            }
-            continue;
+        compose = mentions(&mut entry, COMPOSE_VIEW).map_err(|e| e.to_string())?;
+        if compose {
+            break;
         }
-        let mut dex = Vec::new();
-        std::io::Read::read_to_end(&mut entry, &mut dex).map_err(|e| e.to_string())?;
-        compose |= dex.windows(COMPOSE_VIEW.len()).any(|w| w == COMPOSE_VIEW);
-        crate::compose::dex_packages(&dex, &mut packages);
     }
-    let own = if compose {
-        crate::compose::own(&packages)
-    } else {
-        HashSet::new()
-    };
-    Ok(Parsed {
-        views,
-        compose,
-        own,
-    })
+    Ok(Parsed { views, compose })
 }
 
 /// The attributes of a layout element that an accessibility fix reads, as the layout wrote them.
@@ -207,112 +188,38 @@ pub fn made(views: &[LayoutView]) -> Vec<Made> {
         .collect()
 }
 
-/// Whether the app's code carries Jetpack Compose (`AndroidComposeView`).
-pub(crate) async fn has_compose(adb: &Adb, serial: &str, app: &str) -> Result<bool> {
-    Ok(apk(adb, serial, app).await?.compose)
-}
-
 pub async fn sight(adb: &Adb, serial: &str, app: &AppId) -> Result<Sight> {
     package_name(app)?;
     let parsed = apk(adb, serial, &app.0).await?;
-    let reply = if parsed.compose && COMPOSE_LINES {
-        crate::compose::read(adb, serial, &app.0).await?
-    } else {
-        None
-    };
-    let drawn = reply
-        .as_ref()
-        .and_then(|(pid, r)| crate::compose::drawn(pid, r));
-    let calls = match reply {
-        Some((_, r)) => {
-            let own = parsed.own.clone();
-            let calls = tokio::task::spawn_blocking(move || crate::compose::made(&r, &own))
-                .await
-                .map_err(|e| refused(format!("{}'s Compose reader: {e}", app.0)))?;
-            Some(calls.map_err(|e| refused(format!("{}'s Compose reader: {e}", app.0)))?)
-        }
-        None => None,
-    };
-    let debuggable = calls.is_some()
-        || !parsed.compose
-        || !COMPOSE_LINES
-        || adb
-            .shell(serial, &format!("run-as {} id 2>&1", app.0))
-            .await?
-            .stdout_text()
-            .contains("uid=");
-    let mut sight = sight_of(&parsed, &app.0, calls, debuggable)?;
-    sight.drawn = drawn;
-    Ok(sight)
+    sight_of(&parsed, &app.0)
 }
 
-/// The app's layout views, and its Compose calls when its reader answered.
-fn sight_of(
-    parsed: &Parsed,
-    app: &str,
-    calls: Option<Vec<Made>>,
-    debuggable: bool,
-) -> Result<Sight> {
+/// The app's layout views; in a Compose app, those with an id.
+fn sight_of(parsed: &Parsed, app: &str) -> Result<Sight> {
     let mut made = made(&parsed.views);
     if parsed.compose {
         made.retain(|m| m.identifier.is_some());
     }
-    let read = calls.is_some();
-    if let Some(calls) = calls {
-        let base = made.len();
-        made.extend(calls.into_iter().map(|mut c| {
-            c.parent = c.parent.map(|p| p + base);
-            c
-        }));
-    }
-    let unread = (parsed.compose && !read).then(|| compose_note(app, debuggable));
+    let unread = parsed.compose.then_some(COMPOSE_NOTE);
     if made.is_empty() {
-        let compose = match (&unread, read) {
-            (Some(note), _) => format!("; {note}"),
-            (None, true) => {
-                "; its Compose reader found no call of the app's own code on screen".into()
-            }
-            (None, false) => String::new(),
-        };
+        let compose = unread.map_or_else(String::new, |note| format!("; {note}"));
         return Err(refused(format!(
             "{app} gives no source lines: it is not a Flutter debug build (its log names no Dart VM service) and its package has no layout file with a view to find{compose}. A Flutter debug build gives lines (`flutter run --debug`)"
         )));
     }
     Ok(Sight {
-        framework: if read {
-            "Compose and Android layouts"
-        } else {
-            "Android layouts"
-        }
-        .into(),
+        framework: "Android layouts".into(),
         root: String::new(),
         made,
-        note: unread,
+        note: unread.map(str::to_string),
         drawn: None,
     })
 }
 
-/// Whether Compose apps give source lines. Off in 0.2.0: on screens that move by themselves (a pager, a list that
-/// scrolls itself, an offset that changes every frame) the accessibility tree can lag the reader by a whole row and sit
-/// exactly on the neighbour's boxes, so a line could be wrong with nothing to tell (decision D908).
-pub(crate) const COMPOSE_LINES: bool = false;
-
-/// Why a Compose app's calls were not read (decision D910): Compose lines are not in this release, a debuggable build
-/// was not started with its reader, or a release build cannot have one.
-fn compose_note(app: &str, debuggable: bool) -> String {
-    const LEFT_OUT: &str = "a layout view with no id is left out: it may be a Compose node";
-    if !COMPOSE_LINES {
-        format!("Compose source lines are not in this release, so {LEFT_OUT}")
-    } else if debuggable {
-        format!(
-            "Compose lines need the app started with `phonedriver launch {app} --source`, so {LEFT_OUT}"
-        )
-    } else {
-        format!(
-            "{app} is not a debuggable build, so it has no Compose reader and {LEFT_OUT}; a debug build (`./gradlew installDebug`) started with `phonedriver launch {app} --source` gives Compose lines"
-        )
-    }
-}
+/// Why a Compose app's calls get no lines: on screens that move by themselves (a pager, a list that scrolls itself,
+/// an offset that changes every frame) the accessibility tree can lag Compose's own layout by a whole row, so a line
+/// could be wrong with nothing to tell (decision D908).
+const COMPOSE_NOTE: &str = "Compose source lines are not in this release, so a layout view with no id is left out: it may be a Compose node";
 
 #[cfg(test)]
 mod tests {
@@ -377,15 +284,11 @@ mod tests {
                 text: Some("One".into()),
                 attrs: Vec::new(),
             });
-            Parsed {
-                views,
-                compose,
-                own: HashSet::new(),
-            }
+            Parsed { views, compose }
         };
-        let plain = sight_of(&parsed(false), "dev.x", None, true).unwrap();
+        let plain = sight_of(&parsed(false), "dev.x").unwrap();
         assert!(plain.note.is_none() && plain.made.iter().any(|m| m.identifier.is_none()));
-        let mixed = sight_of(&parsed(true), "dev.x", None, true).unwrap();
+        let mixed = sight_of(&parsed(true), "dev.x").unwrap();
         assert!(mixed.made.iter().all(|m| m.identifier.is_some()));
         assert_eq!(mixed.framework, "Android layouts");
         assert_eq!(
@@ -395,51 +298,12 @@ mod tests {
         let bare = Parsed {
             views: Vec::new(),
             compose: true,
-            own: HashSet::new(),
         };
-        for debuggable in [true, false] {
-            let e = sight_of(&bare, "dev.x", None, debuggable)
-                .unwrap_err()
-                .to_string();
-            assert!(
-                e.contains("Compose source lines are not in this release")
-                    && !e.contains("--source"),
-                "{e}"
-            );
-        }
-        let e = sight_of(&bare, "dev.x", Some(Vec::new()), true)
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("its Compose reader found no call"), "{e}");
-    }
-
-    #[test]
-    fn with_its_reader_a_compose_app_s_calls_join_its_layout_views_under_their_own_parents() {
-        let apk = include_bytes!("../tests/fixtures/views/views.apk");
-        let parsed = Parsed {
-            views: layouts::read(apk).unwrap(),
-            compose: true,
-            own: HashSet::new(),
-        };
-        let call = |line, parent| Made {
-            widget: "Button".into(),
-            file: "Screen.kt".into(),
-            line,
-            parent,
-            boxed: true,
-            ..Made::default()
-        };
-        let s = sight_of(
-            &parsed,
-            "dev.x",
-            Some(vec![call(10, None), call(12, Some(0))]),
-            true,
-        )
-        .unwrap();
-        assert_eq!(s.framework, "Compose and Android layouts");
-        assert!(s.note.is_none());
-        let first = s.made.iter().position(|m| m.boxed).unwrap();
-        assert_eq!(s.made[first + 1].parent, Some(first));
+        let e = sight_of(&bare, "dev.x").unwrap_err().to_string();
+        assert!(
+            e.contains("Compose source lines are not in this release") && !e.contains("--source"),
+            "{e}"
+        );
     }
 
     /// A dex whose one type is `class`, with `tail` after its string.
@@ -463,17 +327,6 @@ mod tests {
             .unwrap();
         zip.write_all(dex).unwrap();
         zip.finish().unwrap().into_inner()
-    }
-
-    #[test]
-    fn with_compose_lines_off_no_package_of_the_code_is_hashed() {
-        let dex = dex("Lcom/example/shop/Main;", COMPOSE_VIEW);
-        let mut packages = HashSet::new();
-        crate::compose::dex_packages(&dex, &mut packages);
-        assert!(packages.contains("com.example.shop"), "{packages:?}");
-        let parsed = parse(&with_dex(&dex)).unwrap();
-        assert!(parsed.compose);
-        assert!(parsed.own.is_empty(), "{:?}", parsed.own);
     }
 
     #[test]

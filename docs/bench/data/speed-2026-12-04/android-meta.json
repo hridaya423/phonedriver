@@ -1,0 +1,61 @@
+{
+ "load": {
+  "before tap, then what changed": [
+   55.7,
+   44.1,
+   40.1,
+   36.4,
+   33.6
+  ],
+  "after tap, then what changed": [
+   50.3,
+   61.8,
+   52.6,
+   60.4,
+   30.9
+  ],
+  "before tree, Settings": [
+   24.2,
+   26.2,
+   40.3,
+   56.4,
+   45.9
+  ],
+  "after tree, Settings": [
+   36.5,
+   41.0,
+   55.5,
+   66.8,
+   41.0
+  ],
+  "before tree, list": [
+   32.8,
+   26.2,
+   31.6,
+   28.3,
+   34.7
+  ],
+  "after tree, list": [
+   42.6,
+   35.1,
+   48.8,
+   43.1,
+   43.0
+  ]
+ },
+ "date": "2026-12-04 17:40:49",
+ "new": "phonedriver 0.2.0",
+ "base": "phonedriver 0.2.0",
+ "fingerprint": "google/sdk_gphone64_x86_64/emu64xa:17/CE2A.260420.051.A3/16571990:userdebug/dev-keys",
+ "wm_size": "Physical size: 1080x2424",
+ "wm_density": "Physical density: 420",
+ "uptime": "17:40:48 up  8:38,  0 users,  load average: 0.81, 0.30, 0.19",
+ "guest": {
+  "before tap": "3.22 0.87 0.38 1/2469 6328",
+  "after tap": "3.05 2.28 1.05 1/2473 7226",
+  "before settings": "3.05 2.28 1.05 1/2454 7251",
+  "after settings": "2.67 2.48 1.23 1/2483 9016",
+  "before list": "2.62 2.47 1.23 1/2483 9026",
+  "after list": "1.90 2.34 1.27 1/2482 10684"
+ }
+}

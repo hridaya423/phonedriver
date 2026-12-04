@@ -1958,6 +1958,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hmac 0.13.0",
  "idevice",
+ "libc",
  "mdns-sd",
  "phonedriver-core",
  "phonedriver-ios",

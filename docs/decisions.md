@@ -11182,3 +11182,49 @@ The switch's taps never read the log, so they show the noise between blocks (loa
 **Evidence.** API 37 emulator: after `sensor network lossy` the console's `network status` read `download speed: 384000 bits/s`, `upload speed: 128000 bits/s`, `minimum latency: 300 ms`, `maximum latency: 1500 ms`; after `sensor network full` all four read 0.
 
 **Limits.** Six TCP connects from the guest to the computer's adb port (`10.0.2.2:5037`) took 24 to 57 ms with `lossy` and with `full`, over Wi-Fi and over mobile data: no added delay was seen on that path. Whether the shaping reaches traffic to other hosts was not measured, since phonedriver sends nothing off the machine (D9); `2g` and `3g` use the same console commands and share this limit.
+
+## D1170. A runner that hangs holds no call and no tap for good; the Simulator's recorder is stopped without a process (2026-12-04)
+
+**Problem.** `Client::request` waited for the runner's reply without end, and the task that waits for `landed` after a tap answered at its lift held the `tap` lock while it waited. A runner that stopped answering without closing its socket wedged that request and, through the lock, every later input. `IosDevice::drop` ran `/bin/kill` as a child process to interrupt `simctl io recordVideo`, and a recorder whose `record_start` was cut short (its call dropped while it waited for `Recording started`) was left recording.
+
+**Choice.** A request fails with `the XCTest runner did not answer <op> in N s` after 60 s past what the request itself asks for: its last point's offset, or its text at the runner's typing speed. The runner's own deadlines (a gesture's end plus 10 s, typing plus 10 s, a button 30 s) stay inside that. The wait for `landed` gives up after 10 s, the runner's own deadline for a tap after its lift, and the next input fails once with `XCTest did not finish the last tap within 10 s of its lift`. The recorder is spawned `kill_on_drop`; a device dropped while it records sends SIGINT with `libc::kill` and leaves the recorder 30 s (`RECORDER_FINISH`) on a task to finish its file before it is killed. `PHONEDRIVER_IOS_CMIO` takes `1`, `true`, `on` and `yes` in any case, as `PHONEDRIVER_CRASH_PUSH` does; anything else is off. `testbed` was already built only with the `testing` feature, which only dev-dependencies turn on, so it stays as it is.
+
+**Evidence.** On the v0.2.0 code with the new tests (Mac mini): `runner::a_runner_that_never_answers...`, `device::lost_runner::a_runner_that_never_confirms_a_tap...` and `cmio::only_an_asked_for_phone...` failed; on this branch they pass, with `a_recorder_left_by_a_device_is_interrupted_and_reaped_without_waiting_for_it` (the recorder's trap wrote `interrupted`, the drop returned in under 50 ms).
+
+**Limits.** A hung runner is not restarted: each call fails after its wait until the runner answers again or the daemon is restarted.
+
+## D1171. A Simulator whose screen simio follows declares `FRAMES` (2026-12-04, amends D156)
+
+**Choice.** `IosDevice::assemble` adds `FRAMES` when simio's frame follower started. A launch there no longer waits for three equal reads in `app_content`, a scroll may fling, and `finish()` runs the next-step probe, as on an Android emulator. A Simulator read through the runner alone keeps polled thumbnails and no `FRAMES`.
+
+**Evidence** (Mac mini, `pd-v3-demo`, iOS 26.5, debug builds of v0.2.0 and this branch, alternating). `launch com.apple.Preferences --restart`, 8 each: 2,334 to 3,010 ms (`app_content` 649 to 657 ms) against 1,780 to 1,918 ms (`app_content` 110 to 113 ms). Five launches each compared with a `snapshot` right after: the same 15 element lines every time.
+
+## D1172. One `type` keeps the Simulator's hardware keyboard attached across its runs (2026-12-04, amends D1155)
+
+**Problem.** A Simulator types text over 16 characters in runs (D93's field checks between them). With D1155 each run attached simio's hardware keyboard, typed, detached it and waited about 1.1 s for the software keyboard to come back, so 23 characters cost two of those waits.
+
+**Choice.** `text_runs_for` tells the device the whole text; while the HID keyboard handles all of it (the 200-character cap, no quotes, no `--`, US keys, as before), each run but the last is sent with `"hold": true`, which leaves the hardware keyboard attached, and the last detaches it and waits for the software keyboard once. A `type` cut short between runs sends simio `release_keys`, which detaches it. A key pressed in the middle detaches as before.
+
+**Evidence.** `device::the_runs_of_one_text_keep_the_hardware_keyboard_attached_until_the_last` failed on v0.2.0 and passes here. Live (Mac mini, `pd-v3-demo`, testbed Text tab `Plain`, two 23-character texts in turn with `--into`, 4 alternating blocks, 20 samples each after warm-up, load 5.7 to 7.3): v0.2.0 `type` p50 3,630 ms (3,559 to 3,929), its `text` phase p50 3,024 ms; this branch p50 2,309 ms (1,995 to 2,606), `text` phase p50 1,692 ms. 20 of 20 verified on both. `snapshot` p50 56 against 55 ms.
+
+**Limits.** The software keyboard still comes back once per call (about 1.1 s), and the erase of `--into` before the text is its own attach and detach.
+
+## D1173. Within one call that acts, a read after that call's walk is `same` while nothing stirred (2026-12-04, amends D636, D640)
+
+**Choice.** The host names each call that can act (`"call": n`, a counter per connection) in its `fresh` tree requests. The agent records the call on each walk; a later fresh read of the same call is answered `same` when the lane has had no accessibility event, no frame from the watching display and no input since that walk (the lane's stir count is unchanged), the display is watched, the walk saw a whole tree (no WebView, no empty Compose view) and no app on it is known to change unannounced. The quiet of 300 ms before the walk, which a cross-call `same` needs, is not asked for: anything after the walk stirs the lane. The first read of every call that acts still walks.
+
+**Evidence.** `treecache::the_reads_of_one_call_that_acts_name_it_and_the_next_such_call_is_another` failed on v0.2.0 and passes here; the agent's own logic has no unit test (it runs only on Android). Live (win-pc, emulator-5570, Android 17, release builds in turn, 5 blocks, 50 samples, guest load under 3.3): tap on the Dark theme switch, then what changed, p50 385 ms (p95 533) on v0.2.0 against 363 ms (p95 444) here; `changed` was true in all 100. Raw data: `docs/bench/data/speed-2026-12-04/`.
+
+## D1174. Waits that need no device leave the device's path (2026-12-04)
+
+**Choice.** The agent's check for an app that changes unannounced slept 250 ms inside the tree cache's lock, on the request thread that status, power and key requests share; the check now waits on a timer thread of its own and the apps it finds go out with the next tree reply. `record stop` with fps or ripples stops the device's recording on the actor and leaves the 60 fps OpenH264 copy to a task the reply waits for, so the device takes its next call at once. The H.264 decoder takes back a frame its caller is done with and decodes the next picture into its planes, and the copy reuses one canvas for its ripples, instead of new planes of about 3.6 MB a 1080 by 2400 picture.
+
+**Evidence.** `record::a_call_after_record_stop_is_answered_while_the_copy_is_made` (a snapshot sent after `record stop` reached the device answers before the stop) failed on v0.2.0 and passes here. `h264::a_frame_given_back_holds_the_next_picture_and_the_pictures_stay_ffmpegs`: 94 of 95 pictures decoded into the planes given back, all equal to ffmpeg's.
+
+**Limits.** The live stream's frames are kept by the frame store and are not given back. A second recording started to the same path while the first's copy is still being made would be overwritten by it.
+
+## D1175. Leaner launches and no dead Compose reader (2026-12-04, amends D207, D908)
+
+**Choice.** `launch` and `open` read the screen for System UI's update screen (D207) only when System UI is the app in front, which it is while that screen shows (D776); otherwise they read no tree before they send anything. A report that did not stabilize renders the tree it already rendered to decide whether the screen still shows a change, instead of rendering it twice. `crates/android/src/compose.rs`, the host side of the Compose reader switched off in D908 (1,729 lines), is deleted with its switched-off branches; a Compose app gets its layout lines and the same closing line, and `launch --source` is refused as before. The agent jar still carries `ComposeReader` and the JVMTI agent, which nothing starts; git history holds the host side.
+
+**Evidence.** `daemon::a_launch_or_link_with_an_app_in_front_reads_no_tree_before_it_goes_out` failed on v0.2.0 and passes here; `a_launch_or_link_waits_while_the_system_shows_the_app_it_is_updating` passes with System UI in front.

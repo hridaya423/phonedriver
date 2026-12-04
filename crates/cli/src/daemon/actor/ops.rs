@@ -14,7 +14,7 @@ const BACK_WITHIN: Duration = Duration::from_secs(20);
 /// This long with another app or the home screen in front, and the replaced app is not coming back.
 const CLOSED_AFTER: Duration = Duration::from_secs(4);
 /// The package of the "Updating..." screen.
-const UPDATE_SCREEN: &str = "com.android.systemui";
+pub(super) const SYSTEM_UI: &str = "com.android.systemui";
 
 /// An install refusal after which the connection that carried it is of no more use.
 fn lost_the_device(e: &Error) -> bool {
@@ -403,30 +403,38 @@ impl Actor {
             "height": done.height,
             "steps": taping.steps,
         });
-        if let Some(copy) = &taping.copy {
-            let taps = taps(&tape.unwrap_or_default(), taping.began);
-            match composed(done.path.clone(), copy, taps).await {
-                Ok(made) => {
-                    reply["ms"] = json!(made.recorded.ms);
-                    reply["frames"] = json!(made.recorded.frames);
-                    reply["width"] = json!(made.recorded.width);
-                    reply["height"] = json!(made.recorded.height);
-                    reply["fps"] = json!(copy.fps);
-                    reply["pictures"] = json!(made.pictures);
-                    if copy.ripples {
-                        reply["ripples"] = json!(made.ripples);
-                    }
-                }
-                Err(why) => reply["uncomposed"] = json!(why),
-            }
-        }
-        reply["bytes"] = json!(std::fs::metadata(&done.path).map(|m| m.len()).unwrap_or(0));
         if taping.steps > 0 {
             reply["steps_path"] = json!(taping.steps_path());
         }
         if let Some(why) = done.early {
             reply["early"] = json!(why);
         }
+        let Some(copy) = taping.copy else {
+            reply["bytes"] = json!(std::fs::metadata(&done.path).map(|m| m.len()).unwrap_or(0));
+            return Ok(reply);
+        };
+        let taps = taps(&tape.unwrap_or_default(), taping.began);
+        let path = done.path;
+        self.after_reply = Some(Box::new(move |mut reply| {
+            Box::pin(async move {
+                match composed(path.clone(), &copy, taps).await {
+                    Ok(made) => {
+                        reply["ms"] = json!(made.recorded.ms);
+                        reply["frames"] = json!(made.recorded.frames);
+                        reply["width"] = json!(made.recorded.width);
+                        reply["height"] = json!(made.recorded.height);
+                        reply["fps"] = json!(copy.fps);
+                        reply["pictures"] = json!(made.pictures);
+                        if copy.ripples {
+                            reply["ripples"] = json!(made.ripples);
+                        }
+                    }
+                    Err(why) => reply["uncomposed"] = json!(why),
+                }
+                reply["bytes"] = json!(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0));
+                reply
+            })
+        }));
         Ok(reply)
     }
 
@@ -438,7 +446,10 @@ impl Actor {
             self.tape.lock().unwrap_or_else(|e| e.into_inner()).take();
             return None;
         };
-        let ended = self.finish_recording(&*device, taping).await.ok()?;
+        let mut ended = self.finish_recording(&*device, taping).await.ok()?;
+        if let Some(after) = self.after_reply.take() {
+            ended = after(ended).await;
+        }
         self.ended_by_release = Some(ended.clone());
         Some(ended)
     }
@@ -498,7 +509,7 @@ impl Actor {
                         );
                     }
                 }
-                Some(front) if front.0 != UPDATE_SCREEN => {
+                Some(front) if front.0 != SYSTEM_UI => {
                     if elsewhere
                         .get_or_insert_with(tokio::time::Instant::now)
                         .elapsed()

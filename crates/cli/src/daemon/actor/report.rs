@@ -235,11 +235,15 @@ impl Actor {
         // A live tree read begun after the frames went still is of the still screen, unless it still shows the screen
         // from before the action: on the test iPhone (iOS 27.0.1) a read after `press home` could give the app that
         // had left.
+        let mut built = None;
         let still = matches!(st, State::Done { settled: true, .. }) && self.live_tree() && {
             let now = self.build_noted(s, &tree, tree_heard);
-            s.last
+            let changed = s
+                .last
                 .as_ref()
-                .is_some_and(|prev| shows_a_change(prev, &now))
+                .is_some_and(|prev| shows_a_change(prev, &now));
+            built = Some(now);
+            changed
         };
         let agreed = ready || ((agreed || still) && !tree.loading() && !tree.web_view_pending());
         if !agreed
@@ -251,11 +255,15 @@ impl Actor {
             let on = next.map(|next| (&mut *s, next));
             (tree, ready) = self.stabilize(tree, read_at, until, on).await?;
             tree_heard = None;
+            built = None;
             self.lap("stabilize", t);
         }
         let render = Instant::now();
         let mut st = Some(st);
-        let mut rendered = self.build_noted(s, &tree, tree_heard);
+        let mut rendered = match built {
+            Some(rendered) => rendered,
+            None => self.build_noted(s, &tree, tree_heard),
+        };
         if !ready && only_lost_lines(s, &rendered) {
             let started = Instant::now();
             while started.elapsed() < CONTENT_WAIT && open() {

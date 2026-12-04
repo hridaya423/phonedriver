@@ -1,7 +1,7 @@
 //! One task per device. It owns the device connection, the lease and the sessions, so no lock guards device state.
 
 use std::collections::{HashMap, HashSet};
-use std::future::pending;
+use std::future::{Future, pending};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -222,6 +222,11 @@ pub type Settles = Vec<Value>;
 /// What a job answers: the result, its timings and its settles.
 pub type Answer = (Result<Value, Error>, Phases, Settles);
 
+/// Work a call's answer waits for that does not need the device, done off the actor so the device takes its next
+/// call at once (decision D1174).
+type AfterReply =
+    Box<dyn FnOnce(Value) -> std::pin::Pin<Box<dyn Future<Output = Value> + Send>> + Send + Sync>;
+
 pub struct Job {
     pub session: String,
     /// The session is command lines, not an MCP server: its hold on the device yields after `TERMINAL_HOLD`.
@@ -369,6 +374,7 @@ pub fn spawn(
         recording: None,
         tape: Arc::default(),
         ended_by_release: None,
+        after_reply: None,
         secrets,
         ledger,
         settings_store: None,
@@ -537,6 +543,7 @@ struct Actor {
     /// Shared with every connection of this actor, which adds the gestures it sends while a recording draws them.
     tape: Arc<super::stop::Tape>,
     ended_by_release: Option<Value>,
+    after_reply: Option<AfterReply>,
     secrets: Arc<Secrets>,
     ledger: Arc<Ledger>,
     /// The name of this device's record of changed settings, once a call has needed it; a release reads the
@@ -724,14 +731,23 @@ impl Actor {
                         self.settles.extend(remarks.into_iter().map(|r| json!({"remark": r})));
                     }
                     let settles = std::mem::take(&mut self.settles);
+                    let after = self.after_reply.take();
                     match self.teaching.as_mut().filter(|t| teaches && result.is_ok() && t.reply.is_none()) {
                         Some(t) => {
                             t.reply = Some(reply);
                             t.tell = tell;
                         }
-                        None => {
-                            let _ = reply.send((result, phases, settles));
-                        }
+                        None => match (after, result) {
+                            (Some(after), Ok(done)) => {
+                                tokio::spawn(crate::daemon::progress::told(tell, async move {
+                                    let done = after(done).await;
+                                    let _ = reply.send((Ok(done), phases, settles));
+                                }));
+                            }
+                            (_, result) => {
+                                let _ = reply.send((result, phases, settles));
+                            }
+                        },
                     }
                 }
                 () = async {

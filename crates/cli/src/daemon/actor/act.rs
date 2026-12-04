@@ -2,6 +2,7 @@
 
 use super::aim::{exit_of, only_the_signal};
 use super::look::Skip;
+use super::ops::SYSTEM_UI;
 use super::typing::{
     Enter, NO_FIELD_THERE, RUN_CHARS, SECRET_AS_KEYS, Typing, may_replace, no_adding, no_erasing,
     no_field_for_secret, not_set, one_run, runs_outgrow, too_long_for_runs,
@@ -651,11 +652,16 @@ impl Actor {
         }
     }
 
-    /// Waits while System UI shows the screen it puts over an app it has just updated (API 37). About 2 s after an
-    /// `adb install -r` it ends that app's task and starts the app from its launcher entry, which replaced what a
-    /// launch or link sent meanwhile had opened (the testbed's form came up on its first tab, 4 runs of 5).
-    async fn past_update_screen(&self) -> Result<(), Error> {
+    /// The app in front, once System UI no longer shows the screen it puts over an app it has just updated (API 37).
+    /// About 2 s after an `adb install -r` it ends that app's task and starts the app from its launcher entry, which
+    /// replaced what a launch or link sent meanwhile had opened (the testbed's form came up on its first tab, 4 runs
+    /// of 5). That screen is System UI's, so the screen is read only while System UI is in front (decision D1175).
+    async fn front_past_update_screen(&self) -> Result<Option<AppId>, Error> {
         let device = self.device()?;
+        let front = device.foreground().await?;
+        if front.as_ref().is_none_or(|f| f.0 != SYSTEM_UI) {
+            return Ok(front);
+        }
         let started = Instant::now();
         while started.elapsed() < UPDATE_WAIT {
             let tree = device.tree().await?;
@@ -668,7 +674,7 @@ impl Actor {
             }
             tokio::time::sleep(TREE_STEP).await;
         }
-        Ok(())
+        device.foreground().await
     }
 
     /// Whether the app drew something to read or tap within `bound`.
@@ -1507,9 +1513,8 @@ impl Actor {
                     .expect_change_ms
                     .map(Duration::from_millis)
                     .or(Config::launch().expect_change);
-                self.past_update_screen().await?;
                 let t = Instant::now();
-                let front = device.foreground().await?;
+                let front = self.front_past_update_screen().await?;
                 self.lap("foreground", t);
                 let follows = launch_follows(&*device);
                 let in_front = !restart && front.as_ref() == Some(&found.id);
@@ -1762,8 +1767,7 @@ impl Actor {
                     Some(name) => Some(self.find_app(&device.apps().await?, name)?.id.clone()),
                     None => None,
                 };
-                self.past_update_screen().await?;
-                let front = device.foreground().await?;
+                let front = self.front_past_update_screen().await?;
                 let leaving = front.clone();
                 let running = match &target {
                     Some(app) if self.warm.is_some() => device.running(app).await?,

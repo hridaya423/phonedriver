@@ -12,7 +12,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// `1` takes a physical iPhone's screenshots through its QuickTime capture on a Mac, for iOS 17 to 26 on a cable
+/// `1` (or `true`, `on`, `yes`) takes a physical iPhone's screenshots through its QuickTime capture on a Mac, for iOS 17 to 26 on a cable
 /// (decision D1158). Off by default: the capture has not been run against a phone the runner drives at the same time.
 pub const ENV: &str = "PHONEDRIVER_IOS_CMIO";
 
@@ -164,7 +164,13 @@ pub fn wanted(os: &str, asked: Option<&str>) -> bool {
         .split('.')
         .next()
         .and_then(|m| m.parse::<u32>().ok());
-    cfg!(target_os = "macos") && asked == Some("1") && major.is_some_and(|m| (17..=26).contains(&m))
+    let asked = asked.is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "on" | "yes"
+        )
+    });
+    cfg!(target_os = "macos") && asked && major.is_some_and(|m| (17..=26).contains(&m))
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -482,6 +488,12 @@ mod tests {
         assert!(!wanted("iOS 27.0.1", Some("1")));
         assert!(!wanted("iOS 26.5", None));
         assert!(!wanted("iOS 26.5", Some("0")));
+        for on in ["true", "TRUE", "on", "yes", " 1 "] {
+            assert_eq!(wanted("iOS 26.5", Some(on)), mac, "{on}");
+        }
+        for off in ["false", "off", "no", "", "2"] {
+            assert!(!wanted("iOS 26.5", Some(off)), "{off}");
+        }
     }
 
     #[test]

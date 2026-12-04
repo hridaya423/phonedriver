@@ -1,6 +1,6 @@
 //! The tree the agent last sent this connection, which its next replies may be told in terms of (decision D636).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use phonedriver_core::error::Error;
@@ -21,6 +21,7 @@ pub(crate) struct TreeMemo {
     looking: AtomicBool,
     acted: AtomicBool,
     walk_once: AtomicBool,
+    acting: AtomicU64,
     remarks: Mutex<Vec<String>>,
 }
 
@@ -97,6 +98,7 @@ impl TreeMemo {
     pub(crate) fn call_begins(&self, only_looks: bool) {
         if !only_looks {
             self.acted.store(true, Ordering::SeqCst);
+            self.acting.fetch_add(1, Ordering::SeqCst);
         } else if self.acted.swap(false, Ordering::SeqCst) {
             self.walk_once.store(true, Ordering::SeqCst);
         }
@@ -108,14 +110,20 @@ impl TreeMemo {
     }
 
     /// `fresh` has the agent walk even when it could say `same`: so for every read but those of a call that only
-    /// looks.
+    /// looks. A call that can act names itself with `call`, and once a read of that call was walked, the agent may
+    /// answer the call's later reads `same` while nothing has stirred since (decision D1173).
     pub(crate) fn request(&self, held: Option<&Held>) -> Value {
         let mut request = json!({"op": "tree"});
         if let Some(held) = held {
             request["have"] = held.generation.into();
         }
-        if !self.looking.load(Ordering::SeqCst) || self.walk_once.load(Ordering::SeqCst) {
+        let looking = self.looking.load(Ordering::SeqCst);
+        if !looking || self.walk_once.load(Ordering::SeqCst) {
             request["fresh"] = true.into();
+        }
+        let call = self.acting.load(Ordering::SeqCst);
+        if !looking && call > 0 {
+            request["call"] = call.into();
         }
         if auditing() {
             request["audit"] = true.into();
@@ -342,7 +350,7 @@ mod tests {
         memo.call_begins(false);
         assert_eq!(
             asked(&memo),
-            json!({"op": "tree", "have": 4, "fresh": true})
+            json!({"op": "tree", "have": 4, "fresh": true, "call": 1})
         );
         memo.call_begins(true);
         assert_eq!(
@@ -353,6 +361,25 @@ mod tests {
         memo.accept(memo.held(), &json!({"gen": 4, "same": true}), 2.0)
             .unwrap();
         assert_eq!(asked(&memo), json!({"op": "tree", "have": 4}));
+    }
+
+    #[test]
+    fn the_reads_of_one_call_that_acts_name_it_and_the_next_such_call_is_another() {
+        let memo = TreeMemo::default();
+        let asked = |memo: &TreeMemo| memo.request(memo.held().as_deref());
+        memo.accept(None, &full(4, &screen()), 2.0).unwrap();
+        memo.call_begins(false);
+        assert_eq!(asked(&memo)["call"], 1);
+        memo.accept(memo.held(), &json!({"gen": 4, "same": true}), 2.0)
+            .unwrap();
+        assert_eq!(
+            asked(&memo),
+            json!({"op": "tree", "have": 4, "fresh": true, "call": 1})
+        );
+        memo.call_begins(false);
+        assert_eq!(asked(&memo)["call"], 2);
+        memo.call_begins(true);
+        assert!(asked(&memo).get("call").is_none(), "{}", asked(&memo));
     }
 
     #[test]

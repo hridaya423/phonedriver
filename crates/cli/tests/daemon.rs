@@ -6387,6 +6387,9 @@ async fn a_launch_or_link_waits_while_the_system_shows_the_app_it_is_updating() 
         trees.push(tree_of("dev.phonedriver.testbed", &["Notify me"]));
         let (source, fake) = FakeSource::of(FakeDevice::new(trees));
         fake.install(&[("dev.phonedriver.testbed", "phonedriver testbed")]);
+        fake.launch(&AppId("com.android.systemui".into()), false)
+            .await
+            .unwrap();
         let (d, _home) = daemon(source);
         let r = ok(&d, "default", "act", act_with(action)).await;
         let text = r["observation"]["text"].as_str().unwrap_or_default();
@@ -6395,8 +6398,44 @@ async fn a_launch_or_link_waits_while_the_system_shows_the_app_it_is_updating() 
             "{sent}: {r}"
         );
         let order = fake.order();
-        let before = order.iter().take_while(|o| **o != sent).count();
+        let sent_at = order.iter().rposition(|o| *o == sent).unwrap();
+        let before = order[..sent_at].iter().filter(|o| **o == "tree").count();
         assert!(before >= 20, "the {sent} went out after {before} reads");
+    }
+}
+
+/// The update screen is System UI's, so only a launch or link that finds System UI in front reads the screen for it
+/// first (decision D1175).
+#[tokio::test(start_paused = true)]
+async fn a_launch_or_link_with_an_app_in_front_reads_no_tree_before_it_goes_out() {
+    for (sent, action) in [
+        (
+            "launch",
+            json!({"kind": "launch", "app": "dev.phonedriver.testbed"}),
+        ),
+        (
+            "open",
+            json!({"kind": "open", "url": "dev.phonedriver.testbed://tab/form", "app": "dev.phonedriver.testbed"}),
+        ),
+    ] {
+        let (source, fake) = FakeSource::of(FakeDevice::new(vec![tree_of(
+            "dev.phonedriver.testbed",
+            &["Notify me"],
+        )]));
+        fake.install(&[("dev.phonedriver.testbed", "phonedriver testbed")]);
+        fake.launch(&AppId("com.launcher".into()), false)
+            .await
+            .unwrap();
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "act", act_with(action)).await;
+        let order = fake.order();
+        let launched = order.iter().rposition(|o| *o == sent).unwrap();
+        let before = order[..launched]
+            .iter()
+            .rev()
+            .take_while(|o| **o == "tree")
+            .count();
+        assert_eq!(before, 0, "{sent}: {order:?}");
     }
 }
 

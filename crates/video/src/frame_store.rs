@@ -52,6 +52,19 @@ impl Frame {
         }
     }
 
+    pub(crate) fn into_planes(self) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        (self.y, self.u, self.v)
+    }
+
+    /// Makes this frame a copy of `other` in the planes it already has.
+    pub(crate) fn copy_from(&mut self, other: &Frame) {
+        self.y.clone_from(&other.y);
+        self.u.clone_from(&other.u);
+        self.v.clone_from(&other.v);
+        (self.seq, self.width, self.height, self.turns) =
+            (other.seq, other.width, other.height, other.turns);
+    }
+
     /// Marks the planes as a picture that is shown `quarters` quarter turns clockwise, without moving a pixel: one
     /// turn costs 115 ms for an iPad picture in an unoptimized build, and only a screenshot needs it.
     pub fn turned(mut self, quarters: u8) -> Frame {

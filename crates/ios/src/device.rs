@@ -287,6 +287,13 @@ fn typed(t: &TextInput) -> Result<Vec<serde_json::Value>> {
 const KEYBOARD_BACK_WAIT: Duration = Duration::from_secs(2);
 const KEYBOARD_BACK_POLL: Duration = Duration::from_millis(100);
 
+/// XCTest ends a tap answered at its lift within 10 s of it (the runner's own deadline), so a `landed` that has not
+/// come by then is from a runner that hangs, and the next input is not held behind it (decision D1170).
+#[cfg(not(test))]
+const LANDED_WAIT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const LANDED_WAIT: Duration = Duration::from_secs(2);
+
 /// `1` types a Simulator's secrets as keys, as any text, instead of setting them on their field: for a web page's
 /// field, which cannot be set. Keys can reach an app that comes up while they are sent (decision D625).
 const SIM_SECRET_KEYS: &str = "PHONEDRIVER_SIM_SECRET_KEYS";
@@ -397,11 +404,34 @@ struct Reads {
     simio_keyboard: AtomicBool,
     /// True while `type_in_runs` is sending a whole string that simio's HID keyboard cannot handle intact.
     skip_simio_keys: AtomicBool,
+    /// The text `type_in_runs` sends through simio's HID keyboard, while it does (decision D1172).
+    hid_runs: Mutex<Option<HidRuns>>,
     /// How long a read waits for an app that answers with itself alone.
     ready_wait: Duration,
     /// Accessibility being turned on as the Simulator connected, which a read that finds no frame waits for before
     /// it turns it on again (decision D318).
     accessibility: Mutex<Option<JoinHandle<()>>>,
+}
+
+/// A text typed in runs through simio's HID keyboard: the hardware keyboard stays attached from the first run to the
+/// last, and the software keyboard comes back once, at the end (decision D1172).
+struct HidRuns {
+    /// Characters not yet typed.
+    left: usize,
+    /// The hardware keyboard is attached from an earlier run.
+    held: bool,
+    /// The software keyboard was up before the first run.
+    was_up: bool,
+}
+
+/// The characters `t` types, for text that is typed rather than set.
+fn typed_chars(t: &TextInput) -> Option<usize> {
+    match t {
+        TextInput::Paste(text) | TextInput::PasteSecret(text) | TextInput::Keystrokes(text) => {
+            Some(text.chars().count())
+        }
+        TextInput::SetValue(_) | TextInput::SetSecret(_) => None,
+    }
 }
 
 enum Host {
@@ -532,11 +562,30 @@ struct SimRecording {
 }
 
 impl SimRecording {
+    #[cfg(unix)]
+    #[allow(unsafe_code)]
     fn interrupt(&self) {
-        if let Some(pid) = self.recorder.id() {
-            let _ = std::process::Command::new("kill")
-                .args(["-INT", &pid.to_string()])
-                .status();
+        if let Some(pid) = self
+            .recorder
+            .id()
+            .and_then(|p| libc::pid_t::try_from(p).ok())
+        {
+            // SAFETY: kill takes no pointers; the pid is the recorder this daemon started and has not reaped.
+            unsafe { libc::kill(pid, libc::SIGINT) };
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn interrupt(&self) {}
+
+    /// Interrupts the recorder and leaves it [`RECORDER_FINISH`] to finish its file before it is killed, without
+    /// holding up the caller.
+    fn finish_behind(mut self) {
+        self.interrupt();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let _ = tokio::time::timeout(RECORDER_FINISH, self.recorder.wait()).await;
+            });
         }
     }
 }
@@ -636,8 +685,9 @@ impl Activity {
 }
 
 impl IosDevice {
-    /// What the Simulator tier can do. No `TEXT_SET` (the runner has no set-value), no `FRAMES` (no video
-    /// stream; `frames()` carries polled luma thumbnails instead).
+    /// What the Simulator tier can do. No `TEXT_SET` (the runner has no set-value). `FRAMES` is added where simio
+    /// follows the screen, a picture each time it is drawn (decision D1171); otherwise `frames()` carries polled luma
+    /// thumbnails.
     pub const CAPABILITIES: Capabilities = Capabilities::TREE
         .union(Capabilities::SCREENSHOT)
         .union(Capabilities::GESTURE)
@@ -854,6 +904,11 @@ impl IosDevice {
             followed: AtomicBool::new(frames.is_some()),
             top: Mutex::new(Instant::now()),
         });
+        let followed = if frames.is_some() {
+            Capabilities::FRAMES
+        } else {
+            Capabilities::empty()
+        };
         let follower = frames.map(|frames| {
             tokio::spawn(follow(
                 frames,
@@ -882,9 +937,9 @@ impl IosDevice {
                 density,
                 capabilities: if simio_reads && std::env::var(SIM_SECRET_KEYS).as_deref() != Ok("1")
                 {
-                    Self::CAPABILITIES | Capabilities::FIELD_SET
+                    Self::CAPABILITIES | Capabilities::FIELD_SET | followed
                 } else {
-                    Self::CAPABILITIES
+                    Self::CAPABILITIES | followed
                 },
             },
             screen: Mutex::new(screen),
@@ -897,6 +952,7 @@ impl IosDevice {
                 hid: std::env::var(SIM_HID).as_deref() != Ok("0"),
                 simio_keyboard: AtomicBool::new(simio.as_ref().is_some_and(|io| io.keyboard)),
                 skip_simio_keys: AtomicBool::new(false),
+                hid_runs: Mutex::new(None),
                 ready_wait,
                 accessibility: Mutex::new(accessibility),
             },
@@ -1068,10 +1124,16 @@ impl IosDevice {
             let runner = self.runner.clone();
             tokio::spawn(async move {
                 let _busy = busy;
-                *tap = runner
-                    .send(Op::Gesture, json!({"op": "landed"}), || async { false })
-                    .await
-                    .err();
+                let landed = runner.send(Op::Gesture, json!({"op": "landed"}), || async { false });
+                *tap = match tokio::time::timeout(LANDED_WAIT, landed).await {
+                    Ok(answered) => answered.err(),
+                    Err(_) => Some(Error::Transport {
+                        detail: format!(
+                            "XCTest did not finish the last tap within {} s of its lift",
+                            LANDED_WAIT.as_secs()
+                        ),
+                    }),
+                };
             });
         }
         Ok(reply)
@@ -1154,23 +1216,57 @@ impl IosDevice {
         })
     }
 
+    /// Presses `keys`, the `run` characters of a text when they are one, and waits for the software keyboard to come
+    /// back. A run of a text typed in runs leaves the hardware keyboard attached for the next (decision D1172).
     async fn press_keys(
         &self,
         simio: &tokio::sync::Mutex<SimIo>,
         keys: &[crate::simio::HidKey],
+        run: Option<usize>,
     ) -> Result<()> {
         let _busy = Busy::new(&self.activity);
         self.landed_to_act().await?;
         let mut io = simio.lock().await;
-        let keyboard_was_up = io
-            .tree()
-            .await
-            .is_ok_and(|read| simtree::keyboard_settled(&read) == Some(true));
-        if let Err(e) = io.keys(keys).await {
+        let (held, was_up, hold) = {
+            let mut runs = self
+                .reads
+                .hid_runs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            match (runs.as_mut(), run) {
+                (Some(r), Some(n)) => {
+                    r.left = r.left.saturating_sub(n);
+                    (r.held, r.was_up, r.left > 0)
+                }
+                _ => (false, false, false),
+            }
+        };
+        let keyboard_was_up = if held {
+            was_up
+        } else {
+            io.tree()
+                .await
+                .is_ok_and(|read| simtree::keyboard_settled(&read) == Some(true))
+        };
+        let pressed = io.keys(keys, hold).await;
+        if let Some(r) = self
+            .reads
+            .hid_runs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            r.held = hold && pressed.is_ok();
+            r.was_up = keyboard_was_up;
+        }
+        if let Err(e) = pressed {
             if matches!(e, Error::Unsupported { .. }) {
                 return Err(e);
             }
             return Err(self.gone_if_shut_down(e).await);
+        }
+        if hold {
+            return Ok(());
         }
         if keyboard_was_up {
             let until = Instant::now() + KEYBOARD_BACK_WAIT;
@@ -1509,8 +1605,8 @@ impl Drop for IosDevice {
         if matches!(self.host, Host::Simulator) {
             restore_xctest_log(&self.udid, &self.runner.home);
         }
-        if let Some(recording) = self.recording.get_mut().as_ref() {
-            recording.interrupt();
+        if let Some(recording) = self.recording.get_mut().take() {
+            recording.finish_behind();
         }
     }
 }
@@ -2032,6 +2128,30 @@ impl DeviceInput for IosDevice {
     fn text_runs_for(&self, whole: Option<&TextInput>) {
         let skip = whole.is_some_and(|w| crate::simio::keys_for(w).is_none());
         self.reads.skip_simio_keys.store(skip, Ordering::Relaxed);
+        let runs = whole
+            .filter(|_| !skip)
+            .and_then(typed_chars)
+            .map(|left| HidRuns {
+                left,
+                held: false,
+                was_up: false,
+            });
+        let ended = std::mem::replace(
+            &mut *self
+                .reads
+                .hid_runs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+            runs,
+        );
+        if ended.is_some_and(|r| r.held)
+            && let Some(simio) = self.simio.clone()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(async move {
+                let _ = simio.lock().await.release_keys().await;
+            });
+        }
     }
     async fn landed(&self) -> Result<()> {
         self.tap.lock().await.take().map_or(Ok(()), Err)
@@ -2044,7 +2164,10 @@ impl DeviceInput for IosDevice {
     }
     async fn key(&self, k: Key) -> Result<()> {
         if let Some(simio) = self.keyboard() {
-            match self.press_keys(simio, &[crate::simio::key_for(k)]).await {
+            match self
+                .press_keys(simio, &[crate::simio::key_for(k)], None)
+                .await
+            {
                 Ok(()) => return Ok(()),
                 Err(Error::Unsupported { .. }) => {
                     self.reads.simio_keyboard.store(false, Ordering::Relaxed);
@@ -2144,7 +2267,7 @@ impl DeviceInput for IosDevice {
     }
     async fn text(&self, t: TextInput) -> Result<()> {
         if let (Some(simio), Some(keys)) = (self.keyboard(), crate::simio::keys_for(&t)) {
-            match self.press_keys(simio, &keys).await {
+            match self.press_keys(simio, &keys, typed_chars(&t)).await {
                 Ok(()) => return Ok(()),
                 Err(Error::Unsupported { .. }) => {
                     self.reads.simio_keyboard.store(false, Ordering::Relaxed);
@@ -2897,6 +3020,7 @@ impl DeviceFiles for IosDevice {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
         .spawn()
         .map_err(|e| Error::Transport {
             detail: format!("cannot run xcrun simctl (is Xcode installed?): {e}"),
@@ -3777,6 +3901,7 @@ done
             home_indicator: None,
         })
         .unwrap();
+        assert!(!device.info().capabilities.contains(Capabilities::FRAMES));
         let began = Instant::now();
         device
             .text(TextInput::Keystrokes("ok".into()))
@@ -3789,6 +3914,71 @@ done
             .unwrap();
         assert_eq!(reads.trim(), "3", "read until the keys came back");
         assert!(began.elapsed() < KEYBOARD_BACK_WAIT);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn the_runs_of_one_text_keep_the_hardware_keyboard_attached_until_the_last() {
+        let home = tempfile::tempdir().unwrap();
+        crate::simio::stand_in(
+            home.path(),
+            r#"#!/bin/bash
+echo '{"ok":true,"axp":true,"keyboard":true,"screen":{"w":402,"h":874,"scale":3}}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
+  case "$line" in
+    *'"op":"keys"'*) case "$line" in *'"hold":true'*) echo keys-hold;; *) echo keys;; esac >> "$(dirname "$0")/ops";;
+    *'"op":"release_keys"'*) echo release >> "$(dirname "$0")/ops";;
+  esac
+  echo "{\"id\":$id,\"ok\":true}"
+done
+"#,
+        );
+        let device = IosDevice::assemble(Parts {
+            host: Host::Simulator,
+            id: "sim:U-HOLD".into(),
+            udid: "U-HOLD".into(),
+            model: "iPhone".into(),
+            os: "iOS 26.5".into(),
+            screen: Size { w: 402.0, h: 874.0 },
+            density: 3.0,
+            locked: false,
+            runner: Lazy::waiting("U-HOLD", home.path()),
+            simio: Some(SimIo::start(home.path(), "U-HOLD").await.unwrap()),
+            frames: None,
+            simio_reads: true,
+            ready_wait: AX_TURNED_ON_WAIT,
+            accessibility: None,
+            home_indicator: None,
+        })
+        .unwrap();
+        let ops = || -> Vec<String> {
+            std::fs::read_dir(home.path().join("simio"))
+                .unwrap()
+                .filter_map(|dir| std::fs::read_to_string(dir.ok()?.path().join("ops")).ok())
+                .flat_map(|all| all.lines().map(str::to_string).collect::<Vec<_>>())
+                .collect()
+        };
+        let text = |n: usize| TextInput::Paste("a".repeat(n));
+        device.text_runs_for(Some(&text(40)));
+        for run in [16, 16, 8] {
+            device.text(text(run)).await.unwrap();
+        }
+        device.text_runs_for(None);
+        assert_eq!(ops(), ["keys-hold", "keys-hold", "keys"]);
+
+        device.text_runs_for(Some(&text(40)));
+        device.text(text(16)).await.unwrap();
+        device.text_runs_for(None);
+        let began = Instant::now();
+        while ops().len() < 5 {
+            assert!(began.elapsed() < Duration::from_secs(5), "{:?}", ops());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(ops()[3..], ["keys-hold", "release"]);
+
+        device.text(text(2)).await.unwrap();
+        assert_eq!(ops()[5..], ["keys"]);
     }
 
     #[cfg(target_os = "macos")]
@@ -3901,7 +4091,7 @@ done
         .unwrap();
         let simio = fail_kb.keyboard().unwrap();
         let err = fail_kb
-            .press_keys(simio, &[crate::simio::key_for(Key::Enter)])
+            .press_keys(simio, &[crate::simio::key_for(Key::Enter)], None)
             .await
             .unwrap_err();
         assert!(matches!(err, Error::Unsupported { .. }), "got {err:?}");
@@ -4272,6 +4462,7 @@ done
             home_indicator: None,
         })
         .unwrap();
+        assert!(device.info().capabilities.contains(Capabilities::FRAMES));
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(alive());
         drop(device);
@@ -5086,6 +5277,20 @@ done
         }
 
         #[tokio::test]
+        async fn a_runner_that_never_confirms_a_tap_holds_the_next_input_only_for_a_while() {
+            let (phone, mut received, _home) = phone("HUNG-TAP", "busy").await;
+            phone.gesture(tap()).await.unwrap();
+            let e = tokio::time::timeout(LANDED_WAIT * 3, phone.landed())
+                .await
+                .expect("the wait for the tap ends")
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains("did not finish the last tap"), "{e}");
+            phone.gesture(tap()).await.unwrap();
+            assert_eq!(asked(&mut received)[..3], ["gesture", "landed", "gesture"]);
+        }
+
+        #[tokio::test]
         async fn a_tap_xctest_failed_after_its_reply_fails_the_next_input_once_and_sends_nothing() {
             let (phone, mut received, _home) = phone("LOST-TAP", "loses-a-tap").await;
             phone.gesture(tap()).await.unwrap();
@@ -5215,6 +5420,41 @@ done
                 "the read went to a second runner"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_recorder_left_by_a_device_is_interrupted_and_reaped_without_waiting_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let said = dir.path().join("said");
+        let recorder = tokio::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!(
+                "trap 'echo interrupted > {}; exit 0' INT; while :; do sleep 0.05; done",
+                said.display()
+            ))
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let began = Instant::now();
+        SimRecording {
+            recorder,
+            path: dir.path().join("x.mp4"),
+        }
+        .finish_behind();
+        assert!(began.elapsed() < Duration::from_millis(50));
+        while !said.exists() {
+            assert!(
+                began.elapsed() < Duration::from_secs(5),
+                "never interrupted"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            std::fs::read_to_string(&said).unwrap().trim(),
+            "interrupted"
+        );
     }
 
     #[test]

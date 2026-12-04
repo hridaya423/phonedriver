@@ -4,7 +4,6 @@ pub mod adb;
 pub mod agent;
 pub mod appdata;
 pub mod avd;
-mod compose;
 pub mod console;
 pub mod control;
 mod demo;

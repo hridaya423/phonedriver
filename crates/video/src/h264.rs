@@ -83,33 +83,44 @@ pub async fn read_packet<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<WirePack
 #[error("H.264 decode failed: {0}")]
 pub struct DecodeError(pub(crate) String);
 
-pub struct Decoder(openh264::decoder::Decoder);
+pub struct Decoder {
+    inner: openh264::decoder::Decoder,
+    /// The planes of a frame given back, which the next picture is copied into instead of 3.6 MB of new planes for
+    /// a 1080 by 2400 screen (decision D1174).
+    spare: Option<(Vec<u8>, Vec<u8>, Vec<u8>)>,
+}
 
 impl Decoder {
     pub fn new() -> Result<Decoder, DecodeError> {
         openh264::decoder::Decoder::new()
-            .map(Decoder)
+            .map(|inner| Decoder { inner, spare: None })
             .map_err(|e| DecodeError(e.to_string()))
     }
 
     /// Feeds one Annex-B packet. Config packets and packets that complete no picture return `None`.
     pub fn decode(&mut self, annex_b: &[u8]) -> Result<Option<Frame>, DecodeError> {
         let yuv = self
-            .0
+            .inner
             .decode(annex_b)
             .map_err(|e| DecodeError(e.to_string()))?;
         Ok(yuv.map(|yuv| {
             let (w, h) = yuv.dimensions();
             let (ys, us, vs) = yuv.strides();
             let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+            let (y, u, v) = self.spare.take().unwrap_or_default();
             Frame::from_i420(
                 w as u32,
                 h as u32,
-                tight(yuv.y(), ys, w, h),
-                tight(yuv.u(), us, cw, ch),
-                tight(yuv.v(), vs, cw, ch),
+                tight(yuv.y(), ys, w, h, y),
+                tight(yuv.u(), us, cw, ch, u),
+                tight(yuv.v(), vs, cw, ch, v),
             )
         }))
+    }
+
+    /// Takes back a frame its caller is done with, for the next picture's planes.
+    pub fn recycle(&mut self, frame: Frame) {
+        self.spare = Some(frame.into_planes());
     }
 }
 
@@ -126,10 +137,20 @@ impl DisplayStream {
     pub fn decode(&mut self, annex_b: &[u8]) -> Result<Option<Frame>, DecodeError> {
         self.0.decode(&crate::sps::as_baseline(annex_b))
     }
+
+    /// [`Decoder::recycle`].
+    pub fn recycle(&mut self, frame: Frame) {
+        self.0.recycle(frame);
+    }
 }
 
-fn tight(plane: &[u8], stride: usize, w: usize, h: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(w * h);
+fn tight(plane: &[u8], stride: usize, w: usize, h: usize, mut out: Vec<u8>) -> Vec<u8> {
+    out.clear();
+    if stride == w {
+        out.extend_from_slice(&plane[..w * h]);
+        return out;
+    }
+    out.reserve(w * h);
     for row in 0..h {
         out.extend_from_slice(&plane[row * stride..row * stride + w]);
     }
@@ -144,5 +165,20 @@ mod tests {
     fn openh264_gives_the_pictures_ffmpeg_gives_on_a_capture_of_the_ios_stream() {
         let mut decoder = DisplayStream::new().unwrap();
         crate::ipad::gives_ffmpegs_pictures(|unit| decoder.decode(unit).unwrap());
+    }
+
+    #[test]
+    fn a_frame_given_back_holds_the_next_picture_and_the_pictures_stay_ffmpegs() {
+        let mut decoder = DisplayStream::new().unwrap();
+        let (mut given, mut reused) = (None, 0);
+        crate::ipad::gives_ffmpegs_pictures(|unit| {
+            let frame = decoder.decode(unit).unwrap()?;
+            reused += usize::from(given == Some(frame.y.as_ptr()));
+            let copy = frame.clone();
+            given = Some(frame.y.as_ptr());
+            decoder.recycle(frame);
+            Some(copy)
+        });
+        assert_eq!(reused, 94);
     }
 }

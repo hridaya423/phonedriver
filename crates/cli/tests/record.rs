@@ -290,6 +290,40 @@ async fn a_recording_with_ripples_is_handed_back_as_a_60_fps_copy_with_each_tap_
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_call_after_record_stop_is_answered_while_the_copy_is_made() {
+    let (d, fake, home) = setup(vec![tree(&["One", "Two"])], true);
+    fake.records_as(a_real_recording().await);
+    ok(&d, "snapshot", json!({})).await;
+    let path = home.path().join("run.mp4");
+    ok(
+        &d,
+        "record",
+        json!({"action": "start", "path": path, "fps": 60, "ripples": true}),
+    )
+    .await;
+    ok(&d, "act", tap("One")).await;
+    let answered = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let stopping = {
+        let (d, answered) = (d.clone(), answered.clone());
+        tokio::spawn(async move {
+            let r = ok(&d, "record", json!({"action": "stop"})).await;
+            answered.lock().unwrap().push("stop");
+            r
+        })
+    };
+    while !fake.calls().contains(&Call::RecordStop) {
+        tokio::task::yield_now().await;
+    }
+    ok(&d, "snapshot", json!({})).await;
+    answered.lock().unwrap().push("snapshot");
+    let r = stopping.await.unwrap();
+    assert_eq!(*answered.lock().unwrap(), ["snapshot", "stop"]);
+    assert_eq!(r["fps"], 60, "{r}");
+    assert!(r.get("uncomposed").is_none(), "{r}");
+    assert_eq!(r["bytes"], std::fs::metadata(&path).unwrap().len());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_plain_recording_keeps_the_devices_file_and_asks_for_nothing_more() {
     let (d, fake, _home) = setup(vec![tree(&["One"])], true);
     ok(&d, "snapshot", json!({})).await;

@@ -11,6 +11,20 @@ The README chart comes from the run of 2026-11-11 with phonedriver 0.1.1. The ru
 
 The bar is p50 and the tick is p95. The headline chart in the README uses four of these seven rows.
 
+## 0.2.0 against its speed fixes (2026-12-04)
+
+A before-and-after pass, not a rerun of the chart: phonedriver 0.2.0 (`5682f5c6`) against the same tree with the fixes of D1170 to D1175, both built in release mode on win-pc, on one Android 17 emulator (same image as below, 1080x2424 at 420 dpi), taking turns in 5 blocks with 20 warm-ups, 50 samples each. The guest load stayed under 3.3 at the start and end of every block; the host's processor was 24 to 67 % busy with other builds. Raw samples: `docs/bench/data/speed-2026-12-04/`.
+
+| Row | 0.2.0 p50 (p95) | With the fixes p50 (p95) |
+|---|---|---|
+| Tap, then what changed (Dark theme switch) | 385 ms (533) | 363 ms (444) |
+| UI tree, 1,000-row list, settled | 11.2 ms (15.0) | 9.6 ms (13.1) |
+| UI tree, Settings, settled | 5.3 ms (53.6) | 15.8 ms (38.9) |
+
+Settings is bimodal in both builds: about 4 ms when the agent answers `same` and 30 ms when it walks again, because Settings stirs itself in runs. The two medians fall on either side of that line (20 walks of 50 against 25); each mode is the same in both builds (`same` 4.3 against 3.8 ms, a walk 31.2 against 30.4 ms).
+
+On a Simulator (Mac mini, iOS 26.5, debug builds, 4 alternating blocks of 20 after warm-up), typing 23 characters into a field took 3,630 ms on 0.2.0 and 2,309 ms with the fixes (D1172), 20 of 20 verified in both; `snapshot` took 56 and 55 ms.
+
 ## The current run (2026-11-11)
 
 phonedriver 0.1.1, built in release mode on the host from main `c3c3598`. Same host (`win-ts`), same emulator image (`google/sdk_gphone64_x86_64/emu64xa:17/CE2A.260420.051.A3/16571990:userdebug/dev-keys`, 1080x2424 at 420 dpi, software rendering), same phone-harness 0.3.3, same script and method as the 7 November run described below. Raw samples: `docs/bench/data/speed-2026-11-11/`; `second-pass/` holds the two tree rows, measured a second time.
