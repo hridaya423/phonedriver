@@ -38,6 +38,8 @@ struct State {
     host: String,
     origin: String,
     socket: PathBuf,
+    /// The daemon's human token (decision D1160).
+    human: String,
     /// The one used last is at the back.
     tokens: Mutex<VecDeque<String>>,
     /// Where a flow taught on the page is saved: the folder `live` was started in.
@@ -68,6 +70,14 @@ pub fn run(port: u16, notify_link: bool) -> ExitCode {
             eprintln!("error: {}", e.message());
             return ExitCode::from(1);
         }
+        let token = crate::daemon::human::file(&crate::daemon::socket::home());
+        let human = match std::fs::read_to_string(&token) {
+            Ok(t) => t.trim().to_string(),
+            Err(e) => {
+                eprintln!("error: cannot read {}: {e}", token.display());
+                return ExitCode::from(1);
+            }
+        };
         let listener = match TcpListener::bind(("127.0.0.1", port)).await {
             Ok(l) => l,
             Err(e) => {
@@ -89,7 +99,7 @@ pub fn run(port: u16, notify_link: bool) -> ExitCode {
                 }
             },
         };
-        let served = serve(listener, crate::daemon::socket::socket_path(), key);
+        let served = serve(listener, crate::daemon::socket::socket_path(), key, human);
         let code = tokio::select! {
             r = served => match r {
                 Err(e) => {
@@ -124,8 +134,13 @@ async fn interrupted() {
 }
 
 /// Serves the page on `listener` (a loopback address) until the listener fails.
-pub async fn serve(listener: TcpListener, socket: PathBuf, key: String) -> io::Result<()> {
-    serve_in(listener, socket, key, std::env::current_dir()?).await
+pub async fn serve(
+    listener: TcpListener,
+    socket: PathBuf,
+    key: String,
+    human: String,
+) -> io::Result<()> {
+    serve_in(listener, socket, key, human, std::env::current_dir()?).await
 }
 
 /// `serve`, saving the flows taught on the page in `folder`.
@@ -133,6 +148,7 @@ pub async fn serve_in(
     listener: TcpListener,
     socket: PathBuf,
     key: String,
+    human: String,
     folder: PathBuf,
 ) -> io::Result<()> {
     let port = listener.local_addr()?.port();
@@ -141,6 +157,7 @@ pub async fn serve_in(
         host: format!("127.0.0.1:{port}"),
         origin: format!("http://127.0.0.1:{port}"),
         socket,
+        human,
         tokens: Mutex::default(),
         folder,
     });
@@ -387,7 +404,7 @@ async fn watch(state: &State, stream: TcpStream) {
     else {
         return;
     };
-    let Ok(state_now) = daemon.call("watch", json!({})).await else {
+    let Ok(state_now) = daemon.call("watch", json!({"human": state.human})).await else {
         return;
     };
     let (events, mut told) = tokio::sync::mpsc::channel::<Value>(64);
@@ -416,6 +433,7 @@ async fn watch(state: &State, stream: TcpStream) {
         out.clone(),
         state.socket.clone(),
         state.folder.clone(),
+        state.human.clone(),
     );
     let mut views: std::collections::HashMap<String, tokio::task::JoinHandle<()>> =
         Default::default();
@@ -508,8 +526,13 @@ fn person(
     out: tokio::sync::mpsc::Sender<Vec<u8>>,
     socket: PathBuf,
     folder: PathBuf,
+    human: String,
 ) -> tokio::sync::mpsc::Sender<Value> {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Value>(64);
+    let as_person = move |mut p: Value| {
+        p["human"] = json!(human);
+        p
+    };
     tokio::spawn(async move {
         let mut taught: HashSet<String> = HashSet::new();
         while let Some(ask) = rx.recv().await {
@@ -542,7 +565,7 @@ fn person(
                     daemon
                         .call(
                             "approval_answer",
-                            json!({"id": ask["id"], "allow": ask["allow"] == true}),
+                            as_person(json!({"id": ask["id"], "allow": ask["allow"] == true})),
                         )
                         .await
                 }
@@ -553,20 +576,26 @@ fn person(
                 }
                 Some("resume") => {
                     daemon
-                        .call("resume", json!({"device": device, "how": "page"}))
+                        .call(
+                            "resume",
+                            as_person(json!({"device": device, "how": "page"})),
+                        )
                         .await
                 }
                 Some("take") => {
                     daemon
                         .call(
                             "takeover",
-                            json!({"device": device, "on": ask["on"] == true}),
+                            as_person(json!({"device": device, "on": ask["on"] == true})),
                         )
                         .await
                 }
                 _ => {
                     daemon
-                        .call("person", json!({"device": device, "input": ask["input"]}))
+                        .call(
+                            "person",
+                            as_person(json!({"device": device, "input": ask["input"]})),
+                        )
                         .await
                 }
             };

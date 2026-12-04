@@ -228,7 +228,7 @@ impl DeviceSource for Sources {
         self.0
             .iter()
             .find(|(prefix, _)| id.starts_with(prefix))
-            .is_none_or(|(_, s)| s.encrypted(id))
+            .is_some_and(|(_, s)| s.encrypted(id))
     }
 
     async fn better(&self, id: &str) -> bool {

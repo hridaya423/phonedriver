@@ -1,6 +1,7 @@
 //! Text a caller marked secret is masked in every reply, error and trace line from then on (decision D70).
 
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use phonedriver_core::raw::{NodeFlags, RawTree};
@@ -14,69 +15,116 @@ pub const MASK: &str = "•••";
 /// label and count that holds those digits.
 const REMEMBERED_FROM: usize = 4;
 
-/// The secret texts a call carries: a `type` with `secret`, alone or as a batch step, and a `shell` command with
-/// `secret`.
-pub fn carried(method: &str, params: &Value) -> Vec<String> {
-    let typed = |action: &Value| -> Vec<String> {
-        match action["kind"].as_str() {
-            Some("type") if action["secret"] == true => action["text"]
-                .as_str()
-                .map(str::to_string)
-                .into_iter()
-                .collect(),
-            Some("set") => action["fields"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|f| f["secret"] == true)
-                .filter_map(|f| f["value"].as_str().map(str::to_string))
-                .chain(
-                    action["persona"]
-                        .as_str()
-                        .and_then(phonedriver_core::personas::get)
-                        .map(|p| p.password.to_string()),
-                )
-                .collect(),
-            _ => Vec::new(),
-        }
-    };
-    let found: Vec<String> = match method {
-        "act" => typed(&params["action"]),
-        "batch" => params["steps"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .flat_map(typed)
-            .collect(),
-        "shell" if params["secret"] == true => params["command"]
-            .as_str()
-            .map(str::to_string)
-            .into_iter()
-            .collect(),
-        _ => Vec::new(),
-    };
-    found.into_iter().filter(|s| !s.is_empty()).collect()
+/// The most secrets remembered at once; the one carried least lately is forgotten first (decision D1161).
+const REMEMBERED_MOST: usize = 256;
+
+/// What a call's params carry as secret: the texts to mask, and whether it holds a secret at all, also one whose text
+/// the daemon is not given (a persona's password is the daemon's own; a client fills `secret_env`). The one reading
+/// of the params that masking (D70), the transport check (D826) and the trace (D16) share (decision D1161).
+#[derive(Debug, Default, PartialEq)]
+pub struct Found {
+    pub texts: Vec<String>,
+    pub holds: bool,
 }
 
-/// Every secret the daemon was given since it started. They stay in memory and are never written anywhere.
+/// Whether an action, a field of `set` or a `shell` call is marked secret.
+pub fn marked(v: &Value) -> bool {
+    v["secret"] == true || v.get("secret_env").is_some()
+}
+
+pub fn inspect(method: &str, params: &Value) -> Found {
+    let mut found = Found::default();
+    match method {
+        "act" => walk(&params["action"], &mut found),
+        "batch" => walk(&params["steps"], &mut found),
+        "shell" if marked(params) => {
+            found.holds = true;
+            found
+                .texts
+                .extend(params["command"].as_str().map(str::to_string));
+        }
+        _ => {}
+    }
+    found.texts.retain(|s| !s.is_empty());
+    found
+}
+
+fn walk(v: &Value, found: &mut Found) {
+    match v {
+        Value::Array(items) => items.iter().for_each(|v| walk(v, found)),
+        Value::Object(o) => {
+            if marked(v) {
+                found.holds = true;
+                for key in ["text", "value"] {
+                    found
+                        .texts
+                        .extend(o.get(key).and_then(Value::as_str).map(str::to_string));
+                }
+            }
+            if let Some(name) = o.get("persona").filter(|p| !p.is_null()) {
+                found.holds = true;
+                found.texts.extend(
+                    name.as_str()
+                        .and_then(phonedriver_core::personas::get)
+                        .map(|p| p.password.to_string()),
+                );
+            }
+            o.values().for_each(|v| walk(v, found));
+        }
+        _ => {}
+    }
+}
+
+/// The secret texts a call carries.
+pub fn carried(method: &str, params: &Value) -> Vec<String> {
+    inspect(method, params).texts
+}
+
+/// The secrets the daemon was given lately, at most `REMEMBERED_MOST`. They stay in memory and are never written
+/// anywhere.
 #[derive(Default)]
-pub struct Secrets(Mutex<Vec<String>>);
+pub struct Secrets(Mutex<Known>);
+
+#[derive(Default)]
+struct Known {
+    /// The one carried last is at the back.
+    order: VecDeque<String>,
+    longest_first: Vec<String>,
+}
 
 impl Secrets {
     /// Remembers what a call carried and returns every text to mask in its reply, longest first, so a secret that
     /// holds another is masked whole.
     pub fn with(&self, carried: Vec<String>) -> Vec<String> {
         let mut known = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let mut all = known.clone();
+        let mut changed = false;
+        let mut short = Vec::new();
         for secret in carried {
-            if !all.contains(&secret) {
-                if secret.chars().count() >= REMEMBERED_FROM {
-                    known.push(secret.clone());
+            if let Some(at) = known.order.iter().position(|s| *s == secret) {
+                let again = known.order.remove(at).expect("found above");
+                known.order.push_back(again);
+            } else if secret.chars().count() < REMEMBERED_FROM {
+                if !short.contains(&secret) {
+                    short.push(secret);
                 }
-                all.push(secret);
+            } else {
+                if known.order.len() == REMEMBERED_MOST {
+                    known.order.pop_front();
+                }
+                known.order.push_back(secret);
+                changed = true;
             }
         }
-        all.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        if changed {
+            let mut sorted: Vec<String> = known.order.iter().cloned().collect();
+            sorted.sort_by_key(|s| std::cmp::Reverse(s.len()));
+            known.longest_first = sorted;
+        }
+        let mut all = known.longest_first.clone();
+        if !short.is_empty() {
+            all.extend(short);
+            all.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        }
         all
     }
 
@@ -84,7 +132,12 @@ impl Secrets {
     /// text would pass it: one or two characters, or any number with separators between them (decision D860). It
     /// is dropped where the screen is read, since only there is it known which `…` ends a cut value.
     pub fn without_cut_heads<'a>(&self, tree: &'a RawTree) -> Cow<'a, RawTree> {
-        let known = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let known = self
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .longest_first
+            .clone();
         let head = |node: &phonedriver_core::raw::RawNode| {
             let read = node
                 .value
@@ -446,6 +499,70 @@ mod tests {
         let mut reply = Ok(json!("typed pin-4821-end, then 4821"));
         hide(&mut reply, &all);
         assert_eq!(reply.unwrap(), json!("typed •••, then •••"));
+    }
+
+    #[test]
+    fn the_oldest_secret_is_forgotten_past_the_most_and_one_carried_again_is_kept() {
+        let secrets = Secrets::default();
+        let nth = |i: usize| format!("secret-{i:04}");
+        secrets.with(vec![nth(0)]);
+        for i in 1..REMEMBERED_MOST {
+            secrets.with(vec![nth(i)]);
+        }
+        secrets.with(vec![nth(0)]);
+        let all = secrets.with(vec![nth(REMEMBERED_MOST)]);
+        assert_eq!(all.len(), REMEMBERED_MOST);
+        assert!(all.contains(&nth(0)), "carried again, so kept");
+        assert!(!all.contains(&nth(1)), "the one carried least lately");
+        assert!(all.contains(&nth(REMEMBERED_MOST)));
+        let again = secrets.with(Vec::new());
+        assert_eq!(again, all);
+        assert!(again.windows(2).all(|w| w[0].len() >= w[1].len()));
+    }
+
+    #[test]
+    fn one_reading_finds_typed_text_secret_fields_personas_shell_and_filled_secrets() {
+        let password = phonedriver_core::personas::get("leap-day")
+            .unwrap()
+            .password;
+        let set = json!({"kind": "set", "persona": "leap-day", "fields": [
+            {"field": "Card", "value": "4000123412341234", "secret": true},
+            {"field": "Name", "value": "Plain Name"}]});
+        let found = inspect("act", &json!({"action": set}));
+        assert!(found.holds);
+        assert_eq!(found.texts, [password, "4000123412341234"]);
+        let unknown = inspect(
+            "act",
+            &json!({"action": {"kind": "set", "persona": "nobody"}}),
+        );
+        assert_eq!(
+            unknown,
+            Found {
+                texts: Vec::new(),
+                holds: true
+            }
+        );
+        let filled = inspect(
+            "batch",
+            &json!({"steps": [{"kind": "type", "text": "{{pw}}", "secret_env": "PW"}]}),
+        );
+        assert!(filled.holds);
+        let nested = inspect(
+            "batch",
+            &json!({"steps": [{"together": [{"kind": "type", "text": "deep-secret", "secret": true, "into": {"text": "Password"}}]}]}),
+        );
+        assert_eq!(nested.texts, ["deep-secret"]);
+        let plain = inspect(
+            "batch",
+            &json!({"steps": [{"kind": "type", "text": "hello"}, {"kind": "tap", "target": {"text": "OK"}}]}),
+        );
+        assert_eq!(plain, Found::default());
+        assert!(inspect("shell", &json!({"command": "id", "secret": true})).holds);
+        assert!(!inspect("shell", &json!({"command": "id"})).holds);
+        assert_eq!(
+            inspect("env", &json!({"secret": true, "text": "x"})),
+            Found::default()
+        );
     }
 
     #[test]

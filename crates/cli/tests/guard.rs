@@ -1145,6 +1145,7 @@ on_both_protocols!(
     declining_on_the_page_taps_nothing_and_the_reply_does_not_hold_the_question,
     a_held_batch_step_is_answered_from_the_page_and_the_batch_goes_on,
     a_page_that_closes_before_it_answers_leaves_the_question_to_the_chat,
+    a_client_without_the_human_token_cannot_answer_a_question_it_watches,
     a_prompt_dismissed_before_anyone_could_read_it_is_asked_on_the_page,
     a_prompt_a_person_dismissed_is_not_asked_again_on_the_page,
     a_guarded_tap_in_an_exposed_run_is_asked_and_the_run_goes_on_from_it,
@@ -1158,7 +1159,9 @@ on_both_protocols!(
 
 async fn open_page(m: &Mcp2) -> Client {
     let mut page = Client::connect_to(&m.rig.socket, "page").await.unwrap();
-    page.call("watch", json!({})).await.unwrap();
+    page.call("watch", json!({"human": m.rig.human()}))
+        .await
+        .unwrap();
     page
 }
 
@@ -1270,10 +1273,75 @@ async fn nothing_but_an_open_question_can_be_answered_and_each_only_once() {
     let rig = rig().await;
     let mut c = Client::connect_to(&rig.socket, "page").await.unwrap();
     let said = c
-        .call("approval_answer", json!({"id": "00ff", "allow": true}))
+        .call(
+            "approval_answer",
+            json!({"id": "00ff", "allow": true, "human": rig.human()}),
+        )
         .await
         .unwrap();
     assert_eq!(said["answered"], false);
+}
+
+/// Only a connection that presents the daemon's human token answers a question or takes a phone over, whatever
+/// client it says it is; a watcher without it is shown no question's id (decision D1160).
+async fn a_client_without_the_human_token_cannot_answer_a_question_it_watches(v: ProtocolVersion) {
+    let m = mcp(None, v).await;
+    let mut page = open_page(&m).await;
+    let mut others = Vec::new();
+    for kind in [Some("cli"), None] {
+        let mut c = match kind {
+            Some(kind) => Client::connect_to_as(&m.rig.socket, "other", kind).await,
+            None => Client::connect_to(&m.rig.socket, "other").await,
+        }
+        .unwrap();
+        c.call("watch", json!({"human": "0".repeat(64)}))
+            .await
+            .unwrap();
+        others.push(c);
+    }
+    let (r, ()) = tokio::join!(m.tap(json!({"target": "Place order"})), async {
+        let q = question(&mut page).await;
+        assert!(q["id"].is_string(), "{q}");
+        for c in &mut others {
+            let shown = question(c).await;
+            assert_eq!(shown["label"], PLACE_ORDER, "{shown}");
+            assert!(shown.get("id").is_none(), "{shown}");
+            let open = c.call("watch", json!({})).await.unwrap();
+            assert!(
+                open["approvals"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|a| a.get("id").is_none()),
+                "{open}"
+            );
+            for params in [
+                json!({"id": q["id"], "allow": true}),
+                json!({"id": q["id"], "allow": true, "human": true}),
+            ] {
+                let refused = c.call("approval_answer", params).await;
+                assert!(
+                    matches!(&refused, Err(Failure::Rpc(e)) if e.code == -32025),
+                    "{refused:?}"
+                );
+            }
+            for (method, params) in [
+                ("takeover", json!({"device": "fake:1", "on": true})),
+                ("resume", json!({"device": "fake:1", "how": "page"})),
+            ] {
+                let refused = c.call(method, params).await;
+                assert!(
+                    matches!(&refused, Err(Failure::Rpc(e)) if e.code == -32025),
+                    "{method}: {refused:?}"
+                );
+            }
+        }
+        page.call("approval_answer", json!({"id": q["id"], "allow": false}))
+            .await
+            .unwrap();
+    });
+    assert!(text(&r).contains("The human declined"), "{}", text(&r));
+    assert_eq!(m.rig.gestures(), 0);
 }
 
 #[allow(dead_code)]
@@ -1694,9 +1762,19 @@ async fn an_agent_cannot_take_the_phone_over_and_a_persons_own_tap_on_pay_is_not
     let mut page = Client::connect_to_as(&rig.socket, "live-page", "live")
         .await
         .unwrap();
-    page.call("takeover", json!({"device": "fake:1", "on": true}))
-        .await
-        .unwrap();
+    let refused = page
+        .call("takeover", json!({"device": "fake:1", "on": true}))
+        .await;
+    assert!(
+        matches!(&refused, Err(Failure::Rpc(e)) if e.code == -32025),
+        "a connection that only says it is the page: {refused:?}"
+    );
+    page.call(
+        "takeover",
+        json!({"device": "fake:1", "on": true, "human": rig.human()}),
+    )
+    .await
+    .unwrap();
     page.call("person", on_pay).await.unwrap();
     assert_eq!(
         rig.gestures(),

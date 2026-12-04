@@ -25,20 +25,34 @@ fn file(home: &Path) -> std::path::PathBuf {
     home.join("forks.json")
 }
 
-fn load(home: &Path) -> Vec<Record> {
-    std::fs::read(file(home))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+/// The forks `forks.json` holds; none when there is no file. A file that cannot be read is an error naming it, never
+/// an empty list: the next write would forget every running fork in it (decision D1163).
+fn load(home: &Path) -> Result<Vec<Record>, Error> {
+    let path = file(home);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(Error::Refused {
+                detail: format!("cannot read {}: {e}", path.display()),
+            });
+        }
+    };
+    serde_json::from_slice(&bytes).map_err(|e| Error::Refused {
+        detail: format!(
+            "{} is not a list of forks ({e}), so no fork is made or removed: it is how phonedriver knows which copies are its own. Fix or move the file; `fork list` then shows what it holds",
+            path.display()
+        ),
+    })
 }
 
 /// The serials of the Android emulators `forks.json` holds.
 #[cfg(feature = "android")]
-pub(super) fn android_serials(home: &Path) -> Vec<String> {
-    load(home)
+pub(super) fn android_serials(home: &Path) -> Result<Vec<String>, Error> {
+    Ok(load(home)?
         .into_iter()
         .filter_map(|r| r.id.strip_prefix("android:").map(str::to_string))
-        .collect()
+        .collect())
 }
 
 /// Reads `forks.json`, changes it with `change` and writes it back, one change at a time: a fork that boots for
@@ -46,7 +60,7 @@ pub(super) fn android_serials(home: &Path) -> Vec<String> {
 fn update(home: &Path, change: impl FnOnce(&mut Vec<Record>)) -> Result<(), Error> {
     static FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = FILE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut records = load(home);
+    let mut records = load(home)?;
     change(&mut records);
     save(home, &records)
 }
@@ -166,7 +180,7 @@ impl Daemon {
                 ),
             });
         }
-        let first = load(&self.home)
+        let first = load(&self.home)?
             .iter()
             .filter(|r| r.of == source.id)
             .map(|r| r.number)
@@ -189,18 +203,22 @@ impl Daemon {
                 });
             }
         })?;
-        Ok(json!({
+        let mut out = json!({
             "of": source.id,
             "of_model": source.model,
             "forks": made.devices,
             "ms": began.elapsed().as_millis() as u64,
-        }))
+        });
+        if !made.stopped.is_empty() {
+            out["stopped"] = json!(made.stopped);
+        }
+        Ok(out)
     }
 
     /// The forks that still exist, with where each came from and whether it is on. A fork deleted by hand is
     /// forgotten here.
     pub(super) async fn fork_list(&self) -> Result<Value, Error> {
-        let records = load(&self.home);
+        let records = load(&self.home)?;
         let on = self.source.list().await.unwrap_or_default();
         let off = self.source.off().await;
         let mut gone = Vec::new();
@@ -243,7 +261,7 @@ impl Daemon {
                 detail: "fork rm takes the ids of forks, or --all".into(),
             });
         }
-        let records = load(&self.home);
+        let records = load(&self.home)?;
         let mut targets: Vec<Record> = Vec::new();
         if p.all {
             targets = records.clone();

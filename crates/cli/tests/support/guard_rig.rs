@@ -221,6 +221,12 @@ impl Rig {
             .pinned(Some(self.fake.info().id.clone()))
     }
 
+    /// The human token of the daemon the clients talk to, which the live page presents (decision D1160).
+    pub fn human(&self) -> String {
+        let home = self._local.as_ref().unwrap_or(&self._home);
+        std::fs::read_to_string(phonedriver::daemon::human::file(home.path())).unwrap()
+    }
+
     pub fn named(&self, id: &str) -> String {
         match self._local {
             Some(_) => format!("farmbox/{id}"),

@@ -21,6 +21,9 @@ const CONNECT_WAIT: Duration = Duration::from_secs(12);
 const HELLO_WAIT: Duration = Duration::from_secs(15);
 const BACKOFF_FIRST: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
+/// Frames waiting for the ssh process. A link slower than its callers makes a call fail as backed up, and a file
+/// waits its turn, rather than the queue growing until the daemon runs out of memory (decision D1164).
+const QUEUE: usize = 256;
 
 /// What a connect gives: both ends of the stream to the host's bridge, what the process said on stderr, and whatever
 /// keeps the process alive.
@@ -57,7 +60,7 @@ struct Inner {
     dest: String,
     connect: Connect,
     state: Mutex<State>,
-    writer: Mutex<Option<mpsc::UnboundedSender<Frame>>>,
+    writer: Mutex<Option<mpsc::Sender<Frame>>>,
     channels: Mutex<HashMap<u32, (String, Events)>>,
     tasks: Mutex<Vec<tokio::task::AbortHandle>>,
     next: AtomicU32,
@@ -91,7 +94,16 @@ impl Chan {
 impl Drop for Chan {
     fn drop(&mut self) {
         self.link.lock_channels().remove(&self.id);
-        let _ = self.link.send(Frame::Close(self.id, None));
+        let close = Frame::Close(self.id, None);
+        let Err(mpsc::error::TrySendError::Full(close)) = self.link.try_send(close) else {
+            return;
+        };
+        if let (Some(writer), Ok(rt)) = (self.link.writer(), tokio::runtime::Handle::try_current())
+        {
+            rt.spawn(async move {
+                let _ = writer.send(close).await;
+            });
+        }
     }
 }
 
@@ -145,14 +157,44 @@ impl Link {
         self.0.channels.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn send(&self, frame: Frame) -> Result<(), String> {
-        let writer = self.0.writer.lock().unwrap_or_else(|e| e.into_inner());
-        match writer.as_ref() {
-            Some(w) => w
-                .send(frame)
-                .map_err(|_| format!("the link to {} is closing", self.0.name)),
-            None => Err(self.down_message()),
+    fn writer(&self) -> Option<mpsc::Sender<Frame>> {
+        self.0
+            .writer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn try_send(&self, frame: Frame) -> Result<(), mpsc::error::TrySendError<Frame>> {
+        match self.writer() {
+            Some(w) => w.try_send(frame),
+            None => Err(mpsc::error::TrySendError::Closed(frame)),
         }
+    }
+
+    fn send(&self, frame: Frame) -> Result<(), String> {
+        match self.try_send(frame) {
+            Ok(()) => Ok(()),
+            Err(mpsc::error::TrySendError::Full(_)) => Err(format!(
+                "the link to {} is backed up: {QUEUE} frames wait for ssh to take them",
+                self.0.name
+            )),
+            Err(mpsc::error::TrySendError::Closed(_)) if self.writer().is_some() => {
+                Err(format!("the link to {} is closing", self.0.name))
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => Err(self.down_message()),
+        }
+    }
+
+    /// `send`, waiting for room: for a file's chunks, which a slow link holds up rather than fails.
+    async fn send_waiting(&self, frame: Frame) -> Result<(), String> {
+        let Some(writer) = self.writer() else {
+            return Err(self.down_message());
+        };
+        writer
+            .send(frame)
+            .await
+            .map_err(|_| format!("the link to {} is closing", self.0.name))
     }
 
     /// What a call is told when the host cannot be reached: what happened and what to run.
@@ -230,7 +272,7 @@ impl Link {
                 "phonedriver on {name} is {version} and this machine runs {VERSION}: both machines must run the same version, so update whichever is older, then run `phonedriver farm up` again"
             ));
         }
-        let (frames, mut queue) = mpsc::unbounded_channel::<Frame>();
+        let (frames, mut queue) = mpsc::channel::<Frame>(QUEUE);
         let mut write = write;
         let writer = tokio::spawn(async move {
             while let Some(frame) = queue.recv().await {
@@ -464,7 +506,8 @@ impl Link {
                     filled += n;
                 }
                 let eof = filled < buf.len();
-                self.send(Frame::Data(id, buf[..filled].to_vec(), eof))?;
+                self.send_waiting(Frame::Data(id, buf[..filled].to_vec(), eof))
+                    .await?;
                 if eof {
                     break;
                 }

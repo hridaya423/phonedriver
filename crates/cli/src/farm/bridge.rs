@@ -39,9 +39,13 @@ impl Drop for Guard {
 
 /// One channel: the lines to send to the daemon, and the two tasks that carry them, ended with it.
 struct Channel {
-    to_daemon: mpsc::UnboundedSender<String>,
+    to_daemon: mpsc::Sender<String>,
     _tasks: [Guard; 2],
 }
+
+/// Frames waiting for stdout, and lines waiting for one connection to the daemon: a slow link or a daemon that stops
+/// reading holds up who sends, and is never queued without end (decision D1164).
+const QUEUE: usize = 256;
 
 /// Starts or finds the host's daemon, restarting one of another version as any client does, then serves stdin and stdout.
 pub async fn run() -> Result<(), String> {
@@ -64,7 +68,8 @@ where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
 {
-    let (out, mut queue) = mpsc::unbounded_channel::<Frame>();
+    let home = tmp.parent().map(Path::to_path_buf).unwrap_or_default();
+    let (out, mut queue) = mpsc::channel::<Frame>(QUEUE);
     let mut writer = Guard(tokio::spawn(async move {
         let mut output = output;
         while let Some(frame) = queue.recv().await {
@@ -78,9 +83,11 @@ where
             }
         }
     }));
-    let _ = out.send(Frame::Hello {
-        version: VERSION.to_string(),
-    });
+    let _ = out
+        .send(Frame::Hello {
+            version: VERSION.to_string(),
+        })
+        .await;
     let mut channels: HashMap<u32, Channel> = HashMap::new();
     let mut uploads: HashMap<u32, Upload> = HashMap::new();
     let mut lines = BufReader::new(input).lines();
@@ -94,29 +101,42 @@ where
                     channels.insert(ch, channel);
                 }
                 Err(why) => {
-                    let _ = out.send(Frame::Close(ch, Some(why)));
+                    let _ = out.send(Frame::Close(ch, Some(why))).await;
                 }
             },
             Frame::Line(ch, line) => {
-                if let Some(channel) = channels.get(&ch)
-                    && channel.to_daemon.send(line).is_err()
-                {
-                    channels.remove(&ch);
+                let Some(channel) = channels.get(&ch) else {
+                    continue;
+                };
+                match channel.to_daemon.try_send(as_human(line, &home)) {
+                    Ok(()) => {}
+                    Err(mpsc::error::TrySendError::Closed(_)) => {
+                        channels.remove(&ch);
+                    }
+                    Err(mpsc::error::TrySendError::Full(_)) => {
+                        channels.remove(&ch);
+                        let why = format!(
+                            "the daemon on this host left {QUEUE} lines of this connection unread, so it was closed"
+                        );
+                        let _ = out.send(Frame::Close(ch, Some(why))).await;
+                    }
                 }
             }
             Frame::Close(ch, _) => {
                 channels.remove(&ch);
             }
             Frame::Stage(ch) => {
-                let _ = out.send(match stage(&tmp).await {
-                    Ok(dir) => Frame::Stored(ch, dir),
-                    Err(why) => Frame::Close(ch, Some(why)),
-                });
+                let _ = out
+                    .send(match stage(&tmp).await {
+                        Ok(dir) => Frame::Stored(ch, dir),
+                        Err(why) => Frame::Close(ch, Some(why)),
+                    })
+                    .await;
             }
             Frame::Get(ch, path) => {
                 let sent = send_file(&tmp, &path, ch, &out).await;
                 if let Err(why) = sent {
-                    let _ = out.send(Frame::Close(ch, Some(why)));
+                    let _ = out.send(Frame::Close(ch, Some(why))).await;
                 }
             }
             Frame::Put(ch, path) => match create(&tmp, &path).await {
@@ -131,7 +151,7 @@ where
                     );
                 }
                 Err(why) => {
-                    let _ = out.send(Frame::Close(ch, Some(why)));
+                    let _ = out.send(Frame::Close(ch, Some(why))).await;
                 }
             },
             Frame::Data(ch, bytes, eof) => {
@@ -150,17 +170,19 @@ where
                         Ok(()) if eof => {
                             let done = uploads.remove(&ch).expect("present above");
                             let flushed = done.file.sync_all().await;
-                            let _ = out.send(match flushed {
-                                Ok(()) => Frame::Stored(ch, done.path),
-                                Err(e) => Frame::Close(ch, Some(e.to_string())),
-                            });
+                            let _ = out
+                                .send(match flushed {
+                                    Ok(()) => Frame::Stored(ch, done.path),
+                                    Err(e) => Frame::Close(ch, Some(e.to_string())),
+                                })
+                                .await;
                         }
                         Ok(()) => {}
                         Err(why) => {
                             if let Some(failed) = uploads.remove(&ch) {
                                 let _ = tokio::fs::remove_file(&failed.path).await;
                             }
-                            let _ = out.send(Frame::Close(ch, Some(why)));
+                            let _ = out.send(Frame::Close(ch, Some(why))).await;
                         }
                     }
                 }
@@ -186,11 +208,7 @@ where
     Ok(())
 }
 
-async fn open(
-    daemon: &Path,
-    ch: u32,
-    out: mpsc::UnboundedSender<Frame>,
-) -> Result<Channel, String> {
+async fn open(daemon: &Path, ch: u32, out: mpsc::Sender<Frame>) -> Result<Channel, String> {
     let stream = socket::connect(daemon).await.map_err(|e| {
         format!(
             "the daemon on this host is not answering at {}: {e}",
@@ -198,7 +216,7 @@ async fn open(
         )
     })?;
     let (read, mut write) = split(stream);
-    let (to_daemon, mut from_link) = mpsc::unbounded_channel::<String>();
+    let (to_daemon, mut from_link) = mpsc::channel::<String>(QUEUE);
     let sending = Guard(tokio::spawn(async move {
         while let Some(line) = from_link.recv().await {
             if write
@@ -213,19 +231,47 @@ async fn open(
     let receiving = Guard(tokio::spawn(async move {
         let mut lines = BufReader::new(read).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            if out.send(Frame::Line(ch, line)).is_err() {
+            if out.send(Frame::Line(ch, line)).await.is_err() {
                 return;
             }
         }
-        let _ = out.send(Frame::Close(
-            ch,
-            Some("the daemon on the host closed the connection".into()),
-        ));
+        let _ = out
+            .send(Frame::Close(
+                ch,
+                Some("the daemon on the host closed the connection".into()),
+            ))
+            .await;
     }));
     Ok(Channel {
         to_daemon,
         _tasks: [sending, receiving],
     })
+}
+
+/// A request the agent machine's daemon marked as the live page's (`"human": true`) carries this host's own token
+/// instead, read from the file its daemon keeps it in (decision D1160). A mark that cannot be honoured is dropped.
+fn as_human(line: String, home: &Path) -> String {
+    if !line.contains("\"human\"") {
+        return line;
+    }
+    let Ok(mut req) = serde_json::from_str::<serde_json::Value>(&line) else {
+        return line;
+    };
+    let Some(params) = req.get_mut("params").and_then(|p| p.as_object_mut()) else {
+        return line;
+    };
+    match params.remove("human") {
+        Some(serde_json::Value::Bool(true)) => {
+            if let Ok(token) = std::fs::read_to_string(crate::daemon::human::file(home)) {
+                params.insert("human".into(), token.trim().into());
+            }
+        }
+        Some(other) => {
+            params.insert("human".into(), other);
+        }
+        None => return line,
+    }
+    req.to_string()
 }
 
 const STAGE: &str = "farm-";
@@ -287,7 +333,7 @@ async fn send_file(
     tmp: &Path,
     path: &str,
     ch: u32,
-    out: &mpsc::UnboundedSender<Frame>,
+    out: &mpsc::Sender<Frame>,
 ) -> Result<(), String> {
     use tokio::io::AsyncReadExt;
     let inside = within(tmp, path).await?;
@@ -314,6 +360,7 @@ async fn send_file(
         let eof = filled < CHUNK;
         if out
             .send(Frame::Data(ch, buf[..filled].to_vec(), eof))
+            .await
             .is_err()
             || eof
         {

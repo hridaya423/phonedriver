@@ -337,6 +337,7 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 
 struct Front {
     socket: PathBuf,
+    human: String,
     clients: tokio::sync::Mutex<std::collections::HashMap<String, phonedriver::client::Client>>,
 }
 
@@ -366,6 +367,10 @@ async fn through(
         clients.insert(session.to_string(), client);
     }
     let client = clients.get_mut(session).unwrap();
+    let mut params = params;
+    if phonedriver::daemon::human::ONLY_THE_PERSON.contains(&method) {
+        params["human"] = json!(front.human);
+    }
     let got = client
         .call_with(method, params, |line| lines.push(line.to_string()))
         .await
@@ -506,6 +511,10 @@ async fn session(
         .await;
         Some(Arc::new(Front {
             socket,
+            human: std::fs::read_to_string(phonedriver::daemon::human::file(
+                agent_dir.as_ref().unwrap().path(),
+            ))
+            .unwrap(),
             clients: Default::default(),
         }))
     } else {

@@ -372,13 +372,19 @@ async fn an_agent_resumes_only_with_the_persons_word_and_the_reply_says_whose_it
         .await
         .unwrap();
     let r = page
-        .call("resume", json!({"device": "fake:1", "how": "page"}))
+        .call(
+            "resume",
+            json!({"device": "fake:1", "how": "page", "human": s.daemon.human_token()}),
+        )
         .await
         .unwrap();
     assert_eq!(whose(&r), "the live page");
     why_says(&s.daemon, "the live page").await;
     let again = page
-        .call("resume", json!({"device": "fake:1", "how": "page"}))
+        .call(
+            "resume",
+            json!({"device": "fake:1", "how": "page", "human": s.daemon.human_token()}),
+        )
         .await
         .unwrap();
     assert_eq!(again["resumed"], false, "{again}");
@@ -419,12 +425,13 @@ async fn an_sdk_lets_the_agent_go_on_unasked_and_its_session_ends_with_its_conne
     assert_eq!(held[0]["lease_live"], true, "{held}");
 
     let take = json!({"device": "fake:1", "on": true});
-    let refused = agent.call("takeover", take.clone()).await;
-    assert!(
-        matches!(&refused, Err(Failure::Rpc(e)) if e.message.contains("only the live page")),
-        "{refused:?}"
-    );
-    assert_eq!(sdk.call("takeover", take).await.unwrap()["taken"], true);
+    for client in [&mut agent, &mut sdk] {
+        let refused = client.call("takeover", take.clone()).await;
+        assert!(
+            matches!(&refused, Err(Failure::Rpc(e)) if e.message.contains("only the live page")),
+            "{refused:?}"
+        );
+    }
 
     drop(sdk);
     let mut left = Value::Null;

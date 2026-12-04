@@ -83,7 +83,11 @@ impl DeviceSource for Source {
             boot_ids.push(Some(boot));
             self.devices.lock().unwrap().push((l, fake));
         }
-        Ok(Forked { devices, boot_ids })
+        Ok(Forked {
+            devices,
+            boot_ids,
+            stopped: Vec::new(),
+        })
     }
 
     async fn unfork(&self, id: &str) -> Result<(), Error> {
@@ -334,4 +338,30 @@ async fn forks_made_at_once_are_all_remembered() {
     b.unwrap();
     let listed = ok(&d, "s", "fork_list", json!({})).await;
     assert_eq!(listed["forks"].as_array().unwrap().len(), 5, "{listed}");
+}
+
+/// A `forks.json` that cannot be read is said, with its path, and left as it was: read as empty, the next fork would
+/// write over it and every running fork in it would be forgotten (decision D1163).
+#[tokio::test]
+async fn a_corrupt_forks_file_is_named_and_never_written_over() {
+    let (d, source, home) = setup();
+    let file = home.path().join("forks.json");
+    std::fs::write(&file, "[{\"id\": \"fake:fork1\", \"of\": ").unwrap();
+    for (method, params) in [
+        ("fork", json!({"device": "fake:1"})),
+        ("fork_list", json!({})),
+        ("fork_rm", json!({"all": true})),
+    ] {
+        let e = refused(&d, "s", method, params).await;
+        assert!(
+            e.message.contains(&file.display().to_string()),
+            "{method}: {}",
+            e.message
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "[{\"id\": \"fake:fork1\", \"of\": "
+    );
+    assert_eq!(*source.made.lock().unwrap(), 0, "nothing was forked");
 }

@@ -30,6 +30,14 @@ impl Conn {
         conn
     }
 
+    /// A connection that presents the daemon's human token, as the live page does (decision D1160).
+    async fn page(s: &Served) -> Conn {
+        let mut conn = Conn::open(&s.path).await;
+        conn.call("hello", json!({"version": env!("CARGO_PKG_VERSION"), "client": "live", "human": s.daemon.human_token()}))
+            .await;
+        conn
+    }
+
     async fn send(&mut self, method: &str, params: Value) -> u64 {
         let id = self.next;
         self.next += 1;
@@ -602,7 +610,7 @@ async fn a_person_who_takes_the_phone_over_plays_on_it_and_the_agent_waits_until
     let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
     let s = served(fake.clone()).await;
     s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
-    let mut page = Conn::open(&s.path).await;
+    let mut page = Conn::page(&s).await;
     let took = page
         .call(
             "takeover",
@@ -681,7 +689,7 @@ async fn a_person_who_takes_the_phone_over_plays_on_it_and_the_agent_waits_until
 #[tokio::test]
 async fn a_page_that_closes_hands_the_phone_back() {
     let s = served(fake(&["One", "Two"])).await;
-    let mut page = Conn::open(&s.path).await;
+    let mut page = Conn::page(&s).await;
     page.call(
         "takeover",
         json!({"device": "fake:1", "on": true, "session": "person"}),
@@ -709,7 +717,7 @@ async fn text_typed_on_the_page_reaches_the_phone_and_no_event_or_trace_holds_it
     let s = served(fake.clone()).await;
     let mut watcher = Conn::open(&s.path).await;
     watcher.call("watch", json!({})).await;
-    let mut page = Conn::open(&s.path).await;
+    let mut page = Conn::page(&s).await;
     page.call(
         "takeover",
         json!({"device": "fake:1", "on": true, "session": "person"}),

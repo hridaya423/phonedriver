@@ -1143,3 +1143,50 @@ async fn store_shots_on_a_hosts_android_emulator_takes_the_android_sizes() {
     });
     assert!(pinned && !said.contains("iPhone or iPad"), "{said}");
 }
+
+/// A network a run put a host's device on is cleared there when the agent machine's client goes: its leg to the host
+/// closes, and the host puts back what that connection left, as for an `env` pin (decisions D1143, D1164).
+#[tokio::test]
+async fn a_scoped_network_set_through_a_host_is_cleared_there_when_the_client_goes() {
+    let f = farm(
+        ("fake:local", "Local phone"),
+        &[("winbox", "android:emulator-5554", "Pixel")],
+    )
+    .await;
+    let host = f.hosts[0].device.clone();
+    let shaped = || {
+        host.calls()
+            .into_iter()
+            .filter(|c| matches!(c, Call::Sensor(_)))
+            .count()
+    };
+    let mut client = f.client;
+    client
+        .call(
+            "network",
+            json!({"device": "winbox/android:emulator-5554", "profile": "lossy", "scoped": true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(shaped(), 1);
+    drop(client);
+    for _ in 0..200 {
+        if shaped() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        matches!(
+            host.calls()
+                .into_iter()
+                .filter(|c| matches!(c, Call::Sensor(_)))
+                .nth(1),
+            Some(Call::Sensor(
+                phonedriver_core::sensor::SensorOp::NetworkClear
+            ))
+        ),
+        "{:?}",
+        host.calls()
+    );
+}
