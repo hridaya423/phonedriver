@@ -75,6 +75,8 @@ mod hidden_display;
 mod human;
 #[path = "init.rs"]
 mod init;
+#[path = "ios_roaming.rs"]
+mod ios_roaming;
 #[path = "lanes.rs"]
 mod lanes;
 #[path = "live.rs"]

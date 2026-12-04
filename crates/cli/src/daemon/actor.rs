@@ -167,6 +167,22 @@ impl Call {
             || matches!(self, Call::Act(p) if matches!(p.action, Action::Launch { restart: true, .. }))
     }
 
+    /// Whether the call carries text given as a secret (decision D826).
+    fn holds_secret(&self) -> bool {
+        match self {
+            Call::Act(p) => match &p.action {
+                Action::Type { secret, .. } => *secret,
+                Action::Set { fields, persona } => {
+                    persona.is_some() || fields.iter().any(|f| f.secret)
+                }
+                _ => false,
+            },
+            Call::Batch(p) => p.steps.iter().any(crate::matrix::holds_secret),
+            Call::Shell(p) => p.secret,
+            _ => false,
+        }
+    }
+
     /// Nothing is done to the device, so a tree read may rest on an earlier walk (decision D640).
     fn only_looks(&self) -> bool {
         matches!(
@@ -274,6 +290,7 @@ pub fn spawn(
         inputs: Arc::default(),
         opened_on: None,
         moved: None,
+        downgraded: None,
         kept: None,
         making_profile: false,
         sessions: HashMap::new(),
@@ -374,6 +391,8 @@ struct Actor {
     opened_on: Option<Opened>,
     /// What the next reply says of a move to another connection (decision D822).
     moved: Option<String>,
+    /// Set when the device moved onto an unencrypted connection; cleared once it is back on an encrypted one (D826).
+    downgraded: Option<String>,
     /// The Android user of this lane as last seen: it outlives the lease and the connection, so that the user can
     /// still be removed after either is gone (decision D616).
     kept: Option<profile::Kept>,

@@ -552,6 +552,7 @@ pub(crate) fn holds_secret(v: &Value) -> bool {
         Value::Object(o) => {
             o.get("secret").and_then(Value::as_bool) == Some(true)
                 || o.contains_key("secret_env")
+                || o.get("persona").is_some_and(|v| !v.is_null())
                 || o.values().any(holds_secret)
         }
         Value::Array(a) => a.iter().any(holds_secret),

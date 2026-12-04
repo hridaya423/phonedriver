@@ -14,7 +14,7 @@ use crate::wire::Assertion;
 pub const FORMS: &str = "`assert text TEXT`, `no-text TEXT`, `value TARGET EXPECTED`, `screen TEXT`, `pixels FILE`, `audit`, `net clean`, `net seen TEXT`, `perf LIMIT...`, `storage CHECK...`";
 
 /// The limits `assert perf` takes.
-pub const LIMITS: &str = "`jank<=5` (percent of the frames that were janky), `slow_ui<=5` (percent in which the app's UI thread ran late), `worst_ms<=32` or `mem_mb<=250`; `=` reads as `<=`";
+pub const LIMITS: &str = "`jank<=5` (percent of the frames that were janky), `slow_ui<=5` (percent in which the app's UI thread ran late), `worst_ms<=32`, `mem_mb<=250`, or (iOS) `cpu<=50` (percent of one core the app's processes use) and `threads<=40`; `=` reads as `<=`";
 
 /// The checks `assert storage` takes.
 pub const CHECKS: &str =
@@ -53,6 +53,11 @@ fn perf_params(specs: &[&str]) -> Result<Value, String> {
             "slow_ui" => limits.slow_ui.replace(share()?).is_some(),
             "worst_ms" => limits.worst_ms.replace(count()?).is_some(),
             "mem_mb" => limits.mem_mb.replace(count()?).is_some(),
+            "cpu" => limits
+                .cpu
+                .replace(value.trim_end_matches('%').parse().map_err(|_| bad())?)
+                .is_some(),
+            "threads" => limits.threads.replace(count()?).is_some(),
             _ => return Err(bad()),
         };
         if twice {
@@ -373,6 +378,10 @@ mod tests {
                 &["perf", "slow_ui<=2.5%,mem_mb<=9"],
                 "assert perf slow_ui<=2.5 mem_mb<=9",
             ),
+            (
+                &["perf", "cpu<=50%", "threads=40", "mem_mb<=9"],
+                "assert perf mem_mb<=9 cpu<=50 threads<=40",
+            ),
             (&["storage", "clean"], "assert storage clean"),
             (
                 &["storage", "max-added=2", "no-secrets"],
@@ -387,6 +396,8 @@ mod tests {
         for bad in [
             "perf:jank<=5,jank<=6",
             "perf:jank<=-1",
+            "perf:cpu<=1.5",
+            "perf:threads<=x",
             "storage:max-added=x",
             "text:",
             "audit:x",

@@ -459,6 +459,14 @@ impl DeviceSource for Gated {
         self.inner.also(id)
     }
 
+    fn encrypted(&self, id: &str) -> bool {
+        self.inner.encrypted(id)
+    }
+
+    async fn better(&self, id: &str) -> bool {
+        self.inner.better(id).await
+    }
+
     /// The name is resolved against the devices that may be started before anything is started, so a hidden
     /// Simulator is never booted to be refused.
     async fn boot(&self, name: &str) -> Result<Option<Booted>, Error> {

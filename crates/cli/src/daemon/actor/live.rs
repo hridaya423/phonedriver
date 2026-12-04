@@ -483,6 +483,12 @@ impl Actor {
                 (false, false) => None,
             };
             self.moved = line.or(self.moved.take());
+            if moved && !self.source.encrypted(&self.id) {
+                self.downgraded = Some(format!("moved from {} to {}", was.over, now.over));
+            }
+        }
+        if self.source.encrypted(&self.id) {
+            self.downgraded = None;
         }
         self.opened_on = Some(now);
     }

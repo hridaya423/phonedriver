@@ -1735,3 +1735,200 @@ proptest! {
         prop_assert!(leaks.is_empty(), "\n{}\nsteps: {steps:?}, from {from}, screen {screen_too}", leaks.join("\n"));
     }
 }
+
+#[derive(Debug, Clone)]
+enum RoamStep {
+    Unplug,
+    PlugIn,
+    Snapshot,
+    TypeSecret { in_batch: bool },
+    SetSecret { persona: bool, in_batch: bool },
+    ShellSecret,
+}
+
+fn roam_steps() -> impl Strategy<Value = Vec<RoamStep>> {
+    let step = prop_oneof![
+        2 => Just(RoamStep::Unplug),
+        2 => Just(RoamStep::PlugIn),
+        3 => Just(RoamStep::Snapshot),
+        2 => any::<bool>().prop_map(|in_batch| RoamStep::TypeSecret { in_batch }),
+        2 => (any::<bool>(), any::<bool>())
+            .prop_map(|(persona, in_batch)| RoamStep::SetSecret { persona, in_batch }),
+        2 => Just(RoamStep::ShellSecret),
+    ];
+    prop::collection::vec(step, 2..14)
+}
+
+struct RoamPair {
+    cable: Mutex<bool>,
+    way: Mutex<Option<bool>>, // Some(true) = usb (encrypted), Some(false) = wifi (plain)
+    usb: Arc<FakeDevice>,
+    wifi: Arc<FakeDevice>,
+}
+
+#[async_trait]
+impl DeviceSource for RoamPair {
+    async fn list(&self) -> Result<Vec<Listed>, Error> {
+        Ok(vec![Listed {
+            id: "ios:roam-prop".into(),
+            model: "iPhone".into(),
+            os: Some("iOS 27.0".into()),
+            tier: "runner".into(),
+            capabilities: self.usb.info().capabilities,
+        }])
+    }
+
+    async fn connect(&self, _id: &str) -> Result<Arc<dyn Device>, Error> {
+        let on_usb = *self.cable.lock().unwrap();
+        *self.way.lock().unwrap() = Some(on_usb);
+        Ok(if on_usb {
+            self.usb.clone()
+        } else {
+            self.wifi.clone()
+        })
+    }
+
+    fn over(&self, _id: &str) -> Option<String> {
+        self.way
+            .lock()
+            .unwrap()
+            .map(|u| if u { "usb" } else { "wifi" }.into())
+    }
+
+    async fn can_move(&self, _id: &str) -> bool {
+        true
+    }
+
+    async fn is_gone(&self, _id: &str) -> bool {
+        *self.way.lock().unwrap() == Some(true) && !*self.cable.lock().unwrap()
+    }
+
+    fn encrypted(&self, _id: &str) -> bool {
+        *self.way.lock().unwrap() != Some(false)
+    }
+
+    async fn better(&self, _id: &str) -> bool {
+        *self.way.lock().unwrap() == Some(false) && *self.cable.lock().unwrap()
+    }
+}
+
+async fn roam_secret_session(steps: &[RoamStep], home: &Path) -> Vec<String> {
+    let field_tree = || {
+        RawTree::from_android_json(
+            r#"{"windows":[{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}],"nodes":[
+            {"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"},
+            {"p":0,"w":1,"cls":"android.widget.EditText","text":"","desc":"Password","b":[0,100,360,160],"f":"vVeEFP","a":["tap","set_text"]}]}"#,
+            Scale { density: 1.0 },
+        )
+        .unwrap()
+    };
+    let usb = Arc::new(FakeDevice::new(vec![field_tree()]));
+    let wifi = Arc::new(FakeDevice::new(vec![field_tree()]));
+    let pair = Arc::new(RoamPair {
+        cable: Mutex::new(true),
+        way: Mutex::new(None),
+        usb: usb.clone(),
+        wifi: wifi.clone(),
+    });
+    let daemon = Daemon::new(
+        pair.clone(),
+        Config {
+            home: home.to_path_buf(),
+        },
+    );
+    let _ = daemon.call("s", "snapshot", json!({})).await;
+    let mut secrets = Vec::new();
+    let mut leaks = Vec::new();
+    for (i, step) in steps.iter().enumerate() {
+        let secret = format!("Rm{i}kP9wZ4qN");
+        match step {
+            RoamStep::Unplug => {
+                *pair.cable.lock().unwrap() = false;
+                let gone = || Error::DeviceGone {
+                    id: "ios:roam-prop".into(),
+                };
+                usb.fail_trees(vec![gone(); 8]);
+                usb.fail_text(vec![gone(); 8]);
+            }
+            RoamStep::PlugIn => {
+                *pair.cable.lock().unwrap() = true;
+                usb.fail_trees(vec![]);
+                usb.fail_text(vec![]);
+            }
+            RoamStep::Snapshot => {
+                let _ = daemon.call("s", "snapshot", json!({})).await;
+            }
+            RoamStep::TypeSecret { in_batch } => {
+                secrets.push(secret.clone());
+                let action = json!({"kind": "type", "text": secret, "into": {"text": "Password"}, "secret": true});
+                let res = if *in_batch {
+                    daemon.call("s", "batch", json!({"steps": [action]})).await
+                } else {
+                    daemon.call("s", "act", json!({"action": action})).await
+                };
+                if let Err(e) = res
+                    && e.message.contains(&secrets[secrets.len() - 1])
+                {
+                    leaks.push(format!("step {i}: error leaks secret"));
+                }
+            }
+            RoamStep::SetSecret { persona, in_batch } => {
+                let action = if *persona {
+                    let p = phonedriver_core::personas::get("leap-day").unwrap();
+                    secrets.push(p.password.to_string());
+                    json!({"kind": "set", "persona": "leap-day", "fields": []})
+                } else {
+                    secrets.push(secret.clone());
+                    json!({"kind": "set", "fields": [{"field": {"text": "Password"}, "value": secret, "secret": true}]})
+                };
+                let res = if *in_batch {
+                    daemon.call("s", "batch", json!({"steps": [action]})).await
+                } else {
+                    daemon.call("s", "act", json!({"action": action})).await
+                };
+                if let Err(e) = res
+                    && secrets.iter().any(|s| e.message.contains(s.as_str()))
+                {
+                    leaks.push(format!("step {i}: error leaks secret"));
+                }
+            }
+            RoamStep::ShellSecret => {
+                secrets.push(secret.clone());
+                let res = daemon
+                    .call(
+                        "s",
+                        "shell",
+                        json!({"command": format!("echo {secret}"), "secret": true}),
+                    )
+                    .await;
+                if let Err(e) = res
+                    && e.message.contains(&secrets[secrets.len() - 1])
+                {
+                    leaks.push(format!("step {i}: shell error leaks secret"));
+                }
+            }
+        }
+    }
+    for call in wifi.calls() {
+        if matches!(
+            call,
+            phonedriver_core::testing::Call::Text(_) | phonedriver_core::testing::Call::Shell(_)
+        ) {
+            leaks.push(format!(
+                "secret call reached unencrypted wifi device: {call:?}"
+            ));
+        }
+    }
+    leaks
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 64, failure_persistence: None, ..ProptestConfig::default() })]
+
+    #[test]
+    fn d826_no_secret_ever_crosses_onto_plain_wifi_after_cable_move(steps in roam_steps()) {
+        let dir = tempfile::tempdir().unwrap();
+        let leaks = run(roam_secret_session(&steps, dir.path()));
+        prop_assert!(leaks.is_empty(), "\n{}\nsteps: {steps:?}", leaks.join("\n"));
+    }
+}

@@ -32,7 +32,7 @@ use idevice::services::installation_proxy::InstallationProxyClient;
 
 use crate::covered;
 use crate::map;
-use crate::meters::{self, Used};
+use crate::meters::{self, Measured, Want};
 use crate::pasteboard::{self, Pasteboard};
 use crate::runner::Runner;
 use crate::simio::{Frames, Seen, SimIo};
@@ -999,13 +999,16 @@ impl IosDevice {
         done
     }
 
-    /// What the app's processes hold and have used (decisions D719 to D722): out of this Mac's process list for a
-    /// Simulator, out of the instruments service of an iPhone or iPad otherwise.
-    async fn used(&self, op: Op, app: &AppId) -> Result<Option<Used>> {
+    /// What the app's processes hold and have used (decisions D719 to D722, D1150): out of this Mac's process list
+    /// for a Simulator, out of the instruments service of an iPhone or iPad otherwise.
+    async fn used(&self, op: Op, app: &AppId, want: Want) -> Result<Measured> {
         let tunnel = match &self.host {
             Host::Simulator => {
                 let bundle = simctl(&["get_app_container", &self.udid, &app.0, "app"]).await?;
-                return meters::on_this_mac(&bundle).await;
+                return Ok(Measured {
+                    used: meters::on_this_mac(&bundle).await?,
+                    screen_fps: None,
+                });
             }
             Host::Cable(provider) => Tunnel::over(provider.as_ref())
                 .await
@@ -1018,7 +1021,7 @@ impl IosDevice {
                 });
             }
         };
-        meters::on_device(tunnel, &self.udid, &app.0).await
+        meters::on_device(tunnel, &self.udid, &app.0, want).await
     }
 
     fn simulator_only(&self) -> Result<()> {
@@ -2560,9 +2563,13 @@ impl DeviceObserve for IosDevice {
         })
     }
     async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
-        Ok(self.used(Op::Perf, app).await?.map(|u| u.memory_kb))
+        Ok(self
+            .used(Op::Perf, app, Want::COUNTERS)
+            .await?
+            .used
+            .map(|u| u.memory_kb))
     }
-    async fn perf(&self, app: &AppId, _reset: bool) -> Result<phonedriver_core::perf::Reading> {
+    async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
         let simulator = matches!(self.host, Host::Simulator);
         let why = if simulator {
             meters::NO_FRAMES_SIMULATOR
@@ -2570,13 +2577,13 @@ impl DeviceObserve for IosDevice {
             meters::NO_FRAMES_DEVICE
         };
         Ok(meters::perf_reading(
-            self.used(Op::Perf, app).await?,
+            self.used(Op::Perf, app, Want::perf(reset)).await?,
             why,
             simulator,
         ))
     }
     async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
-        let used = self.used(Op::Drain, app).await?;
+        let used = self.used(Op::Drain, app, Want::COUNTERS).await?.used;
         Ok(meters::drain_reading(
             used,
             meters::up_ms(),

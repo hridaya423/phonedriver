@@ -11,7 +11,24 @@ impl Actor {
     ) -> Result<Value, Error> {
         let look = call.shows_what_landed();
         let pushes = matches!(&call, Call::Files(p) if p.push.is_some());
-        let spare = self.source.can_move(&self.id).await.then(|| call.clone());
+        if self.live.is_some() && self.source.better(&self.id).await {
+            let previous = self.live.take();
+            if let Err(e) = self.reopen(display).await {
+                eprintln!("{} was not opened again over its cable: {e}", self.id);
+                self.live = previous;
+            }
+        }
+        let holds = call.holds_secret();
+        if holds && (self.moved.is_some() || self.downgraded.is_some()) {
+            self.keeps_the_secret()?;
+        }
+        let secret = holds && self.source.encrypted(&self.id);
+        let movable = self.source.can_move(&self.id).await;
+        if secret && movable && self.live.is_none() && self.opened_on.is_some() {
+            self.reopen(display).await?;
+            self.keeps_the_secret()?;
+        }
+        let spare = movable.then(|| call.clone());
         let began = tokio::time::Instant::now();
         let sent = self.inputs.load(Ordering::SeqCst);
         let result = self.watched(s, call).await;
@@ -45,6 +62,9 @@ impl Actor {
                 (self.once_spent, self.guarded_out) = (false, false);
             }
             self.reopen(display).await?;
+            if secret {
+                self.keeps_the_secret()?;
+            }
             let mut again = again;
             let earlier = again.resume_wait(began.elapsed());
             let result = self.watched(s, again).await;
@@ -65,6 +85,26 @@ impl Actor {
                     "{since} while this call was being carried out ({e}). What it sent may or may not have landed: {look} before repeating it"
                 ),
             },
+        })
+    }
+
+    /// Refuses a call that carries a secret once the device has moved off an encrypted connection onto one that is
+    /// not (decision D826); nothing of the call has been sent over the new one.
+    fn keeps_the_secret(&mut self) -> Result<(), Error> {
+        if self.source.encrypted(&self.id) {
+            self.downgraded = None;
+            return Ok(());
+        }
+        let moved = self
+            .moved
+            .take()
+            .or_else(|| self.downgraded.clone())
+            .unwrap_or_else(|| "moved to a connection that is not encrypted".into());
+        Err(Error::Refused {
+            detail: format!(
+                "{} {moved}; this connection is not encrypted (over Wi-Fi from a Mac the runner's traffic is plain TCP), so nothing of this call, which carries a secret, was sent over it. Plug the cable back in to send secrets over an encrypted connection",
+                self.id
+            ),
         })
     }
 

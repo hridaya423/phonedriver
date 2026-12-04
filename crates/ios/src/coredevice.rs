@@ -34,7 +34,7 @@ use tokio::time::Instant;
 
 use crate::display::{self, Display, DisplayInfo};
 use crate::hid;
-use crate::meters::{self, Used};
+use crate::meters::{self, Measured, Want};
 use crate::pasteboard::{self, Held, Pasteboard};
 use crate::rax;
 use crate::touch::{self, MOD_GUI, USAGE_V};
@@ -1410,17 +1410,21 @@ impl DeviceApps for CoreDevice {
 #[async_trait]
 impl DeviceObserve for CoreDevice {
     async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
-        Ok(self.used(app).await?.map(|u| u.memory_kb))
+        Ok(self
+            .used(app, Want::COUNTERS)
+            .await?
+            .used
+            .map(|u| u.memory_kb))
     }
-    async fn perf(&self, app: &AppId, _reset: bool) -> Result<phonedriver_core::perf::Reading> {
+    async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
         Ok(meters::perf_reading(
-            self.used(app).await?,
+            self.used(app, Want::perf(reset)).await?,
             meters::NO_FRAMES_DEVICE,
             false,
         ))
     }
     async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
-        let used = self.used(app).await?;
+        let used = self.used(app, Want::COUNTERS).await?.used;
         Ok(meters::drain_reading(used, meters::up_ms(), false))
     }
 }
@@ -1445,9 +1449,9 @@ impl DeviceFiles for CoreDevice {}
 /// `streamapplist` in about 40 ms (D252).
 impl CoreDevice {
     /// What the app's processes hold and have used, through the tunnel the stream is on (decision D720).
-    async fn used(&self, app: &AppId) -> Result<Option<Used>> {
+    async fn used(&self, app: &AppId, want: Want) -> Result<Measured> {
         let udid = self.info.id.strip_prefix("ios:").unwrap_or(&self.info.id);
-        meters::on_device(self.tunnel.clone(), udid, &app.0).await
+        meters::on_device(self.tunnel.clone(), udid, &app.0, want).await
     }
 }
 
