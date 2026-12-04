@@ -151,6 +151,125 @@ impl Sample {
     }
 }
 
+/// What `assert perf` holds an app to: each is the most allowed.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Limits {
+    /// Percent of the frames drawn that the platform called janky.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jank: Option<f32>,
+    /// Percent of the frames drawn in which the app's UI thread ran late.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slow_ui: Option<f32>,
+    /// The slowest frame, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worst_ms: Option<u32>,
+    /// The app's resident memory, in megabytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mem_mb: Option<u32>,
+}
+
+/// A reading held to [`Limits`]: what each limited number was, and which went over.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Judged {
+    pub within: Vec<String>,
+    pub over: Vec<String>,
+    /// `key=observed` for every limit.
+    pub observed: Vec<String>,
+}
+
+fn short(v: f64) -> String {
+    let text = format!("{v:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+impl Limits {
+    pub fn is_empty(&self) -> bool {
+        *self == Limits::default()
+    }
+
+    pub fn reads_frames(&self) -> bool {
+        self.jank.is_some() || self.slow_ui.is_some() || self.worst_ms.is_some()
+    }
+
+    /// `jank<=5`, `mem_mb<=250` and so on, in a fixed order.
+    pub fn words(&self) -> Vec<String> {
+        [
+            self.jank.map(|v| format!("jank<={}", short(v.into()))),
+            self.slow_ui
+                .map(|v| format!("slow_ui<={}", short(v.into()))),
+            self.worst_ms.map(|v| format!("worst_ms<={v}")),
+            self.mem_mb.map(|v| format!("mem_mb<={v}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    /// Holds `reading` to the limits. `Err` says why a limit could not be checked, which is never a pass.
+    pub fn judge(&self, reading: &Reading) -> Result<Judged, String> {
+        if self.reads_frames() {
+            if let Some(why) = reading.frames_unread {
+                return Err(format!(
+                    "{why}, so no limit on frames can be checked; mem_mb can"
+                ));
+            }
+            if reading.frames == 0 && reading.memory_kb.is_none() {
+                return Err("the app has neither frames nor memory to read: is it running?".into());
+            }
+        }
+        let mut out = Judged::default();
+        let mut hold = |observed: String, was: String, limit: String, over: bool, of: String| {
+            out.observed.push(observed);
+            if over {
+                out.over.push(format!("{was} > {limit}{of}"));
+            } else {
+                out.within.push(format!("{was} <= {limit}"));
+            }
+        };
+        for (key, name, limit, count) in [
+            ("jank", "jank", self.jank, reading.janky),
+            ("slow_ui", "slow ui", self.slow_ui, reading.slow_ui),
+        ] {
+            if let Some(limit) = limit {
+                let share = f64::from(count) * 100.0 / f64::from(reading.frames.max(1));
+                hold(
+                    format!("{key}={}", short(share)),
+                    format!("{name} {}%", short(share)),
+                    format!("{}%", short(limit.into())),
+                    f64::from(count) * 100.0 > f64::from(limit) * f64::from(reading.frames),
+                    format!(" ({count} of {} frames)", reading.frames),
+                );
+            }
+        }
+        if let Some(limit) = self.worst_ms {
+            let worst = reading.worst_ms;
+            hold(
+                format!("worst_ms={worst}"),
+                format!("worst frame {worst} ms"),
+                format!("{limit} ms"),
+                worst > limit,
+                String::new(),
+            );
+        }
+        if let Some(limit) = self.mem_mb {
+            let Some(kb) = reading.memory_kb else {
+                return Err(
+                    "the device did not say how much memory the app holds: is it running?".into(),
+                );
+            };
+            let held = mb(kb);
+            hold(
+                format!("mem_mb={held}"),
+                format!("memory {held} MB"),
+                format!("{limit} MB"),
+                held > limit,
+                String::new(),
+            );
+        }
+        Ok(out)
+    }
+}
+
 /// One measured action of a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -375,6 +494,46 @@ mod tests {
         assert_eq!(v["worst_ms"], 150);
         assert_eq!(v["mem_first_mb"], 98);
         assert_eq!(v["mem_last_mb"], 118);
+    }
+
+    #[test]
+    fn a_limit_is_met_at_its_value_and_broken_just_over_it() {
+        let reading = read(1000, 50, 32, 102_400);
+        let at = Limits {
+            jank: Some(5.0),
+            worst_ms: Some(32),
+            mem_mb: Some(100),
+            ..Limits::default()
+        };
+        assert!(at.judge(&reading).unwrap().over.is_empty());
+        let under = Limits {
+            jank: Some(4.9),
+            worst_ms: Some(31),
+            mem_mb: Some(99),
+            ..Limits::default()
+        };
+        let judged = under.judge(&reading).unwrap();
+        assert_eq!(
+            judged.over,
+            [
+                "jank 5% > 4.9% (50 of 1000 frames)",
+                "worst frame 32 ms > 31 ms",
+                "memory 100 MB > 99 MB"
+            ]
+        );
+        assert_eq!(judged.observed, ["jank=5", "worst_ms=32", "mem_mb=100"]);
+        assert_eq!(under.words(), ["jank<=4.9", "worst_ms<=31", "mem_mb<=99"]);
+    }
+
+    #[test]
+    fn an_app_with_nothing_to_read_never_passes_a_frame_limit() {
+        let limits = Limits {
+            jank: Some(100.0),
+            ..Limits::default()
+        };
+        assert!(limits.judge(&Reading::default()).is_err());
+        let idle = read(0, 0, 0, 1024);
+        assert_eq!(limits.judge(&idle).unwrap().within, ["jank 0% <= 100%"]);
     }
 
     #[test]

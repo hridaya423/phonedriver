@@ -5,12 +5,15 @@
 use super::*;
 use crate::compare::{self, Picture};
 use crate::wire::{AssertParams, Assertion};
+use phonedriver_core::perf;
 use phonedriver_core::render::{plural, quote};
 use phonedriver_core::requests;
+use phonedriver_core::storage;
 use phonedriver_core::text::fold;
 
 const LANDMARKS_SHOWN: usize = 6;
 const LINES_SHOWN: usize = 3;
+const CHANGES_SHOWN: usize = 6;
 const LOOK_AGAIN: Duration = Duration::from_millis(250);
 const LOOK_FOR: Duration = Duration::from_secs(5);
 const BAR_LEARNED: Duration = Duration::from_millis(600);
@@ -52,8 +55,8 @@ fn kind(that: &Assertion) -> &'static str {
         Assertion::NetClean => "net-clean",
         Assertion::NetSeen { .. } => "net-seen",
         Assertion::Pixels { .. } => "pixels",
-        Assertion::Perf => "perf",
-        Assertion::Storage => "storage",
+        Assertion::Perf { .. } => "perf",
+        Assertion::Storage { .. } => "storage",
     }
 }
 
@@ -65,6 +68,29 @@ fn waits(that: &Assertion) -> bool {
             | Assertion::Value { .. }
             | Assertion::NetSeen { .. }
     )
+}
+
+fn unchecked(why: String) -> Error {
+    Error::Refused {
+        detail: format!("{why}; nothing was checked"),
+    }
+}
+
+fn entries(n: u64) -> String {
+    match n {
+        1 => "1 entry".into(),
+        n => format!("{n} entries"),
+    }
+}
+
+/// The first few of `lines`, and how many more there are.
+fn some_of(lines: &[String]) -> String {
+    let rest = lines.len().saturating_sub(CHANGES_SHOWN);
+    let mut listed = lines[..lines.len() - rest].join("; ");
+    if rest > 0 {
+        listed.push_str(&format!("; +{rest} more"));
+    }
+    listed
 }
 
 fn shows(now: &Rendered) -> String {
@@ -144,17 +170,23 @@ impl Actor {
         s: &mut Session,
         p: AssertParams,
     ) -> Result<Asserted, Error> {
-        let step = journal::assertion(&p, s);
+        let step = (!p.unsaved).then(|| journal::assertion(&p, s));
         match &p.that {
-            Assertion::Perf => {
-                return Err(Error::Refused {
-                    detail: "`assert` does not read performance yet: `phonedriver perf` sums up what actions cost; nothing was checked".into(),
-                });
+            Assertion::Perf { limits } if limits.is_empty() => {
+                return Err(unchecked(format!(
+                    "assert perf takes at least one limit: {}",
+                    crate::assertion::LIMITS
+                )));
             }
-            Assertion::Storage => {
-                return Err(Error::Refused {
-                    detail: "`assert` does not read storage yet: `phonedriver storage <app>` shows what changed; nothing was checked".into(),
-                });
+            Assertion::Storage {
+                clean: false,
+                max_added: None,
+                no_secrets: false,
+            } => {
+                return Err(unchecked(format!(
+                    "assert storage takes {}",
+                    crate::assertion::CHECKS
+                )));
             }
             Assertion::Pixels {
                 update: true,
@@ -200,9 +232,10 @@ impl Actor {
         };
         match held {
             Held::Yes(summary) => {
-                let mut step = step;
-                step["summary"] = json!(summary);
-                s.journal.push(step);
+                if let Some(mut step) = step {
+                    step["summary"] = json!(summary);
+                    s.journal.push(step);
+                }
                 Ok(Asserted {
                     summary,
                     extra: Value::Null,
@@ -368,8 +401,158 @@ impl Actor {
             }
             Assertion::NetClean | Assertion::NetSeen { .. } => self.net_holds(s, &p.that).await?,
             Assertion::Pixels { .. } => self.pixels_hold(s, p).await?,
-            Assertion::Perf | Assertion::Storage => unreachable!("refused above"),
+            Assertion::Perf { limits } => self.perf_holds(limits).await?,
+            Assertion::Storage {
+                clean,
+                max_added,
+                no_secrets,
+            } => {
+                self.storage_holds(s, *clean, *max_added, *no_secrets)
+                    .await?
+            }
         })
+    }
+
+    /// The frames drawn since the count was last started, and the memory now. The count is left running.
+    async fn perf_holds(&mut self, limits: &perf::Limits) -> Result<Held, Error> {
+        let device = self.device()?;
+        let Some(app) = device.foreground().await? else {
+            return Err(unchecked("no app is in front to measure".into()));
+        };
+        let reading = device.perf(&app, false).await?;
+        let judged = limits
+            .judge(&reading)
+            .map_err(|why| unchecked(format!("{}: {why}", app.0)))?;
+        if !judged.over.is_empty() {
+            return Ok(no(
+                format!(
+                    "perf of {} is over its limits: {}",
+                    app.0,
+                    judged.over.join(", ")
+                ),
+                limits.words().join(", "),
+                judged.observed.join(", "),
+            ));
+        }
+        let frames = match reading.frames {
+            _ if !limits.reads_frames() => String::new(),
+            0 => " (no frames drawn since the count began)".into(),
+            n => format!(" ({n} frames)"),
+        };
+        Ok(Held::Yes(format!(
+            "asserted perf of {}: {}{frames}",
+            app.0,
+            judged.within.join(", ")
+        )))
+    }
+
+    async fn storage_holds(
+        &mut self,
+        s: &Session,
+        clean: bool,
+        max_added: Option<u64>,
+        no_secrets: bool,
+    ) -> Result<Held, Error> {
+        let Some((app, before)) = s.storage.as_ref() else {
+            let app = self.device()?.foreground().await?;
+            let app = app.map_or_else(|| "<app>".into(), |a| a.0);
+            return Err(unchecked(format!(
+                "assert storage compares with a baseline and this session has none: run `phonedriver storage {app} --begin` before the actions"
+            )));
+        };
+        let now = self.device()?.storage(&AppId(app.clone())).await?;
+        let mut held = Vec::new();
+        let mut broken = Vec::new();
+        if clean {
+            let changes: Vec<String> = storage::diff(before, &now)
+                .iter()
+                .map(|line| self.secrets.masked(line))
+                .collect();
+            if changes.is_empty() {
+                held.push(format!("the storage of {app} is as it was at the baseline"));
+            } else {
+                broken.push((
+                    format!(
+                        "the storage of {app} changed since the baseline: {}",
+                        some_of(&changes)
+                    ),
+                    "no change".to_string(),
+                    some_of(&changes),
+                ));
+            }
+        }
+        if let Some(most) = max_added {
+            let added = storage::added(before, &now);
+            let count: u64 = added.iter().map(|(_, n)| n).sum();
+            if count <= most {
+                held.push(format!(
+                    "{app} added {} since the baseline, at most {most}",
+                    entries(count)
+                ));
+            } else {
+                let names: Vec<String> = added
+                    .iter()
+                    .map(|(name, _)| self.secrets.masked(name))
+                    .collect();
+                broken.push((
+                    format!(
+                        "{app} added {} since the baseline where at most {most} are allowed: {}",
+                        entries(count),
+                        some_of(&names)
+                    ),
+                    format!("at most {most} added"),
+                    some_of(&names),
+                ));
+            }
+        }
+        if no_secrets {
+            let typed = |value: &str| self.secrets.masked(value) != value;
+            let found: Vec<String> = storage::secrets(before, &now, &typed)
+                .iter()
+                .map(|line| self.secrets.masked(line))
+                .collect();
+            if found.is_empty() {
+                held.push(format!(
+                    "{app} wrote nothing that looks like a secret since the baseline"
+                ));
+            } else {
+                broken.push((
+                    format!(
+                        "{app} wrote what looks like a secret since the baseline: {}",
+                        some_of(&found)
+                    ),
+                    "no secret written".to_string(),
+                    some_of(&found),
+                ));
+            }
+        }
+        let unread = if now.unread_databases.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " (no sqlite3 on this device, so tables are not read: {})",
+                now.unread_databases
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        if broken.is_empty() {
+            return Ok(Held::Yes(format!("asserted {}{unread}", held.join("; "))));
+        }
+        let join = |part: fn(&(String, String, String)) -> &String| {
+            broken
+                .iter()
+                .map(|b| part(b).as_str())
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
+        Ok(no(
+            format!("{}{unread}", join(|b| &b.0)),
+            join(|b| &b.1),
+            join(|b| &b.2),
+        ))
     }
 
     async fn net_holds(&mut self, s: &mut Session, that: &Assertion) -> Result<Held, Error> {

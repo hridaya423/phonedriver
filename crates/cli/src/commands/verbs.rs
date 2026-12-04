@@ -220,7 +220,8 @@ pub(crate) enum Verb {
     Ios(IosVerb),
     /// Hold the screen to a condition and fail, naming what it shows instead, when it does not meet it: `assert text
     /// "Order placed"`, `no-text "Error"`, `value Total "€24.99"`, `screen "Cart"`, `pixels home.png`, `audit`, `net
-    /// clean` or `net seen "/api/cart"`. It touches nothing; saved with the run, `replay` holds each step to it. `perf` and `storage` are refused: `assert` reads neither yet (`phonedriver perf` and `phonedriver storage <app>` show them).
+    /// clean`, `net seen "/api/cart"`, `perf "jank<=5" "mem_mb<=250"` or `storage clean`. It touches nothing; saved
+    /// with the run, `replay` holds each step to it.
     Assert(AssertVerb),
     /// Print the version.
     Version,

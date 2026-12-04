@@ -427,6 +427,7 @@ impl Run {
             no_env: true,
             chaos: None,
             persona: Vec::new(),
+            invariants: Vec::new(),
         });
         let mut g = g.clone();
         g.json = true;

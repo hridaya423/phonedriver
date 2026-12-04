@@ -1324,3 +1324,281 @@ async fn a_slider_whose_node_is_its_thumb_is_set_by_measuring_one_drag() {
     assert_eq!(r["fields"], json!([line("Volume", "20%")]), "{r}");
     assert_eq!(rig.form.lock().unwrap().volume, 20.0);
 }
+
+/// A sign-up form: each field's label, what it holds, and whether it hides its text. The note under the fields shows
+/// the password in the clear, as an app's "show password" does.
+#[derive(Clone)]
+struct SignUp {
+    fields: Vec<(&'static str, String, bool)>,
+    focus: Option<usize>,
+}
+
+impl SignUp {
+    fn new() -> SignUp {
+        SignUp {
+            fields: [
+                ("Full name", false),
+                ("Email address", false),
+                ("Phone number", false),
+                ("Password", true),
+                ("City", false),
+                ("ZIP code", false),
+                ("Promo code", false),
+                ("Confirm password", true),
+            ]
+            .into_iter()
+            .map(|(label, hidden)| (label, String::new(), hidden))
+            .collect(),
+            focus: None,
+        }
+    }
+
+    fn tree(&self) -> RawTree {
+        let mut nodes = vec![
+            json!({"p": -1, "w": 1, "cls": "android.widget.FrameLayout", "b": [0, 0, 360, 800], "f": "vVe"}),
+        ];
+        for (i, (label, value, hidden)) in self.fields.iter().enumerate() {
+            let focused = if self.focus == Some(i) { "F" } else { "" };
+            let secure = if *hidden { "P" } else { "" };
+            let shown = if *hidden {
+                "•".repeat(value.chars().count())
+            } else {
+                value.clone()
+            };
+            let top = 60 * i + 20;
+            nodes.push(json!({"p": 0, "w": 1, "cls": FIELD, "desc": label, "text": shown,
+                "b": [0, top, 360, top + 50], "f": format!("vVeE{secure}{focused}"), "a": ["tap", "set_text"]}));
+        }
+        if let Some((_, password, _)) = self
+            .fields
+            .iter()
+            .find(|f| f.0 == "Password" && !f.1.is_empty())
+        {
+            nodes.push(
+                json!({"p": 0, "w": 1, "cls": TEXT, "text": format!("You typed {password}"),
+                "b": [0, 600, 360, 650], "f": "vVe"}),
+            );
+        }
+        let whole = json!({
+            "windows": [{"id": 1, "type": "application", "package": "com.example", "bounds": [0, 0, 360, 800]}],
+            "nodes": nodes,
+        });
+        RawTree::from_android_json(&whole.to_string(), Scale { density: 1.0 }).unwrap()
+    }
+
+    fn holds(&self, label: &str) -> &str {
+        &self.fields.iter().find(|f| f.0 == label).unwrap().1
+    }
+}
+
+struct Signing {
+    daemon: Arc<Daemon>,
+    form: Arc<Mutex<SignUp>>,
+    fake: Arc<FakeDevice>,
+    source: Arc<dyn phonedriver::daemon::DeviceSource>,
+    _home: tempfile::TempDir,
+}
+
+fn signing() -> Signing {
+    let form = Arc::new(Mutex::new(SignUp::new()));
+    let fake = Arc::new(FakeDevice::new(vec![form.lock().unwrap().tree()]));
+    let f = form.clone();
+    fake.on_gesture(move |g| {
+        let at = g.fingers.first()?.last()?.at;
+        let mut form = f.lock().unwrap();
+        let row = ((at.y - 20.0) / 60.0).floor();
+        form.focus = (row >= 0.0 && (row as usize) < form.fields.len()).then_some(row as usize);
+        Some(vec![form.tree()])
+    });
+    let f = form.clone();
+    fake.on_text(move |t| {
+        let (TextInput::Paste(text)
+        | TextInput::PasteSecret(text)
+        | TextInput::SetValue(text)
+        | TextInput::SetSecret(text)
+        | TextInput::Keystrokes(text)) = t;
+        let mut form = f.lock().unwrap();
+        let i = form.focus?;
+        form.fields[i].1 = text.clone();
+        Some(vec![form.tree()])
+    });
+    let home = tempfile::tempdir().unwrap();
+    let source: Arc<dyn phonedriver::daemon::DeviceSource> = Arc::new(OneDevice(fake.clone()));
+    let daemon = Daemon::new(
+        source.clone(),
+        Config {
+            home: home.path().to_path_buf(),
+        },
+    );
+    Signing {
+        daemon,
+        form,
+        fake,
+        source,
+        _home: home,
+    }
+}
+
+impl Signing {
+    async fn persona(&self, persona: &str, fields: Value) -> Result<Value, RpcError> {
+        self.daemon.call("s", "snapshot", json!({})).await.unwrap();
+        self.daemon
+            .call(
+                "s",
+                "act",
+                json!({"action": {"kind": "set", "persona": persona, "fields": fields}}),
+            )
+            .await
+    }
+}
+
+const LEAP_PASSWORD: &str = "Pd-Leap-0229-pw!";
+
+#[tokio::test]
+async fn a_persona_fills_every_field_it_knows_and_leaves_the_others() {
+    let rig = signing();
+    let r = rig.persona("leap-day", json!([])).await.unwrap();
+    let form = rig.form.lock().unwrap().clone();
+    assert_eq!(form.holds("Full name"), "Leap Day");
+    assert_eq!(form.holds("Email address"), "leap.day+0229@example.com");
+    assert_eq!(form.holds("Phone number"), "+1 555 0229");
+    assert_eq!(form.holds("City"), "Leapfrog");
+    assert_eq!(form.holds("ZIP code"), "02290");
+    assert_eq!(form.holds("Password"), LEAP_PASSWORD);
+    assert_eq!(form.holds("Confirm password"), LEAP_PASSWORD);
+    assert_eq!(form.holds("Promo code"), "");
+    let fields = r["fields"].as_array().unwrap();
+    assert_eq!(fields.len(), 7, "{r}");
+    assert_eq!(fields[0], line("Full name", "Leap Day"), "{r}");
+    assert_eq!(fields[3], line("Password", "•••"), "{r}");
+    assert_eq!(
+        r["summary"], "set 7 fields as leap-day · no persona value for \"Promo code\"",
+        "{r}"
+    );
+    assert!(!r.to_string().contains(LEAP_PASSWORD), "{r}");
+    let seen = rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
+    assert!(seen.to_string().contains("You typed •••"), "{seen}");
+    assert!(!seen.to_string().contains(LEAP_PASSWORD), "{seen}");
+    assert!(
+        !format!("{:?}", rig.fake.calls()).contains(LEAP_PASSWORD),
+        "the password went to the device as a secret"
+    );
+}
+
+#[tokio::test]
+async fn a_pair_given_beside_a_persona_wins_over_it_and_one_the_persona_lacks_is_added() {
+    let rig = signing();
+    let r = rig
+        .persona(
+            "leap-day",
+            json!([
+                {"field": {"text": "Email"}, "value": "me@example.org"},
+                {"field": {"text": "Promo code"}, "value": "SAVE10"},
+            ]),
+        )
+        .await
+        .unwrap();
+    let form = rig.form.lock().unwrap().clone();
+    assert_eq!(form.holds("Email address"), "me@example.org");
+    assert_eq!(form.holds("Promo code"), "SAVE10");
+    assert_eq!(form.holds("Full name"), "Leap Day");
+    let typed: Vec<String> = rig
+        .fake
+        .calls()
+        .iter()
+        .filter_map(|c| match c {
+            Call::Text(TextInput::Paste(v) | TextInput::SetValue(v) | TextInput::Keystrokes(v)) => {
+                Some(v.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !typed.iter().any(|v| v == "leap.day+0229@example.com"),
+        "the persona's own email was never typed: {typed:?}"
+    );
+    assert_eq!(r["fields"].as_array().unwrap().len(), 8, "{r}");
+    assert_eq!(r["summary"], "set 8 fields as leap-day", "{r}");
+}
+
+#[tokio::test]
+async fn an_unknown_persona_and_a_screen_with_nothing_for_it_are_refused_untouched() {
+    let rig = signing();
+    let e = rig.persona("nobody", json!([])).await.unwrap_err();
+    assert!(
+        e.message.contains("`nobody` is not a persona")
+            && e.message
+                .contains("edge-unicode, rtl-arabic, long-names, leap-day, invalid-email"),
+        "{}",
+        e.message
+    );
+    let bare = {
+        let mut form = rig.form.lock().unwrap();
+        form.fields = vec![("Promo code", String::new(), false)];
+        form.tree()
+    };
+    rig.fake.set_tree(bare);
+    let e = rig.persona("leap-day", json!([])).await.unwrap_err();
+    assert!(
+        e.message
+            .contains("no field on this screen takes a value of the persona leap-day")
+            && e.message.contains("\"Promo code\""),
+        "{}",
+        e.message
+    );
+    assert!(
+        !rig.fake
+            .calls()
+            .iter()
+            .any(|c| matches!(c, Call::Gesture(_) | Call::Text(_))),
+        "{:?}",
+        rig.fake.calls()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn set_persona_on_the_command_line_is_saved_by_name_and_replayed_without_a_secret_in_the_file()
+ {
+    let rig = signing();
+    let (home, socket) = crate::replay::served_from(rig.source.clone()).await;
+    let (ok, said) = crate::replay::run(&home, &socket, &["set", "--persona", "nobody"]).await;
+    assert!(
+        !ok && said.contains("`nobody` is not a persona") && said.contains("leap-day"),
+        "{said}"
+    );
+    let (ok, said) = crate::replay::run(
+        &home,
+        &socket,
+        &["set", "--persona", "leap-day", "Promo code=SAVE10"],
+    )
+    .await;
+    assert!(ok, "{said}");
+    assert!(
+        said.contains("\"Full name\" Leap Day") && !said.contains(LEAP_PASSWORD),
+        "{said}"
+    );
+    let file = home.path().join("signup.steps");
+    let path = file.to_str().unwrap();
+    let (ok, said) = crate::replay::run(&home, &socket, &["save", path]).await;
+    assert!(ok, "{said}");
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        saved.contains(r#""persona":"leap-day""#) && saved.contains("SAVE10"),
+        "{saved}"
+    );
+    assert!(
+        !saved.contains(LEAP_PASSWORD) && !saved.contains("Leap Day"),
+        "{saved}"
+    );
+    {
+        let mut form = rig.form.lock().unwrap();
+        *form = SignUp::new();
+        rig.fake.set_tree(form.tree());
+    }
+    let (ok, said) = crate::replay::run(&home, &socket, &["replay", path]).await;
+    assert!(ok, "{said}");
+    let form = rig.form.lock().unwrap().clone();
+    assert_eq!(form.holds("Full name"), "Leap Day", "{said}");
+    assert_eq!(form.holds("Password"), LEAP_PASSWORD);
+    assert_eq!(form.holds("Promo code"), "SAVE10");
+}

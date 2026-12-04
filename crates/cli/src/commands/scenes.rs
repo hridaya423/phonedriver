@@ -74,6 +74,7 @@ pub(super) async fn scenes_verb(
             no_env,
             chaos,
             persona,
+            invariants,
         }) => {
             if let Some((name, _)) = profiles
                 .iter()
@@ -92,6 +93,7 @@ pub(super) async fn scenes_verb(
                     || env.is_some()
                     || no_env
                     || chaos.is_some()
+                    || !invariants.is_empty()
                 {
                     return Err(Failure::Local(
                         "`--persona` replays the whole file once for each persona: it takes `--var` and nothing else of `replay`'s options".into(),
@@ -132,14 +134,15 @@ pub(super) async fn scenes_verb(
             run.keep_going = keep_going;
             run.heal = heal;
             run.write = write;
+            run.invariants = invariants;
             if let Some(spec) = &chaos {
                 let id = client.call("device", with(json!({}))).await?["device"]
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
-                if !id.starts_with("android:emulator-") {
+                if crate::chaos::Platform::of(&id).is_none() {
                     return Err(Failure::Local(
-                        "--chaos shakes an Android emulator only: an iPhone is its owner's, and the iOS Simulator has no rotation, memory warning or network switch that phonedriver can send and put back. `matrix` and `env` run on both".into(),
+                        "--chaos shakes an Android emulator or an iOS Simulator: a phone is its owner's. `matrix` and `env` run on both".into(),
                     ));
                 }
                 run.chaos = Some(crate::chaos::parse(spec).map_err(Failure::Local)?);

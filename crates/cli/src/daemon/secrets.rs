@@ -30,6 +30,12 @@ pub fn carried(method: &str, params: &Value) -> Vec<String> {
                 .flatten()
                 .filter(|f| f["secret"] == true)
                 .filter_map(|f| f["value"].as_str().map(str::to_string))
+                .chain(
+                    action["persona"]
+                        .as_str()
+                        .and_then(phonedriver_core::personas::get)
+                        .map(|p| p.password.to_string()),
+                )
                 .collect(),
             _ => Vec::new(),
         }

@@ -151,7 +151,7 @@ pub struct Kept {
 impl Kept {
     pub fn of(action: &Action, s: &Session) -> Kept {
         let secret = matches!(action, Action::Type { secret: true, .. })
-            || matches!(action, Action::Set { fields } if fields.iter().any(|f| f.secret));
+            || matches!(action, Action::Set { fields, .. } if fields.iter().any(|f| f.secret));
         let on = OnScreen::of(action, s);
         let near = match action {
             Action::Tap { target, .. } | Action::Clear { target } => {
@@ -168,7 +168,7 @@ impl Kept {
         {
             text.clear();
         }
-        if let Action::Set { fields } = &mut action {
+        if let Action::Set { fields, .. } = &mut action {
             fields
                 .iter_mut()
                 .filter(|f| f.secret)
@@ -189,7 +189,7 @@ impl Kept {
                 within.iter_mut().for_each(&mut keep);
                 until.iter_mut().for_each(keep);
             }
-            Action::Set { fields } => fields.iter_mut().map(|f| &mut f.field).for_each(keep),
+            Action::Set { fields, .. } => fields.iter_mut().map(|f| &mut f.field).for_each(keep),
             Action::Gesture { .. } => by_position = true,
             Action::Launch { .. } | Action::Open { .. } | Action::Press { .. } => {}
         }
@@ -238,9 +238,20 @@ impl Kept {
     /// The step for this action once it has worked. `changed` lets a replay tell a step that did nothing this time:
     /// it is true only when the reply listed a change, a new screen or an element that changed. A step that only drew
     /// (a scroll bar fading, a canvas redrawn) is not held to it (decision D325). A `set` that stopped is kept as the
-    /// fields it set, and none when it set none.
+    /// fields it set, and none when it set none; a stopped `set --persona` is not kept, since the fields it chose are
+    /// not in its action.
     pub fn step(mut self, result: &ActionResult) -> Option<Value> {
-        if let (Action::Set { fields }, Some(stop)) = (&mut self.action, &result.stopped) {
+        if matches!(
+            &self.action,
+            Action::Set {
+                persona: Some(_),
+                ..
+            }
+        ) && result.stopped.is_some()
+        {
+            return None;
+        }
+        if let (Action::Set { fields, .. }, Some(stop)) = (&mut self.action, &result.stopped) {
             let done = stop.set.as_ref().map_or(0, |set| set.done.len());
             fields.truncate(done);
             if fields.is_empty() {
