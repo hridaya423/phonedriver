@@ -111,6 +111,17 @@ class Rig:
         raw = self.adb("exec-out", "uiautomator", "dump", "/dev/tty", raw=True)
         return raw.split(b"</hierarchy>")[0] + b"</hierarchy>"
 
+    def tree_xml(self):
+        """A dump that parses. `uiautomator dump` answers an error line instead of a tree while a screen will not go idle."""
+        for _ in range(8):
+            xml = self.dump()
+            try:
+                ET.fromstring(xml)
+                return xml
+            except ET.ParseError:
+                time.sleep(1)
+        raise SystemExit("uiautomator dump gave no tree: " + xml[:200].decode(errors="replace"))
+
     def load(self, label):
         out = subprocess.run(
             ["powershell", "-NoProfile", "-Command",
@@ -399,21 +410,41 @@ def main():
         puh.stop()
 
         def tree_tools():
-            return [
-                pu_tool(lambda: puh.call("snapshot", {"device": S, "no_settle": True})),
+            """Since 0.2.0 a read of a screen that has not changed is answered without a walk (D635). An agent reads after it
+            does something, and the read after a call that can act walks (D640). So the `phonedriver` row runs `shell true`,
+            untimed, before every read: it changes nothing on screen and counts as such a call. The `unchanged screen` row
+            is the read with nothing done in between, which is what the `phonedriver` row measured through 0.1.x."""
+            def act():
+                puh.call("shell", {"device": S, "command": "true", "settle": False})
+
+            def acted():
+                puh.start()
+                act()
+
+            read = lambda: puh.call("snapshot", {"device": S, "no_settle": True})
+            tools = [
+                ("phonedriver", read, acted, puh.stop),
                 other("phone-harness", lambda: ph.screen()),
                 other("adb", lambda: rig.dump()),
+                ("phonedriver, unchanged screen", read, puh.start, puh.stop),
                 ("phonedriver, settled", lambda: puh.call("snapshot", {"device": S}), puh.start, puh.stop),
             ]
+            return tools, (lambda name: act() if name == "phonedriver" else None)
+
+        def tree(op):
+            before = rig.tree_xml()
+            tools, between = tree_tools()
+            rig.sample(op, tools, W, R, between, blocks=BL)
+            rig.meta.setdefault("screen_same_after", {})[op] = nodes(before) == nodes(rig.tree_xml())
 
         if want("tree, Settings"):
             rig.adb("shell", "am force-stop com.android.settings")
             rig.adb("shell", "am start -a android.settings.SETTINGS")
             time.sleep(2.5)
-            rig.sample("tree, Settings", tree_tools(), W, R, blocks=BL)
+            tree("tree, Settings")
         if want("tree, list"):
             rig.tab("list")
-            rig.sample("tree, list", tree_tools(), W, R, blocks=BL)
+            tree("tree, list")
         if want("type"):
             rig.tab("text")
             fx, fy = center(rig.dump(), lambda n: n["class"].endswith("EditText"))
