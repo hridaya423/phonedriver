@@ -4,7 +4,7 @@ seo: Run several AI agents on one Android phone at the same time
 nav: Several agents, one phone
 meta: Yes, several AI agents can use one Android phone at once. Give each a hidden screen of its own, with the setup for MCP and the CLI and the limits.
 description: Give each AI agent its own hidden screen on one Android phone or emulator, so they do not tap over each other. Setup for MCP and the CLI, and the limits.
-updated: 2026-11-30
+updated: 2026-12-04
 date: 2026-11-30
 ---
 
@@ -56,4 +56,4 @@ A lane closes, with the apps on it, when its session runs `phonedriver release` 
 - **Android 13 or later.** iOS has no lanes.
 - **Tested on an emulator only.** Lanes have run on an Android 17 (API 37) emulator and not yet on a physical phone. The [home page](/) has a recording of five agents on one emulator.
 
-For one agent on a hidden screen while you use the phone, see [Real Android phone](/docs/android-phone/#a-hidden-screen-for-the-agent).
+To run one app under two or three accounts on one emulator, see [one app under several accounts](/docs/forks-and-scenes/#one-app-under-several-accounts). For one agent on a hidden screen while you use the phone, see [Real Android phone](/docs/android-phone/#a-hidden-screen-for-the-agent).

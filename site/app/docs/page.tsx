@@ -15,8 +15,8 @@ export const metadata = meta({
 const GROUPS: [string, string[]][] = [
   ["Start", ["install", "claude-code", "codex", "vs-code", "cursor-and-mcp-clients"]],
   ["Connect a phone", ["android-emulator", "android-phone", "several-agents-on-one-phone", "ios-simulator", "iphone", "iphone-from-windows"]],
-  ["Put it to work", ["test-a-mobile-app", "replay-in-ci", "read-a-web-page"]],
-  ["Run it safely", ["approval-guard", "passwords", "no-telemetry", "shell", "troubleshooting"]],
+  ["Put it to work", ["test-a-mobile-app", "replay-in-ci", "qa-and-ci", "sdks", "forks-and-scenes", "app-sight", "read-a-web-page"]],
+  ["Run it safely", ["approval-guard", "live", "passwords", "no-telemetry", "shell", "troubleshooting"]],
 ];
 
 const unlisted = DOCS.filter((s) => !GROUPS.some(([, slugs]) => slugs.includes(s)));

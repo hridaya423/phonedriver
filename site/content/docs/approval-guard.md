@@ -3,7 +3,7 @@ title: How to keep an AI agent from spending your money on a phone
 nav: Approval guard
 meta: phonedriver holds taps on Pay, Place order, and Delete account and asks you first. How it works, how to answer, full autonomy, and blind spots.
 description: phonedriver pauses taps on Pay, Place order, and Delete account and asks you directly via MCP elicitation. How it decides, how to tune it, and what it misses.
-updated: 2026-11-21
+updated: 2026-12-04
 ---
 
 On by default: before any tap or touch reaches the phone, the approval guard checks the target's label. If it looks like spending money or deleting an account, phonedriver freezes the tap and asks you directly. (For the design story and Domino's checkout walkthrough, see [Ordering dinner without spending your money](/blog/letting-claude-order-dinner-without-letting-it-spend-your-money/).)
@@ -55,7 +55,7 @@ In MCP clients that support elicitation (like Claude Code), a native prompt pops
 - **Allow for this session** — the same, and later guarded taps in this category also run until the daemon exits (RAM only, never written to disk).
 - **Decline** (or cancel) — touches nothing and tells the agent `The human declined`.
 
-In clients without elicitation (or headless `claude -p`), nothing is tapped and the tool replies `Needs the human's approval; nothing was tapped` along with the screen details so the agent can ask you in chat.
+In clients without elicitation (or headless `claude -p`), nothing is tapped and the tool replies `Needs the human's approval; nothing was tapped` along with the screen details so the agent can ask you in chat. With [`phonedriver live`](/docs/live/#answer-an-approval) open, the question goes to that page and you answer it there.
 
 ## Switching it off (full autonomy)
 
