@@ -899,6 +899,7 @@ fn live_on(home: &std::path::Path, socket: &std::path::Path, port: u16) -> Strin
 async fn a_live_page_on_a_given_port_keeps_its_key_across_restarts() {
     let s = served(fake(&["One"])).await;
     let home = tempfile::tempdir().unwrap();
+    phonedriver::daemon::human::keep(home.path(), s.daemon.human_token()).unwrap();
     let port = {
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         free.local_addr().unwrap().port()
