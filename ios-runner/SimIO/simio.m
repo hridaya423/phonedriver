@@ -6,9 +6,10 @@
 // The device is looked up in the set at $SIMIO_DEVICE_SET when it is set, otherwise in the default set.
 //
 // It prints {"ok":true,...} once it holds the device, or {"ok":false,"error":...} and exits. In touch mode the
-// first reply also says whether the accessibility translator answers ("axp":true, or false and "why"), the
-// screen's size in points and its scale, and what the device type says of itself: "family" (1 iPhone, 2 iPad) and
-// "home_button" (MobileGestalt's HomeButtonType: 2 is none, a home indicator instead).
+// first reply also says whether the accessibility translator answers ("axp":true, or false and "why"), whether
+// HID keyboard input is supported ("keyboard":true|false), the screen's size in points and its scale, and what the
+// device type says of itself: "family" (1 iPhone, 2 iPad) and "home_button" (MobileGestalt's HomeButtonType: 2 is
+// none, a home indicator instead).
 // touch: each line on stdin is a request and gets one line of reply, carrying the request's "id" when it has one:
 //   {"op":"touch","path":[{"x":10,"y":20,"t_ms":0},...]}  one finger, in portrait points, down at the first point,
 //                                                          moved through the others at their times, up at the last.
@@ -18,7 +19,8 @@
 //                                                          "t":element type,"r":role,"l":label,"v":value,"i":id,
 //                                                          "h":placeholder,"b":[x,y,w,h],"e","s","f":enabled,
 //                                                          selected, focused,"k":traits,"w":the window's number,
-//                                                          "a":[x,y] activation point}],
+//                                                          "a":[x,y] activation point,"cs":[w,h] a scroll
+//                                                          view's content size}],
 //                                                          "cut": the walk stopped at 4,000 nodes or 80 levels,
 //                                                          "unlisted": a hit test found what the walk left out}
 //                                                          A bar the walk finds empty holds what hit tests across
@@ -31,6 +33,11 @@
 //   {"op":"status_bar"}                                    {"bottom","items"}: where SpringBoard's status bar ends, from
 //                                                          its elements found across the top of the screen held upright
 //   {"op":"screenshot"}                                    {"w","h","png_b64"}: the screen at one pixel per point.
+//   {"op":"keys","keys":[[usage,modifiers],...]}           USB keyboard usages pressed and released in turn, with
+//                                                          modifiers 1 Shift and 2 Command held around them. The
+//                                                          reply never repeats what was typed. A hardware keyboard
+//                                                          is attached for them and detached after, so the software
+//                                                          keyboard shows again.
 //   {"op":"set_value","app":bundle id,"frame":[x,y,w,h],   {"took": whether the value was set}: a text field's value
 //     "value":..,"identifier","label","secure"}            on that app's own element (the last three as it was read).
 //                                                          "untold": the element is one whose app a set does not tell.
@@ -60,11 +67,13 @@ static const size_t PUPayloadSize = 0x90, PUTouchMessageSize = 0x140;
 static const size_t PUTouchSize = 0x70;
 
 typedef void *(*PUButtonMessage)(int, int, int);
+typedef void *(*PUKeyboardMessage)(uint32_t, uint32_t);
 
 static id PUClient;
 static id PUSimDevice;
 static PUMouseMessage PUMouse;
 static PUButtonMessage PUButton;
+static PUKeyboardMessage PUKeyboard;
 static CGSize PUPixels;
 static double PUScale;
 
@@ -286,8 +295,10 @@ static NSDictionary *PUAXAttributesOf(id translation, NSString *token, NSArray *
 static NSDictionary *PUAXAttributes(id translation, NSString *token)
 {
     // 61 element type, 33 label, 53 value, 25 identifier, 21 frame, 27 enabled, 30 selected, 28 focused,
-    // 42 placeholder, 8 children, 6 bundle ID, 45 role, 1 activation point, 77 traits, 12 window number.
-    return PUAXAttributesOf(translation, token, @[@61, @33, @53, @25, @21, @27, @30, @28, @42, @8, @6, @45, @1, @77, @12]);
+    // 42 placeholder, 8 children, 6 bundle ID, 45 role, 1 activation point, 77 traits, 12 window number, 127 a
+    // scroll view's content size.
+    return PUAXAttributesOf(translation, token,
+                            @[@61, @33, @53, @25, @21, @27, @30, @28, @42, @8, @6, @45, @1, @77, @12, @127]);
 }
 
 static NSString *PUText(id value)
@@ -324,6 +335,10 @@ static void PUWalkTree(id translation, NSString *token, NSInteger parent, NSInte
     if ([a[@1] respondsToSelector:@selector(pointValue)]) {
         CGPoint at = [a[@1] pointValue];
         n[@"a"] = @[@(at.x), @(at.y)];
+    }
+    if ([a[@127] respondsToSelector:@selector(sizeValue)]) {
+        CGSize content = [a[@127] sizeValue];
+        if (content.width > 0 && content.height > 0) n[@"cs"] = @[@(content.width), @(content.height)];
     }
     if (parent < 0 && bundle) *bundle = PUText(a[@6]);
     NSInteger index = (NSInteger)nodes.count;
@@ -599,6 +614,75 @@ static NSDictionary *PUPressButton(NSString *name)
     return @{@"ok": @YES};
 }
 
+// A modifier sent in the same report as its key is ignored, and a key 10 ms after a Shift lost the Shift; one report
+// each, 25 ms after a modifier changes, typed exactly (docs/spikes/ios.md, I1).
+static const useconds_t PUModifierGap = 25000, PUKeyGap = 4000, PUDetachWait = 100000;
+
+static NSString *PUHardwareKeyboard(BOOL attached)
+{
+    SEL set = sel_registerName("setHardwareKeyboardEnabled:keyboardType:error:");
+    if (![PUSimDevice respondsToSelector:set]) {
+        return @"this CoreSimulator cannot toggle the hardware keyboard";
+    }
+    NSError *error = nil;
+    BOOL ok = ((BOOL (*)(id, SEL, BOOL, unsigned int, NSError **))objc_msgSend)(
+        PUSimDevice, set, attached, 0, &error);
+    if (!ok) {
+        return error ? error.localizedDescription : @"CoreSimulator refused to toggle the hardware keyboard";
+    }
+    return nil;
+}
+
+// Seen on an iOS 26.5 Simulator: with no hardware keyboard attached the keys arrived and Shift and Command were
+// ignored (`Gary@Mail` came as `gary2mail`); with one attached the software keyboard went away, and the first Shift
+// after attaching it was dropped, so a bare Shift goes first.
+static NSDictionary *PUKeys(NSArray *keys)
+{
+    if (!PUKeyboard) {
+        return @{@"ok": @NO, @"no_keyboard": @YES,
+                 @"error": @"this Xcode's SimulatorKit has no Indigo keyboard message"};
+    }
+    if (![keys isKindOfClass:NSArray.class]) return @{@"ok": @NO, @"error": @"keys is not a list"};
+    NSString *attachError = PUHardwareKeyboard(YES);
+    if (attachError) {
+        return @{@"ok": @NO, @"no_keyboard": @YES, @"error": attachError};
+    }
+    static const uint32_t modifiers[][2] = {{1, 0xE1}, {2, 0xE3}};
+    uint32_t held = 0;
+    NSString *failure = PUDeliver(PUKeyboard(0xE1, PUDown));
+    usleep(PUKeyGap);
+    if (!failure) failure = PUDeliver(PUKeyboard(0xE1, PUUp));
+    usleep(PUModifierGap);
+    for (NSArray *key in failure ? @[] : keys) {
+        if (![key isKindOfClass:NSArray.class] || key.count != 2 ||
+            ![key[0] isKindOfClass:NSNumber.class] || ![key[1] isKindOfClass:NSNumber.class]) {
+            failure = @"a key is [usage, modifiers]";
+            break;
+        }
+        uint32_t usage = [key[0] unsignedIntValue], want = [key[1] unsignedIntValue];
+        for (size_t m = 0; m < 2 && !failure; m++) {
+            uint32_t bit = modifiers[m][0];
+            if ((held & bit) == (want & bit)) continue;
+            failure = PUDeliver(PUKeyboard(modifiers[m][1], (want & bit) ? PUDown : PUUp));
+            held ^= bit;
+            usleep(PUModifierGap);
+        }
+        if (!failure) failure = PUDeliver(PUKeyboard(usage, PUDown));
+        usleep(PUKeyGap);
+        if (!failure) failure = PUDeliver(PUKeyboard(usage, PUUp));
+        usleep(PUKeyGap);
+        if (failure) break;
+    }
+    for (size_t m = 0; m < 2; m++) {
+        if (held & modifiers[m][0]) PUDeliver(PUKeyboard(modifiers[m][1], PUUp));
+    }
+    // Detached at once, the keyboard took the keys still on their way with it: `x1!` came as `x1`.
+    usleep(PUDetachWait);
+    PUHardwareKeyboard(NO);
+    if (failure) return @{@"ok": @NO, @"error": failure};
+    return @{@"ok": @YES};
+}
+
 // The main display's descriptor among the device's IO ports, as idb's FBFramebuffer finds it.
 static id PUDisplay(id device)
 {
@@ -750,6 +834,7 @@ int main(int argc, const char *argv[])
         if (!kit) PUFail([NSString stringWithFormat:@"cannot load SimulatorKit: %s", dlerror()]);
         PUMouse = (PUMouseMessage)dlsym(kit, "IndigoHIDMessageForMouseNSEvent");
         PUButton = (PUButtonMessage)dlsym(kit, "IndigoHIDMessageForButton");
+        PUKeyboard = (PUKeyboardMessage)dlsym(kit, "IndigoHIDMessageForKeyboardArbitrary");
         Class clientClass = objc_lookUpClass("SimulatorKit.SimDeviceLegacyHIDClient");
         if (!PUMouse || !clientClass) PUFail(@"this Xcode's SimulatorKit has no Indigo HID client");
         NSError *error = nil;
@@ -761,7 +846,9 @@ int main(int argc, const char *argv[])
         PUScale = [[type valueForKey:@"mainScreenScale"] doubleValue];
         if (PUPixels.width <= 0 || PUPixels.height <= 0 || PUScale <= 0) PUFail(@"the device type has no screen size");
         NSString *translator = PUSetupTranslator();
-        NSMutableDictionary *ready = [@{@"ok": @YES, @"axp": translator ? @NO : @YES,
+        BOOL hasKeyboard = PUKeyboard != NULL &&
+            [device respondsToSelector:sel_registerName("setHardwareKeyboardEnabled:keyboardType:error:")];
+        NSMutableDictionary *ready = [@{@"ok": @YES, @"axp": translator ? @NO : @YES, @"keyboard": @(hasKeyboard),
                                         @"screen": @{@"w": @(PUPixels.width / PUScale), @"h": @(PUPixels.height / PUScale),
                                                      @"scale": @(PUScale)}} mutableCopy];
         if (translator) ready[@"why"] = translator;
@@ -780,7 +867,7 @@ int main(int argc, const char *argv[])
         size_t capacity = 0;
         while (getline(&line, &capacity, stdin) > 0) {
             @autoreleasepool {
-                NSData *data = [NSData dataWithBytes:line length:strlen(line)];
+                NSData *data = [NSData dataWithBytesNoCopy:line length:strlen(line) freeWhenDone:NO];
                 NSDictionary *request = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
                 NSDictionary *answer;
                 if (![request isKindOfClass:NSDictionary.class]) {
@@ -803,6 +890,10 @@ int main(int argc, const char *argv[])
                     answer = PUStatusBar();
                 } else if ([request[@"op"] isEqual:@"screenshot"]) {
                     answer = PUScreenshot();
+                } else if ([request[@"op"] isEqual:@"keys"]) {
+                    answer = PUKeys(request[@"keys"]);
+                    // The keys may spell a secret; the line that carried them is not left in this process's memory.
+                    memset_s(line, capacity, 0, capacity);
                 } else {
                     answer = @{@"ok": @NO, @"error": [NSString stringWithFormat:@"unknown op %@", request[@"op"]]};
                 }

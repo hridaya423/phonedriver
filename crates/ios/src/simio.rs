@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use phonedriver_core::device::TimedPoint;
+use phonedriver_core::device::{Key, TextInput, TimedPoint};
 use phonedriver_core::element::{Element, ElementState};
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::geometry::{Point, Rect};
@@ -37,6 +37,8 @@ pub struct SimIo {
     pub family: Option<u64>,
     /// The device type's `HomeButtonType` (2: no Home button, a home indicator instead), when it says.
     pub home_button: Option<u64>,
+    /// Whether this SimulatorKit and CoreSimulator support HID keyboard input with a hardware keyboard toggle.
+    pub keyboard: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -149,6 +151,11 @@ async fn next_reply(stdout: &mut Lines<BufReader<ChildStdout>>) -> Result<Value>
 fn answered(reply: Value) -> Result<Value> {
     if reply["ok"] == true {
         Ok(reply)
+    } else if reply["no_keyboard"] == true {
+        Err(Error::Unsupported {
+            op: Op::Key,
+            reason: "simio HID keyboard is unavailable",
+        })
     } else {
         Err(failed(format!(
             "simio: {}",
@@ -247,12 +254,14 @@ impl SimIo {
             translator,
             family: ready["family"].as_u64(),
             home_button: ready["home_button"].as_u64(),
+            keyboard: ready["keyboard"] == true,
         })
     }
 
     async fn restart(&mut self) -> Result<()> {
-        let (child, stdin, stdout, _) = spawn(&self.home, &self.udid, &["touch"]).await?;
+        let (child, stdin, stdout, ready) = spawn(&self.home, &self.udid, &["touch"]).await?;
         (self.child, self.stdin, self.stdout) = (child, stdin, stdout);
+        self.keyboard = ready["keyboard"] == true;
         Ok(())
     }
 
@@ -395,6 +404,12 @@ impl SimIo {
         ))
     }
 
+    /// Presses `keys` in turn on the Simulator's HID keyboard (decision D1155). Only their usages go to the helper,
+    /// over its stdin, and its reply never names them, so a secret typed here reaches no argument list or log.
+    pub async fn keys(&mut self, keys: &[HidKey]) -> Result<()> {
+        self.hid(json!({"op": "keys", "keys": keys})).await
+    }
+
     /// Plays one finger's path, in portrait points: down at the first point, through the others at their times, up
     /// at the last. With `rest` the list under the finger stops where the finger held still before the lift.
     pub async fn touch(&mut self, path: &[TimedPoint], rest: bool) -> Result<()> {
@@ -432,6 +447,90 @@ fn request(path: &[TimedPoint], rest: bool) -> Value {
         points.push(json!({"x": p.at.x, "y": y, "t_ms": t_ms}));
     }
     json!({"op": "touch", "path": points})
+}
+
+/// A USB keyboard usage (page 7) and the modifiers held around it: [`SHIFT`], [`COMMAND`].
+pub type HidKey = [u8; 2];
+const SHIFT: u8 = 1;
+const COMMAND: u8 = 2;
+
+/// The most characters typed through the HID keyboard; longer text goes to the runner, whose text input is faster once
+/// it runs. simio types about 24 ms a character (iOS 26.5 Simulator), so this is under 5 s.
+pub const HID_TEXT_MAX: usize = 200;
+
+/// The key of a US keyboard that types `c`, with Shift where it needs it.
+fn key_of(c: char) -> Option<HidKey> {
+    const DIGITS: &str = "1234567890";
+    const SHIFTED_DIGITS: &str = "!@#$%^&*()";
+    const PUNCTUATION: [(u8, char, char); 11] = [
+        (0x2D, '-', '_'),
+        (0x2E, '=', '+'),
+        (0x2F, '[', '{'),
+        (0x30, ']', '}'),
+        (0x31, '\\', '|'),
+        (0x33, ';', ':'),
+        (0x34, '\'', '"'),
+        (0x35, '`', '~'),
+        (0x36, ',', '<'),
+        (0x37, '.', '>'),
+        (0x38, '/', '?'),
+    ];
+    Some(match c {
+        'a'..='z' => [0x04 + (c as u8 - b'a'), 0],
+        'A'..='Z' => [0x04 + (c as u8 - b'A'), SHIFT],
+        '\n' | '\r' => [0x28, 0],
+        '\u{1b}' => [0x29, 0],
+        '\u{8}' => [0x2A, 0],
+        '\t' => [0x2B, 0],
+        ' ' => [0x2C, 0],
+        _ => {
+            if let Some(i) = DIGITS.find(c) {
+                [0x1E + i as u8, 0]
+            } else if let Some(i) = SHIFTED_DIGITS.find(c) {
+                [0x1E + i as u8, SHIFT]
+            } else {
+                let &(usage, plain, _) = PUNCTUATION
+                    .iter()
+                    .find(|(_, plain, shifted)| c == *plain || c == *shifted)?;
+                [usage, if c == plain { 0 } else { SHIFT }]
+            }
+        }
+    })
+}
+
+/// The HID keys that type `t` exactly, or `None` when it goes to the runner instead: a set value, text longer than
+/// [`HID_TEXT_MAX`], a character a US keyboard has no key for, or a quote or `--`, which smart punctuation turns into
+/// curly quotes and a dash as they are typed (decision D93). A long run of erases selects all and erases once, as the
+/// runner does.
+pub fn keys_for(t: &TextInput) -> Option<Vec<HidKey>> {
+    let text = match t {
+        TextInput::Paste(text) | TextInput::PasteSecret(text) | TextInput::Keystrokes(text) => text,
+        TextInput::SetValue(_) | TextInput::SetSecret(_) => return None,
+    };
+    if matches!(t, TextInput::Keystrokes(_))
+        && text.len() > phonedriver_core::device::LONG_ERASE
+        && text.bytes().all(|b| b == 8)
+    {
+        return Some(vec![[0x04, COMMAND], [0x2A, 0]]);
+    }
+    if text.chars().count() > HID_TEXT_MAX || text.contains(['\'', '"']) || text.contains("--") {
+        return None;
+    }
+    text.chars().map(key_of).collect()
+}
+
+/// The HID key for `k`.
+pub fn key_for(k: Key) -> HidKey {
+    match k {
+        Key::Enter => [0x28, 0],
+        Key::Escape => [0x29, 0],
+        Key::Backspace => [0x2A, 0],
+        Key::Tab => [0x2B, 0],
+        Key::ArrowRight => [0x4F, 0],
+        Key::ArrowLeft => [0x50, 0],
+        Key::ArrowDown => [0x51, 0],
+        Key::ArrowUp => [0x52, 0],
+    }
 }
 
 /// Puts `script` where the built helper of `home` is looked for.
@@ -600,6 +699,80 @@ done
             parse(r#"{"locked":true}"#),
             Some(Seen::Locked(true))
         ));
+    }
+
+    #[test]
+    fn text_a_us_keyboard_types_becomes_its_keys_with_shift_where_it_needs_it() {
+        let keys = keys_for(&TextInput::Keystrokes("aZ1!@ -_\n.?".into())).unwrap();
+        assert_eq!(
+            keys,
+            [
+                [0x04, 0],
+                [0x1D, SHIFT],
+                [0x1E, 0],
+                [0x1E, SHIFT],
+                [0x1F, SHIFT],
+                [0x2C, 0],
+                [0x2D, 0],
+                [0x2D, SHIFT],
+                [0x28, 0],
+                [0x37, 0],
+                [0x38, SHIFT],
+            ]
+        );
+        assert_eq!(
+            keys_for(&TextInput::Paste("Gary@Mail.com".into()))
+                .unwrap()
+                .len(),
+            13
+        );
+        assert_eq!(key_for(Key::Enter), [0x28, 0]);
+        assert_eq!(key_for(Key::Backspace), [0x2A, 0]);
+    }
+
+    #[test]
+    fn text_smart_punctuation_would_change_or_no_key_types_goes_to_the_runner() {
+        for text in [
+            "it's",
+            "say \"hi\"",
+            "a -- b",
+            "héllo",
+            "👋",
+            &"a".repeat(HID_TEXT_MAX + 1),
+        ] {
+            assert_eq!(
+                keys_for(&TextInput::Keystrokes(text.into())),
+                None,
+                "{text}"
+            );
+        }
+        assert_eq!(keys_for(&TextInput::SetValue("abc".into())), None);
+        assert_eq!(keys_for(&TextInput::SetSecret("abc".into())), None);
+        assert!(keys_for(&TextInput::Keystrokes("a-b".into())).is_some());
+    }
+
+    #[test]
+    fn a_long_erase_selects_all_and_erases_once() {
+        let erase = "\u{8}".repeat(phonedriver_core::device::LONG_ERASE + 1);
+        assert_eq!(
+            keys_for(&TextInput::Keystrokes(erase)).unwrap(),
+            [[0x04, COMMAND], [0x2A, 0]]
+        );
+        assert_eq!(
+            keys_for(&TextInput::Keystrokes("\u{8}\u{8}".into())).unwrap(),
+            [[0x2A, 0], [0x2A, 0]]
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_secret_typed_as_keys_reaches_the_helper_as_usages_alone() {
+        let (mut io, home) = helper_answering(":").await;
+        let keys = keys_for(&TextInput::PasteSecret("hunter2".into())).unwrap();
+        io.keys(&keys).await.unwrap();
+        assert_eq!(ops(home.path()), ["keys"]);
+        let sent = json!({"op": "keys", "keys": keys}).to_string();
+        assert!(!sent.contains("hunter"), "{sent}");
     }
 
     #[test]

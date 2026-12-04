@@ -573,7 +573,8 @@ impl DeviceSource for PhysicalSource {
         }
         if !XCODE {
             phonedriver_ios::setup::mount_cached(&attached, &self.home).await?;
-            let connecting = IosDevice::connect_installed(&attached, &found.model, &self.home);
+            let connecting =
+                IosDevice::connect_installed(&attached, &found.name, &found.model, &self.home);
             let started = after_a_second(
                 || starting_installed_runner(&found.model, &self.home),
                 connecting,
@@ -596,7 +597,8 @@ impl DeviceSource for PhysicalSource {
             return Ok(Arc::new(started?));
         }
         let team = self.team()?;
-        let connecting = IosDevice::connect_physical(&attached, &found.model, &team, &self.home);
+        let connecting =
+            IosDevice::connect_physical(&attached, &found.name, &found.model, &team, &self.home);
         let device =
             after_a_second(|| starting_runner(&found.model, &self.home), connecting).await?;
         Ok(Arc::new(device))

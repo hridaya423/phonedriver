@@ -26,6 +26,9 @@ pub trait DeviceInput: DeviceCore {
     /// refuses with `KEYS_ELSEWHERE` for another app and with `KEYS_IN_WINDOW` for a window that was beside the
     /// field's. Both are for that one send.
     fn keys_for(&self, _app: Option<String>, _window: Option<FieldWindow>) {}
+    /// Tells the device the whole text about to be sent in runs, so a Simulator can decide once whether its HID
+    /// keyboard handles all of it (length cap, smart punctuation across run boundaries) rather than piece by piece.
+    fn text_runs_for(&self, _whole: Option<&TextInput>) {}
     /// Puts the caret of the focused field of `app` after its last character without a touch. `false` when the device
     /// cannot, and the caller taps there instead.
     async fn caret_to_end(&self, _app: Option<&str>) -> Result<bool> {

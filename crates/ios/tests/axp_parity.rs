@@ -132,6 +132,32 @@ fn settings_is_left_to_the_runner_because_its_list_scrolls_and_the_translator_sh
     assert!(why.contains("cut off"), "{why}");
 }
 
+/// Settings' root list as simio reads it since it asks for a scroll view's content size (decision D1156), and the lines
+/// the runner's snapshot of the same screen printed in the same session (iPhone 17 Pro Simulator, iOS 26.5,
+/// 2026-12-04).
+#[test]
+fn settings_list_cut_off_by_the_screen_renders_the_runners_lines_with_its_pages() {
+    let (text, _, keyboard) = by_axp("settings_list").unwrap_or_else(|e| panic!("{e:?}"));
+    let runner = r#"text "Settings"
+list "2 pages" scrollable↓
+  button "Apple Account, Sign in to access your iCloud data, the App Store, Apple services and more."
+  button "General"
+  button "Accessibility"
+  button "Action Button"
+  button "Apple Intelligence & Siri"
+  button "Camera"
+  button "Home Screen & App Library"
+  button "Search"
+  button "StandBy"
+  button "Screen Time"
+  button "Passcode"
+group "Toolbar"
+  searchbox "Search"
+    button "Dictate""#;
+    assert_eq!(text.trim_end(), runner);
+    assert!(!keyboard);
+}
+
 #[test]
 fn a_web_page_is_left_to_the_runner_because_nothing_in_it_is_in_the_tree() {
     for name in ["safari", "web"] {

@@ -10980,3 +10980,52 @@ The live page's address holds the run's key, which D168 prints on its terminal a
 
 **Consequence.** The seed now picks among six kinds, so a seed of 0.1.8 picks other interruptions.
 
+
+## D1155. A Simulator's text and keys go through simio's HID keyboard, and the runner is not started for them (2026-12-04, amends D93, D156)
+
+**Question.** D93 rejected the Simulator's HID keyboard because a default text field received `x ‘q’ ‘r’ — teh ok. gary2mail.com` for `x "q" 'r' -- teh ok. Gary@Mail.com`, so every `type` and `press enter` on a Simulator started the XCTest runner (D156). Can the keyboard type exactly?
+
+**Found** (iPhone 17 Pro Simulator, iOS 26.5, Settings' search field, a throwaway `pd-w4d-spike` Simulator on the Mac mini):
+- Shift and Command are honoured only while a hardware keyboard is attached to the device (`SimDevice setHardwareKeyboardEnabled:keyboardType:error:`). Without one the keys arrived and every Shift was lost (`wi-fi gary2mail.com x11`), and Command+A selected nothing. That is the shift loss D93 saw.
+- The first Shift after attaching was dropped (`wi-Fi Gary@Mail.com x1!`); a bare Shift sent first fixes it.
+- Detaching right after the last key lost the keys still on their way (`x1!` came as `x1`); 100 ms before detaching keeps them.
+- Attaching hides the software keyboard, and detaching brings it back 1.04 to 1.13 s later (3 of 3).
+- With the three fixes, 12 of 12 exact over `Wi-Fi Gary@Mail.com x1!`, `ABC def? GHI!`, `Hello, World. 42%` and `a_b+c=D {x} [y] ~z|`, 430 to 780 ms each; Command+A then Backspace emptied the field each time.
+
+**Choice.** simio gains `{"op":"keys","keys":[[usage, modifiers],...]}`: USB keyboard usages, Shift (1) and Command (2) held in reports of their own 25 ms before the key, keys 4 ms apart, a hardware keyboard attached for the call and detached 100 ms after it. Only usages cross the pipe, the reply never names them, and the line that carried them is zeroed, so a secret typed this way reaches no argument list, log or error. `simio::keys_for` maps text a US keyboard types; a long run of erases is Command+A and Backspace, as the runner's. On a Simulator simio serves (no `PHONEDRIVER_SIM_RUNNER=1`, no `PHONEDRIVER_SIM_HID=0`) whose runner is not running, `text` and `key` go there; when a field had the keyboard up before, the call waits (at most 2 s) until the keys show again or nothing holds the focus, so the reply sees the screen the runner's typing leaves. `open` of an `http` or `https` address goes through `simctl openurl` there too.
+
+Text goes to the runner as before when it holds a quote or `--` (smart punctuation changes them as they are typed: D93's evidence), a character a US keyboard has no key for, more than 200 characters, or when the runner already runs (it types 102 characters in 267 ms and leaves the keyboard up). A set value (`--secret` with `FIELD_SET`, D625) is unchanged.
+
+**Live** (same Simulator, a shell script on the Mac mini, debug build, one fresh daemon each): launch Settings, snapshot, scroll down, scroll up, tap the search field, `type "Wi-Fi Gary@Mail.com x1!"`, `press enter`, `clear`, tap, `type "General"`, screenshot. No `xcodebuild` or `PhonedriverRunner` process for that Simulator at any step, nothing in `daemon.log`, both texts `verified`, the keyboard up in the screenshot. With `PHONEDRIVER_SIM_RUNNER=1` the same flow ran through the runner from connect. Times are in `progress.md`.
+
+**Limits.** A person's "Connect Hardware Keyboard" in Simulator.app is off for that device after phonedriver types, since CoreSimulator has no getter to put it back. Each 16-character run the daemon types (`RUN_CHARS`) pays the keyboard's 1.1 s return, so a 23-character `type` took 4.1 s against 1.2 s through a runner already running; the first one in a session saves the runner's start instead (2.2 s with a built runner, minutes on its first build). Keys reach whatever has the focus, as the runner's do.
+
+**Rejected.** Pasting through `simctl pbcopy` and Command+V: iOS asks "Allow Paste" each time (I1) and D93 saw a synthesized Command+V ignore text set by `simctl pbcopy`. Keeping the hardware keyboard attached: the software keyboard stays hidden, which changes every later snapshot. `AutomaticMinimizationEnabled` in `com.apple.Preferences`: the keyboard stayed hidden with it set.
+
+## D1156. A list cut off by the screen's edge stays with simio, with the ways it scrolls and its pages (2026-12-04, amends D156, D312)
+
+**Question.** D156 handed a Simulator's reads to the runner for the rest of the session when any element was cut off by the screen's edge, because the translator's tree has no scroll bars and the list's `scrollable↓` and `N pages` would be missing. Settings' root list did so at its first read, so `launch Settings` started the runner (14.7 s for the first `launch`). Can simio say the same?
+
+**Found.** The translator gives a scroll view's content size as attribute 127 (D312): Settings' root list is 402 x 1,100.33 in an 874-point screen, and the runner's scroll bar said `2 pages`. Its rows past the screen's bottom edge are in the tree.
+
+**Choice.** simio asks for attribute 127 with the others and sends it as `cs`. An element cut off by the screen's edge inside a table, collection view or scroll view no longer hands the reads over; one outside any (a sheet's dismiss region, D313) still does. `simtree` gives such a list `scroll_down` when something it holds runs past its bottom or the screen's, `scroll_up` past the top, left and right likewise, and `N pages` from its content height over its own. A search field takes its placeholder as its name and holds the elements listed right after it inside its frame (its Dictate button), as XCUI lists them.
+
+**Evidence.** `axp_parity::settings_list_cut_off_by_the_screen_renders_the_runners_lines_with_its_pages`: simio's read of Settings, captured on 2026-12-04, renders the 16 lines the runner's snapshot printed in the same session, `list "2 pages" scrollable↓` included; before the change it was refused. Unit tests for the ways and pages, a list that fits, a carousel, and the older fixture (rows straight under the app) still refused. Live: `scroll down` then `scroll up` on Settings answered `~ @e2 list scrollable↓ → scrollable↑` and back with simio's reads and no runner.
+
+**Limits.** No scroll position: a list whose last row ends exactly on the screen's edge says it does not scroll down. `tap` on a text no screen shows still moves the reads to the runner when the screen holds a list (D312), since its look needs to know where the list is.
+
+## D1157. A physical iPhone's screen through QuickTime's capture device, by a helper compiled on the Mac (2026-12-04)
+
+**Question.** Probe P5 (`docs/spikes/ios-probes-v2.md`) captured an iOS 17 to 26 iPhone at 58 to 60 fps through CoreMediaIO with nothing installed on it. How should phonedriver hold that capture?
+
+**Choice.** `ios-runner/CMIO/cmio.m`, built like simio: embedded with `include_str!`, compiled with `xcrun clang` on first use under `<home>/cmio/<SHA-256 prefix>`, other builds removed. It sets `kCMIOHardwarePropertyAllowScreenCaptureDevices` to 1 and lists the `AVCaptureDevice`s of type external and media muxed (`cmio list <wait ms>`), or captures one by `uniqueID` (`cmio capture <id> png|jpeg|bgra <scale>`) as 32-bit BGRA and, for each line on stdin, encodes the newest picture. Its stdout carries records only: a kind byte (`J` JSON, `P` PNG, `K` JPEG, `B` BGRA with width, height and stride), a 4-byte big-endian length, the bytes. It answers `code: permission` when macOS has not allowed capture devices to the app running phonedriver (Privacy & Security, Camera) and `no_device` when the id is not listed, and stops the session at stdin's end or SIGTERM. `crates/ios/src/cmio.rs` reads the records (64 MiB at most each), matches a device to a phone by UDID with or without dashes, else by its one device of that name (P5 found `uniqueID` to be a CoreMediaIO UUID, so the phone's name usually decides; two of one name match neither and nothing is guessed), and off a Mac answers `Unsupported` with no Apple framework in the build.
+
+**Evidence.** On the Mac mini (no iPhone attached, none touched): the helper builds with `-Wall` and no warning, `cmio list 2000` answers `J {"devices":[],"ok":true}` in 2.46 s, `capture` from an ssh session answers the permission record, and a bad argument the usage record. Tests: every record kind in turn, a cut record, an unknown kind, a huge length, a short BGRA picture, UDID matching, name matching and twins, a stand-in helper's pictures one per request, a permission refusal as `Refused`, and (ignored by default, run on the mini) the real helper compiled and listing with the build of another source removed.
+
+**Limits.** Not yet run against an iPhone: the capture of a phone the runner drives at the same moment is P5's open question.
+
+## D1158. `PHONEDRIVER_IOS_CMIO=1` takes a cabled iOS 17 to 26 iPhone's screenshots through its capture (2026-12-04)
+
+**Choice.** With `PHONEDRIVER_IOS_CMIO=1`, on a Mac, a physical device on the cable whose iOS is 17 to 26 takes `screenshot` through D1157's capture at one pixel per point, started on the first one and kept. A capture that cannot start (no device of that UDID or name, permission refused, no picture in 10 s) or fails later is dropped for the session, says why once in `daemon.log`, and the screenshot goes to the runner as before. `IosDevice::connect_physical` and `connect_installed` take the device's name for the match. Off by default.
+
+**Why off.** It has not run against a phone, and whether a capture beside a running XCTest session disturbs it is unmeasured; the owner's rule is not to touch a physical phone unasked. The runner's screenshot stays the default until one run on a lent phone measures both.

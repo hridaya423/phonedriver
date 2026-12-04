@@ -12,6 +12,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **`store-shots` takes the Android sizes on a farm host's emulator** (D1130): it refused them with `this device is an iPhone or iPad`.
 - **`env` pins `time`, `battery` and `wifi`** (D1135), on an Android emulator and the iOS Simulator, and `env restore` puts each back. On the Simulator they change only the status bar.
 - **`dev` hot reloads Flutter and React Native** (D1136): a Dart or JavaScript change goes through `flutter run`'s VM service (`--vm-service`) or Metro, and a native change is built.
+- **A Simulator types without the XCTest runner** (D1155): `type`, `press enter` and the other keys go through the Simulator's own keyboard port, exact with capitals and symbols, so a session that only taps, types and scrolls never starts the runner. Text with quotes, `--`, characters a US keyboard lacks or over 200 characters still goes to the runner. `open https://…` on a Simulator goes through `simctl` too.
+- **Settings and other screens whose list runs past the screen stay on the fast reads** (D1156): `launch Settings` took 14.7 s while the runner started and now takes 3.2 s; the list still says `2 pages scrollable↓`.
+- **`PHONEDRIVER_IOS_CMIO=1` takes a cabled iOS 17 to 26 iPhone's screenshots through QuickTime's capture** (D1157, D1158), on a Mac, with nothing installed on the phone. Off by default and not yet run against a phone.
 - **A click on a notification focuses the Simulator or emulator, or opens the live page** (D1137) where the system's tools allow; the live page's address is kept for it only with `live --notify-link`.
 
 ## 0.2.0
