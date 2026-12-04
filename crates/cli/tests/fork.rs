@@ -15,6 +15,8 @@ struct Source {
     devices: Mutex<Vec<(Listed, Arc<FakeDevice>)>>,
     stops: Mutex<Vec<bool>>,
     made: Mutex<u32>,
+    boots: Mutex<std::collections::HashMap<String, String>>,
+    unforked: Mutex<Vec<String>>,
 }
 
 fn listed(id: &str, model: &str) -> (Listed, Arc<FakeDevice>) {
@@ -55,10 +57,12 @@ impl DeviceSource for Source {
 
     async fn fork(&self, id: &str, names: &[String], stop: bool) -> Result<Forked, Error> {
         self.stops.lock().unwrap().push(stop);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         if !self.devices.lock().unwrap().iter().any(|(l, _)| l.id == id) {
             return Err(Error::DeviceGone { id: id.into() });
         }
         let mut devices = Vec::new();
+        let mut boot_ids = Vec::new();
         for name in names {
             let n = {
                 let mut made = self.made.lock().unwrap();
@@ -71,14 +75,25 @@ impl DeviceSource for Source {
                 model: l.model.clone(),
                 os: "FakeOS 1".into(),
             });
+            let boot = format!("boot-{n}");
+            self.boots
+                .lock()
+                .unwrap()
+                .insert(l.id.clone(), boot.clone());
+            boot_ids.push(Some(boot));
             self.devices.lock().unwrap().push((l, fake));
         }
-        Ok(Forked { devices })
+        Ok(Forked { devices, boot_ids })
     }
 
     async fn unfork(&self, id: &str) -> Result<(), Error> {
+        self.unforked.lock().unwrap().push(id.into());
         self.devices.lock().unwrap().retain(|(l, _)| l.id != id);
         Ok(())
+    }
+
+    async fn boot_id(&self, id: &str) -> Result<Option<String>, Error> {
+        Ok(self.boots.lock().unwrap().get(id).cloned())
     }
 }
 
@@ -87,6 +102,8 @@ fn setup() -> (Arc<Daemon>, Arc<Source>, tempfile::TempDir) {
         devices: Mutex::new(vec![listed("fake:1", "Fake")]),
         stops: Mutex::default(),
         made: Mutex::default(),
+        boots: Mutex::default(),
+        unforked: Mutex::default(),
     });
     let home = tempfile::tempdir().unwrap();
     let d = start(&source, &home);
@@ -263,4 +280,58 @@ async fn a_source_that_cannot_fork_says_so_and_a_missing_device_is_named() {
     let (d, _source, _home) = setup();
     let e = refused(&d, "s", "fork", json!({"device": "nothing"})).await;
     assert!(e.message.contains("nothing"), "{}", e.message);
+}
+
+/// An emulator's id is its port, and an emulator started later on the port of a fork that stopped takes that id: the
+/// fork's record no longer names it. `fork rm` and `fork list` forget the record and stop nothing (decision D1140).
+#[tokio::test]
+async fn a_fork_record_whose_id_another_boot_took_is_forgotten_and_nothing_is_stopped() {
+    let (d, source, _home) = setup();
+    ok(&d, "s", "fork", json!({"device": "fake:1", "n": 2})).await;
+    source
+        .boots
+        .lock()
+        .unwrap()
+        .insert("fake:fork1".into(), "someone-else".into());
+    let out = ok(&d, "s", "fork_rm", json!({"ids": ["fake:fork1"]})).await;
+    assert_eq!(out["removed"], json!([]), "{out}");
+    assert_eq!(out["forgotten"], json!(["fake:fork1"]), "{out}");
+    assert!(
+        source.unforked.lock().unwrap().is_empty(),
+        "nothing stopped"
+    );
+    assert!(
+        ids(&ok(&d, "s", "devices", json!({})).await).contains(&"fake:fork1".to_string()),
+        "the device on that id still runs"
+    );
+    source
+        .boots
+        .lock()
+        .unwrap()
+        .insert("fake:fork2".into(), "another".into());
+    assert_eq!(
+        ok(&d, "s", "fork_list", json!({})).await["forks"],
+        json!([])
+    );
+    let e = refused(&d, "s", "fork_rm", json!({"ids": ["fake:fork2"]})).await;
+    assert!(e.message.contains("not a fork"), "{}", e.message);
+    assert!(
+        source.unforked.lock().unwrap().is_empty(),
+        "nothing stopped"
+    );
+}
+
+/// Forks made at once by two requests are both remembered: neither writes back the file it read before the other's
+/// fork finished.
+#[tokio::test(flavor = "multi_thread")]
+async fn forks_made_at_once_are_all_remembered() {
+    let (d, _source, _home) = setup();
+    let (a, b) = tokio::join!(
+        d.call("s", "fork", json!({"device": "fake:1", "n": 2})),
+        d.call("t", "fork", json!({"device": "fake:1", "n": 3}))
+    );
+    a.unwrap();
+    b.unwrap();
+    let listed = ok(&d, "s", "fork_list", json!({})).await;
+    assert_eq!(listed["forks"].as_array().unwrap().len(), 5, "{listed}");
 }

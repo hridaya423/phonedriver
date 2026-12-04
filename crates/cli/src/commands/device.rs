@@ -484,11 +484,20 @@ pub(super) fn show_fork(method: &str, result: &Value) -> String {
                 .flatten()
                 .filter_map(Value::as_str)
                 .collect();
-            match removed.as_slice() {
+            let forgotten: String = result["forgotten"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|id| format!("\nforgot {id}: the emulator there now is not the fork phonedriver started, so it was left running"))
+                .collect();
+            let said = match removed.as_slice() {
+                [] if !forgotten.is_empty() => "ok no fork was running to stop".into(),
                 [] => "ok no forks to remove".into(),
                 [one] => format!("ok removed {one}"),
                 many => format!("ok removed {} forks\n{}", many.len(), many.join("\n")),
-            }
+            };
+            said + &forgotten
         }
         _ => {
             let forks = rows(&result["forks"]);

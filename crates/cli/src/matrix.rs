@@ -1,5 +1,6 @@
 //! `matrix` and `i18n` (decision D468 to D470): one saved run under every combination of locale, theme, font scale,
-//! time zone and clock, on one device after another or on several at once, and what each run showed.
+//! time zone, clock, time, battery, Wi-Fi and network (decision D1143), on one device after another or on several at
+//! once, and what each run showed.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -16,6 +17,19 @@ use phonedriver_core::render::plural;
 
 /// The settings a matrix varies, each with the values to give it.
 pub type Axes = Vec<(&'static str, Vec<String>)>;
+
+/// The axis that puts the device on a network through `network`, not through `env`.
+pub const NETWORK: &str = "network";
+
+/// A network a cell runs on, as `network` names it, or `full`, the device's own network without shaping.
+pub fn network(value: &str) -> Result<String, String> {
+    if value.eq_ignore_ascii_case("full") {
+        return Ok("full".into());
+    }
+    phonedriver_core::sensor::Link::parse(value)
+        .map(|link| link.name().to_string())
+        .map_err(|why| format!("--network: {why}"))
+}
 
 pub struct Args {
     pub file: PathBuf,
@@ -39,6 +53,8 @@ struct Cell {
     pairs: Vec<(String, String)>,
     locale: Option<String>,
     persona: Option<String>,
+    /// The network the cell runs on, `full` for the device's own.
+    network: Option<String>,
 }
 
 /// What the screen after each step of a run showed.
@@ -285,7 +301,9 @@ fn cells(axes: &Axes, base: &[(String, String)]) -> Vec<Cell> {
                 .collect();
             pairs.extend(
                 row.iter()
-                    .filter(|(k, v)| *k != "persona" && !(*k == "size" && v == "default"))
+                    .filter(|(k, v)| {
+                        !matches!(*k, "persona" | NETWORK) && !(*k == "size" && v == "default")
+                    })
                     .map(|(k, v)| (k.to_string(), v.clone())),
             );
             Cell {
@@ -297,6 +315,10 @@ fn cells(axes: &Axes, base: &[(String, String)]) -> Vec<Cell> {
                 persona: row
                     .iter()
                     .find(|(k, _)| *k == "persona")
+                    .map(|(_, v)| v.clone()),
+                network: row
+                    .iter()
+                    .find(|(k, _)| *k == NETWORK)
                     .map(|(_, v)| v.clone()),
                 pairs,
             }
@@ -351,13 +373,49 @@ async fn run_cell(
     {
         return fail(cell, f.message());
     }
-    let mut run = match Replay::read(&args.file, 1, vars_of(args, cell.persona.as_deref())) {
+    let shaped = cell.network.as_deref().filter(|n| *n != "full");
+    let put_back = async |client: &mut Client| {
+        let network = match shaped {
+            Some(_) => client
+                .call("network", with(json!({"clear": true})))
+                .await
+                .map(drop)
+                .map_err(|f| format!("the network was not put back: {}", f.message())),
+            None => Ok(()),
+        };
+        let env = if pinned {
+            put_back_after_a_run(client, &with).await.map(drop)
+        } else {
+            Ok(())
+        };
+        [network.err(), env.err()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    let set = match &cell.network {
+        Some(name) => client
+            .call(
+                "network",
+                with(json!({"profile": name, "scoped": shaped.is_some()})),
+            )
+            .await
+            .map(drop)
+            .map_err(|f| format!("the network {name} was not set: {}", f.message())),
+        None => Ok(()),
+    };
+    let read = set.and_then(|()| {
+        Replay::read(&args.file, 1, vars_of(args, cell.persona.as_deref())).map_err(|f| f.message())
+    });
+    let mut run = match read {
         Ok(run) => run,
-        Err(f) => {
-            if pinned {
-                let _ = put_back_after_a_run(client, &with).await;
-            }
-            return fail(cell, f.message());
+        Err(why) => {
+            let back = put_back(client).await;
+            let why = std::iter::once(why)
+                .chain(back)
+                .collect::<Vec<_>>()
+                .join("; ");
+            return fail(cell.clone(), why);
         }
     };
     run.probe = (args.text || args.layout).then(|| Probe {
@@ -386,17 +444,10 @@ async fn run_cell(
             Some(f.message().lines().next().unwrap_or_default().to_string())
         }
     };
-    let back = if pinned {
-        put_back_after_a_run(client, &with).await
-    } else {
-        Ok(String::new())
-    };
-    let failed = match (failed, back) {
-        (f, Ok(_)) => f,
-        (f, Err(why)) => Some(format!(
-            "{}{why}",
-            f.map(|f| format!("{f}; ")).unwrap_or_default()
-        )),
+    let back = put_back(client).await;
+    let failed = match (failed, back.is_empty()) {
+        (f, true) => f,
+        (f, false) => Some(f.into_iter().chain(back).collect::<Vec<_>>().join("; ")),
     };
     let seen = run
         .probe
@@ -435,6 +486,21 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
     } else {
         args.on.iter().cloned().map(Some).collect()
     };
+    if args.axes.iter().any(|(axis, _)| *axis == NETWORK) {
+        for device in &devices {
+            let mut params = json!({"profile": "full"});
+            if let Some(d) = device {
+                params["device"] = json!(d);
+            }
+            if let Err(f) = client.call("network", params).await {
+                return Err(Failure::Local(format!(
+                    "no run started: --network shapes an Android emulator's network, and {} said: {}",
+                    device.as_deref().unwrap_or("the device"),
+                    f.message()
+                )));
+            }
+        }
+    }
     let out = args.out.clone().unwrap_or_else(|| {
         let kind = if args.personas.is_empty() {
             "matrix"
@@ -504,7 +570,11 @@ fn check_personas(args: &Args) -> Result<(), Failure> {
         .collect();
     let given: std::collections::BTreeSet<&str> =
         args.vars.iter().map(|(k, _)| k.as_str()).collect();
-    for (i, step) in steps.iter().enumerate() {
+    for (i, step) in steps
+        .iter()
+        .enumerate()
+        .flat_map(|(i, step)| crate::scene::each(step).into_iter().map(move |s| (i, s)))
+    {
         if !holds_secret(&step["params"]) {
             continue;
         }
@@ -948,6 +1018,7 @@ mod tests {
                 pairs: Vec::new(),
                 locale: None,
                 persona: None,
+                network: None,
             };
             let outcome = Outcome {
                 cell,
@@ -988,6 +1059,7 @@ mod tests {
             pairs: Vec::new(),
             locale: None,
             persona: None,
+            network: None,
         };
         let outcome = Outcome {
             cell: cell.clone(),

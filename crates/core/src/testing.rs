@@ -202,6 +202,7 @@ pub struct FakeDevice {
     shot_failures: Mutex<Vec<Error>>,
     gesture_failures: Mutex<Vec<Error>>,
     launch_failures: Mutex<Vec<Error>>,
+    sensor_failures: Mutex<Vec<Option<Error>>>,
     page_failures: Mutex<Vec<Error>>,
     app_op_failures: Mutex<Vec<Error>>,
     after_shot: Mutex<Option<Vec<RawTree>>>,
@@ -383,6 +384,7 @@ impl FakeDevice {
             shot_failures: Mutex::new(Vec::new()),
             gesture_failures: Mutex::new(Vec::new()),
             launch_failures: Mutex::new(Vec::new()),
+            sensor_failures: Mutex::new(Vec::new()),
             page_failures: Mutex::new(Vec::new()),
             app_op_failures: Mutex::new(Vec::new()),
             after_shot: Mutex::new(None),
@@ -485,6 +487,12 @@ impl FakeDevice {
     /// The next `launch()` calls fail with these errors, in order, before one succeeds.
     pub fn fail_launches(&self, errors: Vec<Error>) {
         *lock(&self.launch_failures) = errors.into_iter().rev().collect();
+    }
+
+    /// The next `sensor()` calls fail with these errors, in order, where `None` lets that call succeed; a failed call is
+    /// still logged.
+    pub fn fail_sensors(&self, errors: Vec<Option<Error>>) {
+        *lock(&self.sensor_failures) = errors.into_iter().rev().collect();
     }
 
     /// The next `tree()` calls fail with these errors, in order, before one succeeds.
@@ -2182,7 +2190,11 @@ impl DeviceEnvironment for FakeDevice {
             .collect())
     }
     async fn sensor(&self, op: crate::sensor::SensorOp) -> Result<()> {
-        self.record(Call::Sensor(op))
+        self.record(Call::Sensor(op))?;
+        match lock(&self.sensor_failures).pop().flatten() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
     async fn setting(&self, op: SettingOp) -> Result<SettingReply> {
         let mut settings = lock(&self.settings);

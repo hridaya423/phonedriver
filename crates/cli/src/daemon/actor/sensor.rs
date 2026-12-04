@@ -184,7 +184,11 @@ impl Actor {
                 detail: "network takes a profile or `clear`, not both".into(),
             });
         }
-        if p.clear {
+        if p.clear
+            || p.profile
+                .as_deref()
+                .is_some_and(|p| p.eq_ignore_ascii_case("full"))
+        {
             device.sensor(SensorOp::NetworkClear).await?;
             s.journal
                 .push(journal::call("network", json!({"clear": true})));

@@ -121,6 +121,21 @@ fn key_press(keycode: i32) -> Value {
     json!({"op": "key", "keycode": keycode, "action": "press"})
 }
 
+/// The console's `network speed` and `network delay` for `link`, and whether airplane mode is on (decisions D488 and
+/// D1144). `lossy` is a slow link whose delay jumps between 300 and 1500 ms (`delay min:max`, in ms) at 128 kbit/s up
+/// and 384 down (`speed up:down`): the console cannot drop packets.
+fn shaping(link: Option<phonedriver_core::sensor::Link>) -> (&'static str, &'static str, bool) {
+    use phonedriver_core::sensor::Link;
+    match link {
+        None => ("full", "none", false),
+        Some(Link::Offline) => ("full", "none", true),
+        Some(Link::G2) => ("edge", "edge", false),
+        Some(Link::G3) => ("umts", "umts", false),
+        Some(Link::Lte) => ("lte", "none", false),
+        Some(Link::Lossy) => ("128:384", "300:1500", false),
+    }
+}
+
 /// A console that wants a token nobody gave is a refusal the person can fix, not a broken connection.
 fn console_failed(detail: String) -> Error {
     if detail.starts_with(console::NEEDS_TOKEN) {
@@ -322,12 +337,7 @@ impl AndroidDevice {
         let port = console::port(&self.serial)
             .or_else(|| console::port(&self.named))
             .ok_or(Error::Unsupported { op, reason: phone })?;
-        let token = std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .and_then(|home| {
-                let file = std::path::Path::new(&home).join(".emulator_console_auth_token");
-                std::fs::read_to_string(file).ok()
-            });
+        let token = console::token();
         let stream = if self.adb.is_local() {
             console::connect(&format!("127.0.0.1:{port}"))
                 .await
@@ -359,19 +369,7 @@ impl AndroidDevice {
     /// Puts this emulator on `link`, or back to full speed (`None`), through the console's speed and delay and, for
     /// `offline`, airplane mode (decision D488): the console has no way to cut the network.
     async fn set_network(&self, link: Option<phonedriver_core::sensor::Link>) -> Result<()> {
-        use phonedriver_core::sensor::Link;
-        let (speed, delay, offline) = match link {
-            None => ("full", "none", false),
-            Some(Link::Offline) => ("full", "none", true),
-            Some(Link::G2) => ("edge", "edge", false),
-            Some(Link::G3) => ("umts", "umts", false),
-            Some(Link::Lte) => ("lte", "none", false),
-            Some(Link::Lossy) => {
-                return Err(Error::Refused {
-                    detail: "an emulator's console can slow and delay the network (2g, 3g, lte) and cut it (offline), but it cannot lose packets, so `lossy` is not offered".into(),
-                });
-            }
-        };
+        let (speed, delay, offline) = shaping(link);
         for command in [
             format!("network speed {speed}"),
             format!("network delay {delay}"),
@@ -2798,6 +2796,14 @@ mod stream_size_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lossy_is_a_slow_link_with_a_delay_that_jumps_and_full_takes_both_away() {
+        use phonedriver_core::sensor::Link;
+        assert_eq!(shaping(Some(Link::Lossy)), ("128:384", "300:1500", false));
+        assert_eq!(shaping(None), ("full", "none", false));
+        assert_eq!(shaping(Some(Link::Offline)), ("full", "none", true));
+    }
+
     use super::*;
 
     #[test]

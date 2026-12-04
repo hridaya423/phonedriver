@@ -226,6 +226,10 @@ pub(super) async fn scenes_verb(
             size,
             tz,
             clock,
+            network,
+            battery,
+            wifi,
+            time,
             on,
             text,
             keep,
@@ -241,6 +245,10 @@ pub(super) async fn scenes_verb(
                 ("size", size),
                 ("tz", tz),
                 ("clock", clock),
+                ("time", time),
+                ("battery", battery),
+                ("wifi", wifi),
+                (crate::matrix::NETWORK, network),
             ]
             .into_iter()
             .filter(|(_, v)| !v.is_empty())
@@ -380,6 +388,8 @@ pub(super) fn matrix_args(
             let v = v.trim();
             each.push(if key == "size" && v == "default" {
                 v.to_string()
+            } else if key == crate::matrix::NETWORK {
+                crate::matrix::network(v).map_err(Failure::Local)?
             } else {
                 phonedriver_core::env::check(key, v).map_err(Failure::Local)?
             });

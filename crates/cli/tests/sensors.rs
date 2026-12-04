@@ -71,6 +71,28 @@ async fn clear_puts_the_network_back() {
     assert_eq!(fake.calls(), [Call::Sensor(SensorOp::NetworkClear)]);
 }
 
+/// `full` is the network at full speed, as `clear` puts it (D1144), and `lossy` is told to the device.
+#[tokio::test]
+async fn full_puts_the_network_back_and_lossy_is_told_to_the_device() {
+    let (d, fake, _home) = rig();
+    let said = network(&d, json!({"profile": "lossy"})).await.unwrap();
+    assert_eq!(
+        said["summary"],
+        "network lossy · undo with `sensor network clear`"
+    );
+    let said = network(&d, json!({"profile": "full"})).await.unwrap();
+    assert_eq!(said["summary"], "network is the device's own again");
+    assert_eq!(
+        fake.calls(),
+        [
+            Call::Sensor(SensorOp::Network(Link::Lossy)),
+            Call::Sensor(SensorOp::NetworkClear)
+        ]
+    );
+    let j = d.call("s", "journal", json!({})).await.unwrap();
+    assert_eq!(j["steps"][1]["params"], json!({"clear": true}));
+}
+
 #[tokio::test]
 async fn an_unknown_profile_names_the_ones_there_are() {
     let (d, fake, _home) = rig();

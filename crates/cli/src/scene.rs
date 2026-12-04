@@ -10,6 +10,27 @@ use crate::client::{Client, Failure};
 /// The field of a step that names who does it.
 pub(crate) const WHO: &str = "as";
 
+/// The field of a step that holds steps of several people to run at once (decision D1141).
+pub(crate) const TOGETHER: &str = "together";
+
+/// What a step of a `together` block may do: each runs on a connection of its own, and none of these needs the
+/// replay's own state (an install path, the camera's feed, a screenshot folder, the files folder, a person).
+const AT_ONCE: [&str; 8] = [
+    "act", "wait", "check", "assert", "shell", "setting", "location", "network",
+];
+
+/// The field of a wait, check or assert that bounds how long after the step before it what it waits for may come
+/// (decision D1142).
+pub(crate) const WITHIN: &str = "within_ms";
+
+/// The step itself, or the steps of its `together` block.
+pub(crate) fn each(step: &Value) -> Vec<&Value> {
+    match step[TOGETHER].as_array() {
+        Some(block) => block.iter().collect(),
+        None => vec![step],
+    }
+}
+
 /// A name in a scene: letters, digits, `_` and `-`.
 pub(crate) fn is_name(name: &str) -> bool {
     !name.is_empty()
@@ -28,15 +49,101 @@ pub(crate) fn parse_person(text: &str) -> Result<(String, String), String> {
     }
 }
 
+/// The steps of a `together` block, each of its own person, none a block itself; `None` for a step that is no block.
+fn block<'a>(file: &str, step: &'a Value, line: usize) -> Result<Option<&'a [Value]>, String> {
+    let Some(block) = step.get(TOGETHER) else {
+        return Ok(None);
+    };
+    let at = |why: String| format!("line {line} of {file}: {why}");
+    let steps = block
+        .as_array()
+        .ok_or_else(|| at(format!("\"{TOGETHER}\" is a list of steps, not {block}")))?;
+    if steps.is_empty() {
+        return Err(at(
+            "this together block is empty: give it the steps to run at once".into(),
+        ));
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for inner in steps {
+        if inner.get(TOGETHER).is_some() {
+            return Err(at("a together block holds steps, not another block".into()));
+        }
+        within(file, inner, line)?;
+        if let Some(what) = inner["manual"].as_str() {
+            return Err(at(format!(
+                "this together block holds a step done by hand ({what}): give it a line of its own"
+            )));
+        }
+        let method = inner["method"].as_str().unwrap_or_default();
+        if !AT_ONCE.contains(&method) {
+            return Err(at(format!(
+                "a together block runs {} steps, and this one has {}: give that step a line of its own",
+                AT_ONCE.join(", "),
+                match method {
+                    "" => "a step with no method".to_string(),
+                    m => format!("a {m} step"),
+                }
+            )));
+        }
+        match inner[WHO].as_str().filter(|n| is_name(n)) {
+            None => {
+                return Err(at(format!(
+                    "a step of this together block names nobody: each says who does it, as \"{WHO}\": \"alice\""
+                )));
+            }
+            Some(name) if seen.contains(&name) => {
+                return Err(at(format!(
+                    "{name} has two steps in one together block: a person does one thing at a time, so give each person one step"
+                )));
+            }
+            Some(name) => seen.push(name),
+        }
+    }
+    Ok(Some(steps))
+}
+
+fn within(file: &str, step: &Value, line: usize) -> Result<(), String> {
+    let Some(ms) = step.get(WITHIN) else {
+        return Ok(());
+    };
+    if ms.as_u64().is_none_or(|ms| ms == 0) {
+        return Err(format!(
+            "line {line} of {file}: \"{WITHIN}\" is a number of milliseconds from 1, not {ms}"
+        ));
+    }
+    match step["method"].as_str() {
+        Some("wait" | "check" | "assert") => Ok(()),
+        _ => Err(format!(
+            "line {line} of {file}: \"{WITHIN}\" bounds a wait, a check or an assert, and this step is none of them"
+        )),
+    }
+}
+
 /// The names the steps of `file` use, in the order they first appear; empty when no step names anyone. `lines` holds
 /// each step's line in the file. A scene where some step names nobody, or names someone with a value that is not a
-/// name, is refused with that line.
+/// name, is refused with that line, as are a `together` block that cannot run at once and a `within_ms` on a step
+/// that waits for nothing.
 pub(crate) fn names(file: &str, steps: &[Value], lines: &[usize]) -> Result<Vec<String>, String> {
-    if steps.iter().all(|s| s.get(WHO).is_none()) {
+    for (step, line) in steps.iter().zip(lines) {
+        within(file, step, *line)?;
+        block(file, step, *line)?;
+    }
+    if steps
+        .iter()
+        .all(|s| s.get(WHO).is_none() && s.get(TOGETHER).is_none())
+    {
         return Ok(Vec::new());
     }
     let mut names: Vec<String> = Vec::new();
     for (step, line) in steps.iter().zip(lines) {
+        if let Some(block) = block(file, step, *line)? {
+            for name in block.iter().filter_map(|s| s[WHO].as_str()) {
+                if !names.iter().any(|n| n == name) {
+                    names.push(name.to_string());
+                }
+            }
+            continue;
+        }
         match step[WHO].as_str().filter(|n| is_name(n)) {
             Some(name) if !names.iter().any(|n| n == name) => names.push(name.to_string()),
             Some(_) => {}

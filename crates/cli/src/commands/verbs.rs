@@ -10,11 +10,13 @@ pub(crate) enum Verb {
     /// Start an iOS simulator or an Android virtual device that is off, by name or id. Without a name, list the
     /// ones that can be started.
     Boot(BootVerb),
-    /// Copy an iOS Simulator into `-n` devices of their own, each booted with no window and holding the source's
-    /// apps, data and sign-ins, so that many agents start from one state: `phonedriver fork "iPhone 17" -n 4`.
-    /// A copy is only consistent from a Simulator that is shut down; `--stop` shuts a running one down for the copy and
-    /// starts it again. `fork list` shows the forks and what each came from; `fork rm <id>...` or `fork rm --all`
-    /// deletes forks, never any other device.
+    /// Copy an iOS Simulator or an Android emulator into `-n` devices of their own, so that many agents start from
+    /// one state: `phonedriver fork "iPhone 17" -n 4`, `phonedriver fork avd:Pixel_API_37 -n 2`. A Simulator copy is
+    /// booted with no window and holds the source's apps, data and sign-ins, and is only consistent from a Simulator
+    /// that is shut down; `--stop` shuts a running one down for the copy and starts it again. An emulator copy is its
+    /// AVD started read-only, best forked while the AVD is off: it holds what the AVD's disks hold and writes nothing
+    /// back. `fork list` shows the forks and what each came from; `fork rm <id>...` or `fork rm --all` deletes forks,
+    /// never any other device.
     Fork(ForkVerb),
     /// Save a moment under a name (`checkpoint <name>` or `checkpoint save <name>`), put one back (`checkpoint rewind
     /// <name>`), or list (`checkpoint list`) or delete (`checkpoint rm <name>`) the saved ones.
@@ -300,11 +302,13 @@ pub(crate) enum SensorCommand {
         speed: Option<f64>,
     },
     /// Print the device's networks: which are up and by what (Wi-Fi, cellular, VPN), the default one, the app and
-    /// user ids a VPN carries, DNS, and always-on VPN state (Android). `sensor network offline`, `2g`, `3g` or `lte` puts
-    /// an Android emulator on that network until `sensor network clear`; `lossy` is refused (the emulator cannot lose
-    /// packets). The iOS Simulator and a phone are refused: they use the computer's or their own network.
+    /// user ids a VPN carries, DNS, and always-on VPN state (Android). `sensor network offline`, `2g`, `3g`, `lte` or
+    /// `lossy` puts an Android emulator on that network until `sensor network clear` (or `full`); `lossy` is 128 kbit/s
+    /// up, 384 down and a delay that jumps between 300 and 1500 ms, with no packet lost (the console cannot drop
+    /// them). The iOS Simulator and a phone are refused: they use the computer's or their own network.
     Network {
-        /// `offline`, `2g`, `3g`, `lte` or `lossy` to put an Android emulator on that network, `clear` to put it back.
+        /// `offline`, `2g`, `3g`, `lte` or `lossy` to put an Android emulator on that network, `clear` or `full` to put
+        /// it back.
         profile: Option<String>,
     },
 }

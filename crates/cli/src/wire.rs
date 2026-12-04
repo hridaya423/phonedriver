@@ -968,12 +968,15 @@ pub struct LocationParams {
 }
 
 /// `network` with no `profile` prints the device's networks; a `profile` (`offline`, `2g`, `3g`, `lte`, `lossy`)
-/// puts the device on that one and `clear` puts the network back (decision D488).
+/// puts the device on that one and `clear`, or the profile `full`, puts the network back (decisions D488, D1144).
+/// `scoped` profiles are put back by the daemon when the connection that set them closes first (decision D1143).
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct NetworkParams {
     pub profile: Option<String>,
     #[serde(default)]
     pub clear: bool,
+    #[serde(default)]
+    pub scoped: bool,
 }
 
 /// One file to or from the device, or what is there (`docs/protocol.md`, `files`): `push` names a file in `folder`,

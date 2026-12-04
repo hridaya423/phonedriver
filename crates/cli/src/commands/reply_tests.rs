@@ -782,6 +782,13 @@ fn fork_replies_say_what_was_made_what_exists_and_what_was_removed() {
         show_fork("fork_rm", &json!({"removed": ["sim:A", "sim:B"]})),
         "ok removed 2 forks\nsim:A\nsim:B"
     );
+    assert_eq!(
+        show_fork(
+            "fork_rm",
+            &json!({"removed": [], "forgotten": ["android:emulator-5556"]})
+        ),
+        "ok no fork was running to stop\nforgot android:emulator-5556: the emulator there now is not the fork phonedriver started, so it was left running"
+    );
 }
 
 #[test]

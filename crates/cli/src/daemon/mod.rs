@@ -239,7 +239,7 @@ pub trait DeviceSource: Send + Sync {
         let _ = (names, stop);
         Err(Error::Refused {
             detail: format!(
-                "{id} cannot be forked: a fork is a copy of an iOS Simulator (an Android emulator's are not offered); `phonedriver boot` starts a Simulator, and `phonedriver fork` copies that one"
+                "{id} cannot be forked: a fork is a copy of an Android emulator or an iOS Simulator; `phonedriver boot` starts one, and `phonedriver fork` copies it"
             ),
         })
     }
@@ -249,6 +249,14 @@ pub trait DeviceSource: Send + Sync {
         Err(Error::Refused {
             detail: format!("{id} cannot be removed: it is not a fork"),
         })
+    }
+
+    /// What tells this boot of the device `id` from a device that takes its id later (an emulator started on the port
+    /// of one that stopped): Android's boot id. `None` when `id` is not listed, and from a source whose ids are never
+    /// given to another device.
+    async fn boot_id(&self, id: &str) -> Result<Option<String>, Error> {
+        let _ = id;
+        Ok(None)
     }
 
     /// Why this device cannot be driven yet, when that is known without connecting (an iPhone with no signing
@@ -338,6 +346,8 @@ pub trait DeviceSource: Send + Sync {
 /// What `fork` made.
 pub struct Forked {
     pub devices: Vec<DeviceSummary>,
+    /// The boot id of each device, in the same order, from a source whose ids can be taken by another device later.
+    pub boot_ids: Vec<Option<String>>,
 }
 
 /// What `boot` started, or found on.
@@ -1718,6 +1728,7 @@ impl Daemon {
         let mut video: Option<(mpsc::Receiver<video::Note>, AbortOnDrop)> = None;
         let mut took: Vec<(String, String)> = Vec::new();
         let mut pinned: Vec<(String, String)> = Vec::new();
+        let mut shaped: Vec<(String, String)> = Vec::new();
         let mut profiles: Vec<(String, String)> = Vec::new();
         let mut queued: Option<String> = None;
         let mut hung_up = false;
@@ -1803,6 +1814,16 @@ impl Daemon {
                         (
                             req.params["action"] == "restore",
                             req.params["action"] == "set" && req.params["scoped"] == true,
+                            req.params["device"].as_str().map(str::to_string),
+                        )
+                    });
+                    let network_call = (req.method == "network").then(|| {
+                        (
+                            req.params["clear"] == true
+                                || req.params["profile"]
+                                    .as_str()
+                                    .is_some_and(|p| p.eq_ignore_ascii_case("full")),
+                            req.params["scoped"] == true && req.params["profile"].is_string(),
                             req.params["device"].as_str().map(str::to_string),
                         )
                     });
@@ -1943,6 +1964,18 @@ impl Daemon {
                             pinned.push(pin);
                         }
                     }
+                    if let Some((cleared, scoped, named)) = network_call
+                        && !remote
+                        && result.is_ok()
+                        && (cleared || scoped)
+                        && let Ok(device) = self.resolve(named.as_deref()).await
+                    {
+                        let shape = (device, session.clone());
+                        shaped.retain(|s| s != &shape);
+                        if scoped && !cleared {
+                            shaped.push(shape);
+                        }
+                    }
                     if let Some((removed, scoped)) = profile_call
                         && !remote
                         && let Ok(r) = &result
@@ -1993,6 +2026,9 @@ impl Daemon {
         for (device, session) in pinned {
             self.put_back_abandoned_pin(&device, &session).await;
         }
+        for (device, session) in shaped {
+            self.clear_abandoned_network(&device, &session).await;
+        }
         for (device, session) in profiles {
             self.remove_abandoned_profile(&device, &session).await;
         }
@@ -2037,6 +2073,26 @@ impl Daemon {
             ),
             Err(e) => eprintln!(
                 "the client that pinned the environment of {device} went away, and putting it back failed: {e}"
+            ),
+        }
+    }
+
+    /// A matrix run put the device on a network for one cell and its connection went without putting it back: it was
+    /// stopped with Ctrl-C, killed, or its terminal closed (decision D1143).
+    async fn clear_abandoned_network(&self, device: &str, session: &str) {
+        let clear = Call::Network(crate::wire::NetworkParams {
+            clear: true,
+            ..Default::default()
+        });
+        match self
+            .send(device, session, false, DisplayMode::Main, clear)
+            .await
+        {
+            Ok(_) => eprintln!(
+                "the client that put {device} on a network for a run went away: its network is the device's own again"
+            ),
+            Err(e) => eprintln!(
+                "the client that put {device} on a network for a run went away, and putting the network back failed: {e}"
             ),
         }
     }

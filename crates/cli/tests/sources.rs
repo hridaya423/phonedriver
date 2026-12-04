@@ -196,3 +196,17 @@ async fn a_machine_that_is_not_a_mac_does_not_add_its_missing_iphone_service_to_
     let got = s.list_for(Some("bogus")).await.unwrap();
     assert_eq!(ids(got), ["android:a"]);
 }
+
+/// An AVD that is off is named `avd:<name>`, and the Android source is the one that starts its forks (D1140).
+#[tokio::test]
+async fn a_fork_of_an_avd_goes_to_the_android_source() {
+    let s = sources(Fixed(Ok(vec!["android:a"])), Fixed(Ok(vec!["sim:b"])));
+    let names = ["copy".to_string()];
+    match s.fork("avd:Pixel", &names, false).await {
+        Err(Error::Refused { detail }) => {
+            assert!(detail.starts_with("avd:Pixel cannot be forked"), "{detail}")
+        }
+        Err(other) => panic!("{other:?}"),
+        Ok(_) => panic!("forked"),
+    }
+}
