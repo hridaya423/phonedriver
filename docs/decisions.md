@@ -10980,3 +10980,61 @@ The live page's address holds the run's key, which D168 prints on its terminal a
 
 **Consequence.** The seed now picks among six kinds, so a seed of 0.1.8 picks other interruptions.
 
+
+## D1145. Crash push is on by default on an emulator (2026-12-04, amends D685, D837)
+
+**Asked.** Crash and hang push (D681, D682) on for every Android session, with `PHONEDRIVER_CRASH_PUSH=0` to turn it off.
+
+**Choice.** The daemon asks the agent for `crash_push` on an emulator (a serial that starts `emulator-`) unless it was started with `PHONEDRIVER_CRASH_PUSH=0`, and on a physical device only with `PHONEDRIVER_CRASH_PUSH=1`. Any other value, or none, takes the default. `DeviceObserve::faults` follows the same rule, so a device that pushes nothing is never read as one whose silence means no crash.
+
+**Why emulators only.** D685's condition for on by default was a soak on a physical device, and none has been run: driving a lent phone for an hour is a one-way door this work may not open. On an emulator the soak passed with software graphics, and on `-gpu host` the emulator also died with the binary that takes no controller (D685 Control), so those deaths are not the controller's. D837's reopen condition, a guest dying with push on under `-gpu swangle`, has not been met. An emulator reached over TCP (Wi-Fi debugging, `127.0.0.1:5555`) counts as physical: the serial is all the daemon has before it starts the agent.
+
+**What it buys.** A reply no longer reads the device's log after an action that reached another screen: the pushed controller already answers whether the app crashed (D58, `Actor::told`). On the API 37 emulator `emulator-5566` that read (`crash_log` in the trace) took 41 to 79 ms on each tap that opened a new screen in Settings and 32 to 40 ms on each of the testbed's planted crashes, and with push on it is gone. An app that stops answering is named, as D682 describes, where before it was not named at all.
+
+**Observed** (API 37 emulator `emulator-5566`, the testbed's `ghost` tab, `tap Crash`, 3 trials each, crash dialog closed between trials). Old binary (`7f3a668d`): no controller, 3 of 3 crashes named, each after a `crash_log` read of 32 to 40 ms. New binary: controller held during the session, 3 of 3 named, no `crash_log` read, `doctor` says `ok crash watch ... pushed as it happens`, and no controller after `daemon stop`. New binary with `PHONEDRIVER_CRASH_PUSH=0`: no controller, 3 of 3 named through the log as before.
+
+**Limits.** No physical phone has run it, so the physical default is unchanged. The two emulator deaths of D837 stay unexplained.
+
+## D1146. The agent gives the activity controller back as it ends (2026-12-04, amends D681)
+
+**Choice.** When the agent ends because its last host said goodbye, or its lost host's screen was kept its time (D820), it reads `dumpsys activity processes` once more and calls `setActivityController(null)` only when the controller line is still the one it read after setting its own; it then deletes the line it wrote down for the next agent (D681). Another tool's controller is never cleared, and, as before, never replaced: the agent takes the slot only when it is empty or holds the dead controller the last agent wrote down. Both rules are `ControllerSlot.mayClaim` and `mayRelease`, tested on a desktop JVM by `android-agent/test.sh` (`ControllerSlotTest`, 10 cases: monkey's controller is never replaced or cleared, an empty slot is left empty, the dead line is replaced, a line nobody wrote down is another tool's).
+
+**Why.** With push on by default (D1145) every daemon session takes the controller, and Android otherwise keeps calling a dead one until its next call fails. A tool started after phonedriver stops, such as `am monitor`, then found it held.
+
+**Observed** (API 37 emulator). 3 of 3 short sessions and 1 of 1 after five taps: the controller line was present during the session and gone at the first `dumpsys` after `daemon stop`. With `am monitor` holding the controller before the daemon started: `doctor` warned `another tool holds Android's activity controller`, and `am monitor`'s `ActivityManagerShellCommand$MyActivityController` was the line before, during and 3 s after `daemon stop`.
+
+**Limits.** Between the agent's last read and its clear another tool could take the controller, and the clear would then end that tool's; `dumpsys` offers nothing to close the window, which is the length of one `setActivityController` call after a `dumpsys` read. An agent that is killed (its shell ended, `kill -9`) still cannot give it back, and the next agent or Android's next call clears it as D681 describes.
+
+## D1147. A one-round-trip tap on Android was built, measured slower, and not kept (2026-12-04)
+
+**Asked.** An `act` op in the agent that sends the touch, waits on the device for the screen to settle, reads the tree with the tree cache's delta and returns the lot, with the faults, in one round trip, so a tap stops making several.
+
+**Built.** The agent answered `act` as soon as the touch was sent, then, on a thread of its own, waited until the lane had had no accessibility event and no window had presented a frame for 120 ms (at most 1.5 s), read the tree as `tree` does and pushed it as an `act_read` event naming the request. The host's settle took that read as its first read in flight, judged by when the walk began (the agent's time since the request came, added to when the host sent it, so never later than the truth), and used it only where its own read would have been used. The touch's reply did not wait for the read, so an app that stops answering still ends the call at once (D682). Pushed faults already reach the host before any reply that follows them (D681), so they needed nothing new. Fake-device tests passed: a read made after the frames stopped stood for one of the settle's reads, and one made before the screen changed was not taken for the screen after.
+
+**Measured** (API 37 emulator `emulator-5566`, guest load under 5). Toggling the testbed's `Dark theme` switch, daemon time per tap rose from 621 to 744 ms (median about 680 ms) to 1,248 to 1,318 ms. The agent's quiet came 1.10 to 1.18 s after the touch: the switch's thumb and ripple sent accessibility events and frames that long, which the host's settle does not count (they are under its significant-change area) and so ended at 470 to 690 ms; the settle then waited for the agent's read. On taps that opened a new Settings screen the agent's quiet never came in 5 of 6 taps (accessibility events kept arriving) and it read at its 1.5 s limit; daemon time was 2.12 to 3.18 s against 2.46 to 3.18 s, no difference the noise allows.
+
+**Why it does not pay here.** The control link's round trip is 8 to 15 ms (the trace's `input` phase); see D1148 for where a tap's time goes. Reading quiet on the device without the host's significance rules (changed area, motion masks, D153, D284) waits for what the host already ignores.
+
+**Choice.** Not kept, by the rule against code that has not shown its worth; the patch is kept outside the repository. Reopen with a device-side settle that applies the host's significance rules, or on a link whose round trip is a large part of a tap (a phone over USB or Wi-Fi), measured there first.
+
+## D1148. Where an Android tap's time goes (2026-12-04)
+
+**Measured** (API 37 emulator `emulator-5566` on win-pc, daemon on the same PC, `tap "<text>"` from the CLI, trace phases, guest load under 5).
+
+| Tap | CLI per tap | Daemon | `input` | `resolve` | `settle` | `tree` | `stabilize` | `crash_log` |
+|---|---|---|---|---|---|---|---|---|
+| Testbed switch, no new screen | 0.81 to 1.39 s | median 746 ms | 7 to 25 ms | 17 to 50 ms | 470 to 790 ms | 0 | 0 to 175 ms in about half | none |
+| Settings, new screen | 1.87 to 3.73 s | median 2.27 s | 8 to 49 ms | 42 to 780 ms | 660 to 1,080 ms | 650 to 1,540 ms | 150 to 450 ms | 41 to 79 ms |
+
+The `input` phase is the touch's whole round trip through the agent. The rest is the frame-driven settle (its 250 ms quiet window after the last significant frame), the walk of a new screen's accessibility tree on the device (`tree`, which is device work, not the link), and the reads that wait for two to agree. Crash push (D1145) takes the `crash_log` read off a new screen's tap; nothing else here is a round trip that could be folded away.
+
+**Consequence.** Work on tap speed on an emulator goes to the walk of a new screen and to `stabilize`, not to round trips.
+
+**After D1145** (same emulator, 20 taps each, before and after in turn in one sitting): daemon time per tap, from the traces.
+
+| Taps | Before (`7f3a668d`) | After | `crash_log` reads before / after |
+|---|---|---|---|
+| Testbed switch, 19 each after a warm-up tap | median 746 ms (597 to 884) | median 798 ms (642 to 914) | 0 / 0 |
+| Settings `Network & internet`, two blocks of 20 in reversed order | median 2,496 ms (n = 40) | median 2,298 ms (n = 40) | 40 (median 47 ms) / 0 |
+
+The switch's taps never read the log, so they show the noise between blocks (load at the blocks' ends 4.0 and 4.3). The new-screen blocks drove the guest's load from 2 to 3 at their start to 5.9 to 8.1 at their end, past the gate of 5 that makes a block count, in both orders; of the 198 ms between their medians only the log read the traces show is gone, about 47 ms a tap, is owed to D1145.

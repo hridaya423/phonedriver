@@ -1273,7 +1273,7 @@ impl DeviceObserve for AndroidDevice {
         true
     }
     fn faults(&self) -> Option<watch::Receiver<phonedriver_core::fault::Faults>> {
-        crate::agent::crash_push().then(|| self.control.faults())
+        crate::agent::crash_push(&self.serial).then(|| self.control.faults())
     }
     async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {
         self.main_user_only("`page`")?;

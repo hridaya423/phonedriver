@@ -135,15 +135,21 @@ fn start_command(
     )
 }
 
-/// Whether the agent is asked to take Android's activity controller, so that crashes and hangs are pushed: only when
-/// the daemon was started with `PHONEDRIVER_CRASH_PUSH=1` (decision D685).
-pub(crate) fn crash_push() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crash_push_asked(std::env::var("PHONEDRIVER_CRASH_PUSH").ok().as_deref()))
+/// Whether the agent is asked to take Android's activity controller, so that crashes and hangs are pushed: on an
+/// emulator unless the daemon was started with `PHONEDRIVER_CRASH_PUSH=0`, and on a physical device only with
+/// `PHONEDRIVER_CRASH_PUSH=1`, because no physical phone has passed the soak D685 asks for (decision D1145).
+pub(crate) fn crash_push(named: &str) -> bool {
+    static VARIABLE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let variable = VARIABLE.get_or_init(|| std::env::var("PHONEDRIVER_CRASH_PUSH").ok());
+    crash_push_asked(variable.as_deref(), named)
 }
 
-fn crash_push_asked(variable: Option<&str>) -> bool {
-    variable == Some("1")
+fn crash_push_asked(variable: Option<&str>, named: &str) -> bool {
+    match variable {
+        Some("0") => false,
+        Some("1") => true,
+        _ => named.starts_with("emulator-"),
+    }
 }
 
 async fn start(
@@ -154,7 +160,7 @@ async fn start(
     token: &str,
     boot: Option<&str>,
 ) -> Result<ShellStream> {
-    let command = start_command(jar, OWNER_FILE, name, &owner(), crash_push(), boot);
+    let command = start_command(jar, OWNER_FILE, name, &owner(), crash_push(serial), boot);
     let mut shell = adb.shell_stream(serial, &command).await?;
     shell.write_stdin(format!("{token}\n").as_bytes()).await?;
     Ok(shell)
@@ -1034,10 +1040,15 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_takes_the_activity_controller_only_for_a_daemon_started_with_crash_push() {
-        assert!(!crash_push_asked(None));
-        assert!(!crash_push_asked(Some("0")));
-        assert!(crash_push_asked(Some("1")));
+    fn an_emulator_pushes_crashes_by_default_and_a_physical_device_only_when_asked() {
+        assert!(crash_push_asked(None, "emulator-5554"));
+        assert!(!crash_push_asked(None, "R58M123ABC"));
+        assert!(!crash_push_asked(None, "192.168.1.20:5555"));
+        assert!(!crash_push_asked(Some("0"), "emulator-5554"));
+        assert!(!crash_push_asked(Some("0"), "R58M123ABC"));
+        assert!(crash_push_asked(Some("1"), "R58M123ABC"));
+        assert!(crash_push_asked(Some("1"), "emulator-5554"));
+        assert!(crash_push_asked(Some(""), "emulator-5554"));
         let command = |push| start_command("/j", "/o", "pd", "pid=1 host=x", push, None);
         assert!(command(false).contains(&format!("{VERSION} pd <&3 ")));
         assert!(command(true).contains(&format!("{VERSION} pd crash_push <&3 ")));

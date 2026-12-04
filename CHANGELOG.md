@@ -4,6 +4,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **Crash and hang push is on by default on Android emulators** (D1145): the agent holds Android's activity controller, so a crash is said without reading the device's log (a tap that opens a new screen skips a read of about 47 ms on an API 37 emulator) and an app that stops answering is named. Physical devices stay off unless the daemon is started with `PHONEDRIVER_CRASH_PUSH=1`; `PHONEDRIVER_CRASH_PUSH=0` turns it off everywhere.
+- **The agent gives the activity controller back when it ends** (D1146), and still never takes or clears one another tool holds (`am monitor`, `monkey`).
 - **`bug` writes one page** (D1125): `bug-<date>-<time>.html` and its steps file, with the screen's video on a timeline, every call and its reply, the screen now with source lines, the failed requests, and the replay steps with Copy and Download buttons. It replaces the folder with `README.md`, `steps.steps` and `screen.png`; `--html` is accepted and does the same; `--md`, `--text` and `--last` are unchanged. `bug --json` answers `path` and `steps_path`.
 - **`record start --fps N` and `--ripples`** (D1126 to D1128): the video comes back at a constant frame rate, 60 with `--ripples`, with a ripple where each tap went. On Android a rate above 30 lets the encoder take that many.
 - **`store-shots run --on a,b,c` takes the pictures on several devices at once** (D1130, D1131): each takes the next size and language when it is free, under a session of its own; a device that cannot pin one passes it to another, and `manifest.json` lists the pictures in the same order whoever finished first.

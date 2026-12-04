@@ -133,6 +133,7 @@ public final class Main {
         }
         if (!Lane.awaited()) {
             System.err.println("every host connection closed, exiting");
+            CrashWatch.release();
             System.exit(0);
         }
         if (!owner.isEmpty() && owner.equals(read(OWNER))) {
