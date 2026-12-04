@@ -2691,7 +2691,7 @@ impl DeviceEnvironment for IosDevice {
 impl DeviceFiles for IosDevice {
     /// The Simulator records itself: `simctl io recordVideo` writes H.264 into an MP4. It says `Recording started`
     /// about 300 ms after it is run, and this waits for that line so that the next action is in the video.
-    async fn record_start(&self, path: &Path) -> Result<()> {
+    async fn record_start(&self, path: &Path, _fps: Option<u32>) -> Result<()> {
         use tokio::io::{AsyncBufReadExt, BufReader};
         if !matches!(self.host, Host::Simulator) {
             return Err(Error::Unsupported {

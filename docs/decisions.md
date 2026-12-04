@@ -10839,3 +10839,35 @@ Each video unit was base64-encoded into a JSON line on the daemon's socket, then
 **Choice.** When `git ls-files` fails (not a work tree, or no git), `dev`'s build mode lists the folder itself: entries in name order, hidden entries and `target`, `node_modules`, `build`, `DerivedData` and `dist` left out, at most 20,000 files. On Unix, `daemon stop` waits for the pid with `kill(pid, 0)` (alive when it succeeds or fails with `EPERM`, gone with `ESRCH`) instead of starting `kill -0` every 20 ms.
 
 **Why.** `dev -- <build>` refused to run in a project that was not a git checkout, and the stop loop started up to 250 processes.
+
+## D1125. `bug` writes one page (2026-12-04, supersedes the folder of D502)
+
+**Choice.** `phonedriver bug` writes one self-contained HTML page and the steps file beside it, `bug-<date>-<time>.html` and `.steps`. The page is the `why` page (D218, D219) with three sections under the timeline: the screen now (screenshot and `snapshot --source`), the requests that failed, and the steps with buttons that copy them and download them. `--html` is accepted and does the same. `-o` names the page; a folder, or a path with no extension, gets the page and the steps inside it. `--md`, `--text` and `--last` keep their meaning. The daemon is asked for `why` before the screenshot, snapshot and log reads, so those reads are not calls in the report. The report no longer writes `README.md` or `screen.png`, and `--json` answers `{path, steps_path, steps, bytes, seconds, calls, crashes, video}`.
+
+**Why.** The folder and the page each held half of a report: the folder had the screen's source lines and failed requests and no video, the page the video and calls and neither of the others. A person handing a bug on had to choose, or attach both. One file opens with no server.
+
+**Also.** The page's text goes through `why::shared` (D292) and the daemon's `mask` (D105). The screenshot's base64 is added after `why::shared`, which would otherwise look for the device's serial inside it. The pictures show what the screen showed.
+
+## D1126. `record start --fps` and `--ripples` make a copy at the stop (2026-12-04)
+
+**Choice.** `record start` takes `--fps N` (1 to 60) and `--ripples` (wire: `fps`, `ripples`). With either, `record stop` replaces the file with a copy at that constant frame rate, 60 with `--ripples` alone: `crates/video/src/compose.rs` reads the MP4, decodes it with openh264, shows at each output frame the newest picture that had arrived by its middle, draws a ripple where each tap went (a dot and a ring that grows and fades over 350 ms), and encodes it again. A copy that cannot be made leaves the device's file and the reply says why (`uncomposed`). Without the flags `record` is as before.
+
+**Why.** A device writes a picture when its screen changes, and a Simulator's still screen is one picture, so a frame rate and anything drawn over the video have to be made after. openh264 is already built in for the video the screen reads use, so no ffmpeg is needed. A `demo record` verb would have been a second name for `record` after D1110 folded duplicate verbs.
+
+**Also.** 60 frames a second is the rate of the file, not a promise about the screen: the reply says how many pictures came from the device (`pictures`). The copy is encoded again, so it is not the device's bytes. The encoder runs with rate control off, low complexity and slices of at most 60,000 bytes, which openh264 needs to use more than one thread. On win-pc (release, no nasm) the copy of a 13.4 s 1080x2424 recording, 804 frames, took 15.9 s with bitrate control and one slice and 7.0 s with these settings, 2.1 MB against 2.8 MB, at 47 dB PSNR against the input.
+
+A Simulator's recording of a moving screen has B-frames, which openh264's wrapper failed to decode (`Decoding State: 16384` on the first live recording), and its reordering, with the wrapper's flush off, showed neighbouring pictures the wrong way round. The copy decodes as the display stream does (D840), told the stream is baseline, so openh264 gives each picture for its own sample, and the container's times put them in order. On a 3.6 s Simulator recording every frame of the copy then matched ffmpeg's decoding of the source frame shown at its time.
+
+A ripple is placed by when the gesture was sent. On the API 37 emulator the screen's reaction showed about 0.3 s later in the file, as the ripple was ending; the pictures are timed by when they reached the computer, which includes the software encoder's delay.
+
+## D1127. The Android stream is let take more than 30 frames a second only for a recording that asks (2026-12-04)
+
+**Choice.** `Device::record_start` takes the frame rate wanted. The Android host passes it in `video_size` when it is above 30, the agent's encoder restarts with that `max-fps-to-encoder`, and the stop restores 30. A hidden display keeps its rate. The iOS Simulator records at its own rate and ignores it.
+
+**Why.** The agent holds its stream at 30 so reads cost less (D320). A 60 fps copy made from a 30 fps stream would repeat every picture twice.
+
+## D1128. Ripples come from the gestures phonedriver sent (2026-12-04)
+
+**Choice.** While a recording with ripples runs, the daemon's device wrapper keeps each gesture that went through, with when it was sent. A finger that stayed within 10 points of where it went down is a ripple, a long press included. Swipes, scrolls and drags are not drawn.
+
+**Why.** The gesture is where the coordinates and the time are, for every verb that touches. A touch phonedriver did not send (a person's finger, an activation with no touch) is not seen and not drawn.

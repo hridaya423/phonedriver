@@ -113,7 +113,8 @@ impl Decoder {
     }
 }
 
-/// openh264 as it is given the iOS display stream.
+/// openh264 as it is given the iOS display stream, and a recording to copy: a High profile stream is told to it as
+/// profile 66 (decision D840).
 pub struct DisplayStream(Decoder);
 
 impl DisplayStream {

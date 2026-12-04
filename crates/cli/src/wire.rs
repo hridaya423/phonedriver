@@ -745,11 +745,15 @@ pub enum RecordAction {
 }
 
 /// A recording of the screen to an MP4 file (`docs/protocol.md`, `record`). `path` is absolute, and only for a
-/// start; without it the file goes under the daemon's `tmp`.
+/// start; without it the file goes under the daemon's `tmp`. With `fps` (1 to 60) or `ripples`, also only for a
+/// start, the file is handed back as a copy at that constant frame rate, 60 with `ripples` alone.
 #[derive(Clone, Debug, Deserialize)]
 pub struct RecordParams {
     pub action: RecordAction,
     pub path: Option<std::path::PathBuf>,
+    pub fps: Option<u32>,
+    #[serde(default)]
+    pub ripples: bool,
 }
 
 /// An installed app, as `build` (`docs/protocol.md`) and `memory` name it.

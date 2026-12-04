@@ -1,7 +1,8 @@
 //! The calls that are not touches: apps, shell, recordings, logs, web pages, settings, health, screenshots and builds.
 
-use phonedriver_core::device::Installed;
+use phonedriver_core::device::{Gesture, Installed};
 use phonedriver_core::error::{INSTALL_DROPPED, INSTALL_NOT_BEGUN};
+use phonedriver_video::compose;
 
 use super::*;
 
@@ -292,6 +293,18 @@ impl Actor {
     /// Starts or stops a recording of the screen (decision D59). The device writes the file; the daemon keeps the
     /// actions done meanwhile beside it.
     pub(super) async fn record(&mut self, p: RecordParams) -> Result<Value, Error> {
+        let fps = p.fps.or(p.ripples.then_some(compose::MAX_FPS));
+        let refused = |detail: &str| {
+            Err(Error::Refused {
+                detail: detail.into(),
+            })
+        };
+        if p.action == RecordAction::Stop && fps.is_some() {
+            return refused("`record stop` takes no fps or ripples: say them at `record start`");
+        }
+        if fps.is_some_and(|fps| !(1..=compose::MAX_FPS).contains(&fps)) {
+            return refused("fps is from 1 to 60");
+        }
         let device = self.device()?;
         match p.action {
             RecordAction::Start => {
@@ -308,7 +321,7 @@ impl Actor {
                     })?;
                 }
                 device
-                    .record_start(&path)
+                    .record_start(&path, fps.filter(|fps| *fps > DEVICE_FPS))
                     .await
                     .map_err(|e| match (e, &self.recording) {
                         (Error::Refused { .. }, Some(running)) => Error::Refused {
@@ -323,6 +336,11 @@ impl Actor {
                     path: path.clone(),
                     began: Instant::now(),
                     steps: 0,
+                    copy: fps.map(|fps| Copied {
+                        fps,
+                        ripples: p.ripples,
+                        screen: device.current_screen().unwrap_or(device.info().screen),
+                    }),
                 };
                 match std::fs::remove_file(taping.steps_path()) {
                     Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -335,8 +353,16 @@ impl Actor {
                     }
                     _ => {}
                 }
+                *self.tape.lock().unwrap_or_else(|e| e.into_inner()) = p.ripples.then(Vec::new);
                 self.recording = Some(taping);
-                Ok(json!({"path": path}))
+                let mut reply = json!({"path": path});
+                if let Some(fps) = fps {
+                    reply["fps"] = json!(fps);
+                }
+                if p.ripples {
+                    reply["ripples"] = json!(true);
+                }
+                Ok(reply)
             }
             RecordAction::Stop => {
                 if self.recording.is_none()
@@ -359,7 +385,9 @@ impl Actor {
         device: &dyn Device,
         taping: Taping,
     ) -> Result<Value, Error> {
-        let Some(done) = device.record_stop().await? else {
+        let stopped = device.record_stop().await;
+        let tape = self.tape.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let Some(done) = stopped? else {
             return Err(Error::Refused {
                 detail: format!(
                     "the recording ended when the connection to the device did; {} holds the video up to then",
@@ -367,16 +395,32 @@ impl Actor {
                 ),
             });
         };
-        let bytes = std::fs::metadata(&done.path).map(|m| m.len()).unwrap_or(0);
         let mut reply = json!({
             "path": done.path,
             "ms": done.ms,
             "frames": done.frames,
             "width": done.width,
             "height": done.height,
-            "bytes": bytes,
             "steps": taping.steps,
         });
+        if let Some(copy) = &taping.copy {
+            let taps = taps(&tape.unwrap_or_default(), taping.began);
+            match composed(done.path.clone(), copy, taps).await {
+                Ok(made) => {
+                    reply["ms"] = json!(made.recorded.ms);
+                    reply["frames"] = json!(made.recorded.frames);
+                    reply["width"] = json!(made.recorded.width);
+                    reply["height"] = json!(made.recorded.height);
+                    reply["fps"] = json!(copy.fps);
+                    reply["pictures"] = json!(made.pictures);
+                    if copy.ripples {
+                        reply["ripples"] = json!(made.ripples);
+                    }
+                }
+                Err(why) => reply["uncomposed"] = json!(why),
+            }
+        }
+        reply["bytes"] = json!(std::fs::metadata(&done.path).map(|m| m.len()).unwrap_or(0));
         if taping.steps > 0 {
             reply["steps_path"] = json!(taping.steps_path());
         }
@@ -1694,4 +1738,49 @@ fn no_picture() -> ScreenshotResult {
         unlabeled: Some(Vec::new()),
         unexplained: None,
     }
+}
+
+/// The most frames a second a device's own recording is left at: the Android agent's stream.
+const DEVICE_FPS: u32 = 30;
+
+/// How far a finger may wander and still be drawn as a tap, in points. A swipe or a drag is not one.
+const TAP_STILL: f32 = 10.0;
+
+/// Where and when, in a recording that began at `began`, each finger of `sent` tapped or held.
+fn taps(sent: &[(Instant, Gesture)], began: Instant) -> Vec<compose::Tap> {
+    sent.iter()
+        .flat_map(|(at, gesture)| {
+            gesture.fingers.iter().filter_map(move |path| {
+                let down = path.first()?;
+                path.iter()
+                    .all(|p| (p.at.x - down.at.x).hypot(p.at.y - down.at.y) <= TAP_STILL)
+                    .then(|| compose::Tap {
+                        at_ms: at.saturating_duration_since(began).as_millis() as u64
+                            + u64::from(down.t_ms),
+                        x: down.at.x,
+                        y: down.at.y,
+                    })
+            })
+        })
+        .collect()
+}
+
+/// Replaces the recording at `path` with its copy. On a failure the device's own file stays, and the reason is
+/// answered.
+async fn composed(
+    path: PathBuf,
+    copy: &Copied,
+    taps: Vec<compose::Tap>,
+) -> Result<compose::Composed, String> {
+    let fps = copy.fps;
+    let spec = compose::Composition {
+        fps,
+        screen: (copy.screen.w, copy.screen.h),
+        taps,
+    };
+    let work = tokio::task::spawn_blocking(move || compose::compose(&path, &path, &spec));
+    super::super::progress::after_a_second(|| format!("making the {fps} fps copy"), work)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }

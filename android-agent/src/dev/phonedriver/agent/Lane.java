@@ -41,6 +41,10 @@ final class Lane {
     volatile long videoLagUs;
     volatile boolean videoTimed;
     volatile boolean fullSize;
+    /** The frames a second a recording asked the stream for, and what the running encoder was set up with; 0 is the
+     * stream's own rate. */
+    volatile int askedFps;
+    volatile int streamFps;
     volatile int streamW;
     volatile int streamH;
     volatile boolean streamFits;

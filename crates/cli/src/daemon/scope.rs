@@ -654,7 +654,7 @@ impl DeviceEnvironment for ScopedDevice {
 
 #[async_trait]
 impl DeviceFiles for ScopedDevice {
-    async fn record_start(&self, _path: &Path) -> Result<()> {
+    async fn record_start(&self, _path: &Path, _fps: Option<u32>) -> Result<()> {
         Err(refused(format!(
             "recording is refused under an app scope: a video shows every window, and phonedriver cannot cut other apps out of it. Screenshots work while only apps in the scope are on screen. {}",
             self.lift()

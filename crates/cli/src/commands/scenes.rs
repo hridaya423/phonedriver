@@ -265,62 +265,10 @@ pub(super) async fn scenes_verb(
         }
         Verb::Bug(BugVerb {
             output,
-            html,
+            md,
             text,
             last,
             ..
-        }) if html || text => {
-            let mut d = client.call("why", with(json!({}))).await?;
-            if d["calls"].as_array().is_none_or(Vec::is_empty) {
-                return Err(Failure::Local(format!(
-                    "nothing was kept for {}: the daemon keeps a device's last 30 s while it holds the device, so run `phonedriver bug --html` within 30 s of what went wrong",
-                    d["device"].as_str().unwrap_or("the device")
-                )));
-            }
-            let path = output.unwrap_or_else(|| {
-                PathBuf::from(crate::why::default_name(d["now"].as_u64().unwrap_or(0)))
-            });
-            let (mut steps, mut from_launch) = crate::why::replay_steps(&d);
-            let all = steps.len();
-            if let Some(n) = last.filter(|n| *n < all) {
-                steps.drain(..all - n);
-                crate::why::keep_last(&mut d, n);
-                from_launch = false;
-            }
-            let mut written = None;
-            if !steps.is_empty() {
-                name_secrets(&mut steps);
-                let file = path.with_extension("steps");
-                store_steps(&file, &steps)
-                    .map_err(|e| Failure::Local(format!("cannot write {}: {e}", file.display())))?;
-                d["replay"] = json!({"file": file.file_name().map(|n| n.to_string_lossy()),
-                    "steps": steps.len(), "from_launch": from_launch, "notes": replay_notes(&steps)});
-                written = Some(file);
-            }
-            let folders = [
-                (crate::daemon::socket::home(), "<phonedriver home>"),
-                (std::env::home_dir().unwrap_or_default(), "~"),
-            ]
-            .map(|(f, words)| (f.display().to_string(), words));
-            let d = crate::why::shared(&d, &folders);
-            if text {
-                if let Some(file) = &written {
-                    eprintln!("wrote {}", file.display());
-                }
-                return Ok(crate::why::report(&d).trim_end().to_string());
-            }
-            let bytes = crate::why::write(&path, &d)
-                .map_err(|e| Failure::Local(format!("cannot write {}: {e}", path.display())))?;
-            if g.json {
-                return Ok(json!({"path": path, "bytes": bytes, "seconds": crate::why::span_s(&d),
-                    "calls": d["calls"].as_array().map_or(0, Vec::len), "crashes": crate::why::crashes(&d),
-                    "video": !d["video"].is_null()})
-                .to_string());
-            }
-            Ok(crate::why::wrote(&path, written.as_deref(), &d, bytes))
-        }
-        Verb::Bug(BugVerb {
-            output, md, last, ..
         }) => {
             let mut d = client.call("why", with(json!({}))).await?;
             if d["calls"].as_array().is_none_or(Vec::is_empty) {
@@ -329,94 +277,80 @@ pub(super) async fn scenes_verb(
                     d["device"].as_str().unwrap_or("the device")
                 )));
             }
-            let (mut steps, from_launch) = crate::why::replay_steps(&d);
+            let (mut steps, mut from_launch) = crate::why::replay_steps(&d);
             let all = steps.len();
             if let Some(n) = last.filter(|n| *n < all) {
                 steps.drain(..all - n);
                 crate::why::keep_last(&mut d, n);
+                from_launch = false;
             }
             name_secrets(&mut steps);
-            if !steps.is_empty() {
-                d["replay"] = json!({"file": "steps.steps", "steps": steps.len(),
-                    "from_launch": from_launch && steps.len() == all, "notes": replay_notes(&steps)});
-            }
+            let steps_text: String = steps.iter().map(|s| format!("{s}\n")).collect();
+            let kept = (!steps.is_empty()).then_some(steps.len());
+            let name = |path: &std::path::Path| {
+                path.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            };
             let folders = [
                 (crate::daemon::socket::home(), "<phonedriver home>"),
                 (std::env::home_dir().unwrap_or_default(), "~"),
             ]
             .map(|(f, words)| (f.display().to_string(), words));
-            let (id, named) = (d["device"].clone(), d["named"].clone());
-            let d = crate::why::shared(&d, &folders);
-            let shot = match client
-                .call("screenshot", with(json!({"marks": false, "inline": true})))
-                .await
-            {
-                Ok(r) => decode::<ScreenshotResult>(&r)
-                    .ok()
-                    .and_then(|s| s.data_b64)
-                    .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok()),
-                Err(_) => None,
+            let replay = |d: &mut Value, file: &str| {
+                if let Some(n) = kept {
+                    d["replay"] = json!({"file": file, "steps": n, "from_launch": from_launch,
+                        "notes": replay_notes(&steps)});
+                }
             };
-            let screen = match client
-                .call(
-                    "snapshot",
-                    with(json!({"source": true, "folder": std::env::current_dir().ok()})),
-                )
-                .await
-            {
-                Ok(r) => decode::<Observation>(&r).ok().map(|o| o.text),
-                Err(_) => None,
-            };
-            let requests = client
-                .call(
-                    "logs",
-                    with(json!({"net": true, "failed": true, "head": 20})),
-                )
-                .await
-                .ok()
-                .map(|r| show_requests(&r, true));
-            let steps_text: String = steps.iter().map(|s| format!("{s}\n")).collect();
-            let seen = crate::why::shared(
-                &json!({"device": id, "named": named, "screen": screen, "requests": requests}),
-                &folders,
-            );
-            let extra = crate::bug::Extras {
-                screen: seen["screen"].as_str().map(str::to_string),
-                requests: seen["requests"].as_str().map(str::to_string),
-                steps: (md && !steps.is_empty()).then(|| steps_text.clone()),
-            };
-            let report = masked(client, &crate::bug::markdown(&d, &extra)).await?;
             if md {
+                replay(&mut d, "steps.steps");
+                let mut extra = screen_and_requests(client, &with, &d, &folders).await?;
+                extra.steps = kept.map(|_| steps_text.clone());
+                let report = crate::bug::markdown(&crate::why::shared(&d, &folders), &extra);
+                return Ok(masked(client, &report).await?.trim_end().to_string());
+            }
+            let now = d["now"].as_u64().unwrap_or(0);
+            let page = match text {
+                true => output.unwrap_or_else(|| crate::why::default_name(now).into()),
+                false => crate::bug::page_path(output, now)
+                    .map_err(|e| Failure::Local(format!("cannot write the report: {e}")))?,
+            };
+            let file = kept.map(|_| page.with_extension("steps"));
+            if let Some(file) = &file {
+                store_steps(file, &steps)
+                    .map_err(|e| Failure::Local(format!("cannot write {}: {e}", file.display())))?;
+                replay(&mut d, &name(file));
+            }
+            if text {
+                if let Some(file) = &file {
+                    eprintln!("wrote {}", file.display());
+                }
+                let report = crate::why::report(&crate::why::shared(&d, &folders));
                 return Ok(report.trim_end().to_string());
             }
-            let dir = output.unwrap_or_else(|| {
-                PathBuf::from(crate::bug::default_dir(d["now"].as_u64().unwrap_or(0)))
-            });
-            let write = |name: &str, bytes: &[u8]| {
-                stage(&dir.join(name), bytes).map_err(|e| {
-                    Failure::Local(format!("cannot write {}: {e}", dir.join(name).display()))
-                })
-            };
-            std::fs::create_dir_all(&dir)
-                .map_err(|e| Failure::Local(format!("cannot write {}: {e}", dir.display())))?;
-            write("README.md", report.as_bytes())?;
-            let mut files = vec!["README.md"];
-            if !steps.is_empty() {
-                write("steps.steps", steps_text.as_bytes())?;
-                files.push("steps.steps");
-            }
-            if let Some(png) = &shot {
-                write("screen.png", png)?;
-                files.push("screen.png");
-            }
+            let shot = client
+                .call("screenshot", with(json!({"marks": false, "inline": true})))
+                .await
+                .ok()
+                .and_then(|r| decode::<ScreenshotResult>(&r).ok())
+                .and_then(|s| s.data_b64);
+            let mut extra = screen_and_requests(client, &with, &d, &folders).await?;
+            extra.steps = kept.map(|_| steps_text.clone());
+            let mut d = crate::why::shared(&d, &folders);
+            crate::bug::add_now(&mut d, &extra, shot.as_deref());
+            let bytes = crate::why::write(&page, &d)
+                .map_err(|e| Failure::Local(format!("cannot write {}: {e}", page.display())))?;
             if g.json {
-                return Ok(json!({"folder": dir, "files": files, "steps": steps.len()}).to_string());
+                return Ok(json!({"path": page, "steps_path": file, "steps": steps.len(),
+                    "bytes": bytes, "seconds": crate::why::span_s(&d),
+                    "calls": d["calls"].as_array().map_or(0, Vec::len), "crashes": crate::why::crashes(&d),
+                    "video": !d["video"].is_null()})
+                .to_string());
             }
             Ok(format!(
-                "ok wrote {} ({}) · {} · nothing was sent anywhere",
-                dir.display(),
-                files.join(", "),
-                plural(steps.len() as u64, "step")
+                "{} · nothing was sent anywhere",
+                crate::why::wrote(&page, file.as_deref(), &d, bytes)
             ))
         }
         _ => unreachable!("execute_verb sends only scenes verbs here"),
@@ -457,4 +391,49 @@ pub(super) fn matrix_args(
         layout: false,
         all: false,
     })
+}
+
+/// The screen's snapshot with source lines and the requests that failed, read now, with what `why::shared` and the
+/// daemon's mask take out of text handed on.
+async fn screen_and_requests(
+    client: &mut Client,
+    with: &impl Fn(Value) -> Value,
+    d: &Value,
+    folders: &[(String, &str)],
+) -> Result<crate::bug::Extras, Failure> {
+    let screen = client
+        .call(
+            "snapshot",
+            with(json!({"source": true, "folder": std::env::current_dir().ok()})),
+        )
+        .await
+        .ok()
+        .and_then(|r| decode::<Observation>(&r).ok())
+        .map(|o| o.text);
+    let requests = client
+        .call(
+            "logs",
+            with(json!({"net": true, "failed": true, "head": 20})),
+        )
+        .await
+        .ok()
+        .map(|r| show_requests(&r, true));
+    let seen = crate::why::shared(
+        &json!({"device": d["device"], "named": d["named"], "screen": screen, "requests": requests}),
+        folders,
+    );
+    let mut extra = crate::bug::Extras {
+        screen: None,
+        requests: None,
+        steps: None,
+    };
+    for (key, held) in [
+        ("screen", &mut extra.screen),
+        ("requests", &mut extra.requests),
+    ] {
+        if let Some(text) = seen[key].as_str() {
+            *held = Some(masked(client, text).await?);
+        }
+    }
+    Ok(extra)
 }

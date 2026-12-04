@@ -2,6 +2,11 @@
 
 Every release of phonedriver, newest first. Binaries and checksums for each version are on [GitHub Releases](https://github.com/hridaya423/phonedriver/releases).
 
+## Unreleased
+
+- **`bug` writes one page** (D1125): `bug-<date>-<time>.html` and its steps file, with the screen's video on a timeline, every call and its reply, the screen now with source lines, the failed requests, and the replay steps with Copy and Download buttons. It replaces the folder with `README.md`, `steps.steps` and `screen.png`; `--html` is accepted and does the same; `--md`, `--text` and `--last` are unchanged. `bug --json` answers `path` and `steps_path`.
+- **`record start --fps N` and `--ripples`** (D1126 to D1128): the video comes back at a constant frame rate, 60 with `--ripples`, with a ripple where each tap went. On Android a rate above 30 lets the encoder take that many.
+
 ## 0.2.0
 
 Released 3 December 2026.

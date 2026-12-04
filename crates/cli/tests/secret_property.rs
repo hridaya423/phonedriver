@@ -1059,17 +1059,37 @@ async fn session(
         .await
         .0
     {
-        let file = phonedriver::why::page(&kept);
         let steps: String = phonedriver::why::replay_steps(&kept)
             .0
             .iter()
             .map(|s| format!("{s}\n"))
             .collect();
+        let mut read = Vec::new();
+        for (method, params) in [
+            ("snapshot", json!({"source": true})),
+            ("logs", json!({"net": true, "failed": true, "head": 20})),
+        ] {
+            let reply = through(&d, front.as_deref(), "person", method, params)
+                .await
+                .0;
+            read.push(reply.ok().map(|r| r.to_string()).unwrap_or_default());
+        }
+        let mut page = kept.clone();
+        phonedriver::bug::add_now(
+            &mut page,
+            &phonedriver::bug::Extras {
+                screen: Some(read.remove(0)),
+                requests: Some(read.remove(0)),
+                steps: Some(steps.clone()),
+            },
+            None,
+        );
+        let file = phonedriver::why::page(&page);
         let kept = kept.to_string();
         for secret in secrets.iter().chain(&by_hand).chain(&heads) {
             if kept.contains(secret.as_str()) || file.contains(secret.as_str()) {
                 seen.leaks
-                    .push(format!("the file `why` writes holds the secret {secret}"));
+                    .push(format!("the page `bug` writes holds the secret {secret}"));
             }
             if steps.contains(secret.as_str()) {
                 seen.leaks.push(format!(

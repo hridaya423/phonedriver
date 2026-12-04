@@ -3124,6 +3124,8 @@ impl Mcp {
             let verb = Verb::Record(RecordVerb {
                 action,
                 output: None,
+                fps: None,
+                ripples: false,
             });
             return self.run(a.device, verb, None).await;
         }

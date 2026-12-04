@@ -113,7 +113,7 @@ final class Ops {
                 Video.requestSyncFrame();
                 return r;
             case "video_size": {
-                int[] size = Video.size(q.getBoolean("full"));
+                int[] size = Video.size(q.getBoolean("full"), q.optInt("fps", 0));
                 r.put("width", size[0]);
                 r.put("height", size[1]);
                 return r;

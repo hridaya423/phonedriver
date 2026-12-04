@@ -8,11 +8,12 @@ use async_trait::async_trait;
 use fakes::tree;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_core::device::{
-    AppOp, Capabilities, Device, DeviceCore, Image, ImageFormat, TextInput,
+    AppOp, Capabilities, Device, DeviceCore, Image, ImageFormat, TextInput, VideoUnit,
 };
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
+use phonedriver_core::requests::Outcome;
 use phonedriver_core::testing::{Call, FakeDevice};
 use serde_json::{Value, json};
 
@@ -2181,19 +2182,22 @@ async fn bug_writes_the_report_the_steps_and_the_screen_and_no_secret() {
     .await;
     assert!(ok, "{shown}");
     assert!(shown.contains("nothing was sent anywhere"), "{shown}");
-    let readme = std::fs::read_to_string(out.join("README.md")).unwrap();
-    let steps = std::fs::read_to_string(out.join("steps.steps")).unwrap();
+    let (page, steps) = report_in(&out);
     assert_eq!(steps.lines().count(), 2, "the last two steps: {steps}");
-    assert!(
-        readme.contains("phonedriver replay steps.steps"),
-        "{readme}"
+    assert_eq!(
+        page_data(&page)["script"],
+        steps.as_str(),
+        "the page holds the steps too"
     );
     assert!(
-        !readme.contains("## Steps file"),
-        "the file is beside it: {readme}"
+        page_data(&page)["report"]
+            .as_str()
+            .unwrap()
+            .contains("phonedriver replay bug-"),
+        "{page}"
     );
     let home_path = home.path().to_string_lossy().to_string();
-    for (what, kept) in [("report", &readme), ("steps", &steps), ("markdown", &md)] {
+    for (what, kept) in [("page", &page), ("steps", &steps), ("markdown", &md)] {
         for private in ["hunter2", "FOLDERz9q4", home_path.as_str()] {
             assert!(
                 !kept.contains(private),
@@ -2201,6 +2205,165 @@ async fn bug_writes_the_report_the_steps_and_the_screen_and_no_secret() {
             );
         }
     }
+}
+
+/// The page and the steps file `bug -o <folder>` wrote into it, which is all it wrote.
+fn report_in(folder: &std::path::Path) -> (String, String) {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    let [page, steps] = &names[..] else {
+        panic!("a page and a steps file: {names:?}");
+    };
+    assert!(
+        page.starts_with("bug-") && page.ends_with(".html"),
+        "{names:?}"
+    );
+    assert_eq!(steps, &page.replace(".html", ".steps"));
+    (
+        std::fs::read_to_string(folder.join(page)).unwrap(),
+        std::fs::read_to_string(folder.join(steps)).unwrap(),
+    )
+}
+
+/// The data a `bug` page holds.
+fn page_data(html: &str) -> Value {
+    let data = html
+        .split_once("<script id=\"why-data\" type=\"application/json\">")
+        .unwrap()
+        .1;
+    serde_json::from_str(data.split_once("</script>").unwrap().0).unwrap()
+}
+
+const PAGE: &str = "https://shop.example/pay";
+
+/// Decision D1125: `bug` writes one page that holds the video, every call with its reply and where it touched, the
+/// screen now with its source line, the requests that failed and the steps that replay the run; `--html` writes the
+/// same page.
+#[tokio::test(flavor = "multi_thread")]
+async fn bug_writes_one_page_with_the_video_calls_screen_failed_requests_and_steps() {
+    let fake = Arc::new(
+        FakeDevice::new(vec![tree(&["Refresh", "Cart"])])
+            .lacking(Capabilities::FRAMES)
+            .streaming()
+            .with_requests()
+            .with_screenshot(Image {
+                format: ImageFormat::Png,
+                width: 1,
+                height: 1,
+                bytes: b"\x89PNG-screen-now".to_vec(),
+            }),
+    );
+    fake.install(&[("com.example", "Example")]);
+    let log = fake.request_log();
+    fake.on_gesture(move |_| {
+        log.began(
+            "1",
+            "POST",
+            "https://shop.example/api/pay?card=4111111111111111",
+            PAGE,
+        );
+        log.ended(
+            "1",
+            Outcome::Status(500),
+            std::time::Duration::from_millis(31),
+        );
+        None
+    });
+    let (home, socket) = served(fake.clone()).await;
+    let (ok, shown) = run(&home, &socket, &["launch", "com.example", "--restart"]).await;
+    assert!(ok, "{shown}");
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    for (config, keyframe, data) in [
+        (true, false, &[0, 0, 0, 1, 0x67, 1, 2][..]),
+        (false, true, &[0, 0, 0, 1, 0x65, 9]),
+    ] {
+        fake.send_video(VideoUnit {
+            pts_us: 0,
+            config,
+            keyframe,
+            data: data.to_vec(),
+        });
+    }
+    let (ok, shown) = run(&home, &socket, &["tap", "Refresh"]).await;
+    assert!(ok, "{shown}");
+
+    let away = tempfile::tempdir().unwrap();
+    let (ok, shown) = run_in(away.path(), &home, &socket, &["bug"]).await;
+    assert!(ok, "{shown}");
+    assert!(
+        shown.starts_with("ok wrote bug-") && shown.contains(".html and bug-"),
+        "{shown}"
+    );
+    let (html, steps) = report_in(away.path());
+    let data = page_data(&html);
+    assert_eq!(data["video"]["units"][0]["key"], true, "{data}");
+    let calls = data["calls"].as_array().unwrap();
+    let tapped = calls
+        .iter()
+        .find(|c| c["what"] == "tap \"Refresh\"")
+        .unwrap();
+    assert!(tapped["at"]["x"].is_number(), "{tapped}");
+    assert!(
+        tapped["lines"][0].as_str().unwrap().starts_with("tapped "),
+        "{tapped}"
+    );
+    assert!(tapped["t1"].as_u64() >= tapped["t0"].as_u64());
+    let screen = data["now_screen"]["snapshot"].as_str().unwrap();
+    assert!(
+        screen.contains("\"Refresh\"") && screen.contains("source: none:"),
+        "{screen}"
+    );
+    assert_eq!(
+        data["now_screen"]["png"],
+        base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            b"\x89PNG-screen-now"
+        )
+    );
+    let requests = data["requests"].as_str().unwrap();
+    assert!(
+        requests.contains("POST") && requests.contains("/api/pay") && requests.contains("500"),
+        "{requests}"
+    );
+    assert_eq!(data["script"], steps.as_str());
+    assert_eq!(steps.lines().count(), 2, "{steps}");
+    assert!(
+        !html.contains("4111111111111111"),
+        "a query value is on the page"
+    );
+    for id in [
+        "steps-copy",
+        "steps-download",
+        "screen-now",
+        "requests",
+        "replay",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id}");
+    }
+
+    let page = away.path().join("again.html");
+    let (ok, shown) = run(
+        &home,
+        &socket,
+        &["--json", "bug", "--html", "-o", page.to_str().unwrap()],
+    )
+    .await;
+    assert!(ok, "{shown}");
+    let said: Value = serde_json::from_str(shown.trim()).unwrap();
+    assert_eq!(said["steps"], 2, "{said}");
+    assert_eq!(said["video"], true, "{said}");
+    assert!(
+        said["steps_path"]
+            .as_str()
+            .unwrap()
+            .ends_with("again.steps"),
+        "{said}"
+    );
+    let again = page_data(&std::fs::read_to_string(&page).unwrap());
+    assert!(again["now_screen"]["snapshot"].is_string() && again["script"].is_string());
 }
 
 /// A device listed under its own id, as an Android phone is `android:<serial>`.
@@ -2347,9 +2510,8 @@ async fn what_why_and_bug_write_holds_no_name_a_person_gave_the_device() {
         let report = away.path().join("report");
         let (ok, shown) = run(&home, &socket, &["bug", "-o", report.to_str().unwrap()]).await;
         assert!(ok, "{shown}");
-        for name in ["README.md", "steps.steps"] {
-            written.push(std::fs::read_to_string(report.join(name)).unwrap());
-        }
+        let (in_folder, steps) = report_in(&report);
+        written.extend([in_folder, steps]);
         for kept in written {
             assert!(!kept.contains("Quillon"), "released={released}:\n{kept}");
         }
@@ -2378,9 +2540,13 @@ async fn what_bug_writes_names_no_device_id() {
     let out = away.path().join("report");
     let (ok, shown) = run(&home, &socket, &["bug", "-o", out.to_str().unwrap()]).await;
     assert!(ok, "{shown}");
-    for name in ["README.md", "steps.steps"] {
-        let kept = std::fs::read_to_string(out.join(name)).unwrap();
-        assert!(!kept.contains("SERIALq7w3x9"), "{name}:\n{kept}");
+    let (page, steps) = report_in(&out);
+    assert!(
+        page_data(&page)["now_screen"]["snapshot"].is_string(),
+        "{page}"
+    );
+    for (what, kept) in [("page", page), ("steps file", steps)] {
+        assert!(!kept.contains("SERIALq7w3x9"), "the {what}:\n{kept}");
     }
 }
 

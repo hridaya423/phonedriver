@@ -55,6 +55,7 @@ final class Video {
     private final int fps;
     private boolean capped;
     private boolean cappedFull;
+    private int setFps;
 
     Video(DataOutputStream out, int maxSize, int bitRate, int fps) {
         this.out = out;
@@ -69,13 +70,15 @@ final class Video {
 
     /**
      * With {@code full}, the stream at the size it was asked for, without a software encoder's cap; without, capped
-     * again. Returns the stream's size once its encoder runs at the one asked for.
+     * again. {@code fps} above 0 sets the frames a second its encoder takes; 0 is the stream's own. A hidden
+     * display's encoder keeps its rate. Returns the stream's size once its encoder runs as asked.
      */
-    static int[] size(boolean full) throws InterruptedException {
+    static int[] size(boolean full, int fps) throws InterruptedException {
         Lane lane = Lane.here();
         lane.fullSize = full;
+        lane.askedFps = Hidden.active() ? 0 : fps;
         long until = System.nanoTime() + SWITCH_WAIT_NS;
-        while (lane.streamW == 0 || !lane.streamFits && lane.streamFull != full) {
+        while (lane.streamW == 0 || !lane.streamFits && lane.streamFull != full || lane.streamFps != lane.askedFps) {
             if (System.nanoTime() > until) {
                 throw new IllegalStateException("the video stream did not restart at the size asked for");
             }
@@ -85,6 +88,7 @@ final class Video {
     }
 
     private void streamed(int w, int h, boolean fits, boolean full) {
+        lane.streamFps = setFps;
         lane.streamFits = fits;
         lane.streamFull = full;
         lane.streamH = h;
@@ -169,6 +173,7 @@ final class Video {
                 .isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
         capped = software(codec);
         lane.fullSize = false;
+        lane.askedFps = 0;
         boolean first = true;
         int fallback = -1;
         while (true) {
@@ -177,6 +182,7 @@ final class Video {
             int dh = di.getSize().getHeight();
             int rotation = di.getRotation();
             cappedFull = lane.fullSize;
+            setFps = lane.askedFps;
             int limit = capped && !cappedFull && (maxSize == 0 || maxSize > SOFTWARE_MAX_SIZE) ? SOFTWARE_MAX_SIZE : maxSize;
             int[] size = fit(dw, dh, limit, align);
             Surface surface = null;
@@ -185,7 +191,8 @@ final class Video {
             IBinder legacyDisplay = null;
             boolean started = false;
             try {
-                codec.configure(format(size[0], size[1], bitRate, fps, constantRate), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                codec.configure(format(size[0], size[1], bitRate, setFps > 0 ? setFps : fps, constantRate), null, null,
+                        MediaCodec.CONFIGURE_FLAG_ENCODE);
                 surface = codec.createInputSurface();
                 if (relayFallback || GlRelay.wanted()) {
                     try {
@@ -294,7 +301,7 @@ final class Video {
                 }
             }
             int id = codec.dequeueOutputBuffer(info, OUTPUT_WAIT_US);
-            if (capped && lane.fullSize != cappedFull) {
+            if (capped && lane.fullSize != cappedFull || lane.askedFps != setFps) {
                 if (id >= 0) {
                     codec.releaseOutputBuffer(id, false);
                 }

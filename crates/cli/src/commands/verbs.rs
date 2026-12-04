@@ -181,10 +181,10 @@ pub(crate) enum Verb {
     /// live page). Run it only on the person's word: in their terminal, or as their agent once they said to go on.
     Resume,
 
-    /// Write a bug report from the device's last minutes: the device and app with its build, the steps and what each
-    /// replied, the screen now with the code line behind each element, the requests that failed and a steps file that
-    /// replays the run (`phonedriver replay <file>`, from the app's last launch with `--restart`). It is written to a
-    /// folder here and sent nowhere.
+    /// Write a bug report from the device's last calls as one HTML page: the screen's video to scrub, each call with
+    /// its reply and where it touched, the screen now with the code line behind each element, the requests that failed
+    /// and the steps that replay the run (`phonedriver replay <file>`, from the app's last launch with `--restart`).
+    /// The steps file goes beside the page. Nothing is sent anywhere.
     Bug(BugVerb),
     /// Run the daemon in the foreground or detached; `daemon stop` ends the running one.
     Daemon(DaemonVerb),
