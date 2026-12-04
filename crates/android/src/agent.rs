@@ -121,13 +121,17 @@ fn start_command(
     owner_file: &str,
     name: &str,
     me: &str,
-    crash_push: bool,
+    crash_push: CrashPush,
     boot: Option<&str>,
 ) -> String {
     let there = boot.map_or_else(String::new, |boot| {
         format!("[ \"$(cat /proc/sys/kernel/random/boot_id)\" = '{boot}' ] || exit {ELSEWHERE}; ")
     });
-    let push = if crash_push { " crash_push" } else { "" };
+    let push = match crash_push {
+        CrashPush::Off => "",
+        CrashPush::AutoEmulator => " crash_push",
+        CrashPush::Force => " crash_push_force",
+    };
     // `$M` keeps the class name out of this shell's own command line, which `pkill -f` would otherwise match.
     let whole = whole(jar);
     format!(
@@ -135,15 +139,40 @@ fn start_command(
     )
 }
 
-/// Whether the agent is asked to take Android's activity controller, so that crashes and hangs are pushed: only when
-/// the daemon was started with `PHONEDRIVER_CRASH_PUSH=1` (decision D685).
-pub(crate) fn crash_push() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crash_push_asked(std::env::var("PHONEDRIVER_CRASH_PUSH").ok().as_deref()))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CrashPush {
+    Off,
+    /// Ask the agent to watch crashes only if the device itself reports `ro.boot.qemu=1` or `ro.kernel.qemu=1`.
+    AutoEmulator,
+    /// Explicit opt-in (`PHONEDRIVER_CRASH_PUSH=1`) for physical devices and emulators alike.
+    Force,
 }
 
-fn crash_push_asked(variable: Option<&str>) -> bool {
-    variable == Some("1")
+impl CrashPush {
+    pub(crate) fn enabled(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+}
+
+/// Whether the agent is asked to take Android's activity controller, so that crashes and hangs are pushed: on an
+/// emulator unless the daemon was started with `PHONEDRIVER_CRASH_PUSH=0` (or `false`/`off`/`no`), and on a physical
+/// device only with `PHONEDRIVER_CRASH_PUSH=1` (or `true`/`on`/`yes`), because no physical phone has passed the soak
+/// D685 asks for (decision D1145).
+pub(crate) fn crash_push(serial: &str, named: &str) -> CrashPush {
+    static VARIABLE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let variable = VARIABLE.get_or_init(|| std::env::var("PHONEDRIVER_CRASH_PUSH").ok());
+    crash_push_asked(variable.as_deref(), serial, named)
+}
+
+fn crash_push_asked(variable: Option<&str>, serial: &str, named: &str) -> CrashPush {
+    match variable.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("0" | "false" | "off" | "no") => CrashPush::Off,
+        Some("1" | "true" | "on" | "yes") => CrashPush::Force,
+        _ if serial.starts_with("emulator-") || named.starts_with("emulator-") => {
+            CrashPush::AutoEmulator
+        }
+        _ => CrashPush::Off,
+    }
 }
 
 async fn start(
@@ -152,9 +181,10 @@ async fn start(
     jar: &str,
     name: &str,
     token: &str,
+    push: CrashPush,
     boot: Option<&str>,
 ) -> Result<ShellStream> {
-    let command = start_command(jar, OWNER_FILE, name, &owner(), crash_push(), boot);
+    let command = start_command(jar, OWNER_FILE, name, &owner(), push, boot);
     let mut shell = adb.shell_stream(serial, &command).await?;
     shell.write_stdin(format!("{token}\n").as_bytes()).await?;
     Ok(shell)
@@ -215,6 +245,8 @@ pub struct Launched {
     pub name: String,
     pub token: String,
     pub log: AgentLog,
+    /// Whether this agent was launched with crash push requested (auto-emulator or forced).
+    pub crash_push: bool,
     /// The connection it was started or found over.
     way: String,
     /// Reads the shell that started it, and never ends for an agent found again, which has none.
@@ -354,6 +386,7 @@ fn not_ready(
 
 /// An owner that has just exited still shows until its agent has seen its connections close, so an owned device is
 /// asked again a few times before it is reported.
+#[allow(clippy::too_many_arguments)]
 async fn start_ready(
     adb: &Adb,
     serial: &str,
@@ -361,11 +394,12 @@ async fn start_ready(
     name: &str,
     token: &str,
     log: &AgentLog,
+    push: CrashPush,
     boot: Option<&str>,
 ) -> Result<(ShellStream, bool)> {
     let mut tries = 0;
     loop {
-        let mut shell = start(adb, serial, jar, name, token, boot).await?;
+        let mut shell = start(adb, serial, jar, name, token, push, boot).await?;
         match wait_ready(&mut shell, log, READY_TIMEOUT, serial).await {
             Err(Error::DeviceDriven { .. }) if tries < OWNER_GRACE_TRIES => {
                 tries += 1;
@@ -379,8 +413,8 @@ async fn start_ready(
 #[derive(Default)]
 struct Slot {
     alive: Weak<Launched>,
-    /// The name, token and log of the agent last started, which may outlive the connection it was started over.
-    last: Option<(String, String, AgentLog)>,
+    /// The name, token, log and crash-push setting of the agent last started, which may outlive the connection it was started over.
+    last: Option<(String, String, AgentLog, bool)>,
     /// Since when `last` has been running without answering.
     unanswering: Option<std::time::Instant>,
 }
@@ -417,23 +451,25 @@ async fn agent_for(
     {
         return Ok((alive, false));
     }
-    if let Some((name, token, log)) = held.last.clone() {
+    if let Some((name, token, log, push)) = held.last.clone() {
         let found = Arc::new(Launched {
             name,
             token,
             log,
+            crash_push: push,
             way: serial.to_string(),
             drain: tokio::spawn(std::future::pending()),
         });
         held.alive = Arc::downgrade(&found);
         return Ok((found, false));
     }
-    let launched = Arc::new(launch_new(adb, serial, boot).await?);
+    let launched = Arc::new(launch_new(adb, serial, named, boot).await?);
     held.alive = Arc::downgrade(&launched);
     held.last = Some((
         launched.name.clone(),
         launched.token.clone(),
         launched.log.clone(),
+        launched.crash_push,
     ));
     Ok((launched, true))
 }
@@ -491,15 +527,18 @@ pub async fn launch(adb: &Adb, serial: &str) -> Result<Arc<Launched>> {
 /// Kills this daemon's own running agent, starts a new one and waits for it to listen. One adb shell does the existence check of the
 /// jar, the kill and the start, so a warm start costs one round trip to the device before the agent boots; the jar is
 /// pushed only when the shell reports it missing.
-async fn launch_new(adb: &Adb, serial: &str, boot: Option<&str>) -> Result<Launched> {
+async fn launch_new(adb: &Adb, serial: &str, named: &str, boot: Option<&str>) -> Result<Launched> {
     let jar = jar_path();
     let name = format!("phonedriver-{VERSION}-{}", random_hex(4)?);
     let token = random_hex(32)?;
     let log = AgentLog::default();
-    let (mut shell, found) = start_ready(adb, serial, &jar, &name, &token, &log, boot).await?;
+    let push = crash_push(serial, named);
+    let (mut shell, found) =
+        start_ready(adb, serial, &jar, &name, &token, &log, push, boot).await?;
     if !found {
         deploy(adb, serial).await?;
-        let (again, found) = start_ready(adb, serial, &jar, &name, &token, &log, boot).await?;
+        let (again, found) =
+            start_ready(adb, serial, &jar, &name, &token, &log, push, boot).await?;
         shell = again;
         if !found {
             return Err(transport(format!(
@@ -530,6 +569,7 @@ async fn launch_new(adb: &Adb, serial: &str, boot: Option<&str>) -> Result<Launc
         name,
         token,
         log,
+        crash_push: push.enabled(),
         way: serial.to_string(),
         drain,
     })
@@ -955,7 +995,7 @@ mod tests {
             owner_file.to_str().unwrap(),
             "phonedriver-0.1.0-ab",
             me,
-            false,
+            CrashPush::Off,
             None,
         );
         let out = std::process::Command::new("sh")
@@ -1034,13 +1074,57 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_takes_the_activity_controller_only_for_a_daemon_started_with_crash_push() {
-        assert!(!crash_push_asked(None));
-        assert!(!crash_push_asked(Some("0")));
-        assert!(crash_push_asked(Some("1")));
+    fn an_emulator_pushes_crashes_by_default_and_a_physical_device_only_when_asked() {
+        assert_eq!(
+            crash_push_asked(None, "emulator-5554", "emulator-5554"),
+            CrashPush::AutoEmulator
+        );
+        assert_eq!(
+            crash_push_asked(None, "127.0.0.1:5555", "emulator-5554"),
+            CrashPush::AutoEmulator
+        );
+        assert_eq!(
+            crash_push_asked(None, "R58M123ABC", "R58M123ABC"),
+            CrashPush::Off
+        );
+        assert_eq!(
+            crash_push_asked(None, "192.168.1.20:5555", "192.168.1.20:5555"),
+            CrashPush::Off
+        );
+        for off in ["0", "false", "FALSE", "off", "no", " 0 "] {
+            assert_eq!(
+                crash_push_asked(Some(off), "emulator-5554", "emulator-5554"),
+                CrashPush::Off,
+                "{off}"
+            );
+            assert_eq!(
+                crash_push_asked(Some(off), "R58M123ABC", "R58M123ABC"),
+                CrashPush::Off,
+                "{off}"
+            );
+        }
+        for on in ["1", "true", "TRUE", "on", "yes", " 1 "] {
+            assert_eq!(
+                crash_push_asked(Some(on), "R58M123ABC", "R58M123ABC"),
+                CrashPush::Force,
+                "{on}"
+            );
+            assert_eq!(
+                crash_push_asked(Some(on), "emulator-5554", "emulator-5554"),
+                CrashPush::Force,
+                "{on}"
+            );
+        }
+        assert_eq!(
+            crash_push_asked(Some(""), "emulator-5554", "emulator-5554"),
+            CrashPush::AutoEmulator
+        );
         let command = |push| start_command("/j", "/o", "pd", "pid=1 host=x", push, None);
-        assert!(command(false).contains(&format!("{VERSION} pd <&3 ")));
-        assert!(command(true).contains(&format!("{VERSION} pd crash_push <&3 ")));
+        assert!(command(CrashPush::Off).contains(&format!("{VERSION} pd <&3 ")));
+        assert!(
+            command(CrashPush::AutoEmulator).contains(&format!("{VERSION} pd crash_push <&3 "))
+        );
+        assert!(command(CrashPush::Force).contains(&format!("{VERSION} pd crash_push_force <&3 ")));
     }
 
     #[test]

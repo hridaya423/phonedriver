@@ -35,6 +35,7 @@ final class CrashWatch {
     private static volatile long heardAt;
     private static volatile long slowestNs;
     private static String ours;
+    private static boolean released;
 
     private static final IActivityController.Stub CONTROLLER = new IActivityController.Stub() {
         // system_server holds its global locks across these calls and waits for each to return, and each answer lets
@@ -93,6 +94,20 @@ final class CrashWatch {
             return -1;
         }
     };
+
+    /** True only on QEMU-backed Android emulators, never on a physical phone tunneled onto localhost:5555. */
+    static boolean isEmulator() {
+        return "1".equals(property("ro.boot.qemu")) || "1".equals(property("ro.kernel.qemu"));
+    }
+
+    private static String property(String key) {
+        try {
+            Class<?> c = Class.forName("android.os.SystemProperties");
+            return (String) c.getMethod("get", String.class, String.class).invoke(null, key, "");
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return "";
+        }
+    }
 
     static void start() {
         Thread t = new Thread(CrashWatch::loop, "crash-watch");
@@ -205,9 +220,12 @@ final class CrashWatch {
     // `am monitor` and `monkey` set the controller to nothing when they end. An agent is ended with its shell stream,
     // before it can give the controller back (a shutdown hook that tried did not, API 37 emulator), so the controller
     // stays, dead, until Android next calls it: the next agent knows it by the line the last one wrote down.
-    private static void check() throws Exception {
+    private static synchronized void check() throws Exception {
+        if (released) {
+            return;
+        }
         String held = holder();
-        if (held == null || !held.equals(ours) && held.equals(written())) {
+        if (ControllerSlot.mayClaim(held, ours, written())) {
             register(CONTROLLER);
             ours = holder();
             held = ours;
@@ -220,6 +238,33 @@ final class CrashWatch {
             System.err.println(holds ? "crash watch: registered" : "crash watch: another tool holds the activity controller");
         }
         set(holds);
+    }
+
+    /**
+     * Gives the controller back as the agent ends with no host left, so Android calls no dead controller and the next
+     * tool finds the slot empty (D1146). Only the controller this agent set and still holds is cleared: one another tool
+     * took since is left. Between the read and the clear another tool could take it, which `dumpsys` cannot rule out.
+     */
+    static synchronized void release() {
+        if (ours == null || released) {
+            return;
+        }
+        released = true;
+        try {
+            if (ControllerSlot.mayRelease(holder(), ours)) {
+                register(null);
+                new java.io.File(WRITTEN).delete();
+                System.err.println("crash watch: gave the activity controller back");
+            }
+        } catch (Throwable t) {
+            System.err.println("crash watch: not given back: " + t);
+        }
+        ours = null;
+        live = false;
+    }
+
+    static synchronized void resume() {
+        released = false;
     }
 
     private static String written() {
