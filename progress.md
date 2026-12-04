@@ -9827,3 +9827,27 @@ The guest was left as found: the form's Chrome history entry removed, Settings s
 
 **Not covered.** No physical phone was touched. `set --persona` fills only the fields on screen. A testbed screen reached by a link is not restored when the app is started from its launcher, so a `kill` there fails the next step; that is the testbed's behaviour, and the proof of `kill` ran on its first screen. `--persona` and `--invariant` are command line only, not MCP arguments.
 
+
+## 2026-12-04: Wave 4A, Android forks, `together` and `within_ms` in scenes, `matrix` conditions, `network lossy` (D1140 to D1144), branch t3/w4a-workflow-matrix-parity
+
+**Changed.**
+- `fork` of an Android emulator or `avd:<name>` starts the AVD with `-read-only -no-snapshot-save` on free console ports, records the copies in `forks.json`, and `fork rm` stops them with the console's `kill` and waits for adb to drop them. A phone, an AVD not on this computer, a remote adb server and a missing `emulator` are refused before anything starts (D1140).
+- A scene line `{"together": [...]}` runs one step per person at once, each on its own daemon connection; bad blocks are refused with their line before step 1 (D1141). `"within_ms"` on a wait, check or assert fails it when it came later than that after the step before, prints `· N ms of M ms`, and `--json` gets `latency` (D1142).
+- `matrix --network/--battery/--wifi/--time`, each run's network cleared after it even on failure (D1143). `sensor network lossy` is `speed 128:384`, `delay 300:1500`; `full` is `clear` (D1144).
+
+**Found by running it.**
+- The emulator refuses a read-only copy while its AVD runs writable: `Another emulator instance is running. Please close it or run all emulators with -read-only flag.` So a fork is of an AVD that is off, or of a source started `-read-only`; the refusal says so and the docs no longer promise forking a running emulator.
+- The emulator's last log line, which our error quotes, was `[0;39m` (a colour code); colours are now taken out.
+- `fork avd:Pixel_API_31` failed `device avd:Pixel_API_31 disconnected`: the multi-source router knew only `android:` and `sim:`. Fixed, with `sources::a_fork_of_an_avd_goes_to_the_android_source`.
+- On the API 37 emulator, TCP connects from the guest to `10.0.2.2:5037` took the same time under `lossy` and `full` (24 to 57 ms), over Wi-Fi and mobile data, though the console reports the shaping. Written as a limit in the reference and D1144.
+- win-pc's C: drive is full: 926 MB free of 953 GB (`df -h /c`), and the emulator refused a fork of Pixel_API_31 with `Your device does not have enough disk space`. Not cleaned: the space is not this task's.
+
+**Red, then green.** With the implementation set aside (tests only), win-pc `cargo test --locked -p phonedriver --test all -- scenes:: matrix_conditions:: sensors::`: 9 failed, 13 passed. `android_forks` did not compile (`with_emulator` did not exist). After: `scenes:: matrix_conditions:: sensors:: android_forks::` 24 passed (the concurrency test first failed on its own assertion, which counted the third tap's log line; fixed). Android lib `shaping`, `kill_stops`: 2 passed; cli lib `android::tests`: 2 passed.
+
+**Live, Android emulator** (win-pc, `emulator-5554`, API 37). `shell "emu network status"` before: 0 bits/s, 0 ms; `sensor network lossy`: `ok network lossy · undo with \`sensor network clear\``, status `download speed: 384000 bits/s`, `upload speed: 128000 bits/s`, `minimum latency: 300 ms`, `maximum latency: 1500 ms`; `sensor network full`: back to 0. `matrix one.steps --network lossy,full --battery 15:unplugged --wifi off --time 09:41`: `1 time x 1 battery x 1 wifi x 2 network = 2 runs · 2 passed, 0 failed`; after it `env: nothing pinned`, `AC powered: true`, `level: 100`, Wi-Fi 1, console shaping 0. A fork of the running `emulator-5554` was refused by the emulator as above, and nothing was left running.
+
+**Whole runs.** win-pc (slug `w4a`): `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android -p phonedriver-video`: lib 440 (1 ignored), all 1725 (68 ignored), android 259 + 29, core 485 + 7, video 35 + 42, 0 failed; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean after one fix in a test (`is_multiple_of`); `-p phonedriver --no-default-features` clean; `cargo fmt --all --check` clean; `node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver.exe` exit 0. Later fixes (colour codes, `avd:` routing) rechecked there: `sources:: fork:: android_forks::` 21 passed, `android::tests` 2 passed.
+
+Mac mini (slug `w4a`): `--test all -- scenes:: matrix_conditions:: sensors:: android_forks:: sources:: fork:: replay::` 120 passed, 1 failed: the fork test read `args.txt` in start order, and on macOS the two fake emulators write it in either order; it now sorts the ports (then `android_forks:: scenes:: sources::` 26 passed). `-p phonedriver --lib` 448 passed, 1 failed: `daemon::notify::tests::concurrent_live_links_do_not_clobber_each_other` (Wave 3D's, not touched here), which then passed 5 of 5 alone. `-p phonedriver-android --lib` 264 passed. Both clippy runs and fmt clean. `~/pd-v2/w4a/target` removed (5.5 GB free after).
+
+**Not done.** No Android fork booted live (C: full on win-pc), and so no live `together` scene across a source and its fork; `together` and `within_ms` are proven with fake devices only. `lossy`'s effect on an app's traffic is not measured. No physical device was touched.

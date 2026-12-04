@@ -212,6 +212,10 @@ impl Replay {
 
     /// What a step does, in words that do not depend on the refs of the run it was saved from.
     pub(crate) fn describe(step: &Value) -> String {
+        if let Some(block) = step[crate::scene::TOGETHER].as_array() {
+            let each: Vec<String> = block.iter().map(Replay::describe).collect();
+            return format!("together: {}", each.join("; "));
+        }
         if let Some(who) = step[crate::scene::WHO].as_str() {
             let mut own = step.clone();
             if let Some(fields) = own.as_object_mut() {
@@ -532,6 +536,67 @@ impl Replay {
         Ok(r)
     }
 
+    /// One step of a `together` block, on a connection of its own so that it runs beside the others (decision D1141):
+    /// its answer with its time against `within_ms`, and the secrets it typed. It is not healed or tapped again.
+    async fn branch(
+        session: &str,
+        step: &Value,
+        act: impl Fn(Value) -> Value + Sync,
+        with: impl Fn(Value) -> Value + Sync,
+        since: std::time::Instant,
+        any_field: bool,
+    ) -> TimedOutcome {
+        let mut typed = Vec::new();
+        let mut client = match Client::connect(session.to_string()).await {
+            Ok(c) => c,
+            Err(f) => return (Err(f), typed),
+        };
+        let outcome = match (step["manual"].as_str(), step["method"].as_str()) {
+            (Some(what), _) => Err(refused(what)),
+            (None, Some("act")) => match with_secret(&step["params"]["action"]) {
+                Ok((action, secret)) => {
+                    let field_only = (!secret.is_empty()).then_some(!any_field);
+                    typed.extend(secret);
+                    Replay::act(
+                        &mut client,
+                        &act,
+                        action,
+                        &step["on"],
+                        field_only,
+                        None,
+                        &step["expect"],
+                    )
+                    .await
+                }
+                Err(why) => Err(refused(&why.message())),
+            },
+            (
+                None,
+                Some(
+                    method @ ("wait" | "check" | "assert" | "shell" | "setting" | "location"
+                    | "network"),
+                ),
+            ) => client.call(method, with(own_params(&step["params"]))).await,
+            _ => Err(refused(
+                "a together block runs act, wait, check, assert, shell, setting, location and network steps",
+            )),
+        };
+        let outcome = outcome.and_then(|r| {
+            if step["changed"] == true
+                && r["changed"] == false
+                && step["params"]["action"]["kind"] != "set"
+                && step["params"]["action"]["until"].is_null()
+            {
+                return Err(refused(
+                    "it changed nothing this time; when it was saved it changed the screen",
+                ));
+            }
+            let timed = in_time(step, since)?;
+            Ok((r, timed))
+        });
+        (outcome, typed)
+    }
+
     /// Refuses before any step runs when an app the steps launch is installed in another build than the one they
     /// were saved on: their screens may have changed. One read per app.
     async fn same_builds(
@@ -638,7 +703,79 @@ impl Replay {
         let mut failed: Vec<Value> = Vec::new();
         let mut healed: Vec<Value> = Vec::new();
         let (mut kept, mut same) = (0u64, 0u64);
+        let mut timings: Vec<Value> = Vec::new();
+        let mut trigger = std::time::Instant::now();
         for (i, step) in self.steps.iter().enumerate().take(last).skip(self.from - 1) {
+            let since = trigger;
+            if let Some(block) = step[crate::scene::TOGETHER].as_array() {
+                crate::client::doing(format!("step {} of {total}", i + 1));
+                let session = client.session().to_string();
+                let ran = at_once(block.iter().map(|inner| {
+                    Replay::branch(
+                        &session,
+                        inner,
+                        |action| on(inner, act(action)),
+                        |params| on(inner, with(params)),
+                        since,
+                        any_field,
+                    )
+                }))
+                .await;
+                trigger = std::time::Instant::now();
+                let mut lines = vec![format!(
+                    "{}. together: {} at once in {:.1} s",
+                    i + 1,
+                    plural(block.len() as u64, "step"),
+                    since.elapsed().as_secs_f64()
+                )];
+                let mut stop = None;
+                for (inner, (outcome, secret)) in block.iter().zip(ran) {
+                    typed.extend(secret);
+                    let who = cast.as_ref().map(|c| c.who(inner)).unwrap_or_default();
+                    match outcome {
+                        Ok((r, timed)) => {
+                            let said = r["summary"]
+                                .as_str()
+                                .map_or_else(|| Replay::describe(inner), str::to_string);
+                            lines.push(format!("   {who}{said}{}", timed_note(timed)));
+                            if let Some((ms, within)) = timed {
+                                timings.push(json!({"step": i + 1, "as": inner[crate::scene::WHO], "ms": ms, "within_ms": within}));
+                            }
+                        }
+                        Err(failure) if stop.is_none() => stop = Some((inner, failure)),
+                        Err(_) => {}
+                    }
+                }
+                if let Some((inner, failure)) = stop {
+                    let said = format!(
+                        "{}'s step of the together block ({}) failed",
+                        inner[crate::scene::WHO].as_str().unwrap_or_default(),
+                        Replay::describe(inner)
+                    );
+                    let failure = match failure {
+                        Failure::Rpc(mut e) => {
+                            e.message = format!("{said}: {}", e.message);
+                            Failure::Rpc(e)
+                        }
+                        Failure::Local(m) => Failure::Local(format!("{said}: {m}")),
+                        report => report,
+                    };
+                    done.push(lines.join("\n"));
+                    return Err(self
+                        .stopped(
+                            client,
+                            &|params| on(inner, with(params)),
+                            i + 1,
+                            &done,
+                            failure,
+                            None,
+                            &typed,
+                        )
+                        .await);
+                }
+                done.push(lines.join("\n"));
+                continue;
+            }
             let (act, with) = (
                 &|action| {
                     let mut params = on(step, act(action));
@@ -841,6 +978,12 @@ impl Replay {
                 }
                 _ => Err(refused("this is not a step this version can run")),
             };
+            trigger = std::time::Instant::now();
+            let mut timed = None;
+            let outcome = outcome.and_then(|r| {
+                timed = in_time(step, since)?;
+                Ok(r)
+            });
             let crashed = outcome
                 .as_ref()
                 .ok()
@@ -919,7 +1062,10 @@ impl Replay {
                     let line = match &mended_note {
                         Some(why) => format!("{line} · healed: {why}"),
                         None => line,
-                    };
+                    } + &timed_note(timed);
+                    if let Some((ms, within)) = timed {
+                        timings.push(json!({"step": i + 1, "as": step[crate::scene::WHO], "ms": ms, "within_ms": within}));
+                    }
                     let line = line + &crash_note(&r);
                     if is_assertion(step) {
                         held.push(json!({
@@ -1091,6 +1237,9 @@ impl Replay {
             }
             if !self.invariants.is_empty() {
                 out["invariants"] = self.invariants.iter().map(|i| json!(i.spec)).collect();
+            }
+            if !timings.is_empty() {
+                out["latency"] = json!(timings);
             }
             if !healed.is_empty() {
                 out["healed"] = json!(healed);
@@ -1310,4 +1459,51 @@ impl Replay {
         }
         Failure::Rpc(error)
     }
+}
+
+/// What a step of a `together` block answered, with its milliseconds against `within_ms`, and the secrets it typed.
+type TimedOutcome = (Result<(Value, Option<(u64, u64)>), Failure>, Vec<String>);
+
+/// The milliseconds since `since` of a step with `within_ms`, and that budget; a refusal when what the step waited for
+/// came later than that (decision D1142).
+fn in_time(step: &Value, since: std::time::Instant) -> Result<Option<(u64, u64)>, Failure> {
+    let Some(within) = step[crate::scene::WITHIN].as_u64() else {
+        return Ok(None);
+    };
+    let ms = since.elapsed().as_millis() as u64;
+    if ms > within {
+        return Err(refused(&format!(
+            "what it waited for arrived after {ms} ms, over its {within} ms (\"within_ms\"), counted from the end of the step before it"
+        )));
+    }
+    Ok(Some((ms, within)))
+}
+
+fn timed_note(timed: Option<(u64, u64)>) -> String {
+    timed
+        .map(|(ms, within)| format!(" · {ms} ms of {within} ms"))
+        .unwrap_or_default()
+}
+
+/// Polls each of `futures` until all are done, so their waits overlap, and answers their outputs in their order.
+async fn at_once<F: std::future::Future>(futures: impl Iterator<Item = F>) -> Vec<F::Output> {
+    let mut running: Vec<std::pin::Pin<Box<F>>> = futures.map(Box::pin).collect();
+    let mut out: Vec<Option<F::Output>> = running.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut waiting = false;
+        for (future, done) in running.iter_mut().zip(out.iter_mut()) {
+            if done.is_none() {
+                match future.as_mut().poll(cx) {
+                    std::task::Poll::Ready(v) => *done = Some(v),
+                    std::task::Poll::Pending => waiting = true,
+                }
+            }
+        }
+        match waiting {
+            true => std::task::Poll::Pending,
+            false => std::task::Poll::Ready(()),
+        }
+    })
+    .await;
+    out.into_iter().flatten().collect()
 }

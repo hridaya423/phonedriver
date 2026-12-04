@@ -19,6 +19,26 @@ pub fn port(serial: &str) -> Option<u16> {
     serial.strip_prefix("emulator-")?.parse().ok()
 }
 
+/// The console's token, from `.emulator_console_auth_token` in the home folder of whoever started the emulator.
+pub fn token() -> Option<String> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    std::fs::read_to_string(std::path::Path::new(&home).join(".emulator_console_auth_token")).ok()
+}
+
+/// Stops the emulator behind `console` with `kill`. The emulator answers `OK: killing emulator, bye bye` and closes
+/// the connection without the `OK` line other commands end with.
+pub async fn kill_on(
+    console: impl AsyncRead + AsyncWrite + Unpin,
+    token: Option<&str>,
+) -> Result<(), String> {
+    match run_on(console, token, &["kill"], Duration::ZERO, ANSWER_WAIT).await {
+        Err(e) if e == CLOSED => Ok(()),
+        other => other.map(drop),
+    }
+}
+
+const CLOSED: &str = "the emulator console closed";
+
 /// Opens the console at `addr` on this machine.
 pub async fn connect(addr: &str) -> Result<TcpStream, String> {
     tokio::time::timeout(ANSWER_WAIT, TcpStream::connect(addr))
@@ -195,7 +215,7 @@ async fn run_on(
                 .await
                 .map_err(|_| "the emulator console stopped answering".to_string())?
                 .map_err(|e| format!("the emulator console closed: {e}"))?
-                .ok_or("the emulator console closed")?;
+                .ok_or(CLOSED)?;
             if line == "OK" {
                 return Ok(said);
             }
@@ -258,6 +278,26 @@ mod tests {
             got
         });
         (addr, served)
+    }
+
+    #[tokio::test]
+    async fn kill_stops_the_emulator_and_its_goodbye_is_not_an_error() {
+        let (addr, served) = console(
+            "Android Console: type 'help' for a list of commands\r\nOK\r\n",
+            &["OK: killing emulator, bye bye\r\n"],
+        )
+        .await;
+        kill_on(connect(&addr).await.unwrap(), None).await.unwrap();
+        assert_eq!(served.await.unwrap(), ["kill"]);
+        let (addr, _) = console(
+            "Android Console: type 'help' for a list of commands\r\nOK\r\n",
+            &["KO: unknown command\r\n"],
+        )
+        .await;
+        let e = kill_on(connect(&addr).await.unwrap(), None)
+            .await
+            .unwrap_err();
+        assert!(e.contains("refused"), "{e}");
     }
 
     const ASKS: &str = "Android Console: Authentication required\r\nAndroid Console: type 'auth <auth_token>' to authenticate\r\nAndroid Console: you can find your <auth_token> in \r\n'/Users/me/.emulator_console_auth_token'\r\nOK\r\n";

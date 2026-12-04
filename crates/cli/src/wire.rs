@@ -968,7 +968,7 @@ pub struct LocationParams {
 }
 
 /// `network` with no `profile` prints the device's networks; a `profile` (`offline`, `2g`, `3g`, `lte`, `lossy`)
-/// puts the device on that one and `clear` puts the network back (decision D488).
+/// puts the device on that one and `clear`, or the profile `full`, puts the network back (decisions D488, D1144).
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct NetworkParams {
     pub profile: Option<String>,

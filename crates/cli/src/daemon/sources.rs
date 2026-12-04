@@ -234,7 +234,12 @@ impl DeviceSource for Sources {
     }
 
     async fn fork(&self, id: &str, names: &[String], stop: bool) -> Result<Forked, Error> {
-        match self.0.iter().find(|(prefix, _)| id.starts_with(prefix)) {
+        let owner = if id.starts_with("avd:") {
+            "android:"
+        } else {
+            id
+        };
+        match self.0.iter().find(|(prefix, _)| owner.starts_with(prefix)) {
             Some((_, source)) => source.fork(id, names, stop).await,
             None => Err(Error::DeviceGone { id: id.to_string() }),
         }

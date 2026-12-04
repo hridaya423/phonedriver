@@ -7,6 +7,8 @@ mod aimed;
 mod aimed_ios;
 #[path = "ambient.rs"]
 mod ambient;
+#[path = "android_forks.rs"]
+mod android_forks;
 #[path = "app_scope.rs"]
 mod app_scope;
 #[path = "assert.rs"]
@@ -83,6 +85,8 @@ mod live;
 mod location;
 #[path = "logs.rs"]
 mod logs;
+#[path = "matrix_conditions.rs"]
+mod matrix_conditions;
 #[path = "mcp.rs"]
 mod mcp;
 #[path = "netview.rs"]

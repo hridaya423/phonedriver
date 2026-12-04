@@ -561,6 +561,19 @@ pub(crate) struct MatrixVerb {
     /// `12` and `24`.
     #[arg(long, value_delimiter = ',')]
     pub(crate) clock: Vec<String>,
+    /// Networks of an Android emulator, as `sensor network` takes them: `full,3g,edge,lossy,offline`. Each run puts
+    /// the network back after it, also when it fails.
+    #[arg(long, value_delimiter = ',')]
+    pub(crate) network: Vec<String>,
+    /// Batteries, as `env set battery=` takes them: `100:charged,15:unplugged`.
+    #[arg(long, value_delimiter = ',')]
+    pub(crate) battery: Vec<String>,
+    /// `on`, `off` or both: the Wi-Fi, as `env set wifi=` takes it.
+    #[arg(long, value_delimiter = ',')]
+    pub(crate) wifi: Vec<String>,
+    /// Times the status bar shows, as `env set time=` takes them: `09:41,23:15`.
+    #[arg(long, value_delimiter = ',')]
+    pub(crate) time: Vec<String>,
     /// Devices to spread the runs over, at once; each device runs its share one after another.
     #[arg(long, value_delimiter = ',')]
     pub(crate) on: Vec<String>,

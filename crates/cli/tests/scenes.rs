@@ -589,3 +589,221 @@ async fn a_scenes_devices_come_from_as_and_not_from_phonedriver_device() {
         "{shown}"
     );
 }
+
+fn together(steps: &[Value]) -> Value {
+    json!({ "together": steps })
+}
+
+fn within(mut step: Value, ms: u64) -> Value {
+    step["within_ms"] = json!(ms);
+    step
+}
+
+const BOTH: [&str; 4] = ["--as", "alice=fake:1", "--as", "bob=fake:2"];
+
+/// Two phones whose taps each wait, up to 5 s, for the other phone's tap to start: a tap that saw the other one
+/// logs `met`, one that waited alone logs `alone`. Steps run one after the other log `alone` twice.
+fn meeting() -> (Arc<FakeDevice>, Arc<FakeDevice>, Log) {
+    let alice =
+        Arc::new(FakeDevice::new(vec![tree(&["Chat", "Send"])]).lacking(Capabilities::FRAMES));
+    let bob = Arc::new(FakeDevice::new(vec![tree(&["Chat"])]).lacking(Capabilities::FRAMES));
+    let log: Log = Arc::default();
+    let met = Arc::new((Mutex::new(0u32), std::sync::Condvar::new()));
+    for (who, fake) in [("alice", &alice), ("bob", &bob)] {
+        let (log, met) = (log.clone(), met.clone());
+        fake.on_gesture(move |_| {
+            let (count, arrived) = &*met;
+            let mut n = count.lock().unwrap();
+            *n += 1;
+            arrived.notify_all();
+            let (n, _) = arrived
+                .wait_timeout_while(n, std::time::Duration::from_secs(5), |n| *n < 2)
+                .unwrap();
+            let seen = if *n >= 2 { "met" } else { "alone" };
+            log.lock().unwrap().push(format!("{who} {seen}"));
+            None
+        });
+    }
+    (alice, bob, log)
+}
+
+/// The steps of a `together` block run at once, each on its person's phone (decision D1141).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_steps_of_a_together_block_run_at_once_on_their_persons_phones() {
+    let (alice, bob, log) = meeting();
+    let (home, socket) =
+        served_from(Arc::new(Phones(vec![("fake:1", alice), ("fake:2", bob)]))).await;
+    let file = write(
+        home.path(),
+        "both.steps",
+        &[
+            together(&[tap("alice", "Send"), tap("bob", "Chat")]),
+            tap("alice", "Chat"),
+        ],
+    );
+    let (ok, shown) = run(&home, &socket, &[&["replay", &file][..], &BOTH].concat()).await;
+    assert!(ok, "{shown}");
+    let mut block = log.lock().unwrap()[..2].to_vec();
+    block.sort();
+    assert_eq!(block, ["alice met", "bob met"], "{shown}");
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(
+        shown.starts_with("replayed 2 steps on 2 devices in "),
+        "{shown}"
+    );
+    assert!(
+        lines[1].starts_with("1. together: 2 steps at once"),
+        "{shown}"
+    );
+    assert!(lines[2].starts_with("   alice  tapped"), "{shown}");
+    assert!(lines[3].starts_with("   bob    tapped"), "{shown}");
+    assert!(lines[4].starts_with("2. alice  tapped"), "{shown}");
+}
+
+/// A block is checked before any step runs: two steps of one person, a block in a block, an empty block and a
+/// `within_ms` on a step that waits for nothing are refused with their line (decisions D1141, D1142).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_together_block_that_cannot_run_at_once_is_refused_before_the_first_step() {
+    let (alice, bob, log) = chat();
+    let (home, socket) =
+        served_from(Arc::new(Phones(vec![("fake:1", alice), ("fake:2", bob)]))).await;
+    let first = tap("alice", "Chat");
+    let cases = [
+        (
+            together(&[tap("alice", "Send"), wait("alice", "Chat")]),
+            "line 2 of",
+            "alice has two steps in one together block",
+        ),
+        (
+            together(&[together(&[tap("alice", "Send")]), tap("bob", "Chat")]),
+            "line 2 of",
+            "a together block holds steps, not another block",
+        ),
+        (together(&[]), "line 2 of", "this together block is empty"),
+        (
+            json!({"together": "alice"}),
+            "line 2 of",
+            "\"together\" is a list of steps",
+        ),
+        (
+            together(&[json!({"method": "wait", "params": {}}), tap("bob", "Chat")]),
+            "line 2 of",
+            "names nobody",
+        ),
+        (
+            within(tap("bob", "Chat"), 500),
+            "line 2 of",
+            "\"within_ms\" bounds a wait, a check or an assert",
+        ),
+        (
+            within(wait("bob", "Chat"), 0),
+            "line 2 of",
+            "\"within_ms\" is a number of milliseconds from 1",
+        ),
+    ];
+    for (i, (second, line, why)) in cases.into_iter().enumerate() {
+        let file = write(
+            home.path(),
+            &format!("bad{i}.steps"),
+            &[first.clone(), second, tap("bob", "Chat")],
+        );
+        let (ok, shown) = run(&home, &socket, &[&["replay", &file][..], &BOTH].concat()).await;
+        assert!(!ok, "{shown}");
+        assert!(
+            shown.contains(line) && shown.contains(why),
+            "{why}: {shown}"
+        );
+        assert!(log.lock().unwrap().is_empty(), "{why}: {shown}");
+    }
+}
+
+/// A step of a block that fails stops the scene with who it was; the other steps of the block still ran.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_step_of_a_together_block_names_its_person_after_the_others_finished() {
+    let (alice, bob, log) = chat();
+    let (home, socket) =
+        served_from(Arc::new(Phones(vec![("fake:1", alice), ("fake:2", bob)]))).await;
+    let file = write(
+        home.path(),
+        "both.steps",
+        &[
+            together(&[tap("alice", "Send"), wait("bob", "Never")]),
+            tap("alice", "Chat"),
+        ],
+    );
+    let (ok, shown) = run(&home, &socket, &[&["replay", &file][..], &BOTH].concat()).await;
+    assert!(!ok, "{shown}");
+    assert_eq!(*log.lock().unwrap(), ["alice Send"], "{shown}");
+    assert!(
+        shown.contains("step 1 of 2") && shown.contains("bob's step of the together block"),
+        "{shown}"
+    );
+}
+
+/// A wait with `within_ms` passes when what it waits for comes in time, and says how long it took (D1142).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wait_within_its_budget_passes_and_says_how_long_it_took() {
+    let (alice, bob, _log) = chat();
+    let (home, socket) =
+        served_from(Arc::new(Phones(vec![("fake:1", alice), ("fake:2", bob)]))).await;
+    let file = write(
+        home.path(),
+        "fast.steps",
+        &[
+            tap("alice", "Send"),
+            within(wait("bob", "see you at 6"), 60_000),
+        ],
+    );
+    let (ok, shown) = run(&home, &socket, &[&["replay", &file][..], &BOTH].concat()).await;
+    assert!(ok, "{shown}");
+    let line = shown.lines().find(|l| l.starts_with("2. bob")).unwrap();
+    assert!(line.contains(" ms of 60000 ms"), "{shown}");
+    let (ok, json_out) = run(
+        &home,
+        &socket,
+        &[&["--json", "replay", &file][..], &BOTH].concat(),
+    )
+    .await;
+    assert!(ok, "{json_out}");
+    let r: Value = serde_json::from_str(json_out.lines().next().unwrap()).unwrap();
+    assert_eq!(r["latency"][0]["step"], 2, "{json_out}");
+    assert_eq!(r["latency"][0]["as"], "bob", "{json_out}");
+    assert_eq!(r["latency"][0]["within_ms"], 60_000, "{json_out}");
+    assert!(
+        r["latency"][0]["ms"].as_u64().unwrap() < 60_000,
+        "{json_out}"
+    );
+}
+
+/// What arrives after its `within_ms` fails the step with the time it took and the budget, also inside a block.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wait_that_arrives_after_its_budget_fails_with_the_time_it_took() {
+    let (alice, bob, _log) = chat();
+    bob.stall_trees(std::time::Duration::from_millis(150));
+    let (home, socket) =
+        served_from(Arc::new(Phones(vec![("fake:1", alice), ("fake:2", bob)]))).await;
+    for (name, steps) in [
+        (
+            "late.steps",
+            vec![
+                tap("alice", "Send"),
+                within(wait("bob", "see you at 6"), 20),
+            ],
+        ),
+        (
+            "late_together.steps",
+            vec![together(&[
+                tap("alice", "Send"),
+                within(wait("bob", "Chat"), 20),
+            ])],
+        ),
+    ] {
+        let file = write(home.path(), name, &steps);
+        let (ok, shown) = run(&home, &socket, &[&["replay", &file][..], &BOTH].concat()).await;
+        assert!(!ok, "{name}: {shown}");
+        assert!(
+            shown.contains("arrived after ") && shown.contains(" ms, over its 20 ms"),
+            "{name}: {shown}"
+        );
+    }
+}

@@ -10980,3 +10980,47 @@ The live page's address holds the run's key, which D168 prints on its terminal a
 
 **Consequence.** The seed now picks among six kinds, so a seed of 0.1.8 picks other interruptions.
 
+
+## D1140. `fork` copies an Android emulator as its AVD started read-only (2026-12-04, amends D159)
+
+**Choice.** `fork` of `android:emulator-<port>` or `avd:<name>` starts the AVD's `emulator` again with `-read-only -no-snapshot-save` on a console port of its own, the first from 5554 that no emulator adb lists has and on which neither the port nor the next one can be bound; `-n N` takes N such ports before anything starts. The copies go into `forks.json` like a Simulator's, so `fork rm` touches only them: it sends `kill` to the copy's console (the emulator answers `OK: killing emulator, bye bye` and closes, which counts as done) and waits up to 30 s until adb no longer lists it. A phone, an emulator whose AVD is not in the AVD folder, one behind another computer's adb server, and a missing `emulator` program are refused before anything starts. When a copy stops or fails to boot, the copies already started are stopped. The emulator's last log line is said without its colour codes. `--stop` does nothing for an emulator. The multi-device router sends an `avd:` id to the Android source.
+
+**Why.** `-read-only` keeps a copy from writing the AVD's disks, and `-no-snapshot-save` keeps it from writing the AVD's snapshots when it stops, so a copy can never spoil the AVD others start from. Ports are taken all at once so two copies never pick the same one.
+
+**Found.** On win-pc (emulator for API 37) a fork of the running shared emulator `emulator-5554` was refused by the emulator: `Another emulator instance is running. Please close it or run all emulators with -read-only flag.` The emulator runs a second instance of an AVD only when every instance is read-only, so a fork is of an AVD that is off, or of a source started with `PHONEDRIVER_EMULATOR_ARGS=-read-only`. The refusal now says that. Our first line of it was `[0;39m`, the colour code after the message. A fork of `avd:Pixel_API_31` first failed `device avd:Pixel_API_31 disconnected`: the router knew only `android:` and `sim:` ids.
+
+**Limits.** No copy booted live: win-pc's C: drive had 926 MB free and the emulator refused with `Your device does not have enough disk space to run avd: Pixel_API_31`. The start, the ports, the arguments, the console `kill` and the wait are proven against a fake `emulator` program, a fake adb server and a fake console. A copy holds what the AVD's disks hold, not what a running source changed since its last write.
+
+## D1141. A scene runs the steps of a `together` line at once (2026-12-04, amends D340)
+
+**Choice.** A line `{"together": [step, ...]}` of a scene runs its steps at once, each through a connection of its own to the daemon under the replay's session, so each person's device actor works beside the others; the next line starts when all have finished. The outcomes are taken in the block's order: the first that failed in that order stops the replay at the block as `<who>'s step of the together block (<step>) failed: ...`, after the others finished. Before the first step runs, a block is refused with its line when it is not a list, is empty, holds a block, has a step that names nobody, or has two steps of one person. A block runs `act`, `wait`, `check`, `assert`, `shell`, `setting`, `location` and `network`; its steps are not healed, a dropped Simulator tap in it is not sent again, and the build check does not read a `launch` in it. The block counts as one step in the replay's count and prints one line, then one indented line per person.
+
+**Why.** Two people act at the same moment in the apps under test (a call answered while the other hangs up, two buyers on one last item). One connection per step is what lets the waits overlap: a connection's calls run one after another.
+
+**Evidence.** A test with two fake phones whose taps each wait up to 5 s for the other's tap to begin: both logged `met`; run one after the other, the first would log `alone`.
+
+## D1142. `within_ms` bounds when a waited-for thing arrives (2026-12-04)
+
+**Choice.** A wait, check or assert may carry `"within_ms": N` (an integer from 1). Its time is the client's wall clock from the end of the step before it, or of the line before a `together` block for a step in the block, to its own answer; over N, the step fails `what it waited for arrived after <ms> ms, over its <N> ms ("within_ms")`. A step in time prints ` · <ms> ms of <N> ms`, and `--json` lists each under `latency` with `step`, `as`, `ms` and `within_ms`. `within_ms` on any other step, or not a positive integer, is refused with its line before the first step runs.
+
+**Why.** "Bob sees the message within 2 s of Alice sending it" is the assertion a two-device test of a chat or a call exists for. Counting from the end of the step before needs no new marker in the file.
+
+**Limits.** The time includes the daemon's own read of the screen, about one snapshot.
+
+## D1143. `matrix` varies network, battery, Wi-Fi and the status bar's time (2026-12-04, amends D468)
+
+**Choice.** `--time`, `--battery` and `--wifi` are axes like `--theme`, pinned and put back through `env` (D1135). `--network` (`full`, `offline`, `2g`/`edge`, `3g`/`umts`, `lte`, `lossy`) goes through `network`: `full` leaves the network alone; any other is set after the env pins and cleared with `network clear` after the run, also when the run failed or the steps could not be read. A clear that fails adds `the network was not put back: ...` to the run's failure, except after a set that failed, which is the failure. Every value of every list is checked before the first run.
+
+**Why.** How an app behaves on a bad network, a low battery or without Wi-Fi is the same question as how it looks in German: one run per combination.
+
+**Evidence.** On the API 37 emulator `emulator-5554` (win-pc): `matrix one.steps --network lossy,full --battery 15:unplugged --wifi off --time 09:41`: `1 time x 1 battery x 1 wifi x 2 network = 2 runs · 2 passed, 0 failed`; afterwards `env` showed `nothing pinned ... battery=default, wifi=on`, `dumpsys battery` `AC powered: true`, `level: 100`, Wi-Fi 1, and the console's `network status` 0 bits/s and 0 ms (no shaping).
+
+## D1144. `network lossy` is a slow link with jumping delay, and `full` is `clear` (2026-12-04, amends D488)
+
+**Choice.** On an Android emulator `lossy` is the console's `network speed 128:384` (kbit/s up, down) and `network delay 300:1500` (ms, each packet between the two), with airplane mode off. `profile: "full"` does what `clear` does. A phone, a Simulator and an iPhone are refused as before.
+
+**Why.** The console cannot drop packets, so the name promises what an app meets on a poor cell: little bandwidth and a delay that does not hold still. The reply and the docs say no packet is lost.
+
+**Evidence.** API 37 emulator: after `sensor network lossy` the console's `network status` read `download speed: 384000 bits/s`, `upload speed: 128000 bits/s`, `minimum latency: 300 ms`, `maximum latency: 1500 ms`; after `sensor network full` all four read 0.
+
+**Limits.** Six TCP connects from the guest to the computer's adb port (`10.0.2.2:5037`) took 24 to 57 ms with `lossy` and with `full`, over Wi-Fi and over mobile data: no added delay was seen on that path. Whether the shaping reaches traffic to other hosts was not measured, since phonedriver sends nothing off the machine (D9); `2g` and `3g` use the same console commands and share this limit.

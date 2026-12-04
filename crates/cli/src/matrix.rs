@@ -1,5 +1,6 @@
 //! `matrix` and `i18n` (decision D468 to D470): one saved run under every combination of locale, theme, font scale,
-//! time zone and clock, on one device after another or on several at once, and what each run showed.
+//! time zone, clock, time, battery, Wi-Fi and network (decision D1143), on one device after another or on several at
+//! once, and what each run showed.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -16,6 +17,19 @@ use phonedriver_core::render::plural;
 
 /// The settings a matrix varies, each with the values to give it.
 pub type Axes = Vec<(&'static str, Vec<String>)>;
+
+/// The axis that puts the device on a network through `network`, not through `env`.
+pub const NETWORK: &str = "network";
+
+/// A network a cell runs on, as `network` names it, or `full`, which leaves the network as it is.
+pub fn network(value: &str) -> Result<String, String> {
+    if value.eq_ignore_ascii_case("full") {
+        return Ok("full".into());
+    }
+    phonedriver_core::sensor::Link::parse(value)
+        .map(|link| link.name().to_string())
+        .map_err(|why| format!("--network: {why}"))
+}
 
 pub struct Args {
     pub file: PathBuf,
@@ -39,6 +53,8 @@ struct Cell {
     pairs: Vec<(String, String)>,
     locale: Option<String>,
     persona: Option<String>,
+    /// The network the cell runs on, when not the device's own.
+    network: Option<String>,
 }
 
 /// What the screen after each step of a run showed.
@@ -285,7 +301,9 @@ fn cells(axes: &Axes, base: &[(String, String)]) -> Vec<Cell> {
                 .collect();
             pairs.extend(
                 row.iter()
-                    .filter(|(k, v)| *k != "persona" && !(*k == "size" && v == "default"))
+                    .filter(|(k, v)| {
+                        !matches!(*k, "persona" | NETWORK) && !(*k == "size" && v == "default")
+                    })
                     .map(|(k, v)| (k.to_string(), v.clone())),
             );
             Cell {
@@ -297,6 +315,10 @@ fn cells(axes: &Axes, base: &[(String, String)]) -> Vec<Cell> {
                 persona: row
                     .iter()
                     .find(|(k, _)| *k == "persona")
+                    .map(|(_, v)| v.clone()),
+                network: row
+                    .iter()
+                    .find(|(k, v)| *k == NETWORK && v != "full")
                     .map(|(_, v)| v.clone()),
                 pairs,
             }
@@ -351,13 +373,47 @@ async fn run_cell(
     {
         return fail(cell, f.message());
     }
-    let mut run = match Replay::read(&args.file, 1, vars_of(args, cell.persona.as_deref())) {
+    let put_back = async |client: &mut Client, network_set: bool| {
+        let network = match &cell.network {
+            Some(_) => client
+                .call("network", with(json!({"clear": true})))
+                .await
+                .map(drop)
+                .map_err(|f| format!("the network was not put back: {}", f.message()))
+                .or_else(|why| if network_set { Err(why) } else { Ok(()) }),
+            None => Ok(()),
+        };
+        let env = if pinned {
+            put_back_after_a_run(client, &with).await.map(drop)
+        } else {
+            Ok(())
+        };
+        [network.err(), env.err()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    let set = match &cell.network {
+        Some(name) => client
+            .call("network", with(json!({"profile": name})))
+            .await
+            .map(drop)
+            .map_err(|f| format!("the network {name} was not set: {}", f.message())),
+        None => Ok(()),
+    };
+    let network_set = set.is_ok();
+    let read = set.and_then(|()| {
+        Replay::read(&args.file, 1, vars_of(args, cell.persona.as_deref())).map_err(|f| f.message())
+    });
+    let mut run = match read {
         Ok(run) => run,
-        Err(f) => {
-            if pinned {
-                let _ = put_back_after_a_run(client, &with).await;
-            }
-            return fail(cell, f.message());
+        Err(why) => {
+            let back = put_back(client, network_set).await;
+            let why = std::iter::once(why)
+                .chain(back)
+                .collect::<Vec<_>>()
+                .join("; ");
+            return fail(cell.clone(), why);
         }
     };
     run.probe = (args.text || args.layout).then(|| Probe {
@@ -386,17 +442,10 @@ async fn run_cell(
             Some(f.message().lines().next().unwrap_or_default().to_string())
         }
     };
-    let back = if pinned {
-        put_back_after_a_run(client, &with).await
-    } else {
-        Ok(String::new())
-    };
-    let failed = match (failed, back) {
-        (f, Ok(_)) => f,
-        (f, Err(why)) => Some(format!(
-            "{}{why}",
-            f.map(|f| format!("{f}; ")).unwrap_or_default()
-        )),
+    let back = put_back(client, true).await;
+    let failed = match (failed, back.is_empty()) {
+        (f, true) => f,
+        (f, false) => Some(f.into_iter().chain(back).collect::<Vec<_>>().join("; ")),
     };
     let seen = run
         .probe
@@ -947,6 +996,7 @@ mod tests {
                 pairs: Vec::new(),
                 locale: None,
                 persona: None,
+                network: None,
             };
             let outcome = Outcome {
                 cell,
@@ -987,6 +1037,7 @@ mod tests {
             pairs: Vec::new(),
             locale: None,
             persona: None,
+            network: None,
         };
         let outcome = Outcome {
             cell: cell.clone(),

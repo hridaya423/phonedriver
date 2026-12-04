@@ -1,0 +1,321 @@
+#![cfg(feature = "android")]
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use phonedriver::daemon::DeviceSource;
+use phonedriver::daemon::android::AdbSource;
+use phonedriver_android::adb::Adb;
+use phonedriver_core::error::Error;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+
+type Serials = Arc<Mutex<Vec<String>>>;
+
+fn listing(serials: &Serials) -> String {
+    serials
+        .lock()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            format!(
+                "{s}          device product:sdk model:sdk_gphone64 device:emu64xa transport_id:{}\n",
+                i + 5
+            )
+        })
+        .collect()
+}
+
+async fn send_packet(s: &mut TcpStream, id: u8, data: &[u8]) {
+    let mut m = vec![id];
+    m.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    m.extend_from_slice(data);
+    s.write_all(&m).await.unwrap();
+}
+
+/// An adb server whose emulators are `serials`, each of the AVD `Pixel_Fake` and booted; `track-devices` sends the list
+/// again whenever it changes.
+async fn adb_server(serials: Serials) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        loop {
+            let (s, _) = listener.accept().await.unwrap();
+            tokio::spawn(serve(s, serials.clone()));
+        }
+    });
+    addr
+}
+
+async fn serve(mut s: TcpStream, serials: Serials) {
+    loop {
+        let mut len = [0u8; 4];
+        if s.read_exact(&mut len).await.is_err() {
+            return;
+        }
+        let n = usize::from_str_radix(std::str::from_utf8(&len).unwrap(), 16).unwrap();
+        let mut buf = vec![0u8; n];
+        s.read_exact(&mut buf).await.unwrap();
+        let req = String::from_utf8(buf).unwrap();
+        match req.as_str() {
+            "host:devices-l" => {
+                let list = listing(&serials);
+                let _ = s
+                    .write_all(format!("OKAY{:04x}{list}", list.len()).as_bytes())
+                    .await;
+            }
+            "host:track-devices-l" => {
+                let _ = s.write_all(b"OKAY").await;
+                let mut sent = None;
+                loop {
+                    let list = listing(&serials);
+                    if sent.as_ref() != Some(&list) {
+                        let framed = format!("{:04x}{list}", list.len());
+                        if s.write_all(framed.as_bytes()).await.is_err() {
+                            return;
+                        }
+                        sent = Some(list);
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+            r if r.starts_with("host:transport:") => {
+                let _ = s.write_all(b"OKAY").await;
+            }
+            r if r.starts_with("shell,v2,raw:") => {
+                let answer: &[u8] = match r.trim_start_matches("shell,v2,raw:") {
+                    "getprop ro.boot.qemu.avd_name" => b"Pixel_Fake\n",
+                    "getprop sys.boot_completed" => b"1\n",
+                    "cat /proc/sys/kernel/random/boot_id" => b"b00t\n",
+                    "getprop ro.serialno" => b"EMULATOR37X0\n",
+                    _ => b"",
+                };
+                let _ = s.write_all(b"OKAY").await;
+                if answer.is_empty() {
+                    send_packet(&mut s, 3, &[1]).await;
+                } else {
+                    send_packet(&mut s, 1, answer).await;
+                    send_packet(&mut s, 3, &[0]).await;
+                }
+                return;
+            }
+            _ => return,
+        }
+    }
+}
+
+/// An `emulator` program that writes the arguments of each start as a line of `args.txt` and stays up.
+fn fake_emulator(dir: &std::path::Path) -> std::path::PathBuf {
+    let args = dir.join("args.txt");
+    if cfg!(windows) {
+        let program = dir.join("emulator.cmd");
+        std::fs::write(
+            &program,
+            format!(
+                "@echo %* >> \"{}\"\r\n@ping -n 30 127.0.0.1 > nul\r\n",
+                args.display()
+            ),
+        )
+        .unwrap();
+        program
+    } else {
+        let program = dir.join("emulator");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> '{}'\nexec sleep 30\n",
+                args.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        program
+    }
+}
+
+/// Each start the fake emulator logs comes up in adb as `emulator-<its -port>`, as a real one does once it booted.
+fn boots(dir: &std::path::Path, serials: Serials) {
+    let args = dir.join("args.txt");
+    tokio::spawn(async move {
+        let mut seen = 0;
+        loop {
+            let lines: Vec<String> = std::fs::read_to_string(&args)
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_string)
+                .collect();
+            for line in &lines[seen.min(lines.len())..] {
+                let mut words = line.split_whitespace();
+                if let Some(port) = words.by_ref().skip_while(|w| *w != "-port").nth(1) {
+                    serials.lock().unwrap().push(format!("emulator-{port}"));
+                }
+            }
+            seen = lines.len();
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+}
+
+fn avd_home(dir: &std::path::Path, names: &[&str]) -> std::path::PathBuf {
+    let home = dir.join("avd");
+    std::fs::create_dir_all(&home).unwrap();
+    for name in names {
+        std::fs::write(
+            home.join(format!("{name}.ini")),
+            format!("path=/x/{name}.avd\ntarget=android-37.0\n"),
+        )
+        .unwrap();
+    }
+    home
+}
+
+/// A console on `port` that answers `kill` as an emulator does and takes the emulator out of adb's list.
+async fn console(port: u16, serials: Serials) -> tokio::task::JoinHandle<Vec<String>> {
+    let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (read, mut write) = stream.into_split();
+        write
+            .write_all(b"Android Console: type 'help' for a list of commands\r\nOK\r\n")
+            .await
+            .unwrap();
+        let mut lines = BufReader::new(read).lines();
+        let mut got = Vec::new();
+        while let Ok(Some(line)) = lines.next_line().await {
+            got.push(line.clone());
+            if line == "kill" {
+                let _ = write.write_all(b"OK: killing emulator, bye bye\r\n").await;
+                serials
+                    .lock()
+                    .unwrap()
+                    .retain(|s| *s != format!("emulator-{port}"));
+                break;
+            }
+            let _ = write.write_all(b"OK\r\n").await;
+        }
+        got
+    })
+}
+
+/// A fork of an emulator is the same AVD started `-read-only` on a console port of its own, so it never writes the
+/// AVD's disks or snapshots, and `unfork` stops it through its console (decision D1140).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fork_of_an_emulator_starts_its_avd_read_only_on_ports_of_its_own_and_unfork_stops_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let serials: Serials = Arc::new(Mutex::new(vec!["emulator-5554".into()]));
+    let addr = adb_server(serials.clone()).await;
+    boots(dir.path(), serials.clone());
+    let source = AdbSource::new(Adb::local(&addr, "adb"))
+        .with_avd_home(avd_home(dir.path(), &["Pixel_Fake"]))
+        .with_emulator(fake_emulator(dir.path()));
+    let names = [
+        "Pixel_Fake (fork 1)".to_string(),
+        "Pixel_Fake (fork 2)".to_string(),
+    ];
+    let made = source
+        .fork("android:emulator-5554", &names, false)
+        .await
+        .unwrap();
+    let args = std::fs::read_to_string(dir.path().join("args.txt")).unwrap();
+    let lines: Vec<&str> = args.lines().collect();
+    assert_eq!(lines.len(), 2, "{args}");
+    let mut ports = Vec::new();
+    for line in &lines {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let after = |flag: &str| words[words.iter().position(|w| *w == flag).unwrap() + 1];
+        assert_eq!(after("-avd"), "Pixel_Fake", "{line}");
+        assert!(words.contains(&"-read-only"), "{line}");
+        assert!(words.contains(&"-no-snapshot-save"), "{line}");
+        let port: u16 = after("-port").parse().unwrap();
+        assert!(port.is_multiple_of(2) && port != 5554, "{line}");
+        ports.push(port);
+    }
+    ports.sort();
+    assert_ne!(ports[0], ports[1], "{args}");
+    let ids: Vec<(String, String)> = made
+        .devices
+        .iter()
+        .map(|d| (d.id.clone(), d.model.clone()))
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            (format!("android:emulator-{}", ports[0]), names[0].clone()),
+            (format!("android:emulator-{}", ports[1]), names[1].clone()),
+        ],
+        "the copies come back in the order of their ports, each with its name"
+    );
+    for port in ports {
+        let said = console(port, serials.clone()).await;
+        source
+            .unfork(&format!("android:emulator-{port}"))
+            .await
+            .unwrap();
+        assert_eq!(said.await.unwrap().last().map(String::as_str), Some("kill"));
+    }
+    assert_eq!(*serials.lock().unwrap(), ["emulator-5554"]);
+}
+
+/// A phone is not copied, and an emulator whose AVD is not on this computer or an `emulator` program that is missing
+/// is refused with what to do, before anything starts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_an_unknown_avd_and_a_missing_emulator_program_are_refused_before_anything_starts()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let serials: Serials = Arc::new(Mutex::new(vec![
+        "emulator-5554".into(),
+        "R5CT10ABCDE".into(),
+    ]));
+    let addr = adb_server(serials.clone()).await;
+    let program = fake_emulator(dir.path());
+    let refused = |e: Error| match e {
+        Error::Refused { detail } => detail,
+        other => panic!("{other:?}"),
+    };
+    let name = ["copy".to_string()];
+    let source = AdbSource::new(Adb::local(&addr, "adb"))
+        .with_avd_home(avd_home(dir.path(), &["Pixel_Fake"]))
+        .with_emulator(program.clone());
+    let said = refused(
+        source
+            .fork("android:R5CT10ABCDE", &name, false)
+            .await
+            .err()
+            .expect("refused"),
+    );
+    assert!(said.contains("R5CT10ABCDE is a phone"), "{said}");
+    let other = dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let elsewhere = AdbSource::new(Adb::local(&addr, "adb"))
+        .with_avd_home(other.clone())
+        .with_emulator(program);
+    let said = refused(
+        elsewhere
+            .fork("android:emulator-5554", &name, false)
+            .await
+            .err()
+            .expect("refused"),
+    );
+    assert!(
+        said.contains("Pixel_Fake") && said.contains(&other.display().to_string()),
+        "{said}"
+    );
+    let missing = AdbSource::new(Adb::local(&addr, "adb"))
+        .with_avd_home(avd_home(dir.path(), &["Pixel_Fake"]))
+        .with_emulator(dir.path().join("no-emulator"));
+    let said = refused(
+        missing
+            .fork("android:emulator-5554", &name, false)
+            .await
+            .err()
+            .expect("refused"),
+    );
+    assert!(said.contains("the `emulator` program"), "{said}");
+    assert!(!dir.path().join("args.txt").exists(), "nothing started");
+    assert_eq!(*serials.lock().unwrap(), ["emulator-5554", "R5CT10ABCDE"]);
+}

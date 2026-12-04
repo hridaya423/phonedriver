@@ -300,11 +300,13 @@ pub(crate) enum SensorCommand {
         speed: Option<f64>,
     },
     /// Print the device's networks: which are up and by what (Wi-Fi, cellular, VPN), the default one, the app and
-    /// user ids a VPN carries, DNS, and always-on VPN state (Android). `sensor network offline`, `2g`, `3g` or `lte` puts
-    /// an Android emulator on that network until `sensor network clear`; `lossy` is refused (the emulator cannot lose
-    /// packets). The iOS Simulator and a phone are refused: they use the computer's or their own network.
+    /// user ids a VPN carries, DNS, and always-on VPN state (Android). `sensor network offline`, `2g`, `3g`, `lte` or
+    /// `lossy` puts an Android emulator on that network until `sensor network clear` (or `full`); `lossy` is 128 kbit/s
+    /// up, 384 down and a delay that jumps between 300 and 1500 ms, with no packet lost (the console cannot drop
+    /// them). The iOS Simulator and a phone are refused: they use the computer's or their own network.
     Network {
-        /// `offline`, `2g`, `3g`, `lte` or `lossy` to put an Android emulator on that network, `clear` to put it back.
+        /// `offline`, `2g`, `3g`, `lte` or `lossy` to put an Android emulator on that network, `clear` or `full` to put
+        /// it back.
         profile: Option<String>,
     },
 }

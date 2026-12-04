@@ -12,11 +12,12 @@ use phonedriver_android::device::AndroidDevice;
 use phonedriver_android::identity::{self, Tether, is_network};
 use phonedriver_core::device::{Capabilities, Device, DisplayMode, lane_of};
 use phonedriver_core::error::{DeviceSummary, Error};
+use phonedriver_core::render::plural;
 use tokio::sync::watch;
 
 use super::progress::after_a_second;
 use super::transports::{Link, Phones, Proof};
-use super::{Asked, Booted, DeviceSource, Listed, named, names};
+use super::{Asked, Booted, DeviceSource, Forked, Listed, named, names};
 
 type OsKey = (String, Option<u32>);
 
@@ -239,6 +240,7 @@ pub struct AdbSource {
     phones: Phones,
     avd_names: Reads,
     avd_home: Option<std::path::PathBuf>,
+    emulator: Option<std::path::PathBuf>,
 }
 
 impl AdbSource {
@@ -257,12 +259,19 @@ impl AdbSource {
             phones: Phones::default(),
             avd_names: Reads::default(),
             avd_home: None,
+            emulator: None,
         }
     }
 
     /// Reads the AVDs from `home` instead of the folder the environment names.
     pub fn with_avd_home(mut self, home: std::path::PathBuf) -> AdbSource {
         self.avd_home = Some(home);
+        self
+    }
+
+    /// Starts emulators with `program` instead of the `emulator` of the SDK the environment names.
+    pub fn with_emulator(mut self, program: std::path::PathBuf) -> AdbSource {
+        self.emulator = Some(program);
         self
     }
 
@@ -587,17 +596,64 @@ fn summary(avd: &Avd, id: String) -> DeviceSummary {
     }
 }
 
-/// The first console port from 5554 that no emulator adb knows has and that nothing listens on. An emulator takes
-/// an even port for its console and the next one for adb, and adb names it `emulator-<console port>`.
-fn free_port(devices: &[AdbDevice]) -> Option<u16> {
-    (5554..=5584u16).step_by(2).find(|port| {
-        !devices
-            .iter()
-            .any(|d| d.serial == format!("emulator-{port}"))
-            && [*port, port + 1]
+/// The first `n` console ports from 5554 that no emulator adb knows has and on which `free` says nothing listens. An
+/// emulator takes an even port for its console and the next one for adb, and adb names it `emulator-<console port>`.
+fn free_ports(devices: &[AdbDevice], n: usize, free: impl Fn(u16) -> bool) -> Vec<u16> {
+    (5554..=5584u16)
+        .step_by(2)
+        .filter(|port| {
+            !devices
                 .iter()
-                .all(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
-    })
+                .any(|d| d.serial == format!("emulator-{port}"))
+                && free(*port)
+                && free(port + 1)
+        })
+        .take(n)
+        .collect()
+}
+
+fn unbound(port: u16) -> bool {
+    std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+/// The emulator's last line with words, without its colours, and what to do when it refused a second instance of the
+/// AVD: it runs one beside another only when both were started `-read-only` (seen on emulator 36 with API 37).
+fn last_said(log: &str) -> String {
+    let mut plain = String::new();
+    let mut chars = log.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            chars.by_ref().find(|c| c.is_ascii_alphabetic());
+        } else {
+            plain.push(c);
+        }
+    }
+    let Some(last) = plain.lines().rev().map(str::trim).find(|l| !l.is_empty()) else {
+        return "it printed nothing".into();
+    };
+    let last = last.split_whitespace().collect::<Vec<_>>().join(" ");
+    if last.contains("-read-only") {
+        format!(
+            "{last} A fork runs read-only, and an emulator started without -read-only keeps every other one of its AVD off: fork the AVD while it is off (`fork avd:<name>`), or start it with PHONEDRIVER_EMULATOR_ARGS=-read-only"
+        )
+    } else {
+        last
+    }
+}
+
+/// What a fork's emulator is started with (decision D1140): `-read-only` opens the AVD's disks without writing them,
+/// so that it runs beside the AVD's own emulator and others of its forks, and `-no-snapshot-save` keeps it from saving
+/// its state into the AVD's snapshots when it stops.
+const FORK_FLAGS: [&str; 2] = ["-read-only", "-no-snapshot-save"];
+
+/// How long `unfork` waits for adb to stop listing an emulator its console was told to kill.
+const STOP_WAIT: Duration = Duration::from_secs(30);
+
+/// An emulator this daemon started, until it has booted.
+struct Starting {
+    serial: String,
+    child: std::process::Child,
+    log: std::path::PathBuf,
 }
 
 impl AdbSource {
@@ -652,17 +708,41 @@ impl AdbSource {
             .collect()
     }
 
+    /// The `emulator` program: the one given with `with_emulator`, else the SDK's.
+    fn emulator_program(&self, name: &str) -> Result<std::path::PathBuf, Error> {
+        let found = match &self.emulator {
+            Some(program) => Some(program.clone()).filter(|p| p.is_file()),
+            None => avd::emulator(&env),
+        };
+        found.ok_or_else(|| Error::Refused {
+            detail: format!(
+                "the `emulator` program that starts {name} was not found; set ANDROID_HOME to the Android SDK"
+            ),
+        })
+    }
+
     /// Starts the AVD on a port of its own, so that its serial is known, and waits until Android has booted.
     async fn start(&self, avd: &Avd) -> Result<String, Error> {
+        let emulator = self.emulator_program(&avd.name)?;
+        let port = free_ports(&self.devices().await?, 1, unbound)
+            .pop()
+            .ok_or_else(|| Error::Refused {
+                detail: "no emulator port is free (5554 to 5584)".into(),
+            })?;
+        let mut started = self.launch(avd, port, &emulator, &[])?;
+        self.booted(&avd.name, &mut started).await?;
+        Ok(started.serial)
+    }
+
+    /// Starts `emulator` for the AVD on console port `port`, with `flags` after the AVD's own.
+    fn launch(
+        &self,
+        avd: &Avd,
+        port: u16,
+        emulator: &std::path::Path,
+        flags: &[&str],
+    ) -> Result<Starting, Error> {
         let refused = |detail: String| Error::Refused { detail };
-        let name = &avd.name;
-        let emulator = avd::emulator(&env).ok_or_else(|| {
-            refused(format!(
-                "the `emulator` program that starts {name} was not found; set ANDROID_HOME to the Android SDK"
-            ))
-        })?;
-        let port = free_port(&self.devices().await?)
-            .ok_or_else(|| refused("no emulator port is free (5554 to 5584)".into()))?;
         let serial = format!("emulator-{port}");
         let home = super::socket::home();
         let feed = crate::camera::feed(&home, &serial);
@@ -672,9 +752,10 @@ impl AdbSource {
         let log = std::env::temp_dir().join(format!("phonedriver-emulator-{port}.log"));
         let out = std::fs::File::create(&log)
             .map_err(|e| refused(format!("cannot write {}: {e}", log.display())))?;
-        let mut cmd = std::process::Command::new(&emulator);
-        cmd.args(["-avd", name, "-port", &port.to_string()])
+        let mut cmd = std::process::Command::new(emulator);
+        cmd.args(["-avd", &avd.name, "-port", &port.to_string()])
             .args(["-camera-back", &format!("imagefile:{}", feed.display())])
+            .args(flags)
             .args(
                 std::env::var("PHONEDRIVER_EMULATOR_ARGS")
                     .unwrap_or_default()
@@ -687,42 +768,128 @@ impl AdbSource {
         std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut cmd, DETACHED);
-        let mut child = cmd
+        let child = cmd
             .spawn()
             .map_err(|e| refused(format!("cannot run {}: {e}", emulator.display())))?;
+        Ok(Starting { serial, child, log })
+    }
+
+    /// Waits until the emulator has booted Android, or answers why it stopped.
+    async fn booted(&self, name: &str, started: &mut Starting) -> Result<(), Error> {
+        let serial = &started.serial;
         loop {
-            if let Ok(Some(status)) = child.try_wait() {
-                let said = std::fs::read_to_string(&log).unwrap_or_default();
-                let last = said.lines().rev().find(|l| !l.trim().is_empty());
-                return Err(refused(format!(
-                    "the emulator for {name} stopped ({status}): {}",
-                    last.unwrap_or("it printed nothing")
-                )));
+            if let Ok(Some(status)) = started.child.try_wait() {
+                let said = std::fs::read_to_string(&started.log).unwrap_or_default();
+                return Err(Error::Refused {
+                    detail: format!(
+                        "the emulator for {name} stopped ({status}): {}",
+                        last_said(&said)
+                    ),
+                });
             }
             let up = self
                 .devices()
                 .await
                 .unwrap_or_default()
                 .iter()
-                .any(|d| d.serial == serial && d.state == DeviceState::Device);
+                .any(|d| d.serial == *serial && d.state == DeviceState::Device);
             if up
-                && let Ok(done) = self.adb.shell(&serial, "getprop sys.boot_completed").await
+                && let Ok(done) = self.adb.shell(serial, "getprop sys.boot_completed").await
                 && done.stdout_text().trim() == "1"
             {
                 if let Ok(boot) = self
                     .adb
-                    .shell(&serial, "cat /proc/sys/kernel/random/boot_id")
+                    .shell(serial, "cat /proc/sys/kernel/random/boot_id")
                     .await
                 {
                     let _ = std::fs::write(
-                        crate::camera::marker(&home, &serial),
+                        crate::camera::marker(&super::socket::home(), serial),
                         boot.stdout_text().trim(),
                     );
                 }
-                return Ok(serial);
+                return Ok(());
             }
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
+    }
+
+    /// Stops the emulator on `serial` through its console and waits until adb no longer lists it.
+    async fn stop(&self, serial: &str) -> Result<(), Error> {
+        let transport = |detail: String| Error::Transport { detail };
+        let port = phonedriver_android::console::port(serial)
+            .filter(|_| self.adb.is_local())
+            .ok_or_else(|| Error::Refused {
+                detail: format!(
+                    "{serial} is not an emulator on this computer, so phonedriver cannot stop it"
+                ),
+            })?;
+        let console = phonedriver_android::console::connect(&format!("127.0.0.1:{port}"))
+            .await
+            .map_err(transport)?;
+        phonedriver_android::console::kill_on(
+            console,
+            phonedriver_android::console::token().as_deref(),
+        )
+        .await
+        .map_err(transport)?;
+        let until = Instant::now() + STOP_WAIT;
+        while self.devices().await?.iter().any(|d| d.serial == serial) {
+            if Instant::now() > until {
+                return Err(transport(format!(
+                    "{serial} was told to stop and adb still lists it after {} s",
+                    STOP_WAIT.as_secs()
+                )));
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        self.avd_names.forget(serial);
+        Ok(())
+    }
+
+    /// The AVD a fork of `id` starts: the one an emulator says it runs, or the one an `avd:` id names.
+    async fn avd_of(&self, id: &str) -> Result<Avd, Error> {
+        let refused = |detail: String| Error::Refused { detail };
+        let name = match id.strip_prefix("avd:") {
+            Some(name) => name.to_string(),
+            None => {
+                let serial = serial_of(id);
+                if !serial.starts_with("emulator-") {
+                    return Err(refused(format!(
+                        "{serial} is a phone, and a phone cannot be copied: `fork` copies an Android emulator, as its AVD started read-only, or an iOS Simulator"
+                    )));
+                }
+                self.running()
+                    .await
+                    .into_iter()
+                    .find(|(s, _)| s == serial)
+                    .map(|(_, name)| name)
+                    .ok_or_else(|| {
+                        refused(format!(
+                            "{serial} did not say which AVD it runs (`getprop ro.boot.qemu.avd_name`), so it cannot be copied"
+                        ))
+                    })?
+            }
+        };
+        if !self.adb.is_local() {
+            return Err(refused(format!(
+                "{id} runs where another computer's adb server is, and a fork is started where its AVD is: run phonedriver there"
+            )));
+        }
+        let folder = self.avd_home.clone().or_else(|| avd::home(&env));
+        self.avds()
+            .into_iter()
+            .find(|a| a.name == name)
+            .ok_or_else(|| {
+                refused(match folder {
+                    Some(folder) => format!(
+                        "{id} runs the AVD {name}, which is not in {}: set ANDROID_AVD_HOME to the folder that holds {name}.ini",
+                        folder.display()
+                    ),
+                    None => format!(
+                        "{id} runs the AVD {name}, and no AVD folder was found: set ANDROID_AVD_HOME to the folder that holds {name}.ini"
+                    ),
+                })
+            })
     }
 }
 
@@ -777,6 +944,67 @@ impl DeviceSource for AdbSource {
             device: summary(avd, format!("android:{serial}")),
             already: on.is_some(),
         }))
+    }
+
+    /// Starts one emulator of the AVD of `id` for each name, read-only on ports of their own (decision D1140). `id`
+    /// keeps running: a read-only emulator needs no stop.
+    async fn fork(&self, id: &str, names: &[String], _stop: bool) -> Result<Forked, Error> {
+        let avd = self.avd_of(id).await?;
+        let emulator = self.emulator_program(&avd.name)?;
+        let ports = free_ports(&self.devices().await?, names.len(), unbound);
+        if ports.len() < names.len() {
+            return Err(Error::Refused {
+                detail: format!(
+                    "{} need a console port each, and {} of the 16 from 5554 to 5584 are free; nothing was started",
+                    plural(names.len() as u64, "fork"),
+                    ports.len()
+                ),
+            });
+        }
+        let mut started: Vec<Starting> = Vec::new();
+        let mut failed = None;
+        for port in ports {
+            match self.launch(&avd, port, &emulator, &FORK_FLAGS) {
+                Ok(s) => started.push(s),
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        if failed.is_none() {
+            for s in &mut started {
+                if let Err(e) = self.booted(&avd.name, s).await {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        if let Some(e) = failed {
+            for mut s in started {
+                if self.stop(&s.serial).await.is_err() {
+                    let _ = s.child.kill();
+                }
+            }
+            return Err(e);
+        }
+        let os = summary(&avd, String::new()).os;
+        Ok(Forked {
+            devices: started
+                .iter()
+                .zip(names)
+                .map(|(s, name)| DeviceSummary {
+                    id: format!("android:{}", s.serial),
+                    model: name.clone(),
+                    os: os.clone(),
+                })
+                .collect(),
+        })
+    }
+
+    /// Stops a fork's emulator; it leaves nothing behind, because it never wrote its AVD.
+    async fn unfork(&self, id: &str) -> Result<(), Error> {
+        self.stop(serial_of(id)).await
     }
 
     async fn list_for(&self, requested: Option<&str>) -> Result<Vec<Listed>, Error> {
@@ -1048,4 +1276,43 @@ impl AdbSource {
 fn serial_of(id: &str) -> &str {
     let device = lane_of(id).0;
     device.strip_prefix("android:").unwrap_or(device)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_emulators_last_line_is_said_without_its_colours_and_a_refused_fork_says_what_to_do() {
+        let log = "\u{1b}[0;39mINFO         | Checking\n\u{1b}[0;39m\u{1b}[31mERROR        | Another emulator instance is running. Please close it or run all emulators with -read-only flag.\n\n\u{1b}[0;39m";
+        let said = last_said(log);
+        assert!(
+            said.starts_with("ERROR | Another emulator instance is running.")
+                && said.contains("fork the AVD while it is off"),
+            "{said}"
+        );
+        assert_eq!(last_said("\u{1b}[0;39m"), "it printed nothing");
+        assert_eq!(
+            last_said("PANIC: Missing emulator engine\n"),
+            "PANIC: Missing emulator engine"
+        );
+    }
+
+    #[test]
+    fn forks_get_console_ports_no_emulator_has_and_nothing_listens_on() {
+        let on = |serial: &str| AdbDevice {
+            serial: serial.into(),
+            state: DeviceState::Device,
+            transport_id: None,
+            model: None,
+        };
+        let devices = [on("emulator-5554"), on("emulator-5558")];
+        assert_eq!(free_ports(&devices, 3, |_| true), [5556, 5560, 5562]);
+        assert_eq!(
+            free_ports(&devices, 2, |p| !(5560..=5561).contains(&p)),
+            [5556, 5562]
+        );
+        assert_eq!(free_ports(&devices, 1, |p| p != 5557), [5560]);
+        assert_eq!(free_ports(&devices, 20, |_| true).len(), 14);
+    }
 }
