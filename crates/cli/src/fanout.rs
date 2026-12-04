@@ -72,13 +72,24 @@ pub(crate) async fn open(main: &mut Client, devices: &[Listed]) -> Result<Vec<Wo
     let orders = main.call("expect", json!({})).await?["orders"].clone();
     let mut workers = Vec::new();
     for device in devices {
-        main.call("release", json!({"device": device.name})).await?;
-        let mut client = Client::connect(format!("{}:on:{}", main.session(), device.id)).await?;
-        client.call("expect", json!({"set": orders})).await?;
-        workers.push(Worker {
-            device: device.clone(),
-            client,
-        });
+        let step: Result<Worker, Failure> = async {
+            main.call("release", json!({"device": device.name})).await?;
+            let mut client =
+                Client::connect(format!("{}:on:{}", main.session(), device.id)).await?;
+            client.call("expect", json!({"set": orders})).await?;
+            Ok(Worker {
+                device: device.clone(),
+                client,
+            })
+        }
+        .await;
+        match step {
+            Ok(w) => workers.push(w),
+            Err(e) => {
+                release(&mut workers).await;
+                return Err(e);
+            }
+        }
     }
     Ok(workers)
 }

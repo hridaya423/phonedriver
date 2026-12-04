@@ -210,6 +210,8 @@ fn pinned(fake: &FakeDevice) -> usize {
 async fn store_shots_on_two_devices_replays_at_once_each_in_its_own_session_and_sorts_the_manifest()
 {
     let (a, b) = (phone(A), phone(B));
+    a.set_hardware_serial("EMULATOR37X2X13X0");
+    b.set_hardware_serial("EMULATOR37X2X13X0");
     let meet = Arc::new(Meet::default());
     for d in [&a, &b] {
         let meet = meet.clone();

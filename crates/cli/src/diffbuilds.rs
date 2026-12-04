@@ -780,7 +780,13 @@ async fn alike(main: &mut Client, workers: &mut [Worker]) -> Result<(), Failure>
             .flatten()
             .find(|d| d["id"] == worker.device.id)
             .and_then(|d| d["os"].as_str())
-            .unwrap_or("an unnamed system")
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                refused(format!(
+                    "{} did not report its OS version, so `--on` cannot verify it is alike",
+                    worker.device.id
+                ))
+            })?
             .to_string();
         let with = worker.with();
         let shot = worker
@@ -827,14 +833,11 @@ async fn on_several(
     app: &str,
     devices: &[Listed],
 ) -> Result<Made, Failure> {
-    let mut workers = fanout::open(main, devices).await?;
+    let used = devices.len().min(args.runs as usize);
+    let mut workers = fanout::open(main, &devices[..used]).await?;
     if let Err(failure) = alike(main, &mut workers).await {
         fanout::release(&mut workers).await;
         return Err(failure);
-    }
-    let used = workers.len().min(args.runs as usize);
-    for mut idle in workers.split_off(used) {
-        idle.release().await;
     }
     let mut lines = Vec::new();
     let mut pinned = Vec::new();
@@ -1183,6 +1186,11 @@ pub async fn run(
             id,
         }]
     };
+    if let Some((host, rest)) = devices.iter().find_map(|d| of_a_host(&d.id)) {
+        return Err(refused(format!(
+            "`diff-builds` installs builds from this machine's files, so it does not reach a device of the host `{host}`: run it on `{host}` itself, with `{rest}`"
+        )));
+    }
     if let Some(d) = devices.iter().find(|d| a_phone(&d.id)) {
         return Err(refused(format!(
             "{NOT_A_PHONE}; {} is a phone or tablet",
