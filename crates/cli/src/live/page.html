@@ -1627,7 +1627,7 @@ function onEvent(e) {
       break;
     }
     case "screen": screenState(e); break;
-    case "mode": { const p = phone(e.device); p.badge.textContent = e.mode; p.badge.hidden = false; break; }
+    case "mode": screenMode(e); break;
     case "daemon_gone": setStatus("lost", "The daemon stopped"); break;
   }
 }
@@ -1697,6 +1697,12 @@ function screenState(e) {
   p.waitText.textContent = e.state === "error" ? e.message : "The screen stopped";
   p.show.hidden = false;
 }
+function screenMode(e) {
+  const sc = screens.get(e.no);
+  if (!sc || sc.p !== phone(e.device)) return;
+  sc.p.badge.textContent = e.mode;
+  sc.p.badge.hidden = false;
+}
 function codecOf(unit) {
   for (let i = 0; i + 4 < unit.length; i++) {
     if (unit[i] === 0 && unit[i + 1] === 0 && (unit[i + 2] === 1 || (unit[i + 2] === 0 && unit[i + 3] === 1))) {
@@ -1726,7 +1732,12 @@ function drawn(sc, frame) {
   sc.p.canvas.getContext("2d").drawImage(frame, 0, 0);
 }
 const KEYFRAME_EVERY_MS = 2000;
-const QUEUE_MAX = 4;
+/* A view starts with the units since the last keyframe, up to the agent's 10 s of them, sent at once: the decoder's
+   queue grows while it catches up, and that is not lag. The catch-up ends when the queue, having grown past
+   CAUGHT_UP, drains back to it, or at the stream's next keyframe. After it, a queue past LAG_MAX drops deltas until
+   the next keyframe. Only a decoder error asks the server for one. */
+const CAUGHT_UP = 4;
+const LAG_MAX = 24;
 function askKeyframe(sc) {
   if (sc.asked) return;
   sc.asked = true;
@@ -1742,7 +1753,7 @@ function decode(sc, flags, pts, data) {
       sized(sc.p, bitmap.width, bitmap.height);
       sc.p.canvas.getContext("2d").drawImage(bitmap, 0, 0);
       bitmap.close();
-    });
+    }).catch(() => {});
     return;
   }
   if (typeof VideoDecoder === "undefined") { sc.p.waitText.textContent = "This browser cannot decode the phone's video"; return; }
@@ -1750,6 +1761,10 @@ function decode(sc, flags, pts, data) {
     if (sc.decoder && sc.decoder.state !== "closed") sc.decoder.close();
     sc.decoder = null;
     sc.config = null;
+    sc.catchingUp = true;
+    sc.grew = false;
+    sc.keys = 0;
+    sc.behind = false;
   }
   if (flags & 2) { sc.config = data; return; }
   if (!sc.decoder) {
@@ -1762,9 +1777,14 @@ function decode(sc, flags, pts, data) {
     made.configure({ codec: codecOf(sc.config), avc: { format: "annexb" }, optimizeForLatency: true });
   }
   if (sc.decoder.state !== "configured") return;
+  if (flags & 1 && ++sc.keys > 1) sc.catchingUp = false;
+  if (sc.catchingUp) {
+    if (sc.decoder.decodeQueueSize > CAUGHT_UP) sc.grew = true;
+    else if (sc.grew) sc.catchingUp = false;
+  }
   if (flags & 1) sc.behind = sc.asked = false;
   else if (sc.behind) return;
-  else if (sc.decoder.decodeQueueSize > QUEUE_MAX) { sc.behind = true; askKeyframe(sc); return; }
+  else if (!sc.catchingUp && sc.decoder.decodeQueueSize > LAG_MAX) { sc.behind = true; return; }
   let chunk = data;
   if (flags & 1) {
     chunk = new Uint8Array(sc.config.length + data.length);

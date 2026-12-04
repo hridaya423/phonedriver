@@ -834,6 +834,43 @@ async fn a_page_that_asks_for_a_keyframe_gets_the_screen_started_again() {
     assert_ne!(next_screen(&mut stream).await, first);
 }
 
+/// A page that asks for keyframes in a loop restarts its screen at most once in two seconds: each restart replays the
+/// units since the last keyframe (decision D1178).
+#[tokio::test(flavor = "multi_thread")]
+async fn keyframes_asked_in_a_loop_restart_the_screen_once() {
+    let fake = busy_stream();
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let addr = page(s.path.clone()).await;
+    let mut stream = upgraded(addr, &token(addr).await).await;
+    view(&mut stream).await;
+    let mut starts = 0;
+    let mut until = tokio::time::Instant::now() + Duration::from_secs(10);
+    for asked in 0..=5 {
+        while let Ok((opcode, body)) = tokio::time::timeout_at(until, any_frame(&mut stream)).await
+        {
+            let told = said(opcode, &body);
+            if told["kind"] == "screen" && told["state"] == "streaming" {
+                starts += 1;
+                if asked == 0 {
+                    break;
+                }
+            }
+        }
+        if asked == 5 {
+            break;
+        }
+        stream
+            .write_all(&masked_text(
+                &json!({"op": "keyframe", "device": "fake:1"}).to_string(),
+            ))
+            .await
+            .unwrap();
+        until = tokio::time::Instant::now() + Duration::from_millis(300);
+    }
+    assert_eq!(starts, 2, "the first view and one restart");
+}
+
 fn live_on(home: &std::path::Path, socket: &std::path::Path, port: u16) -> String {
     use std::io::BufRead;
     let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("phonedriver"))

@@ -244,6 +244,30 @@ fn channel(
     })
 }
 
+/// `channel`'s pick, with a VM file `auto` found in the folder asked first: one left by a `flutter run` that ended
+/// turns hot reload off with a note, and `dev` builds or installs as it would without one.
+async fn answering(
+    hot: HotReload,
+    vm: Option<&str>,
+    picked: (Option<Channel>, Option<String>),
+) -> (Option<Channel>, Option<String>) {
+    let Some(found @ Channel::Flutter(_)) = picked.0.as_ref().filter(|_| vm.is_none()) else {
+        return picked;
+    };
+    if !matches!(hot, HotReload::Auto) {
+        return picked;
+    }
+    match reload(found, "", true).await {
+        Reloaded::Unavailable(why) => (
+            None,
+            Some(format!(
+                "hot reload off: {VM_FILE} is from a `flutter run` that does not answer ({why}); run `flutter run --vmservice-out-file={VM_FILE}`, then start `dev` again"
+            )),
+        ),
+        _ => picked,
+    }
+}
+
 /// How a try at reloading ended (decision D1136).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Reloaded {
@@ -633,44 +657,138 @@ async fn settled<T: PartialEq>(
 /// cannot be set up, a look every `SOURCES_POLL` (decision D1180).
 enum Watch {
     System {
-        _watcher: notify::RecommendedWatcher,
+        watcher: notify::RecommendedWatcher,
         changes: tokio::sync::mpsc::Receiver<()>,
+        made: std::sync::mpsc::Receiver<PathBuf>,
+        /// The folders watched without what is under them.
+        alone: std::collections::HashSet<PathBuf>,
     },
     Polled,
 }
 
-/// Whether a report of the system's is a change to a file of the project: reading one, and git's own folder, are not.
-fn is_change(event: &notify::Event) -> bool {
+/// Folders of dependencies, builds and tools' state: not watched, and a change in them is not a person's save. The
+/// builds `dev` starts write to them, and watching a project's `node_modules` takes an inotify watch per folder.
+const UNWATCHED: [&str; 8] = [
+    ".git",
+    "node_modules",
+    "target",
+    "build",
+    ".dart_tool",
+    "Pods",
+    ".gradle",
+    "DerivedData",
+];
+
+fn unwatched(name: &std::ffi::OsStr) -> bool {
+    UNWATCHED.iter().any(|u| name == *u)
+}
+
+/// Whether a report of the system's is a change to a file of the project under `root`: reading one, and a change
+/// under an `UNWATCHED` folder of the project, are not.
+fn is_change(root: &Path, event: &notify::Event) -> bool {
     !matches!(event.kind, notify::EventKind::Access(_))
         && (event.paths.is_empty()
-            || event
-                .paths
-                .iter()
-                .any(|p| !p.components().any(|c| c.as_os_str() == ".git")))
+            || event.paths.iter().any(|p| match p.strip_prefix(root) {
+                Ok(inside) => !inside.components().any(|c| unwatched(c.as_os_str())),
+                Err(_) => true,
+            }))
+}
+
+/// The folders to watch so that every folder under `root` is covered but the `UNWATCHED` ones: a tree with none of
+/// them in it is one recursive watch, and a folder with one is watched alone and its other folders on their own.
+fn watch_plan(root: &Path) -> Vec<(PathBuf, notify::RecursiveMode)> {
+    use notify::RecursiveMode::{NonRecursive, Recursive};
+    fn visit(dir: &Path, out: &mut Vec<(PathBuf, notify::RecursiveMode)>) -> bool {
+        let mut clean = true;
+        let mut under = Vec::new();
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            if unwatched(&entry.file_name()) {
+                clean = false;
+                continue;
+            }
+            let mut inside = Vec::new();
+            if visit(&entry.path(), &mut inside) {
+                under.push((entry.path(), Recursive));
+            } else {
+                clean = false;
+                under.extend(inside);
+            }
+        }
+        if !clean {
+            out.push((dir.to_path_buf(), NonRecursive));
+            out.extend(under);
+        }
+        clean
+    }
+    let mut out = Vec::new();
+    match visit(root, &mut out) {
+        true => vec![(root.to_path_buf(), Recursive)],
+        false => out,
+    }
 }
 
 impl Watch {
-    fn of(folder: &Path) -> Watch {
+    /// Sets up the watch of `folder`. It lists the folder's tree, so it runs off the async threads.
+    async fn of(folder: &Path) -> Watch {
+        let root = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
+        tokio::task::spawn_blocking(move || Watch::set_up(root))
+            .await
+            .unwrap_or(Watch::Polled)
+    }
+
+    fn set_up(root: PathBuf) -> Watch {
         use notify::Watcher;
         let (tx, changes) = tokio::sync::mpsc::channel(1);
-        let made = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            if event.map_or(true, |e| is_change(&e)) {
+        let (new_folder, made) = std::sync::mpsc::channel();
+        let inside = root.clone();
+        let watching = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            let Ok(event) = event else {
                 let _ = tx.try_send(());
+                return;
+            };
+            if !is_change(&inside, &event) {
+                return;
             }
-        })
-        .and_then(|mut watcher| {
-            watcher.watch(folder, notify::RecursiveMode::Recursive)?;
+            if matches!(event.kind, notify::EventKind::Create(_)) {
+                for path in &event.paths {
+                    let _ = new_folder.send(path.clone());
+                }
+            }
+            let _ = tx.try_send(());
+        });
+        let plan = watch_plan(&root);
+        let alone = plan
+            .iter()
+            .filter(|(_, mode)| *mode == notify::RecursiveMode::NonRecursive)
+            .map(|(path, _)| path.clone())
+            .collect();
+        let watching = watching.and_then(|mut watcher| {
+            let plan = plan
+                .into_iter()
+                .map(|(path, mode)| match mode {
+                    notify::RecursiveMode::Recursive => notify::PathOp::watch_recursive(path),
+                    notify::RecursiveMode::NonRecursive => {
+                        notify::PathOp::watch_non_recursive(path)
+                    }
+                })
+                .collect();
+            watcher.update_paths(plan).map_err(notify::Error::from)?;
             Ok(watcher)
         });
-        match made {
+        match watching {
             Ok(watcher) => Watch::System {
-                _watcher: watcher,
+                watcher,
                 changes,
+                made,
+                alone,
             },
             Err(e) => {
                 eprintln!(
                     "cannot watch {} for changes ({e}): looking at it every {} ms instead",
-                    folder.display(),
+                    root.display(),
                     SOURCES_POLL.as_millis()
                 );
                 Watch::Polled
@@ -678,15 +796,29 @@ impl Watch {
         }
     }
 
-    /// Returns when the folder is worth listing again.
+    /// Returns when the folder is worth listing again. A folder made since is watched from then on: one made in a
+    /// folder watched alone is not covered by any watch yet.
     async fn changed(&mut self) {
         let heard = match self {
             Watch::System { changes, .. } => changes.recv().await.is_some(),
             Watch::Polled => false,
         };
         tokio::time::sleep(SOURCES_POLL).await;
-        if heard && let Watch::System { changes, .. } = self {
+        if heard
+            && let Watch::System {
+                changes,
+                watcher,
+                made,
+                alone,
+            } = self
+        {
             while changes.try_recv().is_ok() {}
+            use notify::Watcher;
+            for path in made.try_iter() {
+                if path.parent().is_some_and(|p| alone.contains(p)) && path.is_dir() {
+                    let _ = watcher.watch(&path, notify::RecursiveMode::Recursive);
+                }
+            }
         }
     }
 }
@@ -1204,13 +1336,14 @@ impl Dev {
             self.once,
         )
         .map_err(Failure::Local)?;
+        let (hot, note) = answering(self.hot_reload, self.vm_service.as_deref(), (hot, note)).await;
         let reads_sources = !self.build.is_empty() || hot.is_some();
         let by = match reads_sources {
             false => Lister::Walk,
             true => Lister::of(&folder),
         };
         let mut watch = match reads_sources && !self.once {
-            true => Watch::of(&folder),
+            true => Watch::of(&folder).await,
             false => Watch::Polled,
         };
         let baseline = match reads_sources {
@@ -2064,6 +2197,92 @@ mod tests {
             assert_eq!(note, None);
         }
         assert_eq!(pick(HotReload::Auto, None, true).unwrap(), (None, None));
+    }
+
+    #[tokio::test]
+    async fn a_vm_file_nothing_answers_at_turns_hot_reload_off_with_a_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("pubspec.yaml"), "  sdk: flutter\n").unwrap();
+        std::fs::create_dir_all(root.join(".dart_tool")).unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        std::fs::write(
+            root.join(VM_FILE),
+            format!("ws://127.0.0.1:{port}/c0de=/ws"),
+        )
+        .unwrap();
+        let picked = channel(HotReload::Auto, None, 8081, root, false).unwrap();
+        assert!(matches!(picked.0, Some(Channel::Flutter(_))));
+        let (hot, note) = answering(HotReload::Auto, None, picked).await;
+        assert_eq!(hot, None);
+        let note = note.unwrap();
+        assert!(
+            note.contains("hot reload off") && note.contains(VM_FILE) && !note.contains("c0de"),
+            "{note}"
+        );
+        let asked = channel(HotReload::Flutter, None, 8081, root, false).unwrap();
+        assert!(
+            matches!(
+                answering(HotReload::Flutter, None, asked).await.0,
+                Some(Channel::Flutter(_))
+            ),
+            "--hot-reload flutter keeps the file it was pointed at"
+        );
+    }
+
+    #[test]
+    fn heavy_folders_are_not_watched_and_an_ancestor_s_name_does_not_matter() {
+        use notify::RecursiveMode::{NonRecursive, Recursive};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("build").join("app");
+        for d in [
+            "lib/src",
+            "node_modules/x/y",
+            "android/app/build/out",
+            "android/app/src/main",
+            "ios/Pods/A",
+            "ios/Runner",
+            ".git/objects",
+        ] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let mut plan = watch_plan(&root);
+        plan.sort_by(|a, b| a.0.cmp(&b.0));
+        let expected = vec![
+            (root.clone(), NonRecursive),
+            (root.join("android"), NonRecursive),
+            (root.join("android/app"), NonRecursive),
+            (root.join("android/app/src"), Recursive),
+            (root.join("ios"), NonRecursive),
+            (root.join("ios/Runner"), Recursive),
+            (root.join("lib"), Recursive),
+        ];
+        let mut expected = expected;
+        expected.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(plan, expected);
+        let clean = dir.path().join("clean");
+        std::fs::create_dir_all(clean.join("src")).unwrap();
+        assert_eq!(watch_plan(&clean), vec![(clean.clone(), Recursive)]);
+        let event = |path: PathBuf| {
+            notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Any))
+                .add_path(path)
+        };
+        assert!(is_change(&root, &event(root.join("lib/main.dart"))));
+        assert!(!is_change(&root, &event(root.join("node_modules/x/i.js"))));
+        assert!(!is_change(
+            &root,
+            &event(root.join("android/app/build/a.apk"))
+        ));
+        assert!(!is_change(&root, &event(root.join(".git/index"))));
+        assert!(!is_change(
+            &root,
+            &notify::Event::new(notify::EventKind::Access(notify::event::AccessKind::Any))
+                .add_path(root.join("lib/main.dart"))
+        ));
     }
 
     #[test]

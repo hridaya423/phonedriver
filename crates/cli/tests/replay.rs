@@ -4352,3 +4352,37 @@ async fn bug_writes_the_kept_video_as_a_file_of_its_own_when_asked() {
     let raw = std::fs::read(away.path().join("seen.h264")).unwrap();
     assert!(raw.starts_with(&[0, 0, 0, 1]), "Annex B");
 }
+
+/// `bug --video` on a device that kept no video still writes the report, but says why there is no video and exits 1:
+/// the person asked for the file (decision D1180).
+#[tokio::test(flavor = "multi_thread")]
+async fn bug_video_with_no_video_kept_writes_the_report_and_fails() {
+    let fake = Arc::new(FakeDevice::new(vec![field("")]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake).await;
+    let (ok, shown) = run(&home, &socket, &["snapshot"]).await;
+    assert!(ok, "{shown}");
+    let away = tempfile::tempdir().unwrap();
+    let (ok, shown) = run_in(
+        away.path(),
+        &home,
+        &socket,
+        &["--json", "bug", "--video", "none.mp4"],
+    )
+    .await;
+    assert!(!ok, "{shown}");
+    let said: Value = serde_json::from_str(shown.trim()).unwrap();
+    assert!(
+        said["video_error"]
+            .as_str()
+            .is_some_and(|w| w.contains("none.mp4") && w.contains("no video was kept")),
+        "{said}"
+    );
+    assert_eq!(said["video_path"], Value::Null, "{said}");
+    assert!(
+        away.path().join(said["path"].as_str().unwrap()).is_file(),
+        "{said}"
+    );
+    assert!(!away.path().join("none.mp4").exists());
+    let (ok, shown) = run_in(away.path(), &home, &socket, &["bug", "--video", "none.mp4"]).await;
+    assert!(!ok && shown.contains("no none.mp4 was written"), "{shown}");
+}

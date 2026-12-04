@@ -298,13 +298,18 @@ pub(super) async fn scenes_verb(
                     d["device"].as_str().unwrap_or("the device")
                 )));
             }
-            let saved = video.as_ref().map(|path| {
-                save_video(path, &d["video"])
-                    .map(|took| format!("video {} ({took})", path.display()))
-                    .unwrap_or_else(|why| format!("no {} was written: {why}", path.display()))
-            });
-            let video_path =
-                video.filter(|_| saved.as_ref().is_some_and(|s| s.starts_with("video ")));
+            let written = video.as_ref().map(|path| save_video(path, &d["video"]));
+            let (saved, video_error) = match (&video, &written) {
+                (Some(path), Some(Ok(took))) => {
+                    (Some(format!("video {} ({took})", path.display())), None)
+                }
+                (Some(path), Some(Err(why))) => {
+                    let why = format!("no {} was written: {why}", path.display());
+                    (Some(why.clone()), Some(why))
+                }
+                _ => (None, None),
+            };
+            let video_path = video.filter(|_| matches!(written, Some(Ok(_))));
             let (mut steps, mut from_launch) = crate::why::replay_steps(&d);
             let all = steps.len();
             if let Some(n) = last.filter(|n| *n < all) {
@@ -372,18 +377,27 @@ pub(super) async fn scenes_verb(
             crate::bug::add_now(&mut d, &extra, shot.as_deref());
             let bytes = crate::why::write(&page, &d)
                 .map_err(|e| Failure::Local(format!("cannot write {}: {e}", page.display())))?;
-            if g.json {
-                return Ok(json!({"path": page, "steps_path": file, "steps": steps.len(),
-                    "bytes": bytes, "seconds": crate::why::span_s(&d),
-                    "calls": d["calls"].as_array().map_or(0, Vec::len), "crashes": crate::why::crashes(&d),
-                    "video": !d["video"].is_null(), "video_path": video_path})
-                .to_string());
+            let told = match g.json {
+                true => {
+                    let mut told = json!({"path": page, "steps_path": file, "steps": steps.len(),
+                        "bytes": bytes, "seconds": crate::why::span_s(&d),
+                        "calls": d["calls"].as_array().map_or(0, Vec::len), "crashes": crate::why::crashes(&d),
+                        "video": !d["video"].is_null(), "video_path": video_path});
+                    if let Some(why) = &video_error {
+                        told["video_error"] = json!(why);
+                    }
+                    told.to_string()
+                }
+                false => format!(
+                    "{}{} · nothing was sent anywhere",
+                    crate::why::wrote(&page, file.as_deref(), &d, bytes),
+                    saved.map(|s| format!(" · {s}")).unwrap_or_default()
+                ),
+            };
+            match video_error {
+                Some(_) => Err(Failure::Report(told)),
+                None => Ok(told),
             }
-            let saved = saved.map(|s| format!(" · {s}")).unwrap_or_default();
-            Ok(format!(
-                "{}{saved} · nothing was sent anywhere",
-                crate::why::wrote(&page, file.as_deref(), &d, bytes)
-            ))
         }
         _ => unreachable!("execute_verb sends only scenes verbs here"),
     }
@@ -427,7 +441,7 @@ fn save_video(path: &std::path::Path, video: &Value) -> Result<String, String> {
     let took = format!(
         "{} pictures over {:.1} s",
         units.len(),
-        (at(units[units.len() - 1]) - at(units[0])) as f64 / 1000.0
+        at(units[units.len() - 1]).saturating_sub(at(units[0])) as f64 / 1000.0
     );
     let cannot = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
     if raw_stream(path) == Some(true) {
@@ -459,9 +473,9 @@ fn save_video(path: &std::path::Path, video: &Value) -> Result<String, String> {
         .push(&unit(&Value::Null, true, config), 0)
         .map_err(cannot)?;
     for (i, u) in units.iter().enumerate() {
-        let lasts = units
-            .get(i + 1)
-            .map_or(LAST_PICTURE_US, |next| (at(next) - at(u)) * 1000);
+        let lasts = units.get(i + 1).map_or(LAST_PICTURE_US, |next| {
+            at(next).saturating_sub(at(u)).saturating_mul(1000)
+        });
         recording
             .push(&unit(u, false, bytes(&u["data"])), lasts)
             .map_err(cannot)?;

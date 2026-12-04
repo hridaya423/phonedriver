@@ -1619,7 +1619,7 @@ fn bounded(step: &Value, since: std::time::Instant) -> Value {
         Some("wait") => phonedriver_core::settle::Config::action()
             .timeout
             .as_millis() as u64,
-        Some("assert") => 5_000,
+        Some("assert") => crate::daemon::actor::ASSERT_WAIT.as_millis() as u64,
         _ => return params,
     };
     let spent = since.elapsed().as_millis() as u64;

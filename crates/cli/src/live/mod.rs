@@ -494,24 +494,18 @@ async fn watch(state: &State, stream: TcpStream) {
         state.socket.clone(),
         state.folder.clone(),
     );
-    let mut views: std::collections::HashMap<String, tokio::task::JoinHandle<()>> =
-        Default::default();
-    let mut numbered = 0u8;
-    let mut show = |views: &mut std::collections::HashMap<String, tokio::task::JoinHandle<()>>,
-                    device: &str,
-                    attach: bool| {
-        numbered = numbered.wrapping_add(1);
-        let screen = tokio::spawn(view(
+    let mut views = Screens::default();
+    let show = |views: &mut Screens, device: &str, attach: bool| {
+        let no = views.number();
+        let task = tokio::spawn(view(
             state.socket.clone(),
             device.to_string(),
             session.clone(),
             attach,
-            numbered,
+            no,
             out.clone(),
         ));
-        if let Some(old) = views.insert(device.to_string(), screen) {
-            old.abort();
-        }
+        views.put(device, Screen { task, no, attach });
     };
     let closing = loop {
         let frame = tokio::select! {
@@ -542,8 +536,12 @@ async fn watch(state: &State, stream: TcpStream) {
                 } else if let Some(device) = ask["device"].as_str() {
                     match ask["op"].as_str() {
                         Some("view") => show(&mut views, device, ask["attach"] == true),
-                        Some("keyframe") if views.contains_key(device) => {
-                            show(&mut views, device, false);
+                        Some("keyframe") => {
+                            if let Some(attach) =
+                                views.keyframe(device, tokio::time::Instant::now())
+                            {
+                                show(&mut views, device, attach);
+                            }
                         }
                         _ => {}
                     }
@@ -554,8 +552,8 @@ async fn watch(state: &State, stream: TcpStream) {
             Some(Ok(_)) => {}
         }
     };
-    for (_, task) in views {
-        task.abort();
+    for (_, screen) in views.shown {
+        screen.task.abort();
     }
     let ended = tokio::time::timeout(CLOSE_WAIT, async {
         let _ = control.send(closing).await;
@@ -564,6 +562,58 @@ async fn watch(state: &State, stream: TcpStream) {
     .await;
     if ended.is_err() {
         writer.abort();
+    }
+}
+
+/// Least time between two restarts of a device's screen that its page asked for with `keyframe`. Each replays the
+/// units since the last keyframe, so a page that asked in a loop would keep its decoder busy with the same seconds.
+const KEYFRAME_EVERY: Duration = Duration::from_secs(2);
+
+struct Screen {
+    task: tokio::task::JoinHandle<()>,
+    no: u8,
+    attach: bool,
+}
+
+/// The screens one page is watching, by device.
+#[derive(Default)]
+struct Screens {
+    shown: std::collections::HashMap<String, Screen>,
+    last_no: u8,
+    restarted: std::collections::HashMap<String, tokio::time::Instant>,
+}
+
+impl Screens {
+    /// The next screen number no screen of the page holds, so a frame is never taken for another device's.
+    fn number(&mut self) -> u8 {
+        let held: HashSet<u8> = self.shown.values().map(|s| s.no).collect();
+        let no = (1..=256u16)
+            .map(|k| self.last_no.wrapping_add(k as u8))
+            .find(|n| !held.contains(n))
+            .unwrap_or(self.last_no.wrapping_add(1));
+        self.last_no = no;
+        no
+    }
+
+    fn put(&mut self, device: &str, screen: Screen) {
+        if let Some(old) = self.shown.insert(device.to_string(), screen) {
+            old.task.abort();
+        }
+    }
+
+    /// Whether a `keyframe` the page asked for at `now` restarts `device`'s screen, and with what `attach`: the one
+    /// the page viewed it with, so a watcher's lease is kept. At most one restart a device each `KEYFRAME_EVERY`.
+    fn keyframe(&mut self, device: &str, now: tokio::time::Instant) -> Option<bool> {
+        let attach = self.shown.get(device)?.attach;
+        if self
+            .restarted
+            .get(device)
+            .is_some_and(|at| now.duration_since(*at) < KEYFRAME_EVERY)
+        {
+            return None;
+        }
+        self.restarted.insert(device.to_string(), now);
+        Some(attach)
     }
 }
 
@@ -797,4 +847,46 @@ async fn view(
         }
     }
     let _ = out.send(say("ended", "")).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen(no: u8, attach: bool) -> Screen {
+        Screen {
+            task: tokio::spawn(std::future::pending()),
+            no,
+            attach,
+        }
+    }
+
+    #[tokio::test]
+    async fn screen_numbers_skip_the_ones_still_held_when_they_wrap() {
+        let mut views = Screens::default();
+        let kept = views.number();
+        views.put("a", screen(kept, false));
+        for i in 0..300 {
+            let no = views.number();
+            assert_ne!(no, kept, "number {i}");
+            views.put("b", screen(no, false));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_keyframe_restarts_with_the_views_attach_at_most_once_in_two_seconds() {
+        let mut views = Screens::default();
+        let at = tokio::time::Instant::now();
+        assert_eq!(views.keyframe("a", at), None, "no screen to restart");
+        views.put("a", screen(1, true));
+        assert_eq!(views.keyframe("a", at), Some(true));
+        assert_eq!(views.keyframe("a", at + Duration::from_millis(1900)), None);
+        assert_eq!(
+            views.keyframe("a", at + KEYFRAME_EVERY),
+            Some(true),
+            "the lease the view took is asked for again"
+        );
+        views.put("b", screen(2, false));
+        assert_eq!(views.keyframe("b", at + KEYFRAME_EVERY), Some(false));
+    }
 }

@@ -162,6 +162,46 @@ async fn a_network_matrix_on_a_device_that_cannot_shape_it_is_refused_before_any
     assert_eq!(networks(&fake), [SensorOp::NetworkClear], "{said}");
 }
 
+/// Among the devices of `--on`, one whose network cannot be shaped is named and takes no run, and the others do every
+/// run (decision D1179).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_of_on_that_cannot_shape_the_network_costs_only_its_own_runs() {
+    let (shaped, fixed) = (phone(), phone());
+    fixed.fail_sensors(vec![Some(Error::Unsupported {
+        op: Op::Network,
+        reason: "a phone's network is its own",
+    })]);
+    let (home, socket) = served_from(Arc::new(Phones(vec![
+        ("fake:1", shaped.clone()),
+        ("fake:2", fixed.clone()),
+    ])))
+    .await;
+    let file = steps(home.path(), "one.steps", "One");
+    let out = home.path().join("out");
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "matrix",
+            &file,
+            "--network",
+            "3g,lte",
+            "--on",
+            "fake:2,fake:1",
+            "--out",
+            out.to_str().unwrap(),
+        ],
+    )
+    .await;
+    assert!(!ok, "{said}");
+    assert!(said.contains("2 passed, 0 failed"), "{said}");
+    assert!(
+        said.contains("fake:2 took no run: ") && said.contains("a phone's network is its own"),
+        "{said}"
+    );
+    assert_eq!(networks(&fixed), [SensorOp::NetworkClear], "{said}");
+}
+
 /// A network that was not set and then not put back says both, so the person knows the device may still be shaped.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_set_that_failed_and_a_clear_that_failed_are_both_said() {

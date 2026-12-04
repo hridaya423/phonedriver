@@ -498,8 +498,8 @@ async fn work(
     args: std::sync::Arc<Args>,
     queue: std::sync::Arc<Queue<Cell>>,
     out: PathBuf,
-) -> (Vec<(Option<String>, Outcome)>, Option<Lost>) {
-    let mut done = Vec::new();
+    done: Done,
+) -> Option<Lost> {
     let gone = |why: String, ran: bool| {
         Some(Lost {
             device: device.clone().unwrap_or_else(|| "the device".into()),
@@ -509,22 +509,27 @@ async fn work(
     };
     let mut client = match Client::connect(session).await {
         Ok(c) => c,
-        Err(f) => return (done, gone(f.message(), false)),
+        Err(f) => return gone(f.message(), false),
     };
     while let Some(cell) = queue.take() {
         let outcome = run_cell(&mut client, &device, &args, cell, &out).await;
         let failed = outcome.failed.is_some();
-        done.push((device.clone(), outcome));
+        done.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((device.clone(), outcome));
         if failed
             && !args.on.is_empty()
             && let Some(name) = &device
             && let Err(why) = answers(&mut client, name).await
         {
-            return (done, gone(why, true));
+            return gone(why, true);
         }
     }
-    (done, None)
+    None
 }
+
+/// The runs finished so far, by device, kept as each ends so a worker that stops short loses none of them.
+type Done = std::sync::Arc<std::sync::Mutex<Vec<(Option<String>, Outcome)>>>;
 
 pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String, Failure> {
     let steps = &args.file;
@@ -567,19 +572,31 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
         }
     }
     if args.axes.iter().any(|(axis, _)| *axis == NETWORK) {
-        for device in &reached {
+        let mut shaped = Vec::new();
+        for device in reached {
             let mut params = json!({"profile": "full"});
-            if let Some(d) = device {
+            if let Some(d) = &device {
                 params["device"] = json!(d);
             }
-            if let Err(f) = client.call("network", params).await {
-                return Err(Failure::Local(format!(
-                    "no run started: --network shapes an Android emulator's network, and {} said: {}",
-                    device.as_deref().unwrap_or("the device"),
-                    f.message()
-                )));
+            let Err(f) = client.call("network", params).await else {
+                shaped.push(device);
+                continue;
+            };
+            let why = format!(
+                "--network shapes an Android emulator's network, and {} said: {}",
+                device.as_deref().unwrap_or("the device"),
+                f.message()
+            );
+            match device.filter(|_| !args.on.is_empty()) {
+                Some(name) => lost.push(Lost {
+                    device: name,
+                    why,
+                    ran: false,
+                }),
+                None => return Err(Failure::Local(format!("no run started: {why}"))),
             }
         }
+        reached = shaped;
     }
     let out = args.out.clone().unwrap_or_else(|| {
         let kind = if args.personas.is_empty() {
@@ -597,25 +614,33 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
     let args = std::sync::Arc::new(args);
     let queue = std::sync::Arc::new(Queue::new(all.iter().cloned()));
     let session = client.session().to_string();
+    let done = Done::default();
     let mut set = tokio::task::JoinSet::new();
+    let mut names = std::collections::HashMap::new();
     for device in reached {
         let (args, out, session) = (args.clone(), out.clone(), session.clone());
-        set.spawn(work(session, device, args, queue.clone(), out));
+        let name = device.clone().unwrap_or_else(|| "the device".into());
+        let task = set.spawn(work(
+            session,
+            device,
+            args,
+            queue.clone(),
+            out,
+            done.clone(),
+        ));
+        names.insert(task.id(), name);
     }
-    let mut results: Vec<(Option<String>, Outcome)> = Vec::new();
     while let Some(joined) = set.join_next().await {
         match joined {
-            Ok((done, gone)) => {
-                results.extend(done);
-                lost.extend(gone);
-            }
+            Ok(gone) => lost.extend(gone),
             Err(e) => lost.push(Lost {
-                device: "a device".into(),
+                device: names.remove(&e.id()).unwrap_or_else(|| "a device".into()),
                 why: format!("its runs stopped: {e}"),
                 ran: true,
             }),
         }
     }
+    let mut results = std::mem::take(&mut *done.lock().unwrap_or_else(|e| e.into_inner()));
     for cell in &all {
         if !results.iter().any(|(_, o)| o.cell.id == cell.id) {
             results.push((

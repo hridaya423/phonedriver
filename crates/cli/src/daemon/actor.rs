@@ -565,6 +565,7 @@ mod aim;
 mod approval;
 mod appsight;
 mod assert;
+pub(crate) use assert::WAIT as ASSERT_WAIT;
 mod calls;
 mod checkpoint;
 pub mod demo;

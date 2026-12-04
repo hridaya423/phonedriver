@@ -9957,3 +9957,22 @@ All Wave 1, Wave 2A/2B, Wave 3A–3D, and Wave 4A–4D branches are merged into 
 **Looked at.** Both pages rendered in headless Chrome with made-up data: the `snapshot` badge sits bottom right of the screen; the `bug` page marks the two early calls with ∅ under the warning.
 
 **Not covered.** The rest of the workspace was not compiled or tested on macOS or Linux, so the owner-only mode of `run/live-N.key` was not checked on a Unix. No emulator, Simulator or physical device was driven: the pictures-per-second of a real Simulator, a real `flutter run` or Metro against the moved clients, and a real browser's `VideoDecoder` error were not seen. `docs/reference.md`, `SKILL.md` and `CHANGELOG.md` do not yet name `bug --video` or the new block steps.
+
+## 2026-12-04: Wave 5D review fixes (D1178-D1180 amended), branch t3/w5d-developer-ux-live-dev
+
+**Changed.**
+- B1, `live` page: a screen's first burst (the units since the last keyframe, flagged `RESET`) is never judged as lag. The catch-up ends when the decoder's queue, having grown past 4, drains back to 4, or at the next keyframe. After that, more than 24 queued drops deltas until the next keyframe and asks for nothing. Only a `VideoDecoder` error sends `keyframe`. Server: at most one restart a device every 2 s whatever the page sends (`Screens::keyframe`), and stream numbers skip the ones still held (`Screens::number`).
+- SF1: a restart reuses the `attach` the screen was viewed with.
+- SF2: pictures of a device without video come every 250 ms at most, `max(250 ms, 2 × screenshot time)` from the start of one to the next, and none is taken while 2 wait for the watcher (`picture_gap`, `PICTURES_QUEUED`).
+- SF3: under `auto`, the VM service in `.dart_tool/phonedriver.vm` is asked first; when nothing answers, hot reload is off with a note and `dev` builds or installs as without it (`answering`).
+- SF5: the watch is set up in `spawn_blocking`. `.git`, `node_modules`, `target`, `build`, `.dart_tool`, `Pods`, `.gradle` and `DerivedData` are not watched (`watch_plan`: clean trees get one recursive watch, a folder holding one of those is watched alone and its other folders on their own; a folder made later in one watched alone is added on the next change). Ignored names are matched only below the root.
+- SF6/SF7: `bug --video` that writes no file exits 1, with `video_error` under `--json`; the report is still written. The two `u64` subtractions saturate.
+- SF8: under `--on`, a device that refuses `--network` is lost, not the whole matrix. Results are kept as each run ends, and a worker that panics is named by its device.
+- Nits: `.catch` on `createImageBitmap`; `mode` counts only for the screen it names (`screenMode`); `replay` uses `assert`'s `WAIT` (`ASSERT_WAIT`).
+- The JS tests are in `packaging/test/live-screen.test.js` (the screen part of the page), not `live-page.test.js` (the connection part).
+
+**Red, then green.** `live-screen.test.js` against the old page: 4 of the 4 new tests failed; against the new page, 6 of 6 passed. win-pc with the old `live/mod.rs` and `matrix.rs`: `keyframes_asked_in_a_loop_restart_the_screen_once` failed (`left: 6, right: 2`), and `a_device_of_on_that_cannot_shape_the_network_costs_only_its_own_runs` failed (`no run started: ... fake:2 said: ...`). With the new files, both passed.
+
+**Runs.** MacBook: `cargo fmt --all --check` clean; `node --test packaging/test/*.test.*` 25 passed. win-pc: `cargo clippy --workspace --all-targets -- -D warnings` and `--no-default-features` clean; `cargo test -p phonedriver --lib` 454 passed (1 ignored); `--test all -- scenes:: matrix_conditions:: replay:: live:: dev:: bug::` 160 passed.
+
+**Not covered.** No device, Simulator or real browser `VideoDecoder` was driven. The catch-up rule was checked only against a fake decoder's queue sizes. The watch plan was unit tested on a tree; inotify watch counts on a real RN or Flutter repo were not measured.

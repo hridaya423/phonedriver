@@ -20,9 +20,11 @@ use phonedriver_core::device::DisplayMode;
 pub const RESET: u8 = 4;
 pub const KEYFRAME: u8 = 1;
 pub const CONFIG: u8 = 2;
-/// The least time from one picture of a device with no video to the next. A screenshot that takes longer is followed
-/// by the next at once, so pictures never pile up.
-const PICTURE_EVERY: Duration = Duration::from_millis(175);
+/// The least time from the start of one picture of a device with no video to the next.
+const PICTURE_EVERY: Duration = Duration::from_millis(250);
+/// Pictures sent to a watcher and not yet written. Past this none is taken: a simulator's PNG is megabytes, and a
+/// screenshot holds the simulator's lock that actions need.
+const PICTURES_QUEUED: usize = 2;
 const KEEP_ATTACHED: Duration = Duration::from_secs(60);
 const JPEG_QUALITY: Quality = Quality(60);
 
@@ -31,6 +33,12 @@ const JPEG_QUALITY: Quality = Quality(60);
 const FRAME_HEAD: usize = 9;
 /// A frame longer than this is not one of the daemon's.
 pub const FRAME_MAX: usize = 32 << 20;
+
+/// The time from the start of a picture that took `took` to the start of the next: never less than `PICTURE_EVERY`,
+/// and twice a slow screenshot's time, so the device is left idle at least as long as it was busy.
+fn picture_gap(took: Duration) -> Duration {
+    PICTURE_EVERY.max(took * 2)
+}
 
 fn flags_of(u: &VideoUnit) -> u8 {
     (if u.keyframe { KEYFRAME } else { 0 }) | (if u.config { CONFIG } else { 0 })
@@ -266,8 +274,14 @@ impl Daemon {
         loop {
             tokio::select! {
                 _ = tokio::time::sleep_until(next) => {
-                    next = tokio::time::Instant::now() + PICTURE_EVERY;
-                    if let Ok(image) = device.screenshot(JPEG_QUALITY).await {
+                    let started = tokio::time::Instant::now();
+                    if tx.max_capacity() - tx.capacity() >= PICTURES_QUEUED {
+                        next = started + PICTURE_EVERY;
+                        continue;
+                    }
+                    let image = device.screenshot(JPEG_QUALITY).await;
+                    next = started + picture_gap(started.elapsed());
+                    if let Ok(image) = image {
                         let flags = if image.format == ImageFormat::Jpeg { 8 } else { 16 };
                         let note = Note {
                             device: id.clone(),
@@ -334,5 +348,25 @@ impl Daemon {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_back_off_when_screenshots_are_slow() {
+        assert_eq!(picture_gap(Duration::from_millis(20)), PICTURE_EVERY);
+        assert_eq!(picture_gap(Duration::from_millis(125)), PICTURE_EVERY);
+        assert_eq!(
+            picture_gap(Duration::from_millis(400)),
+            Duration::from_millis(800)
+        );
+        let took = Duration::from_millis(900);
+        assert!(
+            picture_gap(took) - took >= took,
+            "the device rests as long as the screenshot took"
+        );
     }
 }

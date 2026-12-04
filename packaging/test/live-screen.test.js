@@ -87,18 +87,57 @@ test("a decoder that fails asks for the stream to start again from a keyframe", 
   assert.strictEqual(JSON.stringify(s.sent.filter((m) => m.op === "keyframe")), '[{"op":"keyframe","device":"ios:1"}]');
 });
 
-test("deltas are dropped when the decoder is behind, until the next keyframe, which is asked for once", () => {
+test("a view's catch-up burst of deltas is decoded whole and never asks for a keyframe", () => {
   const s = screen();
   s.frame(4 | 2, 0);
   s.frame(1, 0);
-  s.decoders[0].decodeQueueSize = 5;
+  for (let i = 0; i < 40; i++) {
+    s.decoders[0].decodeQueueSize = i;
+    s.frame(0, 0);
+  }
+  assert.strictEqual(s.decodes.length, 41);
+  assert.strictEqual(s.decodes.filter((t) => t === "delta").length, 40);
+  assert.strictEqual(s.sent.filter((m) => m.op === "keyframe").length, 0);
+});
+
+test("after the catch-up drains, lag drops deltas until the next keyframe without asking for one", () => {
+  const s = screen();
+  s.frame(4 | 2, 0);
+  s.frame(1, 0);
+  s.decoders[0].decodeQueueSize = 30;
   s.frame(0, 0);
+  s.decoders[0].decodeQueueSize = 2;
+  s.frame(0, 0);
+  s.decoders[0].decodeQueueSize = 25;
   s.frame(0, 0);
   s.decoders[0].decodeQueueSize = 0;
   s.frame(0, 0);
-  assert.deepStrictEqual(s.decodes, ["key"]);
-  assert.strictEqual(s.sent.filter((m) => m.op === "keyframe").length, 1);
+  assert.deepStrictEqual(s.decodes, ["key", "delta", "delta"]);
   s.frame(1, 0);
   s.frame(0, 0);
-  assert.deepStrictEqual(s.decodes, ["key", "key", "delta"]);
+  assert.deepStrictEqual(s.decodes, ["key", "delta", "delta", "key", "delta"]);
+  assert.strictEqual(s.sent.filter((m) => m.op === "keyframe").length, 0);
+});
+
+test("a mode message of a view that was replaced does not change the badge", () => {
+  const s = screen();
+  s.context.screenState({ device: s.p.id, no: 2, state: "streaming" });
+  s.context.screenMode({ device: s.p.id, no: 1, mode: "snapshot" });
+  assert.strictEqual(s.p.badge.hidden, true);
+  s.context.screenMode({ device: s.p.id, no: 2, mode: "video" });
+  assert.strictEqual(s.p.badge.textContent, "video");
+  assert.strictEqual(s.p.badge.hidden, false);
+});
+
+test("a picture that does not decode is dropped quietly", async () => {
+  const s = screen();
+  s.context.createImageBitmap = () => Promise.reject(new Error("corrupt"));
+  let unhandled = 0;
+  const count = () => unhandled++;
+  process.on("unhandledRejection", count);
+  s.frame(8, 1);
+  await turn();
+  await turn();
+  process.off("unhandledRejection", count);
+  assert.strictEqual(unhandled, 0);
 });
