@@ -1,10 +1,19 @@
 use super::*;
 
-/// A recording in progress: its file, when it began, and how many actions are in its steps file.
+/// A recording in progress: its file, when it began, how many actions are in its steps file, and the copy it is
+/// handed back as when more than the device's own file was asked for.
 pub(super) struct Taping {
     pub(super) path: PathBuf,
     pub(super) began: Instant,
     pub(super) steps: u32,
+    pub(super) copy: Option<Copied>,
+}
+
+/// A copy at a constant frame rate (decision D1126), with the screen its taps are measured on.
+pub(super) struct Copied {
+    pub(super) fps: u32,
+    pub(super) ripples: bool,
+    pub(super) screen: Size,
 }
 
 impl Taping {
@@ -399,6 +408,7 @@ impl Actor {
             self.stops.clone(),
             &self.id,
             self.inputs.clone(),
+            self.tape.clone(),
         ));
         if let Some(over) = self.source.over(&self.id) {
             self.note_the_connection(Opened {

@@ -337,6 +337,7 @@ pub fn spawn(
         leaving: None,
         names: Arc::default(),
         recording: None,
+        tape: Arc::default(),
         ended_by_release: None,
         secrets,
         ledger,
@@ -501,6 +502,8 @@ struct Actor {
     claims: Mutex<Vec<Value>>,
     names: Arc<Mutex<HashMap<String, String>>>,
     recording: Option<Taping>,
+    /// Shared with every connection of this actor, which adds the gestures it sends while a recording draws them.
+    tape: Arc<super::stop::Tape>,
     ended_by_release: Option<Value>,
     secrets: Arc<Secrets>,
     ledger: Arc<Ledger>,

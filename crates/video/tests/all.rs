@@ -1,3 +1,5 @@
+#[path = "compose.rs"]
+mod compose;
 #[path = "record.rs"]
 mod record;
 #[path = "rtp.rs"]

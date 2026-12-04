@@ -262,6 +262,9 @@ impl Stops {
     }
 }
 
+/// While a recording draws the touches it saw, each gesture sent to the device with when it was sent.
+pub type Tape = Mutex<Option<Vec<(tokio::time::Instant, Gesture)>>>;
+
 /// A device that refuses every input once its device is stopped. Reads go on, so a call that was running can still
 /// say what the screen shows. Every device of the daemon's is one, so an app's name is made safe to print here, where it
 /// comes in (decision D991).
@@ -270,6 +273,7 @@ pub struct Stoppable {
     stops: Arc<Stops>,
     id: String,
     inputs: Arc<AtomicU64>,
+    tape: Arc<Tape>,
 }
 
 impl Stoppable {
@@ -280,12 +284,14 @@ impl Stoppable {
         stops: Arc<Stops>,
         id: &str,
         inputs: Arc<AtomicU64>,
+        tape: Arc<Tape>,
     ) -> Stoppable {
         Stoppable {
             inner,
             stops,
             id: id.to_string(),
             inputs,
+            tape,
         }
     }
 
@@ -452,7 +458,15 @@ impl DeviceInput for Stoppable {
     }
     async fn gesture(&self, g: Gesture) -> Result<()> {
         self.gate()?;
-        self.inner.gesture(g).await
+        let held = || self.tape.lock().unwrap_or_else(|e| e.into_inner());
+        let taped = held()
+            .is_some()
+            .then(|| (tokio::time::Instant::now(), g.clone()));
+        self.inner.gesture(g).await?;
+        if let (Some(taped), Some(tape)) = (taped, held().as_mut()) {
+            tape.push(taped);
+        }
+        Ok(())
     }
     async fn scroll(&self, g: Gesture) -> Result<()> {
         self.gate()?;
@@ -692,9 +706,9 @@ impl DeviceEnvironment for Stoppable {
 
 #[async_trait]
 impl DeviceFiles for Stoppable {
-    async fn record_start(&self, path: &Path) -> Result<()> {
+    async fn record_start(&self, path: &Path, fps: Option<u32>) -> Result<()> {
         self.sent();
-        self.inner.record_start(path).await
+        self.inner.record_start(path, fps).await
     }
     async fn record_stop(&self) -> Result<Option<Recorded>> {
         self.sent();

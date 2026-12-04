@@ -6,8 +6,9 @@ use async_trait::async_trait;
 /// Files on the device and recordings of its screen.
 #[async_trait]
 pub trait DeviceFiles: DeviceCore {
-    /// Starts writing the screen's video to an MP4 file at `path`, from the picture now on screen.
-    async fn record_start(&self, _path: &std::path::Path) -> Result<()> {
+    /// Starts writing the screen's video to an MP4 file at `path`, from the picture now on screen. `fps` asks a device
+    /// whose encoder is held below it for that many frames a second; a device that records at its own rate ignores it.
+    async fn record_start(&self, _path: &std::path::Path, _fps: Option<u32>) -> Result<()> {
         Err(Error::Unsupported {
             op: Op::Record,
             reason: "this device has no video stream to record; Android devices and the iOS Simulator record",

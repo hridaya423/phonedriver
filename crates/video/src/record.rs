@@ -37,6 +37,8 @@ pub struct Recording {
     height: u32,
     sps: Vec<u8>,
     pps: Vec<u8>,
+    /// A `colr` box of the sample entry, as another file described its colours.
+    colour: Option<Vec<u8>>,
     samples: Vec<Sample>,
     bytes: u64,
     mdat_at: u64,
@@ -45,7 +47,7 @@ pub struct Recording {
 }
 
 /// The body of the first `kind` box among the boxes of `boxes`.
-fn child<'a>(mut boxes: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+pub(crate) fn child<'a>(mut boxes: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
     while let (Some(size), Some(name)) = (boxes.get(..4), boxes.get(4..8)) {
         let size = u32::from_be_bytes(size.try_into().ok()?) as usize;
         let body = boxes.get(8..size)?;
@@ -57,18 +59,16 @@ fn child<'a>(mut boxes: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
     None
 }
 
-fn be32(bytes: &[u8], at: usize) -> Option<u64> {
+pub(crate) fn be32(bytes: &[u8], at: usize) -> Option<u64> {
     Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as u64)
 }
 
-/// What an MP4 or QuickTime file says of its first video track: the picture's size, how many frames it holds and
-/// how long the movie runs. For a file this module did not write, such as a Simulator's own recording.
-pub fn probe(path: &Path) -> io::Result<Recorded> {
+/// The body of the file's `moov` box.
+pub(crate) fn movie_box(file: &mut File) -> io::Result<Vec<u8>> {
     let bad = |what: &str| io::Error::new(io::ErrorKind::InvalidData, what.to_string());
-    let mut file = File::open(path)?;
     let len = file.metadata()?.len();
     let mut at = 0;
-    let moov = loop {
+    loop {
         if at + 8 > len {
             return Err(bad("the file has no moov box"));
         }
@@ -91,10 +91,17 @@ pub fn probe(path: &Path) -> io::Result<Recorded> {
         if &head[4..8] == b"moov" {
             let mut body = vec![0; (size - header) as usize];
             file.read_exact(&mut body)?;
-            break body;
+            return Ok(body);
         }
         at += size;
-    };
+    }
+}
+
+/// What an MP4 or QuickTime file says of its first video track: the picture's size, how many frames it holds and
+/// how long the movie runs. For a file this module did not write, such as a Simulator's own recording.
+pub fn probe(path: &Path) -> io::Result<Recorded> {
+    let bad = |what: &str| io::Error::new(io::ErrorKind::InvalidData, what.to_string());
+    let moov = movie_box(&mut File::open(path)?)?;
     let read = || -> Option<Recorded> {
         let mvhd = child(&moov, b"mvhd")?;
         let (timescale, ticks) = match mvhd.first()? {
@@ -200,6 +207,7 @@ impl Recording {
             height,
             sps: Vec::new(),
             pps: Vec::new(),
+            colour: None,
             samples: Vec::new(),
             bytes: 0,
             mdat_at,
@@ -211,6 +219,16 @@ impl Recording {
     /// Adds one unit of the stream. A config unit sets the parameter sets; any other becomes a sample that lasts
     /// `lasts_us`, which the caller can correct with `stretch_last` once it knows when the next one came.
     pub fn push(&mut self, unit: &AccessUnit, lasts_us: u64) -> io::Result<()> {
+        self.push_ticks(unit, ticks(lasts_us))
+    }
+
+    pub(crate) fn describe_colour(&mut self, colr: Vec<u8>) {
+        self.colour = Some(colr);
+    }
+
+    /// [`Recording::push`] with the sample's length in 90 kHz ticks, for a copy whose frames last exactly as long as
+    /// each other.
+    pub(crate) fn push_ticks(&mut self, unit: &AccessUnit, lasts: u32) -> io::Result<()> {
         let mut body = Vec::with_capacity(unit.data.len() + 8);
         for nal in nal_units(&unit.data) {
             match nal[0] & 0x1f {
@@ -229,7 +247,7 @@ impl Recording {
         self.bytes += body.len() as u64;
         self.samples.push(Sample {
             size: body.len() as u32,
-            duration: ticks(lasts_us).max(1),
+            duration: lasts.max(1),
             sync: unit.keyframe,
         });
         Ok(())
@@ -372,6 +390,9 @@ impl Recording {
         avc1.extend_from_slice(&0x0018u16.to_be_bytes());
         avc1.extend_from_slice(&0xffffu16.to_be_bytes());
         avc1.extend_from_slice(&boxed(b"avcC", &avcc));
+        if let Some(colour) = &self.colour {
+            avc1.extend_from_slice(&boxed(b"colr", colour));
+        }
         let mut stsd = 1u32.to_be_bytes().to_vec();
         stsd.extend_from_slice(&boxed(b"avc1", &avc1));
 

@@ -475,6 +475,13 @@ pub(crate) struct RecordVerb {
     /// With `start`: write the video to this path on the daemon's machine instead of under its `tmp` folder.
     #[arg(short, long)]
     pub(crate) output: Option<PathBuf>,
+    /// With `start`: hand the video back at this constant frame rate, 1 to 60. Above 30 an Android device's stream
+    /// is asked for that many too.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=60))]
+    pub(crate) fps: Option<u32>,
+    /// With `start`: draw a ripple where each tap went, in a 60 fps copy unless `--fps` says otherwise.
+    #[arg(long)]
+    pub(crate) ripples: bool,
 }
 
 #[derive(Args, Clone)]
@@ -742,15 +749,14 @@ pub(crate) struct ProfileVerb {
 #[derive(Args, Clone)]
 #[group(skip)]
 pub(crate) struct BugVerb {
-    /// The folder to write; `bug-<date>-<time>` (UTC) in the current folder by default. With `--html` or `--text`,
-    /// the page (`bug-<date>-<time>.html`), whose steps file goes beside it.
+    /// The page to write, or a folder to write it in; `bug-<date>-<time>.html` (UTC) in the current folder by default.
+    /// The steps file goes beside it.
     #[arg(short, long)]
     pub(crate) output: Option<PathBuf>,
-    /// Print the report as Markdown with the steps in it, and write no folder.
+    /// Print the report as Markdown with the steps in it, and write nothing.
     #[arg(long, conflicts_with_all = ["html", "text"])]
     pub(crate) md: bool,
-    /// Write one page instead of the folder: the screen's video and each call with its reply, the screen it saw
-    /// and where it touched.
+    /// Write the page, which `bug` does without this too.
     #[arg(long, conflicts_with = "text")]
     pub(crate) html: bool,
     /// Print only the text to paste into an issue and write no page; the steps file it names is written, and

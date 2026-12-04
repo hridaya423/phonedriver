@@ -64,17 +64,20 @@
   --curve: #7d9cff; --quiet: #45d18b;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+html, body { margin: 0; }
 body {
   background: var(--paper);
   color: var(--ink);
   font: var(--t-body)/1.45 var(--font);
   -webkit-font-smoothing: antialiased;
+}
+#app {
   display: grid;
   grid-template-rows: var(--bar) auto minmax(0, 1fr) auto;
+  height: 100vh; height: 100dvh; min-height: 560px;
   overflow: hidden;
 }
-body > header { grid-row: 1; }
+#app > header { grid-row: 1; }
 #alarm { grid-row: 2; }
 main { grid-row: 3; }
 footer { grid-row: 4; }
@@ -100,7 +103,7 @@ header {
 .grow { flex: 1; }
 #copy { background: var(--ink); color: var(--paper); border-color: var(--ink); font-weight: 600; }
 #copy:hover { opacity: 0.88; }
-#copy[data-done] { background: var(--quiet); border-color: var(--quiet); color: #fff; }
+#copy[data-done], .acts button[data-done] { background: var(--quiet); border-color: var(--quiet); color: #fff; }
 
 #alarm { display: none; }
 #alarm[data-on] {
@@ -194,7 +197,7 @@ footer { border-top: 1px solid var(--line); padding: var(--s3) var(--s5) var(--s
 #play svg { width: 14px; height: 14px; }
 #track { position: relative; height: 92px; cursor: pointer; touch-action: none; user-select: none; }
 #lane { position: absolute; left: 0; right: 0; top: 20px; height: 12px; }
-#lane .call { position: absolute; top: 0; height: 12px; border-radius: 4px; background: var(--line-2); min-width: 3px; }
+#lane .call { position: absolute; top: 0; height: 12px; padding: 0; border: 0; border-radius: 4px; background: var(--line-2); min-width: 3px; }
 #lane .call.step { background: var(--ink-3); }
 #lane .call.bad { background: var(--negative); }
 #lane .call[aria-current] { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--took); }
@@ -210,14 +213,33 @@ footer { border-top: 1px solid var(--line); padding: var(--s3) var(--s5) var(--s
 .ticks span:last-child { transform: translateX(-100%); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
+header nav { display: flex; gap: var(--s4); font-size: var(--t-small); white-space: nowrap; }
+header nav a { color: var(--ink-2); text-decoration: none; }
+header nav a:hover { color: var(--ink); text-decoration: underline; }
+#lane .tap { position: absolute; top: 2px; width: 8px; height: 8px; margin-left: 2px; border-radius: 50%; border: 2px solid var(--took); background: var(--panel); }
+#more { border-top: 1px solid var(--line); }
+.part { padding: var(--s6) var(--s5); border-bottom: 1px solid var(--line); scroll-margin-top: 0; }
+.part h2 { margin: 0 0 var(--s2); font: 600 var(--t-title)/1.2 var(--display); letter-spacing: -0.015em; }
+.part p { margin: 0 0 var(--s4); color: var(--ink-3); font-size: var(--t-small); max-width: 70ch; }
+.part pre { margin: 0; padding: var(--s4); border-radius: 12px; background: var(--well); font: 12.5px/1.6 var(--mono); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.part pre .src { color: var(--took); font-weight: 600; }
+.shot { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: var(--s5); align-items: start; }
+.shot img { width: 100%; height: auto; display: block; border-radius: 18px; border: 6px solid var(--bezel); background: #000; }
+.shot.bare { display: block; }
+.acts { display: flex; gap: var(--s2); margin-bottom: var(--s3); flex-wrap: wrap; }
+
 @media (max-width: 1180px) {
   main { grid-template-columns: minmax(280px, 1fr) minmax(360px, 1.1fr); }
   #now { grid-column: 1 / 3; grid-row: 2; border-top: 1px solid var(--line); padding: var(--s5); }
   main { grid-template-rows: minmax(0, 1fr) auto; overflow: auto; }
 }
 @media (max-width: 760px) {
-  body { display: block; overflow: auto; height: auto; }
+  #app { display: block; overflow: visible; height: auto; min-height: 0; }
   header { height: var(--bar); padding: 0 var(--s4); gap: var(--s3); }
+  header nav { display: none; }
+  .shot { grid-template-columns: minmax(0, 1fr); }
+  .shot img { max-width: 280px; margin: 0 auto; }
+  .part { padding: var(--s5) var(--s4); }
   .ident { display: none; }
   #alarm[data-on] { padding: var(--s3) var(--s4); align-items: flex-start; }
   #alarm button { display: none; }
@@ -231,18 +253,21 @@ footer { border-top: 1px solid var(--line); padding: var(--s3) var(--s5) var(--s
   .step { padding: 10px var(--s4); }
   #what { font-size: 22px; }
   #lane .n:not(.bad) { display: none; }
+  .ticks span:nth-child(4) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
+<div id="app">
 <header>
   <div class="mark" aria-label="phonedriver bug">
     <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="1.5" width="8" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/></svg>
-    <span>phonedriver <span class="word">why</span></span>
+    <span>phonedriver <span class="word">bug</span></span>
   </div>
   <span class="ident" id="ident"></span>
   <span class="grow"></span>
+  <nav aria-label="In this report"><a href="#screen-now">Screen now</a><a href="#requests">Failed requests</a><a href="#replay">Replay steps</a></nav>
   <button type="button" id="copy" title="Copies the device, the app and the numbered steps as plain text">Copy bug report</button>
 </header>
 <section id="alarm" role="alert">
@@ -292,6 +317,24 @@ footer { border-top: 1px solid var(--line); padding: var(--s3) var(--s5) var(--s
     <div id="head"><span id="clock"></span></div>
   </div>
 </footer>
+</div>
+<div id="more">
+<section class="part" id="screen-now" aria-labelledby="screen-now-h">
+  <h2 id="screen-now-h">The screen now</h2>
+  <p>Read when the report was written. A line that names a file is where that element comes from in the app's code.</p>
+  <div class="shot" id="shot"><img id="shot-img" alt="Screenshot of the screen when the report was written" hidden><pre id="shot-text"></pre></div>
+</section>
+<section class="part" id="requests" aria-labelledby="requests-h">
+  <h2 id="requests-h">Requests that failed</h2>
+  <pre id="requests-text"></pre>
+</section>
+<section class="part" id="replay" aria-labelledby="replay-h">
+  <h2 id="replay-h">Replay steps</h2>
+  <p id="replay-say"></p>
+  <div class="acts"><button type="button" id="steps-copy">Copy steps</button><button type="button" id="steps-download">Download .steps</button></div>
+  <pre id="steps-text"></pre>
+</section>
+</div>
 <script id="why-data" type="application/json">/*WHY-DATA*/</script>
 <script>
 "use strict";
@@ -389,8 +432,9 @@ const x = (t) => ((t - start) / span) * 100;
 calls.forEach((c, i) => {
   const b = document.createElement("div");
   b.className = "call" + (STEPS.has(c.method) ? " step" : "") + (!c.ok || trouble(c) ? " bad" : "");
-  b.style.left = x(c.t0) + "%";
-  b.style.width = Math.max(0.15, x(c.t1) - x(c.t0)) + "%";
+  const wide = Math.max(0.15, x(c.t1) - x(c.t0));
+  b.style.left = Math.min(x(c.t0), 100 - wide) + "%";
+  b.style.width = wide + "%";
   b.title = c.what;
   $("lane").appendChild(b);
   const k = stepCalls.indexOf(c);
@@ -402,6 +446,15 @@ calls.forEach((c, i) => {
     $("lane").appendChild(m);
   }
 });
+for (const c of calls) {
+  const pts = touchesOf(c);
+  if (!pts.length || (c.path && c.path.length > 1)) continue;
+  const dot = document.createElement("span");
+  dot.className = "tap";
+  dot.style.left = "min(" + x(c.t0) + "%, 100% - 12px)";
+  dot.title = c.what + " touched " + Math.round(pts[0].x) + ", " + Math.round(pts[0].y) + " pt";
+  $("lane").appendChild(dot);
+}
 const lanes = $("lane").querySelectorAll(".call");
 for (let k = 0; k <= 4; k++) {
   const s = document.createElement("span");
@@ -683,17 +736,43 @@ over.addEventListener("pointerover", (ev) => {
   tip.dataset.on = "";
 });
 over.addEventListener("pointerleave", () => delete $("tip").dataset.on);
-$("copy").onclick = async () => {
-  try { await navigator.clipboard.writeText(report); }
+async function copied(b, text) {
+  const label = b.dataset.label || (b.dataset.label = b.textContent);
+  try { await navigator.clipboard.writeText(text); }
   catch (_) {
     const ta = document.createElement("textarea");
-    ta.value = report; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
+    ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
   }
-  const b = $("copy");
   b.dataset.done = "";
-  b.textContent = "Copied " + report.trim().split("\n").length + " lines";
-  setTimeout(() => { delete b.dataset.done; b.textContent = "Copy bug report"; }, 2200);
-};
+  const lines = text.trim().split("\n").length;
+  b.textContent = "Copied " + lines + (lines === 1 ? " line" : " lines");
+  setTimeout(() => { delete b.dataset.done; b.textContent = label; }, 2200);
+}
+$("copy").onclick = () => copied($("copy"), report);
+
+/* the screen now, the failed requests and the steps */
+const now = D.now_screen || {};
+if (now.png) { $("shot-img").src = "data:image/png;base64," + now.png; $("shot-img").hidden = false; }
+else $("shot").classList.add("bare");
+$("shot-text").innerHTML = now.snapshot ? esc(now.snapshot.trimEnd()).replace(/← [^\n]*/g, '<span class="src">$&</span>') : "The screen could not be read.";
+$("requests-text").textContent = D.requests ? D.requests.trim() : "They could not be read.";
+const script = D.script || "";
+const scriptName = (D.replay && D.replay.file) || "bug.steps";
+if (script) {
+  $("steps-text").textContent = script.trimEnd();
+  $("replay-say").textContent = "Save these lines as " + scriptName + " and run: phonedriver replay " + scriptName;
+  $("steps-copy").onclick = () => copied($("steps-copy"), script);
+  $("steps-download").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([script], { type: "application/x-ndjson" }));
+    a.download = scriptName;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+} else {
+  $("replay-say").textContent = "No kept call acted, so there is nothing to replay.";
+  $("steps-copy").hidden = $("steps-download").hidden = $("steps-text").hidden = true;
+}
 function layout() {
   curve($("curve"), start, end, null);
   let right = -Infinity;

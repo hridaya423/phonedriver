@@ -4,6 +4,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## Unreleased
 
+- **`bug` writes one page** (D1125): `bug-<date>-<time>.html` and its steps file, with the screen's video on a timeline, every call and its reply, the screen now with source lines, the failed requests, and the replay steps with Copy and Download buttons. It replaces the folder with `README.md`, `steps.steps` and `screen.png`; `--html` is accepted and does the same; `--md`, `--text` and `--last` are unchanged. `bug --json` answers `path` and `steps_path`.
+- **`record start --fps N` and `--ripples`** (D1126 to D1128): the video comes back at a constant frame rate, 60 with `--ripples`, with a ripple where each tap went. On Android a rate above 30 lets the encoder take that many.
 - **`store-shots run --on a,b,c` takes the pictures on several devices at once** (D1130, D1131): each takes the next size and language when it is free, under a session of its own; a device that cannot pin one passes it to another, and `manifest.json` lists the pictures in the same order whoever finished first.
 - **`diff-builds --on a,b` runs the pairs on several devices at once** (D1131 to D1133): each pair, old build then new, stays on one device. The devices have to have one system version and one screen size.
 - **`manifest.json` lists the pictures by size, language and name** (D1130), and the combinations that failed under `failures`.

@@ -12,7 +12,14 @@ pub(super) async fn screen_now(
 pub(crate) fn show_record(result: &Value) -> String {
     let path = result["path"].as_str().unwrap_or_default();
     let Some(ms) = result["ms"].as_u64() else {
-        return format!("recording the screen to {path}; `phonedriver record stop` ends it");
+        let mut out = format!("recording the screen to {path}; `phonedriver record stop` ends it");
+        if let Some(fps) = result["fps"].as_u64() {
+            out.push_str(&format!(" and makes the {fps} fps copy"));
+            if result["ripples"] == true {
+                out.push_str(" with tap ripples");
+            }
+        }
+        return out;
     };
     let bytes = result["bytes"].as_u64().unwrap_or(0);
     let size = if bytes >= 1_000_000 {
@@ -20,17 +27,32 @@ pub(crate) fn show_record(result: &Value) -> String {
     } else {
         format!("{} kB", bytes.div_ceil(1000))
     };
+    let mut frames = format!("{} frames", result["frames"]);
+    if let Some(fps) = result["fps"].as_u64() {
+        frames.push_str(&format!(
+            " at {fps} fps ({} from the device)",
+            result["pictures"]
+        ));
+    }
     let mut out = format!(
-        "{path}\n{:.1} s, {}x{}, {} frames, {size}",
+        "{path}\n{:.1} s, {}x{}, {frames}, {size}",
         ms as f64 / 1000.0,
         result["width"],
         result["height"],
-        result["frames"],
     );
     if let Some(steps) = result["steps_path"].as_str() {
         out.push_str(&format!(
             "\nsteps: {} with their times in {steps}",
             result["steps"]
+        ));
+    }
+    if let Some(drawn) = result["ripples"].as_u64() {
+        let taps = if drawn == 1 { "tap" } else { "taps" };
+        out.push_str(&format!("\nripples: {drawn} {taps} drawn"));
+    }
+    if let Some(why) = result["uncomposed"].as_str() {
+        out.push_str(&format!(
+            "\nno copy was made ({why}): the file is the device's own recording"
         ));
     }
     if let Some(why) = result["early"].as_str() {

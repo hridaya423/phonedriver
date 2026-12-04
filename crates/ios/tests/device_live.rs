@@ -214,10 +214,10 @@ fn a_recording_of_the_simulator_is_an_mp4_of_the_taps_made_while_it_ran() {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("sim_record.mp4");
     let _ = std::fs::remove_file(&path);
     assert_eq!(RT.block_on(d.record_stop()).unwrap(), None);
-    RT.block_on(d.record_start(&path)).unwrap();
+    RT.block_on(d.record_start(&path, None)).unwrap();
     let began = std::time::Instant::now();
     assert!(matches!(
-        RT.block_on(d.record_start(&path)),
+        RT.block_on(d.record_start(&path, None)),
         Err(Error::Refused { .. })
     ));
     for id in ["taps.b17", "taps.b3", "taps.b20"] {

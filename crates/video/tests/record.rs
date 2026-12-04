@@ -40,19 +40,19 @@ fn child<'a>(mut body: &'a [u8], kind: &[u8; 4]) -> &'a [u8] {
     panic!("no {} box", String::from_utf8_lossy(kind));
 }
 
-struct Track {
-    width: usize,
-    height: usize,
-    sps: Vec<u8>,
-    pps: Vec<u8>,
-    sizes: Vec<usize>,
-    sync: Vec<usize>,
-    durations: Vec<usize>,
-    offset: usize,
-    movie_ticks: usize,
+pub(crate) struct Track {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) sps: Vec<u8>,
+    pub(crate) pps: Vec<u8>,
+    pub(crate) sizes: Vec<usize>,
+    pub(crate) sync: Vec<usize>,
+    pub(crate) durations: Vec<usize>,
+    pub(crate) offset: usize,
+    pub(crate) movie_ticks: usize,
 }
 
-fn track(file: &[u8]) -> Track {
+pub(crate) fn track(file: &[u8]) -> Track {
     let moov = child(file, b"moov");
     let mvhd = child(moov, b"mvhd");
     let trak = child(moov, b"trak");
@@ -94,7 +94,7 @@ fn track(file: &[u8]) -> Track {
     }
 }
 
-fn annex_b(file: &[u8], t: &Track) -> Vec<Vec<u8>> {
+pub(crate) fn annex_b(file: &[u8], t: &Track) -> Vec<Vec<u8>> {
     let mut at = t.offset;
     let mut out = Vec::new();
     for size in &t.sizes {

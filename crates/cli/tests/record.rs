@@ -12,6 +12,8 @@ use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::testing::{Call, FakeDevice};
+use phonedriver_video::h264::{self, WirePacket};
+use phonedriver_video::record::{Recording, probe};
 use serde_json::{Value, json};
 
 struct One(Arc<FakeDevice>);
@@ -221,4 +223,188 @@ async fn a_device_without_a_video_stream_says_so_and_a_wrong_action_is_invalid()
     assert_eq!(e.code, -32011);
     let e = err(&d, "record", json!({"action": "pause"})).await;
     assert_eq!(e.code, -32602);
+}
+
+/// 3 s of the testbed's own stream at 1080x2424: its parameter sets and first keyframe, held.
+async fn a_real_recording() -> Vec<u8> {
+    const STREAM: &[u8] = include_bytes!("../../video/tests/fixtures/settings_scroll.h264");
+    let mut read = STREAM;
+    let header = h264::read_header(&mut read).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("raw.mp4");
+    let mut rec = Recording::create(&path, header.width, header.height).unwrap();
+    while let Ok(WirePacket::Access(unit)) = h264::read_packet(&mut read).await {
+        rec.push(&unit, 3_000_000).unwrap();
+        if !unit.config {
+            break;
+        }
+    }
+    rec.finish().unwrap();
+    std::fs::read(path).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recording_with_ripples_is_handed_back_as_a_60_fps_copy_with_each_tap_drawn() {
+    let (d, fake, home) = setup(vec![tree(&["One", "Two"])], true);
+    fake.records_as(a_real_recording().await);
+    ok(&d, "snapshot", json!({})).await;
+    let path = home.path().join("run.mp4");
+    let started = ok(
+        &d,
+        "record",
+        json!({"action": "start", "path": path, "fps": 60, "ripples": true}),
+    )
+    .await;
+    assert_eq!(
+        (&started["fps"], &started["ripples"]),
+        (&json!(60), &json!(true))
+    );
+    assert_eq!(fake.recording_rate(), Some(60));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    ok(&d, "act", tap("One")).await;
+    ok(&d, "act", tap("Two")).await;
+    ok(
+        &d,
+        "act",
+        json!({"action": {"kind": "swipe", "direction": "up"}}),
+    )
+    .await;
+    let r = ok(&d, "record", json!({"action": "stop"})).await;
+    assert_eq!(
+        (
+            &r["fps"],
+            &r["ripples"],
+            &r["frames"],
+            &r["ms"],
+            &r["pictures"]
+        ),
+        (&json!(60), &json!(2), &json!(180), &json!(3000), &json!(1)),
+        "two taps drawn and no swipe: {r}"
+    );
+    assert!(r.get("uncomposed").is_none(), "{r}");
+    let read = probe(&path).unwrap();
+    assert_eq!((read.frames, read.ms, read.width), (180, 3000, 1080));
+    assert_eq!(r["bytes"], std::fs::metadata(&path).unwrap().len());
+    assert_eq!(r["steps"], 3);
+    assert!(!home.path().join("run.mp4.part").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_plain_recording_keeps_the_devices_file_and_asks_for_nothing_more() {
+    let (d, fake, _home) = setup(vec![tree(&["One"])], true);
+    ok(&d, "snapshot", json!({})).await;
+    let started = ok(&d, "record", json!({"action": "start"})).await;
+    assert_eq!(fake.recording_rate(), None);
+    ok(&d, "act", tap("One")).await;
+    let r = ok(&d, "record", json!({"action": "stop"})).await;
+    for key in ["fps", "ripples", "pictures", "uncomposed"] {
+        assert!(
+            started.get(key).is_none() && r.get(key).is_none(),
+            "{key}: {r}"
+        );
+    }
+    assert_eq!(
+        std::fs::read(r["path"].as_str().unwrap()).unwrap(),
+        b"video"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_device_is_asked_for_more_than_its_own_30_frames_only_when_the_copy_needs_them() {
+    let (d, fake, _home) = setup(vec![tree(&["One"])], true);
+    for (params, asked) in [
+        (json!({"ripples": true}), Some(60)),
+        (json!({"fps": 60}), Some(60)),
+        (json!({"fps": 45}), Some(45)),
+        (json!({"fps": 30}), None),
+        (json!({"fps": 24, "ripples": true}), None),
+    ] {
+        let mut start = params.clone();
+        start["action"] = json!("start");
+        ok(&d, "record", start).await;
+        assert_eq!(fake.recording_rate(), asked, "{params}");
+        ok(&d, "record", json!({"action": "stop"})).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_copy_that_cannot_be_made_leaves_the_recording_and_says_why() {
+    let (d, _fake, home) = setup(vec![tree(&["One"])], true);
+    let path = home.path().join("run.mp4");
+    ok(
+        &d,
+        "record",
+        json!({"action": "start", "path": path, "ripples": true}),
+    )
+    .await;
+    let r = ok(&d, "record", json!({"action": "stop"})).await;
+    assert!(
+        r["uncomposed"].as_str().unwrap().contains("moov"),
+        "the device's file is not an MP4: {r}"
+    );
+    assert!(r.get("fps").is_none(), "{r}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"video");
+    assert!(!home.path().join("run.mp4.part").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rate_out_of_range_and_a_stop_that_names_one_are_refused_before_anything_records() {
+    let (d, fake, _home) = setup(vec![tree(&["One"])], true);
+    for params in [
+        json!({"action": "start", "fps": 0}),
+        json!({"action": "start", "fps": 61}),
+        json!({"action": "stop", "fps": 60}),
+        json!({"action": "stop", "ripples": true}),
+    ] {
+        let e = err(&d, "record", params.clone()).await;
+        assert!(
+            e.message.contains("1 to 60") || e.message.contains("record start"),
+            "{params}: {}",
+            e.message
+        );
+    }
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|c| matches!(c, Call::RecordStart(_)))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_command_line_records_at_60_fps_with_ripples_and_says_what_it_made() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One"])]).lacking(Capabilities::FRAMES));
+    fake.with_recorder();
+    fake.records_as(a_real_recording().await);
+    let (home, socket) = crate::replay::served_from(Arc::new(One(fake.clone()))).await;
+    let path = home.path().join("cli.mp4");
+    let out = path.to_str().unwrap();
+    let (done, shown) = crate::replay::run(
+        &home,
+        &socket,
+        &["record", "start", "--fps", "60", "--ripples", "-o", out],
+    )
+    .await;
+    assert!(done, "{shown}");
+    assert!(
+        shown.contains(
+            "`phonedriver record stop` ends it and makes the 60 fps copy with tap ripples"
+        ),
+        "{shown}"
+    );
+    let (done, shown) = crate::replay::run(&home, &socket, &["tap", "One"]).await;
+    assert!(done, "{shown}");
+    let (done, shown) = crate::replay::run(&home, &socket, &["record", "stop"]).await;
+    assert!(done, "{shown}");
+    assert!(
+        shown.contains("3.0 s, 1080x2424, 180 frames at 60 fps (1 from the device)")
+            && shown.contains("ripples: 1 tap drawn"),
+        "{shown}"
+    );
+    let (done, shown) = crate::replay::run(&home, &socket, &["record", "stop", "--ripples"]).await;
+    assert!(!done, "{shown}");
+    assert!(
+        shown.contains("`record stop` takes no `--ripples`"),
+        "{shown}"
+    );
 }

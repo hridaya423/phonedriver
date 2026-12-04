@@ -225,6 +225,8 @@ pub struct FakeDevice {
     notices: Mutex<Vec<Notices>>,
     names: Mutex<Option<crate::calendar::CalendarNames>>,
     recorder: Mutex<Option<Option<std::path::PathBuf>>>,
+    recording_rate: Mutex<Option<u32>>,
+    records: Mutex<Option<Vec<u8>>>,
     demo: Mutex<Option<FakeDemo>>,
     env: Mutex<Option<std::collections::BTreeMap<String, Option<String>>>>,
     env_ignores: Mutex<Vec<String>>,
@@ -403,6 +405,8 @@ impl FakeDevice {
             notices: Mutex::new(Vec::new()),
             names: Mutex::new(Some(english_names())),
             recorder: Mutex::new(None),
+            recording_rate: Mutex::new(None),
+            records: Mutex::new(None),
             demo: Mutex::new(None),
             env: Mutex::new(None),
             env_ignores: Mutex::new(Vec::new()),
@@ -896,6 +900,16 @@ impl FakeDevice {
     /// The device can record its screen: a start writes a small file, a stop answers 2 frames over 1500 ms.
     pub fn with_recorder(&self) {
         *lock(&self.recorder) = Some(None);
+    }
+
+    /// What a recording's file holds from now on.
+    pub fn records_as(&self, bytes: Vec<u8>) {
+        *lock(&self.records) = Some(bytes);
+    }
+
+    /// The frames a second the last recording was started with.
+    pub fn recording_rate(&self) -> Option<u32> {
+        *lock(&self.recording_rate)
     }
 
     /// Ends a running recording the way a lost connection does: the next stop finds none.
@@ -2233,7 +2247,7 @@ impl DeviceEnvironment for FakeDevice {
 
 #[async_trait]
 impl DeviceFiles for FakeDevice {
-    async fn record_start(&self, path: &std::path::Path) -> Result<()> {
+    async fn record_start(&self, path: &std::path::Path, fps: Option<u32>) -> Result<()> {
         let mut recorder = lock(&self.recorder);
         let Some(running) = recorder.as_mut() else {
             return Err(Error::Unsupported {
@@ -2246,9 +2260,13 @@ impl DeviceFiles for FakeDevice {
                 detail: "a recording is already running".into(),
             });
         }
-        std::fs::write(path, b"video").map_err(|e| Error::Transport {
+        let bytes = lock(&self.records)
+            .clone()
+            .unwrap_or_else(|| b"video".to_vec());
+        std::fs::write(path, bytes).map_err(|e| Error::Transport {
             detail: e.to_string(),
         })?;
+        *lock(&self.recording_rate) = fps;
         *running = Some(path.to_path_buf());
         self.record(Call::RecordStart(path.to_path_buf()))
     }

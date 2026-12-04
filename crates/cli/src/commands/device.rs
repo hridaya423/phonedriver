@@ -129,8 +129,26 @@ pub(super) async fn device_verb(
             from,
             save,
         }) => env_verb(client, &with, action, pairs, from, save, g.json).await,
-        Verb::Record(RecordVerb { action, output }) => {
+        Verb::Record(RecordVerb {
+            action,
+            output,
+            fps,
+            ripples,
+        }) => {
             let mut params = json!({"action": action});
+            if action == "stop"
+                && let Some(flag) = fps.map(|_| "--fps").or(ripples.then_some("--ripples"))
+            {
+                return Err(Failure::Local(format!(
+                    "`record stop` takes no `{flag}`: say it at `record start`"
+                )));
+            }
+            if let Some(fps) = fps {
+                params["fps"] = json!(fps);
+            }
+            if ripples {
+                params["ripples"] = json!(true);
+            }
             if let Some(out) = output {
                 if action == "stop" {
                     return Err(Failure::Local(
