@@ -1,9 +1,25 @@
-//! The devices of `--on` for `store-shots` and `diff-builds` (decision D1131): each is worked by a session of its own,
-//! so that their leases never collide.
+//! The devices of `--on` for `store-shots`, `diff-builds` (decision D1131) and `matrix` (decision D1179).
+//! `store-shots` and `diff-builds` work each by a session of its own, so that their leases never collide.
+
+use std::collections::VecDeque;
+use std::sync::Mutex;
 
 use serde_json::{Value, json};
 
 use crate::client::{Client, Failure};
+
+/// Work that devices take from the front as each becomes free.
+pub(crate) struct Queue<T>(Mutex<VecDeque<T>>);
+
+impl<T> Queue<T> {
+    pub fn new(work: impl IntoIterator<Item = T>) -> Queue<T> {
+        Queue(Mutex::new(work.into_iter().collect()))
+    }
+
+    pub fn take(&self) -> Option<T> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).pop_front()
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct Listed {

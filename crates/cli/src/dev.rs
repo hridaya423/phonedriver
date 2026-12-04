@@ -8,6 +8,8 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 
 use crate::client::{Client, Failure};
 use crate::commands::{Globals, Replay, put_display};
@@ -18,7 +20,8 @@ use phonedriver_core::render::{json_safe, plural, quote};
 
 const POLL: Duration = Duration::from_millis(100);
 
-/// Listing the source folder runs git, so it is read less often than one file.
+/// Listing the source folder runs git, so while it changes it is read less often than one file, and the system's
+/// reports of changes are gathered this long before the folder is listed.
 const SOURCES_POLL: Duration = Duration::from_millis(300);
 
 /// How many of a failed build's last lines are printed.
@@ -193,6 +196,12 @@ fn framework(folder: &Path) -> Option<Framework> {
 
 const VM_FILE: &str = ".dart_tool/phonedriver.vm";
 
+/// The file `flutter run --vmservice-out-file` writes in the project, when it is there.
+fn vm_file(folder: &Path) -> Option<String> {
+    let file = folder.join(VM_FILE);
+    file.is_file().then(|| file.to_string_lossy().into_owned())
+}
+
 /// What to reload through, and what to say when this folder could be reloaded but cannot be yet.
 fn channel(
     hot: HotReload,
@@ -208,75 +217,351 @@ fn channel(
     Ok(match (hot, vm) {
         (HotReload::Off, _) => (None, None),
         (HotReload::Flutter, Some(vm)) => (flutter(vm), None),
-        (HotReload::Flutter, None) => {
-            return Err(format!(
-                "--hot-reload flutter needs --vm-service: the address `flutter run` prints, or the file it writes with `flutter run --vmservice-out-file={VM_FILE}`"
-            ));
-        }
+        (HotReload::Flutter, None) => match vm_file(folder) {
+            Some(file) => (flutter(&file), None),
+            None => {
+                return Err(format!(
+                    "--hot-reload flutter needs --vm-service: the address `flutter run` prints, or the file it writes with `flutter run --vmservice-out-file={VM_FILE}`"
+                ));
+            }
+        },
         (HotReload::Rn, _) => (Some(Channel::Metro(port)), None),
         (HotReload::Auto, _) if once => (None, None),
         (HotReload::Auto, Some(vm)) => (flutter(vm), None),
         (HotReload::Auto, None) => match framework(folder) {
             Some(Framework::ReactNative) => (Some(Channel::Metro(port)), None),
-            Some(Framework::Flutter) => (
-                None,
-                Some(format!(
-                    "hot reload off: for this Flutter project, run `flutter run --vmservice-out-file={VM_FILE}` and give `--vm-service {VM_FILE}`"
-                )),
-            ),
+            Some(Framework::Flutter) => match vm_file(folder) {
+                Some(file) => (flutter(&file), None),
+                None => (
+                    None,
+                    Some(format!(
+                        "hot reload off: for this Flutter project, run `flutter run --vmservice-out-file={VM_FILE}`, then start `dev` again, which finds that file"
+                    )),
+                ),
+            },
             None => (None, None),
         },
     })
 }
 
-/// How a try at reloading ended.
-#[cfg_attr(not(feature = "android"), allow(dead_code))]
+/// How a try at reloading ended (decision D1136).
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Reloaded {
     Done,
+    /// Nothing there can reload the app, so a build is the way to the change.
     Unavailable(String),
+    /// The reload was tried and refused, as for a change that does not compile.
     Refused(String),
 }
 
-#[cfg(feature = "android")]
-fn vm_address(value: &str) -> Result<phonedriver_android::VmService, String> {
+fn vm_address(value: &str) -> Result<VmService, String> {
     let text = match value.contains("://") {
         true => value.to_string(),
         false => std::fs::read_to_string(value)
             .map_err(|e| format!("cannot read the VM service file {value}: {e}"))?,
     };
-    phonedriver_android::VmService::parse(&text).ok_or_else(|| {
+    VmService::parse(&text).ok_or_else(|| {
         "--vm-service is not a VM service on this machine: give `http://127.0.0.1:<port>/<code>=/` as `flutter run` prints it, or the file it writes".to_string()
     })
 }
 
-#[cfg(not(feature = "android"))]
-fn vm_address(_: &str) -> Result<(), String> {
-    Ok(())
-}
-
 /// Reloads through `channel`; with `ask_only`, only finds out whether a `flutter run` is there to ask.
-#[cfg(feature = "android")]
 async fn reload(channel: &Channel, app: &str, ask_only: bool) -> Reloaded {
-    let ended = match channel {
+    match channel {
         Channel::Flutter(vm) => match vm_address(vm) {
-            Err(why) => return Reloaded::Unavailable(why),
-            Ok(vm) if ask_only => phonedriver_android::flutter_attached(&vm).await,
-            Ok(vm) => phonedriver_android::flutter_reload(&vm).await,
+            Err(why) => Reloaded::Unavailable(why),
+            Ok(vm) => flutter_reload(&vm, !ask_only).await,
         },
-        Channel::Metro(port) => phonedriver_android::metro_reload(*port, app).await,
-    };
-    match ended {
-        phonedriver_android::Reload::Done => Reloaded::Done,
-        phonedriver_android::Reload::Unavailable(why) => Reloaded::Unavailable(why),
-        phonedriver_android::Reload::Refused(why) => Reloaded::Refused(why),
+        Channel::Metro(port) => metro_reload(*port, app).await,
     }
 }
 
-#[cfg(not(feature = "android"))]
-async fn reload(_: &Channel, _: &str, _: bool) -> Reloaded {
-    Reloaded::Unavailable(
-        "this phonedriver was built without Android support, which holds hot reload".into(),
-    )
+/// A `flutter run`'s VM service on this machine. Its path holds the auth code, so it has no `Debug`.
+struct VmService {
+    address: &'static str,
+    port: u16,
+    ws_path: String,
+}
+
+impl VmService {
+    /// The address `flutter run` prints (`http://127.0.0.1:<port>/<code>=/`) or writes with `--vmservice-out-file`
+    /// (`ws://127.0.0.1:<port>/<code>=/ws`). Only an address on this machine is taken.
+    fn parse(text: &str) -> Option<VmService> {
+        let text = text.trim();
+        let rest = text
+            .strip_prefix("http://")
+            .or_else(|| text.strip_prefix("ws://"))?;
+        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let (host, port) = authority.rsplit_once(':')?;
+        let address = match host {
+            "127.0.0.1" | "localhost" => "127.0.0.1",
+            "[::1]" => "::1",
+            _ => return None,
+        };
+        let path = path.trim_end_matches('/');
+        let code = match path.strip_suffix("ws") {
+            Some(before) if before.is_empty() || before.ends_with('/') => {
+                before.trim_end_matches('/')
+            }
+            _ => path,
+        };
+        if !code
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '=' | '-' | '_'))
+        {
+            return None;
+        }
+        let ws_path = match code {
+            "" => "/ws".to_string(),
+            code => format!("/{code}/ws"),
+        };
+        Some(VmService {
+            address,
+            port: port.parse().ok()?,
+            ws_path,
+        })
+    }
+}
+
+/// Seen on Windows: a connection to a loopback port nobody listens on is retried for about 2 s before it fails.
+const CONNECT_WAIT: Duration = Duration::from_secs(3);
+/// How long registrations still on their way after `getVM`'s answer are waited for.
+const REGISTRATION_WAIT: Duration = Duration::from_millis(500);
+const ANSWER_WAIT: Duration = Duration::from_secs(10);
+/// A reload compiles what changed; a large change on a slow machine takes tens of seconds.
+const RELOAD_WAIT: Duration = Duration::from_secs(120);
+/// The most of a message that is read. `getVM` and Metro's target list are a few kilobytes.
+const LARGEST_ANSWER: u64 = 4 << 20;
+
+async fn connect(address: &str, port: u16) -> Option<TcpStream> {
+    tokio::time::timeout(CONNECT_WAIT, TcpStream::connect((address, port)))
+        .await
+        .ok()?
+        .ok()
+}
+
+/// Asks the `flutter run` attached at `vm` to hot reload: it compiles what changed, sends it to the app and
+/// reassembles it, keeping the app's state. Without it nothing compiles the change, so that is `Unavailable`. With
+/// `now` false it only finds out whether one is attached.
+async fn flutter_reload(vm: &VmService, now: bool) -> Reloaded {
+    let Some(mut s) = connect(vm.address, vm.port).await else {
+        return Reloaded::Unavailable(
+            "nothing answers at the VM service: is `flutter run` still running?".into(),
+        );
+    };
+    let host = match vm.address {
+        "::1" => format!("[::1]:{}", vm.port),
+        addr => format!("{addr}:{}", vm.port),
+    };
+    let found = tokio::time::timeout(ANSWER_WAIT, find_reload(&mut s, &vm.ws_path, &host)).await;
+    let (method, isolate) = match found {
+        Ok(Ok(found)) => found,
+        Ok(Err(why)) => return why,
+        Err(_) => return Reloaded::Unavailable("the VM service did not answer".into()),
+    };
+    if !now {
+        return Reloaded::Done;
+    }
+    let gone = || Reloaded::Unavailable("the VM service closed the connection".into());
+    let call = json!({"jsonrpc": "2.0", "id": "3", "method": method, "params": {"isolateId": isolate, "force": false, "pause": false}});
+    if send(&mut s, &call).await.is_none() {
+        return gone();
+    }
+    match tokio::time::timeout(RELOAD_WAIT, answer(&mut s, "3", &mut None)).await {
+        Err(_) => Reloaded::Refused(format!(
+            "`flutter run` did not finish the reload in {} s",
+            RELOAD_WAIT.as_secs()
+        )),
+        Ok(None) => gone(),
+        Ok(Some(reply)) if reply.get("error").is_none() => Reloaded::Done,
+        // Seen with Flutter 3.50.1: a change that does not compile comes back as an error with an empty message.
+        Ok(Some(reply)) => match reply["error"]["message"].as_str() {
+            Some(why) if !why.is_empty() => {
+                Reloaded::Refused(format!("`flutter run` said {why:?}; its terminal says why"))
+            }
+            _ => Reloaded::Refused(
+                "`flutter run` could not reload the change; its terminal says why".into(),
+            ),
+        },
+    }
+}
+
+/// The method `flutter run` registered to reload with, and the isolate to reload.
+async fn find_reload(
+    s: &mut TcpStream,
+    ws_path: &str,
+    host: &str,
+) -> Result<(String, String), Reloaded> {
+    let gone = || Reloaded::Unavailable("the VM service closed the connection".into());
+    if upgrade(s, ws_path, host).await.is_none() {
+        return Err(Reloaded::Unavailable(
+            "the VM service refused the connection: use the address `flutter run` printed last"
+                .into(),
+        ));
+    }
+    let mut method = None;
+    let listen = json!({"jsonrpc": "2.0", "id": "1", "method": "streamListen", "params": {"streamId": "Service"}});
+    send(s, &listen).await.ok_or_else(gone)?;
+    answer(s, "1", &mut method).await.ok_or_else(gone)?;
+    let ask = json!({"jsonrpc": "2.0", "id": "2", "method": "getVM", "params": {}});
+    send(s, &ask).await.ok_or_else(gone)?;
+    let vm = answer(s, "2", &mut method).await.ok_or_else(gone)?;
+    if method.is_none() {
+        let _ = tokio::time::timeout(REGISTRATION_WAIT, async {
+            while method.is_none() {
+                let Some(text) = message(s).await else { break };
+                if let Ok(m) = serde_json::from_str(&text) {
+                    registered(&m, &mut method);
+                }
+            }
+        })
+        .await;
+    }
+    let method = method.ok_or_else(|| {
+        Reloaded::Unavailable(
+            "no `flutter run` is attached to this VM service, so nothing compiles the change"
+                .into(),
+        )
+    })?;
+    let isolates = vm["result"]["isolates"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let isolate = isolates
+        .iter()
+        .find(|i| i["name"] == "main")
+        .or_else(|| isolates.first())
+        .and_then(|i| i["id"].as_str())
+        .ok_or_else(|| Reloaded::Unavailable("the VM service lists no running isolate".into()))?
+        .to_string();
+    Ok((method, isolate))
+}
+
+/// Reads until the answer to call `id`, keeping the method a `reloadSources` registration names on the way.
+async fn answer(s: &mut TcpStream, id: &str, method: &mut Option<String>) -> Option<Value> {
+    loop {
+        let reply: Value = serde_json::from_str(&message(s).await?).ok()?;
+        registered(&reply, method);
+        if reply["id"] == id {
+            return Some(reply);
+        }
+    }
+}
+
+fn registered(message: &Value, method: &mut Option<String>) {
+    let event = &message["params"]["event"];
+    if event["kind"] == "ServiceRegistered"
+        && event["service"] == "reloadSources"
+        && let Some(name) = event["method"].as_str()
+    {
+        *method = Some(name.to_string());
+    }
+}
+
+/// The upgrade of `s` to a WebSocket at `ws_path` on `host`.
+async fn upgrade(s: &mut TcpStream, ws_path: &str, host: &str) -> Option<()> {
+    let ask = format!(
+        "GET {ws_path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: cGhvbmVkcml2ZXItcGFnZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    );
+    s.write_all(ask.as_bytes()).await.ok()?;
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(s.read_u8().await.ok()?);
+        if head.len() > 16 * 1024 {
+            return None;
+        }
+    }
+    head.starts_with(b"HTTP/1.1 101").then_some(())
+}
+
+/// One text frame to the server, masked as RFC 6455 requires of a client.
+async fn send(s: &mut TcpStream, call: &Value) -> Option<()> {
+    let mut mask = [0u8; 4];
+    getrandom::fill(&mut mask).ok()?;
+    let data = call.to_string().into_bytes();
+    let mut out = vec![0x81];
+    match data.len() {
+        n if n < 126 => out.push(0x80 | n as u8),
+        n => {
+            out.push(0x80 | 126);
+            out.extend_from_slice(&u16::try_from(n).ok()?.to_be_bytes());
+        }
+    }
+    out.extend_from_slice(&mask);
+    out.extend(data.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+    s.write_all(&out).await.ok()
+}
+
+/// The server's next text message, its pieces joined; `None` when it closed.
+async fn message(s: &mut TcpStream) -> Option<String> {
+    let mut whole = Vec::new();
+    loop {
+        let first = s.read_u8().await.ok()?;
+        let second = s.read_u8().await.ok()?;
+        let length = match second & 0x7F {
+            126 => u64::from(s.read_u16().await.ok()?),
+            127 => s.read_u64().await.ok()?,
+            n => u64::from(n),
+        };
+        if length.saturating_add(whole.len() as u64) > LARGEST_ANSWER {
+            return None;
+        }
+        let mut payload = vec![0; length as usize];
+        s.read_exact(&mut payload).await.ok()?;
+        match first & 0x0F {
+            0x8 => return None,
+            0x9 | 0xA => continue,
+            _ => whole.extend(payload),
+        }
+        if first & 0x80 != 0 {
+            return Some(String::from_utf8_lossy(&whole).into_owned());
+        }
+    }
+}
+
+/// One `GET` of `path` from Metro on this machine: whether it answered 200, and the body.
+async fn get(port: u16, path: &str) -> Option<(bool, Vec<u8>)> {
+    let mut s = connect("127.0.0.1", port).await?;
+    let ask = format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
+    tokio::time::timeout(ANSWER_WAIT, async {
+        s.write_all(ask.as_bytes()).await.ok()?;
+        let mut answer = Vec::new();
+        s.take(LARGEST_ANSWER).read_to_end(&mut answer).await.ok()?;
+        let start = answer.windows(4).position(|w| w == b"\r\n\r\n")? + 4;
+        let ok = answer.starts_with(b"HTTP/1.1 200") || answer.starts_with(b"HTTP/1.0 200");
+        Some((ok, answer.split_off(start)))
+    })
+    .await
+    .ok()?
+}
+
+/// Asks the Metro on this machine at `port` to reload `app`, which it must list as running a build that loads its
+/// JavaScript from it (decision D1136). Metro reloads every app connected to it.
+async fn metro_reload(port: u16, app: &str) -> Reloaded {
+    if connect("127.0.0.1", port).await.is_none() {
+        return Reloaded::Unavailable(format!("no Metro answers at 127.0.0.1:{port}"));
+    }
+    let targets = match get(port, "/json/list").await {
+        Some((true, body)) => serde_json::from_slice::<Value>(&body).ok(),
+        _ => None,
+    };
+    let Some(targets) = targets else {
+        return Reloaded::Unavailable(format!("what answers at 127.0.0.1:{port} is not Metro"));
+    };
+    if !targets
+        .as_array()
+        .is_some_and(|t| t.iter().any(|t| t["appId"] == app))
+    {
+        return Reloaded::Unavailable(format!(
+            "Metro at 127.0.0.1:{port} lists no running {app}: a debug build that loads its JavaScript from Metro is the one it reloads (on Android, `adb reverse tcp:{port} tcp:{port}`)"
+        ));
+    }
+    match get(port, "/reload").await {
+        Some((true, _)) => Reloaded::Done,
+        _ => Reloaded::Refused(format!(
+            "Metro at 127.0.0.1:{port} did not take `/reload`; press `r` in its terminal"
+        )),
+    }
 }
 
 /// The size, newest time and count of a file, or of every file in a folder (an iOS `.app`).
@@ -340,6 +625,94 @@ async fn settled<T: PartialEq>(
             && let Some(settled) = seen.take()
         {
             return settled;
+        }
+    }
+}
+
+/// Says when something in the source folder may have changed: the operating system's own watch, or, where that
+/// cannot be set up, a look every `SOURCES_POLL` (decision D1180).
+enum Watch {
+    System {
+        _watcher: notify::RecommendedWatcher,
+        changes: tokio::sync::mpsc::Receiver<()>,
+    },
+    Polled,
+}
+
+/// Whether a report of the system's is a change to a file of the project: reading one, and git's own folder, are not.
+fn is_change(event: &notify::Event) -> bool {
+    !matches!(event.kind, notify::EventKind::Access(_))
+        && (event.paths.is_empty()
+            || event
+                .paths
+                .iter()
+                .any(|p| !p.components().any(|c| c.as_os_str() == ".git")))
+}
+
+impl Watch {
+    fn of(folder: &Path) -> Watch {
+        use notify::Watcher;
+        let (tx, changes) = tokio::sync::mpsc::channel(1);
+        let made = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if event.map_or(true, |e| is_change(&e)) {
+                let _ = tx.try_send(());
+            }
+        })
+        .and_then(|mut watcher| {
+            watcher.watch(folder, notify::RecursiveMode::Recursive)?;
+            Ok(watcher)
+        });
+        match made {
+            Ok(watcher) => Watch::System {
+                _watcher: watcher,
+                changes,
+            },
+            Err(e) => {
+                eprintln!(
+                    "cannot watch {} for changes ({e}): looking at it every {} ms instead",
+                    folder.display(),
+                    SOURCES_POLL.as_millis()
+                );
+                Watch::Polled
+            }
+        }
+    }
+
+    /// Returns when the folder is worth listing again.
+    async fn changed(&mut self) {
+        let heard = match self {
+            Watch::System { changes, .. } => changes.recv().await.is_some(),
+            Watch::Polled => false,
+        };
+        tokio::time::sleep(SOURCES_POLL).await;
+        if heard && let Watch::System { changes, .. } = self {
+            while changes.try_recv().is_ok() {}
+        }
+    }
+}
+
+/// The listing once it differs from `last` and has stopped changing for `QUIET`. While it is as `last`, it is not read
+/// again until `watch` says something changed.
+async fn saved(watch: &mut Watch, last: &Sources, read: impl Fn() -> Option<Sources>) -> Sources {
+    loop {
+        let mut seen = read();
+        if seen.as_ref() == Some(last) {
+            watch.changed().await;
+            continue;
+        }
+        let mut since = Instant::now();
+        loop {
+            tokio::time::sleep(SOURCES_POLL).await;
+            let now = read();
+            if now != seen {
+                seen = now;
+                since = Instant::now();
+            } else if seen.is_some() && since.elapsed() >= QUIET {
+                break;
+            }
+        }
+        if let Some(found) = seen.filter(|s| s != last) {
+            return found;
         }
     }
 }
@@ -836,6 +1209,10 @@ impl Dev {
             false => Lister::Walk,
             true => Lister::of(&folder),
         };
+        let mut watch = match reads_sources && !self.once {
+            true => Watch::of(&folder),
+            false => Watch::Polled,
+        };
         let baseline = match reads_sources {
             false => None,
             true => Some(sources(&folder, by).map_err(|why| {
@@ -1013,7 +1390,7 @@ impl Dev {
                     }
                 }
                 in_a_row = 0;
-                let now = settled(SOURCES_POLL, Some(&before), || sources(&folder, by).ok()).await;
+                let now = saved(&mut watch, &before, || sources(&folder, by).ok()).await;
                 let edited = changed(&before, &now);
                 own.retain(|f| !edited.contains(f));
                 before = now;
@@ -1047,7 +1424,7 @@ impl Dev {
             loop {
                 let base = before.clone();
                 tokio::select! {
-                    now = settled(SOURCES_POLL, Some(&base), || sources(&folder, by).ok()) => {
+                    now = saved(&mut watch, &base, || sources(&folder, by).ok()) => {
                         let edited: BTreeSet<String> =
                             changed(&base, &now).difference(&own).cloned().collect();
                         before = now;
@@ -1670,13 +2047,23 @@ mod tests {
                 .unwrap_err()
                 .contains("needs --vm-service")
         );
-        if cfg!(feature = "android") {
-            let why = pick(HotReload::Auto, Some("http://10.0.0.2:1/s3cret=/"), false).unwrap_err();
-            assert!(
-                why.contains("on this machine") && !why.contains("s3cret"),
-                "{why}"
+        let why = pick(HotReload::Auto, Some("http://10.0.0.2:1/s3cret=/"), false).unwrap_err();
+        assert!(
+            why.contains("on this machine") && !why.contains("s3cret"),
+            "{why}"
+        );
+        std::fs::create_dir_all(root.join(".dart_tool")).unwrap();
+        std::fs::write(root.join(VM_FILE), "ws://127.0.0.1:1/c0de=/ws").unwrap();
+        for hot in [HotReload::Auto, HotReload::Flutter] {
+            let (found, note) = pick(hot, None, false).unwrap();
+            assert_eq!(
+                found,
+                Some(Channel::Flutter(root.join(VM_FILE).display().to_string())),
+                "{hot:?}"
             );
+            assert_eq!(note, None);
         }
+        assert_eq!(pick(HotReload::Auto, None, true).unwrap(), (None, None));
     }
 
     #[test]

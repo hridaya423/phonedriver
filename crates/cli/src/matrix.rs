@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::client::{Client, Failure};
 use crate::commands::{Globals, Replay, pin_for_a_run, put_back_after_a_run};
+use crate::fanout::Queue;
 use crate::wire::{LAYOUT_UNCHECKED, LAYOUT_WINDOW_CHANGED};
 use phonedriver_core::render::plural;
 
@@ -461,6 +462,70 @@ async fn run_cell(
     }
 }
 
+/// A device of `--on` that could not be reached: before its first run, or after one that failed.
+struct Lost {
+    device: String,
+    why: String,
+    ran: bool,
+}
+
+impl Lost {
+    fn line(&self) -> String {
+        match self.ran {
+            true => format!(
+                "{} stopped answering after a failed run and took no more: {}",
+                self.device, self.why
+            ),
+            false => format!("{} took no run: {}", self.device, self.why),
+        }
+    }
+}
+
+/// Whether the daemon can connect to `device` and read its screen now.
+async fn answers(client: &mut Client, device: &str) -> Result<(), String> {
+    client
+        .call("health", json!({"device": device}))
+        .await
+        .map(drop)
+        .map_err(|f| f.message().lines().next().unwrap_or_default().to_string())
+}
+
+/// The runs of one device: the next of `queue` whenever it is free. A device that no longer answers after a failed
+/// run takes no more, so the others do the rest (decision D1179).
+async fn work(
+    session: String,
+    device: Option<String>,
+    args: std::sync::Arc<Args>,
+    queue: std::sync::Arc<Queue<Cell>>,
+    out: PathBuf,
+) -> (Vec<(Option<String>, Outcome)>, Option<Lost>) {
+    let mut done = Vec::new();
+    let gone = |why: String, ran: bool| {
+        Some(Lost {
+            device: device.clone().unwrap_or_else(|| "the device".into()),
+            why,
+            ran,
+        })
+    };
+    let mut client = match Client::connect(session).await {
+        Ok(c) => c,
+        Err(f) => return (done, gone(f.message(), false)),
+    };
+    while let Some(cell) = queue.take() {
+        let outcome = run_cell(&mut client, &device, &args, cell, &out).await;
+        let failed = outcome.failed.is_some();
+        done.push((device.clone(), outcome));
+        if failed
+            && !args.on.is_empty()
+            && let Some(name) = &device
+            && let Err(why) = answers(&mut client, name).await
+        {
+            return (done, gone(why, true));
+        }
+    }
+    (done, None)
+}
+
 pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String, Failure> {
     let steps = &args.file;
     let base = crate::envfile::chosen(steps, None, false)
@@ -486,8 +551,23 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
     } else {
         args.on.iter().cloned().map(Some).collect()
     };
+    let mut lost: Vec<Lost> = Vec::new();
+    let mut reached = Vec::new();
+    for device in &devices {
+        match device {
+            Some(name) if !args.on.is_empty() => match answers(client, name).await {
+                Ok(()) => reached.push(device.clone()),
+                Err(why) => lost.push(Lost {
+                    device: name.clone(),
+                    why,
+                    ran: false,
+                }),
+            },
+            _ => reached.push(device.clone()),
+        }
+    }
     if args.axes.iter().any(|(axis, _)| *axis == NETWORK) {
-        for device in &devices {
+        for device in &reached {
             let mut params = json!({"profile": "full"});
             if let Some(d) = device {
                 params["device"] = json!(d);
@@ -515,29 +595,39 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
     std::fs::create_dir_all(&out)
         .map_err(|e| Failure::Local(format!("cannot create {}: {e}", out.display())))?;
     let args = std::sync::Arc::new(args);
-    let mut work: Vec<Vec<Cell>> = vec![Vec::new(); devices.len()];
-    for (i, cell) in all.iter().cloned().enumerate() {
-        work[i % devices.len()].push(cell);
-    }
+    let queue = std::sync::Arc::new(Queue::new(all.iter().cloned()));
     let session = client.session().to_string();
     let mut set = tokio::task::JoinSet::new();
-    for (device, mine) in devices.iter().cloned().zip(work) {
+    for device in reached {
         let (args, out, session) = (args.clone(), out.clone(), session.clone());
-        set.spawn(async move {
-            let mut client = Client::connect(session).await?;
-            let mut done = Vec::new();
-            for cell in mine {
-                done.push((
-                    device.clone(),
-                    run_cell(&mut client, &device, &args, cell, &out).await,
-                ));
-            }
-            Ok::<_, Failure>(done)
-        });
+        set.spawn(work(session, device, args, queue.clone(), out));
     }
     let mut results: Vec<(Option<String>, Outcome)> = Vec::new();
     while let Some(joined) = set.join_next().await {
-        results.extend(joined.map_err(|e| Failure::Local(format!("a run stopped: {e}")))??);
+        match joined {
+            Ok((done, gone)) => {
+                results.extend(done);
+                lost.extend(gone);
+            }
+            Err(e) => lost.push(Lost {
+                device: "a device".into(),
+                why: format!("its runs stopped: {e}"),
+                ran: true,
+            }),
+        }
+    }
+    for cell in &all {
+        if !results.iter().any(|(_, o)| o.cell.id == cell.id) {
+            results.push((
+                None,
+                Outcome {
+                    cell: cell.clone(),
+                    failed: Some("no device ran it".into()),
+                    shot: None,
+                    seen: Vec::new(),
+                },
+            ));
+        }
     }
     if args.axes.is_empty() {
         results.sort_by_key(|(_, o)| all.iter().position(|c| c.id == o.cell.id));
@@ -547,8 +637,8 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
     if !args.personas.is_empty() {
         let _ = std::fs::remove_dir(&out);
     }
-    let said = report(&args, &all, &devices, &results, g.json);
-    if results.iter().any(|(_, o)| o.failed.is_some()) {
+    let said = report(&args, &all, &devices, &results, &lost, g.json);
+    if !lost.is_empty() || results.iter().any(|(_, o)| o.failed.is_some()) {
         return Err(Failure::Report(said));
     }
     Ok(said)
@@ -750,6 +840,7 @@ fn report(
     all: &[Cell],
     devices: &[Option<String>],
     results: &[(Option<String>, Outcome)],
+    lost: &[Lost],
     json_out: bool,
 ) -> String {
     let failed: Vec<&(Option<String>, Outcome)> =
@@ -818,6 +909,7 @@ fn report(
     }
     if json_out {
         return json!({
+            "devices_failed": lost.iter().map(|l| json!({"device": l.device, "why": l.why})).collect::<Vec<_>>(),
             "runs": all.len(),
             "failed": failed.iter().map(|(d, o)| json!({"run": o.cell.id, "device": d, "why": o.failed, "screenshot": o.shot})).collect::<Vec<_>>(),
             "findings": found.iter().map(|f| {
@@ -831,6 +923,7 @@ fn report(
         .to_string();
     }
     let mut lines = vec![head];
+    lines.extend(lost.iter().map(Lost::line));
     if args.axes.is_empty() {
         for (_, o) in results.iter().filter(|(_, o)| o.failed.is_none()) {
             lines.push(format!("ok {}", o.cell.id));
@@ -1043,7 +1136,7 @@ mod tests {
         let mut args = persona_args(PathBuf::from("a.steps"), &[], &[]);
         args.axes = vec![("theme", vec!["light".into(), "dark".into()])];
         args.layout = true;
-        let said = report(&args, &cells, &[None], &results, false);
+        let said = report(&args, &cells, &[None], &results, &[], false);
         assert!(
             said.contains(" 1 layout finding\n")
                 && said.ends_with(
@@ -1053,7 +1146,7 @@ mod tests {
             "{said}"
         );
         args.all = true;
-        let said = report(&args, &cells, &[None], &results, false);
+        let said = report(&args, &cells, &[None], &results, &[], false);
         assert!(
             said.contains(" 3 layout findings\n")
                 && said.find("Offer").unwrap() < said.find("Show alert").unwrap()
@@ -1082,7 +1175,7 @@ mod tests {
         };
         let mut args = persona_args(PathBuf::from("a.steps"), &[], &[]);
         args.axes = vec![("theme", vec!["dark".into()])];
-        let said = report(&args, &[cell], &[None], &[(None, outcome)], false);
+        let said = report(&args, &[cell], &[None], &[(None, outcome)], &[], false);
         assert!(
             said.contains(
                 "its screens may differ; install that build again, or save the steps on this one"

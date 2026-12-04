@@ -11182,3 +11182,50 @@ The switch's taps never read the log, so they show the noise between blocks (loa
 **Evidence.** API 37 emulator: after `sensor network lossy` the console's `network status` read `download speed: 384000 bits/s`, `upload speed: 128000 bits/s`, `minimum latency: 300 ms`, `maximum latency: 1500 ms`; after `sensor network full` all four read 0.
 
 **Limits.** Six TCP connects from the guest to the computer's adb port (`10.0.2.2:5037`) took 24 to 57 ms with `lossy` and with `full`, over Wi-Fi and over mobile data: no added delay was seen on that path. Whether the shaping reaches traffic to other hosts was not measured, since phonedriver sends nothing off the machine (D9); `2g` and `3g` use the same console commands and share this limit.
+
+## D1176. `within_ms` is a deadline, and a block's clock starts when every person is connected (2026-12-04, amends D1142)
+
+**Choice.** A wait, check or assert with `within_ms: N` sends a `timeout_ms` of the smaller of its own (5 s for a wait or an assert, 5 min for a wait on a person, when the step gives none) and N + 50 less the time already spent since the clock started. One that arrives after N still fails, and a daemon timeout or `assert_failed` reached at or after N appends `not there after <ms> ms, over its <N> ms ("within_ms")`. In a `together` block every person's connection is opened first, the steps then pass one barrier together, and the clock starts after that. A connection that cannot be opened stops the replay before any step of the block runs.
+
+**Why.** D1142 only judged the time after the answer, so `within_ms: 300` on a text that never came waited the step's whole timeout, 10 s or more, before failing. The clock also ran while each step of a block was still opening its connection.
+
+**Limits.** The 50 ms over N is for the clocks of client and daemon, and the pass or fail is decided on N alone. `shell`, `setting`, `location` and `network` take no `within_ms`.
+
+## D1177. A `together` block also manages apps and takes screenshots (2026-12-04, amends D1141)
+
+**Choice.** A block runs `act` (a `launch` among them), `app`, `screenshot`, `wait`, `check`, `assert`, `shell`, `setting`, `location` and `network`. `app` reads paths from the scene's folder and `screenshot` prints `screenshot <path> <w>x<h>`, in a block as on a line of its own.
+
+**Why.** "Both open the app at once" and "picture both screens at this moment" are what a two-person scene asks for, and neither step reads replay's own state. `files`, `camera`, the screenshot folder of `--screens` and a step done by a person do, so they stay one line each.
+
+## D1178. `live` keeps its key on a given port, never paints backwards, and shows a screen without video as snapshots (2026-12-04, amends D168, D169, D1137)
+
+**Choice.**
+- With `--port N` (not 0) the page's key is kept in `<home>/run/live-N.key`, owner-only, so a `live` started again on that port lets an open tab back in. Without `--port` the key is new each run, as in D168.
+- The page numbers each picture per screen and drops one that finished decoding after a newer one was painted. A `VideoDecoder` error, or more than 4 units waiting in it, sends `{"op":"keyframe"}` (at most every 2 s for a screen), and `live` starts that screen again; deltas are dropped until its keyframe.
+- Replies to the page (`busy`, `refused`, `taught`, pongs, daemon events) go through a channel of their own that the writer empties first, so a backlog of video neither drops them nor delays them.
+- A device with no video (an iOS Simulator, an iPhone) is pictured every 175 ms, or as fast as its screenshots come when they take longer, never two at once. A `{"kind":"mode","mode":"snapshot"|"video"}` message comes before the first frame of each kind, and the page shows it as a badge.
+- On a Mac, a daemon started with `SSH_CONNECTION` or `SSH_TTY` set sends no notification. Without `terminal-notifier` the first notification says how to install it.
+
+**Why.** The key changing at every restart made a person copy a new address each time. `createImageBitmap` finishes out of order, so an old picture could replace a newer one. A decoder error left the screen frozen until the device happened to send a keyframe. One queue for video and replies let video fill it, and a click was then dropped without a word. One picture a second looked like a hang. A notification from an SSH session lands on whoever sits at that Mac.
+
+**Limits.** A port's key lasts until its file is deleted, so a person who shared an address should delete `run/live-N.key`. How many pictures a second a real Simulator or iPhone gives with this loop was not measured.
+
+## D1179. `matrix --on` hands runs out as devices become free, and one dead device costs only its own (2026-12-04, amends D468, D1143)
+
+**Choice.** `matrix --on` takes runs from one queue (`fanout::Queue`) that each device draws from when it is free, instead of dealing them round-robin before the first. Each device is asked for `health` first; one that does not answer is named (`<device> took no run: <why>`) and the others do every run. A device that no longer answers after a failed run takes no more. A run no device ran is listed as failed. The exit is 1 when any run or any device failed, and `--json` gains `devices_failed`.
+
+**Why.** Round-robin left a fast device idle while a slow one worked through its half, and one device that could not be connected to ended the command and threw away every result the others had.
+
+## D1180. `bug --video` writes the kept video, and `dev` watches the folder and reloads without the Android feature (2026-12-04, amends D502, D237, D1136)
+
+**Choice.**
+- `bug --video PATH` writes the video the daemon kept (about the last 30 s) as `.mp4` or, for the raw stream, `.h264`, owner-only; any other extension is refused before anything is read, and when there is no video the report is still written and says why. The HTML timeline marks each call from before the video begins and says so above the list. A device with nothing recorded is told that, and how to record something.
+- `dev` watches the source folder with the system's own watch (`notify` 9.0.0: FSEvents, inotify, ReadDirectoryChangesW), set up before the first listing. Reads of files and changes under `.git` are ignored; after a change it lists the folder every 300 ms until the listing holds still for 500 ms. An idle folder is not listed. Where the watch cannot be set up, `dev` says so and lists every 300 ms as before. The build artifact is still polled.
+- A Flutter project with `.dart_tool/phonedriver.vm` in it needs no `--vm-service` (not with `--once` under `auto`).
+- The Flutter VM service and Metro reload clients are in `dev.rs` itself, so a build without the `android` feature hot reloads both. `phonedriver-android` keeps its own for Source Sight.
+
+**Why.** The old loop ran `git ls-files` and a `stat` of every file three times a second for as long as `dev` was open. Both reload protocols are HTTP and WebSocket on this machine and have nothing to do with Android.
+
+**Rejected.** A slow poll beside the watch: it would be a fallback for a failure not seen.
+
+**Limits.** A folder where the watch is set up but reports nothing (a network mount, a Windows folder read from WSL) is not noticed. A source reached through a symbolic link to outside the folder is not watched. The reload clients now exist twice, in `dev.rs` and in `crates/android`; moving them to `phonedriver-core` would end that.

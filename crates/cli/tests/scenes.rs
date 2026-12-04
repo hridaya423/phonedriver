@@ -702,11 +702,11 @@ async fn a_together_block_that_cannot_run_at_once_is_refused_before_the_first_st
         ),
         (
             together(&[
-                json!({"as": "alice", "method": "app", "params": {"install": "a.apk"}}),
+                json!({"as": "alice", "method": "files", "params": {}}),
                 tap("bob", "Chat"),
             ]),
             "line 2 of",
-            "this one has a app step",
+            "this one has a files step",
         ),
         (
             together(&[
@@ -975,4 +975,82 @@ async fn an_invariant_is_held_on_every_device_of_a_block() {
         ["alice Send"],
         "step 2 did not run: {shown}"
     );
+}
+
+/// `within_ms` is the wait's deadline: what never comes fails at the budget, long before the step's own timeout, also
+/// for an assert and inside a block (decision D1176).
+#[tokio::test(flavor = "multi_thread")]
+async fn what_never_comes_fails_at_its_within_ms_not_at_the_steps_timeout() {
+    let (alice, bob, _log) = chat();
+    let (home, socket) =
+        served_from(Arc::new(Phones(vec![("fake:1", alice), ("fake:2", bob)]))).await;
+    let never = || {
+        let mut step = wait("bob", "Never");
+        step["params"]["timeout_ms"] = json!(20_000);
+        within(step, 300)
+    };
+    let asserted = within(
+        json!({"as": "bob", "method": "assert", "params": {"that": "text", "text": "Never", "timeout_ms": 20_000}}),
+        300,
+    );
+    for (name, steps) in [
+        ("never.steps", vec![tap("alice", "Chat"), never()]),
+        ("never_asserted.steps", vec![tap("alice", "Chat"), asserted]),
+        (
+            "never_together.steps",
+            vec![together(&[tap("alice", "Chat"), never()])],
+        ),
+    ] {
+        let file = write(home.path(), name, &steps);
+        let started = std::time::Instant::now();
+        let (ok, shown) = run(&home, &socket, &[&["replay", &file][..], &BOTH].concat()).await;
+        assert!(!ok, "{name}: {shown}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(8),
+            "{name} took {:?}: {shown}",
+            started.elapsed()
+        );
+        assert!(shown.contains("over its 300 ms"), "{name}: {shown}");
+    }
+}
+
+/// A block launches apps, manages them and takes screenshots beside its other steps (decision D1177).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_block_launches_manages_apps_and_takes_screenshots() {
+    let phone = |label: &str| {
+        let fake = FakeDevice::new(vec![tree(&[label])])
+            .lacking(Capabilities::FRAMES)
+            .with_screenshot(phonedriver_core::device::Image {
+                width: 360,
+                height: 800,
+                format: phonedriver_core::device::ImageFormat::Png,
+                bytes: vec![0x89, 0x50, 0x4e, 0x47],
+            });
+        fake.install(&[("com.example.chat", "Chat")]);
+        Arc::new(fake)
+    };
+    let (home, socket) = served_from(Arc::new(Phones(vec![
+        ("fake:1", phone("Chat")),
+        ("fake:2", phone("Send")),
+    ])))
+    .await;
+    let file = write(
+        home.path(),
+        "apps.steps",
+        &[
+            together(&[
+                json!({"as": "alice", "method": "act", "params": {"action": {"kind": "launch", "app": "com.example.chat"}}}),
+                json!({"as": "bob", "method": "screenshot", "params": {}}),
+            ]),
+            together(&[
+                json!({"as": "alice", "method": "screenshot", "params": {}}),
+                json!({"as": "bob", "method": "app", "params": {"action": "stop", "app": "com.example.chat"}}),
+            ]),
+            json!({"as": "bob", "method": "screenshot", "params": {}}),
+        ],
+    );
+    let (ok, shown) = run(&home, &socket, &[&["replay", &file][..], &BOTH].concat()).await;
+    assert!(ok, "{shown}");
+    assert_eq!(shown.matches("screenshot ").count(), 3, "{shown}");
+    assert!(shown.contains(".png") || shown.contains(".jpg"), "{shown}");
 }

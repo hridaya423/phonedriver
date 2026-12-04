@@ -30,6 +30,10 @@ const HEAD_WAIT: Duration = Duration::from_secs(10);
 /// burst of change and put the screen 426 ms (median) to 2 s behind the phone on the emulator (2026-11-29); events go
 /// first among what is ready instead.
 const SCREEN_QUEUE: usize = 32;
+/// Events and answers to the page waiting to be written. They go ahead of every picture and are never dropped.
+const CONTROL_QUEUE: usize = 64;
+/// How long a page that stopped reading is given to take the closing frame.
+const CLOSE_WAIT: Duration = Duration::from_secs(5);
 /// Sessions of the page let in at once. Each load of the page makes one.
 const TOKENS_KEPT: usize = 64;
 
@@ -75,8 +79,15 @@ pub fn run(port: u16, notify_link: bool) -> ExitCode {
                 return ExitCode::from(1);
             }
         };
-        let key = random_hex();
-        let port = listener.local_addr().map_or(port, |a| a.port());
+        let bound = listener.local_addr().map_or(port, |a| a.port());
+        let key = match session_key(&crate::daemon::socket::home(), port) {
+            Ok(key) => key,
+            Err(e) => {
+                eprintln!("error: cannot keep the page's key for this port: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        let port = bound;
         let url = format!("http://127.0.0.1:{port}/#k={key}");
         println!("live at {url}   (this machine only; Ctrl-C to stop)");
         let link = match notify_link {
@@ -105,6 +116,29 @@ pub fn run(port: u16, notify_link: bool) -> ExitCode {
         }
         code
     }))
+}
+
+/// The key of a run on `asked_port`. With a port of the person's choosing it is kept, owner-only, in
+/// `<home>/run/live-<port>.key` and taken again, so a page left open reaches a restarted `live`; with 0, a port the
+/// system picks, each run has a new one (decision D1178).
+fn session_key(home: &std::path::Path, asked_port: u16) -> io::Result<String> {
+    if asked_port == 0 {
+        return Ok(random_hex());
+    }
+    let run = home.join("run");
+    crate::private::dir(&run)?;
+    let file = run.join(format!("live-{asked_port}.key"));
+    let kept = std::fs::read_to_string(&file)
+        .ok()
+        .map(|k| k.trim().to_string())
+        .filter(|k| k.len() == 32 && k.bytes().all(|b| b.is_ascii_hexdigit()));
+    let key = kept.unwrap_or_else(random_hex);
+    match std::fs::remove_file(&file) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    crate::private::write(&file, key.as_bytes())?;
+    Ok(key)
 }
 
 /// Ctrl-C, or on Unix the signal `kill` sends.
@@ -390,36 +424,6 @@ async fn watch(state: &State, stream: TcpStream) {
     let Ok(state_now) = daemon.call("watch", json!({})).await else {
         return;
     };
-    let (events, mut told) = tokio::sync::mpsc::channel::<Value>(64);
-    tokio::spawn(async move {
-        while let Ok(event) = daemon.event().await {
-            if events.send(event).await.is_err() {
-                return;
-            }
-        }
-        let _ = events.send(json!({"kind": "daemon_gone"})).await;
-    });
-    let (frames, mut from_page) = tokio::sync::mpsc::channel::<io::Result<ws::Frame>>(8);
-    tokio::spawn(async move {
-        let mut joined = None;
-        loop {
-            let frame = ws::read(&mut read, &mut joined).await;
-            let broken = frame.is_err();
-            if frames.send(frame).await.is_err() || broken {
-                return;
-            }
-        }
-    });
-    let (out, mut screens) = tokio::sync::mpsc::channel::<Vec<u8>>(SCREEN_QUEUE);
-    let person = person(
-        answers,
-        out.clone(),
-        state.socket.clone(),
-        state.folder.clone(),
-    );
-    let mut views: std::collections::HashMap<String, tokio::task::JoinHandle<()>> =
-        Default::default();
-    let mut numbered = 0u8;
     let mut first = vec![json!({"kind": "devices", "devices": state_now["devices"]})];
     for key in ["recent", "inspect", "approvals", "stopped"] {
         for event in state_now[key].as_array().into_iter().flatten() {
@@ -439,64 +443,127 @@ async fn watch(state: &State, stream: TcpStream) {
             return;
         }
     }
-    loop {
-        tokio::select! {
-            biased;
-            event = told.recv() => {
-                let Some(event) = event else { break };
-                let gone = event["kind"] == "daemon_gone";
-                if write.write_all(&ws::text(&event.to_string())).await.is_err() || gone {
-                    break;
-                }
-            }
-            bytes = screens.recv() => {
-                let Some(bytes) = bytes else { break };
-                if write.write_all(&bytes).await.is_err() { break }
-            }
-            frame = from_page.recv() => match frame {
-                Some(Ok(ws::Frame::Ping(data))) => {
-                    if write.write_all(&ws::pong(&data)).await.is_err() { break }
-                }
-                Some(Ok(ws::Frame::Text(text))) => {
-                    let Ok(ask) = serde_json::from_str::<Value>(&text) else { continue };
-                    if matches!(ask["op"].as_str(), Some("answer" | "take" | "input" | "teach" | "stop" | "resume")) {
-                        if person.try_send(ask).is_err() {
-                            let _ = out.try_send(ws::text(&json!({"kind": "busy"}).to_string()));
-                        }
-                    } else if ask["op"] == "view"
-                        && let Some(device) = ask["device"].as_str()
-                    {
-                        numbered = numbered.wrapping_add(1);
-                        if let Some(old) = views.remove(device) {
-                            old.abort();
-                        }
-                        views.insert(
-                            device.to_string(),
-                            tokio::spawn(view(
-                                state.socket.clone(),
-                                device.to_string(),
-                                session.clone(),
-                                ask["attach"] == true,
-                                numbered,
-                                out.clone(),
-                            )),
-                        );
-                    }
-                }
-                Some(Err(e)) if e.kind() == io::ErrorKind::InvalidData => {
-                    let _ = write.write_all(&ws::protocol_error()).await;
-                    break;
-                }
-                Some(Ok(ws::Frame::Close) | Err(_)) | None => {
-                    let _ = write.write_all(&ws::close()).await;
-                    break;
-                }
-                Some(Ok(_)) => {}
+    let (control, mut urgent) = tokio::sync::mpsc::channel::<Vec<u8>>(CONTROL_QUEUE);
+    let (out, mut screens) = tokio::sync::mpsc::channel::<Vec<u8>>(SCREEN_QUEUE);
+    let mut writer = tokio::spawn(async move {
+        loop {
+            let bytes = tokio::select! {
+                biased;
+                bytes = urgent.recv() => bytes,
+                bytes = screens.recv() => bytes,
+            };
+            let Some(bytes) = bytes else { break };
+            let closing = bytes.first() == Some(&ws::CLOSE_HEAD);
+            if write.write_all(&bytes).await.is_err() || closing {
+                break;
             }
         }
-    }
+    });
+    let (gone, mut daemon_gone) = tokio::sync::oneshot::channel::<()>();
+    let told = control.clone();
+    tokio::spawn(async move {
+        loop {
+            let event = daemon
+                .event()
+                .await
+                .unwrap_or_else(|_| json!({"kind": "daemon_gone"}));
+            let last = event["kind"] == "daemon_gone";
+            if told.send(ws::text(&event.to_string())).await.is_err() {
+                return;
+            }
+            if last {
+                let _ = gone.send(());
+                return;
+            }
+        }
+    });
+    let (frames, mut from_page) = tokio::sync::mpsc::channel::<io::Result<ws::Frame>>(8);
+    tokio::spawn(async move {
+        let mut joined = None;
+        loop {
+            let frame = ws::read(&mut read, &mut joined).await;
+            let broken = frame.is_err();
+            if frames.send(frame).await.is_err() || broken {
+                return;
+            }
+        }
+    });
+    let person = person(
+        answers,
+        control.clone(),
+        state.socket.clone(),
+        state.folder.clone(),
+    );
+    let mut views: std::collections::HashMap<String, tokio::task::JoinHandle<()>> =
+        Default::default();
+    let mut numbered = 0u8;
+    let mut show = |views: &mut std::collections::HashMap<String, tokio::task::JoinHandle<()>>,
+                    device: &str,
+                    attach: bool| {
+        numbered = numbered.wrapping_add(1);
+        let screen = tokio::spawn(view(
+            state.socket.clone(),
+            device.to_string(),
+            session.clone(),
+            attach,
+            numbered,
+            out.clone(),
+        ));
+        if let Some(old) = views.insert(device.to_string(), screen) {
+            old.abort();
+        }
+    };
+    let closing = loop {
+        let frame = tokio::select! {
+            biased;
+            _ = &mut daemon_gone => break ws::close(),
+            _ = control.closed() => break ws::close(),
+            frame = from_page.recv() => frame,
+        };
+        match frame {
+            Some(Ok(ws::Frame::Ping(data))) => {
+                if control.send(ws::pong(&data)).await.is_err() {
+                    break ws::close();
+                }
+            }
+            Some(Ok(ws::Frame::Text(text))) => {
+                let Ok(ask) = serde_json::from_str::<Value>(&text) else {
+                    continue;
+                };
+                if matches!(
+                    ask["op"].as_str(),
+                    Some("answer" | "take" | "input" | "teach" | "stop" | "resume")
+                ) {
+                    if person.try_send(ask).is_err() {
+                        let _ = control
+                            .send(ws::text(&json!({"kind": "busy"}).to_string()))
+                            .await;
+                    }
+                } else if let Some(device) = ask["device"].as_str() {
+                    match ask["op"].as_str() {
+                        Some("view") => show(&mut views, device, ask["attach"] == true),
+                        Some("keyframe") if views.contains_key(device) => {
+                            show(&mut views, device, false);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some(Err(e)) if e.kind() == io::ErrorKind::InvalidData => break ws::protocol_error(),
+            Some(Ok(ws::Frame::Close) | Err(_)) | None => break ws::close(),
+            Some(Ok(_)) => {}
+        }
+    };
     for (_, task) in views {
         task.abort();
+    }
+    let ended = tokio::time::timeout(CLOSE_WAIT, async {
+        let _ = control.send(closing).await;
+        let _ = (&mut writer).await;
+    })
+    .await;
+    if ended.is_err() {
+        writer.abort();
     }
 }
 
@@ -705,7 +772,19 @@ async fn view(
         return;
     }
     let frames = daemon.raw();
+    let mut shown = "";
     while let Ok(Some((flags, rest))) = video::read_frame_head(frames).await {
+        let mode = match flags & (8 | 16) {
+            0 => "video",
+            _ => "snapshot",
+        };
+        if mode != shown {
+            shown = mode;
+            let told = json!({"kind": "mode", "device": device, "no": no, "mode": mode});
+            if out.send(ws::text(&told.to_string())).await.is_err() {
+                return;
+            }
+        }
         let mut message = ws::binary_head(2 + rest);
         message.extend_from_slice(&[flags, no]);
         let at = message.len();

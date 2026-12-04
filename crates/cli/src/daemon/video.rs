@@ -1,5 +1,5 @@
-//! The screen of a device for a watcher (decision D169): the device's own H.264 stream where it has one, and a
-//! picture a second where it has none. It reads what the actor published (`Held::device`) and never asks the actor
+//! The screen of a device for a watcher (decision D169): the device's own H.264 stream where it has one, and
+//! pictures several times a second where it has none. It reads what the actor published (`Held::device`) and never asks the actor
 //! for anything but the one `Attach` a person's click makes, so a watcher cannot hold up an action.
 
 use std::io;
@@ -20,7 +20,9 @@ use phonedriver_core::device::DisplayMode;
 pub const RESET: u8 = 4;
 pub const KEYFRAME: u8 = 1;
 pub const CONFIG: u8 = 2;
-const POLL: Duration = Duration::from_millis(1000);
+/// The least time from one picture of a device with no video to the next. A screenshot that takes longer is followed
+/// by the next at once, so pictures never pile up.
+const PICTURE_EVERY: Duration = Duration::from_millis(175);
 const KEEP_ATTACHED: Duration = Duration::from_secs(60);
 const JPEG_QUALITY: Quality = Quality(60);
 
@@ -260,10 +262,11 @@ impl Daemon {
         session: &str,
         same: impl Fn(&tokio::sync::watch::Receiver<super::actor::Held>) -> bool,
     ) -> bool {
-        let mut tick = tokio::time::interval(POLL);
+        let mut next = tokio::time::Instant::now();
         loop {
             tokio::select! {
-                _ = tick.tick() => {
+                _ = tokio::time::sleep_until(next) => {
+                    next = tokio::time::Instant::now() + PICTURE_EVERY;
                     if let Ok(image) = device.screenshot(JPEG_QUALITY).await {
                         let flags = if image.format == ImageFormat::Jpeg { 8 } else { 16 };
                         let note = Note {

@@ -4291,3 +4291,64 @@ async fn chaos_is_refused_on_a_phone() {
     );
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
 }
+
+/// An empty `bug` says what is true: this device has no recorded activity yet (decision D1180).
+#[tokio::test(flavor = "multi_thread")]
+async fn bug_on_a_device_with_no_recorded_calls_says_there_is_nothing_yet() {
+    let fake = Arc::new(FakeDevice::new(vec![field("")]).lacking(Capabilities::FRAMES));
+    let (home, socket) = served(fake).await;
+    let away = tempfile::tempdir().unwrap();
+    let (ok, shown) = run_in(away.path(), &home, &socket, &["bug"]).await;
+    assert!(!ok, "{shown}");
+    assert!(shown.contains("has no recorded activity yet"), "{shown}");
+    assert!(!shown.contains("session that met the bug"), "{shown}");
+}
+
+/// `bug --video` writes the kept video beside the report as an MP4, or as the raw H.264 stream (decision D1180).
+#[tokio::test(flavor = "multi_thread")]
+async fn bug_writes_the_kept_video_as_a_file_of_its_own_when_asked() {
+    use phonedriver_video::h264::{self, WirePacket};
+    const STREAM: &[u8] = include_bytes!("../../video/tests/fixtures/settings_scroll.h264");
+    let fake = Arc::new(
+        FakeDevice::new(vec![field("")])
+            .lacking(Capabilities::FRAMES)
+            .streaming(),
+    );
+    let (home, socket) = served(fake.clone()).await;
+    let (ok, shown) = run(&home, &socket, &["snapshot"]).await;
+    assert!(ok, "{shown}");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let mut read = STREAM;
+    let header = h264::read_header(&mut read).await.unwrap();
+    let mut sent = 0;
+    while let Ok(WirePacket::Access(unit)) = h264::read_packet(&mut read).await {
+        fake.send_video(VideoUnit {
+            pts_us: unit.pts_us,
+            config: unit.config,
+            keyframe: unit.keyframe,
+            data: unit.data,
+        });
+        sent += 1;
+        if sent == 20 {
+            break;
+        }
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let away = tempfile::tempdir().unwrap();
+    let (ok, shown) = run_in(away.path(), &home, &socket, &["bug", "--video", "seen.mp4"]).await;
+    assert!(ok, "{shown}");
+    assert!(shown.contains("seen.mp4"), "{shown}");
+    let read = phonedriver_video::record::probe(&away.path().join("seen.mp4")).unwrap();
+    assert_eq!((read.width, read.height), (header.width, header.height));
+    assert!(read.frames > 1, "{read:?}");
+    let (ok, shown) = run_in(
+        away.path(),
+        &home,
+        &socket,
+        &["bug", "--video", "seen.h264"],
+    )
+    .await;
+    assert!(ok, "{shown}");
+    let raw = std::fs::read(away.path().join("seen.h264")).unwrap();
+    assert!(raw.starts_with(&[0, 0, 0, 1]), "Annex B");
+}

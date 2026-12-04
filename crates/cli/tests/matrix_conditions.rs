@@ -241,3 +241,102 @@ async fn a_value_no_axis_takes_is_refused_before_any_cell_runs() {
     }
     assert_eq!(fake.calls(), [], "no cell ran");
 }
+
+/// A phone listed beside the others that cannot be connected to.
+struct OneDead(Phones);
+
+#[async_trait::async_trait]
+impl phonedriver::daemon::DeviceSource for OneDead {
+    async fn list(&self) -> Result<Vec<phonedriver::daemon::Listed>, Error> {
+        self.0.list().await
+    }
+    async fn connect(&self, id: &str) -> Result<Arc<dyn phonedriver_core::device::Device>, Error> {
+        if id == "fake:2" {
+            return Err(Error::Transport {
+                detail: "fake:2 does not answer".into(),
+            });
+        }
+        self.0.connect(id).await
+    }
+}
+
+/// A device of `--on` that cannot be connected to is named, takes no run, and the runs of the others are still done
+/// and reported (decision D1179).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_cannot_be_connected_to_loses_no_run_of_the_others() {
+    let (alive, dead) = (phone(), phone());
+    let (home, socket) = served_from(Arc::new(OneDead(Phones(vec![
+        ("fake:1", alive.clone()),
+        ("fake:2", dead),
+    ]))))
+    .await;
+    let file = steps(home.path(), "one.steps", "One");
+    let out = home.path().join("out");
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "matrix",
+            &file,
+            "--battery",
+            "15:unplugged,50:unplugged,80:unplugged",
+            "--on",
+            "fake:2,fake:1",
+            "--out",
+            out.to_str().unwrap(),
+        ],
+    )
+    .await;
+    assert!(!ok, "{said}");
+    assert!(said.contains("3 passed, 0 failed"), "{said}");
+    assert!(
+        said.contains("fake:2 took no run: ") && said.contains("does not answer"),
+        "{said}"
+    );
+    assert!(
+        pinned(&alive, "battery").iter().flatten().count() >= 3,
+        "{said}"
+    );
+}
+
+/// The devices of `--on` take runs from one queue, so a fast one does not wait for a slow one (decision D1179).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fast_device_of_a_matrix_takes_the_runs_a_slow_one_has_not_started() {
+    let (slow, fast) = (phone(), phone());
+    slow.stall_trees(std::time::Duration::from_millis(900));
+    let (home, socket) = served_from(Arc::new(Phones(vec![
+        ("fake:1", slow.clone()),
+        ("fake:2", fast.clone()),
+    ])))
+    .await;
+    let file = steps(home.path(), "one.steps", "One");
+    let out = home.path().join("out");
+    let (ok, said) = run(
+        &home,
+        &socket,
+        &[
+            "--json",
+            "matrix",
+            &file,
+            "--battery",
+            "10:unplugged,20:unplugged,30:unplugged,40:unplugged,50:unplugged,60:unplugged",
+            "--on",
+            "fake:1,fake:2",
+            "--out",
+            out.to_str().unwrap(),
+        ],
+    )
+    .await;
+    assert!(ok, "{said}");
+    let levels = |fake: &FakeDevice| {
+        let mut all: Vec<String> = pinned(fake, "battery").into_iter().flatten().collect();
+        all.retain(|v| v.ends_with(":unplugged"));
+        all.len()
+    };
+    assert!(
+        levels(&fast) >= 4 && levels(&slow) <= 2,
+        "fast took {}, slow {}: {said}",
+        levels(&fast),
+        levels(&slow)
+    );
+}
