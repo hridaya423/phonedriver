@@ -396,6 +396,61 @@ fn skill_prints_skill_md_exactly() {
     );
     assert!(want.starts_with("---\nname: phonedriver\ndescription: "));
     assert!(want.lines().count() < 150);
+    assert!(
+        want.len() <= 4_800,
+        "SKILL.md is {} bytes; every agent that loads it pays for each one, so keep it at 4,800 or less",
+        want.len()
+    );
+}
+
+#[test]
+fn a_verb_folded_in_0_2_0_still_runs_as_the_one_that_does_it_now_and_is_not_in_help() {
+    let dir = tempfile::tempdir().unwrap();
+    let shot = dir.path().join("shot.png");
+    std::fs::write(&shot, fakes::PNG).unwrap();
+    let out = Command::cargo_bin("phonedriver")
+        .unwrap()
+        .env("PHONEDRIVER_HOME", dir.path())
+        .arg("compare")
+        .arg(&shot)
+        .arg(&shot)
+        .arg("--image")
+        .arg(dir.path().join("boxed.png"))
+        .assert()
+        .success()
+        .stdout("same\n");
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+    assert_eq!(
+        stderr,
+        "note: `phonedriver compare` is now `phonedriver screenshot --compare`\n"
+    );
+    let help = Command::cargo_bin("phonedriver")
+        .unwrap()
+        .arg("--help")
+        .assert()
+        .success();
+    let help = String::from_utf8_lossy(&help.get_output().stdout).to_string();
+    for old in [
+        "pair", "untether", "compare", "network", "location", "camera", "rewind", "why", "i18n",
+        "shot", "up", "down", "status",
+    ] {
+        assert!(
+            !help
+                .lines()
+                .any(|l| l.trim_start().starts_with(&format!("{old} "))),
+            "{old} is listed:\n{help}"
+        );
+    }
+    let out = Command::cargo_bin("phonedriver")
+        .unwrap()
+        .arg("nonsense")
+        .assert()
+        .code(2);
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+    assert!(
+        stderr.contains("nonsense") && !stderr.contains("note:"),
+        "{stderr}"
+    );
 }
 
 fn doctor_output(env: &Env) -> (String, Option<i32>) {

@@ -2,6 +2,84 @@ use super::*;
 
 pub(super) const DIRECTIONS: [&str; 4] = ["up", "down", "left", "right"];
 
+/// The verbs 0.2.0 folded into others (decision D1111), and the words that run them now.
+const FOLDED: &[(&str, &[&str])] = &[
+    ("pair", &["wifi", "pair"]),
+    ("untether", &["wifi", "untether"]),
+    ("compare", &["screenshot", "--compare"]),
+    ("network", &["sensor", "network"]),
+    ("location", &["sensor", "location"]),
+    ("camera", &["sensor", "camera"]),
+    ("rewind", &["checkpoint", "rewind"]),
+    ("why", &["bug"]),
+    ("i18n", &["matrix", "--text"]),
+    ("shot", &["store-shots", "mark"]),
+    ("up", &["farm", "up"]),
+    ("down", &["farm", "down"]),
+    ("status", &["farm", "status"]),
+];
+
+/// A command line that names a folded verb, as the verb that does it now, with a note on stderr, so a 0.1 script keeps
+/// working while `--help` lists only the new verb (decision D1168). Any other command line is returned as it is.
+pub fn forwarded(args: impl IntoIterator<Item = std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    let mut args: Vec<std::ffi::OsString> = args.into_iter().collect();
+    let folded = |a: &std::ffi::OsString| {
+        a.to_str()
+            .is_some_and(|a| a == "wifi" || FOLDED.iter().any(|(old, _)| *old == a))
+    };
+    if !args.iter().skip(1).any(folded) {
+        return args;
+    }
+    let Err(e) = command().try_get_matches_from(&args) else {
+        return args;
+    };
+    let Some(ContextValue::String(word)) = e.get(ContextKind::InvalidSubcommand).cloned() else {
+        return args;
+    };
+    if e.kind() != ErrorKind::InvalidSubcommand {
+        return args;
+    }
+    let Some(at) = args
+        .iter()
+        .skip(1)
+        .position(|a| a.to_str() == Some(word.as_str()))
+        .map(|i| i + 1)
+    else {
+        return args;
+    };
+    if word == "wifi" && args[at - 1].to_str() == Some("ios") {
+        args.remove(at - 1);
+        eprintln!("note: `phonedriver ios wifi` is now `phonedriver wifi`");
+        return args;
+    }
+    let Some((_, now)) = FOLDED.iter().find(|(old, _)| *old == word) else {
+        return args;
+    };
+    let mut now: Vec<&str> = now.to_vec();
+    match word.as_str() {
+        "why" if !args[at..].iter().any(|a| a.to_str() == Some("--text")) => now.push("--html"),
+        "compare" => {
+            for a in &mut args[at..] {
+                let image = a.to_str().and_then(|a| {
+                    (a == "--image" || a.starts_with("--image="))
+                        .then(|| a.replacen("--image", "--diff-image", 1))
+                });
+                if let Some(image) = image {
+                    *a = image.into();
+                }
+            }
+        }
+        _ => {}
+    }
+    eprintln!(
+        "note: `phonedriver {word}` is now `phonedriver {}`",
+        now.join(" ")
+    );
+    args.splice(at..=at, now.into_iter().map(Into::into));
+    args
+}
+
 #[derive(Subcommand, Clone)]
 pub(crate) enum Verb {
     /// List devices, tier, capabilities and leases. `(default)` marks the one `start` saved, which a command that
@@ -382,4 +460,72 @@ pub(crate) enum StoreShotsCommand {
         #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var)]
         vars: Vec<(String, String)>,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(args: &[&str]) -> Vec<std::ffi::OsString> {
+        std::iter::once("phonedriver")
+            .chain(args.iter().copied())
+            .map(Into::into)
+            .collect()
+    }
+
+    #[test]
+    fn a_folded_verb_runs_as_the_verb_that_does_it_now() {
+        let mut cases = vec![
+            (&["network"][..], &["sensor", "network"][..]),
+            (&["location", "1,2"], &["sensor", "location", "1,2"]),
+            (
+                &["camera", "show", "qr:x"],
+                &["sensor", "camera", "show", "qr:x"],
+            ),
+            (
+                &["--device", "a", "rewind", "home"],
+                &["--device", "a", "checkpoint", "rewind", "home"],
+            ),
+            (&["why", "-o", "a.html"], &["bug", "--html", "-o", "a.html"]),
+            (&["why", "--text"], &["bug", "--text"]),
+            (
+                &["compare", "a.png", "b.png", "--image=c.png"],
+                &[
+                    "screenshot",
+                    "--compare",
+                    "a.png",
+                    "b.png",
+                    "--diff-image=c.png",
+                ],
+            ),
+            (
+                &["i18n", "x.steps", "--locales", "en-US,de-DE"],
+                &["matrix", "--text", "x.steps", "--locales", "en-US,de-DE"],
+            ),
+            (&["shot", "home"], &["store-shots", "mark", "home"]),
+            (&["up"], &["farm", "up"]),
+            (&["down"], &["farm", "down"]),
+            (&["status"], &["farm", "status"]),
+            (&["ios", "wifi", "on"], &["wifi", "on"]),
+        ];
+        if cfg!(feature = "android") {
+            cases.push((&["pair"], &["wifi", "pair"]));
+            cases.push((&["untether"], &["wifi", "untether"]));
+        }
+        for (old, new) in cases {
+            let got = forwarded(line(old));
+            assert_eq!(got, line(new), "{old:?}");
+            if let Err(e) = command().try_get_matches_from(&got) {
+                panic!("{new:?} does not parse: {e}");
+            }
+        }
+        for kept in [
+            &["tap", "status"][..],
+            &["sensor", "network"],
+            &["wifi", "on"],
+            &["nonsense"],
+        ] {
+            assert_eq!(forwarded(line(kept)), line(kept), "{kept:?}");
+        }
+    }
 }

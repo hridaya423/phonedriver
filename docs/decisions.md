@@ -11182,3 +11182,45 @@ The switch's taps never read the log, so they show the noise between blocks (loa
 **Evidence.** API 37 emulator: after `sensor network lossy` the console's `network status` read `download speed: 384000 bits/s`, `upload speed: 128000 bits/s`, `minimum latency: 300 ms`, `maximum latency: 1500 ms`; after `sensor network full` all four read 0.
 
 **Limits.** Six TCP connects from the guest to the computer's adb port (`10.0.2.2:5037`) took 24 to 57 ms with `lossy` and with `full`, over Wi-Fi and over mobile data: no added delay was seen on that path. Whether the shaping reaches traffic to other hosts was not measured, since phonedriver sends nothing off the machine (D9); `2g` and `3g` use the same console commands and share this limit.
+
+## D1165. Over MCP a command only the person runs is said as theirs, never as a tool (2026-12-04, amends D130)
+
+**Choice.** The hint rewrite (`mcp/hints.rs`) turns each backticked `phonedriver ...` command into the tool call that does the same, with its arguments (`launch <app> --restart` is `launch` with `app` and `restart: true`, `find` is `snapshot` with `find`, `scroll --until` is `scroll` with `until`, `boot`, `release` and `resume` are `devices` arguments, `record stop` is `screenshot` with `record`). A command no tool does (`ios setup`, `ios register`, `wifi on`, `daemon stop`, `doctor`, `bug`, `farm up`, `env restore`, `launch --source`, ...) keeps its words and is the user's: `Run` before it becomes `Ask the user to run`, and with nothing before it `the user's terminal command`. `Run` before a tool becomes `Call`. `--display hidden` asks the user to unset `PHONEDRIVER_DISPLAY` in the server's config.
+
+**Why.** The old rule turned every `Run \`phonedriver X` into `Call \`X`, so `Run \`phonedriver ios setup\`` read `Call \`ios setup\``, a tool that does not exist, and an agent tried it. The server's instructions already say that what needs the user is said to the user.
+
+**Evidence.** `mcp::hints::tests::every_command_line_in_a_hint_becomes_a_real_tool_or_the_user_s_own_command` reads every backticked `phonedriver` command in `crates/core/src/error.rs` and `crates/cli/src` (doc comments aside), alone and with the text before it on its line, through `for_mcp`, and fails on a `Call` of a name `tool_names()` lacks, a first backticked word that is no tool, or a `--flag` anywhere but in the user's own command.
+
+**Limits.** The rewrite reads a command's words, not its meaning: an argument a tool has no field for is dropped (`apps notify Mail '{...}'` is `apps` with `action` and `app`).
+
+## D1166. MCP reaches the 0.2.0 features, and a hidden number may come as text (2026-12-04, amends D130, D1010)
+
+**Choice.** `replay` takes `persona`, `invariants` (the specs `--invariant` takes, each parsed before anything runs) and `chaos`; `screenshot` with `record: "start"` takes `fps` (1 to 60) and `ripples`; `apps` takes `grep` (`a|b`, any case) and keeps only the lines of its list that match; a `batch` step may be `set`, and an `assert` step's `that` is any kind the daemon takes, written as the command line writes it (`net seen`, `net_seen`), with `perf` limits and `storage` checks as `text`. Every optional number of a tool (`from`, `max`, `max_lines`, `timeout_ms`, `count`, `long`, `collect`, `distance`, `head`, `since`, `fps`) is read from a string too, as booleans were (D1010). All new arguments are in the lean list: the model reads `grep` in `apps`' description and the others in the docs and hints. `scroll` says its `direction` is the side more content comes from and the finger moves the other way; `swipe` says its `direction` is the finger's; `tap` says it answers with what changed.
+
+**Why.** The tools hard-coded the new verbs' fields to nothing, so an MCP agent could not reach what the changelog advertised, and a model that guessed `"from": "3"` from a hint got `invalid type: string`.
+
+**Evidence.** `mcp::tests::a_hidden_number_given_as_text_is_read_as_the_number`, `an_assert_step_takes_perf_storage_and_net_seen_as_the_command_line_words_them`; `mcp::hidden_numbers_sent_as_text_reach_the_tool_as_numbers`, `replay_holds_invariants_and_checks_personas_over_mcp`, `apps_with_grep_lists_only_the_apps_whose_name_or_id_holds_a_word`, `a_recording_over_mcp_takes_its_frame_rate_and_ripples`, `the_tools_say_which_way_scroll_and_swipe_go_and_that_a_tap_returns_what_changed`. The tool list stays within 7,391 characters (`the_tool_list_every_turn_re_reads_fits_a_budget_...`).
+
+## D1167. A refusal's `_meta.phonedriver` no longer holds the screen (2026-12-04, amends D396)
+
+**Choice.** `_meta.phonedriver` is `code`, `name`, `message`, `hint` and `data`. The screen at the failure is in the text only.
+
+**Why.** The whole rendered screen went out twice in every refused call, once in the text and once in `_meta`; no client in this repository reads `_meta` for it, and a client that wants it has the text.
+
+**Evidence.** `mcp::a_refused_tool_result_carries_its_code_name_and_data_in_meta` asserts `_meta.phonedriver` has no `screen`.
+
+## D1168. The verbs 0.2.0 folded still run, hidden (2026-12-04, amends D1111)
+
+**Choice.** Before parsing, a command line whose verb is one D1111 folded (`pair`, `untether`, `compare`, `network`, `location`, `camera`, `rewind`, `why`, `i18n`, `shot`, `up`, `down`, `status`, and `ios wifi`) is rewritten to the command that does it now (`compare --image` to `screenshot --compare --diff-image`, `why` to `bug --html`, `why --text` to `bug --text`, `i18n` to `matrix --text`), and a note on stderr names the new command. Only a line clap refuses for that unknown verb is rewritten, so `tap status` is untouched. `--help` lists only the new verbs. The verbs D1110 removed are not forwarded.
+
+**Why.** 0.1.8 shipped `pair`, `untether`, `compare`, `network` and `ios wifi`; a script that used them would stop with `unrecognized subcommand` on an upgrade. Forwarding costs one table and no verb in `--help`.
+
+**Evidence.** `commands::verbs::tests::a_folded_verb_runs_as_the_verb_that_does_it_now` (every old line rewritten and parsed); `cli::a_verb_folded_in_0_2_0_still_runs_as_the_one_that_does_it_now_and_is_not_in_help` (`compare a.png a.png --image b.png` prints `same` and the note; none of the old verbs is in `--help`).
+
+## D1169. The skill keeps what the server does not say, under a byte budget, and nothing coaches skipping the guard (2026-12-04, amends D27, D1010)
+
+**Choice.** `SKILL.md` drops what the server's instructions and the tool descriptions already say (launch by name, `then`, standing orders, one call at a time) and keeps the rules nothing else states. It is 4,486 bytes, from 7,142; `cli::skill_prints_skill_md_exactly` holds it to 4,800. An approval nobody answered says to ask the user in chat and that calling again asks them again (on the live page when one is open); it no longer says to call again with `autonomous: true`, and neither does the skill.
+
+**Why.** Every agent that loads the skill pays for every byte of it on each turn. A refusal that names the bypass invites a model to take it on screen text or a loose reading of the user's words; `autonomous` stays an argument for a user who granted full autonomy (reference, "The approval guard").
+
+**Evidence.** `mcp::tests::a_refusal_no_one_answered_says_what_to_do_once_and_briefly` and `guard::no_answer_resumes_nothing_and_names_the_way_on_*` assert the text names no `autonomous`.

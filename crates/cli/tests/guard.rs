@@ -729,7 +729,9 @@ async fn a_dismissed_prompt_is_no_answer_and_names_the_way_forward(v: ProtocolVe
         "{t}"
     );
     assert!(
-        t.contains("no answer") && t.contains("autonomous: true"),
+        t.contains("no answer")
+            && t.contains("Calling this tool again asks them again")
+            && !t.contains("autonomous"),
         "{t}"
     );
     let meta = r.meta.as_ref().expect("no _meta on a refusal for approval");
@@ -747,7 +749,9 @@ async fn a_client_that_cannot_ask_gets_the_question_and_nothing_is_tapped(v: Pro
         "{t}"
     );
     assert!(
-        t.contains("Total $34.10") && t.contains("autonomous: true"),
+        t.contains("Total $34.10")
+            && t.contains("Calling this tool again asks them again")
+            && !t.contains("autonomous"),
         "{t}"
     );
     assert_eq!(m.rig.gestures(), 0);
@@ -908,7 +912,11 @@ async fn a_declined_swipe_sends_no_touch(v: ProtocolVersion) {
 async fn a_client_that_cannot_ask_gets_the_question_for_a_swipe_too(v: ProtocolVersion) {
     let m = mcp(None, v).await;
     let r = m.call("swipe", zero_swipe()).await;
-    assert!(text(&r).contains("autonomous: true"), "{}", text(&r));
+    assert!(
+        text(&r).contains("Calling this tool again asks them again"),
+        "{}",
+        text(&r)
+    );
     assert_eq!(m.rig.gestures(), 0);
     let mut autonomous = zero_swipe();
     autonomous["autonomous"] = json!(true);
@@ -1261,7 +1269,7 @@ async fn a_page_that_closes_before_it_answers_leaves_the_question_to_the_chat(v:
         t.contains("Needs the human's approval; nothing was tapped"),
         "{t}"
     );
-    assert!(t.contains("autonomous: true"), "{t}");
+    assert!(t.contains("Calling this tool again asks them again"), "{t}");
     assert_eq!(m.rig.gestures(), 0);
 }
 
@@ -1843,9 +1851,8 @@ async fn no_answer_resumes_nothing_and_names_the_way_on(v: ProtocolVersion) {
         assert!(
             said.starts_with(&format!(
                 "Needs the human's approval; the agent stays stopped ({why}"
-            )) && said.contains(
-                "Call this tool again with `autonomous: true` only once the user has said yes"
-            ),
+            )) && said.contains("Calling this tool again asks them again")
+                && !said.contains("autonomous"),
             "{said}"
         );
         assert!(still_stopped(&m).await, "{why}");

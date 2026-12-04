@@ -538,13 +538,13 @@ async fn argument_schemas_carry_no_boilerplate() {
 }
 
 #[tokio::test]
-async fn tap_says_its_reply_is_the_new_screen_and_that_tools_go_one_at_a_time() {
+async fn tap_says_its_reply_is_what_changed_and_that_tools_go_one_at_a_time() {
     let rig = rig(vec![tree(&["One"])]).await;
     let tools = rig.client.list_all_tools().await.unwrap();
     let tap = tools.iter().find(|t| t.name == "tap").unwrap();
     let d = tap.description.as_deref().unwrap_or_default();
     assert!(
-        d.contains("one at a time") && d.contains("new screen"),
+        d.contains("one at a time") && d.contains("what changed"),
         "{d}"
     );
 }
@@ -594,7 +594,7 @@ async fn the_tool_list_every_turn_re_reads_fits_a_budget_and_hides_what_agents_n
         .sum();
     assert!(
         total <= 7_391,
-        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; 8,331 with 0.2.0's `unlabeled`, standing orders, `checkpoint`, `wait`'s `human` and `set`, 7,327 after the cuts of D195, 7,406 with `devices`' `resume` and `autonomous`, D255, and 7,391 with those two hidden and `snapshot`'s words back, D1010); every turn re-reads it, so raise this only for a tool or argument worth its cost"
+        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; 8,331 with 0.2.0's `unlabeled`, standing orders, `checkpoint`, `wait`'s `human` and `set`, 7,327 after the cuts of D195, 7,406 with `devices`' `resume` and `autonomous`, D255, and 7,391 with those two hidden and `snapshot`'s words back, D1010; 7,383 with D1166's directions, `set` and assert kinds in `batch`, and words cut elsewhere to pay for them); every turn re-reads it, so raise this only for a tool or argument worth its cost"
     );
     for t in &tools {
         let text = serde_json::to_string(&*t.input_schema).unwrap();
@@ -3356,7 +3356,7 @@ async fn a_refused_tool_result_carries_its_code_name_and_data_in_meta() {
         text.contains(&format!("hint: {}", m["hint"].as_str().unwrap())),
         "{m}"
     );
-    assert!(m["screen"].is_string(), "{m}");
+    assert!(m.get("screen").is_none(), "{m}");
     for k in ["screen", "code_name", "hint"] {
         assert!(m["data"].get(k).is_none(), "{m}");
     }
@@ -3741,4 +3741,159 @@ async fn the_unlabeled_hint_is_told_once_a_session_not_on_every_snapshot() {
         !again.contains(hint) && again.contains("@e2 button"),
         "{again}"
     );
+}
+
+#[tokio::test]
+async fn hidden_numbers_sent_as_text_reach_the_tool_as_numbers() {
+    let rig = rig(vec![tree(&["One", "Two"])]).await;
+    let file = rig.home.path().join("two.steps");
+    let tap = |text: &str| json!({"method": "act", "params": {"action": {"kind": "tap", "target": {"text": text}}}});
+    std::fs::write(&file, format!("{}\n{}\n", tap("One"), tap("Two"))).unwrap();
+    let r = rig
+        .call(
+            "replay",
+            json!({"file": file.to_str().unwrap(), "from": "2"}),
+        )
+        .await;
+    assert!(texts(&r)[0].starts_with("replayed 1 step in "), "{r:?}");
+    for (tool, args) in [
+        ("snapshot", json!({"max_lines": "2"})),
+        (
+            "scroll",
+            json!({"direction": "down", "until": "Two", "max": "5"}),
+        ),
+        (
+            "batch",
+            json!({"steps": [{"tool": "tap", "target": "One"}], "timeout_ms": "5000"}),
+        ),
+        (
+            "wait",
+            json!({"condition": "settled", "timeout_ms": "5000"}),
+        ),
+    ] {
+        let r = rig.call(tool, args).await;
+        assert_ne!(r.is_error, Some(true), "{tool}: {:?}", texts(&r));
+    }
+}
+
+#[tokio::test]
+async fn replay_holds_invariants_and_checks_personas_over_mcp() {
+    let rig = rig(vec![tree(&["One", "Two"])]).await;
+    let file = rig.home.path().join("one.steps");
+    std::fs::write(
+        &file,
+        format!(
+            "{}\n",
+            json!({"method": "act", "params": {"action": {"kind": "tap", "target": {"text": "One"}}}})
+        ),
+    )
+    .unwrap();
+    let path = file.to_str().unwrap();
+    let r = rig
+        .call(
+            "replay",
+            json!({"file": path, "invariants": ["no-text:Zebra"]}),
+        )
+        .await;
+    assert_ne!(r.is_error, Some(true), "{:?}", texts(&r));
+    let r = rig
+        .call(
+            "replay",
+            json!({"file": path, "invariants": "[\"no-text:Two\"]"}),
+        )
+        .await;
+    let text = texts(&r).join("\n");
+    assert_eq!(r.is_error, Some(true), "{text}");
+    assert!(text.contains("Two"), "{text}");
+    let r = rig
+        .call("replay", json!({"file": path, "invariants": ["sometimes"]}))
+        .await;
+    assert!(
+        texts(&r)[0].contains("is not an invariant"),
+        "{:?}",
+        texts(&r)
+    );
+    let r = rig
+        .call("replay", json!({"file": path, "persona": ["nobody"]}))
+        .await;
+    let text = texts(&r).join("\n");
+    assert!(
+        text.contains("`nobody` is not a persona") && text.contains("edge-unicode"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn apps_with_grep_lists_only_the_apps_whose_name_or_id_holds_a_word() {
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![tree(&[
+        "One",
+    ])]));
+    fake.install(&[
+        ("com.example.shop", "Shop"),
+        ("com.android.settings", "Settings"),
+        ("com.android.vending", "Play Store"),
+    ]);
+    let rig = rig_with(fake).await;
+    let r = rig.call("apps", json!({"grep": "SHOP|vending"})).await;
+    assert_eq!(
+        texts(&r),
+        ["Shop  com.example.shop\nPlay Store  com.android.vending"]
+    );
+    let r = rig.call("apps", json!({"grep": "maps"})).await;
+    assert_eq!(texts(&r), ["no app's name or id holds maps"]);
+    let r = rig
+        .call("apps", json!({"grep": "shop", "action": "stop"}))
+        .await;
+    assert_eq!(r.is_error, Some(true), "{r:?}");
+}
+
+#[tokio::test]
+async fn a_recording_over_mcp_takes_its_frame_rate_and_ripples() {
+    let fake = Arc::new(
+        phonedriver_core::testing::FakeDevice::new(vec![tree(&["One"])])
+            .lacking(phonedriver_core::device::Capabilities::FRAMES),
+    );
+    fake.with_recorder();
+    let rig = rig_with(fake.clone()).await;
+    rig.call("snapshot", json!({})).await;
+    let r = rig
+        .call("screenshot", json!({"record": "start", "fps": "45"}))
+        .await;
+    assert_ne!(r.is_error, Some(true), "{:?}", texts(&r));
+    assert_eq!(fake.recording_rate(), Some(45));
+    for args in [
+        json!({"record": "stop", "ripples": true}),
+        json!({"record": "start", "fps": 61}),
+        json!({"fps": 30}),
+    ] {
+        let r = rig.call("screenshot", args.clone()).await;
+        assert_eq!(r.is_error, Some(true), "{args}: {r:?}");
+        assert!(texts(&r)[0].contains("`fps`"), "{args}: {:?}", texts(&r));
+    }
+}
+
+#[tokio::test]
+async fn the_tools_say_which_way_scroll_and_swipe_go_and_that_a_tap_returns_what_changed() {
+    let rig = rig(vec![tree(&["One"])]).await;
+    let tools = rig.client.list_all_tools().await.unwrap();
+    let said = |name: &str| {
+        tools
+            .iter()
+            .find(|t| t.name == name)
+            .and_then(|t| t.description.as_deref())
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(said("tap").contains("what changed"), "{}", said("tap"));
+    assert!(!said("tap").contains("new screen"), "{}", said("tap"));
+    assert!(said("swipe").contains("Finger moves"), "{}", said("swipe"));
+    assert!(
+        said("scroll").contains("the finger moves the other way"),
+        "{}",
+        said("scroll")
+    );
+    for named in ["set", "net-seen", "perf", "storage"] {
+        assert!(said("batch").contains(named), "{named}: {}", said("batch"));
+    }
+    assert!(said("apps").contains("`grep`"), "{}", said("apps"));
 }
