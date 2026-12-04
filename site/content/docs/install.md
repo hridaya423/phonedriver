@@ -2,29 +2,43 @@
 title: How to install phonedriver
 nav: Install
 description: Set up phonedriver in one command with npx, Homebrew, a plugin, or a single prompt pasted into your agent—then check your machine with phonedriver doctor.
-updated: 2026-12-01
+updated: 2026-12-04
 seo: Install phonedriver: npx, Homebrew, plugin or one prompt
 ---
 
 phonedriver ships as one self-contained binary: CLI, daemon, MCP server, and the Android helper jar packed inside. Nothing extra to download on the phone.
 
-> The current release is phonedriver 0.1.8, on npm, Homebrew and GitHub Releases. You only need to build from source if you want to change it.
+> The current release is phonedriver 0.2.0, on npm, Homebrew and GitHub Releases. You only need to build from source if you want to change it.
 
 ## The one-command setup
 
 ```sh
-npx -y phonedriver init
+npx -y phonedriver start
 ```
 
-`init` finds supported clients on your machine (Claude Code, Codex, Cursor, VS Code, Gemini CLI), wires up the MCP server without clobbering existing configs, and checks your tools and connected devices. Want to see what it will touch first? Run `npx -y phonedriver init --dry-run`.
+```console
+phonedriver 0.2.0
+  ✓ Xcode 27.0
+  · no phone connected, starting iPhone 17 (Simulator)… 22 s
+  ✓ Claude Code knows phonedriver; restart it (added, for every project)
+  ✓ iPhone 17 · iOS 26.5 · SpringBoard · 13 elements · 5.0 s
 
-Pick one of `init`, a plugin, or a manual `mcp add`: the plugin together with either of the others registers the tools twice.
+  try   phonedriver snapshot
+        phonedriver tap "Maps"
+        phonedriver live
+```
+
+`start` ends on a phone that answers, or on the one thing you must do. It finds what is connected, starts a Simulator on a Mac when nothing is, checks adb and Xcode, adds the MCP server to the clients it finds (Claude Code, Codex, Cursor, VS Code, Gemini CLI) without touching an entry that is already there, and reads the screen once. `--device <name>` starts or picks one device. Anything that downloads, pairs or changes a setting is asked first, and the answer defaults to no.
+
+To add phonedriver to your clients and do nothing else, run `npx -y phonedriver init`. `npx -y phonedriver init --dry-run` shows what it would change.
+
+Pick one of `start`, `init`, a plugin, or a manual `mcp add`: the plugin together with any of the others registers the tools twice.
 
 `npx` does not put a `phonedriver` command on your `PATH`. Where the guides write `phonedriver`, use `npx -y phonedriver`, or do the [permanent install](#permanent-install).
 
 ## Or let your agent set itself up
 
-Paste this into Claude Code, Codex, Cursor, or any agent with a shell. It checks your machine, registers the MCP server, and tells you what to plug in:
+Paste this into Claude Code, Codex, Cursor, or any agent with a shell. It finds or starts a phone, checks your machine, registers the MCP server, and tells you what it stops on:
 
 ```prompt
 {{BOOT}}
@@ -98,7 +112,7 @@ The compiled binary lands at `target/release/phonedriver`.
 
 ```console
 $ phonedriver version
-phonedriver 0.1.8
+phonedriver 0.2.0
 ```
 
 `phonedriver doctor` checks `adb`, connected devices, the helper, `UiAutomation`, the video stream, Xcode, booted simulators, and daemon socket permissions. It starts the agent only on emulators and Simulators that no other session holds; a physical phone or tablet is listed as `not probed` with the command to probe it (`phonedriver doctor --device <id>`), and `--all-devices` probes them all. Anything that isn't `ok` prints the exact fix right underneath:

@@ -3,7 +3,7 @@ title: How to use phonedriver with Cursor and other MCP clients
 seo: How to let Cursor, Gemini CLI, Zed or Cline control a phone
 nav: Cursor and other clients
 description: Add phonedriver to Cursor, Gemini CLI, Zed, Cline, or any stdio MCP client, with the exact config snippet for each.
-updated: 2026-11-28
+updated: 2026-12-04
 ---
 
 Any client that can launch a stdio MCP server can drive phones with phonedriver: command `npx`, args `["-y", "phonedriver", "mcp"]`. `npx -y phonedriver init` configures Cursor and Gemini CLI automatically; [Codex](/docs/codex/) and [VS Code](/docs/vs-code/) have dedicated guides.
@@ -65,7 +65,7 @@ Point any other stdio MCP client at `npx -y phonedriver mcp`. If your client can
 
 ## Tools & token footprint
 
-All 19 tools (`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `clipboard`, `shell`, `setting`, `logs`, `network`, `replay`, `files`) mirror the CLI's text output word for word; `apps` also installs, stops, clears and uninstalls. In Claude Code's wrapper a tool costs about 51 tokens whatever its text. Measured when the server had 14 tools, they added ~5,606 tokens on turn one ([token benchmark](/benchmarks/#tokens)).
+All 21 tools (`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `set`, `checkpoint`, `clipboard`, `files`, `shell`, `setting`, `logs`, `network`, `replay`) mirror the CLI's text output word for word; `apps` also installs, stops, clears and uninstalls. In Claude Code's wrapper a tool costs about 51 tokens whatever its text. Measured when the server had 14 tools, they added ~5,606 tokens on turn one ([token benchmark](/benchmarks/#tokens)).
 
 ## Approval prompts need elicitation
 

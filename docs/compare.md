@@ -37,7 +37,7 @@ An earlier, smaller run: three tasks (set an alarm, read a birth date on Wikiped
 - **adb** when a shell command does the job (`cmd uimode night yes`), or when you need nothing but one tap. It ships with the Android SDK and has no extra moving parts.
 - **phonedriver** when an agent must read screens, act, and learn what changed, on Android or iOS, and a human should approve payments.
 - **phone-harness** when the agent already writes Python scripts against a phone and the screen is an iPhone mirrored to a Mac.
-- **mobile-mcp** when you want an MCP server with cloud devices or the broader action set it documents (batch commands, screen recording, device logs). Its source and README were read on 2026-11-06 through a summarizing fetch, so re-read them before you rely on this page.
+- **mobile-mcp** when you want an MCP server with cloud devices. Its source and README were read on 2026-11-06 through a summarizing fetch, so re-read them before you rely on this page.
 
 ## Limits of phonedriver
 

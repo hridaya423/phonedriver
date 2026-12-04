@@ -1,7 +1,7 @@
 ---
 title: phonedriver vs Appium and Appium MCP
 seo: phonedriver vs Appium MCP: an Appium alternative for AI agents
-updated: 2026-11-29
+updated: 2026-12-04
 meta: Appium shines for scripted CI suites and device farms; phonedriver is built for AI agents exploring screens. Architecture and iOS WDA timings compared.
 description: Appium is the industry standard for scripted mobile test suites and device farms. phonedriver is built for an AI agent deciding each step from the screen. Here is how they split.
 date: 2026-11-14
@@ -22,8 +22,8 @@ If you want a deterministic test suite checked into Git, written in TypeScript/J
 | What the model reads | Pruned `@eN` text list, then `+` / `-` / `~` diffs | Element locators and XML page source |
 | Waiting | Automatic visual settle + diff | Explicit and implicit element waits |
 | Approval before paying | Built-in via MCP elicitation | Not built in |
-| Replaying a run | `save` keeps an agent's steps and `replay` runs them with no model, also [in GitHub Actions](/docs/replay-in-ci/) | Tests are code; Appium MCP can generate Java/TestNG code |
-| Device farms & cloud labs | Local / SSH-forwarded devices only | First-class remote grids and cloud labs |
+| Replaying a run | `save` keeps an agent's steps and `replay` runs them with no model, also [in GitHub Actions](/docs/replay-in-ci/). Tests as code: TypeScript and Python [SDKs](/docs/sdks/), from the repository | Tests are code; Appium MCP can generate Java/TestNG code |
+| Device farms & cloud labs | Your own machines over SSH (`phonedriver farm up`, [forks and scenes](/docs/forks-and-scenes/#a-farm-over-ssh)); no cloud labs | First-class remote grids and cloud labs |
 | WebView context | Accessibility tree + OCR fallback | Dedicated WebView DOM context with web locators |
 | Requirements | Node 18+ (`npx`), adb, Mac+Xcode for iOS | Node 22+, JDK, Android SDK, Xcode for iOS |
 | License | AGPL-3.0-only | Apache-2.0 |

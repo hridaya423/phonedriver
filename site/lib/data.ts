@@ -12,9 +12,11 @@ export const QUICK_FACTS = [
   "Price: free. No paid tier, no account, no sign-up. License AGPL-3.0-only.",
   `Version ${VERSION}, released ${LATEST}. One Rust binary; \`npx -y phonedriver\` downloads it for macOS, Linux or Windows.`,
   "Devices: Android phones and emulators from macOS, Linux or Windows; the iOS Simulator from a Mac with Xcode; iPhones and iPads from a Mac or Windows, signed with a free Apple ID.",
-  "Agents: any stdio MCP client (Claude Code, Codex, Cursor, VS Code, Gemini CLI, Zed, Cline) through 19 MCP tools, or any agent with a shell through the same CLI commands.",
+  "Agents: any stdio MCP client (Claude Code, Codex, Cursor, VS Code, Gemini CLI, Zed, Cline) through 21 MCP tools, or any agent with a shell through the same CLI commands.",
   "Several agents on one Android phone (Android 13+): device ids `emulator-5554+a`, `+b` give each agent a hidden screen of its own.",
-  "Replay with no model: `save` writes a run, `replay` runs it again, and a GitHub Action replays saved runs in CI.",
+  "Replay with no model: `save` writes a run, `replay` runs it again, and a GitHub Action replays saved runs in CI. `assert` holds a step to a condition, `diff-builds` compares two builds of an app on one saved run, and `matrix` replays a run under every locale, theme and font size.",
+  "Tests with no model: TypeScript and Python SDKs call the same server from test code. They install from the repository (`packaging/sdk-ts`, `packaging/sdk-py`); neither is on npm or PyPI yet.",
+  "`phonedriver live` serves a page on this machine only, where a person watches each phone, answers an approval, takes the phone over and hands it back.",
   "Asks the human before a tap that pays or deletes an account (MCP elicitation, or CLI exit code 5).",
   "No telemetry. It talks only to the device, to Apple when it mounts an iOS developer disk image, and to the pinned downloads that `ios setup --download-ddi` and, with no adb installed, `doctor` make when the person says yes.",
   "Made by Hridya Agrawal (github.com/hridaya423, x.com/hridyaagrawal). Not PhoneDriver by OminousIndustries, a separate Python project, and not the subject of news stories about other AI phone agents named PhoneDriver.",
@@ -22,8 +24,8 @@ export const QUICK_FACTS = [
 
 export const PICK_ELSE = [
   "Cloud devices or a device farm: mobile-mcp (Mobile Next) or agent-device's cloud providers.",
-  "TVs, web, desktop apps or a Node.js API on the same runtime: agent-device.",
-  "React Native profiling, a debugger or network inspection: Argent or agent-device.",
+  "TVs, web or desktop apps on the same runtime, or a Node.js API published on npm: agent-device.",
+  "React Native render profiles, a debugger or traces: Argent or agent-device.",
   "Deterministic test suites written by people: Appium, Maestro or Detox.",
   "A whole phone agent with its own vision model, rather than a tool for the agent you already use: PhoneDriver by OminousIndustries.",
 ];
@@ -31,11 +33,11 @@ export const PICK_ELSE = [
 export const FAQ = [
   [
     "How do I let Claude control my Android phone?",
-    "Run `npx -y phonedriver init` (or `claude mcp add phonedriver -- npx -y phonedriver mcp`), switch on USB debugging, and plug the phone in."
+    "Switch on USB debugging, plug the phone in, and run `npx -y phonedriver start` (or `claude mcp add phonedriver -- npx -y phonedriver mcp`)."
   ],
   [
     "Does it work with an iPhone?",
-    "Yes. The iOS Simulator needs a Mac with Xcode. A physical iPhone or iPad works from a Mac or from Windows, signed with a free Apple ID: `phonedriver ios setup` on a Mac, or the [Windows steps](/docs/iphone-from-windows/). `phonedriver ios wifi on` lets you unplug the cable."
+    "Yes. The iOS Simulator needs a Mac with Xcode. A physical iPhone or iPad works from a Mac or from Windows, signed with a free Apple ID: `phonedriver ios setup` on a Mac, or the [Windows steps](/docs/iphone-from-windows/). `phonedriver wifi on` lets you unplug the cable."
   ],
   [
     "Can my agent buy things with it?",
@@ -66,7 +68,7 @@ export const FAQ_MORE = [
   ],
   [
     "How do I let an AI agent control my phone?",
-    "Run `npx -y phonedriver init`, which adds phonedriver to Claude Code, Codex, Cursor, VS Code and Gemini CLI where it finds them, start an Android emulator or iOS Simulator (or plug in a phone), and ask your agent in plain English—for example, \"Open Settings and turn on dark mode.\" See the [setup guides](/docs/)."
+    "Run `npx -y phonedriver start`. It finds a connected phone or starts a Simulator on a Mac, adds phonedriver to Claude Code, Codex, Cursor, VS Code and Gemini CLI where it finds them, and reads the screen once. Then ask your agent in plain English—for example, \"Open Settings and turn on dark mode.\" See the [setup guides](/docs/)."
   ],
   [
     "How do I let Claude control my Android phone?",
@@ -78,11 +80,11 @@ export const FAQ_MORE = [
   ],
   [
     "Which AI agents and MCP clients work with it?",
-    "Any stdio MCP client—Claude Code, Codex, Cursor, VS Code, Gemini CLI, Zed, Cline—plus any shell-capable agent via the CLI. Claude Code is the primary client tested in benchmarks; all 19 MCP tools return the same text as the CLI."
+    "Any stdio MCP client—Claude Code, Codex, Cursor, VS Code, Gemini CLI, Zed, Cline—plus any shell-capable agent via the CLI. Claude Code is the primary client tested in benchmarks; all 21 MCP tools return the same text as the CLI."
   ],
   [
     "Does it work on a real iPhone and a real Android phone?",
-    "Yes. Physical iPhones and iPads work from a Mac with Xcode after `phonedriver ios setup`, or from Windows (tested on an iPhone 16e), and wirelessly after `phonedriver ios wifi on`; tested on iPhone 13 Pro Max, iPhone 14 Plus, and iPad Pro. Physical Android phones work over USB or Wi-Fi debugging with no installed app (tested on a HONOR X8)."
+    "Yes. Physical iPhones and iPads work from a Mac with Xcode after `phonedriver ios setup`, or from Windows (tested on an iPhone 16e), and wirelessly after `phonedriver wifi on`; tested on iPhone 13 Pro Max, iPhone 14 Plus, and iPad Pro. Physical Android phones work over USB or Wi-Fi debugging with no installed app (tested on a HONOR X8)."
   ],
   [
     "What is the fastest way for an AI agent to control a phone?",
@@ -102,11 +104,11 @@ export const FAQ_MORE = [
   ],
   [
     "Does it install anything on my phone?",
-    "On Android, no app and no accessibility toggle—just a small jar pushed over adb and run via `app_process` (the scrcpy approach). On iOS, Xcode builds and installs a minimal XCTest runner on first use."
+    "On Android, no app and no accessibility toggle—just a small jar pushed over adb and run via `app_process` (the scrcpy approach). On iOS, Xcode builds a minimal XCTest runner the first time a call needs it; a Simulator session that only taps, types and scrolls never starts it."
   ],
   [
     "How many tokens does it use?",
-    "Across nine real Android jobs (Claude Sonnet 5.5, 10 November 2026), phonedriver summed to 657,542 tokens (27/27 passed) vs. 4,567,200 for mobile-mcp (6.9x) and 1,127,495 for phone-harness. Measured when the server had 14 tools, the tool list added ~5,600 tokens on turn one; it has 19 now. See [the benchmarks](/benchmarks/#jobs)."
+    "Across nine real Android jobs (Claude Sonnet 5.5, 10 November 2026), phonedriver summed to 657,542 tokens (27/27 passed) vs. 4,567,200 for mobile-mcp (6.9x) and 1,127,495 for phone-harness. Measured when the server had 14 tools, the tool list added ~5,600 tokens on turn one; it has 21 now. See [the benchmarks](/benchmarks/#jobs)."
   ],
   [
     "Can the agent work without taking over my screen?",
@@ -176,7 +178,7 @@ export const FAQ_EXTRA = [
   ],
   [
     "How is phonedriver different from agent-device?",
-    "Both are CLIs with an MCP server that read the accessibility tree and answer an action with what changed. On one iOS Simulator benchmark phonedriver read a screen in 29 ms and 59 tokens and agent-device in 33 ms and 125, and the tool lists were 1,849 tokens against 27,918. agent-device, by Callstack, covers more targets (TV, web, desktop, cloud devices) and has a Node.js API and React Native profiling. See [phonedriver vs agent-device](/compare/agent-device/)."
+    "Both are CLIs with an MCP server that read the accessibility tree and answer an action with what changed. On one iOS Simulator benchmark phonedriver read a screen in 29 ms and 59 tokens and agent-device in 33 ms and 125, and the tool lists were 1,849 tokens against 27,918. agent-device, by Callstack, covers more targets (TV, web, desktop, cloud devices) and has a Node.js API on npm and React Native render profiles. See [phonedriver vs agent-device](/compare/agent-device/)."
   ]
 ] as [string, string][];
 
@@ -277,7 +279,7 @@ export const DEMO_CAPTION = "One real Claude Code (Opus 5.5) session on an Andro
 
 
 export const NPX = "npx -y phonedriver mcp";
-export const INIT = "npx -y phonedriver init";
+export const START = "npx -y phonedriver start";
 export const MCP_CONFIG = `{
   "mcpServers": {
     "phonedriver": { "command": "npx", "args": ["-y", "phonedriver", "mcp"] }

@@ -1,7 +1,7 @@
 ---
 title: phonedriver vs phone-harness
 seo: phonedriver vs phone-harness: speed, tokens and iOS paths
-updated: 2026-11-29
+updated: 2026-12-04
 meta: phonedriver vs phone-harness 0.3.3: 27/27 vs 14/18 passed on nine phone jobs, 4.4x faster wall time, Unicode typing, zero telemetry, and iPhone Mirroring.
 description: phonedriver passed 27/27 runs in 306 s where phone-harness 0.3.3 passed 14/18 in 1,360.5 s—yet phone-harness still won two jobs on tokens and drives iPhones without Xcode.
 ---
@@ -20,7 +20,7 @@ Credit where it's due: when phone-harness *doesn't* hit a `uiautomator dump` sna
 |---|---|---|
 | Interface | MCP server + CLI (typed tools + `batch`) | CLI that executes agent-written Python scripts |
 | Android engine | Resident helper, open `UiAutomation`, H.264 stream | One `adb` call per op (`uiautomator dump`, `screencap`) |
-| iPhone engine | Custom XCTest runner (needs Mac + Xcode + signing) | macOS iPhone Mirroring window + Apple Vision OCR |
+| iPhone engine | Custom XCTest runner (needs Mac + Xcode + signing, or a signed IPA from Windows). Experimental in 0.2.0: an iOS 27 iPhone with nothing installed, run on one iPhone on the cable | macOS iPhone Mirroring window + Apple Vision OCR |
 | Waiting | Visual settle detection + line diff | Fixed sleeps + hash-compare stability check |
 | Unicode typing | Full UTF-8 & emoji (160.6 ms / 100 chars) | ASCII only |
 | Telemetry | None | Ships scripts, outputs, and calls to PostHog by default (`DO_NOT_TRACK=1` opts out; undocumented in 0.3.3 README) |
