@@ -12,9 +12,9 @@ public final class ControllerSlotTest {
     }
 
     public static void main(String[] args) {
-        String ours = "  mController=android.app.IActivityController$Stub$Proxy@1a2b mControllerIsAMonkey=false";
-        String monkey = "  mController=com.android.commands.monkey.Monkey$ActivityController@9f mControllerIsAMonkey=true";
-        String dead = "  mController=android.app.IActivityController$Stub$Proxy@77 mControllerIsAMonkey=false";
+        String ours = "mController=android.app.IActivityController$Stub$Proxy@1a2b mControllerIsAMonkey=false";
+        String monkey = "mController=com.android.commands.monkey.Monkey$ActivityController@9f mControllerIsAMonkey=true";
+        String dead = "mController=android.app.IActivityController$Stub$Proxy@77 mControllerIsAMonkey=false";
 
         check(ControllerSlot.mayClaim(null, null, null), "an empty slot is taken");
         check(!ControllerSlot.mayClaim(monkey, null, null), "monkey's controller is never replaced");

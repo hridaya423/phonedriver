@@ -95,6 +95,20 @@ final class CrashWatch {
         }
     };
 
+    /** True only on QEMU-backed Android emulators, never on a physical phone tunneled onto localhost:5555. */
+    static boolean isEmulator() {
+        return "1".equals(property("ro.boot.qemu")) || "1".equals(property("ro.kernel.qemu"));
+    }
+
+    private static String property(String key) {
+        try {
+            Class<?> c = Class.forName("android.os.SystemProperties");
+            return (String) c.getMethod("get", String.class, String.class).invoke(null, key, "");
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return "";
+        }
+    }
+
     static void start() {
         Thread t = new Thread(CrashWatch::loop, "crash-watch");
         t.setDaemon(true);
@@ -247,6 +261,10 @@ final class CrashWatch {
         }
         ours = null;
         live = false;
+    }
+
+    static synchronized void resume() {
+        released = false;
     }
 
     private static String written() {

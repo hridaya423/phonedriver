@@ -86,7 +86,7 @@ pub struct AndroidDevice {
     video: VideoStream,
     events: broadcast::Sender<DeviceEvent>,
     log: AgentLog,
-    _launched: std::sync::Arc<Launched>,
+    launched: std::sync::Arc<Launched>,
     settings: tokio::sync::OnceCell<std::sync::Arc<SettingsIndex>>,
     net: devtools::Follower,
     trees: crate::treecache::TreeMemo,
@@ -209,7 +209,7 @@ impl AndroidDevice {
             keys_for: std::sync::Mutex::new(None),
             events,
             log,
-            _launched: launched,
+            launched,
             settings: tokio::sync::OnceCell::new(),
             net: devtools::Follower::default(),
             trees: Default::default(),
@@ -632,7 +632,7 @@ impl DeviceCore for AndroidDevice {
         self.control.sever();
     }
     fn agent(&self) -> Option<String> {
-        Some(self._launched.name.clone())
+        Some(self.launched.name.clone())
     }
     fn hidden_display(&self) -> Option<u32> {
         self.hidden_display
@@ -1273,7 +1273,7 @@ impl DeviceObserve for AndroidDevice {
         true
     }
     fn faults(&self) -> Option<watch::Receiver<phonedriver_core::fault::Faults>> {
-        crate::agent::crash_push(&self.serial).then(|| self.control.faults())
+        self.launched.crash_push.then(|| self.control.faults())
     }
     async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {
         self.main_user_only("`page`")?;

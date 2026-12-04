@@ -72,7 +72,9 @@ public final class Main {
         Input.liftFingersLeftByAnEndedAgent();
         Monitor.start();
         Stop.start();
-        if (args.length > 2 && "crash_push".equals(args[2])) {
+        if (args.length > 2
+                && ("crash_push_force".equals(args[2])
+                        || ("crash_push".equals(args[2]) && CrashWatch.isEmulator()))) {
             CrashWatch.start();
         }
         LocalServerSocket server = new LocalServerSocket(socketName);
@@ -127,17 +129,31 @@ public final class Main {
      * of a lost host has been kept its time. Meanwhile the owner line is taken down, so another daemon may take the
      * phone.
      */
-    static synchronized void maybeExit() {
-        if (holding > 0 || !everConnected) {
+    static void maybeExit() {
+        boolean shouldExit = false;
+        synchronized (Main.class) {
+            if (holding > 0 || !everConnected) {
+                return;
+            }
+            if (!Lane.awaited()) {
+                shouldExit = true;
+            } else if (!owner.isEmpty() && owner.equals(read(OWNER))) {
+                OWNER.delete();
+            }
+        }
+        if (!shouldExit) {
             return;
         }
-        if (!Lane.awaited()) {
+        // Release the activity controller outside the Main.class lock so a reconnecting host does not block
+        // behind dumpsys (250 to 870 ms), then recheck whether a connection arrived meanwhile.
+        CrashWatch.release();
+        synchronized (Main.class) {
+            if (holding > 0 || Lane.awaited()) {
+                CrashWatch.resume();
+                return;
+            }
             System.err.println("every host connection closed, exiting");
-            CrashWatch.release();
             System.exit(0);
-        }
-        if (!owner.isEmpty() && owner.equals(read(OWNER))) {
-            OWNER.delete();
         }
     }
 
