@@ -30,6 +30,14 @@ impl Conn {
         conn
     }
 
+    /// A connection that presents the daemon's human token, as the live page does (decision D1160).
+    async fn page(s: &Served) -> Conn {
+        let mut conn = Conn::open(&s.path).await;
+        conn.call("hello", json!({"version": env!("CARGO_PKG_VERSION"), "client": "live", "human": s.daemon.human_token()}))
+            .await;
+        conn
+    }
+
     async fn send(&mut self, method: &str, params: Value) -> u64 {
         let id = self.next;
         self.next += 1;
@@ -602,7 +610,7 @@ async fn a_person_who_takes_the_phone_over_plays_on_it_and_the_agent_waits_until
     let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
     let s = served(fake.clone()).await;
     s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
-    let mut page = Conn::open(&s.path).await;
+    let mut page = Conn::page(&s).await;
     let took = page
         .call(
             "takeover",
@@ -681,7 +689,7 @@ async fn a_person_who_takes_the_phone_over_plays_on_it_and_the_agent_waits_until
 #[tokio::test]
 async fn a_page_that_closes_hands_the_phone_back() {
     let s = served(fake(&["One", "Two"])).await;
-    let mut page = Conn::open(&s.path).await;
+    let mut page = Conn::page(&s).await;
     page.call(
         "takeover",
         json!({"device": "fake:1", "on": true, "session": "person"}),
@@ -709,7 +717,7 @@ async fn text_typed_on_the_page_reaches_the_phone_and_no_event_or_trace_holds_it
     let s = served(fake.clone()).await;
     let mut watcher = Conn::open(&s.path).await;
     watcher.call("watch", json!({})).await;
-    let mut page = Conn::open(&s.path).await;
+    let mut page = Conn::page(&s).await;
     page.call(
         "takeover",
         json!({"device": "fake:1", "on": true, "session": "person"}),
@@ -876,4 +884,67 @@ async fn a_page_opened_later_is_shown_the_calls_before_it_and_the_screen() {
         "{}",
         recent[0]
     );
+}
+
+#[tokio::test]
+async fn a_second_daemon_that_cannot_listen_leaves_the_first_ones_human_token() {
+    let s = served(fake(&["One"])).await;
+    let file = phonedriver::daemon::human::file(s.home());
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        s.daemon.human_token()
+    );
+    let second = Daemon::new(
+        Arc::new(OneDevice(fake(&["One"]))),
+        Config {
+            home: s.home().to_path_buf(),
+        },
+    );
+    assert_ne!(second.human_token(), s.daemon.human_token());
+    assert!(
+        second.serve(s.path.clone()).await.is_err(),
+        "a second daemon listened where one already does"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        s.daemon.human_token(),
+        "the daemon that lost the socket replaced the token of the one that holds it"
+    );
+    let mut page = Conn::page(&s).await;
+    page.call("watch", json!({})).await;
+    let took = page
+        .call(
+            "takeover",
+            json!({"device": "fake:1", "on": true, "session": "person"}),
+        )
+        .await;
+    assert!(took["error"].is_null(), "{took}");
+}
+
+#[tokio::test]
+async fn a_question_ends_when_the_last_page_closes_though_another_watcher_stays() {
+    let s = served(fake(&["One"])).await;
+    let mut other = Conn::open(&s.path).await;
+    other.call("watch", json!({})).await;
+    let mut page = Conn::page(&s).await;
+    page.call("watch", json!({})).await;
+    let daemon = s.daemon.clone();
+    let waiting = tokio::spawn(async move {
+        daemon
+            .call(
+                "mcp-1",
+                "approval_ask",
+                json!({"label": "Pay €49", "category": "payment"}),
+            )
+            .await
+            .unwrap()
+    });
+    page.event("approval").await;
+    drop(page);
+    let got = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .expect("the question stayed open after the last page closed")
+        .unwrap();
+    assert_eq!(got["answer"], "nobody");
+    other.call("watch", json!({})).await;
 }

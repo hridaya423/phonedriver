@@ -661,7 +661,7 @@ fn last_said(log: &str, fork: bool) -> String {
     let last = last.split_whitespace().collect::<Vec<_>>().join(" ");
     if fork && last.contains("-read-only") {
         format!(
-            "{last} A fork runs read-only, and an emulator started without -read-only keeps every other one of its AVD off: fork the AVD while it is off (`fork avd:<name>`), or start it with PHONEDRIVER_EMULATOR_ARGS=-read-only"
+            "{last} A fork runs read-only, and an emulator started without -read-only keeps every other one of its AVD off: fork it with `--stop`, which stops it first, fork the AVD while it is off (`fork avd:<name>`), or start it with PHONEDRIVER_EMULATOR_ARGS=-read-only"
         )
     } else {
         last
@@ -675,6 +675,10 @@ const FORK_FLAGS: [&str; 2] = ["-read-only", "-no-snapshot-save"];
 
 /// How long `unfork` waits for adb to stop listing an emulator its console was told to kill.
 const STOP_WAIT: Duration = Duration::from_secs(30);
+
+/// How long `fork --stop` waits for the AVD's lock files to go after its emulator left adb's list: the emulator saves
+/// its quickboot snapshot as it exits, and a read-only copy started before it is done reads it half written.
+const UNLOCK_WAIT: Duration = Duration::from_secs(15);
 
 /// How long an emulator this daemon started may take to boot Android before it is stopped as hung. Read-only forks of
 /// an API 37 tablet AVD booted in 69 and 84 s on win-pc beside five running emulators.
@@ -787,16 +791,77 @@ impl AdbSource {
             .collect()
     }
 
+    /// The emulators of the AVD `avd` that are not forks, booted or still starting: what `fork --stop` stops (decision
+    /// D1163). One that adb does not list as a device yet says its AVD through its console; when that does not answer
+    /// either, nothing is stopped, as it may be the AVD's own.
+    async fn unforked_of(&self, avd: &str) -> Result<Vec<String>, Error> {
+        let forks = match self.home.as_deref() {
+            Some(home) => super::forks::android_serials(home)?,
+            None => Vec::new(),
+        };
+        let mut own: Vec<String> = self
+            .running()
+            .await
+            .into_iter()
+            .filter(|(serial, name)| name == avd && !forks.contains(serial))
+            .map(|(serial, _)| serial)
+            .collect();
+        for d in self.devices().await? {
+            if d.state == DeviceState::Device
+                || !d.serial.starts_with("emulator-")
+                || forks.contains(&d.serial)
+            {
+                continue;
+            }
+            match console_avd(&d.serial).await {
+                Ok(name) if name == avd => own.push(d.serial),
+                Ok(_) => {}
+                Err(why) => {
+                    return Err(Error::Refused {
+                        detail: format!(
+                            "{} is still starting and its console did not say which AVD it runs ({why}), so nothing was stopped; run the fork again once it is up",
+                            d.serial
+                        ),
+                    });
+                }
+            }
+        }
+        Ok(own)
+    }
+
+    /// Waits until the AVD `avd` has no lock file left, at most `UNLOCK_WAIT`.
+    async fn unlocked(&self, avd: &str) {
+        let Some(home) = self.avd_home.clone().or_else(|| avd::home(&env)) else {
+            return;
+        };
+        let dir = std::fs::read_to_string(home.join(format!("{avd}.ini")))
+            .ok()
+            .and_then(|ini| {
+                ini.lines()
+                    .find_map(|l| l.trim().strip_prefix("path="))
+                    .map(std::path::PathBuf::from)
+            })
+            .unwrap_or_else(|| home.join(format!("{avd}.avd")));
+        let locked = || match std::fs::read_dir(&dir) {
+            Ok(mut entries) => entries
+                .any(|e| e.map_or(true, |e| e.file_name().to_string_lossy().ends_with(".lock"))),
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        };
+        let until = Instant::now() + UNLOCK_WAIT;
+        while locked() && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
     /// `running` without the forks: a fork runs its AVD read-only, and the AVD itself is still off.
-    async fn running_unforked(&self) -> Vec<(String, String)> {
-        let forks = self
-            .home
-            .as_deref()
-            .map(super::forks::android_serials)
-            .unwrap_or_default();
+    async fn running_unforked(&self) -> Result<Vec<(String, String)>, Error> {
+        let forks = match self.home.as_deref() {
+            Some(home) => super::forks::android_serials(home)?,
+            None => Vec::new(),
+        };
         let mut running = self.running().await;
         running.retain(|(serial, _)| !forks.contains(serial));
-        running
+        Ok(running)
     }
 
     /// The AVDs of `avds` that no running emulator other than a fork says it is.
@@ -804,7 +869,13 @@ impl AdbSource {
         if avds.is_empty() {
             return Vec::new();
         }
-        let running = self.running_unforked().await;
+        let running = match self.running_unforked().await {
+            Ok(running) => running,
+            Err(e) => {
+                eprintln!("{e}: every emulator running counts as its AVD's own");
+                self.running().await
+            }
+        };
         avds.iter()
             .filter(|a| !running.iter().any(|(_, name)| *name == a.name))
             .map(|a| summary(a, format!("avd:{}", a.name)))
@@ -1078,7 +1149,7 @@ impl DeviceSource for AdbSource {
         else {
             return Ok(None);
         };
-        let running = self.running_unforked().await;
+        let running = self.running_unforked().await?;
         let on = running.iter().find(|(_, name)| *name == avd.name);
         let serial = match on {
             Some((serial, _)) => serial.clone(),
@@ -1090,9 +1161,20 @@ impl DeviceSource for AdbSource {
         }))
     }
 
-    /// Starts one emulator of the AVD of `id` for each name, read-only on ports of their own (decision D1140). `id`
-    /// keeps running: a read-only emulator needs no stop.
-    async fn fork(&self, id: &str, names: &[String], _stop: bool) -> Result<Forked, Error> {
+    async fn fork_stops(&self, id: &str) -> Result<Vec<String>, Error> {
+        let avd = self.avd_of(id).await?;
+        Ok(self
+            .unforked_of(&avd.name)
+            .await?
+            .into_iter()
+            .map(|serial| format!("android:{serial}"))
+            .collect())
+    }
+
+    /// Starts one emulator of the AVD of `id` for each name, read-only on ports of their own (decision D1140). With
+    /// `stop`, the AVD's own emulators are stopped first, and stay off: one that writes the AVD keeps every read-only
+    /// one from starting (decision D1163).
+    async fn fork(&self, id: &str, names: &[String], stop: bool) -> Result<Forked, Error> {
         let avd = self.avd_of(id).await?;
         let emulator = self.emulator_program(&avd.name)?;
         let held = self.reserve(names.len()).await?;
@@ -1104,6 +1186,16 @@ impl DeviceSource for AdbSource {
                     held.ports.len()
                 ),
             });
+        }
+        let mut stopped = Vec::new();
+        if stop {
+            for serial in self.unforked_of(&avd.name).await? {
+                self.stop(&serial).await?;
+                stopped.push(format!("android:{serial}"));
+            }
+            if !stopped.is_empty() {
+                self.unlocked(&avd.name).await;
+            }
         }
         let mut started: Vec<Starting> = Vec::new();
         let mut failed = None;
@@ -1143,7 +1235,11 @@ impl DeviceSource for AdbSource {
             })
             .collect();
         started.into_iter().for_each(|s| reap(s.child));
-        Ok(Forked { devices, boot_ids })
+        Ok(Forked {
+            devices,
+            boot_ids,
+            stopped,
+        })
     }
 
     /// Stops a fork's emulator; it leaves nothing behind, because it never wrote its AVD.
@@ -1221,6 +1317,11 @@ impl DeviceSource for AdbSource {
 
     fn over(&self, id: &str) -> Option<String> {
         self.phones.via(id)
+    }
+
+    fn encrypted(&self, id: &str) -> bool {
+        (self.adb.is_local() || loopback(self.adb.addr()))
+            && encrypted_way(&self.over(id).unwrap_or_else(|| serial_of(id).to_string()))
     }
 
     async fn can_move(&self, id: &str) -> bool {
@@ -1430,15 +1531,118 @@ impl AdbSource {
     }
 }
 
+/// The AVD the emulator `serial` on this computer runs, as its console says.
+async fn console_avd(serial: &str) -> Result<String, String> {
+    let port = phonedriver_android::console::port(serial)
+        .ok_or_else(|| format!("{serial} has no console port"))?;
+    let console = phonedriver_android::console::connect(&format!("127.0.0.1:{port}")).await?;
+    let said = phonedriver_android::console::command_on(
+        console,
+        phonedriver_android::console::token().as_deref(),
+        "avd name",
+    )
+    .await?;
+    Ok(said.trim().to_string())
+}
+
 /// adb's name in `android:<name>`, without a lane.
 fn serial_of(id: &str) -> &str {
     let device = lane_of(id).0;
     device.strip_prefix("android:").unwrap_or(device)
 }
 
+/// Whether adb's connection named `way` keeps what it carries off the network or encrypts it (decision D1162): USB, an
+/// emulator, a forward on this computer, and wireless debugging's TLS (a name ending `._adb-tls-connect._tcp`) do.
+/// `host:port` to another computer is `adb tcpip`'s plain TCP as far as adb's name tells, and so is a phone found by
+/// mDNS as `._adb._tcp`; wireless debugging reached by `adb connect` is named like the first, so it counts as plain too.
+/// The adb server itself must be on this computer too: see `loopback`.
+fn encrypted_way(way: &str) -> bool {
+    let name = way.strip_suffix('.').unwrap_or(way);
+    if name.ends_with("._adb-tls-connect._tcp") {
+        return true;
+    }
+    if name.ends_with("._adb._tcp") {
+        return false;
+    }
+    let Some((host, port)) = way.rsplit_once(':') else {
+        return true;
+    };
+    if port.parse::<u16>().is_err() {
+        return true;
+    }
+    loopback_host(host)
+}
+
+/// Whether the adb server at `addr` (`ADB_SERVER_SOCKET` without its `tcp:`) is on this computer: on another one, all
+/// adb carries crosses the network in plain TCP, whatever the phone's own connection is. A tunnel to it on a loopback
+/// port (`ssh -L`) is encrypted.
+fn loopback(addr: &str) -> bool {
+    match addr.rsplit_once(':') {
+        Some((host, port)) if port.parse::<u16>().is_ok() => loopback_host(host),
+        Some(_) => false,
+        None => addr.parse::<u16>().is_ok(),
+    }
+}
+
+fn loopback_host(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_tcp_to_another_computer_is_the_only_unencrypted_way() {
+        for way in [
+            "emulator-5554",
+            "R58N123ABCD",
+            "127.0.0.1:5555",
+            "localhost:5037",
+            "[::1]:5555",
+            "adb-R58N123ABCD-x1y2z3._adb-tls-connect._tcp",
+            "adb-R58N123ABCD-x1y2z3._adb-tls-connect._tcp.",
+        ] {
+            assert!(encrypted_way(way), "{way}");
+        }
+        for way in [
+            "192.168.1.20:5555",
+            "10.0.0.7:37001",
+            "phone.lan:5555",
+            "[fe80::1]:5555",
+            "adb-R58N123ABCD-x1y2z3._adb._tcp",
+            "adb-R58N123ABCD-x1y2z3._adb._tcp.",
+            "adb-R58N123ABCD-x1y2z3._adb-tls-connect._tcp.lan:5555",
+            "evil_adb-tls-connect.example:5555",
+        ] {
+            assert!(!encrypted_way(way), "{way}");
+        }
+    }
+
+    #[test]
+    fn an_adb_server_on_another_computer_is_plain_tcp_and_a_tunnel_to_it_is_not() {
+        for addr in ["127.0.0.1:5038", "localhost:5037", "[::1]:5037", "5037"] {
+            assert!(loopback(addr), "{addr}");
+        }
+        for addr in [
+            "192.168.1.30:5037",
+            "buildbox.lan:5037",
+            "[fe80::1]:5037",
+            "host",
+        ] {
+            assert!(!loopback(addr), "{addr}");
+        }
+        let lan = AdbSource::new(Adb::from_socket_spec(Some("tcp:192.168.1.30:5037")));
+        let tunnel = AdbSource::new(Adb::from_socket_spec(Some("tcp:127.0.0.1:5038")));
+        for serial in ["android:emulator-5554", "android:R58N123ABCD"] {
+            assert!(!lan.encrypted(serial), "{serial} over a LAN adb server");
+            assert!(tunnel.encrypted(serial), "{serial} over a tunnel");
+        }
+    }
 
     #[test]
     fn the_emulators_last_line_is_said_without_its_colours_and_titles_and_only_a_fork_says_what_to_do()

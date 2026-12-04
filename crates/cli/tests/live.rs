@@ -10,10 +10,10 @@ use crate::watch::{fake, served, tap};
 
 const KEY: &str = "3f9c0a1b2d4e5f60718293a4b5c6d7e8";
 
-async fn page(socket: std::path::PathBuf) -> SocketAddr {
+async fn page(socket: std::path::PathBuf, human: &str) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(live::serve(listener, socket, KEY.into()));
+    tokio::spawn(live::serve(listener, socket, KEY.into(), human.into()));
     addr
 }
 
@@ -88,7 +88,7 @@ fn upgrade(token: &str, host: &str, origin: Option<&str>) -> String {
 
 #[tokio::test]
 async fn the_page_is_served_at_its_own_address_with_nothing_in_it_that_is_fetched() {
-    let addr = page(std::path::PathBuf::from("none")).await;
+    let addr = page(std::path::PathBuf::from("none"), "").await;
     let r = send(addr, get("/", Some(&good_host(addr)), "")).await;
     assert_eq!(r.status, 200, "{}", r.head);
     assert!(r.head.contains("Content-Type: text/html"), "{}", r.head);
@@ -106,7 +106,7 @@ async fn the_page_is_served_at_its_own_address_with_nothing_in_it_that_is_fetche
 
 #[tokio::test]
 async fn a_page_that_has_not_been_told_the_phones_yet_says_it_is_looking() {
-    let addr = page(std::path::PathBuf::from("none")).await;
+    let addr = page(std::path::PathBuf::from("none"), "").await;
     let r = send(addr, get("/", Some(&good_host(addr)), "")).await;
     let looking = r
         .body
@@ -134,7 +134,7 @@ async fn a_page_that_has_not_been_told_the_phones_yet_says_it_is_looking() {
 
 #[tokio::test]
 async fn the_page_shows_a_persons_turn_by_the_line_the_daemon_says_it_with() {
-    let addr = page(std::path::PathBuf::from("none")).await;
+    let addr = page(std::path::PathBuf::from("none"), "").await;
     let r = send(addr, get("/", Some(&good_host(addr)), "")).await;
     let line = format!("const PERSON = {:?};", phonedriver::client::HANDOFF_LINE);
     assert!(r.body.contains(&line), "the page does not hold `{line}`");
@@ -142,7 +142,7 @@ async fn the_page_shows_a_persons_turn_by_the_line_the_daemon_says_it_with() {
 
 #[tokio::test]
 async fn a_request_for_another_host_name_is_refused_whatever_it_asks_for() {
-    let addr = page(std::path::PathBuf::from("none")).await;
+    let addr = page(std::path::PathBuf::from("none"), "").await;
     for host in [
         Some("evil.example"),
         Some("evil.example:80"),
@@ -160,7 +160,7 @@ async fn a_request_for_another_host_name_is_refused_whatever_it_asks_for() {
 
 #[tokio::test]
 async fn a_session_is_given_for_the_key_and_for_nothing_else() {
-    let addr = page(std::path::PathBuf::from("none")).await;
+    let addr = page(std::path::PathBuf::from("none"), "").await;
     let (host, origin) = (good_host(addr), good_origin(addr));
     let right = json!({"key": KEY}).to_string();
     let no_key = send(addr, post_session(&host, Some(&origin), "{}")).await;
@@ -199,7 +199,7 @@ async fn a_session_is_given_for_the_key_and_for_nothing_else() {
 
 #[tokio::test]
 async fn the_event_stream_is_refused_without_a_session_and_to_a_page_of_another_origin() {
-    let addr = page(std::path::PathBuf::from("none")).await;
+    let addr = page(std::path::PathBuf::from("none"), "").await;
     let (host, origin) = (good_host(addr), good_origin(addr));
     let t = token(addr).await;
     let none = send(addr, upgrade("", &host, Some(&origin))).await;
@@ -232,7 +232,7 @@ async fn the_event_stream_is_refused_without_a_session_and_to_a_page_of_another_
 
 #[tokio::test]
 async fn oversize_requests_and_unknown_paths_are_refused() {
-    let addr = page(std::path::PathBuf::from("none")).await;
+    let addr = page(std::path::PathBuf::from("none"), "").await;
     let host = good_host(addr);
     let long = "x".repeat(9000);
     let r = send(addr, get("/", Some(&host), &format!("X-Long: {long}\r\n"))).await;
@@ -278,7 +278,7 @@ async fn frame(stream: &mut TcpStream) -> Value {
 #[tokio::test]
 async fn a_page_with_a_session_is_told_the_devices_and_then_what_the_agent_does() {
     let s = served(fake(&["One", "Two"])).await;
-    let addr = page(s.path.clone()).await;
+    let addr = page(s.path.clone(), s.daemon.human_token()).await;
     let t = token(addr).await;
     let mut stream = TcpStream::connect(addr).await.unwrap();
     stream
@@ -327,7 +327,7 @@ fn masked_text(text: &str) -> Vec<u8> {
 #[tokio::test]
 async fn a_question_reaches_the_page_and_its_answer_reaches_the_waiting_call() {
     let s = served(fake(&["One"])).await;
-    let addr = page(s.path.clone()).await;
+    let addr = page(s.path.clone(), s.daemon.human_token()).await;
     let t = token(addr).await;
     let mut stream = TcpStream::connect(addr).await.unwrap();
     stream
@@ -377,7 +377,7 @@ async fn a_question_reaches_the_page_and_its_answer_reaches_the_waiting_call() {
 #[tokio::test]
 async fn a_page_stays_connected_past_the_time_a_request_has_to_arrive() {
     let s = served(fake(&["One", "Two"])).await;
-    let addr = page(s.path.clone()).await;
+    let addr = page(s.path.clone(), s.daemon.human_token()).await;
     let t = token(addr).await;
     let mut stream = TcpStream::connect(addr).await.unwrap();
     stream
@@ -409,6 +409,7 @@ async fn a_flow_taught_from_the_page_is_saved_from_its_takeover_clicks() {
         listener,
         s.path.clone(),
         KEY.into(),
+        s.daemon.human_token().into(),
         folder.path().to_path_buf(),
     ));
     let t = token(addr).await;
@@ -472,7 +473,7 @@ async fn a_flow_taught_from_the_page_is_saved_from_its_takeover_clicks() {
 #[tokio::test]
 async fn the_pages_stop_and_resume_reach_the_daemon_and_a_page_that_opens_later_is_told() {
     let s = served(fake(&["One"])).await;
-    let addr = page(s.path.clone()).await;
+    let addr = page(s.path.clone(), s.daemon.human_token()).await;
     let t = token(addr).await;
     let open = async || {
         let mut stream = TcpStream::connect(addr).await.unwrap();
@@ -556,7 +557,7 @@ async fn a_page_that_views_a_screen_is_sent_the_devices_bytes_in_binary_frames()
     );
     let s = served(fake.clone()).await;
     s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
-    let addr = page(s.path.clone()).await;
+    let addr = page(s.path.clone(), s.daemon.human_token()).await;
     let mut stream = upgraded(addr, &token(addr).await).await;
     assert_eq!(frame(&mut stream).await["kind"], "devices");
     stream
@@ -613,7 +614,7 @@ async fn upgrade_status(addr: SocketAddr, token: &str) -> u16 {
 
 #[tokio::test]
 async fn only_the_64_sessions_used_last_are_still_let_in() {
-    let addr = page(std::path::PathBuf::from("none")).await;
+    let addr = page(std::path::PathBuf::from("none"), "").await;
     let reused = token(addr).await;
     let idle = token(addr).await;
     for _ in 0..62 {
@@ -651,7 +652,7 @@ fn masked_control(first: u8, data: &[u8]) -> Vec<u8> {
 #[tokio::test]
 async fn a_control_frame_the_rfc_forbids_closes_the_page_with_a_protocol_error() {
     let s = served(fake(&["One"])).await;
-    let addr = page(s.path.clone()).await;
+    let addr = page(s.path.clone(), s.daemon.human_token()).await;
     for bad in [masked_control(0x09, b"p"), masked_control(0x89, &[7; 126])] {
         let mut stream = upgraded(addr, &token(addr).await).await;
         assert_eq!(frame(&mut stream).await["kind"], "devices");
@@ -668,7 +669,7 @@ async fn a_control_frame_the_rfc_forbids_closes_the_page_with_a_protocol_error()
 }
 
 async fn served_page() -> String {
-    let addr = page(std::path::PathBuf::from("none")).await;
+    let addr = page(std::path::PathBuf::from("none"), "").await;
     send(addr, get("/", Some(&good_host(addr)), "")).await.body
 }
 
@@ -718,7 +719,7 @@ async fn a_screen_without_video_is_sent_pictures_several_times_a_second_and_says
         });
     let s = served(std::sync::Arc::new(device)).await;
     s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
-    let addr = page(s.path.clone()).await;
+    let addr = page(s.path.clone(), s.daemon.human_token()).await;
     let mut stream = upgraded(addr, &token(addr).await).await;
     view(&mut stream).await;
     let mut mode = None;
@@ -768,7 +769,7 @@ async fn every_touch_is_answered_while_video_backs_up() {
     let fake = busy_stream();
     let s = served(fake.clone()).await;
     s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
-    let addr = page(s.path.clone()).await;
+    let addr = page(s.path.clone(), s.daemon.human_token()).await;
     let mut stream = upgraded(addr, &token(addr).await).await;
     view(&mut stream).await;
     let feeder = feeding(fake, 200_000);
@@ -808,7 +809,7 @@ async fn a_page_that_asks_for_a_keyframe_gets_the_screen_started_again() {
     let fake = busy_stream();
     let s = served(fake.clone()).await;
     s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
-    let addr = page(s.path.clone()).await;
+    let addr = page(s.path.clone(), s.daemon.human_token()).await;
     let mut stream = upgraded(addr, &token(addr).await).await;
     view(&mut stream).await;
     let next_screen = async |stream: &mut TcpStream| {
@@ -841,7 +842,7 @@ async fn keyframes_asked_in_a_loop_restart_the_screen_once() {
     let fake = busy_stream();
     let s = served(fake.clone()).await;
     s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
-    let addr = page(s.path.clone()).await;
+    let addr = page(s.path.clone(), s.daemon.human_token()).await;
     let mut stream = upgraded(addr, &token(addr).await).await;
     view(&mut stream).await;
     let mut starts = 0;

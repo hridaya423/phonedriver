@@ -17,6 +17,7 @@ pub mod files;
 mod forks;
 pub mod guard;
 pub mod heal;
+pub mod human;
 pub mod ios;
 pub mod journal;
 pub mod ledger;
@@ -233,6 +234,12 @@ pub trait DeviceSource: Send + Sync {
         Ok(None)
     }
 
+    /// The devices besides `id` that `fork(id, _, true)` would stop, so a lease on one refuses the fork first.
+    async fn fork_stops(&self, id: &str) -> Result<Vec<String>, Error> {
+        let _ = id;
+        Ok(Vec::new())
+    }
+
     /// Makes one copy of the device `id` for each of `names`, each a device of its own that this source lists, and
     /// returns them once they are on. `stop` lets the source shut `id` down for the copy and start it again after.
     async fn fork(&self, id: &str, names: &[String], stop: bool) -> Result<Forked, Error> {
@@ -322,10 +329,11 @@ pub trait DeviceSource: Send + Sync {
     }
 
     /// Whether what the device `id` was last opened over is encrypted end to end, so that a call carrying a secret is
-    /// not carried from such a connection onto one that is not (decision D826).
+    /// not carried from such a connection onto one that is not (decision D826). Every source of this crate says it;
+    /// one that does not is taken as unencrypted (decision D1162).
     fn encrypted(&self, id: &str) -> bool {
         let _ = id;
-        true
+        false
     }
 
     /// Whether a connection preferred to the one the device `id` was last opened over is listed again, so it is
@@ -348,6 +356,8 @@ pub struct Forked {
     pub devices: Vec<DeviceSummary>,
     /// The boot id of each device, in the same order, from a source whose ids can be taken by another device later.
     pub boot_ids: Vec<Option<String>>,
+    /// The devices stopped for the copy and left off (decision D1163).
+    pub stopped: Vec<String>,
 }
 
 /// What `boot` started, or found on.
@@ -458,6 +468,12 @@ pub struct Daemon {
     farm: farm::Farm,
     last_activity: Mutex<Instant>,
     stop: Notify,
+    human: String,
+    /// The connections that watch with the human token: a question is shown only while one is open (decision D1160).
+    pages: AtomicUsize,
+    /// One `fork` at a time: a copy still booting is not yet in `forks.json`, and another `fork --stop` would take it
+    /// for the AVD's own emulator and stop it (decision D1163).
+    forking: tokio::sync::Mutex<()>,
 }
 
 impl Daemon {
@@ -497,6 +513,7 @@ impl Daemon {
         let secrets = Arc::<secrets::Secrets>::default();
         let notices = notify::Desk::new(source.clone(), secrets.clone(), config.home.clone());
         let watchers = Arc::new(watch::Watchers::default());
+        let human = human::mint();
         Arc::new(Daemon {
             stops: Arc::new(stop::Stops::load(
                 &config.home,
@@ -526,6 +543,9 @@ impl Daemon {
             farm: farm::Farm::default(),
             last_activity: Mutex::new(Instant::now()),
             stop: Notify::new(),
+            human,
+            pages: AtomicUsize::new(0),
+            forking: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -541,6 +561,12 @@ impl Daemon {
 
     pub fn shutdown(&self) {
         self.stop.notify_one();
+    }
+
+    /// What a connection presents as `human` to act as the person on the live page (decision D1160), kept in
+    /// `human::file` for `phonedriver live`.
+    pub fn human_token(&self) -> &str {
+        &self.human
     }
 
     /// What a watcher is told, from now on.
@@ -773,7 +799,7 @@ impl Daemon {
                     o.remove("session");
                     o.remove("device");
                 }
-                let answer = match self.watchers.ask(&id, question).await {
+                let answer = match self.watchers.ask(&id, question, &self.pages).await {
                     watch::Answer::Allow => "allow",
                     watch::Answer::Decline => "decline",
                     watch::Answer::Nobody => "nobody",
@@ -1681,7 +1707,22 @@ impl Daemon {
         self.serve_on(listener).await
     }
 
-    pub async fn serve_on(self: Arc<Self>, listener: socket::Listener) -> std::io::Result<()> {
+    /// Writes this daemon's human token when called, so only a daemon that holds the socket ever replaces the one
+    /// `phonedriver live` reads: a second daemon that lost the bind never gets here (decision D1160).
+    pub fn serve_on(
+        self: Arc<Self>,
+        listener: socket::Listener,
+    ) -> impl std::future::Future<Output = std::io::Result<()>> {
+        if let Err(e) = human::keep(&self.home, &self.human) {
+            eprintln!(
+                "cannot write {}: {e}; the live page cannot answer questions or take a phone over",
+                human::file(&self.home).display()
+            );
+        }
+        self.accept(listener)
+    }
+
+    async fn accept(self: Arc<Self>, listener: socket::Listener) -> std::io::Result<()> {
         use interprocess::local_socket::traits::tokio::Listener as _;
         loop {
             let deadline =
@@ -1733,6 +1774,9 @@ impl Daemon {
         let mut queued: Option<String> = None;
         let mut hung_up = false;
         let mut legs = farm::Legs::default();
+        let mut human = false;
+        let mut hello: Option<Value> = None;
+        let mut a_page = false;
         loop {
             if hung_up {
                 break;
@@ -1754,7 +1798,10 @@ impl Daemon {
                 }
                 events = async { watching.as_mut().unwrap().next(|| self.watch_devices()).await }, if watching.is_some() => {
                     let mut dead = false;
-                    for event in events {
+                    for mut event in events {
+                        if !human {
+                            human::unanswerable(&mut event);
+                        }
                         let note = json!({"jsonrpc": "2.0", "method": "watch", "params": event});
                         if write.write_all(format!("{note}\n").as_bytes()).await.is_err() {
                             dead = true;
@@ -1774,11 +1821,23 @@ impl Daemon {
                         .as_str()
                         .unwrap_or("default")
                         .to_string();
+                    let was_human = human;
+                    human |= human::presented(&mut req.params, &self.human);
                     if req.method == "hello" {
                         mcp |= req.params["client"] == "mcp";
                         sdk |= req.params["client"] == "sdk";
                         wants_progress = req.params["progress"] == true;
-                        legs.remember_hello(&req.params);
+                        hello = Some(req.params.clone());
+                    }
+                    if let Some(said) = hello
+                        .as_ref()
+                        .filter(|_| req.method == "hello" || human != was_human)
+                    {
+                        let mut said = said.clone();
+                        if human {
+                            said["human"] = json!(true);
+                        }
+                        legs.remember_hello(&said);
                     }
                     if let Some(named) = req.params["session"].as_str()
                         && !sessions.iter().any(|s| s == named)
@@ -1788,15 +1847,10 @@ impl Daemon {
                     if mcp && req.method == "resume" {
                         req.params["how"] = json!(FROM_AN_AGENTS_CLIENT);
                     }
-                    if mcp
-                        && matches!(
-                            req.method.as_str(),
-                            "takeover" | "person" | "approval_answer"
-                        )
-                    {
+                    if !human && human::only_the_person(&req.method, &req.params) {
                         let refused = RpcError::from(Error::Refused {
                             detail:
-                                "only the live page takes a phone over or answers its questions"
+                                "only the live page takes a phone over, answers its questions or lets the agent go on from the page"
                                     .into(),
                         });
                         let out = format!("{}\n", rpc::reply(&req.id, Err(refused)));
@@ -1845,7 +1899,10 @@ impl Daemon {
                                     Ok(farm::Target::Local) => {
                                         (self.call(&session, &req.method, req.params).await, false)
                                     }
-                                    Ok(farm::Target::Host { host, params }) => {
+                                    Ok(farm::Target::Host { host, mut params }) => {
+                                        if human {
+                                            params["human"] = json!(true);
+                                        }
                                         let params =
                                             if matches!(req.method.as_str(), "act" | "batch") {
                                                 self.with_orders(&session, &params)
@@ -1923,6 +1980,16 @@ impl Daemon {
                     if req.method == "watch" && !remote && self.farm.is_up() {
                         self.merge_watch(&mut legs, &session, &mut result).await;
                     }
+                    if req.method == "watch"
+                        && !human
+                        && let Ok(state) = &mut result
+                    {
+                        state["approvals"]
+                            .as_array_mut()
+                            .into_iter()
+                            .flatten()
+                            .for_each(human::unanswerable);
+                    }
                     while let Ok(message) = said.try_recv() {
                         if watched {
                             let mut told = json!(message);
@@ -1999,6 +2066,10 @@ impl Daemon {
                     if let (Some(rx), Ok(state)) = (subscribed, &result) {
                         watching = Some(watch::Watching::new(rx, &state["devices"]));
                     }
+                    if human && watching.is_some() && !a_page {
+                        a_page = true;
+                        self.pages.fetch_add(1, Ordering::SeqCst);
+                    }
                     if req.method == "hello" && result.is_ok() && !greeted {
                         greeted = true;
                         self.greeted.fetch_add(1, Ordering::SeqCst);
@@ -2019,6 +2090,9 @@ impl Daemon {
         }
         if greeted {
             self.greeted.fetch_sub(1, Ordering::SeqCst);
+        }
+        if a_page {
+            self.pages.fetch_sub(1, Ordering::SeqCst);
         }
         for (device, session) in took {
             self.hand_back(&device, &session).await;

@@ -110,17 +110,17 @@ type Kills = Arc<Mutex<Vec<JoinHandle<std::io::Result<()>>>>>;
 
 fn pipe_to(host: &Machine, kills: Kills) -> Connect {
     let socket = host.socket.clone();
-    let tmp = host.home.path().join("tmp");
+    let home = host.home.path().to_path_buf();
     Arc::new(move || {
         let socket = socket.clone();
-        let tmp = tmp.clone();
+        let home = home.clone();
         let kills = kills.clone();
         Box::pin(async move {
             let (agent, host) = tokio::io::duplex(1 << 20);
             let (agent_read, agent_write) = tokio::io::split(agent);
             let (host_read, host_write) = tokio::io::split(host);
             kills.lock().unwrap().push(tokio::spawn(bridge::serve(
-                host_read, host_write, socket, tmp,
+                host_read, host_write, socket, home,
             )));
             Ok(Transport {
                 read: Box::new(agent_read),
@@ -1142,4 +1142,137 @@ async fn store_shots_on_a_hosts_android_emulator_takes_the_android_sizes() {
         matches!(c, Call::Env(phonedriver_core::env::EnvStep::Put(v)) if v.iter().any(|(k, _)| k == "size"))
     });
     assert!(pinned && !said.contains("iPhone or iPad"), "{said}");
+}
+
+/// A network a run put a host's device on is cleared there when the agent machine's client goes: its leg to the host
+/// closes, and the host puts back what that connection left, as for an `env` pin (decisions D1143, D1164).
+#[tokio::test]
+async fn a_scoped_network_set_through_a_host_is_cleared_there_when_the_client_goes() {
+    let f = farm(
+        ("fake:local", "Local phone"),
+        &[("winbox", "android:emulator-5554", "Pixel")],
+    )
+    .await;
+    let host = f.hosts[0].device.clone();
+    let shaped = || {
+        host.calls()
+            .into_iter()
+            .filter(|c| matches!(c, Call::Sensor(_)))
+            .count()
+    };
+    let mut client = f.client;
+    client
+        .call(
+            "network",
+            json!({"device": "winbox/android:emulator-5554", "profile": "lossy", "scoped": true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(shaped(), 1);
+    drop(client);
+    for _ in 0..200 {
+        if shaped() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        matches!(
+            host.calls()
+                .into_iter()
+                .filter(|c| matches!(c, Call::Sensor(_)))
+                .nth(1),
+            Some(Call::Sensor(
+                phonedriver_core::sensor::SensorOp::NetworkClear
+            ))
+        ),
+        "{:?}",
+        host.calls()
+    );
+}
+
+/// A link to `host` that carries what the agent machine sends at about 6 MB/s, as a slow ssh does.
+fn slow_pipe_to(host: &Machine) -> Connect {
+    let socket = host.socket.clone();
+    let home = host.home.path().to_path_buf();
+    Arc::new(move || {
+        let (socket, home) = (socket.clone(), home.clone());
+        Box::pin(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (agent, far) = tokio::io::duplex(64 * 1024);
+            let (agent_read, agent_write) = tokio::io::split(agent);
+            let (mut far_read, far_write) = tokio::io::split(far);
+            let (mut into_bridge, bridge_input) = tokio::io::duplex(64 * 1024);
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 64 * 1024];
+                while let Ok(n) = far_read.read(&mut buf).await {
+                    if n == 0 || into_bridge.write_all(&buf[..n]).await.is_err() {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            });
+            tokio::spawn(bridge::serve(bridge_input, far_write, socket, home));
+            Ok(Transport {
+                read: Box::new(agent_read),
+                write: Box::new(agent_write),
+                stderr: Default::default(),
+                keep: Box::new(()),
+            })
+        })
+    })
+}
+
+#[tokio::test]
+async fn a_call_goes_through_while_a_large_file_fills_the_link() {
+    use phonedriver::farm::link::{Incoming, Link};
+    let host = machine("android:emu-1", "Pixel", &["Remote one"]).await;
+    let link = Link::new("winbox", "winbox", slow_pipe_to(&host));
+    link.start().await.unwrap();
+    std::fs::create_dir_all(host.home.path().join("tmp")).unwrap();
+    let dir = link.stage().await.unwrap();
+    let here = tempfile::tempdir().unwrap();
+    let big = here.path().join("big.bin");
+    std::fs::write(&big, vec![7u8; 16 * 1024 * 1024]).unwrap();
+    let to = format!("{dir}/big.bin");
+    let putting = tokio::spawn({
+        let (link, big, to) = (link.clone(), big.clone(), to.clone());
+        async move { link.put(&big, &to).await }
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!putting.is_finished(), "the file must still be crossing");
+    let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let chan = link.open("call", events).await.unwrap();
+    for id in 1..=100 {
+        let hello = json!({"jsonrpc": "2.0", "id": id, "method": "hello",
+            "params": {"version": env!("CARGO_PKG_VERSION"), "client": "farm-test"}});
+        chan.send(hello.to_string())
+            .unwrap_or_else(|e| panic!("line {id} failed while the file crossed: {e}"));
+    }
+    let reply = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match told.recv().await {
+                Some((_, Incoming::Line(line))) => {
+                    let v: Value = serde_json::from_str(&line).unwrap();
+                    if v["id"] == 1 {
+                        return v;
+                    }
+                }
+                other => panic!("the channel ended: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("a reply while the file crosses");
+    assert!(reply["error"].is_null(), "{reply}");
+    assert!(
+        !putting.is_finished(),
+        "the reply came while the file was still crossing"
+    );
+    putting.await.unwrap().unwrap();
+    assert_eq!(
+        std::fs::metadata(&to).unwrap().len(),
+        16 * 1024 * 1024,
+        "the file arrived whole"
+    );
 }

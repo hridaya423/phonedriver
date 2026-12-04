@@ -223,7 +223,7 @@ fn hide_condition(condition: &mut Value, full: bool) {
 }
 
 fn hide_action(action: &mut Value, full: bool) {
-    let secret = action["secret"].as_bool().unwrap_or(false);
+    let secret = super::secrets::marked(action);
     if action["kind"] == "type"
         && let Some(text) = action.get("text").cloned()
     {
@@ -231,7 +231,7 @@ fn hide_action(action: &mut Value, full: bool) {
     }
     if action["kind"] == "set" {
         for f in action["fields"].as_array_mut().into_iter().flatten() {
-            let secret = f["secret"].as_bool().unwrap_or(false);
+            let secret = super::secrets::marked(f);
             if let Some(value) = f.get("value").cloned() {
                 f["value"] = length(if secret { "secret_len" } else { "text_len" }, &value);
             }
@@ -289,7 +289,7 @@ pub(super) fn sanitize(method: &str, params: &Value, full: bool) -> Value {
         }
         "shell" => {
             if let Some(s) = p.get("command").cloned()
-                && p["secret"].as_bool().unwrap_or(false)
+                && super::secrets::marked(&p)
             {
                 p["command"] = length("secret_len", &s);
             }
@@ -322,9 +322,74 @@ pub(super) fn sanitize(method: &str, params: &Value, full: bool) -> Value {
                 p["text"] = length("text_len", &s);
             }
         }
-        _ => {}
+        m if KEPT_AS_SENT.contains(&m) || m == "find" => {}
+        _ => redact(&mut p),
     }
     p
+}
+
+/// The methods whose params a trace keeps as they came: none takes text typed onto a phone or a secret. A method not
+/// here and not shaped above is kept with every string redacted, so a new one never writes what it was given until it
+/// is listed (decision D1161).
+const KEPT_AS_SENT: &[&str] = &[
+    "hello",
+    "expect",
+    "video",
+    "why",
+    "watch",
+    "stop",
+    "resume",
+    "takeover",
+    "shutdown",
+    "devices",
+    "farm_up",
+    "farm_down",
+    "farm_status",
+    "device",
+    "hidden",
+    "boot",
+    "fork",
+    "fork_list",
+    "fork_rm",
+    "told",
+    "jumps",
+    "release",
+    "snapshot",
+    "screenshot",
+    "heal",
+    "apps",
+    "app",
+    "health",
+    "setting",
+    "logs",
+    "network",
+    "notifications",
+    "page",
+    "record",
+    "journal",
+    "build",
+    "files",
+    "checkpoint",
+    "teach",
+    "demo",
+    "env",
+    "mark",
+    "perf",
+    "memory",
+    "storage",
+    "drain",
+    "routes",
+    "profile",
+    "location",
+];
+
+fn redact(v: &mut Value) {
+    match v {
+        Value::String(s) => *s = "[redacted]".into(),
+        Value::Array(items) => items.iter_mut().for_each(redact),
+        Value::Object(o) => o.values_mut().for_each(redact),
+        _ => {}
+    }
 }
 
 /// Removes files older than `age` under `dir`. A symbolic link to a folder is not followed: it may point outside
@@ -393,6 +458,31 @@ mod wait_tests {
             let picture = sanitize("camera", &json!({"image_b64": "aGVsbG8="}), full);
             assert_eq!(picture, json!({"image_b64": {"text_len": 8}}));
         }
+    }
+
+    #[test]
+    fn a_method_the_trace_does_not_know_keeps_no_string_it_was_given() {
+        let params = json!({"device": "fake:1", "token": "hunter2-secret", "n": 3, "list": ["a", {"b": "c"}]});
+        assert_eq!(
+            sanitize("brand_new_method", &params, true),
+            json!({"device": "[redacted]", "token": "[redacted]", "n": 3, "list": ["[redacted]", {"b": "[redacted]"}]})
+        );
+        let snapshot = json!({"device": "fake:1", "within": "List"});
+        assert_eq!(sanitize("snapshot", &snapshot, false), snapshot);
+        for method in crate::daemon::ACTOR_METHODS {
+            let traced = sanitize(method, &json!({"device": "fake:1"}), true);
+            assert_eq!(traced["device"], "fake:1", "{method} is redacted");
+        }
+    }
+
+    #[test]
+    fn a_secret_set_field_or_shell_filled_from_the_environment_is_traced_as_a_secret() {
+        let set = json!({"action": {"kind": "set", "fields": [{"field": {"text": "PIN"}, "value": "4821", "secret_env": "PIN"}]}});
+        let traced = sanitize("act", &set, true);
+        assert_eq!(
+            traced["action"]["fields"][0]["value"],
+            json!({"secret_len": 4})
+        );
     }
 
     #[test]

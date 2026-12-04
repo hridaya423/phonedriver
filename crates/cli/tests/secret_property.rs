@@ -337,6 +337,7 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 
 struct Front {
     socket: PathBuf,
+    human: String,
     clients: tokio::sync::Mutex<std::collections::HashMap<String, phonedriver::client::Client>>,
 }
 
@@ -366,6 +367,10 @@ async fn through(
         clients.insert(session.to_string(), client);
     }
     let client = clients.get_mut(session).unwrap();
+    let mut params = params;
+    if phonedriver::daemon::human::ONLY_THE_PERSON.contains(&method) {
+        params["human"] = json!(front.human);
+    }
     let got = client
         .call_with(method, params, |line| lines.push(line.to_string()))
         .await
@@ -500,12 +505,16 @@ async fn session(
         tokio::spawn(d.clone().serve_on(listener));
         let socket = crate::guard_rig::farm_front(
             host,
-            host_home.join("tmp"),
+            host_home.clone(),
             agent_dir.as_ref().unwrap().path(),
         )
         .await;
         Some(Arc::new(Front {
             socket,
+            human: std::fs::read_to_string(phonedriver::daemon::human::file(
+                agent_dir.as_ref().unwrap().path(),
+            ))
+            .unwrap(),
             clients: Default::default(),
         }))
     } else {
@@ -1662,7 +1671,7 @@ async fn exposed_session(
     tokio::spawn(daemon.serve_on(listener));
     let (socket, home) = if crate::guard_rig::through_the_farm_requested() {
         let agent = tempfile::tempdir_in(dir).unwrap().keep();
-        let front = crate::guard_rig::farm_front(socket, home.join("tmp"), &agent).await;
+        let front = crate::guard_rig::farm_front(socket, home.clone(), &agent).await;
         (front, agent)
     } else {
         (socket, home)

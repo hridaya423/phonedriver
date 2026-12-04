@@ -233,7 +233,13 @@ impl DeviceSource for SimSource {
         Ok(Forked {
             devices: made?,
             boot_ids: Vec::new(),
+            stopped: Vec::new(),
         })
+    }
+
+    /// A Simulator runs on this Mac: nothing it is sent crosses a network.
+    fn encrypted(&self, _id: &str) -> bool {
+        true
     }
 
     async fn unfork(&self, id: &str) -> Result<(), Error> {

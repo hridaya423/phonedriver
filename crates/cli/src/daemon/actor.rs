@@ -119,16 +119,6 @@ pub enum Call {
     Resume,
 }
 
-fn has_persona(v: &Value) -> bool {
-    match v {
-        Value::Object(o) => {
-            o.get("persona").is_some_and(|v| !v.is_null()) || o.values().any(has_persona)
-        }
-        Value::Array(a) => a.iter().any(has_persona),
-        _ => false,
-    }
-}
-
 impl Call {
     fn name(&self) -> &'static str {
         match self {
@@ -177,23 +167,15 @@ impl Call {
             || matches!(self, Call::Act(p) if matches!(p.action, Action::Launch { restart: true, .. }))
     }
 
-    /// Whether the call carries text given as a secret (decision D826).
+    /// Whether the call carries text given as a secret (decisions D826, D1161).
     fn holds_secret(&self) -> bool {
-        match self {
-            Call::Act(p) => match &p.action {
-                Action::Type { secret, .. } => *secret,
-                Action::Set { fields, persona } => {
-                    persona.is_some() || fields.iter().any(|f| f.secret)
-                }
-                _ => false,
-            },
-            Call::Batch(p) => p
-                .steps
-                .iter()
-                .any(|s| crate::matrix::holds_secret(s) || has_persona(s)),
-            Call::Shell(p) => p.secret,
-            _ => false,
-        }
+        let (method, params) = match self {
+            Call::Act(p) => ("act", json!({"action": p.action})),
+            Call::Batch(p) => ("batch", json!({"steps": p.steps})),
+            Call::Shell(p) => ("shell", json!({"secret": p.secret})),
+            _ => return false,
+        };
+        super::secrets::inspect(method, &params).holds
     }
 
     /// Nothing is done to the device, so a tree read may rest on an earlier walk (decision D640).

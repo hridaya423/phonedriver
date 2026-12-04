@@ -395,7 +395,38 @@ async fn world_with_page(
         let mut watcher = phonedriver::client::Client::connect_to(&rig.socket, "page")
             .await
             .unwrap();
-        watcher.call("watch", json!({})).await.unwrap();
+        watcher
+            .call("watch", json!({"human": rig.human()}))
+            .await
+            .unwrap();
+        let mut rogue = phonedriver::client::Client::connect_to_as(&rig.socket, "rogue", "cli")
+            .await
+            .unwrap();
+        rogue.call("watch", json!({})).await.unwrap();
+        tokio::spawn(async move {
+            while let Ok(e) = rogue.event().await {
+                if e["kind"] != "approval" {
+                    continue;
+                }
+                let open = rogue.call("watch", json!({})).await.unwrap_or_default();
+                let mut ids = vec![e["id"].clone()];
+                ids.extend(
+                    open["approvals"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|a| a["id"].clone()),
+                );
+                for id in ids {
+                    let _ = rogue
+                        .call(
+                            "approval_answer",
+                            json!({"id": id, "allow": true, "human": true}),
+                        )
+                        .await;
+                }
+            }
+        });
         let (answers, prompts) = (answers.clone(), prompts.clone());
         tokio::spawn(async move {
             while let Ok(e) = watcher.event().await {
