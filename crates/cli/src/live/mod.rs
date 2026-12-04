@@ -62,7 +62,7 @@ pub fn run(port: u16) -> ExitCode {
         eprintln!("error: cannot start the async runtime");
         return ExitCode::from(1);
     };
-    rt.block_on(async {
+    rt.block_on(Box::pin(async {
         if let Err(e) = Client::connect_as("live".into(), "live").await {
             eprintln!("error: {}", e.message());
             return ExitCode::from(1);
@@ -88,7 +88,7 @@ pub fn run(port: u16) -> ExitCode {
             _ = tokio::signal::ctrl_c() => {}
         }
         ExitCode::SUCCESS
-    })
+    }))
 }
 
 /// Serves the page on `listener` (a loopback address) until the listener fails.

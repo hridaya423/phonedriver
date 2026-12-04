@@ -676,7 +676,7 @@ pub fn run(home: &Path, device: Option<&str>, yes: bool, session: &str) -> ExitC
     let machine = Here {
         home: home.to_path_buf(),
     };
-    let code = rt.block_on(async {
+    let code = rt.block_on(Box::pin(async {
         match Client::connect(session.to_string()).await {
             Ok(mut client) => sequence(&mut client, &machine, &mut term, home, device).await,
             Err(e) => {
@@ -684,6 +684,6 @@ pub fn run(home: &Path, device: Option<&str>, yes: bool, session: &str) -> ExitC
                 e.exit_code()
             }
         }
-    });
+    }));
     ExitCode::from(code)
 }

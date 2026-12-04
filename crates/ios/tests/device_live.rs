@@ -8,7 +8,8 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
 use phonedriver_core::device::{
-    AppId, Button, ClipboardOp, Device, Gesture, Key, Quality, TextInput, TimedPoint, Url,
+    AppId, Button, ClipboardOp, DeviceApps, DeviceFiles, DeviceInput, DeviceScreen, Gesture, Key,
+    Quality, TextInput, TimedPoint, Url,
 };
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Point;

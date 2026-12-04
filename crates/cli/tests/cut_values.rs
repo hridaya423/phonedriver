@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use phonedriver::daemon::{Config, Daemon};
-use phonedriver_core::device::{Capabilities, Device, DeviceEvent, TextInput, Touch};
+use phonedriver_core::device::{Capabilities, DeviceEvent, DeviceInput, TextInput, Touch};
 use phonedriver_core::geometry::Point;
 use phonedriver_core::raw::RawTree;
 use phonedriver_core::testing::{Call, FakeDevice};

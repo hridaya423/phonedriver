@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use fakes::tree;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Forked, Listed};
-use phonedriver_core::device::Device;
+use phonedriver_core::device::{Device, DeviceCore};
 use phonedriver_core::error::{DeviceSummary, Error};
 use phonedriver_core::testing::FakeDevice;
 use serde_json::{Value, json};

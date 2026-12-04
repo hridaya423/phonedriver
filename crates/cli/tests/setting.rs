@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use fakes::tree;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{Capabilities, Device, Url};
+use phonedriver_core::device::{Capabilities, Device, DeviceCore, Url};
 use phonedriver_core::error::Error;
 use phonedriver_core::settings::{SettingItem, SettingOp, SettingScreen, SettingsIndex};
 use phonedriver_core::testing::{Call, FakeDevice};

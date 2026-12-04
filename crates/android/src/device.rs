@@ -3,10 +3,11 @@
 use async_trait::async_trait;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
-    App, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
-    DisplayMode, FieldWindow, FrameRef, Gesture, Image, ImageFormat, Installed, Key, LogReply,
-    LogRequest, Profile, Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest,
-    Shortcut, TextInput, Touch, Url, WebPage,
+    App, AppId, AppOp, Button, Capabilities, ClipboardOp, DeviceApps, DeviceCore,
+    DeviceEnvironment, DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve,
+    DeviceScreen, DisplayMode, FieldWindow, FrameRef, Gesture, Image, ImageFormat, Installed, Key,
+    LogReply, LogRequest, Profile, Quality, Recorded, Result, ScreenState, ShellReply,
+    ShellRequest, Shortcut, TextInput, Touch, Url, WebPage,
 };
 use phonedriver_core::error::{Error, Op};
 use phonedriver_core::files::Shelf;
@@ -620,29 +621,25 @@ impl AndroidDevice {
 }
 
 #[async_trait]
-impl Device for AndroidDevice {
+impl DeviceCore for AndroidDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
     }
-
     fn sever(&self) {
         self.control.sever();
     }
     fn agent(&self) -> Option<String> {
         Some(self._launched.name.clone())
     }
-
     fn hidden_display(&self) -> Option<u32> {
         self.hidden_display
     }
-
     fn profile(&self) -> Option<Profile> {
         self.profile
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
     }
-
     async fn profile_new(&self, apps: &[AppId]) -> Result<(Profile, bool)> {
         for app in apps {
             package_name(app)?;
@@ -657,7 +654,6 @@ impl Device for AndroidDevice {
         *self.profile.lock().unwrap_or_else(|e| e.into_inner()) = Some(made.clone());
         Ok((made, new))
     }
-
     async fn profile_remove(&self) -> Result<Option<Profile>> {
         let Some(had) = self.profile() else {
             return Ok(None);
@@ -666,15 +662,40 @@ impl Device for AndroidDevice {
         *self.profile.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(Some(had))
     }
-
     fn call_begins(&self, only_looks: bool) {
         self.trees.call_begins(only_looks)
     }
-
     fn take_remarks(&self) -> Vec<String> {
         self.trees.take_remarks()
     }
+    fn events(&self) -> broadcast::Receiver<DeviceEvent> {
+        self.events.subscribe()
+    }
+    async fn screen_state(&self) -> Result<ScreenState> {
+        let reply = self.simple(Op::Foreground, json!({"op": "power"})).await?;
+        Ok(ScreenState {
+            on: reply["screen_on"].as_bool().unwrap_or(true),
+            locked: reply["locked"].as_bool().unwrap_or(false),
+            secure: reply["secure_keyguard"].as_bool().unwrap_or(false),
+            assumed: reply["lock_assumed"].as_bool().unwrap_or(false),
+            focused: reply["focused"].as_bool().unwrap_or(true),
+        })
+    }
+    async fn hardware_serial(&self) -> Result<Option<String>> {
+        Ok(Some(self.adb.hardware_serial(&self.serial).await?))
+    }
+    async fn wake(&self) -> Result<()> {
+        self.simple(Op::Button, json!({"op": "wake"})).await?;
+        Ok(())
+    }
+    async fn resume(&self) -> Result<()> {
+        self.simple(Op::Button, json!({"op": "resume"})).await?;
+        Ok(())
+    }
+}
 
+#[async_trait]
+impl DeviceScreen for AndroidDevice {
     async fn tree(&self) -> Result<RawTree> {
         let held = self.trees.held();
         let request = self.trees.request(held.as_deref());
@@ -694,31 +715,15 @@ impl Device for AndroidDevice {
         }
         Ok(tree)
     }
-
-    fn requests(&self) -> Option<std::sync::Arc<phonedriver_core::requests::Requests>> {
-        Some(self.net.requests())
-    }
-
-    fn requests_from_pages_only(&self) -> bool {
-        true
-    }
-
-    fn faults(&self) -> Option<watch::Receiver<phonedriver_core::fault::Faults>> {
-        crate::agent::crash_push().then(|| self.control.faults())
-    }
-
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
         Some(self.video.store.subscribe())
     }
-
     fn frames_after(&self, seq: u64) -> Vec<FrameRef> {
         self.video.store.after(seq)
     }
-
     fn motion(&self) -> Option<std::sync::Arc<phonedriver_core::motion::Tracker>> {
         Some(self.video.store.motion())
     }
-
     async fn stream_current(&self) -> Option<Result<Option<u64>>> {
         Some(
             caught_up(&self.video, &self.info.id, BARRIER_WAIT, |number| {
@@ -730,11 +735,9 @@ impl Device for AndroidDevice {
             .map(|reply| reply["drawn_us"].as_u64()),
         )
     }
-
     fn video(&self) -> Option<phonedriver_core::device::VideoFeed> {
         Some(self.video.feed())
     }
-
     async fn screenshot(&self, _q: Quality) -> Result<Image> {
         let store = &self.video.store;
         if let Err(e) = watchable(&self.video, &self.info.id, FIRST_FRAME_WAIT).await {
@@ -767,7 +770,6 @@ impl Device for AndroidDevice {
             bytes,
         })
     }
-
     async fn screenshot_pixels(&self) -> Result<Image> {
         if self.hidden_display.is_some() {
             return self.screenshot(Quality(100)).await;
@@ -792,11 +794,6 @@ impl Device for AndroidDevice {
             }),
         }
     }
-
-    fn events(&self) -> broadcast::Receiver<DeviceEvent> {
-        self.events.subscribe()
-    }
-
     async fn gesture_zones(&self) -> Vec<Rect> {
         if self.hidden_display.is_some() {
             let bar = *self.hidden_bar.lock().unwrap_or_else(|e| e.into_inner());
@@ -820,7 +817,6 @@ impl Device for AndroidDevice {
         };
         self.zones.get(key, read, self.density).await
     }
-
     async fn overlays(&self) -> Vec<(&'static str, Rect)> {
         let mut found = match &self.hidden_display {
             Some(_) => Vec::new(),
@@ -834,42 +830,87 @@ impl Device for AndroidDevice {
         }
         found
     }
+    async fn compose_changes(&self) -> Option<String> {
+        compose_changes(&self.adb, &self.serial).await
+    }
+    async fn calendar_names(&self, app: Option<&AppId>) -> Result<Option<CalendarNames>> {
+        if self.profile().is_some() {
+            return Ok(None);
+        }
+        let app = match app {
+            Some(app) => Some(app.clone()),
+            None => self.foreground().await?,
+        };
+        let reply = self
+            .simple(
+                Op::Foreground,
+                json!({"op": "calendar_names", "package": app.map(|a| a.0)}),
+            )
+            .await?;
+        Ok(serde_json::from_value(reply).ok())
+    }
+    fn secure_content_hidden(&self, tree: &RawTree) -> bool {
+        tree.windows
+            .iter()
+            .filter(|w| w.kind == "application")
+            .any(|w| {
+                let b = w.bounds;
+                let middle = Rect {
+                    x: b.x,
+                    y: b.y + b.h * 0.25,
+                    w: b.w,
+                    h: b.h * 0.5,
+                };
+                let shows_text = tree.nodes.iter().any(|n| {
+                    n.window == w.id
+                        && n.label.is_some()
+                        && n.flags.contains(NodeFlags::VISIBLE_TO_USER)
+                });
+                shows_text && self.video.store.region_is_black(middle)
+            })
+    }
+    async fn capture_tree(&self) -> Result<Option<String>> {
+        let mut reply = self.simple(Op::Tree, json!({"op": "tree"})).await?;
+        if let Some(map) = reply.as_object_mut() {
+            map.remove("id");
+            map.remove("ok");
+            map.remove("gen");
+            map.insert("density".into(), self.density.into());
+        }
+        Ok(Some(reply.to_string()))
+    }
+}
 
+#[async_trait]
+impl DeviceInput for AndroidDevice {
     fn aim(&self, windows: Option<Vec<i32>>) {
         *self.aim.lock().unwrap_or_else(|e| e.into_inner()) =
             windows.map(|w| (w, std::time::Instant::now()));
     }
-
     async fn gesture(&self, g: Gesture) -> Result<()> {
         self.play(g, false).await
     }
-
     async fn scroll(&self, g: Gesture) -> Result<()> {
         self.play(g, true).await
     }
-
     async fn drag(&self, g: Gesture) -> Result<()> {
         self.play(g, true).await
     }
-
     fn keys_for(&self, app: Option<String>, window: Option<FieldWindow>) {
         *self.keys_for.lock().unwrap_or_else(|e| e.into_inner()) =
             app.map(|a| (a, window, std::time::Instant::now()));
     }
-
     async fn caret_to_end(&self, app: Option<&str>) -> Result<bool> {
         let request = json!({"op": "caret_end", "app": app});
         let reply = self.simple(Op::Text, request).await?;
         Ok(reply["moved"].as_bool().unwrap_or(false))
     }
-
     async fn key(&self, k: Key) -> Result<()> {
         if k == Key::Enter {
             return self.send_keys(Op::Key, key_press(map::keycode(k))).await;
         }
         self.press(Op::Key, map::keycode(k)).await
     }
-
     async fn button(&self, b: Button) -> Result<()> {
         match b {
             Button::Fingerprint => return self.touch_sensor(ENROLLED_FINGER).await,
@@ -898,25 +939,13 @@ impl Device for AndroidDevice {
             }
         }
     }
-
-    async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
-        let request = json!({"op": "open_url", "url": url.0, "package": app.map(|a| a.0.as_str())});
-        let reply = self
-            .simple(Op::OpenUrl, self.for_the_profile(request))
-            .await
-            .map_err(map::open_refused)?;
-        Ok(reply["package"].as_str().map(|p| AppId(p.to_string())))
-    }
-
     async fn text(&self, t: TextInput) -> Result<()> {
         self.send_keys(Op::Text, map::text_request(&t)).await
     }
-
     fn key_maybe_twice(&self) -> bool {
         self.late_key
             .swap(false, std::sync::atomic::Ordering::SeqCst)
     }
-
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
         match op {
             ClipboardOp::Get => {
@@ -932,7 +961,93 @@ impl Device for AndroidDevice {
             }
         }
     }
+    async fn touches(
+        &self,
+    ) -> Result<tokio::sync::mpsc::UnboundedReceiver<(tokio::time::Instant, Touch)>> {
+        if self.hidden_display.is_some() {
+            return Err(Error::Unsupported {
+                op: Op::Teach,
+                reason: "a hidden display has no glass to touch; teach on the device's own screen",
+            });
+        }
+        let listing = self
+            .adb
+            .shell(&self.serial, crate::touches::LIST)
+            .await?
+            .stdout_text();
+        let sizes = self.adb.shell(&self.serial, "wm size").await?.stdout_text();
+        let upright = sizes
+            .lines()
+            .rev()
+            .filter_map(|l| l.split_once("size: ")?.1.trim().split_once('x'))
+            .find_map(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
+            .map(|(w, h)| (w / self.density, h / self.density))
+            .ok_or_else(|| Error::Transport {
+                detail: format!("`wm size` gave no size: {}", sizes.trim()),
+            })?;
+        let mut reader = crate::touches::Reader::new(&listing, upright);
+        if let Some(reason) = reader.unreadable() {
+            return Err(Error::Unsupported {
+                op: Op::Teach,
+                reason,
+            });
+        }
+        let screen = self.info.screen;
+        let mut turned = (screen.w > screen.h) != (upright.0 > upright.1);
+        let mut stream = self
+            .adb
+            .shell_stream(&self.serial, crate::touches::STREAM)
+            .await?;
+        let mut events = self.events.subscribe();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let read = async {
+                let mut pending = Vec::<u8>::new();
+                while let Ok(Some(packet)) = stream.next().await {
+                    let ShellPacket::Stdout(data) = packet else {
+                        continue;
+                    };
+                    while let Ok(event) = events.try_recv() {
+                        if let DeviceEvent::DisplayChanged { rotation, .. } = event {
+                            turned = rotation != 0;
+                        }
+                    }
+                    pending.extend(data);
+                    while let Some(end) = pending.iter().position(|b| *b == b'\n') {
+                        let line: Vec<u8> = pending.drain(..=end).collect();
+                        let touch = match reader.line(&String::from_utf8_lossy(&line)) {
+                            Some(Touch::Up { .. }) if turned => Touch::Unplaced {
+                                why: "a touch while the screen is turned; touches are read upright only",
+                            },
+                            Some(Touch::Down { .. }) if turned => continue,
+                            Some(touch) => touch,
+                            None => continue,
+                        };
+                        if tx.send((tokio::time::Instant::now(), touch)).is_err() {
+                            return;
+                        }
+                    }
+                }
+            };
+            tokio::select! {
+                () = tx.closed() => {}
+                () = read => {}
+            }
+        });
+        Ok(rx)
+    }
+}
 
+#[async_trait]
+impl DeviceApps for AndroidDevice {
+    async fn open_url(&self, url: &Url, app: Option<&AppId>) -> Result<Option<AppId>> {
+        let request = json!({"op": "open_url", "url": url.0, "package": app.map(|a| a.0.as_str())});
+        let reply = self
+            .simple(Op::OpenUrl, self.for_the_profile(request))
+            .await
+            .map_err(map::open_refused)?;
+        Ok(reply["package"].as_str().map(|p| AppId(p.to_string())))
+    }
     async fn apps(&self) -> Result<Vec<App>> {
         let reply = app_list(&self.control).await?;
         Ok(reply["apps"]
@@ -950,7 +1065,6 @@ impl Device for AndroidDevice {
             })
             .unwrap_or_default())
     }
-
     async fn launch(&self, app: &AppId, fresh: bool) -> Result<()> {
         let request = json!({"op": "launch", "package": app.0, "fresh": fresh});
         let profile = self.profile();
@@ -986,7 +1100,6 @@ impl Device for AndroidDevice {
             (Err(e), None) => Err(e),
         }
     }
-
     async fn shortcuts(&self, app: &AppId) -> Result<Option<Vec<Shortcut>>> {
         self.main_user_only("an app's shortcuts (`launch --jump`)")?;
         let reply = self
@@ -998,7 +1111,6 @@ impl Device for AndroidDevice {
                 detail: format!("the agent's shortcuts did not parse: {e}"),
             })
     }
-
     async fn start_shortcut(&self, app: &AppId, id: &str) -> Result<()> {
         self.main_user_only("an app's shortcuts (`launch --jump`)")?;
         self.simple(
@@ -1008,7 +1120,6 @@ impl Device for AndroidDevice {
         .await?;
         Ok(())
     }
-
     async fn running(&self, app: &AppId) -> Result<Option<bool>> {
         package_name(app)?;
         if let Some(p) = self.profile() {
@@ -1023,22 +1134,319 @@ impl Device for AndroidDevice {
             !String::from_utf8_lossy(&out.stdout).trim().is_empty(),
         ))
     }
-
     async fn grant(&self, app: &AppId, permissions: &[String]) -> Result<()> {
         self.pm_permissions("grant", app, permissions).await
     }
-
     async fn push(&self, _app: &AppId, _payload: &str) -> Result<()> {
         Err(Error::Unsupported {
             op: Op::App,
             reason: "an Android app's push messages reach it through Google Play services, which only that service may send, and the shell cannot stand in for it; `cmd notification post` can show a notification, but from the shell's package and not from the app, so it does not test the app. Send the push from the Firebase console or its HTTP API, or call a receiver your debug build exposes with `shell`",
         })
     }
-
     async fn revoke(&self, app: &AppId, permissions: &[String]) -> Result<()> {
         self.pm_permissions("revoke", app, permissions).await
     }
+    async fn launch_sourced(&self, app: &AppId) -> Result<()> {
+        self.main_user_only("starting an app with its Compose reader")?;
+        if !crate::native::COMPOSE_LINES {
+            return Err(Error::Refused {
+                detail: format!(
+                    "Compose source lines are not in this release, so `launch {} --source` has nothing to start; launch it without `--source`",
+                    app.0
+                ),
+            });
+        }
+        crate::compose::launch(&self.adb, &self.serial, app).await
+    }
+    async fn foreground(&self) -> Result<Option<AppId>> {
+        let reply = self.simple(Op::Foreground, json!({"op": "state"})).await?;
+        Ok(reply["foreground"].as_str().map(|p| AppId(p.to_string())))
+    }
+    async fn shows_within(&self, app: &AppId, front: &AppId) -> Result<bool> {
+        let out = self
+            .adb
+            .shell(&self.serial, "dumpsys activity activities")
+            .await?;
+        Ok(crate::keys::same_app(&out.stdout_text(), &app.0, &front.0))
+    }
+    async fn home_app(&self) -> Result<Option<AppId>> {
+        let resolve = "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME";
+        let out = self.adb.shell(&self.serial, resolve).await?;
+        Ok(resolved_home(&out.stdout_text()))
+    }
+    async fn install(&self, path: &std::path::Path) -> Result<Installed> {
+        self.main_user_only("`install`")?;
+        let bytes = std::fs::read(path).map_err(|e| Error::Refused {
+            detail: format!("cannot read {}: {e}", path.display()),
+        })?;
+        crate::install::install(&self.adb, &self.serial, &bytes).await
+    }
+    async fn installed_at(&self, app: &AppId) -> Result<Option<String>> {
+        package_name(app)?;
+        let out = self
+            .adb
+            .shell(
+                &self.serial,
+                &format!("dumpsys package {} | grep firstInstallTime", app.0),
+            )
+            .await?;
+        first_install_time(&out.stdout_text())
+            .map(Some)
+            .ok_or_else(|| Error::Transport {
+                detail: format!("`dumpsys package {}` shows no firstInstallTime", app.0),
+            })
+    }
+    async fn updated_at(&self, app: &AppId) -> Result<Option<String>> {
+        package_name(app)?;
+        let out = self
+            .adb
+            .shell(
+                &self.serial,
+                &format!("dumpsys package {} | grep lastUpdateTime", app.0),
+            )
+            .await?;
+        Ok(dumped(&out.stdout_text(), "lastUpdateTime="))
+    }
+    async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
+        package_name(app)?;
+        let out = self
+            .adb
+            .shell(
+                &self.serial,
+                &format!(
+                    "dumpsys package {} | grep -E 'versionCode=|versionName='",
+                    app.0
+                ),
+            )
+            .await?;
+        Ok(version(&out.stdout_text()))
+    }
+    async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
+        let id = &app.0;
+        if id.is_empty()
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
+        {
+            return Err(Error::Transport {
+                detail: format!("{id:?} is not a package name"),
+            });
+        }
+        // `am force-stop` and `pm uninstall` mean every user unless one is named, so a lane names its own.
+        let own = user_flag(self.lane_user());
+        match op {
+            AppOp::Stop => {
+                self.adb
+                    .shell(&self.serial, &format!("am force-stop{own} {id}"))
+                    .await?;
+            }
+            AppOp::ClearData => {
+                self.pm(&format!("pm clear{own} {id}")).await?;
+            }
+            AppOp::Uninstall => {
+                self.pm(&format!("pm uninstall{own} {id}")).await?;
+            }
+        }
+        Ok(())
+    }
+    async fn app_data_save(&self, app: &AppId, dest: &std::path::Path) -> Result<u64> {
+        self.main_user_only("reading an app's data (`checkpoint --app`)")?;
+        package_name(app)?;
+        crate::appdata::save(&self.adb, &self.serial, &app.0, dest).await
+    }
+    async fn app_data_restore(&self, app: &AppId, from: &std::path::Path) -> Result<()> {
+        self.main_user_only("replacing an app's data")?;
+        package_name(app)?;
+        crate::appdata::restore(&self.adb, &self.serial, &app.0, from).await
+    }
+}
 
+#[async_trait]
+impl DeviceObserve for AndroidDevice {
+    fn requests(&self) -> Option<std::sync::Arc<phonedriver_core::requests::Requests>> {
+        Some(self.net.requests())
+    }
+    fn requests_from_pages_only(&self) -> bool {
+        true
+    }
+    fn faults(&self) -> Option<watch::Receiver<phonedriver_core::fault::Faults>> {
+        crate::agent::crash_push().then(|| self.control.faults())
+    }
+    async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {
+        self.main_user_only("`page`")?;
+        let front = match app {
+            Some(app) => app.clone(),
+            None => self.foreground().await?.ok_or(Error::Refused {
+                detail: "no app is in front".into(),
+            })?,
+        };
+        devtools::page(&self.adb, &self.serial, &front).await
+    }
+    async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
+        self.main_user_only("reading source lines")?;
+        crate::flutter::sight(&self.adb, &self.serial, app).await
+    }
+    async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
+        package_name(&req.app)?;
+        if let Some(pushed) = crate::faults::crash_since(&self.control.faults().borrow(), req) {
+            return Ok(pushed);
+        }
+        let seconds = req.since.as_secs() + 1;
+        let run = |command: String| async move {
+            let request = ShellRequest {
+                command,
+                timeout: LOGS_LIMIT,
+            };
+            Ok::<_, Error>(self.shell(&request).await?.stdout)
+        };
+        let crashes = run(logs::crash_command(seconds)).await?;
+        let crash = logs::crash_of(&crashes, &req.app.0);
+        let pid = logs::crashed_process(&crashes, &req.app.0);
+        let text = if req.crashes {
+            String::new()
+        } else {
+            run(logs::app_command(&req.app.0, seconds, self.lane_user())).await?
+        };
+        Ok(LogReply { text, crash, pid })
+    }
+    async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {
+        let package = match &req.app {
+            Some(app) => {
+                package_name(app)?;
+                Some(app.0.as_str())
+            }
+            None => None,
+        };
+        let mut stream = self
+            .adb
+            .shell_stream(
+                &self.serial,
+                &logs::watch_command(package, self.lane_user()),
+            )
+            .await?;
+        let deadline = tokio::time::Instant::now() + req.timeout;
+        let (mut pending, mut seen) = (Vec::<u8>::new(), 0usize);
+        let mut said = String::new();
+        loop {
+            let packet = match tokio::time::timeout_at(deadline, stream.next()).await {
+                Err(_) => return Ok(LogWaited { line: None, seen }),
+                Ok(packet) => packet?,
+            };
+            match packet {
+                Some(ShellPacket::Stdout(data)) => {
+                    pending.extend(data);
+                    while let Some(end) = pending.iter().position(|b| *b == b'\n') {
+                        let line: Vec<u8> = pending.drain(..=end).collect();
+                        let line = String::from_utf8_lossy(&line).trim_end().to_string();
+                        if line.is_empty() || logs::is_marker(&line) {
+                            continue;
+                        }
+                        seen += 1;
+                        if req.matches(&line) {
+                            return Ok(LogWaited {
+                                line: Some(line),
+                                seen,
+                            });
+                        }
+                    }
+                }
+                Some(ShellPacket::Stderr(data)) => said.push_str(&String::from_utf8_lossy(&data)),
+                Some(ShellPacket::Exit(_)) | None => {
+                    return Err(Error::Transport {
+                        detail: match req.app.as_ref() {
+                            Some(app) if said.trim().is_empty() => {
+                                format!("the log of {} ended: is it installed?", app.0)
+                            }
+                            _ => format!("the log ended: {}", said.trim()),
+                        },
+                    });
+                }
+            }
+        }
+    }
+    async fn notifications(&self) -> Result<Notices> {
+        self.main_user_only("`notifications`")?;
+        let reply = self
+            .simple(Op::Notifications, json!({"op": "active_notifications"}))
+            .await?;
+        if reply["refused"] == true {
+            let now = reply["device_ms"].as_u64();
+            return match now {
+                Some(now) if self.api <= dumped::LAST_API => self.dumped_notifications(now).await,
+                _ => Err(Error::Unsupported {
+                    op: Op::Notifications,
+                    reason: "this Android does not let the shell read notifications as objects",
+                }),
+            };
+        }
+        notifications::read(&reply).ok_or_else(|| Error::Transport {
+            detail: "the agent did not send the notifications".into(),
+        })
+    }
+    async fn network(&self) -> Result<NetworkView> {
+        let request = ShellRequest {
+            command: network::COMMAND.to_string(),
+            timeout: NETWORK_LIMIT,
+        };
+        let reply = self.shell(&request).await?;
+        if reply.timed_out || reply.stdout.trim().is_empty() {
+            return Err(Error::Transport {
+                detail: format!(
+                    "the device did not print its connectivity state within {} s",
+                    NETWORK_LIMIT.as_secs()
+                ),
+            });
+        }
+        Ok(network::parse(&reply.stdout))
+    }
+    async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
+        self.main_user_only("`perf`")?;
+        package_name(app)?;
+        let out = self
+            .adb
+            .shell(&self.serial, &crate::perf::command(&app.0, reset))
+            .await?;
+        Ok(crate::perf::parse(
+            &out.stdout_text(),
+            reset,
+            self.emulator(),
+        ))
+    }
+    async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
+        self.main_user_only("`drain`")?;
+        package_name(app)?;
+        let package = self
+            .adb
+            .shell(&self.serial, &format!("dumpsys package {}", app.0))
+            .await?
+            .stdout_text();
+        let uid = crate::drain::uid_of(&package).ok_or_else(|| Error::Transport {
+            detail: format!("{} has no user id on this device: is it installed?", app.0),
+        })?;
+        let out = self.adb.shell(&self.serial, crate::drain::COMMAND).await?;
+        Ok(crate::drain::parse(
+            &out.stdout_text(),
+            uid,
+            self.emulator(),
+        ))
+    }
+    async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
+        self.main_user_only("`storage`")?;
+        package_name(app)?;
+        crate::storage::read(&self.adb, &self.serial, &app.0).await
+    }
+    async fn routes(&self, app: &AppId) -> Result<phonedriver_core::routes::Routes> {
+        package_name(app)?;
+        let out = self
+            .adb
+            .shell(&self.serial, &format!("dumpsys package {}", app.0))
+            .await?;
+        Ok(crate::routes::parse(&out.stdout_text(), &app.0))
+    }
+}
+
+#[async_trait]
+impl DeviceEnvironment for AndroidDevice {
     /// The environment through the shell user's `cmd` and `settings` (decision D465).
     async fn env(
         &self,
@@ -1070,7 +1478,6 @@ impl Device for AndroidDevice {
         let cmd = crate::env::read_command(&keys).map_err(refused)?;
         Ok(crate::env::parse_read(&sh(cmd).await?))
     }
-
     /// SystemUI's demo mode (decision D315), through `settings` and `am broadcast` as the shell user. Not yet proven
     /// on a phone: a maker's SystemUI may leave out the demo receiver, and then `on` changes nothing on screen.
     async fn demo(
@@ -1157,342 +1564,6 @@ impl Device for AndroidDevice {
             }
         }
     }
-
-    /// Observed with a debug build on a loaded host: the reader was 1.0 s behind the stream, so a recording held
-    /// 1.0 s from before its start and its steps file ran that much ahead of the picture. Both ends wait for the
-    /// stream to catch up first.
-    async fn record_start(&self, path: &std::path::Path) -> Result<()> {
-        if self.video.recording() {
-            return Err(Error::Refused {
-                detail: "a recording is already running".into(),
-            });
-        }
-        let started = self.full_size_recording(path).await;
-        if started.is_err() {
-            let _ = self.simple(Op::Record, video_size_request(false)).await;
-        }
-        started
-    }
-
-    async fn record_stop(&self) -> Result<Option<Recorded>> {
-        let behind = self.video.recording() && self.video_caught_up(Op::Record).await.is_err();
-        let stopped = self.video.record_stop().map_err(|e| Error::Transport {
-            detail: format!("cannot finish the recording: {e}"),
-        });
-        let _ = self.simple(Op::Record, video_size_request(false)).await;
-        let stopped = stopped?;
-        Ok(stopped.map(|s| Recorded {
-            path: s.recorded.path,
-            width: s.recorded.width,
-            height: s.recorded.height,
-            frames: s.recorded.frames,
-            ms: s.recorded.ms,
-            early: s.early.map(str::to_string).or_else(|| {
-                behind.then(|| "the device stopped answering before its last frames arrived".into())
-            }),
-        }))
-    }
-
-    async fn page(&self, app: Option<&AppId>) -> Result<WebPage> {
-        self.main_user_only("`page`")?;
-        let front = match app {
-            Some(app) => app.clone(),
-            None => self.foreground().await?.ok_or(Error::Refused {
-                detail: "no app is in front".into(),
-            })?,
-        };
-        devtools::page(&self.adb, &self.serial, &front).await
-    }
-
-    async fn launch_sourced(&self, app: &AppId) -> Result<()> {
-        self.main_user_only("starting an app with its Compose reader")?;
-        if !crate::native::COMPOSE_LINES {
-            return Err(Error::Refused {
-                detail: format!(
-                    "Compose source lines are not in this release, so `launch {} --source` has nothing to start; launch it without `--source`",
-                    app.0
-                ),
-            });
-        }
-        crate::compose::launch(&self.adb, &self.serial, app).await
-    }
-
-    async fn compose_changes(&self) -> Option<String> {
-        compose_changes(&self.adb, &self.serial).await
-    }
-
-    async fn sight(&self, app: &AppId) -> Result<phonedriver_core::sight::Sight> {
-        self.main_user_only("reading source lines")?;
-        crate::flutter::sight(&self.adb, &self.serial, app).await
-    }
-
-    async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
-        package_name(&req.app)?;
-        if let Some(pushed) = crate::faults::crash_since(&self.control.faults().borrow(), req) {
-            return Ok(pushed);
-        }
-        let seconds = req.since.as_secs() + 1;
-        let run = |command: String| async move {
-            let request = ShellRequest {
-                command,
-                timeout: LOGS_LIMIT,
-            };
-            Ok::<_, Error>(self.shell(&request).await?.stdout)
-        };
-        let crashes = run(logs::crash_command(seconds)).await?;
-        let crash = logs::crash_of(&crashes, &req.app.0);
-        let pid = logs::crashed_process(&crashes, &req.app.0);
-        let text = if req.crashes {
-            String::new()
-        } else {
-            run(logs::app_command(&req.app.0, seconds, self.lane_user())).await?
-        };
-        Ok(LogReply { text, crash, pid })
-    }
-
-    async fn touches(
-        &self,
-    ) -> Result<tokio::sync::mpsc::UnboundedReceiver<(tokio::time::Instant, Touch)>> {
-        if self.hidden_display.is_some() {
-            return Err(Error::Unsupported {
-                op: Op::Teach,
-                reason: "a hidden display has no glass to touch; teach on the device's own screen",
-            });
-        }
-        let listing = self
-            .adb
-            .shell(&self.serial, crate::touches::LIST)
-            .await?
-            .stdout_text();
-        let sizes = self.adb.shell(&self.serial, "wm size").await?.stdout_text();
-        let upright = sizes
-            .lines()
-            .rev()
-            .filter_map(|l| l.split_once("size: ")?.1.trim().split_once('x'))
-            .find_map(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
-            .map(|(w, h)| (w / self.density, h / self.density))
-            .ok_or_else(|| Error::Transport {
-                detail: format!("`wm size` gave no size: {}", sizes.trim()),
-            })?;
-        let mut reader = crate::touches::Reader::new(&listing, upright);
-        if let Some(reason) = reader.unreadable() {
-            return Err(Error::Unsupported {
-                op: Op::Teach,
-                reason,
-            });
-        }
-        let screen = self.info.screen;
-        let mut turned = (screen.w > screen.h) != (upright.0 > upright.1);
-        let mut stream = self
-            .adb
-            .shell_stream(&self.serial, crate::touches::STREAM)
-            .await?;
-        let mut events = self.events.subscribe();
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        tokio::spawn(async move {
-            let read = async {
-                let mut pending = Vec::<u8>::new();
-                while let Ok(Some(packet)) = stream.next().await {
-                    let ShellPacket::Stdout(data) = packet else {
-                        continue;
-                    };
-                    while let Ok(event) = events.try_recv() {
-                        if let DeviceEvent::DisplayChanged { rotation, .. } = event {
-                            turned = rotation != 0;
-                        }
-                    }
-                    pending.extend(data);
-                    while let Some(end) = pending.iter().position(|b| *b == b'\n') {
-                        let line: Vec<u8> = pending.drain(..=end).collect();
-                        let touch = match reader.line(&String::from_utf8_lossy(&line)) {
-                            Some(Touch::Up { .. }) if turned => Touch::Unplaced {
-                                why: "a touch while the screen is turned; touches are read upright only",
-                            },
-                            Some(Touch::Down { .. }) if turned => continue,
-                            Some(touch) => touch,
-                            None => continue,
-                        };
-                        if tx.send((tokio::time::Instant::now(), touch)).is_err() {
-                            return;
-                        }
-                    }
-                }
-            };
-            tokio::select! {
-                () = tx.closed() => {}
-                () = read => {}
-            }
-        });
-        Ok(rx)
-    }
-
-    async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {
-        let package = match &req.app {
-            Some(app) => {
-                package_name(app)?;
-                Some(app.0.as_str())
-            }
-            None => None,
-        };
-        let mut stream = self
-            .adb
-            .shell_stream(
-                &self.serial,
-                &logs::watch_command(package, self.lane_user()),
-            )
-            .await?;
-        let deadline = tokio::time::Instant::now() + req.timeout;
-        let (mut pending, mut seen) = (Vec::<u8>::new(), 0usize);
-        let mut said = String::new();
-        loop {
-            let packet = match tokio::time::timeout_at(deadline, stream.next()).await {
-                Err(_) => return Ok(LogWaited { line: None, seen }),
-                Ok(packet) => packet?,
-            };
-            match packet {
-                Some(ShellPacket::Stdout(data)) => {
-                    pending.extend(data);
-                    while let Some(end) = pending.iter().position(|b| *b == b'\n') {
-                        let line: Vec<u8> = pending.drain(..=end).collect();
-                        let line = String::from_utf8_lossy(&line).trim_end().to_string();
-                        if line.is_empty() || logs::is_marker(&line) {
-                            continue;
-                        }
-                        seen += 1;
-                        if req.matches(&line) {
-                            return Ok(LogWaited {
-                                line: Some(line),
-                                seen,
-                            });
-                        }
-                    }
-                }
-                Some(ShellPacket::Stderr(data)) => said.push_str(&String::from_utf8_lossy(&data)),
-                Some(ShellPacket::Exit(_)) | None => {
-                    return Err(Error::Transport {
-                        detail: match req.app.as_ref() {
-                            Some(app) if said.trim().is_empty() => {
-                                format!("the log of {} ended: is it installed?", app.0)
-                            }
-                            _ => format!("the log ended: {}", said.trim()),
-                        },
-                    });
-                }
-            }
-        }
-    }
-
-    async fn calendar_names(&self, app: Option<&AppId>) -> Result<Option<CalendarNames>> {
-        if self.profile().is_some() {
-            return Ok(None);
-        }
-        let app = match app {
-            Some(app) => Some(app.clone()),
-            None => self.foreground().await?,
-        };
-        let reply = self
-            .simple(
-                Op::Foreground,
-                json!({"op": "calendar_names", "package": app.map(|a| a.0)}),
-            )
-            .await?;
-        Ok(serde_json::from_value(reply).ok())
-    }
-
-    async fn notifications(&self) -> Result<Notices> {
-        self.main_user_only("`notifications`")?;
-        let reply = self
-            .simple(Op::Notifications, json!({"op": "active_notifications"}))
-            .await?;
-        if reply["refused"] == true {
-            let now = reply["device_ms"].as_u64();
-            return match now {
-                Some(now) if self.api <= dumped::LAST_API => self.dumped_notifications(now).await,
-                _ => Err(Error::Unsupported {
-                    op: Op::Notifications,
-                    reason: "this Android does not let the shell read notifications as objects",
-                }),
-            };
-        }
-        notifications::read(&reply).ok_or_else(|| Error::Transport {
-            detail: "the agent did not send the notifications".into(),
-        })
-    }
-
-    async fn network(&self) -> Result<NetworkView> {
-        let request = ShellRequest {
-            command: network::COMMAND.to_string(),
-            timeout: NETWORK_LIMIT,
-        };
-        let reply = self.shell(&request).await?;
-        if reply.timed_out || reply.stdout.trim().is_empty() {
-            return Err(Error::Transport {
-                detail: format!(
-                    "the device did not print its connectivity state within {} s",
-                    NETWORK_LIMIT.as_secs()
-                ),
-            });
-        }
-        Ok(network::parse(&reply.stdout))
-    }
-
-    async fn file_push(&self, to: Shelf, name: &str, bytes: &[u8]) -> Result<String> {
-        self.main_user_only("`files push`")?;
-        let name =
-            phonedriver_core::files::name(name).map_err(|detail| Error::Refused { detail })?;
-        let path = format!("/sdcard/{}/{name}", to.folder());
-        let there = self
-            .adb
-            .shell(&self.serial, &format!("[ -e '{path}' ] && echo there"))
-            .await?;
-        if there.stdout_text().trim() == "there" {
-            return Err(Error::Refused {
-                detail: format!("{path} is already on the device and was not replaced"),
-            });
-        }
-        self.adb.push_new(&self.serial, bytes, &path, 0o644).await?;
-        let uri: String = path
-            .bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'.' | b'-' | b'_' => {
-                    (b as char).to_string()
-                }
-                other => format!("%{other:02X}"),
-            })
-            .collect();
-        let scan = format!(
-            "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file://{uri}'"
-        );
-        let scanned = self.adb.shell(&self.serial, &scan).await?;
-        if scanned.exit_code != 0 {
-            return Err(Error::Refused {
-                detail: format!(
-                    "{path} was written, and the media index was not told: {}",
-                    scanned.stdout_text().trim()
-                ),
-            });
-        }
-        Ok(path)
-    }
-
-    async fn file_pull(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
-        self.main_user_only("`files pull`")?;
-        let path =
-            phonedriver_core::files::shared(path).map_err(|detail| Error::Refused { detail })?;
-        self.adb.pull(&self.serial, &path, limit).await
-    }
-
-    async fn file_list(&self, folder: Option<&str>) -> Result<phonedriver_core::files::Listing> {
-        self.main_user_only("`files ls`")?;
-        let out = self
-            .adb
-            .shell(&self.serial, &crate::shelves::command(folder))
-            .await?;
-        crate::shelves::parse(&out.stdout_text()).ok_or_else(|| Error::Transport {
-            detail: "the device did not print its clock before its files".into(),
-        })
-    }
-
     async fn setting(&self, op: SettingOp) -> Result<SettingReply> {
         self.main_user_only("`setting`")?;
         match op {
@@ -1545,169 +1616,6 @@ impl Device for AndroidDevice {
             }
         }
     }
-
-    async fn foreground(&self) -> Result<Option<AppId>> {
-        let reply = self.simple(Op::Foreground, json!({"op": "state"})).await?;
-        Ok(reply["foreground"].as_str().map(|p| AppId(p.to_string())))
-    }
-
-    async fn shows_within(&self, app: &AppId, front: &AppId) -> Result<bool> {
-        let out = self
-            .adb
-            .shell(&self.serial, "dumpsys activity activities")
-            .await?;
-        Ok(crate::keys::same_app(&out.stdout_text(), &app.0, &front.0))
-    }
-
-    async fn home_app(&self) -> Result<Option<AppId>> {
-        let resolve = "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME";
-        let out = self.adb.shell(&self.serial, resolve).await?;
-        Ok(resolved_home(&out.stdout_text()))
-    }
-
-    async fn screen_state(&self) -> Result<ScreenState> {
-        let reply = self.simple(Op::Foreground, json!({"op": "power"})).await?;
-        Ok(ScreenState {
-            on: reply["screen_on"].as_bool().unwrap_or(true),
-            locked: reply["locked"].as_bool().unwrap_or(false),
-            secure: reply["secure_keyguard"].as_bool().unwrap_or(false),
-            assumed: reply["lock_assumed"].as_bool().unwrap_or(false),
-            focused: reply["focused"].as_bool().unwrap_or(true),
-        })
-    }
-
-    async fn install(&self, path: &std::path::Path) -> Result<Installed> {
-        self.main_user_only("`install`")?;
-        let bytes = std::fs::read(path).map_err(|e| Error::Refused {
-            detail: format!("cannot read {}: {e}", path.display()),
-        })?;
-        crate::install::install(&self.adb, &self.serial, &bytes).await
-    }
-
-    async fn installed_at(&self, app: &AppId) -> Result<Option<String>> {
-        package_name(app)?;
-        let out = self
-            .adb
-            .shell(
-                &self.serial,
-                &format!("dumpsys package {} | grep firstInstallTime", app.0),
-            )
-            .await?;
-        first_install_time(&out.stdout_text())
-            .map(Some)
-            .ok_or_else(|| Error::Transport {
-                detail: format!("`dumpsys package {}` shows no firstInstallTime", app.0),
-            })
-    }
-
-    async fn updated_at(&self, app: &AppId) -> Result<Option<String>> {
-        package_name(app)?;
-        let out = self
-            .adb
-            .shell(
-                &self.serial,
-                &format!("dumpsys package {} | grep lastUpdateTime", app.0),
-            )
-            .await?;
-        Ok(dumped(&out.stdout_text(), "lastUpdateTime="))
-    }
-
-    async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
-        package_name(app)?;
-        let out = self
-            .adb
-            .shell(
-                &self.serial,
-                &format!(
-                    "dumpsys package {} | grep -E 'versionCode=|versionName='",
-                    app.0
-                ),
-            )
-            .await?;
-        Ok(version(&out.stdout_text()))
-    }
-
-    async fn perf(&self, app: &AppId, reset: bool) -> Result<phonedriver_core::perf::Reading> {
-        self.main_user_only("`perf`")?;
-        package_name(app)?;
-        let out = self
-            .adb
-            .shell(&self.serial, &crate::perf::command(&app.0, reset))
-            .await?;
-        Ok(crate::perf::parse(
-            &out.stdout_text(),
-            reset,
-            self.emulator(),
-        ))
-    }
-
-    async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
-        self.main_user_only("`drain`")?;
-        package_name(app)?;
-        let package = self
-            .adb
-            .shell(&self.serial, &format!("dumpsys package {}", app.0))
-            .await?
-            .stdout_text();
-        let uid = crate::drain::uid_of(&package).ok_or_else(|| Error::Transport {
-            detail: format!("{} has no user id on this device: is it installed?", app.0),
-        })?;
-        let out = self.adb.shell(&self.serial, crate::drain::COMMAND).await?;
-        Ok(crate::drain::parse(
-            &out.stdout_text(),
-            uid,
-            self.emulator(),
-        ))
-    }
-
-    async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
-        self.main_user_only("`storage`")?;
-        package_name(app)?;
-        crate::storage::read(&self.adb, &self.serial, &app.0).await
-    }
-
-    async fn routes(&self, app: &AppId) -> Result<phonedriver_core::routes::Routes> {
-        package_name(app)?;
-        let out = self
-            .adb
-            .shell(&self.serial, &format!("dumpsys package {}", app.0))
-            .await?;
-        Ok(crate::routes::parse(&out.stdout_text(), &app.0))
-    }
-
-    async fn hardware_serial(&self) -> Result<Option<String>> {
-        Ok(Some(self.adb.hardware_serial(&self.serial).await?))
-    }
-
-    async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
-        let id = &app.0;
-        if id.is_empty()
-            || !id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
-        {
-            return Err(Error::Transport {
-                detail: format!("{id:?} is not a package name"),
-            });
-        }
-        // `am force-stop` and `pm uninstall` mean every user unless one is named, so a lane names its own.
-        let own = user_flag(self.lane_user());
-        match op {
-            AppOp::Stop => {
-                self.adb
-                    .shell(&self.serial, &format!("am force-stop{own} {id}"))
-                    .await?;
-            }
-            AppOp::ClearData => {
-                self.pm(&format!("pm clear{own} {id}")).await?;
-            }
-            AppOp::Uninstall => {
-                self.pm(&format!("pm uninstall{own} {id}")).await?;
-            }
-        }
-        Ok(())
-    }
-
     async fn snapshot_save(&self, name: &str) -> Result<Option<u64>> {
         self.snapshot("save", name).await?;
         Ok(self
@@ -1716,7 +1624,6 @@ impl Device for AndroidDevice {
             .ok()
             .and_then(|list| console::snapshot_size(&list, name)))
     }
-
     async fn snapshot_load(&self, name: &str) -> Result<()> {
         self.snapshot("load", name).await?;
         // Observed on the API 31 emulator: the console answers OK and adb then reports the device offline for
@@ -1742,23 +1649,9 @@ impl Device for AndroidDevice {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
     }
-
     async fn snapshot_delete(&self, name: &str) -> Result<()> {
         self.snapshot("delete", name).await.map(drop)
     }
-
-    async fn app_data_save(&self, app: &AppId, dest: &std::path::Path) -> Result<u64> {
-        self.main_user_only("reading an app's data (`checkpoint --app`)")?;
-        package_name(app)?;
-        crate::appdata::save(&self.adb, &self.serial, &app.0, dest).await
-    }
-
-    async fn app_data_restore(&self, app: &AppId, from: &std::path::Path) -> Result<()> {
-        self.main_user_only("replacing an app's data")?;
-        package_name(app)?;
-        crate::appdata::restore(&self.adb, &self.serial, &app.0, from).await
-    }
-
     async fn sensor(&self, op: phonedriver_core::sensor::SensorOp) -> Result<()> {
         use phonedriver_core::sensor::SensorOp;
         match op {
@@ -1772,7 +1665,6 @@ impl Device for AndroidDevice {
             SensorOp::NetworkClear => self.set_network(None).await,
         }
     }
-
     async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {
         if let Some(command) = req.command.trim_start().strip_prefix("emu ") {
             console::check(command.trim(), phonedriver_core::device::host_shell())
@@ -1806,47 +1698,96 @@ impl Device for AndroidDevice {
             timed_out: reply["timed_out"].as_bool().unwrap_or(false),
         })
     }
+}
 
-    async fn wake(&self) -> Result<()> {
-        self.simple(Op::Button, json!({"op": "wake"})).await?;
-        Ok(())
-    }
-
-    async fn resume(&self) -> Result<()> {
-        self.simple(Op::Button, json!({"op": "resume"})).await?;
-        Ok(())
-    }
-
-    fn secure_content_hidden(&self, tree: &RawTree) -> bool {
-        tree.windows
-            .iter()
-            .filter(|w| w.kind == "application")
-            .any(|w| {
-                let b = w.bounds;
-                let middle = Rect {
-                    x: b.x,
-                    y: b.y + b.h * 0.25,
-                    w: b.w,
-                    h: b.h * 0.5,
-                };
-                let shows_text = tree.nodes.iter().any(|n| {
-                    n.window == w.id
-                        && n.label.is_some()
-                        && n.flags.contains(NodeFlags::VISIBLE_TO_USER)
-                });
-                shows_text && self.video.store.region_is_black(middle)
-            })
-    }
-
-    async fn capture_tree(&self) -> Result<Option<String>> {
-        let mut reply = self.simple(Op::Tree, json!({"op": "tree"})).await?;
-        if let Some(map) = reply.as_object_mut() {
-            map.remove("id");
-            map.remove("ok");
-            map.remove("gen");
-            map.insert("density".into(), self.density.into());
+#[async_trait]
+impl DeviceFiles for AndroidDevice {
+    /// Observed with a debug build on a loaded host: the reader was 1.0 s behind the stream, so a recording held
+    /// 1.0 s from before its start and its steps file ran that much ahead of the picture. Both ends wait for the
+    /// stream to catch up first.
+    async fn record_start(&self, path: &std::path::Path) -> Result<()> {
+        if self.video.recording() {
+            return Err(Error::Refused {
+                detail: "a recording is already running".into(),
+            });
         }
-        Ok(Some(reply.to_string()))
+        let started = self.full_size_recording(path).await;
+        if started.is_err() {
+            let _ = self.simple(Op::Record, video_size_request(false)).await;
+        }
+        started
+    }
+    async fn record_stop(&self) -> Result<Option<Recorded>> {
+        let behind = self.video.recording() && self.video_caught_up(Op::Record).await.is_err();
+        let stopped = self.video.record_stop().map_err(|e| Error::Transport {
+            detail: format!("cannot finish the recording: {e}"),
+        });
+        let _ = self.simple(Op::Record, video_size_request(false)).await;
+        let stopped = stopped?;
+        Ok(stopped.map(|s| Recorded {
+            path: s.recorded.path,
+            width: s.recorded.width,
+            height: s.recorded.height,
+            frames: s.recorded.frames,
+            ms: s.recorded.ms,
+            early: s.early.map(str::to_string).or_else(|| {
+                behind.then(|| "the device stopped answering before its last frames arrived".into())
+            }),
+        }))
+    }
+    async fn file_push(&self, to: Shelf, name: &str, bytes: &[u8]) -> Result<String> {
+        self.main_user_only("`files push`")?;
+        let name =
+            phonedriver_core::files::name(name).map_err(|detail| Error::Refused { detail })?;
+        let path = format!("/sdcard/{}/{name}", to.folder());
+        let there = self
+            .adb
+            .shell(&self.serial, &format!("[ -e '{path}' ] && echo there"))
+            .await?;
+        if there.stdout_text().trim() == "there" {
+            return Err(Error::Refused {
+                detail: format!("{path} is already on the device and was not replaced"),
+            });
+        }
+        self.adb.push_new(&self.serial, bytes, &path, 0o644).await?;
+        let uri: String = path
+            .bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'.' | b'-' | b'_' => {
+                    (b as char).to_string()
+                }
+                other => format!("%{other:02X}"),
+            })
+            .collect();
+        let scan = format!(
+            "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file://{uri}'"
+        );
+        let scanned = self.adb.shell(&self.serial, &scan).await?;
+        if scanned.exit_code != 0 {
+            return Err(Error::Refused {
+                detail: format!(
+                    "{path} was written, and the media index was not told: {}",
+                    scanned.stdout_text().trim()
+                ),
+            });
+        }
+        Ok(path)
+    }
+    async fn file_pull(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
+        self.main_user_only("`files pull`")?;
+        let path =
+            phonedriver_core::files::shared(path).map_err(|detail| Error::Refused { detail })?;
+        self.adb.pull(&self.serial, &path, limit).await
+    }
+    async fn file_list(&self, folder: Option<&str>) -> Result<phonedriver_core::files::Listing> {
+        self.main_user_only("`files ls`")?;
+        let out = self
+            .adb
+            .shell(&self.serial, &crate::shelves::command(folder))
+            .await?;
+        crate::shelves::parse(&out.stdout_text()).ok_or_else(|| Error::Transport {
+            detail: "the device did not print its clock before its files".into(),
+        })
     }
 }
 

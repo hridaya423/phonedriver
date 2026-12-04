@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use fakes::tree;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{Device, DisplayMode};
+use phonedriver_core::device::{Device, DeviceCore, DisplayMode};
 use phonedriver_core::error::Error;
 use phonedriver_core::testing::FakeDevice;
 use serde_json::{Value, json};

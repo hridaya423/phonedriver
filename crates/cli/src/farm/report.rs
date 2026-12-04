@@ -184,7 +184,7 @@ pub fn up(config: Option<PathBuf>) -> ExitCode {
     let Ok(rt) = runtime() else {
         return ExitCode::from(1);
     };
-    rt.block_on(async {
+    rt.block_on(Box::pin(async {
         let mut client = match Client::connect(SESSION.into()).await {
             Ok(c) => c,
             Err(f) => return fail(&f),
@@ -198,7 +198,7 @@ pub fn up(config: Option<PathBuf>) -> ExitCode {
             }
             Err(f) => fail(&f),
         }
-    })
+    }))
 }
 
 async fn running() -> Result<Client, Failure> {
@@ -209,7 +209,7 @@ pub fn down() -> ExitCode {
     let Ok(rt) = runtime() else {
         return ExitCode::from(1);
     };
-    rt.block_on(async {
+    rt.block_on(Box::pin(async {
         let Ok(mut client) = running().await else {
             println!("the farm is not up: no daemon is running");
             return ExitCode::SUCCESS;
@@ -225,14 +225,14 @@ pub fn down() -> ExitCode {
             }
             Err(f) => fail(&f),
         }
-    })
+    }))
 }
 
 pub fn status() -> ExitCode {
     let Ok(rt) = runtime() else {
         return ExitCode::from(1);
     };
-    rt.block_on(async {
+    rt.block_on(Box::pin(async {
         let Ok(mut client) = running().await else {
             println!("the farm is not up: no daemon is running; run `phonedriver farm up`");
             return ExitCode::from(1);
@@ -253,7 +253,7 @@ pub fn status() -> ExitCode {
             },
             Err(f) => fail(&f),
         }
-    })
+    }))
 }
 
 #[cfg(test)]

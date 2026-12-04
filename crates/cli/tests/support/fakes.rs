@@ -5,8 +5,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use phonedriver::daemon::{DeviceSource, Listed};
 use phonedriver_core::device::{
-    App, AppId, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef,
-    Gesture, Image, ImageFormat, Key, Quality, TextInput, Url,
+    App, AppId, Button, Capabilities, ClipboardOp, Device, DeviceApps, DeviceCore,
+    DeviceEnvironment, DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve,
+    DeviceScreen, FrameRef, Gesture, Image, ImageFormat, Key, Quality, TextInput, Url,
 };
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
@@ -65,10 +66,17 @@ pub fn field_tree(value: &str, password: bool) -> RawTree {
 pub struct Pixels(pub Arc<FakeDevice>, pub DeviceInfo);
 
 #[async_trait]
-impl Device for Pixels {
+impl DeviceCore for Pixels {
     fn info(&self) -> &DeviceInfo {
         &self.1
     }
+    fn events(&self) -> tokio::sync::broadcast::Receiver<DeviceEvent> {
+        self.0.events()
+    }
+}
+
+#[async_trait]
+impl DeviceScreen for Pixels {
     async fn hit(
         &self,
         at: phonedriver_core::geometry::Point,
@@ -92,9 +100,10 @@ impl Device for Pixels {
             bytes: PNG.to_vec(),
         })
     }
-    fn events(&self) -> tokio::sync::broadcast::Receiver<DeviceEvent> {
-        self.0.events()
-    }
+}
+
+#[async_trait]
+impl DeviceInput for Pixels {
     async fn gesture(&self, g: Gesture) -> Result<(), Error> {
         self.0.gesture(g).await
     }
@@ -104,14 +113,18 @@ impl Device for Pixels {
     async fn button(&self, b: Button) -> Result<(), Error> {
         self.0.button(b).await
     }
-    async fn open_url(&self, u: &Url, app: Option<&AppId>) -> Result<Option<AppId>, Error> {
-        self.0.open_url(u, app).await
-    }
     async fn text(&self, t: TextInput) -> Result<(), Error> {
         self.0.text(t).await
     }
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>, Error> {
         self.0.clipboard(op).await
+    }
+}
+
+#[async_trait]
+impl DeviceApps for Pixels {
+    async fn open_url(&self, u: &Url, app: Option<&AppId>) -> Result<Option<AppId>, Error> {
+        self.0.open_url(u, app).await
     }
     async fn apps(&self) -> Result<Vec<App>, Error> {
         self.0.apps().await
@@ -122,6 +135,12 @@ impl Device for Pixels {
     async fn foreground(&self) -> Result<Option<AppId>, Error> {
         self.0.foreground().await
     }
+}
+
+impl DeviceObserve for Pixels {}
+
+#[async_trait]
+impl DeviceEnvironment for Pixels {
     async fn shell(
         &self,
         req: &phonedriver_core::device::ShellRequest,
@@ -129,6 +148,8 @@ impl Device for Pixels {
         self.0.shell(req).await
     }
 }
+
+impl DeviceFiles for Pixels {}
 
 pub struct OneDevice(pub Arc<dyn Device>);
 

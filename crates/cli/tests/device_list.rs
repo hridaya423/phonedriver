@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use phonedriver::daemon::policy::Policy;
 use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Booted, Config, Daemon, DeviceSource, Listed, named};
-use phonedriver_core::device::Device;
+use phonedriver_core::device::{Device, DeviceCore};
 use phonedriver_core::error::{DeviceSummary, Error};
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;

@@ -10,7 +10,7 @@ use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_android::adb::Adb;
 use phonedriver_android::agent::Agent;
-use phonedriver_core::device::{Device, DeviceEvent, DisplayMode};
+use phonedriver_core::device::{Device, DeviceCore, DeviceEvent, DisplayMode};
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;

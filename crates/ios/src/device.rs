@@ -9,9 +9,10 @@ use async_trait::async_trait;
 use base64::Engine;
 use phonedriver_core::calendar::CalendarNames;
 use phonedriver_core::device::{
-    App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, Device, DeviceEvent, DeviceInfo,
-    FrameRef, Gesture, Image, ImageFormat, Installed, Key, LogReply, LogRequest, Quality, Recorded,
-    Result, ScreenState, ShellReply, ShellRequest, TextInput, Url, host_shell,
+    App, AppExit, AppId, AppOp, Button, Capabilities, ClipboardOp, DeviceApps, DeviceCore,
+    DeviceEnvironment, DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve,
+    DeviceScreen, FrameRef, Gesture, Image, ImageFormat, Installed, Key, LogReply, LogRequest,
+    Quality, Recorded, Result, ScreenState, ShellReply, ShellRequest, TextInput, Url, host_shell,
 };
 use phonedriver_core::element::{Element, Role};
 use phonedriver_core::error::{Error, Op};
@@ -1677,19 +1678,28 @@ async fn installed_apps(services: &mut Services, id: &str) -> Result<Vec<App>> {
 }
 
 #[async_trait]
-impl Device for IosDevice {
+impl DeviceCore for IosDevice {
     fn info(&self) -> &DeviceInfo {
         &self.info
     }
-
-    fn long_erase_empties(&self) -> bool {
-        true
-    }
-
     fn shared_model(&self) -> Option<String> {
         self.shared_model.clone()
     }
+    fn events(&self) -> broadcast::Receiver<DeviceEvent> {
+        self.events.subscribe()
+    }
+    /// The lock state comes with every screenshot the poller takes (twice a second when idle), so this costs no
+    /// request. A locked iPhone is the user's to open: past the lock screen is the passcode, which phonedriver never
+    /// enters, so its locked screen is reported as secure whether or not a passcode is set. A Simulator has no
+    /// passcode and `press lock` can lock it with no window to open it by hand, so a swipe up opens it (D355).
+    async fn screen_state(&self) -> Result<ScreenState> {
+        let locked = self.activity.locked.load(Ordering::Relaxed);
+        Ok(lock_state(locked, matches!(self.host, Host::Simulator)))
+    }
+}
 
+#[async_trait]
+impl DeviceScreen for IosDevice {
     async fn tree(&self) -> Result<RawTree> {
         let reply = self.snapshot(SNAPSHOT_DEPTH).await?;
         let screen = self.follow_orientation(&reply);
@@ -1697,26 +1707,18 @@ impl Device for IosDevice {
         self.learn_status_bar(screen, tree.status_bar);
         Ok(tree)
     }
-
     fn current_screen(&self) -> Option<Size> {
         Some(self.screen())
     }
-
-    async fn landed(&self) -> Result<()> {
-        self.tap.lock().await.take().map_or(Ok(()), Err)
-    }
-
     /// While simio follows the Simulator's screen; the runner's polled screenshots fall behind it.
     fn frames_follow(&self) -> bool {
         self.activity.followed.load(Ordering::Relaxed)
     }
-
     /// A Simulator read through the runner: its first read after the testbed's web tab opened held the web view with
     /// nothing readable in it, and the page 675 ms later (iOS 26.5, decisions D277, D283).
     fn web_page_lags(&self) -> bool {
         matches!(self.host, Host::Simulator) && !self.reads.simio.load(Ordering::Relaxed)
     }
-
     /// A Simulator read through simio: the accessibility translator gives a list's rows but no scroll position and
     /// no scroll bars (iOS 26.5, decision D312), so nothing in its tree says a list scrolls, and a `tap` on a row off
     /// screen could not look. When this screen holds a table, a collection view or a scroll view, the runner reads
@@ -1743,7 +1745,6 @@ impl Device for IosDevice {
         );
         true
     }
-
     /// A Simulator's notification banner, which no read of the screen lists, as the band `replay --screens` leaves
     /// out (decision D880). The hit test takes points of the screen held upright: sideways, as `press landscape`
     /// holds it, the top of what is seen lies along that screen's right side.
@@ -1780,7 +1781,6 @@ impl Device for IosDevice {
             },
         )]
     }
-
     async fn hit(
         &self,
         at: phonedriver_core::geometry::Point,
@@ -1790,12 +1790,10 @@ impl Device for IosDevice {
             None => Ok(None),
         }
     }
-
     /// What a Simulator said of its status bar and home indicator (decisions D277, D283); a phone reports none.
     fn gesture_held_until(&self) -> Option<Instant> {
         *self.held.lock().unwrap_or_else(|e| e.into_inner())
     }
-
     fn system_bars(&self) -> Vec<phonedriver_core::geometry::Rect> {
         if !matches!(self.host, Host::Simulator) {
             return Vec::new();
@@ -1805,261 +1803,15 @@ impl Device for IosDevice {
             *self.known.lock().unwrap_or_else(|e| e.into_inner()),
         )
     }
-
     fn frames(&self) -> Option<watch::Receiver<FrameRef>> {
         Some(self.store.subscribe())
     }
-
     fn frames_after(&self, seq: u64) -> Vec<FrameRef> {
         self.store.after(seq)
     }
-
     fn motion(&self) -> Option<Arc<phonedriver_core::motion::Tracker>> {
         Some(self.store.motion())
     }
-
-    /// The Simulator's theme, text size, language and 24-hour clock (decision D465).
-    async fn env(
-        &self,
-        step: &phonedriver_core::env::EnvStep,
-    ) -> Result<phonedriver_core::env::Values> {
-        use phonedriver_core::env::EnvStep;
-        if !matches!(self.host, Host::Simulator) {
-            return Err(Error::Unsupported {
-                op: Op::Env,
-                reason: "an iPhone's language, text size and clock are its owner's: env pins the iOS Simulator and Android emulators",
-            });
-        }
-        let refused = |detail: String| Error::Refused { detail };
-        let run = async |args: Vec<String>| {
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            simctl(&args).await
-        };
-        let keys: Vec<String> = match step {
-            EnvStep::Check(values) => {
-                for (key, value) in values {
-                    let Some(locale) = value
-                        .as_deref()
-                        .filter(|_| key == phonedriver_core::env::LOCALE)
-                    else {
-                        continue;
-                    };
-                    let system = self
-                        .system
-                        .get_or_try_init(|| crate::simulator::runtime_root(&self.udid))
-                        .await?;
-                    if let Some(missing) =
-                        crate::simenv::Locales::of(system).and_then(|l| l.missing(locale))
-                    {
-                        return Err(refused(format!(
-                            "locale={locale}: this Simulator's iOS has no {missing}"
-                        )));
-                    }
-                }
-                return Ok(Vec::new());
-            }
-            EnvStep::Read(keys) => keys.clone(),
-            EnvStep::Put(values) => {
-                for (key, value) in values {
-                    for command in
-                        crate::simenv::write(&self.udid, key, value.as_deref()).map_err(refused)?
-                    {
-                        crate::simenv::run_write(command, &run).await?;
-                    }
-                }
-                values.iter().map(|(k, _)| k.clone()).collect()
-            }
-        };
-        let mut now = Vec::new();
-        for key in keys {
-            let command = match crate::simenv::read(&self.udid, &key) {
-                Ok(command) => command,
-                Err(_) if matches!(step, EnvStep::Read(_)) => continue,
-                Err(e) => return Err(refused(e)),
-            };
-            let (out, failed) = match run(command).await {
-                Ok(out) => (out, false),
-                Err(_) if matches!(key.as_str(), "clock" | "locale") => (String::new(), true),
-                Err(e) => return Err(e),
-            };
-            let wanted = match step {
-                EnvStep::Put(put) => put
-                    .iter()
-                    .find(|(k, _)| *k == key)
-                    .and_then(|(_, v)| v.as_deref()),
-                EnvStep::Read(_) | EnvStep::Check(_) => None,
-            };
-            let value =
-                crate::simenv::reported(&key, wanted, crate::simenv::parse(&key, &out, failed));
-            now.push((key.clone(), value));
-        }
-        Ok(now)
-    }
-
-    /// The Simulator's status bar through `simctl status_bar` (decision D315). It has no notification icons to hide,
-    /// and its overrides are one list, so `Read` gives one key and `Off` clears the list.
-    async fn demo(
-        &self,
-        step: &phonedriver_core::demo::DemoStep,
-    ) -> Result<Vec<phonedriver_core::demo::Before>> {
-        use phonedriver_core::demo::{Before, DemoStep};
-        let run = async |args: Vec<String>| {
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            simctl(&args).await
-        };
-        let listed = async || {
-            run(status_bar_command(
-                &self.host,
-                &self.udid,
-                &StatusBar::List,
-            )?)
-            .await
-            .map(|out| status_bar_overrides(&out))
-        };
-        match step {
-            DemoStep::Read => {
-                let set = listed().await?;
-                if !set.is_empty() {
-                    return Err(Error::Refused {
-                        detail: format!(
-                            "the status bar is in demo mode already, set by something other than phonedriver: `simctl status_bar list` shows {}; `xcrun simctl status_bar {} clear` removes it",
-                            set.join("; "),
-                            self.udid
-                        ),
-                    });
-                }
-                Ok(vec![Before {
-                    key: STATUS_BAR_KEY.into(),
-                    was: None,
-                }])
-            }
-            DemoStep::On => {
-                run(status_bar_command(
-                    &self.host,
-                    &self.udid,
-                    &StatusBar::Dress,
-                )?)
-                .await?;
-                Ok(Vec::new())
-            }
-            DemoStep::Off { .. } => {
-                run(status_bar_command(
-                    &self.host,
-                    &self.udid,
-                    &StatusBar::Clear,
-                )?)
-                .await?;
-                let left = listed().await?;
-                if !left.is_empty() {
-                    return Err(Error::Transport {
-                        detail: format!(
-                            "`simctl status_bar clear` left overrides in place: {}",
-                            left.join("; ")
-                        ),
-                    });
-                }
-                Ok(Vec::new())
-            }
-        }
-    }
-
-    /// The Simulator records itself: `simctl io recordVideo` writes H.264 into an MP4. It says `Recording started`
-    /// about 300 ms after it is run, and this waits for that line so that the next action is in the video.
-    async fn record_start(&self, path: &Path) -> Result<()> {
-        use tokio::io::{AsyncBufReadExt, BufReader};
-        if !matches!(self.host, Host::Simulator) {
-            return Err(Error::Unsupported {
-                op: Op::Record,
-                reason: "recording an iPhone's screen is not built; the iOS Simulator and Android devices record",
-            });
-        }
-        let mut slot = self.recording.lock().await;
-        if let Some(running) = slot.as_mut()
-            && matches!(running.recorder.try_wait(), Ok(None))
-        {
-            return Err(Error::Refused {
-                detail: "a recording is already running".into(),
-            });
-        }
-        let mut recorder = crate::simulator::xcrun_simctl(&[
-            "io",
-            &self.udid,
-            "recordVideo",
-            "--codec=h264",
-            "--force",
-        ])
-        .arg(path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| Error::Transport {
-            detail: format!("cannot run xcrun simctl (is Xcode installed?): {e}"),
-        })?;
-        let mut said = BufReader::new(recorder.stderr.take().ok_or_else(|| Error::Transport {
-            detail: "the Simulator's recorder has no output to read".into(),
-        })?)
-        .lines();
-        let mut last = String::new();
-        let started = tokio::time::timeout(RECORDER_START, async {
-            while let Ok(Some(line)) = said.next_line().await {
-                if line.contains("Recording started") {
-                    return true;
-                }
-                last = line;
-            }
-            false
-        })
-        .await
-        .unwrap_or(false);
-        if !started {
-            let _ = recorder.kill().await;
-            return Err(Error::Transport {
-                detail: format!("the Simulator's recorder did not start: {last}"),
-            });
-        }
-        // The recorder writes two more lines when it is interrupted; with nobody reading them it would be
-        // stopped by the closed pipe before it finishes the file.
-        tokio::spawn(async move { while let Ok(Some(_)) = said.next_line().await {} });
-        *slot = Some(SimRecording {
-            recorder,
-            path: path.to_path_buf(),
-        });
-        Ok(())
-    }
-
-    async fn record_stop(&self) -> Result<Option<Recorded>> {
-        let Some(mut recording) = self.recording.lock().await.take() else {
-            return Ok(None);
-        };
-        let early = matches!(recording.recorder.try_wait(), Ok(Some(_)))
-            .then(|| "the Simulator's recorder had stopped by itself".to_string());
-        if early.is_none() {
-            recording.interrupt();
-        }
-        if tokio::time::timeout(RECORDER_FINISH, recording.recorder.wait())
-            .await
-            .is_err()
-        {
-            let _ = recording.recorder.kill().await;
-            return Err(Error::Transport {
-                detail: "the Simulator's recorder did not finish its file".into(),
-            });
-        }
-        let read =
-            phonedriver_video::record::probe(&recording.path).map_err(|e| Error::Transport {
-                detail: format!("cannot read {}: {e}", recording.path.display()),
-            })?;
-        Ok(Some(Recorded {
-            path: read.path,
-            width: read.width,
-            height: read.height,
-            frames: read.frames,
-            ms: read.ms,
-            early,
-        }))
-    }
-
     async fn screenshot(&self, _q: Quality) -> Result<Image> {
         self.activity.used();
         self.await_tap().await;
@@ -2098,7 +1850,6 @@ impl Device for IosDevice {
             bytes,
         })
     }
-
     async fn screenshot_pixels(&self) -> Result<Image> {
         if !matches!(self.host, Host::Simulator) {
             return self.screenshot(Quality(100)).await;
@@ -2129,19 +1880,36 @@ impl Device for IosDevice {
             bytes,
         })
     }
-
-    fn events(&self) -> broadcast::Receiver<DeviceEvent> {
-        self.events.subscribe()
+    async fn calendar_names(&self, _app: Option<&AppId>) -> Result<Option<CalendarNames>> {
+        let reply = self
+            .request(Op::Foreground, json!({"op": "calendar_names"}))
+            .await?;
+        Ok(serde_json::from_value(reply).ok())
     }
+    async fn capture_tree(&self) -> Result<Option<String>> {
+        let mut reply = self.snapshot(SNAPSHOT_DEPTH).await?;
+        if let Some(map) = reply.as_object_mut() {
+            map.remove("id");
+            map.remove("ok");
+        }
+        Ok(Some(reply.to_string()))
+    }
+}
 
+#[async_trait]
+impl DeviceInput for IosDevice {
+    fn long_erase_empties(&self) -> bool {
+        true
+    }
+    async fn landed(&self) -> Result<()> {
+        self.tap.lock().await.take().map_or(Ok(()), Err)
+    }
     async fn gesture(&self, g: Gesture) -> Result<()> {
         self.play(g, false).await
     }
-
     async fn scroll(&self, g: Gesture) -> Result<()> {
         self.play(g, true).await
     }
-
     async fn key(&self, k: Key) -> Result<()> {
         let req = match k {
             Key::Enter => json!({"op": "type", "text": "\n"}),
@@ -2152,7 +1920,6 @@ impl Device for IosDevice {
         self.input(Op::Key, req).await?;
         Ok(())
     }
-
     async fn button(&self, b: Button) -> Result<()> {
         if let (true, Some(simio), Button::Home | Button::Lock) =
             (self.reads.direct, &self.simio, b)
@@ -2195,7 +1962,6 @@ impl Device for IosDevice {
             .await?;
         Ok(())
     }
-
     async fn hide_keyboard(&self) -> Result<Option<&'static str>> {
         let _busy = Busy::new(&self.activity);
         let reply = self.snapshot(SNAPSHOT_DEPTH).await?;
@@ -2208,7 +1974,6 @@ impl Device for IosDevice {
             None => Ok(None),
         }
     }
-
     async fn back(&self) -> Result<Option<&'static str>> {
         let _busy = Busy::new(&self.activity);
         let tree = self.tree().await?;
@@ -2236,7 +2001,54 @@ impl Device for IosDevice {
             }
         }
     }
+    async fn text(&self, t: TextInput) -> Result<()> {
+        for request in typed(&t)? {
+            self.input(Op::Text, request).await?;
+        }
+        Ok(())
+    }
+    async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
+        let value = match &t {
+            TextInput::SetValue(v) | TextInput::SetSecret(v) => v,
+            _ => {
+                return Err(Error::Unsupported {
+                    op: Op::Text,
+                    reason: "a field is set to a value, not typed into",
+                });
+            }
+        };
+        let Some(simio) = &self.simio else {
+            return Err(Error::Unsupported {
+                op: Op::Text,
+                reason: "only a Simulator's field can be set where it is",
+            });
+        };
+        self.landed_to_act().await?;
+        simio.lock().await.set_value(&app.0, field, value).await
+    }
+    async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
+        if !matches!(self.host, Host::Simulator) {
+            return self.phone_clipboard(&op).await;
+        }
+        match op {
+            ClipboardOp::Get => Ok(Some(simctl(&["pbpaste", &self.udid]).await?)),
+            ClipboardOp::Set(text) => {
+                simctl_with_input(&["pbcopy", &self.udid], Some(&text)).await?;
+                // Seen on a Mac mini with Xcode 27, 2026-11-16: `simctl pbcopy` exited 0 on every booted simulator
+                // and `pbpaste` stayed empty, also after the simulator was shut down and booted again.
+                if simctl(&["pbpaste", &self.udid]).await? != text {
+                    return Err(Error::Refused {
+                        detail: "the Simulator's clipboard did not take the text: `xcrun simctl pbcopy` reported success and `pbpaste` gives something else".into(),
+                    });
+                }
+                Ok(None)
+            }
+        }
+    }
+}
 
+#[async_trait]
+impl DeviceApps for IosDevice {
     async fn open_url(&self, url: &Url, _app: Option<&AppId>) -> Result<Option<AppId>> {
         if matches!(self.host, Host::Simulator)
             && names_a_mac_file(&url.0)
@@ -2257,96 +2069,6 @@ impl Device for IosDevice {
             matches!(self.host, Host::Simulator),
         ))
     }
-
-    async fn text(&self, t: TextInput) -> Result<()> {
-        for request in typed(&t)? {
-            self.input(Op::Text, request).await?;
-        }
-        Ok(())
-    }
-
-    async fn set_field(&self, app: &AppId, field: &Element, t: TextInput) -> Result<bool> {
-        let value = match &t {
-            TextInput::SetValue(v) | TextInput::SetSecret(v) => v,
-            _ => {
-                return Err(Error::Unsupported {
-                    op: Op::Text,
-                    reason: "a field is set to a value, not typed into",
-                });
-            }
-        };
-        let Some(simio) = &self.simio else {
-            return Err(Error::Unsupported {
-                op: Op::Text,
-                reason: "only a Simulator's field can be set where it is",
-            });
-        };
-        self.landed_to_act().await?;
-        simio.lock().await.set_value(&app.0, field, value).await
-    }
-
-    // Seen on a Mac mini with Xcode 27 and iOS 26.5, 2026-11-25: `simctl addmedia` of a PNG and of a JPEG failed
-    // with `PHPhotosErrorDomain error 3301` on a simulator in use and on one created a minute before, three times
-    // each, so nothing here puts a picture into the library.
-    async fn file_push(
-        &self,
-        _to: phonedriver_core::files::Shelf,
-        _name: &str,
-        _bytes: &[u8],
-    ) -> Result<String> {
-        Err(Error::Unsupported {
-            op: Op::Files,
-            reason: "a file cannot be pushed to an iOS device: a Simulator's photo library can be listed and pulled from, and an Android device takes a push",
-        })
-    }
-
-    async fn file_pull(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
-        let dcim = self.photo_library().await?;
-        let refused = |detail| Error::Refused { detail };
-        let path = phonedriver_core::files::shared(path).map_err(refused)?;
-        let real = crate::simfiles::original(&dcim, &path).map_err(refused)?;
-        let size = tokio::fs::metadata(&real)
-            .await
-            .map_err(|e| refused(format!("cannot read {path}: {e}")))?
-            .len();
-        if size > limit {
-            return Err(refused(format!(
-                "{path} is {size} bytes, over the limit of {limit}"
-            )));
-        }
-        tokio::fs::read(&real)
-            .await
-            .map_err(|e| refused(format!("cannot read {path}: {e}")))
-    }
-
-    async fn file_list(&self, folder: Option<&str>) -> Result<phonedriver_core::files::Listing> {
-        let dcim = self.photo_library().await?;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        Ok(crate::simfiles::list(&dcim, folder, now))
-    }
-
-    async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>> {
-        if !matches!(self.host, Host::Simulator) {
-            return self.phone_clipboard(&op).await;
-        }
-        match op {
-            ClipboardOp::Get => Ok(Some(simctl(&["pbpaste", &self.udid]).await?)),
-            ClipboardOp::Set(text) => {
-                simctl_with_input(&["pbcopy", &self.udid], Some(&text)).await?;
-                // Seen on a Mac mini with Xcode 27, 2026-11-16: `simctl pbcopy` exited 0 on every booted simulator
-                // and `pbpaste` stayed empty, also after the simulator was shut down and booted again.
-                if simctl(&["pbpaste", &self.udid]).await? != text {
-                    return Err(Error::Refused {
-                        detail: "the Simulator's clipboard did not take the text: `xcrun simctl pbcopy` reported success and `pbpaste` gives something else".into(),
-                    });
-                }
-                Ok(None)
-            }
-        }
-    }
-
     async fn apps(&self) -> Result<Vec<App>> {
         match &self.host {
             Host::Cable(provider) => {
@@ -2369,7 +2091,6 @@ impl Device for IosDevice {
         let json = crate::simulator::plist_to_json(&plist).await?;
         Ok(map::apps(&json))
     }
-
     async fn app_build(&self, app: &AppId) -> Result<Option<String>> {
         if !matches!(self.host, Host::Simulator) {
             return Ok(None);
@@ -2378,7 +2099,6 @@ impl Device for IosDevice {
         let json = crate::simulator::plist_to_json(&plist).await?;
         Ok(map::build(&json))
     }
-
     async fn running(&self, app: &AppId) -> Result<Option<bool>> {
         if !matches!(self.host, Host::Simulator) {
             return Ok(None);
@@ -2386,7 +2106,6 @@ impl Device for IosDevice {
         let list = simctl(&["spawn", &self.udid, "launchctl", "list"]).await?;
         Ok(Some(map::has_process(&list, &app.0)))
     }
-
     async fn launch(&self, app: &AppId, _fresh: bool) -> Result<()> {
         *self.launched.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         {
@@ -2407,19 +2126,12 @@ impl Device for IosDevice {
         }
         Ok(())
     }
-
-    fn requests(&self) -> Option<Arc<phonedriver_core::requests::Requests>> {
-        matches!(self.host, Host::Simulator | Host::Cable(_)).then(|| self.net.clone())
-    }
-
     fn watches_launches(&self) -> bool {
         matches!(self.host, Host::Simulator | Host::Cable(_))
     }
-
     fn watch_needs_restart(&self) -> bool {
         matches!(self.host, Host::Simulator)
     }
-
     async fn watching(&self, app: &AppId) -> Result<bool> {
         let pid = match &*self.watch.lock().unwrap_or_else(|e| e.into_inner()) {
             Some(Watch::Simulator { app: a, pid, .. }) if a == app => *pid,
@@ -2429,7 +2141,6 @@ impl Device for IosDevice {
         let list = simctl(&["spawn", &self.udid, "launchctl", "list"]).await?;
         Ok(map::pid_of(&list, &app.0) == Some(pid))
     }
-
     async fn launch_watched(&self, app: &AppId) -> Result<()> {
         if let Host::Cable(provider) = &self.host {
             let old = self.watch.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -2508,7 +2219,6 @@ impl Device for IosDevice {
         }
         Ok(())
     }
-
     async fn install(&self, path: &Path) -> Result<Installed> {
         self.simulator_only()?;
         let app = path.to_string_lossy().into_owned();
@@ -2527,88 +2237,6 @@ impl Device for IosDevice {
             cut: None,
         })
     }
-
-    async fn sensor(&self, op: phonedriver_core::sensor::SensorOp) -> Result<()> {
-        use phonedriver_core::sensor::SensorOp;
-        if matches!(op, SensorOp::Network(_) | SensorOp::NetworkClear) {
-            return Err(Error::Unsupported {
-                op: Op::Sensor,
-                reason: if matches!(self.host, Host::Simulator) {
-                    "a Simulator uses this Mac's network and phonedriver cannot slow or cut it for one Simulator: use the Network Link Conditioner on the Mac, or an Android emulator"
-                } else {
-                    "an iPhone or iPad's network is shaped through Xcode's Network Link Conditioner, which phonedriver does not drive: not built for a device. Use an Android emulator"
-                },
-            });
-        }
-        if !matches!(self.host, Host::Simulator) {
-            return Err(Error::Unsupported {
-                op: Op::Sensor,
-                reason: "an iPhone or iPad's place is set through Xcode's own tools, which phonedriver does not drive: not built for a device yet. Use a Simulator or an Android device",
-            });
-        }
-        match op {
-            SensorOp::Location(fix) => {
-                let at = format!("{},{}", fix.lat, fix.lon);
-                simctl(&["location", &self.udid, "set", &at])
-                    .await
-                    .map(drop)
-            }
-            SensorOp::LocationClear => simctl(&["location", &self.udid, "clear"]).await.map(drop),
-            SensorOp::Network(_) | SensorOp::NetworkClear => {
-                unreachable!("refused above")
-            }
-        }
-    }
-
-    async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {
-        if !matches!(self.host, Host::Simulator) {
-            return Err(Error::Unsupported {
-                op: Op::Shell,
-                reason: "an iPhone or iPad has no shell for anyone to run commands in; use launch, open, type and the other verbs, or a Simulator",
-            });
-        }
-        let system = self
-            .system
-            .get_or_try_init(|| crate::simulator::runtime_root(&self.udid))
-            .await?;
-        let args = shell_args(&self.udid, &req.command, system, host_shell())
-            .map_err(|detail| Error::Refused { detail })?;
-        let (exit, stdout, stderr, timed_out) = simctl_shell(&args, req.timeout).await?;
-        Ok(ShellReply {
-            exit,
-            stdout,
-            stderr,
-            timed_out,
-        })
-    }
-
-    async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {
-        if !matches!(self.host, Host::Simulator) {
-            return Err(Error::Unsupported {
-                op: Op::Logs,
-                reason: "an iPhone or iPad's log cannot be followed from here; the iOS Simulator's and Android devices' can",
-            });
-        }
-        let container = match &req.app {
-            Some(app) => Some(
-                simctl(&["get_app_container", &self.udid, &app.0, "app"])
-                    .await?
-                    .trim()
-                    .to_string(),
-            ),
-            None => None,
-        };
-        let command =
-            log_stream_command(container.as_deref()).map_err(|detail| Error::Refused { detail })?;
-        let system = self
-            .system
-            .get_or_try_init(|| crate::simulator::runtime_root(&self.udid))
-            .await?;
-        let args =
-            spawn_args(&self.udid, &command, system).map_err(|detail| Error::Refused { detail })?;
-        simctl_follow(&args, req).await
-    }
-
     async fn app_op(&self, op: AppOp, app: &AppId) -> Result<()> {
         if matches!(op, AppOp::Stop) && !matches!(self.host, Host::Simulator) {
             let _busy = Busy::new(&self.activity);
@@ -2635,43 +2263,18 @@ impl Device for IosDevice {
         }
         Ok(())
     }
-
     async fn app_data_save(&self, app: &AppId, dest: &Path) -> Result<u64> {
         self.simulator_only()?;
         let _ = simctl(&["terminate", &self.udid, &app.0]).await;
         let dir = simctl(&["get_app_container", &self.udid, &app.0, "data"]).await?;
         crate::simdata::save(Path::new(dir.trim()), dest).await
     }
-
     async fn app_data_restore(&self, app: &AppId, from: &Path) -> Result<()> {
         self.simulator_only()?;
         let _ = simctl(&["terminate", &self.udid, &app.0]).await;
         let dir = simctl(&["get_app_container", &self.udid, &app.0, "data"]).await?;
         crate::simdata::restore(Path::new(dir.trim()), from).await
     }
-
-    async fn routes(&self, app: &AppId) -> Result<phonedriver_core::routes::Routes> {
-        if !matches!(self.host, Host::Simulator) {
-            return Err(Error::Unsupported {
-                op: Op::Routes,
-                reason: "routes reads an app's Info.plist on a Simulator; an iPhone's is not read yet",
-            });
-        }
-        let bundle = simctl(&["get_app_container", &self.udid, &app.0, "app"]).await?;
-        crate::simsight::routes(Path::new(bundle.trim()))
-    }
-
-    async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
-        if !matches!(self.host, Host::Simulator) {
-            return Err(Error::Unsupported {
-                op: Op::Storage,
-                reason: "an iPhone app's data is read only by copying it to this Mac, which storage does not do; a Simulator's is read where it is",
-            });
-        }
-        let data = simctl(&["get_app_container", &self.udid, &app.0, "data"]).await?;
-        crate::simsight::storage(&self.udid, &app.0, Path::new(data.trim()).to_path_buf()).await
-    }
-
     async fn grant(&self, app: &AppId, permissions: &[String]) -> Result<()> {
         self.simulator_only()?;
         for name in permissions {
@@ -2680,7 +2283,6 @@ impl Device for IosDevice {
         }
         Ok(())
     }
-
     async fn push(&self, app: &AppId, payload: &str) -> Result<()> {
         if !matches!(self.host, Host::Simulator) {
             return Err(Error::Unsupported {
@@ -2692,7 +2294,6 @@ impl Device for IosDevice {
         simctl_with_input(&["push", &self.udid, &app.0, "-"], Some(payload)).await?;
         Ok(())
     }
-
     async fn revoke(&self, app: &AppId, permissions: &[String]) -> Result<()> {
         self.simulator_only()?;
         for name in permissions {
@@ -2701,16 +2302,73 @@ impl Device for IosDevice {
         }
         Ok(())
     }
-
-    /// The lock state comes with every screenshot the poller takes (twice a second when idle), so this costs no
-    /// request. A locked iPhone is the user's to open: past the lock screen is the passcode, which phonedriver never
-    /// enters, so its locked screen is reported as secure whether or not a passcode is set. A Simulator has no
-    /// passcode and `press lock` can lock it with no window to open it by hand, so a swipe up opens it (D355).
-    async fn screen_state(&self) -> Result<ScreenState> {
-        let locked = self.activity.locked.load(Ordering::Relaxed);
-        Ok(lock_state(locked, matches!(self.host, Host::Simulator)))
+    async fn foreground(&self) -> Result<Option<AppId>> {
+        self.await_tap().await;
+        if let (true, Some(simio)) = (self.reads.simio.load(Ordering::Relaxed), &self.simio)
+            && let Ok(read) = simio.lock().await.front().await
+        {
+            return Ok(read["app"]["bundle_id"]
+                .as_str()
+                .map(|b| AppId(b.to_string())));
+        }
+        let reply = self.snapshot(0).await?;
+        Ok(reply["app"]["bundle_id"]
+            .as_str()
+            .map(|b| AppId(b.to_string())))
     }
+}
 
+#[async_trait]
+impl DeviceObserve for IosDevice {
+    fn requests(&self) -> Option<Arc<phonedriver_core::requests::Requests>> {
+        matches!(self.host, Host::Simulator | Host::Cable(_)).then(|| self.net.clone())
+    }
+    async fn log_wait(&self, req: &LogWait) -> Result<LogWaited> {
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Logs,
+                reason: "an iPhone or iPad's log cannot be followed from here; the iOS Simulator's and Android devices' can",
+            });
+        }
+        let container = match &req.app {
+            Some(app) => Some(
+                simctl(&["get_app_container", &self.udid, &app.0, "app"])
+                    .await?
+                    .trim()
+                    .to_string(),
+            ),
+            None => None,
+        };
+        let command =
+            log_stream_command(container.as_deref()).map_err(|detail| Error::Refused { detail })?;
+        let system = self
+            .system
+            .get_or_try_init(|| crate::simulator::runtime_root(&self.udid))
+            .await?;
+        let args =
+            spawn_args(&self.udid, &command, system).map_err(|detail| Error::Refused { detail })?;
+        simctl_follow(&args, req).await
+    }
+    async fn routes(&self, app: &AppId) -> Result<phonedriver_core::routes::Routes> {
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Routes,
+                reason: "routes reads an app's Info.plist on a Simulator; an iPhone's is not read yet",
+            });
+        }
+        let bundle = simctl(&["get_app_container", &self.udid, &app.0, "app"]).await?;
+        crate::simsight::routes(Path::new(bundle.trim()))
+    }
+    async fn storage(&self, app: &AppId) -> Result<phonedriver_core::storage::Snapshot> {
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Storage,
+                reason: "an iPhone app's data is read only by copying it to this Mac, which storage does not do; a Simulator's is read where it is",
+            });
+        }
+        let data = simctl(&["get_app_container", &self.udid, &app.0, "data"]).await?;
+        crate::simsight::storage(&self.udid, &app.0, Path::new(data.trim()).to_path_buf()).await
+    }
     fn crash_report_delay(&self) -> Duration {
         match self.host {
             // Observed on an iOS 26.5 Simulator: its report was written 23.9 s after the crash.
@@ -2718,7 +2376,6 @@ impl Device for IosDevice {
             _ => Duration::ZERO,
         }
     }
-
     /// A Simulator's apps leave their crash reports on this Mac (D356); nothing else of an app's log is read.
     async fn logs(&self, req: &LogRequest) -> Result<LogReply> {
         let unreadable = || Error::Unsupported {
@@ -2745,11 +2402,9 @@ impl Device for IosDevice {
             pid: None,
         })
     }
-
     async fn memory_kb(&self, app: &AppId) -> Result<Option<u64>> {
         Ok(self.used(Op::Perf, app).await?.map(|u| u.memory_kb))
     }
-
     async fn perf(&self, app: &AppId, _reset: bool) -> Result<phonedriver_core::perf::Reading> {
         let simulator = matches!(self.host, Host::Simulator);
         let why = if simulator {
@@ -2763,7 +2418,6 @@ impl Device for IosDevice {
             simulator,
         ))
     }
-
     async fn drain(&self, app: &AppId) -> Result<phonedriver_core::drain::Reading> {
         let used = self.used(Op::Drain, app).await?;
         Ok(meters::drain_reading(
@@ -2772,7 +2426,6 @@ impl Device for IosDevice {
             matches!(self.host, Host::Simulator),
         ))
     }
-
     /// A Simulator's SpringBoard logs how each app's process ended as it ends (decision D605).
     async fn app_exit(&self, app: &AppId, since: Duration) -> Result<AppExit> {
         let plain = app
@@ -2806,14 +2459,6 @@ impl Device for IosDevice {
         .await?;
         Ok(crate::crash::exit_in(&log, &app.0))
     }
-
-    async fn calendar_names(&self, _app: Option<&AppId>) -> Result<Option<CalendarNames>> {
-        let reply = self
-            .request(Op::Foreground, json!({"op": "calendar_names"}))
-            .await?;
-        Ok(serde_json::from_value(reply).ok())
-    }
-
     async fn notifications(&self) -> Result<Notices> {
         if !matches!(self.host, Host::Simulator) {
             return Err(Error::Unsupported {
@@ -2841,29 +2486,342 @@ impl Device for IosDevice {
             ..Notices::default()
         })
     }
+}
 
-    async fn foreground(&self) -> Result<Option<AppId>> {
-        self.await_tap().await;
-        if let (true, Some(simio)) = (self.reads.simio.load(Ordering::Relaxed), &self.simio)
-            && let Ok(read) = simio.lock().await.front().await
-        {
-            return Ok(read["app"]["bundle_id"]
-                .as_str()
-                .map(|b| AppId(b.to_string())));
+#[async_trait]
+impl DeviceEnvironment for IosDevice {
+    /// The Simulator's theme, text size, language and 24-hour clock (decision D465).
+    async fn env(
+        &self,
+        step: &phonedriver_core::env::EnvStep,
+    ) -> Result<phonedriver_core::env::Values> {
+        use phonedriver_core::env::EnvStep;
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Env,
+                reason: "an iPhone's language, text size and clock are its owner's: env pins the iOS Simulator and Android emulators",
+            });
         }
-        let reply = self.snapshot(0).await?;
-        Ok(reply["app"]["bundle_id"]
-            .as_str()
-            .map(|b| AppId(b.to_string())))
+        let refused = |detail: String| Error::Refused { detail };
+        let run = async |args: Vec<String>| {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            simctl(&args).await
+        };
+        let keys: Vec<String> = match step {
+            EnvStep::Check(values) => {
+                for (key, value) in values {
+                    let Some(locale) = value
+                        .as_deref()
+                        .filter(|_| key == phonedriver_core::env::LOCALE)
+                    else {
+                        continue;
+                    };
+                    let system = self
+                        .system
+                        .get_or_try_init(|| crate::simulator::runtime_root(&self.udid))
+                        .await?;
+                    if let Some(missing) =
+                        crate::simenv::Locales::of(system).and_then(|l| l.missing(locale))
+                    {
+                        return Err(refused(format!(
+                            "locale={locale}: this Simulator's iOS has no {missing}"
+                        )));
+                    }
+                }
+                return Ok(Vec::new());
+            }
+            EnvStep::Read(keys) => keys.clone(),
+            EnvStep::Put(values) => {
+                for (key, value) in values {
+                    for command in
+                        crate::simenv::write(&self.udid, key, value.as_deref()).map_err(refused)?
+                    {
+                        crate::simenv::run_write(command, &run).await?;
+                    }
+                }
+                values.iter().map(|(k, _)| k.clone()).collect()
+            }
+        };
+        let mut now = Vec::new();
+        for key in keys {
+            let command = match crate::simenv::read(&self.udid, &key) {
+                Ok(command) => command,
+                Err(_) if matches!(step, EnvStep::Read(_)) => continue,
+                Err(e) => return Err(refused(e)),
+            };
+            let (out, failed) = match run(command).await {
+                Ok(out) => (out, false),
+                Err(_) if matches!(key.as_str(), "clock" | "locale") => (String::new(), true),
+                Err(e) => return Err(e),
+            };
+            let wanted = match step {
+                EnvStep::Put(put) => put
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .and_then(|(_, v)| v.as_deref()),
+                EnvStep::Read(_) | EnvStep::Check(_) => None,
+            };
+            let value =
+                crate::simenv::reported(&key, wanted, crate::simenv::parse(&key, &out, failed));
+            now.push((key.clone(), value));
+        }
+        Ok(now)
     }
-
-    async fn capture_tree(&self) -> Result<Option<String>> {
-        let mut reply = self.snapshot(SNAPSHOT_DEPTH).await?;
-        if let Some(map) = reply.as_object_mut() {
-            map.remove("id");
-            map.remove("ok");
+    /// The Simulator's status bar through `simctl status_bar` (decision D315). It has no notification icons to hide,
+    /// and its overrides are one list, so `Read` gives one key and `Off` clears the list.
+    async fn demo(
+        &self,
+        step: &phonedriver_core::demo::DemoStep,
+    ) -> Result<Vec<phonedriver_core::demo::Before>> {
+        use phonedriver_core::demo::{Before, DemoStep};
+        let run = async |args: Vec<String>| {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            simctl(&args).await
+        };
+        let listed = async || {
+            run(status_bar_command(
+                &self.host,
+                &self.udid,
+                &StatusBar::List,
+            )?)
+            .await
+            .map(|out| status_bar_overrides(&out))
+        };
+        match step {
+            DemoStep::Read => {
+                let set = listed().await?;
+                if !set.is_empty() {
+                    return Err(Error::Refused {
+                        detail: format!(
+                            "the status bar is in demo mode already, set by something other than phonedriver: `simctl status_bar list` shows {}; `xcrun simctl status_bar {} clear` removes it",
+                            set.join("; "),
+                            self.udid
+                        ),
+                    });
+                }
+                Ok(vec![Before {
+                    key: STATUS_BAR_KEY.into(),
+                    was: None,
+                }])
+            }
+            DemoStep::On => {
+                run(status_bar_command(
+                    &self.host,
+                    &self.udid,
+                    &StatusBar::Dress,
+                )?)
+                .await?;
+                Ok(Vec::new())
+            }
+            DemoStep::Off { .. } => {
+                run(status_bar_command(
+                    &self.host,
+                    &self.udid,
+                    &StatusBar::Clear,
+                )?)
+                .await?;
+                let left = listed().await?;
+                if !left.is_empty() {
+                    return Err(Error::Transport {
+                        detail: format!(
+                            "`simctl status_bar clear` left overrides in place: {}",
+                            left.join("; ")
+                        ),
+                    });
+                }
+                Ok(Vec::new())
+            }
         }
-        Ok(Some(reply.to_string()))
+    }
+    async fn sensor(&self, op: phonedriver_core::sensor::SensorOp) -> Result<()> {
+        use phonedriver_core::sensor::SensorOp;
+        if matches!(op, SensorOp::Network(_) | SensorOp::NetworkClear) {
+            return Err(Error::Unsupported {
+                op: Op::Sensor,
+                reason: if matches!(self.host, Host::Simulator) {
+                    "a Simulator uses this Mac's network and phonedriver cannot slow or cut it for one Simulator: use the Network Link Conditioner on the Mac, or an Android emulator"
+                } else {
+                    "an iPhone or iPad's network is shaped through Xcode's Network Link Conditioner, which phonedriver does not drive: not built for a device. Use an Android emulator"
+                },
+            });
+        }
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Sensor,
+                reason: "an iPhone or iPad's place is set through Xcode's own tools, which phonedriver does not drive: not built for a device yet. Use a Simulator or an Android device",
+            });
+        }
+        match op {
+            SensorOp::Location(fix) => {
+                let at = format!("{},{}", fix.lat, fix.lon);
+                simctl(&["location", &self.udid, "set", &at])
+                    .await
+                    .map(drop)
+            }
+            SensorOp::LocationClear => simctl(&["location", &self.udid, "clear"]).await.map(drop),
+            SensorOp::Network(_) | SensorOp::NetworkClear => {
+                unreachable!("refused above")
+            }
+        }
+    }
+    async fn shell(&self, req: &ShellRequest) -> Result<ShellReply> {
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Shell,
+                reason: "an iPhone or iPad has no shell for anyone to run commands in; use launch, open, type and the other verbs, or a Simulator",
+            });
+        }
+        let system = self
+            .system
+            .get_or_try_init(|| crate::simulator::runtime_root(&self.udid))
+            .await?;
+        let args = shell_args(&self.udid, &req.command, system, host_shell())
+            .map_err(|detail| Error::Refused { detail })?;
+        let (exit, stdout, stderr, timed_out) = simctl_shell(&args, req.timeout).await?;
+        Ok(ShellReply {
+            exit,
+            stdout,
+            stderr,
+            timed_out,
+        })
+    }
+}
+
+#[async_trait]
+impl DeviceFiles for IosDevice {
+    /// The Simulator records itself: `simctl io recordVideo` writes H.264 into an MP4. It says `Recording started`
+    /// about 300 ms after it is run, and this waits for that line so that the next action is in the video.
+    async fn record_start(&self, path: &Path) -> Result<()> {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        if !matches!(self.host, Host::Simulator) {
+            return Err(Error::Unsupported {
+                op: Op::Record,
+                reason: "recording an iPhone's screen is not built; the iOS Simulator and Android devices record",
+            });
+        }
+        let mut slot = self.recording.lock().await;
+        if let Some(running) = slot.as_mut()
+            && matches!(running.recorder.try_wait(), Ok(None))
+        {
+            return Err(Error::Refused {
+                detail: "a recording is already running".into(),
+            });
+        }
+        let mut recorder = crate::simulator::xcrun_simctl(&[
+            "io",
+            &self.udid,
+            "recordVideo",
+            "--codec=h264",
+            "--force",
+        ])
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| Error::Transport {
+            detail: format!("cannot run xcrun simctl (is Xcode installed?): {e}"),
+        })?;
+        let mut said = BufReader::new(recorder.stderr.take().ok_or_else(|| Error::Transport {
+            detail: "the Simulator's recorder has no output to read".into(),
+        })?)
+        .lines();
+        let mut last = String::new();
+        let started = tokio::time::timeout(RECORDER_START, async {
+            while let Ok(Some(line)) = said.next_line().await {
+                if line.contains("Recording started") {
+                    return true;
+                }
+                last = line;
+            }
+            false
+        })
+        .await
+        .unwrap_or(false);
+        if !started {
+            let _ = recorder.kill().await;
+            return Err(Error::Transport {
+                detail: format!("the Simulator's recorder did not start: {last}"),
+            });
+        }
+        // The recorder writes two more lines when it is interrupted; with nobody reading them it would be
+        // stopped by the closed pipe before it finishes the file.
+        tokio::spawn(async move { while let Ok(Some(_)) = said.next_line().await {} });
+        *slot = Some(SimRecording {
+            recorder,
+            path: path.to_path_buf(),
+        });
+        Ok(())
+    }
+    async fn record_stop(&self) -> Result<Option<Recorded>> {
+        let Some(mut recording) = self.recording.lock().await.take() else {
+            return Ok(None);
+        };
+        let early = matches!(recording.recorder.try_wait(), Ok(Some(_)))
+            .then(|| "the Simulator's recorder had stopped by itself".to_string());
+        if early.is_none() {
+            recording.interrupt();
+        }
+        if tokio::time::timeout(RECORDER_FINISH, recording.recorder.wait())
+            .await
+            .is_err()
+        {
+            let _ = recording.recorder.kill().await;
+            return Err(Error::Transport {
+                detail: "the Simulator's recorder did not finish its file".into(),
+            });
+        }
+        let read =
+            phonedriver_video::record::probe(&recording.path).map_err(|e| Error::Transport {
+                detail: format!("cannot read {}: {e}", recording.path.display()),
+            })?;
+        Ok(Some(Recorded {
+            path: read.path,
+            width: read.width,
+            height: read.height,
+            frames: read.frames,
+            ms: read.ms,
+            early,
+        }))
+    }
+    // Seen on a Mac mini with Xcode 27 and iOS 26.5, 2026-11-25: `simctl addmedia` of a PNG and of a JPEG failed
+    // with `PHPhotosErrorDomain error 3301` on a simulator in use and on one created a minute before, three times
+    // each, so nothing here puts a picture into the library.
+    async fn file_push(
+        &self,
+        _to: phonedriver_core::files::Shelf,
+        _name: &str,
+        _bytes: &[u8],
+    ) -> Result<String> {
+        Err(Error::Unsupported {
+            op: Op::Files,
+            reason: "a file cannot be pushed to an iOS device: a Simulator's photo library can be listed and pulled from, and an Android device takes a push",
+        })
+    }
+    async fn file_pull(&self, path: &str, limit: u64) -> Result<Vec<u8>> {
+        let dcim = self.photo_library().await?;
+        let refused = |detail| Error::Refused { detail };
+        let path = phonedriver_core::files::shared(path).map_err(refused)?;
+        let real = crate::simfiles::original(&dcim, &path).map_err(refused)?;
+        let size = tokio::fs::metadata(&real)
+            .await
+            .map_err(|e| refused(format!("cannot read {path}: {e}")))?
+            .len();
+        if size > limit {
+            return Err(refused(format!(
+                "{path} is {size} bytes, over the limit of {limit}"
+            )));
+        }
+        tokio::fs::read(&real)
+            .await
+            .map_err(|e| refused(format!("cannot read {path}: {e}")))
+    }
+    async fn file_list(&self, folder: Option<&str>) -> Result<phonedriver_core::files::Listing> {
+        let dcim = self.photo_library().await?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        Ok(crate::simfiles::list(&dcim, folder, now))
     }
 }
 
@@ -4721,7 +4679,7 @@ done
 
         #[tokio::test]
         async fn stopping_an_app_on_a_phone_asks_the_runner_to_end_it() {
-            use phonedriver_core::device::{AppOp, Device};
+            use phonedriver_core::device::{AppOp, DeviceApps};
             let (phone, mut received, _home) = phone("STOP", "answers").await;
             phone
                 .app_op(AppOp::Stop, &AppId("com.example".into()))

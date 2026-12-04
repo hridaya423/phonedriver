@@ -8,8 +8,9 @@ use async_trait::async_trait;
 use phonedriver::client::{Client, Failure};
 use phonedriver::daemon::{Config, Daemon, rpc::RpcError};
 use phonedriver_core::device::{
-    App, AppId, Button, ClipboardOp, Device, DeviceEvent, DeviceInfo, FrameRef, Gesture, Image,
-    Key, Quality, TextInput, Url,
+    App, AppId, Button, ClipboardOp, Device, DeviceApps, DeviceCore, DeviceEnvironment,
+    DeviceEvent, DeviceFiles, DeviceInfo, DeviceInput, DeviceObserve, DeviceScreen, FrameRef,
+    Gesture, Image, Key, Quality, TextInput, Url,
 };
 use phonedriver_core::error::Error;
 use phonedriver_core::raw::RawTree;
@@ -86,10 +87,17 @@ impl Pressed {
 }
 
 #[async_trait]
-impl Device for Pressed {
+impl DeviceCore for Pressed {
     fn info(&self) -> &DeviceInfo {
         self.fake.info()
     }
+    fn events(&self) -> tokio::sync::broadcast::Receiver<DeviceEvent> {
+        self.fake.events()
+    }
+}
+
+#[async_trait]
+impl DeviceScreen for Pressed {
     async fn tree(&self) -> Result<RawTree, Error> {
         let n = self.reads.fetch_add(1, Ordering::SeqCst) + 1;
         if matches!(self.when, Some(When::Read(k)) if k == n) {
@@ -103,9 +111,10 @@ impl Device for Pressed {
     async fn screenshot(&self, q: Quality) -> Result<Image, Error> {
         self.fake.screenshot(q).await
     }
-    fn events(&self) -> tokio::sync::broadcast::Receiver<DeviceEvent> {
-        self.fake.events()
-    }
+}
+
+#[async_trait]
+impl DeviceInput for Pressed {
     async fn gesture(&self, g: Gesture) -> Result<(), Error> {
         self.fake.gesture(g).await?;
         self.input();
@@ -121,9 +130,6 @@ impl Device for Pressed {
         self.input();
         Ok(())
     }
-    async fn open_url(&self, u: &Url, app: Option<&AppId>) -> Result<Option<AppId>, Error> {
-        self.fake.open_url(u, app).await
-    }
     async fn text(&self, t: TextInput) -> Result<(), Error> {
         self.fake.text(t).await?;
         self.input();
@@ -131,6 +137,13 @@ impl Device for Pressed {
     }
     async fn clipboard(&self, op: ClipboardOp) -> Result<Option<String>, Error> {
         self.fake.clipboard(op).await
+    }
+}
+
+#[async_trait]
+impl DeviceApps for Pressed {
+    async fn open_url(&self, u: &Url, app: Option<&AppId>) -> Result<Option<AppId>, Error> {
+        self.fake.open_url(u, app).await
     }
     async fn apps(&self) -> Result<Vec<App>, Error> {
         self.fake.apps().await
@@ -142,6 +155,12 @@ impl Device for Pressed {
         self.fake.foreground().await
     }
 }
+
+impl DeviceObserve for Pressed {}
+
+impl DeviceEnvironment for Pressed {}
+
+impl DeviceFiles for Pressed {}
 
 fn daemon_at(device: Arc<dyn Device>, home: &std::path::Path) -> Arc<Daemon> {
     Daemon::new(

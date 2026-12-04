@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use phonedriver_android::device::AndroidDevice;
 use phonedriver_core::device::{
-    AppId, Button, ClipboardOp, Device, DeviceEvent, Gesture, ImageFormat, Key, Quality, TextInput,
-    TimedPoint, Url,
+    AppId, Button, ClipboardOp, DeviceApps, DeviceCore, DeviceEvent, DeviceInput, DeviceScreen,
+    Gesture, ImageFormat, Key, Quality, TextInput, TimedPoint, Url,
 };
 use phonedriver_core::element::Role;
 use phonedriver_core::geometry::Point;

@@ -50,7 +50,7 @@ fn testbed_log(udid: &str) -> String {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs approved physical iOS devices"]
 async fn coredevice_tier_streams_the_screen_and_a_tap_reaches_the_testbed() {
-    use phonedriver_core::device::{Device, Gesture, TimedPoint};
+    use phonedriver_core::device::{DeviceInput, DeviceScreen, Gesture, TimedPoint};
     use phonedriver_core::geometry::Point;
     let udid = std::env::var("PHONEDRIVER_TEST_IOS_UDID").expect("PHONEDRIVER_TEST_IOS_UDID");
     let attached = phonedriver_ios::transport::attached(None)
@@ -90,7 +90,7 @@ async fn coredevice_tier_streams_the_screen_and_a_tap_reaches_the_testbed() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs approved physical iOS devices"]
 async fn coredevice_tier_types_into_a_focused_field() {
-    use phonedriver_core::device::{Device, Gesture, TextInput, TimedPoint};
+    use phonedriver_core::device::{DeviceInput, Gesture, TextInput, TimedPoint};
     use phonedriver_core::geometry::Point;
     let udid = std::env::var("PHONEDRIVER_TEST_IOS_UDID").expect("PHONEDRIVER_TEST_IOS_UDID");
     let attached = phonedriver_ios::transport::attached(None)
@@ -135,7 +135,7 @@ async fn coredevice_tier_types_into_a_focused_field() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs approved physical iOS devices"]
 async fn coredevice_tier_home_button_backgrounds_the_app() {
-    use phonedriver_core::device::{Button, Device};
+    use phonedriver_core::device::{Button, DeviceInput};
     let udid = std::env::var("PHONEDRIVER_TEST_IOS_UDID").expect("PHONEDRIVER_TEST_IOS_UDID");
     let attached = phonedriver_ios::transport::attached(None)
         .await

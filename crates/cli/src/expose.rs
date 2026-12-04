@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::client::{Client, Failure};
 use crate::commands::{Globals, Replay, Verb, execute_with, put_display};
+use crate::commands::{LaunchVerb, ReplayVerb};
 use crate::paths;
 use crate::variables::{self, Blank};
 
@@ -326,7 +327,7 @@ impl Run {
         let total = self.steps.len();
         let approved = g.approval.is_some();
         if let Some(app) = self.open_first.as_ref().filter(|_| from == 1 && !approved) {
-            let open = Verb::Launch {
+            let open = Verb::Launch(LaunchVerb {
                 app: app.clone(),
                 grant: Vec::new(),
                 restart: false,
@@ -334,7 +335,7 @@ impl Run {
                 vars: Vec::new(),
                 jump: None,
                 source: false,
-            };
+            });
             Box::pin(execute_with(client, open, None, g)).await?;
         }
         let mut parts = Vec::new();
@@ -410,7 +411,7 @@ impl Run {
         until: Option<usize>,
         g: &Globals,
     ) -> Result<Value, Failure> {
-        let verb = Verb::Replay {
+        let verb = Verb::Replay(ReplayVerb {
             file: self.file.clone(),
             from,
             screens: None,
@@ -426,7 +427,7 @@ impl Run {
             no_env: true,
             chaos: None,
             persona: Vec::new(),
-        };
+        });
         let mut g = g.clone();
         g.json = true;
         let out = Box::pin(execute_with(client, verb, None, &g))

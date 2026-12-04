@@ -1554,7 +1554,7 @@ async fn var_fills_double_brace_names_and_run_is_new_in_every_replay() {
             _ => None,
         }
     });
-    let mut info = phonedriver_core::device::Device::info(fake.as_ref()).clone();
+    let mut info = phonedriver_core::device::DeviceCore::info(fake.as_ref()).clone();
     info.capabilities |= phonedriver_core::device::Capabilities::SCREENSHOT;
     let (home, socket) = fake_daemon_on(Arc::new(fakes::Pixels(fake, info))).await;
     let out = cli(&home, &socket, &["replay", typed.to_str().unwrap()]).await;

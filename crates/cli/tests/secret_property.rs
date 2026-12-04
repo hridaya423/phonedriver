@@ -8,7 +8,7 @@ use phonedriver::daemon::progress;
 use phonedriver::daemon::trace::TraceOptions;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
 use phonedriver_core::device::{
-    Capabilities, Device, DeviceEvent, ShellReply, TextInput, Touch, WebPage,
+    Capabilities, Device, DeviceCore, DeviceEvent, ShellReply, TextInput, Touch, WebPage,
 };
 use phonedriver_core::error::Error;
 use phonedriver_core::fault::Kind;

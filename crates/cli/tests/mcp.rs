@@ -2658,7 +2658,7 @@ async fn a_shell_tool_call_and_a_replayed_shell_step_hand_the_device_the_same_co
     let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![tree(&[
         "One",
     ])]));
-    let info = phonedriver_core::device::Device::info(&*fake).clone();
+    let info = phonedriver_core::device::DeviceCore::info(&*fake).clone();
     let rig = rig_with(Arc::new(fakes::Pixels(fake.clone(), info))).await;
     let command = "simctl io screenshot /Users/me/a.png";
     let steps = rig.home.path().join("shell.steps");
@@ -3149,7 +3149,7 @@ fn handed_over() -> (
     let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![
         field_tree("", false),
     ]));
-    let info = phonedriver_core::device::Device::info(&*fake).clone();
+    let info = phonedriver_core::device::DeviceCore::info(&*fake).clone();
     let device: Arc<dyn phonedriver_core::device::Device> =
         Arc::new(fakes::Pixels(fake.clone(), info));
     (fake, device)

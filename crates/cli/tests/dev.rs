@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{Capabilities, Device, LogReply};
+use phonedriver_core::device::{Capabilities, Device, DeviceCore, LogReply};
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::raw::RawTree;
@@ -494,6 +494,35 @@ async fn dev_with_a_build_command_builds_on_each_change_and_prints_a_failed_buil
     std::fs::write(at.join("src/version.txt"), "3").unwrap();
     tokio::task::block_in_place(|| dev.until("replayed checkout"));
     assert_eq!(installs(&shop.fake), 3);
+}
+
+/// A folder outside any git work tree is listed by walking it (D1115): a saved file starts a round as in a checkout.
+#[tokio::test(flavor = "multi_thread")]
+async fn dev_outside_git_watches_the_folder_it_walks() {
+    let shop = shop();
+    let (home, socket) = served(shop.fake.clone()).await;
+    let folder = project();
+    let at = folder.path().to_path_buf();
+    std::fs::remove_file(at.join("app.apk")).unwrap();
+    let script = build_script(&at);
+    std::fs::remove_dir_all(at.join(".git")).unwrap();
+    let above = at.parent().unwrap().to_string_lossy().to_string();
+    let dev = dev_building(
+        &at,
+        &home,
+        &socket,
+        &script,
+        &[("GIT_CEILING_DIRECTORIES", &above)],
+    );
+    tokio::task::block_in_place(|| dev.until("replayed checkout"));
+    assert_eq!(installs(&shop.fake), 1);
+    std::fs::write(at.join("src/version.txt"), "2").unwrap();
+    tokio::task::block_in_place(|| dev.until("replayed checkout"));
+    assert_eq!(installs(&shop.fake), 2);
+    assert_eq!(
+        std::fs::read_to_string(at.join("app.apk")).unwrap().trim(),
+        "2"
+    );
 }
 
 /// `--json` gives a round's facts as data, one object a line.
