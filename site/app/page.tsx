@@ -64,6 +64,15 @@ const RACE: [string, string][] = [
 
 const TOOLS = ["devices", "apps", "snapshot", "screenshot", "tap", "type", "swipe", "scroll", "press", "launch", "wait", "batch", "set", "checkpoint", "clipboard", "files", "shell", "setting", "logs", "network", "replay"];
 
+const LIVE = ["$ phonedriver live"];
+const SDK = [
+  'import { connect } from "phonedriver-sdk";',
+  "const phone = await connect();",
+  'await phone.launch("com.example.app", { restart: true });',
+  'await phone.type("ada@example.com", { into: "Email" });',
+  'await phone.tap("Continue");',
+  'await phone.assertText("Welcome");',
+];
 const RUNS = [
   ["Agent run", "an agent, with a model"],
   ["Replay", "replay, no model"],
@@ -605,6 +614,33 @@ export default function Home() {
               <PalmEngine />
             </div>
           </div>
+          <div className="hm-split live" data-land="" data-at=".2">
+            <figure className="live-shot">
+              <picture>
+                <source media="(max-width:699px)" srcSet="/assets/live/approval-phone.jpg" width={780} height={1100} />
+                <img
+                  src="/assets/live/approval.jpg"
+                  width={1440}
+                  height={900}
+                  alt="The live page turned orange, with the line Your agent is asking you. A card asks Tap Place order · $12.00? in phonedriver testbed, lists the order and its total, and has the buttons Decline and Allow."
+                  decoding="async"
+                  loading="lazy"
+                />
+              </picture>
+              <figcaption className="tv-cap">Recorded 29 November 2026 on an Android 17 emulator, in phonedriver&apos;s own test app.</figcaption>
+            </figure>
+            <div>
+              <h3 className="hm-kick">When your client cannot ask</h3>
+              <p className="live-say">The question waits on a page on your own machine, where you also watch each phone as the agent drives it and take it over.</p>
+              <Pane title="terminal" note="this machine only" lines={LIVE} label="The command that starts the live page" />
+              <p className="hm-end-links">
+                <Link href="/docs/live/">
+                  The live page
+                  <Arrow />
+                </Link>
+              </p>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -730,6 +766,26 @@ export default function Home() {
               commit.
             </p>
             <ReplayEngine />
+          </div>
+          <div className="hm-split sdk" data-land="" data-at=".2">
+            <div>
+              <h3 className="hm-kick">More than a replay</h3>
+              <p className="live-say">
+                A saved run can hold a screen to a condition (<code>assert</code>), follow a renamed button (<code>replay --heal</code>), compare two builds (<code>diff-builds</code>), take
+                the store&apos;s pictures (<code>store-shots</code>) and run under every language and theme (<code>matrix</code>), from the command line or from TypeScript and Python.
+              </p>
+              <p className="hm-end-links">
+                <Link href="/docs/qa-and-ci/">
+                  QA and CI
+                  <Arrow />
+                </Link>
+                <Link href="/docs/sdks/">
+                  The SDKs
+                  <Arrow />
+                </Link>
+              </p>
+            </div>
+            <Pane title="login.test.ts" note="no model" lines={SDK} label="Six lines of a test written with the phonedriver TypeScript SDK" />
           </div>
         </div>
       </section>
