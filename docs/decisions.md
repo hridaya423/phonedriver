@@ -8755,7 +8755,7 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Limits.** Nothing is built on iOS. It needs `Call` to say it holds a secret before the first byte is sent, and the property in `verify-secrets` extended to a fake with two transports of different kinds.
 
-**Built** with the move itself in D1152 (2026-12-04): `Call::holds_secret` (including `set --persona`), the source's `encrypted`, and `Actor::downgraded`, which keeps refusing secret calls across intervening non-secret calls and retries until the device is back on an encrypted transport. Covered by `tests/ios_roaming.rs` and the D826 property in `tests/secret_property.rs`.
+**Built** with the move itself in D1152 (2026-12-04; amends Choice above): `Call::holds_secret` (including `set --persona`), the source's `encrypted`, and `Actor::downgraded`, which keeps refusing secret calls across intervening non-secret calls and retries until the device is back on an encrypted transport rather than permitting a retry over plain Wi-Fi. Covered by `tests/ios_roaming.rs` and the D826 property in `tests/secret_property.rs`.
 
 ## D775. A request's path is left out once a password or code field was on screen (2026-12-02)
 

@@ -2,7 +2,9 @@
 
 Every release of phonedriver, newest first. Binaries and checksums for each version are on [GitHub Releases](https://github.com/hridaya423/phonedriver/releases).
 
-## Unreleased
+## 0.2.0
+
+Released 4 December 2026.
 
 - **Crash and hang push is on by default on Android emulators** (D1145): the agent holds Android's activity controller, so a crash is said without reading the device's log (a tap that opens a new screen skips a read of about 47 ms on an API 37 emulator) and an app that stops answering is named. Physical devices stay off unless the daemon is started with `PHONEDRIVER_CRASH_PUSH=1`; `PHONEDRIVER_CRASH_PUSH=0` turns it off everywhere.
 - **The agent gives the activity controller back when it ends** (D1146), and still never takes or clears one another tool holds (`am monitor`, `monkey`).
@@ -26,11 +28,6 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **`"within_ms"` on a wait, check or assert of a replay** (D1142): the step fails when what it waited for came later than that after the step before it, and its line says how long it took.
 - **`matrix --network`, `--battery`, `--wifi` and `--time`** (D1143): each run on an Android emulator's network, battery, Wi-Fi or status bar time, put back after it, also when it failed or the matrix was stopped with Ctrl-C.
 - **`sensor network lossy`** (D1144) puts an Android emulator on a slow link whose delay jumps between 300 and 1500 ms (it was refused); `sensor network full` is the same as `clear`.
-
-## 0.2.0
-
-Released 3 December 2026.
-
 - **`assert perf` and `assert storage`** (D1120): hold the app in front to limits on janky frames, the longest frame and memory, or its stored data to the `storage --begin` baseline (`clean`, `max-added=N`, `no-secrets`).
 - **`replay --invariant`** (D1121): conditions held after every step; the first broken one names the step.
 - **`set --persona NAME`** (D1122): fills the form on the screen with a test persona in one call; the password goes in as a secret.

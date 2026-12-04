@@ -622,7 +622,6 @@ pub(crate) fn holds_secret(v: &Value) -> bool {
         Value::Object(o) => {
             o.get("secret").and_then(Value::as_bool) == Some(true)
                 || o.contains_key("secret_env")
-                || o.get("persona").is_some_and(|v| !v.is_null())
                 || o.values().any(holds_secret)
         }
         Value::Array(a) => a.iter().any(holds_secret),
@@ -946,6 +945,17 @@ mod tests {
 
     const TYPE_EMAIL: &str =
         r#"{"method":"act","params":{"action":{"kind":"type","text":"{{email}}"}}}"#;
+
+    #[test]
+    fn set_with_persona_and_persona_blank_is_not_treated_as_a_secret_step() {
+        let step = steps(
+            "set_persona",
+            &[
+                r#"{"method":"act","params":{"action":{"kind":"set","persona":"leap-day","fields":[{"target":"Email","value":"{{email}}"}]}}}"#,
+            ],
+        );
+        assert!(check_personas(&persona_args(step, &["leap-day"], &[])).is_ok());
+    }
 
     #[test]
     fn a_persona_is_a_run_that_pins_nothing() {

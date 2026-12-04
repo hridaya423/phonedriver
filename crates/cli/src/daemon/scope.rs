@@ -300,6 +300,9 @@ impl DeviceInput for ScopedDevice {
     fn keys_for(&self, app: Option<String>, window: Option<FieldWindow>) {
         self.inner.keys_for(app, window);
     }
+    fn text_runs_for(&self, whole: Option<&TextInput>) {
+        self.inner.text_runs_for(whole);
+    }
     async fn caret_to_end(&self, app: Option<&str>) -> Result<bool> {
         self.clear("a caret move").await?;
         self.inner.caret_to_end(app).await

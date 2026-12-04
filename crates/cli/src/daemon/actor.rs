@@ -119,6 +119,16 @@ pub enum Call {
     Resume,
 }
 
+fn has_persona(v: &Value) -> bool {
+    match v {
+        Value::Object(o) => {
+            o.get("persona").is_some_and(|v| !v.is_null()) || o.values().any(has_persona)
+        }
+        Value::Array(a) => a.iter().any(has_persona),
+        _ => false,
+    }
+}
+
 impl Call {
     fn name(&self) -> &'static str {
         match self {
@@ -177,7 +187,10 @@ impl Call {
                 }
                 _ => false,
             },
-            Call::Batch(p) => p.steps.iter().any(crate::matrix::holds_secret),
+            Call::Batch(p) => p
+                .steps
+                .iter()
+                .any(|s| crate::matrix::holds_secret(s) || has_persona(s)),
             Call::Shell(p) => p.secret,
             _ => false,
         }

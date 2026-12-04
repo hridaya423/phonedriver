@@ -452,6 +452,9 @@ impl DeviceInput for Stoppable {
     fn keys_for(&self, app: Option<String>, window: Option<FieldWindow>) {
         self.inner.keys_for(app, window);
     }
+    fn text_runs_for(&self, whole: Option<&TextInput>) {
+        self.inner.text_runs_for(whole);
+    }
     async fn caret_to_end(&self, app: Option<&str>) -> Result<bool> {
         self.gate()?;
         self.inner.caret_to_end(app).await
@@ -832,7 +835,7 @@ mod tests {
             .iter()
             .flat_map(|source| methods(source, "pub trait Device"))
             .collect();
-        assert_eq!(all.len(), 107, "{all:?}");
+        assert_eq!(all.len(), 108, "{all:?}");
         for (file, wrapper) in [
             (include_str!("stop.rs"), " for Stoppable {"),
             (include_str!("scope.rs"), " for ScopedDevice {"),
