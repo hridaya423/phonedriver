@@ -139,11 +139,15 @@ fn copy(input: &Path, output: &Path, spec: &Composition) -> io::Result<Composed>
                 Some(since) if since < RIPPLE_US => since,
                 _ => continue,
             };
-            let on = canvas.get_or_insert_with(|| frame.clone());
-            if !painted {
-                on.copy_from(frame);
-                painted = true;
-            }
+            let on = match canvas.take() {
+                Some(mut on) if !painted => {
+                    on.copy_from(frame);
+                    canvas.insert(on)
+                }
+                Some(on) => canvas.insert(on),
+                None => canvas.insert(frame.clone()),
+            };
+            painted = true;
             ripple(
                 on,
                 (tap.x * unit, tap.y * unit),

@@ -3522,7 +3522,7 @@ impl Actor {
         let mut idle = 0u32;
         let mut moved_any = false;
         let mut last = None;
-        let may_fling = device.info().capabilities.contains(Capabilities::FRAMES);
+        let may_fling = frames_flow(&*device);
         let max = max.unwrap_or_else(|| default_scroll_limit(&until, &now, direction));
         let mut sorted = true;
         let (mut pulls, mut pulling, mut ahead) = (0u32, true, None);
@@ -3909,11 +3909,7 @@ async fn app_content(
     // made the first refs stale at once, so a polled device must read the same count three times in a row. A
     // device with frames settles on them after this wait and reads again until two reads agree, so one read that
     // shows the app is enough here; a second matching read cost about 200 ms per launch on the emulator.
-    let needed = if device.info().capabilities.contains(Capabilities::FRAMES) {
-        0
-    } else {
-        3
-    };
+    let needed = if frames_flow(device) { 0 } else { 3 };
     while started.elapsed() < bound {
         let tree = device.tree().await?;
         equal_reads = if tree.nodes.len() == last_len {

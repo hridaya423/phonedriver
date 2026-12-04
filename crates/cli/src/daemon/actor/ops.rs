@@ -320,6 +320,17 @@ impl Actor {
                         detail: format!("cannot create {}: {e}", dir.display()),
                     })?;
                 }
+                if self
+                    .copies
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(&copy_key(&path))
+                {
+                    return refused(&format!(
+                        "the copy of the last recording to {} is still being made; wait for its `record stop` answer or record to another path",
+                        path.display()
+                    ));
+                }
                 device
                     .record_start(&path, fps.filter(|fps| *fps > DEVICE_FPS))
                     .await
@@ -414,27 +425,7 @@ impl Actor {
             return Ok(reply);
         };
         let taps = taps(&tape.unwrap_or_default(), taping.began);
-        let path = done.path;
-        self.after_reply = Some(Box::new(move |mut reply| {
-            Box::pin(async move {
-                match composed(path.clone(), &copy, taps).await {
-                    Ok(made) => {
-                        reply["ms"] = json!(made.recorded.ms);
-                        reply["frames"] = json!(made.recorded.frames);
-                        reply["width"] = json!(made.recorded.width);
-                        reply["height"] = json!(made.recorded.height);
-                        reply["fps"] = json!(copy.fps);
-                        reply["pictures"] = json!(made.pictures);
-                        if copy.ripples {
-                            reply["ripples"] = json!(made.ripples);
-                        }
-                    }
-                    Err(why) => reply["uncomposed"] = json!(why),
-                }
-                reply["bytes"] = json!(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0));
-                reply
-            })
-        }));
+        self.copying = Some(Copying::begin(&self.copies, done.path, &copy, taps));
         Ok(reply)
     }
 
@@ -447,8 +438,8 @@ impl Actor {
             return None;
         };
         let mut ended = self.finish_recording(&*device, taping).await.ok()?;
-        if let Some(after) = self.after_reply.take() {
-            ended = after(ended).await;
+        if let Some(copying) = self.copying.take() {
+            ended = copying.fill(ended).await;
         }
         self.ended_by_release = Some(ended.clone());
         Some(ended)
@@ -1780,24 +1771,4 @@ fn taps(sent: &[(Instant, Gesture)], began: Instant) -> Vec<compose::Tap> {
             })
         })
         .collect()
-}
-
-/// Replaces the recording at `path` with its copy. On a failure the device's own file stays, and the reason is
-/// answered.
-async fn composed(
-    path: PathBuf,
-    copy: &Copied,
-    taps: Vec<compose::Tap>,
-) -> Result<compose::Composed, String> {
-    let fps = copy.fps;
-    let spec = compose::Composition {
-        fps,
-        screen: (copy.screen.w, copy.screen.h),
-        taps,
-    };
-    let work = tokio::task::spawn_blocking(move || compose::compose(&path, &path, &spec));
-    super::super::progress::after_a_second(|| format!("making the {fps} fps copy"), work)
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
 }

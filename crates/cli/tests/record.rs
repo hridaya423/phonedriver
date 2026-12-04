@@ -289,38 +289,74 @@ async fn a_recording_with_ripples_is_handed_back_as_a_60_fps_copy_with_each_tap_
     assert!(!home.path().join("run.mp4.part").exists());
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_call_after_record_stop_is_answered_while_the_copy_is_made() {
-    let (d, fake, home) = setup(vec![tree(&["One", "Two"])], true);
-    fake.records_as(a_real_recording().await);
-    ok(&d, "snapshot", json!({})).await;
-    let path = home.path().join("run.mp4");
-    ok(
-        &d,
-        "record",
-        json!({"action": "start", "path": path, "fps": 60, "ripples": true}),
-    )
-    .await;
-    ok(&d, "act", tap("One")).await;
-    let answered = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let stopping = {
-        let (d, answered) = (d.clone(), answered.clone());
-        tokio::spawn(async move {
-            let r = ok(&d, "record", json!({"action": "stop"})).await;
-            answered.lock().unwrap().push("stop");
-            r
-        })
-    };
-    while !fake.calls().contains(&Call::RecordStop) {
-        tokio::task::yield_now().await;
-    }
-    ok(&d, "snapshot", json!({})).await;
-    answered.lock().unwrap().push("snapshot");
-    let r = stopping.await.unwrap();
-    assert_eq!(*answered.lock().unwrap(), ["snapshot", "stop"]);
-    assert_eq!(r["fps"], 60, "{r}");
-    assert!(r.get("uncomposed").is_none(), "{r}");
-    assert_eq!(r["bytes"], std::fs::metadata(&path).unwrap().len());
+/// A runtime with one blocking thread, which `gate` takes until its sender is used or dropped: a copy, made on a
+/// blocking thread, waits for it (decision D1174).
+fn one_blocking_thread() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .max_blocking_threads(1)
+        .build()
+        .unwrap()
+}
+
+async fn gate() -> std::sync::mpsc::Sender<()> {
+    let (open, opened) = std::sync::mpsc::channel::<()>();
+    let (taken, held) = tokio::sync::oneshot::channel();
+    tokio::task::spawn_blocking(move || {
+        let _ = taken.send(());
+        let _ = opened.recv();
+    });
+    held.await.unwrap();
+    open
+}
+
+#[test]
+fn a_call_after_record_stop_is_answered_while_the_copy_is_made() {
+    one_blocking_thread().block_on(async {
+        let (d, fake, home) = setup(vec![tree(&["One", "Two"])], true);
+        fake.records_as(a_real_recording().await);
+        ok(&d, "snapshot", json!({})).await;
+        let path = home.path().join("run.mp4");
+        ok(
+            &d,
+            "record",
+            json!({"action": "start", "path": path, "fps": 60, "ripples": true}),
+        )
+        .await;
+        ok(&d, "act", tap("One")).await;
+        let open = gate().await;
+        let stopping = {
+            let d = d.clone();
+            tokio::spawn(async move { ok(&d, "record", json!({"action": "stop"})).await })
+        };
+        tokio::time::timeout(Duration::from_secs(60), ok(&d, "snapshot", json!({})))
+            .await
+            .expect("a snapshot sent after `record stop` waited for the copy");
+        assert!(fake.calls().contains(&Call::RecordStop));
+        assert!(
+            !stopping.is_finished(),
+            "the stop answered before its copy was made"
+        );
+        let e = err(
+            &d,
+            "record",
+            json!({"action": "start", "path": path, "fps": 60}),
+        )
+        .await;
+        assert!(e.message.contains("still being made"), "{e:?}");
+        open.send(()).unwrap();
+        let r = stopping.await.unwrap();
+        assert_eq!(r["fps"], 60, "{r}");
+        assert!(r.get("uncomposed").is_none(), "{r}");
+        assert_eq!(r["bytes"], std::fs::metadata(&path).unwrap().len());
+        ok(
+            &d,
+            "record",
+            json!({"action": "start", "path": path, "fps": 60}),
+        )
+        .await;
+    });
 }
 
 #[tokio::test(start_paused = true)]

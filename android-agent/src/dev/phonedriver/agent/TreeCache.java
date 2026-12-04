@@ -1,14 +1,12 @@
 package dev.phonedriver.agent;
 
+import android.os.SystemClock;
 import com.genymobile.scrcpy.display.DisplayInfo;
 import com.genymobile.scrcpy.wrappers.ServiceManager;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -17,8 +15,7 @@ import org.json.JSONObject;
 /**
  * The last tree one lane walked, and the answers to a `tree` request that do not repeat it: `same`, or a patch
  * (decisions D635 to D637). Dirtiness is for the whole tree: a changed screen is walked whole and then compared, so
- * what the host rebuilds is what the walk saw. Within one call that acts, a read after a walk of that call is
- * answered `same` while nothing has stirred since it (decision D1173).
+ * what the host rebuilds is what the walk saw.
  */
 final class TreeCache {
     private static final long QUIET_NS = 300_000_000L;
@@ -29,14 +26,6 @@ final class TreeCache {
     private static final String COMPOSE = "androidx.compose.ui.platform.AndroidComposeView";
     private static final Set<String> SILENT = new HashSet<>();
     private static final AtomicLong GENERATIONS = new AtomicLong();
-    /**
-     * Waits out a late event off the request thread, which status, power and key requests share (decision D1174).
-     */
-    private static final ScheduledExecutorService LATE = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "tree-late-events");
-        t.setDaemon(true);
-        return t;
-    });
 
     private static final class Walk {
         JSONObject tree;
@@ -47,8 +36,6 @@ final class TreeCache {
         final Set<String> packages = new HashSet<>();
         long stirs;
         long at;
-        long call = -1;
-        boolean whole;
         boolean steady;
 
         boolean sameTree(Walk o) {
@@ -59,16 +46,13 @@ final class TreeCache {
     private Walk held;
     private long generation;
     private int unchanged;
-    private final List<String> distrusted = new java.util.ArrayList<>();
 
     synchronized JSONObject read(Lane lane, JSONObject q) throws Exception {
         long have = q.optLong("have", -1);
-        long call = q.optLong("call", -1);
         boolean audit = q.optBoolean("audit");
         boolean sample = false;
-        boolean again = call >= 0 && held != null && held.call == call;
-        if (have == generation && held != null && holds(lane, held, again)) {
-            sample = (q.optBoolean("fresh") && !again) || unchanged >= SAMPLE_EVERY - 1
+        if (have == generation && held != null && holds(lane, held)) {
+            sample = q.optBoolean("fresh") || unchanged >= SAMPLE_EVERY - 1
                     || System.nanoTime() - held.at > WALK_HOLDS_NS;
             if (!sample) {
                 unchanged++;
@@ -83,17 +67,12 @@ final class TreeCache {
             }
         }
         Walk walk = walk(lane);
-        walk.call = call;
         Walk was = held;
         long wasGeneration = generation;
         boolean equal = was != null && walk.sameTree(was);
         JSONObject r = new JSONObject();
-        if (sample && !equal && unstirred(lane, was, walk)) {
-            LATE.schedule(() -> distrustIfStill(lane, was, walk), LATE_EVENT_MS, TimeUnit.MILLISECONDS);
-        }
-        if (!distrusted.isEmpty()) {
-            r.put("distrusted", new JSONArray(distrusted));
-            distrusted.clear();
+        if (sample && !equal && silently(lane, was, walk)) {
+            r.put("distrusted", distrust(was, walk));
         }
         if (!equal) {
             generation = GENERATIONS.incrementAndGet();
@@ -116,13 +95,8 @@ final class TreeCache {
         return r;
     }
 
-    /**
-     * Whether nothing has stirred since `walk`. A walk of the call that reads again needs no quiet before it: an
-     * event or a frame after it would have stirred the lane.
-     */
-    private static boolean holds(Lane lane, Walk walk, boolean sameCall) {
-        boolean trusted = sameCall ? walk.whole : walk.steady;
-        if (!trusted || lane.dark || !lane.watched() || lane.stirs() != walk.stirs) {
+    private static boolean holds(Lane lane, Walk walk) {
+        if (!walk.steady || lane.dark || !lane.watched() || lane.stirs() != walk.stirs) {
             return false;
         }
         synchronized (SILENT) {
@@ -166,8 +140,7 @@ final class TreeCache {
                 w.packages.add(p);
             }
         }
-        w.whole = nodes.length() > windows.length() && !unannounced(nodes, parent);
-        w.steady = quiet && w.whole;
+        w.steady = quiet && nodes.length() > windows.length() && !unannounced(nodes, parent);
         return w;
     }
 
@@ -224,25 +197,12 @@ final class TreeCache {
         return true;
     }
 
-    private static boolean unstirred(Lane lane, Walk was, Walk now) {
-        return now.stirs == was.stirs && lane.stirs() == was.stirs;
-    }
-
-    /** A tree that changed with nothing stirred, and still nothing after a late event's time, was changed silently. */
-    private void distrustIfStill(Lane lane, Walk was, Walk now) {
-        if (lane.stirs() != was.stirs) {
-            return;
+    private static boolean silently(Lane lane, Walk was, Walk now) {
+        if (now.stirs != was.stirs || lane.stirs() != was.stirs) {
+            return false;
         }
-        try {
-            JSONArray apps = distrust(was, now);
-            synchronized (this) {
-                for (int i = 0; i < apps.length(); i++) {
-                    distrusted.add(apps.getString(i));
-                }
-            }
-        } catch (JSONException e) {
-            System.err.println("tree: " + e);
-        }
+        SystemClock.sleep(LATE_EVENT_MS);
+        return lane.stirs() == was.stirs;
     }
 
     private static JSONArray distrust(Walk was, Walk now) throws JSONException {

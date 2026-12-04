@@ -31,11 +31,7 @@ impl Actor {
         let t = Instant::now();
         // Typed text is checked on the reply's tree, so a `type` waits for two whole reads to agree as it did. A
         // device that sends no frames cannot say when the screen last drew.
-        let frames = self
-            .device()?
-            .info()
-            .capabilities
-            .contains(Capabilities::FRAMES);
+        let frames = frames_flow(&*self.device()?);
         let hung = self.until_unanswering(self.working_on.as_deref());
         let next = self.ready.take().filter(|_| verify.is_none() && frames);
         let said = summary.clone();

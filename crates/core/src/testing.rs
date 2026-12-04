@@ -235,6 +235,7 @@ pub struct FakeDevice {
     env_refuses: Mutex<Vec<(String, String, String)>>,
     text_shows: Mutex<Option<(Duration, Duration)>>,
     follows: bool,
+    frames_lost: bool,
     installs: Mutex<Vec<AppId>>,
     install_cut: Mutex<Option<Option<Vec<AppId>>>>,
     installed_at: Mutex<Option<String>>,
@@ -417,6 +418,7 @@ impl FakeDevice {
             env_refuses: Mutex::new(Vec::new()),
             text_shows: Mutex::new(None),
             follows: false,
+            frames_lost: false,
             installs: Mutex::new(vec![AppId("com.example.installed".into())]),
             install_cut: Mutex::default(),
             installed_at: Mutex::new(None),
@@ -551,6 +553,12 @@ impl FakeDevice {
     pub fn following_frames(mut self) -> FakeDevice {
         self.info.capabilities -= Capabilities::FRAMES;
         self.follows = true;
+        self
+    }
+
+    /// Declares `FRAMES` but no longer follows the screen, as a Simulator whose simio follower ended.
+    pub fn frames_lost(mut self) -> FakeDevice {
+        self.frames_lost = true;
         self
     }
 
@@ -1572,7 +1580,7 @@ impl DeviceScreen for FakeDevice {
         *lock(&self.held_until)
     }
     fn frames_follow(&self) -> bool {
-        self.follows || self.info.capabilities.contains(Capabilities::FRAMES)
+        !self.frames_lost && (self.follows || self.info.capabilities.contains(Capabilities::FRAMES))
     }
     fn system_bars(&self) -> Vec<Rect> {
         self.bars.clone()

@@ -288,9 +288,9 @@ const KEYBOARD_BACK_WAIT: Duration = Duration::from_secs(2);
 const KEYBOARD_BACK_POLL: Duration = Duration::from_millis(100);
 
 /// XCTest ends a tap answered at its lift within 10 s of it (the runner's own deadline), so a `landed` that has not
-/// come by then is from a runner that hangs, and the next input is not held behind it (decision D1170).
+/// come 5 s after that is from a runner that hangs, and the next input is not held behind it (decision D1170).
 #[cfg(not(test))]
-const LANDED_WAIT: Duration = Duration::from_secs(10);
+const LANDED_WAIT: Duration = Duration::from_secs(15);
 #[cfg(test)]
 const LANDED_WAIT: Duration = Duration::from_secs(2);
 
@@ -406,6 +406,9 @@ struct Reads {
     skip_simio_keys: AtomicBool,
     /// The text `type_in_runs` sends through simio's HID keyboard, while it does (decision D1172).
     hid_runs: Mutex<Option<HidRuns>>,
+    /// A text cut short between its runs left simio's hardware keyboard attached; whoever takes simio next detaches
+    /// it first.
+    release_due: Arc<AtomicBool>,
     /// How long a read waits for an app that answers with itself alone.
     ready_wait: Duration,
     /// Accessibility being turned on as the Simulator connected, which a read that finds no frame waits for before
@@ -422,6 +425,15 @@ struct HidRuns {
     held: bool,
     /// The software keyboard was up before the first run.
     was_up: bool,
+}
+
+/// Detaches the hardware keyboard a text cut short left attached, under the simio lock its caller holds. `due` stays
+/// set until the keyboard is detached, so an input that finds it clear comes after the detach.
+async fn release_if_due(io: &mut SimIo, due: &AtomicBool) {
+    if due.load(Ordering::SeqCst) {
+        let _ = io.release_keys().await;
+        due.store(false, Ordering::SeqCst);
+    }
 }
 
 /// The characters `t` types, for text that is typed rather than set.
@@ -578,14 +590,35 @@ impl SimRecording {
     #[cfg(not(unix))]
     fn interrupt(&self) {}
 
-    /// Interrupts the recorder and leaves it [`RECORDER_FINISH`] to finish its file before it is killed, without
-    /// holding up the caller.
+    /// Interrupts the recorder and reaps it once it has finished its file, without holding up the caller. Nothing
+    /// kills it: a recorder killed while it writes the MP4's index leaves a file no player opens.
     fn finish_behind(mut self) {
         self.interrupt();
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
                 let _ = tokio::time::timeout(RECORDER_FINISH, self.recorder.wait()).await;
             });
+        }
+    }
+}
+
+/// Runs `simctl io recordVideo`. It is not `kill_on_drop`: a `record stop` whose call is dropped, or a daemon that
+/// shuts down, leaves the interrupted recorder to finish its file on its own (decision D1170).
+fn spawn_recorder(mut command: tokio::process::Command) -> std::io::Result<tokio::process::Child> {
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+}
+
+/// A recorder whose `record_start` has not yet seen it start: dropped with its call, it is interrupted.
+struct Unstarted(Option<SimRecording>);
+
+impl Drop for Unstarted {
+    fn drop(&mut self) {
+        if let Some(recording) = self.0.take() {
+            recording.finish_behind();
         }
     }
 }
@@ -953,6 +986,7 @@ impl IosDevice {
                 simio_keyboard: AtomicBool::new(simio.as_ref().is_some_and(|io| io.keyboard)),
                 skip_simio_keys: AtomicBool::new(false),
                 hid_runs: Mutex::new(None),
+                release_due: Arc::default(),
                 ready_wait,
                 accessibility: Mutex::new(accessibility),
             },
@@ -1147,7 +1181,13 @@ impl IosDevice {
 
     /// `landed` before an input that goes past the runner: a tap XCTest failed is this input's error.
     async fn landed_to_act(&self) -> Result<()> {
-        self.landed().await.map_err(before_this)
+        self.landed().await.map_err(before_this)?;
+        if let Some(simio) = &self.simio
+            && self.reads.release_due.load(Ordering::SeqCst)
+        {
+            release_if_due(&mut *simio.lock().await, &self.reads.release_due).await;
+        }
+        Ok(())
     }
 
     /// A screenshot through the phone's QuickTime capture, when it is asked for and works (decision D1158); `None`
@@ -1249,6 +1289,9 @@ impl IosDevice {
                 .is_ok_and(|read| simtree::keyboard_settled(&read) == Some(true))
         };
         let pressed = io.keys(keys, hold).await;
+        if pressed.is_err() && (hold || held) {
+            let _ = io.release_keys().await;
+        }
         if let Some(r) = self
             .reads
             .hid_runs
@@ -2146,11 +2189,12 @@ impl DeviceInput for IosDevice {
         );
         if ended.is_some_and(|r| r.held)
             && let Some(simio) = self.simio.clone()
-            && let Ok(runtime) = tokio::runtime::Handle::try_current()
         {
-            runtime.spawn(async move {
-                let _ = simio.lock().await.release_keys().await;
-            });
+            self.reads.release_due.store(true, Ordering::SeqCst);
+            let due = self.reads.release_due.clone();
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move { release_if_due(&mut *simio.lock().await, &due).await });
+            }
         }
     }
     async fn landed(&self) -> Result<()> {
@@ -3009,23 +3053,23 @@ impl DeviceFiles for IosDevice {
                 detail: "a recording is already running".into(),
             });
         }
-        let mut recorder = crate::simulator::xcrun_simctl(&[
+        let mut command = crate::simulator::xcrun_simctl(&[
             "io",
             &self.udid,
             "recordVideo",
             "--codec=h264",
             "--force",
-        ])
-        .arg(path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| Error::Transport {
+        ]);
+        command.arg(path);
+        let mut recorder = spawn_recorder(command).map_err(|e| Error::Transport {
             detail: format!("cannot run xcrun simctl (is Xcode installed?): {e}"),
         })?;
-        let mut said = BufReader::new(recorder.stderr.take().ok_or_else(|| Error::Transport {
+        let stderr = recorder.stderr.take();
+        let mut unstarted = Unstarted(Some(SimRecording {
+            recorder,
+            path: path.to_path_buf(),
+        }));
+        let mut said = BufReader::new(stderr.ok_or_else(|| Error::Transport {
             detail: "the Simulator's recorder has no output to read".into(),
         })?)
         .lines();
@@ -3041,8 +3085,9 @@ impl DeviceFiles for IosDevice {
         })
         .await
         .unwrap_or(false);
+        let mut recording = unstarted.0.take().expect("taken only here");
         if !started {
-            let _ = recorder.kill().await;
+            let _ = recording.recorder.kill().await;
             return Err(Error::Transport {
                 detail: format!("the Simulator's recorder did not start: {last}"),
             });
@@ -3050,10 +3095,7 @@ impl DeviceFiles for IosDevice {
         // The recorder writes two more lines when it is interrupted; with nobody reading them it would be
         // stopped by the closed pipe before it finishes the file.
         tokio::spawn(async move { while let Ok(Some(_)) = said.next_line().await {} });
-        *slot = Some(SimRecording {
-            recorder,
-            path: path.to_path_buf(),
-        });
+        *slot = Some(recording);
         Ok(())
     }
     async fn record_stop(&self) -> Result<Option<Recorded>> {
@@ -3927,7 +3969,13 @@ echo '{"ok":true,"axp":true,"keyboard":true,"screen":{"w":402,"h":874,"scale":3}
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -E 's/.*"id":([0-9]+).*/\1/')
   case "$line" in
-    *'"op":"keys"'*) case "$line" in *'"hold":true'*) echo keys-hold;; *) echo keys;; esac >> "$(dirname "$0")/ops";;
+    *'"op":"keys"'*)
+      case "$line" in
+        *'"hold":true'*)
+          echo keys-hold >> "$(dirname "$0")/ops"
+          if [ -e "$(dirname "$0")/fail-hold" ]; then echo "{\"id\":$id,\"ok\":false,\"error\":\"no\"}"; continue; fi;;
+        *) echo keys >> "$(dirname "$0")/ops";;
+      esac;;
     *'"op":"release_keys"'*) echo release >> "$(dirname "$0")/ops";;
   esac
   echo "{\"id\":$id,\"ok\":true}"
@@ -3970,15 +4018,16 @@ done
         device.text_runs_for(Some(&text(40)));
         device.text(text(16)).await.unwrap();
         device.text_runs_for(None);
-        let began = Instant::now();
-        while ops().len() < 5 {
-            assert!(began.elapsed() < Duration::from_secs(5), "{:?}", ops());
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert_eq!(ops()[3..], ["keys-hold", "release"]);
-
         device.text(text(2)).await.unwrap();
-        assert_eq!(ops()[5..], ["keys"]);
+        assert_eq!(ops()[3..], ["keys-hold", "release", "keys"]);
+
+        for dir in std::fs::read_dir(home.path().join("simio")).unwrap() {
+            std::fs::write(dir.unwrap().path().join("fail-hold"), "").unwrap();
+        }
+        device.text_runs_for(Some(&text(40)));
+        assert!(device.text(text(16)).await.is_err());
+        device.text_runs_for(None);
+        assert_eq!(ops()[6..], ["keys-hold", "release"]);
     }
 
     #[cfg(target_os = "macos")]
@@ -5422,39 +5471,68 @@ done
         }
     }
 
+    /// A recorder that, like `simctl io recordVideo`, takes a while after SIGINT to finish its file.
     #[cfg(unix)]
-    #[tokio::test]
-    async fn a_recorder_left_by_a_device_is_interrupted_and_reaped_without_waiting_for_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let said = dir.path().join("said");
-        let recorder = tokio::process::Command::new("sh")
-            .arg("-c")
-            .arg(format!(
-                "trap 'echo interrupted > {}; exit 0' INT; while :; do sleep 0.05; done",
-                said.display()
-            ))
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        let began = Instant::now();
+    fn slow_finishing_recorder(dir: &Path) -> SimRecording {
+        let said = dir.join("said");
+        let mut command = tokio::process::Command::new("sh");
+        command.arg("-c").arg(format!(
+            "trap 'sleep 0.3; echo finished > {}; exit 0' INT; while :; do sleep 0.05; done",
+            said.display()
+        ));
+        let recorder = spawn_recorder(command).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
         SimRecording {
             recorder,
-            path: dir.path().join("x.mp4"),
+            path: dir.join("x.mp4"),
         }
-        .finish_behind();
-        assert!(began.elapsed() < Duration::from_millis(50));
-        while !said.exists() {
+    }
+
+    #[cfg(unix)]
+    fn finished(dir: &Path) {
+        let began = Instant::now();
+        while !dir.join("said").exists() {
             assert!(
                 began.elapsed() < Duration::from_secs(5),
-                "never interrupted"
+                "the recorder was killed before it finished its file"
             );
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(
-            std::fs::read_to_string(&said).unwrap().trim(),
-            "interrupted"
+            std::fs::read_to_string(dir.join("said")).unwrap().trim(),
+            "finished"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_recorder_left_by_a_device_or_a_dropped_stop_finishes_its_file_and_is_never_killed() {
+        let dropped = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let began = Instant::now();
+            slow_finishing_recorder(dropped.path()).finish_behind();
+            assert!(began.elapsed() < Duration::from_millis(50));
+        });
+        drop(runtime);
+        finished(dropped.path());
+
+        let cancelled = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let mut recording = slow_finishing_recorder(cancelled.path());
+            recording.interrupt();
+            let stop = tokio::time::timeout(Duration::from_millis(20), recording.recorder.wait());
+            assert!(stop.await.is_err(), "a stop whose call is dropped mid-wait");
+        });
+        drop(runtime);
+        finished(cancelled.path());
     }
 
     #[test]

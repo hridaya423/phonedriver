@@ -650,13 +650,21 @@ static NSDictionary *PUReleaseKeys(void)
     return @{@"ok": @YES};
 }
 
+static void PUReleaseKeysAtExit(void)
+{
+    PUReleaseKeys();
+}
+
 static NSDictionary *PUKeys(NSArray *keys, BOOL hold)
 {
     if (!PUKeyboard) {
         return @{@"ok": @NO, @"no_keyboard": @YES,
                  @"error": @"this Xcode's SimulatorKit has no Indigo keyboard message"};
     }
-    if (![keys isKindOfClass:NSArray.class]) return @{@"ok": @NO, @"error": @"keys is not a list"};
+    if (![keys isKindOfClass:NSArray.class]) {
+        PUReleaseKeys();
+        return @{@"ok": @NO, @"error": @"keys is not a list"};
+    }
     static const uint32_t modifiers[][2] = {{1, 0xE1}, {2, 0xE3}};
     uint32_t held = 0;
     NSString *failure = nil;
@@ -874,6 +882,12 @@ int main(int argc, const char *argv[])
                                         @"screen": @{@"w": @(PUPixels.width / PUScale), @"h": @(PUPixels.height / PUScale),
                                                      @"scale": @(PUScale)}} mutableCopy];
         if (translator) ready[@"why"] = translator;
+        // A helper killed while a text held the hardware keyboard left it attached, which hides the software
+        // keyboard; it is detached before anything else is typed, and again when this helper exits.
+        if (hasKeyboard) {
+            PUHardwareKeyboard(NO);
+            atexit(PUReleaseKeysAtExit);
+        }
         // valueForKey: throws for a key this CoreSimulator's device type does not have.
         @try {
             id family = [type valueForKey:@"productFamilyID"];

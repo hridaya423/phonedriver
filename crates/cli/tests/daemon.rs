@@ -5687,6 +5687,25 @@ async fn scroll_until_a_name_missing_from_an_alphabetical_list_goes_on_one_way_t
     assert!(e.message.contains("list ended"), "{e:?}");
 }
 
+/// A Simulator declares `FRAMES` while simio follows its screen; once the follower ends, it no longer flings
+/// (decision D1171).
+#[tokio::test(start_paused = true)]
+async fn scroll_until_never_flings_on_a_device_whose_frames_stopped() {
+    let (source, fake) =
+        FakeSource::of(FakeDevice::new(vec![list_tree(&["Row 0", "Row 1"])]).frames_lost());
+    let (d, _home) = daemon(source);
+    let _ = err(
+        &d,
+        "default",
+        "act",
+        scroll(json!({"until": {"text": "Row 500"}})),
+    )
+    .await;
+    let calls = fake.calls();
+    assert!(!calls.is_empty());
+    assert!(calls.iter().all(|c| !is_fling(c)), "{calls:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn scroll_until_never_flings_on_a_polled_device_where_a_fling_moves_nothing() {
     let (source, fake) = FakeSource::polled(vec![list_tree(&["Row 0", "Row 1"])]);

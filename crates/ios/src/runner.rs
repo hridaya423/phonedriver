@@ -43,6 +43,9 @@ const OUTBOX: usize = 64;
 /// time at its speed plus 10 s, a button's press in 30 s. A reply this much past what the request itself asks for is
 /// from a runner that hangs, and the request fails rather than hold its caller (decision D1170).
 const REPLY_WAIT: Duration = Duration::from_secs(60);
+/// What an app's launch, its end, a link and a tree read may take: XCTest itself waits up to 60 s for an app to go
+/// idle before it answers them, so they get that and 30 s more.
+const APP_REPLY_WAIT: Duration = Duration::from_secs(90);
 const TYPING_SPEED: u64 = 60;
 
 /// The runner's sources, built into the binary so the daemon can build the runner wherever it runs.
@@ -314,7 +317,11 @@ fn reply_wait(req: &Value) -> Duration {
             .unwrap_or(TYPING_SPEED);
         t.encode_utf16().count() as u64 * 1000 / speed
     });
-    REPLY_WAIT + Duration::from_millis(held + typed)
+    let base = match req["op"].as_str() {
+        Some("activate" | "terminate" | "open_url" | "snapshot") => APP_REPLY_WAIT,
+        _ => REPLY_WAIT,
+    };
+    base + Duration::from_millis(held + typed)
 }
 
 /// Stops waiting for the answer to `id` when its request ends, answered or given up.
@@ -1824,7 +1831,10 @@ mod tests {
 
     #[test]
     fn a_request_is_given_the_time_its_points_and_its_text_take() {
-        assert_eq!(reply_wait(&json!({"op": "snapshot"})), REPLY_WAIT);
+        for op in ["activate", "terminate", "open_url", "snapshot"] {
+            assert_eq!(reply_wait(&json!({"op": op})), APP_REPLY_WAIT, "{op}");
+        }
+        assert_eq!(reply_wait(&json!({"op": "landed"})), REPLY_WAIT);
         let long_press = json!({"op": "gesture", "pointers": [
             {"path": [{"x": 1, "y": 1, "t_ms": 0}, {"x": 1, "y": 1, "t_ms": 30_000}]},
             {"path": [{"x": 2, "y": 2, "t_ms": 0}, {"x": 2, "y": 2, "t_ms": 500}]},
