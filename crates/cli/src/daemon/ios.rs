@@ -410,9 +410,9 @@ impl Roam {
         self.way(udid) == Some(Way::Usb) && !cabled.iter().any(|c| c == udid)
     }
 
-    /// The device a listing should wait for on the network: one held over its cable, turned on for Wi-Fi and not in
-    /// `listed`, which the request names or which no listing has waited for since its cable went. Each loss of a
-    /// cable costs a listing that names no device one wait at most.
+    /// The device a listing should wait for on the network: one held over its cable, turned on for Wi-Fi, not in
+    /// `listed`, and not yet waited for since its cable went. Each loss of a cable costs one wait at most, whether
+    /// the listing names the device or not.
     pub fn awaited(
         &mut self,
         listed: &[String],
@@ -421,9 +421,10 @@ impl Roam {
     ) -> Option<String> {
         let (udid, held) = self.held.iter_mut().find(|(udid, h)| {
             h.way == Way::Usb
+                && !h.awaited
                 && remembered.contains(udid)
                 && !listed.contains(udid)
-                && named.map_or(!h.awaited, |n| n == udid.as_str())
+                && named.is_none_or(|n| n == udid.as_str())
         })?;
         held.awaited = true;
         Some(udid.clone())
@@ -565,11 +566,13 @@ impl PhysicalSource {
     }
 
     async fn attached(&self, named: Option<&str>) -> Result<Vec<transport::Attached>, Error> {
-        let mut cached = self.attached.lock().await;
-        if let Some((at, answer)) = cached.as_ref()
-            && reuse_attached(at.elapsed(), answer, named)
         {
-            return answer.clone();
+            let cached = self.attached.lock().await;
+            if let Some((at, answer)) = cached.as_ref()
+                && reuse_attached(at.elapsed(), answer, named)
+            {
+                return answer.clone();
+            }
         }
         let mut answer = self.list_attached().await;
         if let Ok(list) = &answer {
@@ -584,7 +587,7 @@ impl PhysicalSource {
                     listed_within(|| self.list_attached(), found, FIND_WITHIN, FIND_EVERY).await;
             }
         }
-        *cached = Some((Instant::now(), answer.clone()));
+        *self.attached.lock().await = Some((Instant::now(), answer.clone()));
         answer
     }
 
@@ -620,9 +623,10 @@ impl PhysicalSource {
         refused: impl Fn(&str) -> bool,
         wanted: impl Fn(&str) -> bool,
     ) -> Result<(Described, Vec<String>), Error> {
+        let attached = self.attached(named).await?;
         let mut described = self.described.lock().await;
         let (mut out, mut unasked) = (Vec::new(), Vec::new());
-        for attached in self.attached(named).await? {
+        for attached in attached {
             let id = format!("ios:{}", attached.udid);
             if refused(&id) {
                 continue;
@@ -750,7 +754,16 @@ impl DeviceSource for PhysicalSource {
     ) -> Result<Arc<dyn Device>, Error> {
         let udid = id.strip_prefix("ios:").unwrap_or(id);
         if self.roam().way(udid) == Some(Way::Usb) && self.remembered(udid) {
-            *self.attached.lock().await = None;
+            let mut cached = self.attached.lock().await;
+            let stale_usb = cached.as_ref().is_some_and(|(_, r)| {
+                r.as_ref().is_ok_and(|list| {
+                    list.iter()
+                        .any(|a| a.udid == udid && matches!(a.link, transport::Link::Usb { .. }))
+                })
+            });
+            if stale_usb {
+                *cached = None;
+            }
         }
         self.connect_on(id, display).await
     }
@@ -1085,7 +1098,7 @@ mod tests {
     }
 
     #[test]
-    fn a_listing_waits_for_a_held_wifi_device_whose_cable_went_once_unless_it_names_it() {
+    fn a_listing_waits_for_a_held_wifi_device_whose_cable_went_once_per_loss() {
         let mut roam = Roam::default();
         let now = Instant::now();
         roam.opened("A", Way::Usb, now);
@@ -1109,8 +1122,8 @@ mod tests {
         );
         assert_eq!(
             roam.awaited(&[], &remembered, Some("A")),
-            Some("A".into()),
-            "a call about it"
+            None,
+            "named call does not repeat the wait for the same loss"
         );
         assert_eq!(roam.awaited(&[], &remembered, Some("C")), None);
         roam.opened("A", Way::Wifi, now);
@@ -1121,9 +1134,10 @@ mod tests {
         );
         roam.opened("A", Way::Usb, now);
         assert_eq!(
-            roam.awaited(&[], &remembered, None),
+            roam.awaited(&[], &remembered, Some("A")),
             Some("A".into()),
-            "a new loss"
+            "a new loss waits once for a named call too"
         );
+        assert_eq!(roam.awaited(&[], &remembered, Some("A")), None);
     }
 }

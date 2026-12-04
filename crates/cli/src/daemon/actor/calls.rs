@@ -12,13 +12,14 @@ impl Actor {
         let look = call.shows_what_landed();
         let pushes = matches!(&call, Call::Files(p) if p.push.is_some());
         if self.live.is_some() && self.source.better(&self.id).await {
-            self.live = None;
+            let previous = self.live.take();
             if let Err(e) = self.reopen(display).await {
                 eprintln!("{} was not opened again over its cable: {e}", self.id);
+                self.live = previous;
             }
         }
         let holds = call.holds_secret();
-        if holds && self.moved.is_some() {
+        if holds && (self.moved.is_some() || self.downgraded.is_some()) {
             self.keeps_the_secret()?;
         }
         let secret = holds && self.source.encrypted(&self.id);
@@ -91,15 +92,17 @@ impl Actor {
     /// not (decision D826); nothing of the call has been sent over the new one.
     fn keeps_the_secret(&mut self) -> Result<(), Error> {
         if self.source.encrypted(&self.id) {
+            self.downgraded = None;
             return Ok(());
         }
         let moved = self
             .moved
             .take()
+            .or_else(|| self.downgraded.clone())
             .unwrap_or_else(|| "moved to a connection that is not encrypted".into());
         Err(Error::Refused {
             detail: format!(
-                "{} {moved}; this connection is not encrypted (over Wi-Fi from a Mac the runner's traffic is plain TCP), so nothing of this call, which carries a secret, was sent over it. Plug the cable back in, or make the call again to send it over Wi-Fi",
+                "{} {moved}; this connection is not encrypted (over Wi-Fi from a Mac the runner's traffic is plain TCP), so nothing of this call, which carries a secret, was sent over it. Plug the cable back in to send secrets over an encrypted connection",
                 self.id
             ),
         })

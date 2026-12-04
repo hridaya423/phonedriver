@@ -172,7 +172,9 @@ impl Call {
         match self {
             Call::Act(p) => match &p.action {
                 Action::Type { secret, .. } => *secret,
-                Action::Set { fields, .. } => fields.iter().any(|f| f.secret),
+                Action::Set { fields, persona } => {
+                    persona.is_some() || fields.iter().any(|f| f.secret)
+                }
                 _ => false,
             },
             Call::Batch(p) => p.steps.iter().any(crate::matrix::holds_secret),
@@ -288,6 +290,7 @@ pub fn spawn(
         inputs: Arc::default(),
         opened_on: None,
         moved: None,
+        downgraded: None,
         kept: None,
         making_profile: false,
         sessions: HashMap::new(),
@@ -388,6 +391,8 @@ struct Actor {
     opened_on: Option<Opened>,
     /// What the next reply says of a move to another connection (decision D822).
     moved: Option<String>,
+    /// Set when the device moved onto an unencrypted connection; cleared once it is back on an encrypted one (D826).
+    downgraded: Option<String>,
     /// The Android user of this lane as last seen: it outlives the lease and the connection, so that the user can
     /// still be removed after either is gone (decision D616).
     kept: Option<profile::Kept>,

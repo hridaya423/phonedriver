@@ -30,6 +30,8 @@ struct Links {
     mac: bool,
     roam: Roam,
     opened: Vec<usize>,
+    /// If true, opening over USB returns an error while Wi-Fi still works.
+    fail_usb_open: bool,
     /// Times the network was asked about the device, and times usbmuxd was asked on behalf of a move.
     network_asks: usize,
     cable_asks: usize,
@@ -67,6 +69,7 @@ impl Iphone {
                 mac,
                 roam: Roam::default(),
                 opened: Vec::new(),
+                fail_usb_open: false,
                 network_asks: 0,
                 cable_asks: 0,
             }),
@@ -161,6 +164,9 @@ impl DeviceSource for Iphone {
     async fn connect(&self, _id: &str) -> Result<Arc<dyn Device>, Error> {
         let way = *self.listed().first().ok_or_else(gone)?;
         let mut l = self.links();
+        if way == Way::Usb && l.fail_usb_open {
+            return Err(gone());
+        }
         l.roam.opened(UDID, way, Instant::now());
         let at = match way {
             Way::Usb => USB,
@@ -380,13 +386,19 @@ async fn a_call_under_way_on_wifi_is_never_moved_back_to_the_cable_in_its_middle
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_secret_is_not_carried_from_the_cable_onto_plain_wifi_until_the_call_is_made_again() {
+async fn a_secret_stays_refused_on_plain_wifi_even_after_non_secret_calls_until_cable_returns() {
     let phone = Iphone::new(true, true);
     let (d, _home) = daemon(phone.clone());
     ok(&d, "snapshot", json!({})).await;
     phone.unplug();
     phone.fakes[USB].emit(DeviceEvent::Gone);
     tokio::time::sleep(Duration::from_secs(1)).await;
+
+    // An intervening non-secret call consumes the one-time "moved" notice,
+    // but must NOT clear the downgrade guard for later secret calls.
+    let snap = ok(&d, "snapshot", json!({})).await;
+    assert_eq!(snap["moved"], TO_WIFI, "{snap}");
+
     let e = d.call("s", "act", type_secret()).await.unwrap_err();
     assert_eq!(e.data["code_name"], "refused", "{e:?}");
     assert!(
@@ -396,12 +408,42 @@ async fn a_secret_is_not_carried_from_the_cable_onto_plain_wifi_until_the_call_i
     );
     assert!(!e.message.contains("hunter2"), "{}", e.message);
     assert_eq!((phone.typed(USB), phone.typed(WIFI)), (0, 0));
+
+    // Retrying while still on plain Wi-Fi is still refused.
+    let e2 = d.call("s", "act", type_secret()).await.unwrap_err();
+    assert_eq!(e2.data["code_name"], "refused", "{e2:?}");
+    assert_eq!((phone.typed(USB), phone.typed(WIFI)), (0, 0));
+
+    // A persona carries a secret password too and must be refused on plain Wi-Fi.
+    let persona_call = json!({"action": {"kind": "set", "persona": "leap-day", "fields": []}});
+    let e3 = d.call("s", "act", persona_call).await.unwrap_err();
+    assert_eq!(e3.data["code_name"], "refused", "{e3:?}");
+    assert_eq!((phone.typed(USB), phone.typed(WIFI)), (0, 0));
+
+    // Plugging the cable back in restores an encrypted connection; secrets work again over USB.
+    phone.plug_in();
+    tokio::time::advance(Duration::from_secs(31)).await;
     ok(&d, "act", type_secret()).await;
-    assert!(
-        phone.typed(WIFI) > 0,
-        "made again, it is an ordinary call on Wi-Fi"
-    );
-    assert_eq!(phone.typed(USB), 0);
+    assert!(phone.typed(USB) > 0, "secret sent over encrypted USB");
+    assert_eq!(phone.typed(WIFI), 0, "never sent over plain Wi-Fi");
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_move_back_to_cable_keeps_the_working_wifi_connection() {
+    let phone = Iphone::new(true, true);
+    let (d, _home) = daemon(phone.clone());
+    ok(&d, "snapshot", json!({})).await;
+    phone.unplug();
+    ok(&d, "snapshot", json!({})).await;
+
+    phone.plug_in();
+    phone.links().fail_usb_open = true;
+    tokio::time::advance(Duration::from_secs(31)).await;
+
+    // Reopening on USB fails, so the actor must keep its working Wi-Fi connection.
+    let r = ok(&d, "snapshot", json!({})).await;
+    assert!(r.get("moved").is_none(), "{r}");
+    assert_eq!(phone.opened(), [USB, WIFI]);
 }
 
 #[tokio::test(start_paused = true)]

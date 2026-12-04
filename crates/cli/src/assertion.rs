@@ -14,7 +14,7 @@ use crate::wire::Assertion;
 pub const FORMS: &str = "`assert text TEXT`, `no-text TEXT`, `value TARGET EXPECTED`, `screen TEXT`, `pixels FILE`, `audit`, `net clean`, `net seen TEXT`, `perf LIMIT...`, `storage CHECK...`";
 
 /// The limits `assert perf` takes.
-pub const LIMITS: &str = "`jank<=5` (percent of the frames that were janky), `slow_ui<=5` (percent in which the app's UI thread ran late), `worst_ms<=32`, `mem_mb<=250`, `cpu<=50` (percent of one core the app's processes use) or `threads<=40` (iOS); `=` reads as `<=`";
+pub const LIMITS: &str = "`jank<=5` (percent of the frames that were janky), `slow_ui<=5` (percent in which the app's UI thread ran late), `worst_ms<=32`, `mem_mb<=250`, or (iOS) `cpu<=50` (percent of one core the app's processes use) and `threads<=40`; `=` reads as `<=`";
 
 /// The checks `assert storage` takes.
 pub const CHECKS: &str =

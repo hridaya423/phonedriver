@@ -30,7 +30,7 @@ pub(crate) struct Used {
     pub main: Option<u32>,
     pub cpu_ms: u64,
     pub memory_kb: u64,
-    /// The share of one core the processes used over the read, in percent.
+    /// The share of one core the processes use, in percent (over the read on a device, `ps %cpu` on a Simulator).
     pub cpu_percent: Option<f32>,
     pub threads: Option<u32>,
     /// Bytes read from and written to storage since the processes began.
@@ -82,6 +82,7 @@ pub(crate) fn up_ms() -> u64 {
 /// What the app whose bundle is at `bundle`, on a Simulator of this Mac, holds and has used.
 pub(crate) async fn on_this_mac(bundle: &str) -> Result<Option<Used>> {
     let ps = tokio::process::Command::new("ps")
+        .env("LC_ALL", "C")
         .args(["-axo", "pid=,rss=,time=,%cpu=,command="])
         .output()
         .await
