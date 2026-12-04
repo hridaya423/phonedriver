@@ -167,6 +167,20 @@ impl Call {
             || matches!(self, Call::Act(p) if matches!(p.action, Action::Launch { restart: true, .. }))
     }
 
+    /// Whether the call carries text given as a secret (decision D826).
+    fn holds_secret(&self) -> bool {
+        match self {
+            Call::Act(p) => match &p.action {
+                Action::Type { secret, .. } => *secret,
+                Action::Set { fields, .. } => fields.iter().any(|f| f.secret),
+                _ => false,
+            },
+            Call::Batch(p) => p.steps.iter().any(crate::matrix::holds_secret),
+            Call::Shell(p) => p.secret,
+            _ => false,
+        }
+    }
+
     /// Nothing is done to the device, so a tree read may rest on an earlier walk (decision D640).
     fn only_looks(&self) -> bool {
         matches!(

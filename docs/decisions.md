@@ -8753,6 +8753,8 @@ The testbed logged the 20 taps of each block in the order sent.
 
 **Limits.** Nothing is built on iOS. It needs `Call` to say it holds a secret before the first byte is sent, and the property in `verify-secrets` extended to a fake with two transports of different kinds.
 
+**Built** with the move itself in D1152 (2026-12-04): `Call::holds_secret` and the source's `encrypted`. The property in `verify-secrets` is not yet extended; `tests/ios_roaming.rs` covers the three ways a secret meets a move.
+
 ## D775. A request's path is left out once a password or code field was on screen (2026-12-02)
 
 **Observed.** `logs --net` printed a path that held a password a person had typed on the phone. phonedriver never reads such text (the field shows dots), so D70's mask cannot know it. D651 closed this for `ghost` only.
@@ -10979,4 +10981,40 @@ The live page's address holds the run's key, which D168 prints on its terminal a
 **Found.** On the API 37 emulators `dumpsys window` answers `mCurrentFocus=null` with an app in front, so `background` sent the app home and could not bring it back; every interruption that needs the app now reads `mFocusedApp`. The first live `kill` used `monkey` and the next step met a screen not yet drawn.
 
 **Consequence.** The seed now picks among six kinds, so a seed of 0.1.8 picks other interruptions.
+
+## D1150. `perf` on an iPhone reads the CPU share, the threads and the screen's frame rate (2026-12-04, amends D719, D720, D1120)
+
+**Choice.** The instruments' process monitor is asked for `cpuUsage`, `threadCount`, `diskBytesRead` and `diskBytesWritten` beside the footprint and CPU times, where the device offers them; `memResidentSize` stands in for a missing `physFootprint`. The read after an action takes two samples that list the app: the CPU share is the monitor's own `cpuUsage` of the second, or, where it gives none, the CPU time between the two over the time between them. A first sample's `cpuUsage` is never used, as it covers the time before the monitor began. It then opens `com.apple.instruments.server.services.graphics.opengl` and reads one sample's `CoreAnimationFramesPerSecond`, within 2 s. That rate is the whole screen's, so it goes into `screen_fps` and the app's frame times stay `frames_unread`. On a Simulator the CPU share is `ps`'s `%cpu`, a decaying average; no thread count is read. `perf`'s line adds `cpu 37%, 21 threads, screen 59 fps`, `--json` adds `cpu_percent`, `threads` and `screen_fps`, and `assert perf` takes `cpu<=P` and `threads<=N`. A limit the device gave no figure for is a refusal that says nothing was checked, never a pass.
+
+**Why.** Footprint alone does not show an app stuck spinning. The screen rate shows whether anything was drawing; called a frame count, it would pass an app whose own frames were late.
+
+**Rejected.** idevice's `GraphicsClient`: it reads a sample without the rate as 0 fps, which would say the screen stood still. The messages are read and a sample without the key gives no rate. Reading the screen rate before the action too: the sample compares only memory there, and each read costs up to 2.5 s.
+
+**Limits.** The monitor's column names, the two-sample share and the graphics sample are proven against recorded message shapes and a mocked monitor (`meters::tests`), not on a physical iPhone in this change: no device was touched. The 0.5 s monitor interval and the graphics sample add up to about 2.5 s to the read after an action on a device.
+
+## D1151. `drain` on iOS adds memory growth and disk bytes, and closes what it opened (2026-12-04, amends D721)
+
+**Choice.** A drain reading on iOS keeps the app's memory and, on an iPhone, its processes' disk bytes read and written. The report gives what each grew by over the window when the same process was counted at both ends (`memory +12 MB, disk read 2.0 MB, written 300 KB`; `--json`: `memory_growth_kb`, `disk_read`, `disk_written`), and `--json` adds `cpu_percent`, the CPU time over the window's length, on every platform. The process monitor is stopped on every way out of a read, also when a read fails, and the graphics service's sampling is stopped after its one sample or its time limit.
+
+**Why not energy.** The instruments' energy gauge (`com.apple.xcode.debug-gauge-data-providers.Energy`) gives an impact level at the moment it is asked, not what was used between two reads, so two reads cannot make a figure for the window. The line keeps `no power figure per app is read on iOS`. Network bytes are not counted per process by the monitor, so none are read.
+
+**Limits.** Disk bytes are read on an iPhone only; a Simulator gives memory growth and CPU. A process that started again in the window gives no growth, as its counters began at zero. Proven on mocked monitor rows; not run on a physical iPhone.
+
+## D1152. A held iPhone turned on for Wi-Fi moves to it when its cable comes out (2026-12-04, builds D826, extends D47, D819, D821, D822)
+
+**Choice.** `PhysicalSource` remembers which way each iPhone was last opened, `usb` or `wifi`, under its one id `ios:<udid>`, so the lease, the session, checkpoints and `env` records stay with it. A call cut by the cable going is carried as on Android (D821): when nothing of it reached the phone, or when running it twice ends the same, it runs again over Wi-Fi; otherwise it fails `interrupted` and says where the phone went. Opening it again after a cable loss lists the devices every 0.5 s for up to 10 s until the phone answers on the network; a browse started after the cable came off found it in under 2 s, the old one took up to 45 s (D47, observed 2026-11-12). The first reply after the move ends with `moved from usb to wifi` (D822), and `devices` says `ios:<udid> is driven over wifi`. A secret is never carried onto plain Wi-Fi (D826): from a Mac the runner's traffic over Wi-Fi is unencrypted, so a call with secret text that would be sent over a connection opened by the move, or that follows a move not yet told, is refused, nothing of it sent, and the refusal names the move. The same call made again goes over Wi-Fi. Off a Mac the remote pairing's tunnel is encrypted and the call is carried.
+
+**Only a device the person turned on.** A phone `wifi on` did not remember is never moved, is not looked for on the network, and usbmuxd is not asked anything on its behalf: `can_move`, `is_gone` and `better` return before any listing. Its cable coming out fails the call `device_gone` as before.
+
+**Rejected.** Moving at once when usbmuxd drops the device, without a call: the actor already follows a lost connection (D819) once a read fails, and a second watcher would race it.
+
+**Limits.** Proven on the daemon with a fake source that decides through the same `Roam` and a fake device per way (`tests/ios_roaming.rs`), and on `Roam` itself; usbmuxd, the browse and the runner were not run, and no physical iPhone was unplugged. On a Mac, an iPhone over Wi-Fi still reads no instruments (D720), so `perf` and `drain` ask for the cable after a move.
+
+## D1153. Back on its cable, the iPhone moves back between calls, after a rest (2026-12-04)
+
+**Choice.** Before a call, a device held over Wi-Fi asks usbmuxd whether its cable is back, at most every 5 s and not within 30 s of its last move. When it is, the device is opened over the cable before the call begins, and that call's reply ends `moved from wifi to usb`. A call already running keeps the connection it began on. A failed move back is logged and the call goes on as it would have.
+
+**Why.** Wi-Fi is slower and, from a Mac, unencrypted; staying on it after the cable is back keeps both costs. Moving in the middle of a call is what D821 exists to repair. The rest keeps a loose cable from moving the phone back and forth.
+
+**Limits.** The check rides on calls: a phone left alone stays on Wi-Fi until its next call. Proven with the same fakes as D1152.
 

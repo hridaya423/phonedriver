@@ -224,6 +224,20 @@ impl DeviceSource for Sources {
             .unwrap_or_default()
     }
 
+    fn encrypted(&self, id: &str) -> bool {
+        self.0
+            .iter()
+            .find(|(prefix, _)| id.starts_with(prefix))
+            .is_none_or(|(_, s)| s.encrypted(id))
+    }
+
+    async fn better(&self, id: &str) -> bool {
+        match self.0.iter().find(|(prefix, _)| id.starts_with(prefix)) {
+            Some((_, source)) => source.better(id).await,
+            None => false,
+        }
+    }
+
     async fn boot(&self, name: &str) -> Result<Option<Booted>, Error> {
         for (_, source) in &self.0 {
             if let Some(booted) = source.boot(name).await? {

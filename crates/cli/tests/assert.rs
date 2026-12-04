@@ -876,6 +876,7 @@ fn perf_reading(frames: u32, janky: u32, worst_ms: u32, memory_mb: u64) -> Readi
         stall_ms: None,
         emulator: true,
         frames_unread: None,
+        ..Reading::default()
     }
 }
 

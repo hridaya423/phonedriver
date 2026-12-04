@@ -24,6 +24,14 @@ pub struct Reading {
     pub emulator: bool,
     /// Why this device gives no frame times, where it gives none; the frame counts are then zero.
     pub frames_unread: Option<&'static str>,
+    /// The share of one CPU core the app's processes used over the read, in whole percent, where the device says
+    /// (decision D1150).
+    pub cpu_percent: Option<u32>,
+    /// The threads the app's processes run, where the device says.
+    pub threads: Option<u32>,
+    /// Frames the whole screen drew per second during the read, where the device counts them for the screen and not
+    /// per app (an iPhone's graphics service, D1150). It says the screen was drawing; it is not the app's frame times.
+    pub screen_fps: Option<u32>,
 }
 
 /// What one action did to the app, as numbers. This is what `assert perf` compares and what `--json` carries.
@@ -51,6 +59,13 @@ pub struct Sample {
     /// [`Reading::frames_unread`]. The reply's object then has no frame counts: they were not zero, they were not read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frames_unread: Option<String>,
+    /// [`Reading::cpu_percent`], [`Reading::threads`] and [`Reading::screen_fps`] of the read after the action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_percent: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_fps: Option<u32>,
 }
 
 /// An emulator's action is notable when the app's UI thread ran late in at least this many frames and this percent of
@@ -83,6 +98,9 @@ impl Sample {
             mem_after_mb: after.memory_kb.map(mb),
             emulator: after.emulator,
             frames_unread: after.frames_unread.map(str::to_string),
+            cpu_percent: after.cpu_percent,
+            threads: after.threads,
+            screen_fps: after.screen_fps,
         }
     }
 
@@ -121,6 +139,15 @@ impl Sample {
         if let (Some(a), Some(b)) = (self.mem_before_mb, self.mem_after_mb) {
             let d = i64::from(b) - i64::from(a);
             parts.push(format!("memory {a} to {b} MB ({d:+})"));
+        }
+        if let Some(cpu) = self.cpu_percent {
+            parts.push(format!("cpu {cpu}%"));
+        }
+        if let Some(threads) = self.threads {
+            parts.push(format!("{threads} threads"));
+        }
+        if let Some(fps) = self.screen_fps {
+            parts.push(format!("screen {fps} fps"));
         }
         if self.frames_unread.is_some() {
             parts.push("frame times not read".to_string());
@@ -166,6 +193,12 @@ pub struct Limits {
     /// The app's resident memory, in megabytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mem_mb: Option<u32>,
+    /// The share of one CPU core the app's processes used, in percent (decision D1150).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<u32>,
+    /// The threads the app's processes run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<u32>,
 }
 
 /// A reading held to [`Limits`]: what each limited number was, and which went over.
@@ -199,6 +232,8 @@ impl Limits {
                 .map(|v| format!("slow_ui<={}", short(v.into()))),
             self.worst_ms.map(|v| format!("worst_ms<={v}")),
             self.mem_mb.map(|v| format!("mem_mb<={v}")),
+            self.cpu.map(|v| format!("cpu<={v}")),
+            self.threads.map(|v| format!("threads<={v}")),
         ]
         .into_iter()
         .flatten()
@@ -263,6 +298,35 @@ impl Limits {
                 format!("memory {held} MB"),
                 format!("{limit} MB"),
                 held > limit,
+                String::new(),
+            );
+        }
+        if let Some(limit) = self.cpu {
+            let Some(cpu) = reading.cpu_percent else {
+                return Err(
+                    "the device did not say what share of the CPU the app uses: is it running, and is it an iPhone, iPad or Simulator?".into(),
+                );
+            };
+            hold(
+                format!("cpu={cpu}"),
+                format!("cpu {cpu}%"),
+                format!("{limit}%"),
+                cpu > limit,
+                String::new(),
+            );
+        }
+        if let Some(limit) = self.threads {
+            let Some(threads) = reading.threads else {
+                return Err(
+                    "the device did not say how many threads the app runs: is it running on an iPhone or iPad?"
+                        .into(),
+                );
+            };
+            hold(
+                format!("threads={threads}"),
+                format!("{threads} threads"),
+                format!("{limit}"),
+                threads > limit,
                 String::new(),
             );
         }
@@ -534,6 +598,69 @@ mod tests {
         assert!(limits.judge(&Reading::default()).is_err());
         let idle = read(0, 0, 0, 1024);
         assert_eq!(limits.judge(&idle).unwrap().within, ["jank 0% <= 100%"]);
+    }
+
+    #[test]
+    fn an_iphones_cpu_threads_and_screen_rate_are_carried_and_held_to_their_limits() {
+        let phone = Reading {
+            memory_kb: Some(102_400),
+            cpu_percent: Some(37),
+            threads: Some(21),
+            screen_fps: Some(59),
+            frames_unread: Some("no frame times per app"),
+            ..Reading::default()
+        };
+        let s = Sample::new("dev.x", false, &read(0, 0, 0, 102_400), &phone);
+        assert_eq!(
+            s.line(),
+            "memory 100 to 100 MB (+0), cpu 37%, 21 threads, screen 59 fps, frame times not read"
+        );
+        let v = s.to_value();
+        assert_eq!(
+            (
+                v["cpu_percent"].clone(),
+                v["threads"].clone(),
+                v["screen_fps"].clone()
+            ),
+            (json!(37), json!(21), json!(59))
+        );
+        assert_eq!(Sample::from_reply(&json!({"perf": v})), Some(s));
+        let quiet = Sample::new("dev.x", false, &read(0, 0, 0, 1), &read(3, 0, 9, 1)).to_value();
+        assert!(
+            quiet.get("cpu_percent").is_none() && quiet.get("screen_fps").is_none(),
+            "{quiet}"
+        );
+
+        let at = Limits {
+            cpu: Some(37),
+            threads: Some(21),
+            mem_mb: Some(100),
+            ..Limits::default()
+        };
+        let judged = at.judge(&phone).unwrap();
+        assert!(judged.over.is_empty(), "{judged:?}");
+        assert_eq!(judged.observed, ["mem_mb=100", "cpu=37", "threads=21"]);
+        let under = Limits {
+            cpu: Some(36),
+            threads: Some(20),
+            ..Limits::default()
+        };
+        assert_eq!(
+            under.judge(&phone).unwrap().over,
+            ["cpu 37% > 36%", "21 threads > 20"]
+        );
+        assert_eq!(under.words(), ["cpu<=36", "threads<=20"]);
+        assert!(
+            !under.reads_frames(),
+            "a cpu limit holds where frame times are not read"
+        );
+        let android = read(10, 0, 9, 1024);
+        assert!(
+            under
+                .judge(&android)
+                .unwrap_err()
+                .contains("share of the CPU")
+        );
     }
 
     #[test]

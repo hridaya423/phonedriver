@@ -313,6 +313,20 @@ pub trait DeviceSource: Send + Sync {
         Vec::new()
     }
 
+    /// Whether what the device `id` was last opened over is encrypted end to end, so that a call carrying a secret is
+    /// not carried from such a connection onto one that is not (decision D826).
+    fn encrypted(&self, id: &str) -> bool {
+        let _ = id;
+        true
+    }
+
+    /// Whether a connection preferred to the one the device `id` was last opened over is listed again, so it is
+    /// opened over that one before the next call, never during one (decision D1153).
+    async fn better(&self, id: &str) -> bool {
+        let _ = id;
+        false
+    }
+
     /// The phone's own serial number (Android's `ro.serialno`), the same over USB and Wi-Fi, which the device list
     /// matches. `None` for a device that has no such serial.
     async fn hardware_serial(&self, id: &str) -> Result<Option<String>, Error> {

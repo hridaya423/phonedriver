@@ -34,6 +34,7 @@ pub fn parse(output: &str, reset: bool, emulator: bool) -> Reading {
         emulator,
         stall_ms: stall(gfx),
         frames_unread: None,
+        ..Reading::default()
     }
 }
 

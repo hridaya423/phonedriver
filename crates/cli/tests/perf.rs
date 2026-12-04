@@ -75,6 +75,7 @@ fn reading(frames: u32, janky: u32, worst_ms: u32, memory_mb: u64) -> Reading {
         emulator: true,
         stall_ms: None,
         frames_unread: None,
+        ..Reading::default()
     }
 }
 

@@ -1,5 +1,7 @@
 //! Booted iOS simulators, driven through the PhonedriverRunner (Simulator tier).
 
+use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -321,6 +323,151 @@ impl SimSource {
     }
 }
 
+/// How a held iPhone or iPad is reached (decisions D1152, D1153).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    Usb,
+    Wifi,
+}
+
+impl Way {
+    pub fn of(link: &transport::Link) -> Way {
+        match link {
+            transport::Link::Usb { .. } => Way::Usb,
+            transport::Link::Network { .. } => Way::Wifi,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Way::Usb => "usb",
+            Way::Wifi => "wifi",
+        }
+    }
+
+    /// From a Mac the runner's traffic over Wi-Fi is plain TCP (D106); the cable, and off a Mac the remote pairing's
+    /// tunnel, are encrypted (D826).
+    pub fn encrypted(self, mac: bool) -> bool {
+        self == Way::Usb || !mac
+    }
+}
+
+/// A device moved between its cable and Wi-Fi is not moved back to the cable within this time of its last move, so a
+/// cable that comes and goes does not move it back and forth (D1153).
+pub const BACK_AFTER: Duration = Duration::from_secs(30);
+/// How often, at most, a device held over Wi-Fi asks usbmuxd whether its cable is back.
+pub const LOOK_EVERY: Duration = Duration::from_secs(5);
+/// How long a device whose cable came off is looked for on the network before its call fails (D1152): a new browse
+/// asks at once and found the device in under 2 s, the old one took up to 45 s (observed 2026-11-12).
+pub const FIND_WITHIN: Duration = Duration::from_secs(10);
+pub const FIND_EVERY: Duration = Duration::from_millis(500);
+
+struct Held {
+    way: Way,
+    since: Instant,
+    looked: Option<Instant>,
+    /// A listing already waited for it on the network since it was last opened.
+    awaited: bool,
+}
+
+/// Which way each iPhone or iPad was last opened, and what that allows (decisions D1152, D1153). Only a device the
+/// person turned Wi-Fi on for (`wifi on`, which remembers it) ever moves; for any other nothing here asks the network
+/// or usbmuxd anything.
+#[derive(Default)]
+pub struct Roam {
+    held: HashMap<String, Held>,
+}
+
+impl Roam {
+    pub fn opened(&mut self, udid: &str, way: Way, now: Instant) {
+        let moved = self.held.get(udid).is_some_and(|h| h.way != way);
+        let since = match (moved, self.held.get(udid)) {
+            (false, Some(h)) => h.since,
+            _ => now,
+        };
+        self.held.insert(
+            udid.to_string(),
+            Held {
+                way,
+                since,
+                looked: None,
+                awaited: false,
+            },
+        );
+    }
+
+    pub fn way(&self, udid: &str) -> Option<Way> {
+        self.held.get(udid).map(|h| h.way)
+    }
+
+    /// Whether a call cut by a lost connection may be carried over the device's other way.
+    pub fn can_move(&self, udid: &str, remembered: bool) -> bool {
+        remembered && self.held.contains_key(udid)
+    }
+
+    /// Whether the device held over its cable is no longer on it; `cabled` is what usbmuxd lists now.
+    pub fn cable_gone(&self, udid: &str, cabled: &[String]) -> bool {
+        self.way(udid) == Some(Way::Usb) && !cabled.iter().any(|c| c == udid)
+    }
+
+    /// The device a listing should wait for on the network: one held over its cable, turned on for Wi-Fi and not in
+    /// `listed`, which the request names or which no listing has waited for since its cable went. Each loss of a
+    /// cable costs a listing that names no device one wait at most.
+    pub fn awaited(
+        &mut self,
+        listed: &[String],
+        remembered: &[String],
+        named: Option<&str>,
+    ) -> Option<String> {
+        let (udid, held) = self.held.iter_mut().find(|(udid, h)| {
+            h.way == Way::Usb
+                && remembered.contains(udid)
+                && !listed.contains(udid)
+                && named.map_or(!h.awaited, |n| n == udid.as_str())
+        })?;
+        held.awaited = true;
+        Some(udid.clone())
+    }
+
+    /// Whether to ask usbmuxd, before a call, if the cable of a device held over Wi-Fi is back: not within
+    /// `BACK_AFTER` of its last move, and at most every `LOOK_EVERY`.
+    pub fn look_for_cable(&mut self, udid: &str, remembered: bool, now: Instant) -> bool {
+        let Some(held) = self.held.get_mut(udid).filter(|h| h.way == Way::Wifi) else {
+            return false;
+        };
+        let rested = now.duration_since(held.since) >= BACK_AFTER;
+        let due = held
+            .looked
+            .is_none_or(|at| now.duration_since(at) >= LOOK_EVERY);
+        if !(remembered && rested && due) {
+            return false;
+        }
+        held.looked = Some(now);
+        true
+    }
+}
+
+/// Lists until `done` says yes or `within` has passed, every `every`; the last listing.
+pub async fn listed_within<T, F, L>(
+    mut list: L,
+    done: impl Fn(&T) -> bool,
+    within: Duration,
+    every: Duration,
+) -> T
+where
+    L: FnMut() -> F,
+    F: Future<Output = T>,
+{
+    let began = Instant::now();
+    loop {
+        let listed = list().await;
+        if done(&listed) || began.elapsed() + every > within {
+            return listed;
+        }
+        tokio::time::sleep(every).await;
+    }
+}
+
 /// Which tier drives a device (decision D145). The runner, where one can be had: it reads a tree in 13 ms, where
 /// a walk of the accessibility service took DIYgod/pinky 0.2 s and more. An iOS 27 device whose runner cannot be
 /// had (no signing team on a Mac, none installed off one) is driven with nothing installed instead of being refused.
@@ -345,6 +492,7 @@ pub struct PhysicalSource {
     attached: Mutex<Option<Listing>>,
     browse: Mutex<Browse>,
     team: OnceLock<String>,
+    roam: std::sync::Mutex<Roam>,
 }
 
 #[derive(Default)]
@@ -375,6 +523,25 @@ impl PhysicalSource {
             attached: Mutex::new(None),
             browse: Mutex::new(Browse::default()),
             team: OnceLock::new(),
+            roam: std::sync::Mutex::default(),
+        }
+    }
+
+    fn roam(&self) -> std::sync::MutexGuard<'_, Roam> {
+        self.roam.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn remembered(&self, udid: &str) -> bool {
+        phonedriver_ios::lan::remembered(&self.home)
+            .iter()
+            .any(|u| u == udid)
+    }
+
+    /// The udids usbmuxd lists on a cable now; nothing at all when it does not answer within a second.
+    async fn on_cable(&self) -> Vec<String> {
+        match tokio::time::timeout(Duration::from_secs(1), transport::cabled()).await {
+            Ok(Ok(cabled)) => cabled.into_iter().map(|a| a.udid).collect(),
+            _ => Vec::new(),
         }
     }
 
@@ -404,7 +571,19 @@ impl PhysicalSource {
         {
             return answer.clone();
         }
-        let answer = self.list_attached().await;
+        let mut answer = self.list_attached().await;
+        if let Ok(list) = &answer {
+            let udids: Vec<String> = list.iter().map(|a| a.udid.clone()).collect();
+            let remembered = phonedriver_ios::lan::remembered(&self.home);
+            let waited = self.roam().awaited(&udids, &remembered, named);
+            if let Some(udid) = waited {
+                let found = |a: &Result<Vec<transport::Attached>, Error>| {
+                    a.as_ref().is_ok_and(|l| l.iter().any(|d| d.udid == udid))
+                };
+                answer =
+                    listed_within(|| self.list_attached(), found, FIND_WITHIN, FIND_EVERY).await;
+            }
+        }
         *cached = Some((Instant::now(), answer.clone()));
         answer
     }
@@ -555,6 +734,70 @@ impl DeviceSource for PhysicalSource {
     }
 
     async fn connect(&self, id: &str) -> Result<Arc<dyn Device>, Error> {
+        let (way, device) = self.open(id).await?;
+        let udid = id.strip_prefix("ios:").unwrap_or(id);
+        self.roam().opened(udid, way, Instant::now());
+        Ok(device)
+    }
+
+    /// The device opened again after its connection went (D1152): for one held over its cable and remembered for
+    /// Wi-Fi the listing is taken again, which waits up to `FIND_WITHIN` for it on the network (`attached`), and it is
+    /// opened there under its own id. Any other device is opened as at first.
+    async fn connect_again(
+        &self,
+        id: &str,
+        display: phonedriver_core::device::DisplayMode,
+    ) -> Result<Arc<dyn Device>, Error> {
+        let udid = id.strip_prefix("ios:").unwrap_or(id);
+        if self.roam().way(udid) == Some(Way::Usb) && self.remembered(udid) {
+            *self.attached.lock().await = None;
+        }
+        self.connect_on(id, display).await
+    }
+
+    fn over(&self, id: &str) -> Option<String> {
+        let udid = id.strip_prefix("ios:")?;
+        let way = self.roam().way(udid)?;
+        self.remembered(udid).then(|| way.name().to_string())
+    }
+
+    async fn can_move(&self, id: &str) -> bool {
+        let udid = id.strip_prefix("ios:").unwrap_or(id);
+        let held = self.roam().way(udid).is_some();
+        held && self.roam().can_move(udid, self.remembered(udid))
+    }
+
+    async fn is_gone(&self, id: &str) -> bool {
+        let udid = id.strip_prefix("ios:").unwrap_or(id);
+        if self.roam().way(udid) != Some(Way::Usb) || !self.remembered(udid) {
+            return false;
+        }
+        let cabled = self.on_cable().await;
+        self.roam().cable_gone(udid, &cabled)
+    }
+
+    fn encrypted(&self, id: &str) -> bool {
+        let udid = id.strip_prefix("ios:").unwrap_or(id);
+        self.roam().way(udid).is_none_or(|w| w.encrypted(XCODE))
+    }
+
+    async fn better(&self, id: &str) -> bool {
+        let udid = id.strip_prefix("ios:").unwrap_or(id);
+        let remembered = self.roam().way(udid) == Some(Way::Wifi) && self.remembered(udid);
+        if !self.roam().look_for_cable(udid, remembered, Instant::now()) {
+            return false;
+        }
+        let back = self.on_cable().await.iter().any(|u| u == udid);
+        if back {
+            *self.attached.lock().await = None;
+        }
+        back
+    }
+}
+
+impl PhysicalSource {
+    /// Opens the device `id` and says which way it was reached.
+    async fn open(&self, id: &str) -> Result<(Way, Arc<dyn Device>), Error> {
         let udid = id.strip_prefix("ios:").unwrap_or(id);
         let (attached, found) = self
             .each_found(Some(udid), |id| !names(id, udid), |_| true)
@@ -564,12 +807,16 @@ impl DeviceSource for PhysicalSource {
             .find(|(w, _)| w.udid == udid)
             .ok_or_else(|| Error::DeviceGone { id: id.to_string() })?;
         let found = found?;
+        let way = Way::of(&attached.link);
         if self.tier(found.tier) == discovery::Tier::CoreDevice {
             let device = CoreDevice::connect(&attached, &found.model).await?;
-            return Ok(Arc::new(match asked_tier() {
-                Some(_) => device,
-                None => device.chosen(),
-            }));
+            return Ok((
+                way,
+                Arc::new(match asked_tier() {
+                    Some(_) => device,
+                    None => device.chosen(),
+                }),
+            ));
         }
         if !XCODE {
             phonedriver_ios::setup::mount_cached(&attached, &self.home).await?;
@@ -588,18 +835,21 @@ impl DeviceSource for PhysicalSource {
             let no_install = tier_of(found.tier, asked_tier().as_deref(), false);
             if none_installed && no_install == discovery::Tier::CoreDevice {
                 let device = CoreDevice::connect(&attached, &found.model).await?;
-                return Ok(Arc::new(match asked_tier() {
-                    Some(_) => device,
-                    None => device.chosen(),
-                }));
+                return Ok((
+                    way,
+                    Arc::new(match asked_tier() {
+                        Some(_) => device,
+                        None => device.chosen(),
+                    }),
+                ));
             }
-            return Ok(Arc::new(started?));
+            return Ok((way, Arc::new(started?)));
         }
         let team = self.team()?;
         let connecting = IosDevice::connect_physical(&attached, &found.model, &team, &self.home);
         let device =
             after_a_second(|| starting_runner(&found.model, &self.home), connecting).await?;
-        Ok(Arc::new(device))
+        Ok((way, Arc::new(device)))
     }
 }
 
@@ -748,5 +998,132 @@ mod tests {
         assert_eq!(kept_simulator(&listing(0), "C"), None);
         assert_eq!(kept_simulator(&listing(3), "B"), None);
         assert_eq!(kept_simulator(&None, "B"), None);
+    }
+
+    #[test]
+    fn only_wifi_from_a_mac_is_unencrypted_and_only_a_held_remembered_device_may_move() {
+        let wifi = transport::Link::Network {
+            addr: "192.168.1.20".parse().unwrap(),
+            scope: None,
+            pairing: None,
+        };
+        assert_eq!(Way::of(&wifi), Way::Wifi);
+        assert_eq!(Way::of(&transport::Link::Usb { mux_id: 3 }), Way::Usb);
+        assert!(Way::Usb.encrypted(true) && Way::Usb.encrypted(false));
+        assert!(!Way::Wifi.encrypted(true), "the runner's port, plain TCP");
+        assert!(Way::Wifi.encrypted(false), "the remote pairing's tunnel");
+        let mut roam = Roam::default();
+        assert!(!roam.can_move("A", true), "never opened");
+        roam.opened("A", Way::Usb, Instant::now());
+        assert!(roam.can_move("A", true));
+        assert!(!roam.can_move("A", false), "not turned on for Wi-Fi");
+        assert!(!roam.cable_gone("A", &ids(&["A"])));
+        assert!(roam.cable_gone("A", &ids(&["B"])));
+        roam.opened("A", Way::Wifi, Instant::now());
+        assert!(!roam.cable_gone("A", &[]), "already off the cable");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_cable_is_looked_for_only_after_a_rest_and_at_most_every_few_seconds() {
+        let mut roam = Roam::default();
+        let began = Instant::now();
+        roam.opened("A", Way::Usb, began);
+        assert!(
+            !roam.look_for_cable("A", true, began + BACK_AFTER),
+            "on the cable"
+        );
+        roam.opened("A", Way::Wifi, began);
+        assert!(!roam.look_for_cable("A", true, began + Duration::from_secs(29)));
+        let rested = began + BACK_AFTER;
+        assert!(roam.look_for_cable("A", true, rested));
+        assert!(!roam.look_for_cable("A", true, rested + Duration::from_secs(4)));
+        assert!(roam.look_for_cable("A", true, rested + LOOK_EVERY));
+        assert!(!roam.look_for_cable("A", false, rested + LOOK_EVERY * 3));
+        roam.opened("A", Way::Wifi, rested + LOOK_EVERY * 4);
+        assert!(
+            roam.look_for_cable("A", true, rested + LOOK_EVERY * 4),
+            "opened again the same way is no move"
+        );
+        roam.opened("A", Way::Usb, rested + LOOK_EVERY * 5);
+        roam.opened("A", Way::Wifi, rested + LOOK_EVERY * 6);
+        assert!(
+            !roam.look_for_cable("A", true, rested + LOOK_EVERY * 7),
+            "moved again: rest"
+        );
+        assert!(
+            !Roam::default().look_for_cable("A", true, rested),
+            "never opened"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_device_is_looked_for_until_it_is_listed_and_no_longer_than_the_bound() {
+        let began = Instant::now();
+        let mut asked = 0;
+        let found = listed_within(
+            || {
+                asked += 1;
+                let now = began.elapsed() >= Duration::from_secs(3);
+                async move { now }
+            },
+            |listed| *listed,
+            FIND_WITHIN,
+            FIND_EVERY,
+        )
+        .await;
+        assert!(found);
+        assert_eq!(asked, 7, "every half second from 0 to 3 s");
+        let began = Instant::now();
+        let never = listed_within(|| async { false }, |l| *l, FIND_WITHIN, FIND_EVERY).await;
+        assert!(!never);
+        assert!(began.elapsed() <= FIND_WITHIN, "{:?}", began.elapsed());
+        assert!(
+            began.elapsed() >= FIND_WITHIN - FIND_EVERY,
+            "{:?}",
+            began.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_listing_waits_for_a_held_wifi_device_whose_cable_went_once_unless_it_names_it() {
+        let mut roam = Roam::default();
+        let now = Instant::now();
+        roam.opened("A", Way::Usb, now);
+        roam.opened("B", Way::Usb, now);
+        let remembered = ids(&["A"]);
+        assert_eq!(
+            roam.awaited(&ids(&["A", "B"]), &remembered, None),
+            None,
+            "both on the cable"
+        );
+        assert_eq!(
+            roam.awaited(&ids(&["A"]), &remembered, None),
+            None,
+            "B is not turned on for Wi-Fi"
+        );
+        assert_eq!(roam.awaited(&[], &remembered, None), Some("A".into()));
+        assert_eq!(
+            roam.awaited(&[], &remembered, None),
+            None,
+            "waited for once"
+        );
+        assert_eq!(
+            roam.awaited(&[], &remembered, Some("A")),
+            Some("A".into()),
+            "a call about it"
+        );
+        assert_eq!(roam.awaited(&[], &remembered, Some("C")), None);
+        roam.opened("A", Way::Wifi, now);
+        assert_eq!(
+            roam.awaited(&[], &remembered, Some("A")),
+            None,
+            "already on Wi-Fi"
+        );
+        roam.opened("A", Way::Usb, now);
+        assert_eq!(
+            roam.awaited(&[], &remembered, None),
+            Some("A".into()),
+            "a new loss"
+        );
     }
 }

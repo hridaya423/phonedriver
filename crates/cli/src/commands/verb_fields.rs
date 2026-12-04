@@ -900,7 +900,7 @@ pub(crate) struct IosVerb {
 pub(crate) struct AssertVerb {
     /// What to hold the screen to, and the text, target or file it takes. `perf` takes limits on the app in front,
     /// all of which must hold: `jank<=P` (percent of the frames that were janky), `slow_ui<=P`, `worst_ms<=N`,
-    /// `mem_mb<=N`; `=` reads as `<=`. Frames are those drawn since the count was last started (`--expect perf`
+    /// `mem_mb<=N`, `cpu<=P` (percent of one core) and, on iOS, `threads<=N`; `=` reads as `<=`. Frames are those drawn since the count was last started (`--expect perf`
     /// on the action before starts it); an emulator's frame times say little about a phone's. `storage` takes
     /// `clean`, `max-added=N` or `no-secrets`, against the session's `storage --begin`.
     pub(crate) args: Vec<String>,

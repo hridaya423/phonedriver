@@ -46,6 +46,11 @@ pub struct Reading {
     /// Why this device gives no power figure for an app, where it gives none.
     pub power_unread: Option<&'static str>,
     pub emulator: bool,
+    /// The app's memory now, in kilobytes, where the device counts by process (decision D1151).
+    pub memory_kb: Option<u64>,
+    /// Bytes the app's processes have read from and written to storage since they began, where the device says.
+    pub disk_read: Option<u64>,
+    pub disk_written: Option<u64>,
 }
 
 /// How a window began.
@@ -73,6 +78,11 @@ pub struct Report {
     /// A phone that charged for the whole window: its battery statistics counted nothing.
     pub on_charge: bool,
     pub emulator: bool,
+    /// What the app's memory grew by over the window, in kilobytes; and what its processes read and wrote, in bytes.
+    /// Each only when the same process was counted at both ends (decision D1151).
+    pub memory_growth_kb: Option<i64>,
+    pub disk_read: Option<u64>,
+    pub disk_written: Option<u64>,
 }
 
 /// A lock's time in the window: what its held time grew by since the first reading, or, for one taken inside the
@@ -101,6 +111,12 @@ pub fn report(app: &str, window: Window, before: &Reading, after: &Reading) -> R
         .zip(before.cpu_ms)
         .map(|(a, b)| a.saturating_sub(b))
         .filter(|_| !on_charge);
+    let same = match (before.counted, after.counted) {
+        (Counted::Process(Some(was)), Counted::Process(Some(is))) => was == is,
+        (Counted::User(was), Counted::User(is)) => was == is,
+        _ => false,
+    };
+    let grew = |a: Option<u64>, b: Option<u64>| a.zip(b).filter(|_| same);
     let (cpu_ms, cpu_unread) = match (before.counted, after.counted) {
         (Counted::Process(_), Counted::Process(None)) => (
             None,
@@ -136,6 +152,20 @@ pub fn report(app: &str, window: Window, before: &Reading, after: &Reading) -> R
         },
         on_charge,
         emulator: after.emulator,
+        memory_growth_kb: grew(before.memory_kb, after.memory_kb).map(|(a, b)| {
+            i64::try_from(b).unwrap_or(i64::MAX) - i64::try_from(a).unwrap_or(i64::MAX)
+        }),
+        disk_read: grew(before.disk_read, after.disk_read).map(|(a, b)| b.saturating_sub(a)),
+        disk_written: grew(before.disk_written, after.disk_written)
+            .map(|(a, b)| b.saturating_sub(a)),
+    }
+}
+
+fn bytes(n: u64) -> String {
+    match n {
+        0..=1_023 => format!("{n} B"),
+        1_024..=1_048_575 => format!("{} KB", n / 1_024),
+        _ => format!("{:.1} MB", n as f64 / 1_048_576.0),
     }
 }
 
@@ -172,6 +202,20 @@ impl Report {
             parts.push(format!("cpu {:.1} s", ms as f64 / 1000.0));
         }
         parts.extend(self.cpu_unread.map(str::to_string));
+        if let Some(kb) = self.memory_growth_kb {
+            parts.push(format!(
+                "memory {:+} MB",
+                (kb as f64 / 1024.0).round() as i64
+            ));
+        }
+        match (self.disk_read, self.disk_written) {
+            (Some(r), Some(w)) => {
+                parts.push(format!("disk read {}, written {}", bytes(r), bytes(w)))
+            }
+            (Some(r), None) => parts.push(format!("disk read {}", bytes(r))),
+            (None, Some(w)) => parts.push(format!("disk written {}", bytes(w))),
+            (None, None) => {}
+        }
         match (self.power_mah, self.emulator) {
             (Some(mah), _) if self.seconds > 0.0 => parts.push(format!(
                 "{mah:.2} mAh ({:.2} mAh/min)",
@@ -210,6 +254,20 @@ impl Report {
         });
         if self.locks_unread.is_some() {
             v["wake_locks"] = Value::Null;
+        }
+        if let Some(ms) = self.cpu_ms.filter(|_| self.seconds > 0.0) {
+            v["cpu_percent"] = json!((ms as f64 / (self.seconds * 10.0) * 10.0).round() / 10.0);
+        }
+        for (key, n) in [
+            ("disk_read", self.disk_read),
+            ("disk_written", self.disk_written),
+        ] {
+            if let Some(n) = n {
+                v[key] = json!(n);
+            }
+        }
+        if let Some(kb) = self.memory_growth_kb {
+            v["memory_growth_kb"] = json!(kb);
         }
         for (key, why) in [
             ("cpu_unread", self.cpu_unread),
@@ -365,6 +423,56 @@ mod tests {
             Some(300),
             "a process that began in the window spent all its time in it"
         );
+    }
+
+    #[test]
+    fn an_iphones_window_gives_memory_growth_disk_bytes_and_a_cpu_rate_of_the_same_process() {
+        let at = |up_ms: u64, pid, cpu_ms, kb, read, written| Reading {
+            memory_kb: Some(kb),
+            disk_read: Some(read),
+            disk_written: Some(written),
+            ..by_process(up_ms, pid, Some(cpu_ms))
+        };
+        let a = at(0, Some(7), 1_000, 40_960, 1_000, 0);
+        let b = at(20_000, Some(7), 6_000, 53_248, 2_098_152, 307_200);
+        let r = report("dev.x", Window::SinceBaseline, &a, &b);
+        assert_eq!(
+            (r.memory_growth_kb, r.disk_read, r.disk_written),
+            (Some(12_288), Some(2_097_152), Some(307_200))
+        );
+        assert_eq!(
+            r.line(),
+            "dev.x over 20 s since the baseline: cpu 5.0 s, memory +12 MB, disk read 2.0 MB, written 300 KB, no power figure is read, this system has no wake locks"
+        );
+        let v = r.to_value();
+        assert_eq!(v["cpu_percent"], 25.0, "5 s of cpu in 20 s");
+        assert_eq!(
+            (v["disk_read"].clone(), v["memory_growth_kb"].clone()),
+            (json!(2_097_152), json!(12_288))
+        );
+        let restarted = report(
+            "dev.x",
+            Window::SinceBaseline,
+            &a,
+            &at(20_000, Some(8), 10, 9, 9, 9),
+        );
+        assert_eq!(
+            (
+                restarted.memory_growth_kb,
+                restarted.disk_read,
+                restarted.disk_written
+            ),
+            (None, None, None),
+            "a new process's counters began at zero"
+        );
+        let shrank = report(
+            "dev.x",
+            Window::Background,
+            &a,
+            &at(1_000, Some(7), 1_000, 20_480, 1_000, 0),
+        );
+        assert_eq!(shrank.memory_growth_kb, Some(-20_480));
+        assert!(shrank.line().contains("memory -20 MB"), "{}", shrank.line());
     }
 
     #[test]

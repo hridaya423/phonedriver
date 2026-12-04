@@ -12,6 +12,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **`store-shots` takes the Android sizes on a farm host's emulator** (D1130): it refused them with `this device is an iPhone or iPad`.
 - **`env` pins `time`, `battery` and `wifi`** (D1135), on an Android emulator and the iOS Simulator, and `env restore` puts each back. On the Simulator they change only the status bar.
 - **`dev` hot reloads Flutter and React Native** (D1136): a Dart or JavaScript change goes through `flutter run`'s VM service (`--vm-service`) or Metro, and a native change is built.
+- **An iPhone turned on for Wi-Fi keeps its session when the cable comes out** (D1152, D1153): the call the cable cut runs again over Wi-Fi when it can, the reply says `moved from usb to wifi`, and the phone moves back to the cable before a later call. A call with `--secret` text is refused rather than carried onto Wi-Fi from a Mac. Proven against fakes; no iPhone was unplugged for it.
+- **`perf` on an iPhone reads the CPU share, the threads and the screen's frame rate; `assert perf` takes `cpu<=P` and `threads<=N`** (D1150). A Simulator gives the CPU share too.
+- **`drain` on iOS gives memory growth and, on an iPhone, disk bytes read and written** (D1151); `--json` gives `cpu_percent` on every platform.
 - **A click on a notification focuses the Simulator or emulator, or opens the live page** (D1137) where the system's tools allow; the live page's address is kept for it only with `live --notify-link`.
 
 ## 0.2.0
