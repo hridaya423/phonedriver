@@ -9924,3 +9924,17 @@ Mac mini (slug `w4a`): `--test all -- scenes:: matrix_conditions:: sensors:: and
 **Whole runs.** win-pc: `cargo clippy --locked --workspace --all-targets -- -D warnings` clean; `-p phonedriver --no-default-features` clean after gating `forks::android_serials` on the `android` feature (it failed first: dead code); `cargo test --locked --no-fail-fast -p phonedriver -p phonedriver-core -p phonedriver-android`: lib 442 (1 ignored), all 1737 (68 ignored), android 260 + 29, core 485 + 7, 0 failed; `node packaging/sdk/generate.mjs --check` exit 0; `cargo fmt --all --check` clean. Mac mini: `--test all -- scenes:: matrix_conditions:: sensors:: android_forks:: fork:: sources:: replay::` 133 passed (the Unix-only rollback test among them), `-p phonedriver --lib` 450, `-p phonedriver-android --lib` 265, `-p phonedriver-core --lib` 485, workspace clippy clean (it first failed: `unsafe` outside an `#[allow(unsafe_code)]` helper, now `kill_group`); `~/pd-v2/w4a/target` removed (5.6 GB free).
 
 **Not covered.** No test makes a step of a block crash: the block uses the same `keeping_crash` and `crash_stopped` as a single step, which the existing crash tests cover. The 300 s boot deadline and the process-tree kill were not seen live. The Ctrl-C cleanup of a matrix network is proven by closing a client connection in a test, not by a live Ctrl-C. No physical device was touched.
+
+## 2026-12-04: Final merged v0.2.0 verification (HEAD `ce6fb967`)
+
+All Wave 1, Wave 2A/2B, Wave 3A–3D, and Wave 4A–4D branches are merged into `v0.2.0`.
+
+**Cross-wave audit & fixes (`ce6fb967`):**
+- Forwarded `DeviceInput::text_runs_for` (Wave 4D) through `Stoppable` and `ScopedDevice` so Simulator HID whole-text gating reaches `IosDevice` through the daemon; updated wrapper completeness count `107 -> 108`.
+- Kept `matrix::holds_secret` scoped to secret fields so `check_personas` (Wave 3A) allows `set --persona` steps with persona blanks; checked batch persona steps directly in `Call::holds_secret` for D826 (Wave 4C).
+- Consolidated all Wave 3B–3D and Wave 4A–4D entries from `## Unreleased` into `## 0.2.0` in `CHANGELOG.md` and aligned D826 wording in `docs/reference.md` and `docs/decisions.md`.
+
+**Final combined verification on `ce6fb967`:**
+- **Local MacBook (no local `target/`, unstaged `design/build/*` preserved):** `cargo fmt --all --check` clean; `SKILL.md` byte-identical to `packaging/plugin/skills/phonedriver/SKILL.md`; `./android-agent/test.sh` (`ok ControllerSlotTest`, `ok: 3788 patches rebuilt`); `packaging/test` 18/18 passed; `packaging/npm` 8/8 passed; `packaging/sdk/test/check-tools.test.mjs` 5/5 passed; `packaging/sdk-py` pytest 194/194 passed.
+- **win-pc (`v020`):** `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo clippy --workspace --no-default-features -- -D warnings` clean; `cargo test --workspace` **3,465 passed, 0 failed** (`phonedriver` lib 447 + `--test all` 1,747, `phonedriver-android` 260 + 29, `phonedriver-bench` 10, `phonedriver-core` 487 + 7, `phonedriver-ios` 392 + 9, `phonedriver-video` 35 + 42); `cargo build -p phonedriver --bin phonedriver && node packaging/sdk/generate.mjs --check --bin target/debug/phonedriver.exe` exit 0.
+- **mac-mini (`v020`, `target/` removed after run):** `cargo clippy --workspace --all-targets -- -D warnings` clean; `phonedriver-android` 265 + 33, `phonedriver-core` 487 + 7, `phonedriver-ios` 428 + 9, `phonedriver-video` 39 + 43, `phonedriver --lib` 455, `ios_roaming` 9/9, `secret_property` 5/5, `guard_property` 17/17 (**1,797 passed, 0 failed**).
