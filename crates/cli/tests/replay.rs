@@ -4010,11 +4010,7 @@ async fn chaos_kill_on_an_emulator_ends_the_process_in_the_background_and_brings
             .unwrap_or_else(|| panic!("no {part}: {}", sent[0]))
     };
     assert!(at("KEYCODE_HOME") < at("am kill $P"), "{}", sent[0]);
-    assert!(
-        at("am kill $P") < at("android.intent.category.LAUNCHER"),
-        "{}",
-        sent[0]
-    );
+    assert!(at("am kill $P") < at("am start -W "), "{}", sent[0]);
     assert!(
         !sent[0].contains("force-stop"),
         "a force stop drops the saved state: {}",

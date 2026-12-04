@@ -44,8 +44,19 @@ impl Actor {
             return Ok(kept(began));
         }
         let app = self.named_or_front(s, p.app, Op::Storage).await?;
-        if p.begin && p.if_none && s.storage.as_ref().is_some_and(|(began, _)| *began == app.0) {
-            return Ok(kept(&app.0));
+        if p.begin
+            && p.if_none
+            && let Some((began, _)) = &s.storage
+        {
+            if *began == app.0 {
+                return Ok(kept(&app.0));
+            }
+            return Err(Error::Refused {
+                detail: format!(
+                    "the session already holds a storage baseline for {began}, not {}: finish that check or run `storage {} --begin` first",
+                    app.0, app.0
+                ),
+            });
         }
         let device = self.device()?;
         let now = device.storage(&app).await?;

@@ -91,7 +91,9 @@ pub fn spends_or_deletes(described: &str) -> bool {
 }
 
 /// The API 37 emulator answers `mCurrentFocus=null` with an app in front, so the focused app's record is read.
-const FOREGROUND: &str = "P=$(dumpsys window | grep -m1 'mFocusedApp=ActivityRecord' | sed 's/.* \\([^ /]*\\)\\/.*/\\1/')";
+/// Matching `mFocusedApp=.*ActivityRecord` works on both Android 11+ (`mFocusedApp=ActivityRecord{...}`) and API 29
+/// and older (`mFocusedApp=AppWindowToken{... ActivityRecord{...}}`).
+const FOREGROUND: &str = "P=$(dumpsys window | grep -m1 'mFocusedApp=.*ActivityRecord' | sed 's/.* \\([^ /]*\\)\\/.*/\\1/')";
 
 /// Two interruptions close together share one record of what the device was, written by the first and taken by
 /// whichever restore runs first, so a restore never writes back what an earlier interruption had set. Each restore
@@ -113,12 +115,14 @@ fn command(kind: &str) -> String {
             "B='{ROTATION_BACK}'; [ -f {ROTATION} ] || settings get system accelerometer_rotation > {ROTATION}; nohup sh -c \"sleep 5; $B\" >/dev/null 2>&1 & settings put system accelerometer_rotation 0; settings put system user_rotation 1; sleep 3; eval \"$B\""
         ),
         "background" => format!(
-            "{FOREGROUND}; input keyevent KEYCODE_HOME; sleep 3; monkey -p $P -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1"
+            "{FOREGROUND}; if [ -z \"$P\" ]; then echo '{SKIPPED}no app in front'; exit 0; fi; input keyevent KEYCODE_HOME; sleep 3; monkey -p $P -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1"
         ),
-        "memory" => format!("{FOREGROUND}; am send-trim-memory $P RUNNING_CRITICAL"),
+        "memory" => format!(
+            "{FOREGROUND}; if [ -z \"$P\" ]; then echo '{SKIPPED}no app in front'; exit 0; fi; am send-trim-memory $P RUNNING_CRITICAL"
+        ),
         "notification" => format!("cmd notification post -t Chaos chaos '{NOTIFICATION}'"),
         "kill" => format!(
-            "{FOREGROUND}; H=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1 | cut -d/ -f1); B=$(pidof $P); if [ -z \"$B\" ] || [ \"$P\" = \"$H\" ]; then echo '{SKIPPED}no app process in front'; exit 0; fi; input keyevent KEYCODE_HOME; sleep 2; am kill $P; sleep 1; A=$(pidof $P); C=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $P | tail -n 1); am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n $C >/dev/null 2>&1; if [ \"$A\" = \"$B\" ]; then echo \"{SKIPPED}$P would not die in the background\"; fi; true"
+            "{FOREGROUND}; H=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1 | cut -d/ -f1); B=$(pidof $P); if [ -z \"$B\" ] || [ \"$P\" = \"$H\" ]; then echo '{SKIPPED}no app process in front'; exit 0; fi; C=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $P | tail -n 1); case \"$C\" in */*) ;; *) echo \"{SKIPPED}$P has no launcher activity\"; exit 0 ;; esac; input keyevent KEYCODE_HOME; sleep 2; am kill $P; sleep 1; A=$(pidof $P); am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n $C >/dev/null 2>&1; if [ \"$A\" = \"$B\" ]; then echo \"{SKIPPED}$P would not die in the background\"; fi; true"
         ),
         _ => format!(
             "[ x$(settings get global airplane_mode_on) = x1 ] && exit 0; B='{NETWORK_BACK}'; [ -f {NETWORK} ] || echo $(settings get global wifi_on) $(settings get global mobile_data) > {NETWORK}; nohup sh -c \"sleep 6; $B\" >/dev/null 2>&1 & svc wifi disable; svc data disable; sleep 3; eval \"$B\"; true"
@@ -322,8 +326,13 @@ mod tests {
     fn a_kill_leaves_the_app_in_the_background_first_and_never_force_stops_it() {
         let kill = command("kill");
         let at = |part: &str| kill.find(part).expect(part);
+        assert!(
+            at(
+                "resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $P"
+            ) < at("KEYCODE_HOME"),
+            "launcher target is checked before going home: {kill}"
+        );
         assert!(at("KEYCODE_HOME") < at("am kill $P"), "{kill}");
-        assert!(at("am kill $P") < at("category.LAUNCHER"), "{kill}");
         assert!(
             at("am kill $P") < at("am start -W "),
             "the cold start is waited for: {kill}"
@@ -335,9 +344,10 @@ mod tests {
     fn the_app_in_front_is_read_from_the_focused_activity() {
         for kind in ["background", "memory", "kill"] {
             assert!(
-                command(kind).contains("mFocusedApp=ActivityRecord"),
+                command(kind).contains("mFocusedApp=.*ActivityRecord"),
                 "{kind}"
             );
+            assert!(command(kind).contains(SKIPPED), "{kind}");
         }
     }
 
