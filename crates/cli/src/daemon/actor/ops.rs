@@ -434,7 +434,10 @@ impl Actor {
     /// release says so, and a later `record stop` answers with the same file (decision D523).
     pub(super) async fn end_recording_for_release(&mut self) -> Option<Value> {
         let taping = self.recording.take()?;
-        let device = self.device().ok()?;
+        let Ok(device) = self.device() else {
+            self.tape.lock().unwrap_or_else(|e| e.into_inner()).take();
+            return None;
+        };
         let ended = self.finish_recording(&*device, taping).await.ok()?;
         self.ended_by_release = Some(ended.clone());
         Some(ended)

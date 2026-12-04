@@ -261,10 +261,15 @@ impl<'a> Pictures<'a> {
     }
 
     fn next(&mut self) -> io::Result<Option<(u64, Frame)>> {
+        const MAX_REORDER: usize = 16;
         while let Some(&due) = self.times.get(self.given) {
             if let Some(i) = self.decoded.iter().position(|(at, _)| *at == due) {
                 self.given += 1;
                 return Ok(Some(self.decoded.swap_remove(i)));
+            }
+            if self.decoded.len() >= MAX_REORDER {
+                self.given += 1;
+                continue;
             }
             let Some(sample) = self.movie.samples.get(self.read) else {
                 self.given += 1;
@@ -389,8 +394,12 @@ fn parse(moov: &[u8]) -> Option<Movie> {
     }
     let colour = child(entry, b"colr").map(<[u8]>::to_vec);
 
+    const MAX_SAMPLES: usize = 1_000_000;
     let stsz = child(stbl, b"stsz")?;
     let (each, count) = (be32(stsz, 4)?, be32(stsz, 8)? as usize);
+    if count > MAX_SAMPLES {
+        return None;
+    }
     let mut sizes = Vec::new();
     for i in 0..count {
         sizes.push(match each {
