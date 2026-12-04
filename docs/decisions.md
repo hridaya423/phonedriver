@@ -10839,3 +10839,39 @@ Each video unit was base64-encoded into a JSON line on the daemon's socket, then
 **Choice.** When `git ls-files` fails (not a work tree, or no git), `dev`'s build mode lists the folder itself: entries in name order, hidden entries and `target`, `node_modules`, `build`, `DerivedData` and `dist` left out, at most 20,000 files. On Unix, `daemon stop` waits for the pid with `kill(pid, 0)` (alive when it succeeds or fails with `EPERM`, gone with `ESRCH`) instead of starting `kill -0` every 20 ms.
 
 **Why.** `dev -- <build>` refused to run in a project that was not a git checkout, and the stop loop started up to 250 processes.
+
+## D1130. `store-shots run --on` shares the sizes and languages between devices (2026-12-04, amends D471)
+
+**Choice.** `--on a,b,c` gives one queue of size and language combinations to the listed devices. Each takes the next one it can when it is free, pins it, replays, takes the pictures and puts itself back. An Android size goes to an Android device. An Apple size goes to a device whose screen has that many pixels (read once, before the first combination) when one is listed, and else to any iPhone or iPad, as one device does. A name that resolves to a device listed already, a size no listed device takes and a device that takes no size are refused before anything is pinned. `--on` with one name is `--device` with it.
+
+**A combination a device cannot pin goes to another.** With one queue, a device that cannot pin (a physical phone, a device another session holds, one that went away) fails at once and would take most of the queue with it: `on_devices::store_shots_on_gives_what_a_device_cannot_pin_to_one_that_can` lists a phone first. Nothing of such a combination has run, so it is offered to each other device that takes its size, once each. A replay that fails is the run's own answer and is not taken again.
+
+**The manifest.** For one device and for several, `manifest.json` lists the pictures by size, language and name, and what failed under `failures` (size, language, device, why). With several devices `devices` lists their ids in the order of `--on`; which device took a picture is not written, since it depends on which was free.
+
+**Found.** A device of a farm host is named `host/android:...`, and `store-shots` read the platform from the start of that name: it refused every Android size on a host's emulator (`farm::store_shots_on_a_hosts_android_emulator_takes_the_android_sizes`, red with the old line). The platform is now read after the host.
+
+**Limits.** Devices of one system and size can still draw a screen differently, and the manifest does not say which one drew a picture. Proven with fake devices; not run on two real emulators or Simulators.
+
+## D1131. Each device of `--on` has a session of its own (2026-12-04)
+
+**Choice.** For `store-shots` and `diff-builds`, `--on` with two names or more works each device over its own connection, under the session `<caller's>:on:<device id>`. The name is the same on every run, so a run after a killed one is not refused by its lease. The caller's standing orders (`expect`) are set on it. A lease the caller's own session holds on a listed device is given up first: `store-shots mark` and `save` leave one, and the worker session would be refused for it. Each worker releases its device at the end, so the caller's next command is not refused for 30 s. Another session's lease still refuses the device.
+
+**Rejected.** The caller's session for every device, as `matrix --on` does: a session's refs, diff baselines and journal are one, and two replays at once would write them. `--share`, which would also pass another agent's lease.
+
+**Limits.** Giving up the caller's lease on a listed device also ends a recording the caller's session has running on it, as `release` does. A replay on a worker session is not in the caller's journal.
+
+## D1132. `diff-builds --on` keeps each pair on one device (2026-12-04, amends D607)
+
+**Choice.** Pair `n` of `--runs`, the old build and then the new, runs whole on device `n` of `--on`, counted round; the devices work at once. The report pairs the runs by number as before, so each comparison is made on one device, and every device gives both builds the same number of runs: the medians of the times and of the memory hold the same mix for both. `report.json` adds `devices`, one id for each pair. If a device cannot go on, the others stop after the replay in hand, every device gets its animations back, the error names the device and no report is written. When an emulator's animations cannot be turned off, they are left on for all and no time on the UI thread is judged.
+
+**Rejected.** The old build on one device and the new on the other, swapped each round. It halves the time for an odd number of runs too, but every comparison is then between two devices: with 3 runs one build has two runs on a device where the other has one, so a device that uses more memory reads as the new build growing, and a picture left out as another screen (D661) can leave only pairs that differ by the device.
+
+**Limits.** With 2 devices and 3 runs one device makes two pairs: the time is two pairs', not one and a half. A device beyond the number of runs has nothing to do, and a `note:` line says so. Proven with fake devices; not run on two real emulators or Simulators, so no time saved on one is claimed.
+
+## D1133. The devices of `diff-builds --on` are alike (2026-12-04)
+
+**Choice.** Before anything is installed, each device's system version (as `devices` names it) and the pixel size of its screenshot are read; platform, system and size have to be one, or the command is refused with both devices' values.
+
+**Why.** The runs of one build are compared with each other to tell what moves by itself (D609). Across two sizes nothing can be compared, so nothing is masked; across two systems whose text is drawn differently, whole screens read as moving, and a real change under them is not reported.
+
+**Limits.** A theme, language or font scale that differs between two devices of one system and size is not read, and widens what is masked.

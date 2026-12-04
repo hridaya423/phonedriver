@@ -1145,6 +1145,9 @@ impl Actor {
         })?;
         live.ledger_key
             .get_or_try_init(|| async {
+                if !self.physical() {
+                    return Ok(self.id.clone());
+                }
                 Ok(match device.hardware_serial().await? {
                     Some(serial) => format!("android:{serial}"),
                     None => self.id.clone(),

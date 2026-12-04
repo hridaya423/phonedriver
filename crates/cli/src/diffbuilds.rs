@@ -1,20 +1,23 @@
 //! `diff-builds` (decisions D607 to D614): one saved run on an old and a new build of an app, in turns on one
-//! device, and what differed between them: what each screen says, its pixels, the time each step took to settle, the
-//! app's memory at the end and the audit's findings.
+//! device or on several at once (decisions D1132 and D1133), and what differed between them: what each screen says,
+//! its pixels, the time each step took to settle, the app's memory at the end and the audit's findings.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use phonedriver_core::builds::{self, Item, Wording};
 use phonedriver_core::contrast::Pixels;
+use phonedriver_core::device::png_size;
 use phonedriver_core::geometry::Rect;
 use phonedriver_core::render::plural;
 use serde_json::{Value, json};
 
 use crate::client::{Client, Failure};
-use crate::commands::{Replay, decode, masked, put_back_after_a_run, with_env_lines};
+use crate::commands::{Replay, decode, masked, of_a_host, put_back_after_a_run};
 use crate::compare::Picture;
+use crate::fanout::{self, Listed, Worker};
 use crate::wire::{Observation, ScreenshotResult};
 
 pub struct Args {
@@ -22,6 +25,7 @@ pub struct Args {
     pub old: PathBuf,
     pub new: PathBuf,
     pub runs: u32,
+    pub on: Vec<String>,
     pub out: Option<PathBuf>,
     pub vars: Vec<(String, String)>,
 }
@@ -569,11 +573,20 @@ fn launched(run: &Replay) -> Result<String, Failure> {
     }
 }
 
-struct Build<'a> {
+struct Build {
     name: &'static str,
-    path: &'a Path,
+    path: PathBuf,
     version: String,
     runs: Vec<Run>,
+}
+
+fn both(args: &Args) -> [Build; 2] {
+    [("old", &args.old), ("new", &args.new)].map(|(name, path)| Build {
+        name,
+        path: path.clone(),
+        version: String::new(),
+        runs: Vec::new(),
+    })
 }
 
 /// Removes the app, installs `build` and replays the file once, reading each step's screen. With `timed`, each action
@@ -583,7 +596,7 @@ async fn once(
     with: &(dyn Fn(Value) -> Value + Sync),
     args: &Args,
     app: &mut String,
-    build: &mut Build<'_>,
+    build: &mut Build,
     timed: bool,
 ) -> Result<(), Failure> {
     let listed = client.call("apps", with(json!({}))).await?;
@@ -595,7 +608,7 @@ async fn once(
             .call("app", with(json!({"action": "uninstall", "app": app})))
             .await?;
     }
-    let path = std::path::absolute(build.path)
+    let path = std::path::absolute(&build.path)
         .map_err(|e| refused(format!("cannot read {}: {e}", build.path.display())))?;
     let installed = client
         .call("app", with(json!({"action": "install", "path": path})))
@@ -653,6 +666,315 @@ async fn once(
         .and_then(|r| r["kb"].as_u64());
     build.runs.push(run);
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn turns(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+    args: &Args,
+    app: &mut String,
+    builds: &mut [Build; 2],
+    rounds: &[u32],
+    timed: bool,
+    failed: &AtomicBool,
+) -> Result<(), Failure> {
+    for n in rounds {
+        for build in builds.iter_mut() {
+            if failed.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            crate::client::doing(format!(
+                "run {n} of {}, the {} build",
+                args.runs, build.name
+            ));
+            once(client, with, args, app, build, timed).await?;
+        }
+    }
+    Ok(())
+}
+
+fn on_an_emulator(id: &str) -> bool {
+    fanout::local(id).starts_with("android:emulator-")
+}
+
+fn a_phone(id: &str) -> bool {
+    let id = fanout::local(id);
+    id.starts_with("ios:")
+        || id
+            .strip_prefix("android:")
+            .is_some_and(|serial| !serial.starts_with("emulator-"))
+}
+
+// Observed on the API 37 emulator: with animations on, the renderer holds the UI thread at every frame, and a
+// 150 ms sleep in a click handler was lost in it.
+async fn hold_still(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+) -> Result<(), Failure> {
+    client
+        .call(
+            "env",
+            with(json!({"action": "set", "values": {"animations": "off"}, "scoped": true})),
+        )
+        .await
+        .map(|_| ())
+}
+
+struct Made {
+    builds: [Build; 2],
+    timed: bool,
+    lines: Vec<String>,
+}
+
+async fn on_one(
+    client: &mut Client,
+    with: &(dyn Fn(Value) -> Value + Sync),
+    args: &Args,
+    app: &mut String,
+    id: &str,
+) -> Result<Made, Failure> {
+    let mut builds = both(args);
+    let still = match on_an_emulator(id) {
+        false => None,
+        true => Some(hold_still(client, with).await),
+    };
+    let timed = matches!(still, Some(Ok(())));
+    let rounds: Vec<u32> = (1..=args.runs).collect();
+    let never = AtomicBool::new(false);
+    let ran = turns(client, with, args, app, &mut builds, &rounds, timed, &never).await;
+    let back = match timed {
+        true => Some(put_back_after_a_run(client, with).await),
+        false => None,
+    };
+    if let Err(failure) = ran {
+        return Err(match back {
+            Some(Ok(line) | Err(line)) => adding(failure, &line),
+            None => failure,
+        });
+    }
+    let lines = match (still, back) {
+        (Some(Err(why)), _) => vec![format!(
+            "note: animations could not be turned off, so how long the UI thread was held up is not judged: {}",
+            why.message()
+        )],
+        (_, Some(Err(left))) => vec![left],
+        _ => Vec::new(),
+    };
+    Ok(Made {
+        builds,
+        timed,
+        lines,
+    })
+}
+
+/// The devices have to take the same pictures: the runs of one build are compared across them to tell what moves by
+/// itself.
+async fn alike(main: &mut Client, workers: &mut [Worker]) -> Result<(), Failure> {
+    let listed = main.call("devices", json!({})).await?;
+    let mut seen: Vec<(String, String)> = Vec::new();
+    for worker in workers {
+        let os = listed
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|d| d["id"] == worker.device.id)
+            .and_then(|d| d["os"].as_str())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                refused(format!(
+                    "{} did not report its OS version, so `--on` cannot verify it is alike",
+                    worker.device.id
+                ))
+            })?
+            .to_string();
+        let with = worker.with();
+        let shot = worker
+            .client
+            .call("screenshot", with(json!({"inline": true, "pixels": true})))
+            .await?;
+        let (w, h) = shot["data_b64"]
+            .as_str()
+            .and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok())
+            .and_then(|png| png_size(&png))
+            .ok_or_else(|| refused(format!("{} gave no picture", worker.device.id)))?;
+        let kind = match worker.device.local().split_once(':') {
+            Some((kind, _)) => kind.to_string(),
+            None => String::new(),
+        };
+        seen.push((
+            format!("{kind} {os} {w}x{h}"),
+            format!("{} is {os} at {w}x{h}", worker.device.id),
+        ));
+    }
+    let Some((first, said)) = seen.first() else {
+        return Ok(());
+    };
+    match seen.iter().find(|(kind, _)| kind != first) {
+        Some((_, other)) => Err(refused(format!(
+            "diff-builds compares screens across the devices of `--on`, so they have to be alike: {said}, {other}"
+        ))),
+        None => Ok(()),
+    }
+}
+
+struct Share {
+    worker: Worker,
+    builds: [Build; 2],
+    ran: Result<(), Failure>,
+    left: Option<String>,
+}
+
+/// Pair `n` runs whole on device `n - 1` modulo the number of devices, so each comparison of the old build with the
+/// new is made on one device, and every device gives both builds the same number of runs.
+async fn on_several(
+    main: &mut Client,
+    args: Arc<Args>,
+    app: &str,
+    devices: &[Listed],
+) -> Result<Made, Failure> {
+    let used = devices.len().min(args.runs as usize);
+    let mut workers = fanout::open(main, &devices[..used]).await?;
+    if let Err(failure) = alike(main, &mut workers).await {
+        fanout::release(&mut workers).await;
+        return Err(failure);
+    }
+    let mut lines = Vec::new();
+    let mut pinned = Vec::new();
+    for worker in &mut workers {
+        if !on_an_emulator(&worker.device.id) {
+            continue;
+        }
+        let with = worker.with();
+        match hold_still(&mut worker.client, &with).await {
+            Ok(()) => pinned.push(worker.device.id.clone()),
+            Err(why) => lines.push(format!(
+                "note: animations could not be turned off on {}, so how long the UI thread was held up is not judged: {}",
+                worker.device.id,
+                why.message()
+            )),
+        }
+    }
+    let timed = !pinned.is_empty() && pinned.len() == workers.len();
+    if !timed {
+        for worker in &mut workers {
+            if pinned.contains(&worker.device.id) {
+                let with = worker.with();
+                if let Err(left) = put_back_after_a_run(&mut worker.client, &with).await {
+                    lines.push(format!("{}: {left}", worker.device.id));
+                }
+            }
+        }
+    }
+    let failed = Arc::new(AtomicBool::new(false));
+    let count = workers.len();
+    let mut set = tokio::task::JoinSet::new();
+    for (index, mut worker) in workers.into_iter().enumerate() {
+        let (args, failed, mut app) = (args.clone(), failed.clone(), app.to_string());
+        let rounds: Vec<u32> = (1..=args.runs)
+            .filter(|n| (*n as usize - 1) % count == index)
+            .collect();
+        set.spawn(async move {
+            let with = worker.with();
+            let mut builds = both(&args);
+            let ran = turns(
+                &mut worker.client,
+                &with,
+                &args,
+                &mut app,
+                &mut builds,
+                &rounds,
+                timed,
+                &failed,
+            )
+            .await;
+            if ran.is_err() {
+                failed.store(true, Ordering::SeqCst);
+            }
+            let left = match timed {
+                true => put_back_after_a_run(&mut worker.client, &with).await.err(),
+                false => None,
+            };
+            worker.release().await;
+            let share = Share {
+                worker,
+                builds,
+                ran,
+                left,
+            };
+            (index, share)
+        });
+    }
+    let mut shares = Vec::new();
+    let mut stopped = None;
+    while let Some(joined) = set.join_next().await {
+        match joined {
+            Ok(share) => shares.push(share),
+            Err(e) => {
+                failed.store(true, Ordering::SeqCst);
+                stopped = Some(refused(format!("a device's run stopped: {e}")));
+            }
+        }
+    }
+    shares.sort_by_key(|(index, _)| *index);
+    let mut shares: Vec<Share> = shares.into_iter().map(|(_, share)| share).collect();
+    let left: Vec<String> = shares
+        .iter()
+        .filter_map(|s| Some(format!("{}: {}", s.worker.device.id, s.left.as_ref()?)))
+        .collect();
+    let mut errors = Vec::new();
+    for share in &mut shares {
+        if let Err(failure) = std::mem::replace(&mut share.ran, Ok(())) {
+            errors.push(said_of(&share.worker.device.id, failure));
+        }
+    }
+    if let Some(mut failure) = errors.into_iter().next().or(stopped) {
+        if !left.is_empty() {
+            failure = adding(failure, &left.join("\n"));
+        }
+        return Err(failure);
+    }
+    lines.extend(left);
+    let mut builds = both(&args);
+    for (b, build) in builds.iter_mut().enumerate() {
+        build.version = shares
+            .first()
+            .map_or_else(String::new, |s| s.builds[b].version.clone());
+        let mut each: Vec<_> = shares
+            .iter_mut()
+            .map(|s| std::mem::take(&mut s.builds[b].runs).into_iter())
+            .collect();
+        build.runs = (0..args.runs as usize)
+            .filter_map(|n| each.get_mut(n % count)?.next())
+            .collect();
+    }
+    Ok(Made {
+        builds,
+        timed,
+        lines,
+    })
+}
+
+fn said_of(device: &str, failure: Failure) -> Failure {
+    match failure {
+        Failure::Local(m) => Failure::Local(format!("on {device}: {m}")),
+        Failure::Report(m) => Failure::Report(format!("on {device}: {m}")),
+        Failure::Rpc(mut e) => {
+            e.message = format!("on {device}: {}", e.message);
+            Failure::Rpc(e)
+        }
+    }
+}
+
+fn adding(failure: Failure, line: &str) -> Failure {
+    match failure {
+        Failure::Local(m) => Failure::Local(format!("{m}\n{line}")),
+        Failure::Report(m) => Failure::Report(format!("{m}\n{line}")),
+        Failure::Rpc(mut e) => {
+            e.message = format!("{}\n{line}", e.message);
+            Failure::Rpc(e)
+        }
+    }
 }
 
 fn escape(text: &str) -> String {
@@ -751,8 +1073,8 @@ fn block(lines: &[String]) -> String {
 /// those steps.
 fn pictures(
     dir: &Path,
-    old: &Build<'_>,
-    new: &Build<'_>,
+    old: &Build,
+    new: &Build,
     found: &[Difference],
 ) -> std::io::Result<Vec<usize>> {
     let mut written = Vec::new();
@@ -787,8 +1109,8 @@ fn pictures(
 fn page(
     summary: &str,
     steps: &[String],
-    old: &Build<'_>,
-    new: &Build<'_>,
+    old: &Build,
+    new: &Build,
     found: &[Difference],
     notes: &[(usize, String)],
 ) -> String {
@@ -829,8 +1151,10 @@ pub async fn run(
     device: &Option<String>,
     args: Args,
 ) -> Result<String, Failure> {
+    let several = args.on.len() > 1;
+    let one = args.on.first().or(device.as_ref()).cloned();
     let with = |mut p: Value| {
-        if let Some(d) = device {
+        if let Some(d) = &one {
             p["device"] = json!(d);
         }
         p
@@ -845,63 +1169,45 @@ pub async fn run(
             )));
         }
     }
-    let id = client.call("device", with(json!({}))).await?["device"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string();
-    if id.starts_with("ios:")
-        || id
-            .strip_prefix("android:")
-            .is_some_and(|serial| !serial.starts_with("emulator-"))
-    {
-        return Err(refused(format!("{NOT_A_PHONE}; {id} is a phone or tablet")));
+    if let Some((host, rest)) = args.on.iter().find_map(|d| of_a_host(d)) {
+        return Err(refused(format!(
+            "`diff-builds` installs builds from this machine's files, so it does not reach a device of the host `{host}`: run it on `{host}` itself, with `{rest}`"
+        )));
+    }
+    let devices: Vec<Listed> = if several {
+        fanout::resolve(client, &args.on).await?
+    } else {
+        let id = client.call("device", with(json!({}))).await?["device"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        vec![Listed {
+            name: one.clone().unwrap_or_default(),
+            id,
+        }]
+    };
+    if let Some((host, rest)) = devices.iter().find_map(|d| of_a_host(&d.id)) {
+        return Err(refused(format!(
+            "`diff-builds` installs builds from this machine's files, so it does not reach a device of the host `{host}`: run it on `{host}` itself, with `{rest}`"
+        )));
+    }
+    if let Some(d) = devices.iter().find(|d| a_phone(&d.id)) {
+        return Err(refused(format!(
+            "{NOT_A_PHONE}; {} is a phone or tablet",
+            d.id
+        )));
     }
     let mut steps: Vec<String> = flow.steps.iter().map(Replay::describe).collect();
-    let build = |name, path| Build {
-        name,
-        path,
-        version: String::new(),
-        runs: Vec::new(),
+    let args = Arc::new(args);
+    let made = match devices.as_slice() {
+        [only] => on_one(client, &with, &args, &mut app, &only.id).await?,
+        _ => on_several(client, args.clone(), &app, &devices).await?,
     };
-    let mut builds = [build("old", &args.old), build("new", &args.new)];
-    // Observed on the API 37 emulator: with animations on, the renderer holds the UI thread at every frame, and a
-    // 150 ms sleep in a click handler was lost in it.
-    let still = match id.starts_with("android:emulator-") {
-        false => None,
-        true => Some(
-            client
-                .call(
-                    "env",
-                    with(json!({"action": "set", "values": {"animations": "off"}, "scoped": true})),
-                )
-                .await
-                .map(|_| ()),
-        ),
-    };
-    let timed = matches!(still, Some(Ok(())));
-    let mut ran = Ok(());
-    'rounds: for n in 1..=args.runs {
-        for build in &mut builds {
-            crate::client::doing(format!(
-                "run {n} of {}, the {} build",
-                args.runs, build.name
-            ));
-            ran = once(client, &with, &args, &mut app, build, timed).await;
-            if ran.is_err() {
-                break 'rounds;
-            }
-        }
-    }
-    let back = match timed {
-        true => Some(put_back_after_a_run(client, &with).await),
-        false => None,
-    };
-    if let Err(failure) = ran {
-        return match back {
-            Some(back) => with_env_lines(Err(failure), "", back, false),
-            None => Err(failure),
-        };
-    }
+    let Made {
+        builds,
+        timed,
+        lines: about_animations,
+    } = made;
     let [old, new] = &builds;
     let mut found = differences(&old.runs, &new.runs, &steps);
     let notes = notes(&old.runs, &new.runs, &steps);
@@ -911,11 +1217,16 @@ pub async fn run(
     {
         *text = masked(client, text).await?;
     }
+    let used = devices.len().min(args.runs as usize);
     let of_each = format!(
-        "old {}, new {} · {} of each, in turns{}",
+        "old {}, new {} · {} of each, {}{}",
         old.version,
         new.version,
         plural(u64::from(args.runs), "run"),
+        match several {
+            true => format!("in pairs on {}", plural(used as u64, "device")),
+            false => "in turns".into(),
+        },
         if timed { ", animations off" } else { "" }
     );
     let file = args.file.display();
@@ -940,20 +1251,20 @@ pub async fn run(
         lines.push(format!("note: step {n} {}: {note}", steps[n - 1]));
     }
     let about_the_runs = lines.len();
-    match (&still, &back) {
-        (Some(Err(why)), _) => lines.push(format!(
-            "note: animations could not be turned off, so how long the UI thread was held up is not judged: {}",
-            why.message()
-        )),
-        (_, Some(Err(left))) => lines.push(left.clone()),
-        _ => {}
+    lines.extend(about_animations);
+    if used < devices.len() {
+        lines.push(format!(
+            "note: {} of `--on` had no pair to run: `--runs {}`",
+            plural((devices.len() - used) as u64, "device"),
+            args.runs
+        ));
     }
     if args.runs < 2 {
         lines.push("one run of each: times are not judged, and what a screen changes by itself can show as a difference".into());
     }
     let tail = &lines[about_the_runs..];
     let summary = lines.join("\n");
-    let told = json!({
+    let mut told = json!({
         "file": args.file,
         "old": old.version,
         "new": new.version,
@@ -966,6 +1277,11 @@ pub async fn run(
         "notes": notes.iter().map(|(step, note)| json!({"step": step, "note": note})).collect::<Vec<_>>(),
         "differences": found.iter().map(|d| json!({"step": d.step, "kind": d.kind, "what": d.what})).collect::<Vec<_>>(),
     });
+    if several {
+        told["devices"] = (0..args.runs as usize)
+            .map(|n| json!(devices[n % used].id))
+            .collect();
+    }
     let dir = args.out.clone().unwrap_or_else(|| {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

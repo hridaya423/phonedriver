@@ -15,6 +15,7 @@ pub mod diffbuilds;
 pub mod doctor;
 mod envfile;
 pub mod expose;
+mod fanout;
 pub mod farm;
 pub mod init;
 mod ios_wifi;

@@ -93,6 +93,8 @@ mod network;
 mod nochange;
 #[path = "ocr.rs"]
 mod ocr;
+#[path = "on_devices.rs"]
+mod on_devices;
 #[path = "opened_fields.rs"]
 mod opened_fields;
 #[path = "perf.rs"]

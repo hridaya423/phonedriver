@@ -1099,3 +1099,47 @@ async fn a_binary_screen_of_a_host_device_arrives_as_raw_frames() {
         assert!(!png.is_empty());
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn store_shots_on_a_hosts_android_emulator_takes_the_android_sizes() {
+    let f = farm(
+        ("fake:local", "Local phone"),
+        &[("winbox", "android:emulator-5554", "Pixel")],
+    )
+    .await;
+    f.hosts[0].device.with_env(&[("locale", Some("en-US"))]);
+    f.hosts[0].device.with_demo(&[]);
+    let steps = f.local.home.path().join("r.steps");
+    std::fs::write(
+        &steps,
+        "{\"method\":\"shot\",\"params\":{\"name\":\"home\"}}\n",
+    )
+    .unwrap();
+    let out = f.local.home.path().join("out");
+    let mut c = std::process::Command::new(assert_cmd::cargo::cargo_bin("phonedriver"));
+    c.env("PHONEDRIVER_HOME", f.local.home.path())
+        .env("PHONEDRIVER_SOCKET", &f.local.socket)
+        .env_remove("PHONEDRIVER_SESSION")
+        .env_remove("PHONEDRIVER_DEVICE")
+        .args([
+            "--device",
+            "winbox/android:emulator-5554",
+            "store-shots",
+            "run",
+        ])
+        .arg(&steps)
+        .args(["--sizes", "android-phone", "--out"])
+        .arg(&out);
+    let ran = tokio::task::spawn_blocking(move || c.output().unwrap())
+        .await
+        .unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let pinned = f.hosts[0].device.calls().iter().any(|c| {
+        matches!(c, Call::Env(phonedriver_core::env::EnvStep::Put(v)) if v.iter().any(|(k, _)| k == "size"))
+    });
+    assert!(pinned && !said.contains("iPhone or iPad"), "{said}");
+}

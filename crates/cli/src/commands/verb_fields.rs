@@ -562,6 +562,10 @@ pub(crate) struct DiffBuildsVerb {
     /// Runs of each build, in turns. What differs counts when it differs in every pair; times need 2.
     #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..=20))]
     pub(crate) runs: u32,
+    /// Devices to spread the pairs of runs over, at once: pair 1 runs whole on the first, pair 2 on the second, and so
+    /// on round. They have to be alike: one system version and one screen size.
+    #[arg(long, value_delimiter = ',')]
+    pub(crate) on: Vec<String>,
     /// Where the report goes (`diff-builds-<date>-<time>`).
     #[arg(short, long, value_name = "DIR")]
     pub(crate) out: Option<PathBuf>,
