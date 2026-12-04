@@ -48,6 +48,18 @@ from ._workflows import (
 )
 
 
+_CALL_TIMEOUT = 300.0
+_LONG_TIMEOUT = 3600.0
+_LONG = {"replay", "matrix", "store_shots", "diff_builds", "bug", "dev"}
+
+
+def _call_timeout(verb: str, given: Optional[float] = None) -> float:
+    """The time a verb may take when the call names none: the phone's own, else the default for that verb."""
+    if given is not None:
+        return given
+    return _LONG_TIMEOUT if verb in _LONG else _CALL_TIMEOUT
+
+
 def _app_scope(listed: str) -> str:
     apps = sorted({a.strip() for a in listed.split(",") if a.strip()})
     return ",".join(apps) if apps or not listed.strip() else listed
@@ -60,7 +72,8 @@ class Phone(Verbs):
     `device` is as `phonedriver devices` names it (default: PHONEDRIVER_DEVICE, else the only one). `bin` is the
     binary, which starts the daemon when none listens (default: PHONEDRIVER_BIN, else `phonedriver`). `env` is added
     to this process's environment, and a value of None removes a variable. `call_timeout` is in seconds and covers
-    the commands the SDK runs too; the verbs that run one take their own `call_timeout`.
+    the commands the SDK runs too (default: 300, and 3600 for `replay`, `matrix`, `store_shots`, `diff_builds`, `bug`
+    and `dev`); the verbs that run one take their own `call_timeout`.
     """
 
     def __init__(
@@ -70,14 +83,15 @@ class Phone(Verbs):
         bin: Union[str, Sequence[str], None] = None,
         env: Optional[Mapping[str, Optional[str]]] = None,
         cwd: Optional[str] = None,
-        call_timeout: float = 300.0,
+        call_timeout: Optional[float] = None,
     ) -> None:
         merged = {k: v for k, v in {**os.environ, **(env or {})}.items() if v is not None}
         command = [bin] if isinstance(bin, str) else list(bin or [merged.get("PHONEDRIVER_BIN", "phonedriver")])
         self._binary = Binary(command, merged, cwd or os.getcwd())
         self.device = device or merged.get("PHONEDRIVER_DEVICE") or None
         self._last_shot: Optional[Tuple[Optional[str], bytes]] = None
-        self._daemon = Session(self._binary, _app_scope(merged.get("PHONEDRIVER_APP_SCOPE", "")), call_timeout)
+        self._call_timeout = call_timeout
+        self._daemon = Session(self._binary, _app_scope(merged.get("PHONEDRIVER_APP_SCOPE", "")), _call_timeout("", call_timeout))
 
     @classmethod
     def connect(cls, device: Optional[str] = None, **options: Any) -> "Phone":
@@ -112,7 +126,7 @@ class Phone(Verbs):
     def _dispatch(self, verb: str, given: Dict[str, Any]) -> Any:
         args = dict(given)
         own = args.pop("call_timeout", None)
-        timeout: float = self._daemon.call_timeout if own is None else own
+        timeout: float = _call_timeout(verb, self._call_timeout) if own is None else own
         if verb == "replay":
             return self._replayed(args, timeout)
         if verb == "assert_pixels":
@@ -184,20 +198,12 @@ class Phone(Verbs):
         device = ["--device", named] if named else []
         last = ["--", *after] if after else []
 
-        def work(_: object) -> "subprocess.CompletedProcess[str]":
-            ran = self._binary.run([*args, *tail, "--session", self.session, *device, *last], timeout)
-            if ran.returncode != 0:
-                error = failure(ran)
-                if self._daemon.held_by_former(error):
-                    raise error
-            return ran
-
-        return self._daemon.exclusive(timeout, work)
+        return self._daemon.exclusive(timeout, lambda _: self._binary.run([*args, *tail, "--session", self.session, *device, *last], timeout))
 
     def _kept(self, a: Dict[str, Any], timeout: float) -> Optional[List[str]]:
         before, expect = orders(a)
         for method, params in before:
-            self._send(method, params, timeout)
+            self._send(method, params, min(timeout, _call_timeout(method, self._call_timeout)))
         return expect
 
     def _replayed(self, a: Dict[str, Any], timeout: float) -> ReplayReply:

@@ -34,6 +34,9 @@ from phonedriver import (
     socket_path,
     with_phone,
 )
+from phonedriver._results import Forked, Forks, Recording, ReplayReply
+from phonedriver._workflows import replay_reply, store_shots_reply
+from phonedriver.phone import _call_timeout
 
 HERE = Path(__file__).parent
 SHARED = HERE / ".." / ".." / "sdk"
@@ -518,20 +521,51 @@ def acted(at: Fake) -> List[Dict[str, Any]]:
     return [l for l in at.lines() if l.get("method") == "act"]
 
 
+def asked_devices(at: Fake) -> int:
+    return len([l for l in at.lines() if l.get("method") == "devices"])
+
+
 def test_while_the_daemon_still_runs_the_timed_out_call_the_next_waits_for_the_device(fakes: Any) -> None:
     phone, at = fakes(call_timeout=0.5)
     with pytest.raises(ServerError, match="no answer"):
         phone.call("slow", {"ms": 800})
     assert phone.tap("A").text.startswith("ok tap")
-    assert len(acted(at)) > 1, "the busy refusals were asked again"
+    assert len(acted(at)) == 1
+    assert asked_devices(at) > 0, "the devices were asked who holds them"
 
 
-def test_a_command_refused_because_the_timed_out_call_still_holds_the_device_runs_again(fakes: Any) -> None:
-    phone, at = fakes(call_timeout=5)
+def test_a_command_waits_for_the_timed_out_call_to_let_the_device_go_and_runs_once(fakes: Any) -> None:
+    phone, at = fakes(call_timeout=0.3)
     with pytest.raises(ServerError, match="no answer"):
-        phone.launch("hang:app", call_timeout=0.2)
-    assert phone.replay("held.steps").arrived == "Cart"
-    assert len([a for a in at.argv() if a[-1] == "held.steps"]) == 2
+        phone.call("slow", {"ms": 900})
+    assert phone.replay("held.steps", call_timeout=5).arrived == "Cart"
+    assert len([a for a in at.argv() if a[-1] == "held.steps"]) == 1
+    asked = asked_devices(at)
+    assert asked > 0
+    phone.tap("A")
+    assert asked_devices(at) == asked, "a session that let go is not waited for again"
+
+
+def test_standing_orders_kept_are_set_again_on_the_session_a_reconnect_opens_until_cleared(fakes: Any) -> None:
+    phone, at = fakes(call_timeout=0.3)
+    phone.tap("A", expect=["alerts:allow"], keep=True)
+    first = phone.session
+    with pytest.raises(ServerError, match="no answer"):
+        phone.call("hang")
+    phone.tap("B")
+    second = phone.session
+
+    def expects() -> List[List[Any]]:
+        return [[l["params"].get("set"), l["params"].get("clear"), l["params"]["session"]] for l in at.lines() if l.get("method") == "expect"]
+
+    assert expects() == [[["alerts:allow"], None, first], [["alerts:allow"], None, second]]
+    methods = [l["method"] for l in at.lines() if l.get("method") not in (None, "devices") and l["params"].get("session") == second]
+    assert methods[:3] == ["hello", "expect", "act"]
+    phone.call("expect", {"clear": True})
+    with pytest.raises(ServerError, match="no answer"):
+        phone.call("hang")
+    phone.tap("C")
+    assert expects()[2:] == [[None, True, second]]
 
 
 def test_a_device_another_session_holds_is_refused_at_once(fakes: Any) -> None:
@@ -714,6 +748,95 @@ def test_a_command_that_runs_past_the_call_timeout_is_stopped(fakes: Any) -> Non
             run()
     assert time.monotonic() - started < 10
     assert phone.tap("A").text.startswith("ok tap")
+
+
+def dead(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def test_a_command_past_its_time_is_stopped_with_every_process_it_started(fakes: Any) -> None:
+    phone, at = fakes()
+    with pytest.raises(ServerError, match="replay did not end in 0.8 s"):
+        phone.replay("orphan.steps", call_timeout=0.8)
+    grandchild = int(Path(at.dir, "grandchild").read_text())
+    assert dead(grandchild), f"process {grandchild} that the command started still runs"
+    assert phone.tap("A").text.startswith("ok tap")
+
+
+def test_cancelling_a_command_stops_every_process_it_started_before_the_next_call(fakes: Any) -> None:
+    _, at = fakes()
+
+    async def main() -> None:
+        async with async_phone("fake:1", bin=BIN, env=at.env) as phone:
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(phone.replay("orphan.steps"), 0.8)
+            assert (await phone.tap("A")).text.startswith("ok tap")
+            assert dead(int(Path(at.dir, "grandchild").read_text()))
+
+    asyncio.run(main())
+
+
+def test_closing_from_another_thread_stops_a_command_in_flight_then_releases(fakes: Any) -> None:
+    phone, at = fakes()
+    failed: List[BaseException] = []
+
+    def replay() -> None:
+        try:
+            phone.replay("orphan.steps")
+        except BaseException as e:
+            failed.append(e)
+
+    running = threading.Thread(target=replay)
+    running.start()
+    grandchild = Path(at.dir, "grandchild")
+    deadline = time.monotonic() + 10
+    while not grandchild.exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    phone.close()
+    running.join(10)
+    assert [type(e) for e in failed] == [ServerError]
+    assert dead(int(grandchild.read_text()))
+    assert [l["method"] for l in at.lines() if l.get("method")] == ["hello", "release"]
+
+
+def test_the_long_commands_get_an_hour_unless_the_phone_or_the_call_sets_a_time() -> None:
+    for verb in ("replay", "matrix", "store_shots", "diff_builds", "bug", "dev"):
+        assert _call_timeout(verb) == 3600
+    for verb in ("tap", "assert_pixels", "launch", "expect"):
+        assert _call_timeout(verb) == 300
+    assert _call_timeout("replay", 0.7) == 0.7
+
+
+def ran(stdout: str, code: int = 0, stderr: str = "") -> "subprocess.CompletedProcess[str]":
+    return subprocess.CompletedProcess([], code, stdout, stderr)
+
+
+def test_a_reply_with_fields_missing_or_in_the_fallback_shape_is_read_not_raised_on() -> None:
+    fallback = replay_reply(ran('{"replay": "replayed 3 steps\\n"}'))
+    assert [fallback.text, fallback.ok, fallback.steps, fallback.ms, fallback.latency] == ["replayed 3 steps", True, 0, None, []]
+    assert ReplayReply("", {"latency": [{}]}).latency[0].ms is None
+    assert replay_reply(ran("{}")).text == "replayed 0 steps in 0.0 s"
+    forked = Forked("", {"forks": [{"id": "a"}]})
+    assert [forked.of, forked.of_model, forked.ms, forked.forks[0].model] == [None, None, None, None]
+    assert Forks("", {"forks": [{"id": "a"}]}).forks[0].leased_by is None
+    assert Forks("", {}).forks == []
+    assert Recording("", {}).path is None
+
+
+def test_store_shots_that_failed_with_no_failure_listed_say_what_broke() -> None:
+    def reason(more: Dict[str, Any], stderr: str = "") -> str:
+        with pytest.raises(PhonedriverError) as e:
+            store_shots_reply(ran(json.dumps({"shots": [], **more}), 1, stderr))
+        return e.value.reason
+
+    assert "fake:2: the device went away" in reason({"broken": ["fake:2: the device went away"]})
+    assert "a device's run stopped" in reason({}, "a device's run stopped\n")
+    assert "see the manifest" in reason({})
 
 
 def test_an_answer_written_just_before_the_daemon_goes_is_still_delivered(fakes: Any) -> None:

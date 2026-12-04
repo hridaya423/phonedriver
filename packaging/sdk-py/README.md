@@ -21,7 +21,7 @@ It needs the `phonedriver` binary (`npx -y phonedriver --version` fetches it; or
 
 `connect()` opens the daemon's socket (a named pipe on Windows) and speaks its JSON-RPC protocol directly. When no daemon listens, the `phonedriver` binary starts one. The SDK needs phonedriver 0.2.0 or newer: with an older one `connect()` raises `VersionMismatch`. Each phone is a session of its own: it holds the device's lease until `close()` runs or your test process dies. Calls on one phone run one at a time. `Phone(...)` alone does nothing until its first call or `with`; `connect()`, `with_phone()` and the pytest fixture connect at once.
 
-A call with no answer in `call_timeout` (300 s) raises `ServerError` and closes the connection, which tells the daemon to end the call. The next call opens a new session (`phone.session` changes) and, if the daemon still holds the device for the old one, waits for it within its own timeout. When the daemon goes away or is restarted, the next call reconnects the same way. A call that was already sent is never sent again.
+A call with no answer in `call_timeout` (300 s) raises `ServerError` and closes the connection, which tells the daemon to end the call. The next call opens a new session (`phone.session` changes) and, if the daemon still holds the device for the old one, waits for it within its own timeout. When the daemon goes away or is restarted, the next call reconnects the same way, and sets again the standing orders that `expect` with `keep` set. A call that was already sent is never sent again.
 
 A daemon of another version is shut down and replaced only when it reports no other client and no device is leased by a session still at work. Otherwise `connect()` raises `VersionMismatch` and leaves it running: run `phonedriver daemon stop` when the others are done.
 
@@ -84,7 +84,7 @@ The same names and arguments as the TypeScript SDK, in snake_case; an argument t
 
 Calls that act also take `timeout_ms` and `no_settle`. Every result has `.text`, a short rendering for people and logs, and `.data`, the daemon's object. `AssertFailed` carries `data["kind"]`, `data["expected"]`, `data["actual"]` and `data["waited_ms"]`.
 
-`replay`, `matrix`, `store_shots`, `diff_builds`, `bug`, `dev`, `assert_pixels`, `launch` with `path` or `vars` and `screenshot(compare=True)` run the binary in the same session; a failure is typed by its exit code. `call_timeout` covers them too, and each takes a `call_timeout` of its own for a long run: a command past it is stopped. `replay` with `as_`, and `matrix`, `diff_builds` or `store_shots` with `on`, name their devices themselves, so the phone's device is not passed.
+`replay`, `matrix`, `store_shots`, `diff_builds`, `bug`, `dev`, `assert_pixels`, `launch` with `path` or `vars` and `screenshot(compare=True)` run the binary in the same session; a failure is typed by its exit code. Unless the phone was given `call_timeout`, `replay`, `matrix`, `store_shots`, `diff_builds`, `bug` and `dev` may take an hour; each takes a `call_timeout` of its own too. A command past its time, or a cancelled one, is stopped with every process it started. `replay` with `as_`, and `matrix`, `diff_builds` or `store_shots` with `on`, name their devices themselves, so the phone's device is not passed.
 
 ## Refusals are typed
 

@@ -30,7 +30,7 @@ class AsyncPhone(AsyncVerbs):
         bin: Union[str, Sequence[str], None] = None,
         env: Optional[Mapping[str, Optional[str]]] = None,
         cwd: Optional[str] = None,
-        call_timeout: float = 300.0,
+        call_timeout: Optional[float] = None,
     ) -> None:
         self._phone = Phone(device, bin=bin, env=env, cwd=cwd, call_timeout=call_timeout)
         self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="phonedriver")

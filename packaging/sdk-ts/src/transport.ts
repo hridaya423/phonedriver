@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Socket } from "node:net";
-import { run, type Binary } from "./cli.js";
+import { run, type Binary, type Ran } from "./cli.js";
 import { PhonedriverError, ServerError } from "./errors.js";
 import { ERROR_CLASSES, ERROR_CODES } from "./generated.js";
 import { dial, socketPath } from "./socket.js";
@@ -255,13 +255,15 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
  * One session of the daemon over its socket. Calls run one at a time, as the phone is one shared screen. A call that
- * times out, or a daemon that goes away, ends the connection; the next call opens a new session. A call that was
- * sent is never sent again.
+ * times out, or a daemon that goes away, ends the connection; the next call opens a new session, with the standing
+ * orders the old one kept. A call that was sent is never sent again.
  */
 export class Session {
   private queue: Promise<unknown> = Promise.resolve();
   private closing: Promise<void> | null = null;
   private readonly former = new Set<string>();
+  private orders: unknown[] = [];
+  private readonly commands = new Map<AbortController, Promise<Ran>>();
 
   private constructor(
     private readonly options: SessionOptions,
@@ -279,25 +281,43 @@ export class Session {
   request(method: string, params: Record<string, unknown>, timeoutMs = this.options.callTimeoutMs): Promise<unknown> {
     return this.exclusive(timeoutMs, async (session) => {
       try {
-        return await this.link.connection.request(method, { ...params, session }, timeoutMs);
+        const result: any = await this.link.connection.request(method, { ...params, session }, timeoutMs);
+        if (method === "expect" && Array.isArray(result?.orders)) this.orders = result.orders;
+        return result;
       } catch (e) {
         throw e instanceof Refused ? refusal(e.error) : e;
       }
-    });
+    }, true);
   }
 
-  /** Runs `work` after the calls before it, on a live connection. */
-  exclusive<T>(timeoutMs: number, work: (session: string) => Promise<T>): Promise<T> {
+  /** Runs the binary for this phone, which `close()` stops. */
+  async run(binary: Binary, args: string[], timeoutMs: number): Promise<Ran> {
+    const stop = new AbortController();
+    const done = run(binary, args, timeoutMs, stop.signal);
+    this.commands.set(stop, done);
+    try {
+      return await done;
+    } finally {
+      this.commands.delete(stop);
+    }
+  }
+
+  /**
+   * Runs `work` after the calls before it, on a live connection, once the sessions this phone was hung up on have let
+   * their devices go. Only a refused request (`again`) is sent again: a command that started is never run twice.
+   */
+  exclusive<T>(timeoutMs: number, work: (session: string) => Promise<T>, again = false): Promise<T> {
     if (this.closing) return Promise.reject(new ServerError("this phone is closed"));
     const done = this.queue.then(async () => {
       const deadline = Date.now() + timeoutMs;
       for (;;) {
         await this.reconnect();
+        await this.released(deadline);
         try {
           return await work(this.id);
         } catch (e) {
           // The daemon lets a session's devices go only once the call it was hung up on has ended.
-          if (!this.heldByFormer(e) || Date.now() >= deadline) throw e;
+          if (!again || !this.heldByFormer(e) || Date.now() >= deadline) throw e;
           await sleep(100);
         }
       }
@@ -307,8 +327,24 @@ export class Session {
   }
 
   /** The device is held by a session of this phone that was hung up on. */
-  heldByFormer(e: unknown): boolean {
+  private heldByFormer(e: unknown): boolean {
     return e instanceof PhonedriverError && [...this.former].some((id) => e.reason.includes(`leased by session ${id}`));
+  }
+
+  /** Waits, within the call's time, until no device is leased by a session this phone was hung up on. */
+  private async released(deadline: number): Promise<void> {
+    while (this.former.size) {
+      let listed: unknown;
+      try {
+        listed = await this.link.connection.request("devices", { session: this.id }, Math.max(1, Math.min(START_TIMEOUT_MS, deadline - Date.now())));
+      } catch {
+        return;
+      }
+      const holding = new Set(Array.isArray(listed) ? listed.map((d) => d?.leased_by) : []);
+      for (const id of this.former) if (!holding.has(id)) this.former.delete(id);
+      if (!this.former.size || Date.now() >= deadline) return;
+      await sleep(100);
+    }
   }
 
   private async reconnect(): Promise<void> {
@@ -318,16 +354,25 @@ export class Session {
     if (this.link.connection.alive) return;
     this.former.add(this.id);
     const link = await greet(this.options);
-    if (this.closing) {
-      await link.connection.hangUp("this phone is closed");
-      throw new ServerError("this phone is closed");
+    try {
+      if (this.closing) throw new ServerError("this phone is closed");
+      if (this.orders.length) await link.connection.request("expect", { set: this.orders, session: link.id }, this.options.callTimeoutMs);
+    } catch (e) {
+      await link.connection.hangUp("the session did not open");
+      throw e instanceof Refused ? refusal(e.error) : e;
     }
     this.link = link;
   }
 
-  /** Releases the session's leases and hangs up. With a call still running, hanging up alone ends the session. */
+  /**
+   * Stops the commands in flight, releases the session's leases and hangs up. With a request still running, hanging up
+   * alone ends the session.
+   */
   close(): Promise<void> {
     this.closing ??= (async () => {
+      const running = [...this.commands];
+      for (const [stop] of running) stop.abort(new ServerError("this phone is closed"));
+      await Promise.all(running.map(([, done]) => done.catch(() => undefined)));
       const { connection, id } = this.link;
       if (connection.alive && !connection.busy) await connection.request("release", { session: id }, Math.min(this.options.callTimeoutMs, RELEASE_TIMEOUT_MS)).catch(() => undefined);
       await connection.hangUp("this phone is closed");

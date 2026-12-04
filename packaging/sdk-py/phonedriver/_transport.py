@@ -6,7 +6,7 @@ import re
 import secrets
 import threading
 import time
-from typing import Any, Callable, Dict, Optional, Set, TypeVar
+from typing import Any, Callable, Dict, List, Optional, Set, TypeVar
 
 from ._cli import Binary, cancelled
 from ._errors import PhonedriverError, ServerError
@@ -224,7 +224,7 @@ class Session:
     """One session of the daemon over its socket. Calls run one at a time, as the phone is one shared screen.
 
     It connects at the first call. A call that times out, or a daemon that goes away, ends the connection; the next
-    call opens a new session. A call that was sent is never sent again.
+    call opens a new session, with the standing orders the old one kept. A call that was sent is never sent again.
     """
 
     def __init__(self, binary: Binary, app_scope: str, call_timeout: float) -> None:
@@ -236,6 +236,7 @@ class Session:
         self._lock = threading.Lock()
         self._closed = False
         self._former: Set[str] = set()
+        self._orders: List[str] = []
         self._connection: Optional[_Connection] = None
         self._greeting: Optional[_Connection] = None
 
@@ -314,27 +315,52 @@ class Session:
         if current is not None:
             self._former.add(self.id)
             session = _new_session()
-        self._connection = self._greet(session)
+        connection = self._greet(session)
+        if self._orders:
+            try:
+                connection.request("expect", {"set": self._orders, "session": session}, self.call_timeout)
+            except _Refused as e:
+                connection.hang_up("the session did not open")
+                raise refusal(e.error) from None
+            except BaseException:
+                connection.hang_up("the session did not open")
+                raise
+        self._connection = connection
         self.id = session
-        return self._connection
+        return connection
 
-    def held_by_former(self, error: PhonedriverError) -> bool:
-        """The device is held by a session of this phone that was hung up on."""
+    def _held_by_former(self, error: PhonedriverError) -> bool:
         return any(f"leased by session {former}" in error.reason for former in self._former)
 
-    def exclusive(self, timeout: float, work: Callable[[_Connection], T]) -> T:
-        """Runs `work` after the calls before it, on a live connection."""
+    def _released(self, connection: _Connection, deadline: float) -> None:
+        """Waits, within the call's time, until no device is leased by a session this phone was hung up on."""
+        while self._former:
+            try:
+                listed = connection.request("devices", {"session": self.id}, max(0.001, min(_START_TIMEOUT, deadline - time.monotonic())))
+            except (_Refused, PhonedriverError):
+                return
+            self._former &= {d.get("leased_by") for d in listed if isinstance(d, dict)} if isinstance(listed, list) else set()
+            if not self._former or time.monotonic() >= deadline:
+                return
+            if self._binary.cancelled.wait(0.1):
+                raise cancelled()
+
+    def exclusive(self, timeout: float, work: Callable[[_Connection], T], again: bool = False) -> T:
+        """Runs `work` after the calls before it, on a live connection, once the sessions this phone was hung up on
+        have let their devices go. Only a refused request (`again`) is sent again: a command that started is never
+        run twice."""
         with self._lock:
             if self._closed:
                 raise ServerError("this phone is closed")
             deadline = time.monotonic() + timeout
             while True:
                 connection = self._connected()
+                self._released(connection, deadline)
                 try:
                     return work(connection)
                 except PhonedriverError as e:
                     # The daemon lets a session's devices go only once the call it was hung up on has ended.
-                    if not self.held_by_former(e) or time.monotonic() >= deadline:
+                    if not again or not self._held_by_former(e) or time.monotonic() >= deadline:
                         raise
                     if self._binary.cancelled.wait(0.1):
                         raise cancelled() from None
@@ -347,18 +373,27 @@ class Session:
 
         def send(connection: _Connection) -> Any:
             try:
-                return connection.request(method, {**params, "session": self.id}, limit)
+                result = connection.request(method, {**params, "session": self.id}, limit)
             except _Refused as e:
                 raise refusal(e.error) from None
+            if method == "expect" and isinstance(result, dict) and isinstance(result.get("orders"), list):
+                self._orders = result["orders"]
+            return result
 
-        return self.exclusive(limit, send)
+        return self.exclusive(limit, send, again=True)
 
     def close(self) -> None:
-        """Releases the session's leases and hangs up."""
+        """Ends a call running on another thread, its command's processes with it, then releases the session's leases
+        and hangs up."""
+        stopped = self._lock.locked()
+        if stopped:
+            self.abort(self._binary.cancelled)
         with self._lock:
             if self._closed:
                 return
             self._closed = True
+            if stopped:
+                self.follow(threading.Event())
             connection = self._connection
             if connection is None:
                 return

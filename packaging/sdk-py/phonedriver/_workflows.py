@@ -66,19 +66,22 @@ def _count(n: int, what: str) -> str:
 
 
 def _replay_text(d: Dict[str, Any]) -> str:
-    if "path" in d:
-        return f"saved {_count(d['steps'], 'step')} to {d['path']}"
+    # A replay the binary ran for another command may have printed text, which it hands on as `{"replay": text}`.
+    if isinstance(d.get("replay"), str) and d.get("steps") is None:
+        return str(d["replay"]).rstrip()
+    if d.get("path") is not None:
+        return f"saved {_count(d.get('steps') or 0, 'step')} to {d['path']}"
     on = f" on {_count(d['devices'], 'device')}" if d.get("devices") else ""
-    ran = f"{_count(d['steps'], 'step')}{on} in {d['ms'] / 1000:.1f} s"
+    ran = f"{_count(d.get('steps') or 0, 'step')}{on} in {(d.get('ms') or 0) / 1000:.1f} s"
     if d.get("verified"):
         ran += f", {_count(d['verified'], 'typed text')} verified"
     if d.get("asserted"):
         ran += f", {_count(d['asserted'], 'assertion')} held"
     lines = [f"arrived at {json.dumps(d['arrived'], ensure_ascii=False)} · {ran}" if d.get("arrived") else f"replayed {ran}"]
-    lines += [f"  step {a['step']}: {a.get('summary')}" for a in d.get("assertions") or []]
+    lines += [f"  step {a.get('step')}: {a.get('summary')}" for a in d.get("assertions") or []]
     for l in d.get("latency") or []:
         who = f" ({l['as']})" if l.get("as") else ""
-        lines.append(f"  step {l['step']}{who}: {l['ms']} ms of {l['within_ms']} ms")
+        lines.append(f"  step {l.get('step')}{who}: {l.get('ms')} ms of {l.get('within_ms')} ms")
     if d.get("chaos"):
         lines.append(str(d["chaos"]))
     if d.get("env"):
@@ -151,8 +154,9 @@ def store_shots_reply(ran: "Ran[str]") -> StoreShots:
     if data is None or "shots" not in data:
         raise failure(ran)
     if ran.returncode != 0:
-        why = "; ".join(" ".join(str(f[k]) for k in ("size", "locale", "why") if f.get(k)) for f in data.get("failures") or [])
-        raise _failed(f"store-shots did not take every picture at its store size: {why or 'see the manifest'}", data)
+        listed = [" ".join(str(f[k]) for k in ("size", "locale", "why") if f.get(k)) for f in data.get("failures") or []]
+        why = "; ".join([*listed, *map(str, data.get("broken") or [])])
+        raise _failed(f"store-shots did not take every picture at its store size: {why or ran.stderr.strip() or 'see the manifest'}", data)
     return StoreShots("\n".join(f"{s['file']} {s['width']}x{s['height']}" for s in data["shots"]), data)
 
 

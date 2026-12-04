@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import sys
 import threading
@@ -11,14 +13,67 @@ from ._errors import PhonedriverError, ServerError
 from ._generated import ERROR_CLASSES
 
 _KIND_BY_EXIT = {3: "needs_user", 4: "device_gone", 5: "needs_approval", 6: "assert_failed"}
+_GRACE = 1.0
+_GONE = 5.0
 
 
 def cancelled() -> ServerError:
     return ServerError("the call was cancelled")
 
 
+if sys.platform == "win32":
+
+    def _end(child: "subprocess.Popen[str]") -> None:
+        try:
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(child.pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=_GONE,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if child.poll() is None:
+            child.kill()
+
+else:
+
+    def _group_alive(child: "subprocess.Popen[str]") -> bool:
+        child.poll()
+        try:
+            os.killpg(child.pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            pass
+        return True
+
+    def _signal_group(child: "subprocess.Popen[str]", sig: int) -> None:
+        try:
+            os.killpg(child.pid, sig)
+        except OSError:
+            pass
+
+    def _until_gone(child: "subprocess.Popen[str]", seconds: float) -> bool:
+        deadline = time.monotonic() + seconds
+        while _group_alive(child):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.02)
+        return True
+
+    def _end(child: "subprocess.Popen[str]") -> None:
+        _signal_group(child, signal.SIGTERM)
+        if not _until_gone(child, _GRACE):
+            _signal_group(child, signal.SIGKILL)
+            _until_gone(child, _GONE)
+
+
 def _stop(child: "subprocess.Popen[str]") -> None:
-    child.kill()
+    """Stops the command and every process it started (npx's launcher, a build `dev` runs), and waits for them."""
+    _end(child)
     child.wait()
     # A process the command started may hold the pipes open after it is gone. On Windows a thread is still
     # reading them, and closing would wait for it.
@@ -49,6 +104,7 @@ class Binary:
                 errors="replace",
                 env=dict(self.env if env is None else env),
                 cwd=self.cwd,
+                start_new_session=sys.platform != "win32",
             )
         except FileNotFoundError:
             raise ServerError(

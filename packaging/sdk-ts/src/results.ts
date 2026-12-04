@@ -175,31 +175,33 @@ export class BatchReply extends Reply {
 
 export interface ForkedDevice {
   id: string;
-  model: string;
-  os: string;
+  model: string | null;
+  os: string | null;
 }
+
+const forked = (f: Json): ForkedDevice => ({ id: f?.id ?? null, model: f?.model ?? null, os: f?.os ?? null });
 
 /** What `fork` made. */
 export class Forked extends Reply {
   /** The device that was copied. */
-  readonly of: string;
-  readonly ofModel: string;
+  readonly of: string | null;
+  readonly ofModel: string | null;
   readonly forks: ForkedDevice[];
-  readonly ms: number;
+  readonly ms: number | null;
 
   constructor(text: string, data: any) {
     super(text, data);
-    this.of = data.of;
-    this.ofModel = data.of_model;
-    this.forks = data.forks ?? [];
-    this.ms = data.ms;
+    this.of = data?.of ?? null;
+    this.ofModel = data?.of_model ?? null;
+    this.forks = (data?.forks ?? []).map(forked);
+    this.ms = data?.ms ?? null;
   }
 }
 
 export interface Fork extends ForkedDevice {
-  of: string;
+  of: string | null;
   /** `booted` or `off`. */
-  state: string;
+  state: string | null;
   leasedBy: string | null;
 }
 
@@ -208,13 +210,13 @@ export class Forks extends Reply {
 
   constructor(text: string, data: any) {
     super(text, data);
-    this.forks = (data.forks ?? []).map((f: Json) => ({ id: f.id, model: f.model, os: f.os, of: f.of, state: f.state, leasedBy: f.leased_by ?? null }));
+    this.forks = (data?.forks ?? []).map((f: Json) => ({ ...forked(f), of: f?.of ?? null, state: f?.state ?? null, leasedBy: f?.leased_by ?? null }));
   }
 }
 
 /** A recording that began (`path`), or the finished video with its length, size and steps file. */
 export class Recording extends Reply {
-  readonly path: string;
+  readonly path: string | null;
   readonly ms: number | null;
   readonly bytes: number | null;
   readonly frames: number | null;
@@ -229,16 +231,16 @@ export class Recording extends Reply {
 
   constructor(text: string, data: any) {
     super(text, data);
-    this.path = data.path;
-    this.ms = data.ms ?? null;
-    this.bytes = data.bytes ?? null;
-    this.frames = data.frames ?? null;
-    this.width = data.width ?? null;
-    this.height = data.height ?? null;
-    this.fps = data.fps ?? null;
-    this.steps = data.steps ?? null;
-    this.stepsPath = data.steps_path ?? null;
-    this.early = data.early ?? null;
+    this.path = data?.path ?? null;
+    this.ms = data?.ms ?? null;
+    this.bytes = data?.bytes ?? null;
+    this.frames = data?.frames ?? null;
+    this.width = data?.width ?? null;
+    this.height = data?.height ?? null;
+    this.fps = data?.fps ?? null;
+    this.steps = data?.steps ?? null;
+    this.stepsPath = data?.steps_path ?? null;
+    this.early = data?.early ?? null;
   }
 }
 
@@ -256,11 +258,11 @@ export interface Assertion {
 
 /** A step with `within_ms`: how long what it waited for took. */
 export interface Latency {
-  step: number;
+  step: number | null;
   /** The person of a scene, when the step names one. */
   as: string | null;
-  ms: number;
-  withinMs: number;
+  ms: number | null;
+  withinMs: number | null;
 }
 
 /**
@@ -283,16 +285,16 @@ export class ReplayReply extends Reply {
 
   constructor(text: string, data: any) {
     super(text, data);
-    this.ok = data.ok !== false;
-    this.steps = data.steps ?? 0;
-    this.verified = data.verified ?? 0;
-    this.ms = data.ms ?? null;
-    this.asserted = data.asserted ?? 0;
-    this.assertions = data.assertions ?? [];
-    this.latency = (data.latency ?? []).map((l: Json) => ({ step: l.step, as: l.as ?? null, ms: l.ms, withinMs: l.within_ms }));
-    this.arrived = data.arrived ?? null;
-    this.devices = data.devices ?? null;
-    this.path = data.path ?? null;
+    this.ok = data?.ok !== false;
+    this.steps = data?.steps ?? 0;
+    this.verified = data?.verified ?? 0;
+    this.ms = data?.ms ?? null;
+    this.asserted = data?.asserted ?? 0;
+    this.assertions = data?.assertions ?? [];
+    this.latency = (data?.latency ?? []).map((l: Json) => ({ step: l?.step ?? null, as: l?.as ?? null, ms: l?.ms ?? null, withinMs: l?.within_ms ?? null }));
+    this.arrived = data?.arrived ?? null;
+    this.devices = data?.devices ?? null;
+    this.path = data?.path ?? null;
   }
 }
 

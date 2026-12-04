@@ -149,38 +149,45 @@ class ShellReply(Reply):
 class BatchReply(Reply):
     def __init__(self, text: str, data: Dict[str, Any]) -> None:
         super().__init__(text, data)
-        self.steps: List[Dict[str, Any]] = data["steps"]
+        self.steps: List[Dict[str, Any]] = (data or {}).get("steps") or []
 
 
 @dataclass(frozen=True)
 class ForkedDevice:
-    id: str
-    model: str
-    os: str
+    id: Optional[str]
+    model: Optional[str]
+    os: Optional[str]
 
 
 @dataclass(frozen=True)
 class Fork(ForkedDevice):
-    of: str
-    state: str
+    of: Optional[str]
+    state: Optional[str]
     """`booted` or `off`."""
     leased_by: Optional[str]
+
+
+def _each(data: Any, key: str) -> List[Dict[str, Any]]:
+    return [f for f in (data or {}).get(key) or [] if isinstance(f, dict)]
 
 
 class Forked(Reply):
     def __init__(self, text: str, data: Dict[str, Any]) -> None:
         super().__init__(text, data)
-        self.of: str = data["of"]
+        data = data or {}
+        self.of: Optional[str] = data.get("of")
         """The device that was copied."""
-        self.of_model: str = data["of_model"]
-        self.forks = [ForkedDevice(f["id"], f["model"], f["os"]) for f in data.get("forks") or []]
-        self.ms: int = data["ms"]
+        self.of_model: Optional[str] = data.get("of_model")
+        self.forks = [ForkedDevice(f.get("id"), f.get("model"), f.get("os")) for f in _each(data, "forks")]
+        self.ms: Optional[int] = data.get("ms")
 
 
 class Forks(Reply):
     def __init__(self, text: str, data: Dict[str, Any]) -> None:
         super().__init__(text, data)
-        self.forks = [Fork(f["id"], f["model"], f["os"], f["of"], f["state"], f.get("leased_by")) for f in data.get("forks") or []]
+        self.forks = [
+            Fork(f.get("id"), f.get("model"), f.get("os"), f.get("of"), f.get("state"), f.get("leased_by")) for f in _each(data, "forks")
+        ]
 
 
 class Recording(Reply):
@@ -188,7 +195,8 @@ class Recording(Reply):
 
     def __init__(self, text: str, data: Dict[str, Any]) -> None:
         super().__init__(text, data)
-        self.path: str = data["path"]
+        data = data or {}
+        self.path: Optional[str] = data.get("path")
         self.ms: Optional[int] = data.get("ms")
         self.bytes: Optional[int] = data.get("bytes")
         self.frames: Optional[int] = data.get("frames")
@@ -206,11 +214,11 @@ class Recording(Reply):
 class Latency:
     """A step with `within_ms`: how long what it waited for took."""
 
-    step: int
+    step: Optional[int]
     as_: Optional[str]
     """The person of a scene, when the step names one."""
-    ms: int
-    within_ms: int
+    ms: Optional[int]
+    within_ms: Optional[int]
 
 
 class ReplayReply(Reply):
@@ -220,13 +228,14 @@ class ReplayReply(Reply):
 
     def __init__(self, text: str, data: Dict[str, Any]) -> None:
         super().__init__(text, data)
+        data = data or {}
         self.ok: bool = data.get("ok") is not False
         self.steps: int = data.get("steps") or 0
         self.verified: int = data.get("verified") or 0
         self.ms: Optional[int] = data.get("ms")
         self.asserted: int = data.get("asserted") or 0
         self.assertions: List[Dict[str, Any]] = data.get("assertions") or []
-        self.latency = [Latency(l["step"], l.get("as"), l["ms"], l["within_ms"]) for l in data.get("latency") or []]
+        self.latency = [Latency(l.get("step"), l.get("as"), l.get("ms"), l.get("within_ms")) for l in _each(data, "latency")]
         self.arrived: Optional[str] = data.get("arrived")
         """The text the path's last step waited for."""
         self.devices: Optional[int] = data.get("devices")

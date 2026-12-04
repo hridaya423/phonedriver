@@ -41,8 +41,10 @@ const seconds = (ms: number) => (ms / 1000).toFixed(1);
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
 function replayText(d: Record<string, any>): string {
-  if (d.path !== undefined) return `saved ${count(d.steps, "step")} to ${d.path}`;
-  const ran = `${count(d.steps, "step")}${d.devices ? ` on ${count(d.devices, "device")}` : ""} in ${seconds(d.ms)} s`;
+  // A replay the binary ran for another command may have printed text, which it hands on as `{"replay": text}`.
+  if (typeof d.replay === "string" && d.steps == null) return d.replay.trimEnd();
+  if (d.path != null) return `saved ${count(d.steps ?? 0, "step")} to ${d.path}`;
+  const ran = `${count(d.steps ?? 0, "step")}${d.devices ? ` on ${count(d.devices, "device")}` : ""} in ${seconds(d.ms ?? 0)} s`;
   const checked = `${d.verified ? `, ${count(d.verified, "typed text")} verified` : ""}${d.asserted ? `, ${count(d.asserted, "assertion")} held` : ""}`;
   return [
     d.arrived ? `arrived at ${JSON.stringify(d.arrived)} · ${ran}${checked}` : `replayed ${ran}${checked}`,
@@ -90,8 +92,8 @@ export function storeShotsReply(ran: Ran): StoreShots {
   const data = jsonOf(ran.stdout);
   if (!data?.shots) throw failure(ran);
   if (ran.code !== 0) {
-    const why = (data.failures ?? []).map((f: any) => [f.size, f.locale, f.why].filter(Boolean).join(" "));
-    throw failed(`store-shots did not take every picture at its store size: ${why.join("; ") || "see the manifest"}`, data);
+    const why = [...(data.failures ?? []).map((f: any) => [f.size, f.locale, f.why].filter(Boolean).join(" ")), ...(data.broken ?? [])];
+    throw failed(`store-shots did not take every picture at its store size: ${why.join("; ") || ran.stderr.trim() || "see the manifest"}`, data);
   }
   return new StoreShots(data.shots.map((s: any) => `${s.file} ${s.width}x${s.height}`).join("\n"), data);
 }

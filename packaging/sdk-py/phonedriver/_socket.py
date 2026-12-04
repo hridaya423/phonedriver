@@ -58,6 +58,8 @@ def _left(deadline: float) -> float:
 if sys.platform == "win32":
     import _winapi
 
+    _ERROR_OPERATION_ABORTED = 995
+
     class Stream:
         def __init__(self, path: str) -> None:
             self._pending: Optional["_winapi.Overlapped"] = None
@@ -87,12 +89,21 @@ if sys.platform == "win32":
             self._pending = operation
             if self._aborted:
                 operation.cancel()
+            late = False
             if started == _winapi.ERROR_IO_PENDING:
                 milliseconds = max(0, int((deadline - time.monotonic()) * 1000))
                 if _winapi.WaitForSingleObject(operation.event, milliseconds) != _winapi.WAIT_OBJECT_0:
                     operation.cancel()
-            moved, _ = operation.GetOverlappedResult(True)
-            self._pending = None
+                    late = True
+            try:
+                moved, _ = operation.GetOverlappedResult(True)
+            except OSError as e:
+                # A cancelled operation ends with ERROR_OPERATION_ABORTED.
+                if late and not self._aborted and e.winerror == _ERROR_OPERATION_ABORTED:
+                    raise TimeoutError from None
+                raise
+            finally:
+                self._pending = None
             if self._aborted:
                 raise BrokenPipeError("the call was cancelled")
             return moved

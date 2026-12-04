@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const errors = JSON.parse(readFileSync(new URL("./errors.json", import.meta.url), "utf8")).errors;
@@ -9,6 +9,9 @@ const env = process.env;
 const VERSION = env.FAKE_VERSION ?? "0.2.0";
 const MASK = "•••";
 const PNG = Buffer.from("not really a png").toString("base64");
+const BUSY = env.FAKE_LOG ? `${env.FAKE_LOG}.busy` : undefined;
+const standing = new Map();
+let busy = null;
 
 const element = (n, role, label, more = {}) => ({
   ref: `e${n}`, role, label, value: null, hint: null, id: null, bounds: { x: 0, y: n * 100, w: 360, h: 60 },
@@ -69,7 +72,11 @@ function answer(method, p, client) {
       if (p.text === "Receipt") return refusal("assert_failed", { kind: p.that, expected: '"Receipt" on the screen', actual: '"Cart"', waited_ms: 5000, step: 1 });
       return { result: action(`asserted ${p.that}`) };
     case "screenshot": return { result: { path: "/tmp/shot.png", width: 360, height: 800, scale: 1, data_b64: PNG } };
-    case "devices": return { result: [{ id: "android:emulator-5554", model: "Pixel", os: "Android 17", tier: "full", capabilities: {}, leased_by: "other", lease_idle_s: 4, lease_live: env.FAKE_LIVE_LEASE ? true : undefined, connected: true }] };
+    case "expect":
+      if (p.clear) standing.delete(p.session);
+      else if (p.set) standing.set(p.session, p.set);
+      return { result: { orders: standing.get(p.session) ?? [] } };
+    case "devices": return { result: [{ id: "android:emulator-5554", model: "Pixel", os: "Android 17", tier: "full", capabilities: {}, leased_by: busy ?? "other", lease_idle_s: 4, lease_live: env.FAKE_LIVE_LEASE ? true : undefined, connected: true }] };
     case "apps": return { result: [{ name: "Testbed", id: "dev.phonedriver.testbed" }] };
     case "logs": return { result: { app: "dev.phonedriver.testbed", output: "line one\nline two", omitted: 3, crash: "java.lang.Boom" } };
     case "shell": return { result: { exit: 2, output: "out\nstderr:\nbad", stdout: "out", stderr: "bad", omitted: 0, timed_out: false, ms: 7 } };
@@ -91,7 +98,6 @@ function answer(method, p, client) {
 export function serve(path) {
   let clients = 0;
   let idle;
-  let busy = null;
   const server = createServer((socket) => {
     clients++;
     clearTimeout(idle);
@@ -127,8 +133,10 @@ export function serve(path) {
         // The daemon runs a connection's calls one at a time, and the session of a running call holds the device.
         running = true;
         busy = m.params.session;
+        if (BUSY) writeFileSync(BUSY, busy);
         setTimeout(() => {
           busy = null;
+          if (BUSY) rmSync(BUSY, { force: true });
           running = false;
           send({ result: { summary: "slow at last" } });
           while (!running && waiting.length) handle(waiting.shift());
@@ -225,13 +233,15 @@ async function cli(argv) {
     process.stdout.write(`~ "Save" → "Saved" at 130,208 (${readFileSync(argv[2]).length} and ${readFileSync(argv[3]).length} bytes)\n`);
     return 0;
   }
-  if (argv.some((a) => a.startsWith("held"))) {
-    const former = readFileSync(env.FAKE_LOG, "utf8").split("\n").find((l) => l.includes('"hello"'));
-    const runs = readFileSync(env.FAKE_ARGV, "utf8").split("\n").filter((l) => l.includes('"held'));
-    if (runs.length === 1) {
-      process.stderr.write(`error: device fake:1 is leased by session ${JSON.parse(former).params.session}\n`);
-      return 1;
-    }
+  if (argv.some((a) => a.startsWith("orphan"))) {
+    // What `npx` or a build leaves running: a process of the command's own, which outlives a SIGTERM.
+    const grandchild = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "inherit" });
+    writeFileSync(join(dirname(env.FAKE_ARGV), "grandchild"), `${grandchild.pid}`);
+    await new Promise((r) => setTimeout(r, 60_000));
+  }
+  if (argv.some((a) => a.startsWith("held")) && BUSY && existsSync(BUSY)) {
+    process.stderr.write(`error: device fake:1 is leased by session ${readFileSync(BUSY, "utf8")}\n`);
+    return 1;
   }
   const failing = argv.find((a) => a.startsWith("fail"));
   if (!failing) {

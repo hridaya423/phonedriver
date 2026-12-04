@@ -17,13 +17,13 @@ await phone.close();
 
 It needs the `phonedriver` binary (`npx -y phonedriver --version` fetches it; or pass `bin`, or set `PHONEDRIVER_BIN`) and Node 18 or later. It has no runtime dependencies. The npm package `phonedriver` is the binary's launcher; this library is `phonedriver-sdk`.
 
-It ships ES modules (`dist/esm`) and CommonJS (`dist/cjs`), each with its own types, so `import` works in ESM and TypeScript projects and `require("phonedriver-sdk")` works in Jest as React Native and Detox projects set it up.
+It ships ES modules (`dist/esm`) and CommonJS (`dist/cjs`), each with its own types, so `import` works in ESM and TypeScript projects and `require("phonedriver-sdk")` works in Jest as React Native and Detox projects set it up. The two builds have classes of their own: an error thrown by the CommonJS build is not `instanceof` the ESM build's `PhonedriverError`, so in a project that loads both, compare `e.kind` (or `e.name`) instead.
 
 ## How it works
 
 `connect()` opens the daemon's socket (a named pipe on Windows) and speaks its JSON-RPC protocol directly. When no daemon listens, the `phonedriver` binary starts one. The SDK needs phonedriver 0.2.0 or newer: with an older one `connect()` raises `VersionMismatch`. Each phone is a session of its own: it holds the device's lease until `close()` runs or your test process dies. Calls on one phone run one at a time.
 
-A call with no answer in `callTimeoutMs` (300 s) throws `ServerError` and closes the connection, which tells the daemon to end the call. The next call opens a new session (`phone.session` changes) and, if the daemon still holds the device for the old one, waits for it within its own timeout. When the daemon goes away or is restarted, the next call reconnects the same way. A call that was already sent is never sent again.
+A call with no answer in `callTimeoutMs` (300 s) throws `ServerError` and closes the connection, which tells the daemon to end the call. The next call opens a new session (`phone.session` changes) and, if the daemon still holds the device for the old one, waits for it within its own timeout. When the daemon goes away or is restarted, the next call reconnects the same way, and sets again the standing orders that `expect` with `keep` set. A call that was already sent is never sent again.
 
 A daemon of another version is shut down and replaced only when it reports no other client and no device is leased by a session still at work. Otherwise `connect()` throws `VersionMismatch` and leaves it running: run `phonedriver daemon stop` when the others are done.
 
@@ -69,7 +69,7 @@ A daemon of another version is shut down and replaced only when it reports no ot
 
 Calls that act also take `timeoutMs` and `noSettle`. Every result has `.text`, a short rendering for people and logs, and `.data`, the daemon's object. `AssertFailed` carries `data.kind`, `data.expected`, `data.actual` and `data.waited_ms`.
 
-`replay`, `matrix`, `storeShots`, `diffBuilds`, `bug`, `dev`, `assertPixels`, `launch` with `path` or `vars` and `screenshot({compare: true})` run the binary in the same session; a failure is typed by its exit code. `callTimeoutMs` covers them too, and each takes a `callTimeoutMs` of its own for a long run: a command past it is stopped. `replay` with `as`, and `matrix`, `diffBuilds` or `storeShots` with `on`, name their devices themselves, so the phone's device is not passed.
+`replay`, `matrix`, `storeShots`, `diffBuilds`, `bug`, `dev`, `assertPixels`, `launch` with `path` or `vars` and `screenshot({compare: true})` run the binary in the same session; a failure is typed by its exit code. Unless the phone was given `callTimeoutMs`, `replay`, `matrix`, `storeShots`, `diffBuilds`, `bug` and `dev` may take an hour; each takes a `callTimeoutMs` of its own too. A command past its time, or one in flight when `close()` runs, is stopped with every process it started. `replay` with `as`, and `matrix`, `diffBuilds` or `storeShots` with `on`, name their devices themselves, so the phone's device is not passed.
 
 ## Refusals are typed
 

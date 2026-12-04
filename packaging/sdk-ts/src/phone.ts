@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { failure, run, type Binary, type Ran } from "./cli.js";
+import { failure, type Binary, type Ran } from "./cli.js";
 import { OPTION_WIRE, SPECS, Verbs } from "./generated.js";
 import { orders, plan, refuse, type Args } from "./plan.js";
 import { appsOf, BatchReply, devicesOf, Forked, Forks, logsOf, matching, Reading, Recording, Reply, screenshotOf, shellOf, snapshotOf, textOf } from "./results.js";
@@ -21,9 +21,19 @@ export interface ConnectOptions {
   env?: Env;
   /** Where files named relative are looked for. Default: the working directory. */
   cwd?: string;
-  /** How long one call may take, in milliseconds, the commands the SDK runs among them. Default: 300000. */
+  /**
+   * How long one call may take, in milliseconds, the commands the SDK runs among them. Default: 300000, and 3600000
+   * for `replay`, `matrix`, `storeShots`, `diffBuilds`, `bug` and `dev`.
+   */
   callTimeoutMs?: number;
 }
+
+const CALL_MS = 300_000;
+const LONG_MS = 3_600_000;
+const LONG = new Set(["replay", "matrix", "store_shots", "diff_builds", "bug", "dev"]);
+
+/** The time a verb may take when the call names none: the phone's own, else the default for that verb. */
+export const callTimeout = (verb: string, set?: number): number => set ?? (LONG.has(verb) ? LONG_MS : CALL_MS);
 
 function environment(extra: Env = {}): Env {
   const env: Env = { ...process.env, ...extra };
@@ -44,7 +54,7 @@ export class Phone extends Verbs {
     private readonly daemon: Session,
     private readonly binary: Binary,
     readonly device: string | undefined,
-    private readonly callTimeoutMs: number,
+    private readonly callTimeoutMs: number | undefined,
   ) {
     super();
   }
@@ -53,9 +63,8 @@ export class Phone extends Verbs {
     const env = environment(options.env);
     const command = [options.bin ?? env.PHONEDRIVER_BIN ?? "phonedriver"].flat();
     const binary: Binary = { command, env, cwd: options.cwd ?? process.cwd() };
-    const callTimeoutMs = options.callTimeoutMs ?? 300_000;
-    const daemon = await Session.open({ binary, appScope: appScope(env.PHONEDRIVER_APP_SCOPE ?? ""), callTimeoutMs });
-    return new Phone(daemon, binary, options.device ?? (env.PHONEDRIVER_DEVICE || undefined), callTimeoutMs);
+    const daemon = await Session.open({ binary, appScope: appScope(env.PHONEDRIVER_APP_SCOPE ?? ""), callTimeoutMs: options.callTimeoutMs ?? CALL_MS });
+    return new Phone(daemon, binary, options.device ?? (env.PHONEDRIVER_DEVICE || undefined), options.callTimeoutMs);
   }
 
   /** The name the daemon knows this phone's calls by. A reconnect (after a timeout or a lost daemon) takes a new one. */
@@ -85,7 +94,7 @@ export class Phone extends Verbs {
 
   private async dispatch(verb: string, given: Args): Promise<unknown> {
     const { call_timeout_ms: own, ...args } = given;
-    const timeoutMs: number = own ?? this.callTimeoutMs;
+    const timeoutMs: number = own ?? callTimeout(verb, this.callTimeoutMs);
     switch (verb) {
       case "replay":
         return this.replayed(args, timeoutMs);
@@ -156,19 +165,12 @@ export class Phone extends Verbs {
     const named: string | undefined = a.device ?? (a.as || a.on?.length ? undefined : this.device);
     const tail = ((expect as string[] | undefined) ?? []).flatMap((o) => ["--expect", o]);
     const device = named === undefined ? [] : ["--device", named];
-    return this.daemon.exclusive(timeoutMs, async (session) => {
-      const ran = await run(this.binary, [...args, ...tail, "--session", session, ...device, ...(after.length ? ["--", ...after] : [])], timeoutMs);
-      if (ran.code !== 0) {
-        const error = failure(ran);
-        if (this.daemon.heldByFormer(error)) throw error;
-      }
-      return ran;
-    });
+    return this.daemon.exclusive(timeoutMs, (session) => this.daemon.run(this.binary, [...args, ...tail, "--session", session, ...device, ...(after.length ? ["--", ...after] : [])], timeoutMs));
   }
 
   private async kept(args: Args, timeoutMs: number): Promise<unknown> {
     const { before, expect } = orders(args);
-    for (const [method, params] of before) await this.send(method, params, timeoutMs);
+    for (const [method, params] of before) await this.send(method, params, Math.min(timeoutMs, callTimeout(method, this.callTimeoutMs)));
     return expect;
   }
 
@@ -215,7 +217,7 @@ export class Phone extends Verbs {
       const files = [join(dir, "before.png"), join(dir, "after.png")];
       await writeFile(files[0]!, before);
       await writeFile(files[1]!, shot.png!);
-      const ran = await run(this.binary, ["screenshot", "--compare", ...files], timeoutMs);
+      const ran = await this.daemon.run(this.binary, ["screenshot", "--compare", ...files], timeoutMs);
       if (ran.code !== 0) throw failure(ran);
       const masked = await this.send("mask", { text: ran.stdout.trimEnd() }, timeoutMs);
       return screenshotOf({ ...(shot.data as object), data_b64: shot.png!.toString("base64") }, masked.text);
