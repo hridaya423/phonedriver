@@ -228,7 +228,10 @@ impl DeviceSource for SimSource {
         listed.generation += 1;
         listed.taken = None;
         drop(listed);
-        Ok(Forked { devices: made? })
+        Ok(Forked {
+            devices: made?,
+            boot_ids: Vec::new(),
+        })
     }
 
     async fn unfork(&self, id: &str) -> Result<(), Error> {

@@ -12,6 +12,10 @@ use tokio::net::{TcpListener, TcpStream};
 
 type Serials = Arc<Mutex<Vec<String>>>;
 
+/// The tests here start fake emulators on console ports that each test's own adb server and source think are free,
+/// and some open consoles on them: two at once would choose the same port and one could not bind it.
+static PORTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn listing(serials: &Serials) -> String {
     serials
         .lock()
@@ -49,6 +53,7 @@ async fn adb_server(serials: Serials) -> String {
 }
 
 async fn serve(mut s: TcpStream, serials: Serials) {
+    let mut serial = String::new();
     loop {
         let mut len = [0u8; 4];
         if s.read_exact(&mut len).await.is_err() {
@@ -81,13 +86,15 @@ async fn serve(mut s: TcpStream, serials: Serials) {
                 }
             }
             r if r.starts_with("host:transport:") => {
+                serial = r.trim_start_matches("host:transport:").to_string();
                 let _ = s.write_all(b"OKAY").await;
             }
             r if r.starts_with("shell,v2,raw:") => {
+                let boot = format!("boot-{serial}\n");
                 let answer: &[u8] = match r.trim_start_matches("shell,v2,raw:") {
                     "getprop ro.boot.qemu.avd_name" => b"Pixel_Fake\n",
                     "getprop sys.boot_completed" => b"1\n",
-                    "cat /proc/sys/kernel/random/boot_id" => b"b00t\n",
+                    "cat /proc/sys/kernel/random/boot_id" => boot.as_bytes(),
                     "getprop ro.serialno" => b"EMULATOR37X0\n",
                     _ => b"",
                 };
@@ -105,16 +112,19 @@ async fn serve(mut s: TcpStream, serials: Serials) {
     }
 }
 
-/// An `emulator` program that writes the arguments of each start as a line of `args.txt` and stays up.
+/// An `emulator` program that writes the arguments of each start as a line of `args.txt` and stays up until the test
+/// ends (the file `stop`), or on Unix until a file `die-<its -port>` appears, when it says why and exits 1.
 fn fake_emulator(dir: &std::path::Path) -> std::path::PathBuf {
     let args = dir.join("args.txt");
+    let stop = dir.join("stop");
     if cfg!(windows) {
         let program = dir.join("emulator.cmd");
         std::fs::write(
             &program,
             format!(
-                "@echo %* >> \"{}\"\r\n@ping -n 30 127.0.0.1 > nul\r\n",
-                args.display()
+                "@echo %* >> \"{}\"\r\n:wait\r\n@if exist \"{}\" exit /b 0\r\n@ping -n 2 127.0.0.1 > nul\r\n@goto wait\r\n",
+                args.display(),
+                stop.display()
             ),
         )
         .unwrap();
@@ -124,8 +134,10 @@ fn fake_emulator(dir: &std::path::Path) -> std::path::PathBuf {
         std::fs::write(
             &program,
             format!(
-                "#!/bin/sh\necho \"$@\" >> '{}'\nexec sleep 30\n",
-                args.display()
+                "#!/bin/sh\necho \"$@\" >> '{args}'\nport=$(echo \"$@\" | sed 's/.*-port \\([0-9]*\\).*/\\1/')\nwhile [ ! -e '{stop}' ]; do\n  if [ -e '{dir}/die-'$port ]; then echo 'PANIC: told to stop'; exit 1; fi\n  sleep 0.05\ndone\n",
+                args = args.display(),
+                stop = stop.display(),
+                dir = dir.display()
             ),
         )
         .unwrap();
@@ -135,6 +147,15 @@ fn fake_emulator(dir: &std::path::Path) -> std::path::PathBuf {
             std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         program
+    }
+}
+
+/// Ends every fake emulator of `dir` when a test is done, also when it failed.
+struct Stops(std::path::PathBuf);
+
+impl Drop for Stops {
+    fn drop(&mut self) {
+        let _ = std::fs::write(self.0.join("stop"), "");
     }
 }
 
@@ -206,7 +227,9 @@ async fn console(port: u16, serials: Serials) -> tokio::task::JoinHandle<Vec<Str
 /// AVD's disks or snapshots, and `unfork` stops it through its console (decision D1140).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fork_of_an_emulator_starts_its_avd_read_only_on_ports_of_its_own_and_unfork_stops_it() {
+    let _one = PORTS.lock().await;
     let dir = tempfile::tempdir().unwrap();
+    let _stops = Stops(dir.path().into());
     let serials: Serials = Arc::new(Mutex::new(vec!["emulator-5554".into()]));
     let addr = adb_server(serials.clone()).await;
     boots(dir.path(), serials.clone());
@@ -250,6 +273,20 @@ async fn a_fork_of_an_emulator_starts_its_avd_read_only_on_ports_of_its_own_and_
         ],
         "the copies come back in the order of their ports, each with its name"
     );
+    assert_eq!(
+        made.boot_ids,
+        [
+            Some(format!("boot-emulator-{}", ports[0])),
+            Some(format!("boot-emulator-{}", ports[1])),
+        ]
+    );
+    assert_eq!(
+        source
+            .boot_id(&format!("android:emulator-{}", ports[0]))
+            .await
+            .unwrap(),
+        Some(format!("boot-emulator-{}", ports[0]))
+    );
     for port in ports {
         let said = console(port, serials.clone()).await;
         source
@@ -266,7 +303,9 @@ async fn a_fork_of_an_emulator_starts_its_avd_read_only_on_ports_of_its_own_and_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_an_unknown_avd_and_a_missing_emulator_program_are_refused_before_anything_starts()
 {
+    let _one = PORTS.lock().await;
     let dir = tempfile::tempdir().unwrap();
+    let _stops = Stops(dir.path().into());
     let serials: Serials = Arc::new(Mutex::new(vec![
         "emulator-5554".into(),
         "R5CT10ABCDE".into(),
@@ -318,4 +357,132 @@ async fn a_phone_an_unknown_avd_and_a_missing_emulator_program_are_refused_befor
     assert!(said.contains("the `emulator` program"), "{said}");
     assert!(!dir.path().join("args.txt").exists(), "nothing started");
     assert_eq!(*serials.lock().unwrap(), ["emulator-5554", "R5CT10ABCDE"]);
+}
+
+/// Two forks asked for at once get ports of their own each: a port is held from the moment it is chosen, before its
+/// emulator has opened it or adb lists it (decision D1140).
+#[tokio::test(flavor = "multi_thread")]
+async fn forks_asked_for_at_once_never_share_a_port() {
+    let _one = PORTS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let _stops = Stops(dir.path().into());
+    let serials: Serials = Arc::new(Mutex::new(vec!["emulator-5554".into()]));
+    let addr = adb_server(serials.clone()).await;
+    boots(dir.path(), serials.clone());
+    let source = AdbSource::new(Adb::local(&addr, "adb"))
+        .with_avd_home(avd_home(dir.path(), &["Pixel_Fake"]))
+        .with_emulator(fake_emulator(dir.path()));
+    let two = ["a".to_string(), "b".to_string()];
+    let (first, second) = tokio::join!(
+        source.fork("android:emulator-5554", &two, false),
+        source.fork("android:emulator-5554", &two, false)
+    );
+    let mut ids: Vec<String> = first
+        .unwrap()
+        .devices
+        .into_iter()
+        .chain(second.unwrap().devices)
+        .map(|d| d.id)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 4, "{ids:?}");
+}
+
+/// A running fork is not its AVD: `boot avd:X` starts the AVD instead of answering the read-only fork, and the AVD
+/// is still off for another `fork avd:X` (decision D1140).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_fork_is_not_its_avd_for_boot_and_off() {
+    let _one = PORTS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let _stops = Stops(dir.path().into());
+    let serials: Serials = Arc::new(Mutex::new(vec!["emulator-5570".into()]));
+    let addr = adb_server(serials.clone()).await;
+    boots(dir.path(), serials.clone());
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let plain = AdbSource::new(Adb::local(&addr, "adb"))
+        .with_avd_home(avd_home(dir.path(), &["Pixel_Fake"]))
+        .with_emulator(fake_emulator(dir.path()));
+    assert!(
+        plain.off().await.is_empty(),
+        "without forks.json the AVD runs"
+    );
+    std::fs::write(
+        home.join("forks.json"),
+        r#"[{"id":"android:emulator-5570","of":"avd:Pixel_Fake","name":"Pixel_Fake (fork 1)","number":1}]"#,
+    )
+    .unwrap();
+    let source = AdbSource::new(Adb::local(&addr, "adb"))
+        .with_avd_home(avd_home(dir.path(), &["Pixel_Fake"]))
+        .with_emulator(fake_emulator(dir.path()))
+        .with_home(home);
+    let off: Vec<String> = source.off().await.into_iter().map(|d| d.id).collect();
+    assert_eq!(off, ["avd:Pixel_Fake"]);
+    let booted = source.boot("avd:Pixel_Fake").await.unwrap().unwrap();
+    assert!(!booted.already);
+    assert_ne!(booted.device.id, "android:emulator-5570");
+    let args = std::fs::read_to_string(dir.path().join("args.txt")).unwrap();
+    assert!(!args.contains("-read-only"), "{args}");
+}
+
+/// When one copy of several stops before it booted, the copies already up are stopped through their consoles, and
+/// the one that stopped is not: its console port may be another emulator's by then (decision D1140).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fork_that_fails_stops_the_copies_it_started_and_never_the_port_of_one_that_exited() {
+    let _one = PORTS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let _stops = Stops(dir.path().into());
+    let serials: Serials = Arc::new(Mutex::new(vec!["emulator-5554".into()]));
+    let addr = adb_server(serials.clone()).await;
+    let source = Arc::new(
+        AdbSource::new(Adb::local(&addr, "adb"))
+            .with_avd_home(avd_home(dir.path(), &["Pixel_Fake"]))
+            .with_emulator(fake_emulator(dir.path())),
+    );
+    let forking = tokio::spawn({
+        let source = source.clone();
+        async move {
+            let names = ["a".to_string(), "b".to_string()];
+            source.fork("android:emulator-5554", &names, false).await
+        }
+    });
+    let args = dir.path().join("args.txt");
+    let ports: Vec<u16> = loop {
+        let text = std::fs::read_to_string(&args).unwrap_or_default();
+        let mut ports: Vec<u16> = text
+            .lines()
+            .filter_map(|l| {
+                let words: Vec<&str> = l.split_whitespace().collect();
+                let at = words.iter().position(|w| *w == "-port")?;
+                words.get(at + 1)?.parse().ok()
+            })
+            .collect();
+        if ports.len() == 2 {
+            ports.sort();
+            break ports;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let (up, dead) = (ports[0], ports[1]);
+    let killed = console(up, serials.clone()).await;
+    let other = TcpListener::bind(("127.0.0.1", dead)).await.unwrap();
+    serials.lock().unwrap().push(format!("emulator-{up}"));
+    std::fs::write(dir.path().join(format!("die-{dead}")), "").unwrap();
+    let e = forking.await.unwrap().err().expect("the fork failed");
+    let said = format!("{e:?}");
+    assert!(said.contains("PANIC: told to stop"), "{said}");
+    assert!(!said.contains("fork the AVD while it is off"), "{said}");
+    assert_eq!(
+        killed.await.unwrap().last().map(String::as_str),
+        Some("kill")
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), other.accept())
+            .await
+            .is_err(),
+        "the port of the copy that exited was not touched"
+    );
+    assert_eq!(*serials.lock().unwrap(), ["emulator-5554"]);
 }

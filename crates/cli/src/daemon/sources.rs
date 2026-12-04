@@ -252,6 +252,13 @@ impl DeviceSource for Sources {
         }
     }
 
+    async fn boot_id(&self, id: &str) -> Result<Option<String>, Error> {
+        match self.0.iter().find(|(prefix, _)| id.starts_with(prefix)) {
+            Some((_, source)) => source.boot_id(id).await,
+            None => Ok(None),
+        }
+    }
+
     fn blocker(&self, id: &str) -> Option<&'static str> {
         self.0
             .iter()

@@ -16,6 +16,9 @@ pub(super) struct Record {
     of: String,
     name: String,
     number: u32,
+    /// The boot the copy was made in, for a source whose ids another device can take later (an emulator's port).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    boot_id: Option<String>,
 }
 
 fn file(home: &Path) -> std::path::PathBuf {
@@ -27,6 +30,25 @@ fn load(home: &Path) -> Vec<Record> {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
+}
+
+/// The serials of the Android emulators `forks.json` holds.
+#[cfg(feature = "android")]
+pub(super) fn android_serials(home: &Path) -> Vec<String> {
+    load(home)
+        .into_iter()
+        .filter_map(|r| r.id.strip_prefix("android:").map(str::to_string))
+        .collect()
+}
+
+/// Reads `forks.json`, changes it with `change` and writes it back, one change at a time: a fork that boots for
+/// minutes must not write back what the file held before another fork or `fork rm` changed it.
+fn update(home: &Path, change: impl FnOnce(&mut Vec<Record>)) -> Result<(), Error> {
+    static FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut records = load(home);
+    change(&mut records);
+    save(home, &records)
 }
 
 fn save(home: &Path, records: &[Record]) -> Result<(), Error> {
@@ -144,8 +166,7 @@ impl Daemon {
                 ),
             });
         }
-        let mut records = load(&self.home);
-        let first = records
+        let first = load(&self.home)
             .iter()
             .filter(|r| r.of == source.id)
             .map(|r| r.number)
@@ -157,15 +178,17 @@ impl Daemon {
             .collect();
         let began = Instant::now();
         let made = self.source.fork(&source.id, &names, p.stop).await?;
-        for (i, device) in made.devices.iter().enumerate() {
-            records.push(Record {
-                id: device.id.clone(),
-                of: source.id.clone(),
-                name: device.model.clone(),
-                number: first + i as u32,
-            });
-        }
-        save(&self.home, &records)?;
+        update(&self.home, |records| {
+            for (i, device) in made.devices.iter().enumerate() {
+                records.push(Record {
+                    id: device.id.clone(),
+                    of: source.id.clone(),
+                    name: device.model.clone(),
+                    number: first + i as u32,
+                    boot_id: made.boot_ids.get(i).cloned().flatten(),
+                });
+            }
+        })?;
         Ok(json!({
             "of": source.id,
             "of_model": source.model,
@@ -178,17 +201,21 @@ impl Daemon {
     /// forgotten here.
     pub(super) async fn fork_list(&self) -> Result<Value, Error> {
         let records = load(&self.home);
-        let before = records.len();
         let on = self.source.list().await.unwrap_or_default();
         let off = self.source.off().await;
-        let mut kept = Vec::new();
+        let mut gone = Vec::new();
         let mut out = Vec::new();
         for r in records {
             let state = if on.iter().any(|l| l.id == r.id) {
+                if self.is_another(&r).await.unwrap_or(false) {
+                    gone.push(r.id);
+                    continue;
+                }
                 "booted"
             } else if off.iter().any(|d| d.id == r.id) {
                 "off"
             } else {
+                gone.push(r.id);
                 continue;
             };
             let os = on
@@ -201,10 +228,11 @@ impl Daemon {
                 "id": r.id, "model": r.name, "os": os, "of": r.of, "state": state,
                 "leased_by": self.holder(&r.id),
             }));
-            kept.push(r);
         }
-        if kept.len() != before {
-            save(&self.home, &kept)?;
+        if !gone.is_empty() {
+            update(&self.home, |records| {
+                records.retain(|r| !gone.contains(&r.id))
+            })?;
         }
         Ok(json!({"forks": out}))
     }
@@ -243,7 +271,7 @@ impl Daemon {
             }
         }
         let mut removed = Vec::new();
-        let mut left = records;
+        let mut forgotten = Vec::new();
         for r in targets {
             let gone = self
                 .source
@@ -253,17 +281,33 @@ impl Daemon {
                 .iter()
                 .all(|l| l.id != r.id)
                 && self.source.off().await.iter().all(|d| d.id != r.id);
-            if !gone {
-                self.source.unfork(&r.id).await?;
+            if !gone && self.is_another(&r).await? {
+                forgotten.push(r.id.clone());
+            } else {
+                if !gone {
+                    self.source.unfork(&r.id).await?;
+                }
+                self.actors
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&r.id);
+                removed.push(r.id.clone());
             }
-            self.actors
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&r.id);
-            left.retain(|k| k.id != r.id);
-            save(&self.home, &left)?;
-            removed.push(r.id);
+            update(&self.home, |records| records.retain(|k| k.id != r.id))?;
         }
-        Ok(json!({"removed": removed}))
+        let mut out = json!({"removed": removed});
+        if !forgotten.is_empty() {
+            out["forgotten"] = json!(forgotten);
+        }
+        Ok(out)
+    }
+
+    /// Whether the device listed under a fork's id is no longer that fork: an emulator that started later on the
+    /// port of one that stopped takes its serial, and must not be stopped for it.
+    async fn is_another(&self, r: &Record) -> Result<bool, Error> {
+        let Some(was) = &r.boot_id else {
+            return Ok(false);
+        };
+        Ok(self.source.boot_id(&r.id).await?.as_ref() != Some(was))
     }
 }

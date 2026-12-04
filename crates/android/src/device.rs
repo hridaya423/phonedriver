@@ -121,7 +121,6 @@ fn key_press(keycode: i32) -> Value {
     json!({"op": "key", "keycode": keycode, "action": "press"})
 }
 
-/// A console that wants a token nobody gave is a refusal the person can fix, not a broken connection.
 /// The console's `network speed` and `network delay` for `link`, and whether airplane mode is on (decisions D488 and
 /// D1144). `lossy` is a slow link whose delay jumps between 300 and 1500 ms (`delay min:max`, in ms) at 128 kbit/s up
 /// and 384 down (`speed up:down`): the console cannot drop packets.
@@ -137,6 +136,7 @@ fn shaping(link: Option<phonedriver_core::sensor::Link>) -> (&'static str, &'sta
     }
 }
 
+/// A console that wants a token nobody gave is a refusal the person can fix, not a broken connection.
 fn console_failed(detail: String) -> Error {
     if detail.starts_with(console::NEEDS_TOKEN) {
         Error::Refused { detail }

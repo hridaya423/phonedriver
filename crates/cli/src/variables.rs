@@ -35,10 +35,11 @@ pub struct Blank {
     pub example: Option<String>,
 }
 
-/// The steps with every `{{name}}` in the strings of the parameters of those from `from` on (1 is the first)
-/// replaced by its value, except the name of the variable a secret is read from, and the names that were used. A
-/// blank may hold an example after a colon (`{{day1:Tuesday}}`), the wording the screen uses. When some name has no
-/// value, every such name is returned instead, once each, in order, with the first example it was given.
+/// The steps with every `{{name}}` in the strings of the parameters of those from `from` on (1 is the first), and of
+/// the steps of their `together` blocks, replaced by its value, except the name of the variable a secret is read
+/// from, and the names that were used. A blank may hold an example after a colon (`{{day1:Tuesday}}`), the wording
+/// the screen uses. When some name has no value, every such name is returned instead, once each, in order, with the
+/// first example it was given.
 pub fn fill(
     steps: &[Value],
     from: usize,
@@ -65,6 +66,11 @@ pub fn fill(
     for step in filled.iter_mut().skip(from.saturating_sub(1)) {
         if let Some(params) = step.get_mut("params") {
             walk(params, &mut lookup);
+        }
+        if let Some(Value::Array(block)) = step.get_mut(crate::scene::TOGETHER) {
+            for params in block.iter_mut().filter_map(|inner| inner.get_mut("params")) {
+                walk(params, &mut lookup);
+            }
         }
     }
     if missing.is_empty() {
@@ -247,6 +253,38 @@ mod tests {
         .unwrap();
         assert_eq!(out[0]["params"]["action"]["target"]["text"], "Thursday");
         assert_eq!(out[1]["params"]["command"], "echo 7 Thursday x");
+    }
+
+    /// Decision D1141: a scene's `together` block holds steps whose parameters have blanks like any other step's.
+    #[test]
+    fn blanks_in_the_steps_of_a_together_block_are_filled_and_a_missing_one_is_named() {
+        let steps = vec![json!({"together": [
+            {"as": "alice", "method": "act", "params": {"action": {"kind": "type", "text": "hi {{name}} {{run}}"}}},
+            {"as": "bob", "method": "wait", "params": {"condition": {"appears": {"text": "{{reply:ok}}"}}}}
+        ]})];
+        let missing = fill(&steps, 1, &vars(&[("name", "Ada"), ("run", "r1")])).unwrap_err();
+        assert_eq!(
+            missing,
+            [Blank {
+                name: "reply".into(),
+                example: Some("ok".into())
+            }]
+        );
+        let (out, used) = fill(
+            &steps,
+            1,
+            &vars(&[("name", "Ada"), ("run", "r1"), ("reply", "yes")]),
+        )
+        .unwrap();
+        assert_eq!(
+            out[0]["together"][0]["params"]["action"]["text"],
+            "hi Ada r1"
+        );
+        assert_eq!(
+            out[0]["together"][1]["params"]["condition"]["appears"]["text"],
+            "yes"
+        );
+        assert!(used.contains(RUN) && used.contains("reply"), "{used:?}");
     }
 
     #[test]

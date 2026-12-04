@@ -26,18 +26,18 @@ pub fn token() -> Option<String> {
 }
 
 /// Stops the emulator behind `console` with `kill`. The emulator answers `OK: killing emulator, bye bye` and closes
-/// the connection without the `OK` line other commands end with.
+/// the connection without the `OK` line other commands end with; a console that closes before `kill` was sent, while
+/// it greets or checks the token, has stopped nothing.
 pub async fn kill_on(
     console: impl AsyncRead + AsyncWrite + Unpin,
     token: Option<&str>,
 ) -> Result<(), String> {
-    match run_on(console, token, &["kill"], Duration::ZERO, ANSWER_WAIT).await {
-        Err(e) if e == CLOSED => Ok(()),
-        other => other.map(drop),
-    }
+    run_on(console, token, &[KILL], Duration::ZERO, ANSWER_WAIT)
+        .await
+        .map(drop)
 }
 
-const CLOSED: &str = "the emulator console closed";
+const KILL: &str = "kill";
 
 /// Opens the console at `addr` on this machine.
 pub async fn connect(addr: &str) -> Result<TcpStream, String> {
@@ -209,14 +209,20 @@ async fn run_on(
                 .await
                 .map_err(|e| format!("the emulator console closed: {e}"))?;
         }
+        let killing = sent == Some(KILL);
         let mut said = String::new();
         loop {
             let line = tokio::time::timeout(wait, lines.next_line())
                 .await
                 .map_err(|_| "the emulator console stopped answering".to_string())?
-                .map_err(|e| format!("the emulator console closed: {e}"))?
-                .ok_or(CLOSED)?;
-            if line == "OK" {
+                .map_err(|e| format!("the emulator console closed: {e}"));
+            let line = match line {
+                Ok(Some(line)) => line,
+                Ok(None) | Err(_) if killing => return Ok(said),
+                Ok(None) => return Err("the emulator console closed".into()),
+                Err(e) => return Err(e),
+            };
+            if line == "OK" || (killing && line.starts_with("OK: killing")) {
                 return Ok(said);
             }
             if let Some(why) = line.strip_prefix("KO:") {
@@ -298,6 +304,33 @@ mod tests {
             .await
             .unwrap_err();
         assert!(e.contains("refused"), "{e}");
+        let (addr, served) = console(
+            "Android Console: type 'help' for a list of commands\r\nOK\r\n",
+            &[""],
+        )
+        .await;
+        kill_on(connect(&addr).await.unwrap(), None).await.unwrap();
+        assert_eq!(
+            served.await.unwrap(),
+            ["kill"],
+            "closing after kill is done"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_console_that_closes_before_kill_was_sent_stopped_nothing() {
+        let (addr, served) = console("Android Console: type 'help'\r\n", &[]).await;
+        let e = kill_on(connect(&addr).await.unwrap(), None)
+            .await
+            .unwrap_err();
+        assert!(e.contains("closed"), "{e}");
+        assert!(served.await.unwrap().is_empty());
+        let (addr, served) = console(ASKS, &[""]).await;
+        let e = kill_on(connect(&addr).await.unwrap(), Some("t"))
+            .await
+            .unwrap_err();
+        assert!(e.contains("closed"), "{e}");
+        assert_eq!(served.await.unwrap(), ["auth t"]);
     }
 
     const ASKS: &str = "Android Console: Authentication required\r\nAndroid Console: type 'auth <auth_token>' to authenticate\r\nAndroid Console: you can find your <auth_token> in \r\n'/Users/me/.emulator_console_auth_token'\r\nOK\r\n";

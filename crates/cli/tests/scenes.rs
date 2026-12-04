@@ -700,6 +700,38 @@ async fn a_together_block_that_cannot_run_at_once_is_refused_before_the_first_st
             "line 2 of",
             "\"within_ms\" is a number of milliseconds from 1",
         ),
+        (
+            together(&[
+                json!({"as": "alice", "method": "app", "params": {"install": "a.apk"}}),
+                tap("bob", "Chat"),
+            ]),
+            "line 2 of",
+            "this one has a app step",
+        ),
+        (
+            together(&[
+                json!({"as": "alice", "method": "camera", "params": {"from": "bob"}}),
+                tap("bob", "Chat"),
+            ]),
+            "line 2 of",
+            "this one has a camera step",
+        ),
+        (
+            together(&[
+                json!({"as": "alice", "method": "shot", "params": {}}),
+                tap("bob", "Chat"),
+            ]),
+            "line 2 of",
+            "this one has a shot step",
+        ),
+        (
+            together(&[
+                json!({"as": "alice", "manual": "scan the badge"}),
+                tap("bob", "Chat"),
+            ]),
+            "line 2 of",
+            "a step done by hand (scan the badge)",
+        ),
     ];
     for (i, (second, line, why)) in cases.into_iter().enumerate() {
         let file = write(
@@ -806,4 +838,141 @@ async fn a_wait_that_arrives_after_its_budget_fails_with_the_time_it_took() {
             "{name}: {shown}"
         );
     }
+}
+
+/// Every check a scene gets before its first step also reads the steps of its blocks: a secret that is not set and a
+/// blank with no value stop it before anything runs (decisions D98, D1141).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocks_secrets_and_blanks_are_checked_before_the_first_step() {
+    let (alice, bob, log) = chat();
+    let (home, socket) =
+        served_from(Arc::new(Phones(vec![("fake:1", alice), ("fake:2", bob)]))).await;
+    let secret = json!({"as": "bob", "method": "act", "params": {"action": {"kind": "type", "secret": true, "secret_env": "PHONEDRIVER_SECRET_W4A_UNSET", "into": {"text": "Chat"}}}});
+    let file = write(
+        home.path(),
+        "secret.steps",
+        &[
+            tap("alice", "Chat"),
+            together(&[tap("alice", "Send"), secret]),
+        ],
+    );
+    let (ok, shown) = run(&home, &socket, &[&["replay", &file][..], &BOTH].concat()).await;
+    assert!(!ok, "{shown}");
+    assert!(
+        shown.contains("no step ran: step 2 of 2")
+            && shown.contains("PHONEDRIVER_SECRET_W4A_UNSET"),
+        "{shown}"
+    );
+    let file = write(
+        home.path(),
+        "blank.steps",
+        &[
+            tap("alice", "Chat"),
+            together(&[tap("alice", "{{button}}"), wait("bob", "Chat")]),
+        ],
+    );
+    let (ok, shown) = run(&home, &socket, &[&["replay", &file][..], &BOTH].concat()).await;
+    assert!(!ok, "{shown}");
+    assert!(shown.contains("button"), "{shown}");
+    assert!(log.lock().unwrap().is_empty(), "{shown}");
+    let (ok, shown) = run(
+        &home,
+        &socket,
+        &[&["replay", &file, "--var", "button=Send"][..], &BOTH].concat(),
+    )
+    .await;
+    assert!(ok, "{shown}");
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["alice Chat", "alice Send"],
+        "the blank in the block was filled: {shown}"
+    );
+}
+
+/// Flags that read one device after each step are refused for a scene with a block, before anything runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scene_with_a_block_is_not_replayed_with_a_flag_that_reads_one_device_after_each_step() {
+    let (alice, bob, log) = chat();
+    let (home, socket) =
+        served_from(Arc::new(Phones(vec![("fake:1", alice), ("fake:2", bob)]))).await;
+    let file = write(
+        home.path(),
+        "both.steps",
+        &[together(&[tap("alice", "Send"), wait("bob", "Chat")])],
+    );
+    let screens = home.path().join("screens");
+    for flag in [
+        vec!["--keep-going"],
+        vec!["--screens", screens.to_str().unwrap()],
+    ] {
+        let (ok, shown) = run(
+            &home,
+            &socket,
+            &[&["replay", &file][..], &flag, &BOTH].concat(),
+        )
+        .await;
+        assert!(!ok, "{shown}");
+        assert!(
+            shown.contains("no step ran: step 1 of 1 is a together block")
+                && shown.contains(flag[0]),
+            "{shown}"
+        );
+    }
+    assert!(log.lock().unwrap().is_empty());
+}
+
+/// Each step of a block that failed is named, not only the first.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_failed_step_of_a_block_is_named() {
+    let (alice, bob, _log) = chat();
+    let (home, socket) =
+        served_from(Arc::new(Phones(vec![("fake:1", alice), ("fake:2", bob)]))).await;
+    let file = write(
+        home.path(),
+        "both.steps",
+        &[together(&[wait("alice", "Gone"), wait("bob", "Never")])],
+    );
+    let (ok, shown) = run(&home, &socket, &[&["replay", &file][..], &BOTH].concat()).await;
+    assert!(!ok, "{shown}");
+    assert!(
+        shown.contains("alice's step of the together block")
+            && shown.contains("bob's step of the together block"),
+        "{shown}"
+    );
+}
+
+/// `--invariant` is held on each person's device after a block, as after any step (decision D1121).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invariant_is_held_on_every_device_of_a_block() {
+    let (alice, bob, log) = chat();
+    let (home, socket) =
+        served_from(Arc::new(Phones(vec![("fake:1", alice), ("fake:2", bob)]))).await;
+    let file = write(
+        home.path(),
+        "both.steps",
+        &[
+            together(&[tap("alice", "Send"), wait("bob", "Chat")]),
+            tap("alice", "Chat"),
+        ],
+    );
+    let (ok, shown) = run(
+        &home,
+        &socket,
+        &[
+            &["replay", &file, "--invariant", "no-text:see you at 6"][..],
+            &BOTH,
+        ]
+        .concat(),
+    )
+    .await;
+    assert!(!ok, "{shown}");
+    assert!(
+        shown.contains("step 1 of 2") && shown.contains("invariant `no-text:see you at 6` broke"),
+        "{shown}"
+    );
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["alice Send"],
+        "step 2 did not run: {shown}"
+    );
 }

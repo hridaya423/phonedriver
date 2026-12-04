@@ -138,7 +138,7 @@ impl Link {
             "lte" | "4g" => Ok(Link::Lte),
             "lossy" => Ok(Link::Lossy),
             _ => Err(format!(
-                "{text:?} is not a network: use {}, or `clear` to put the network back",
+                "{text:?} is not a network: use {}, or `full` (or `clear`) to put the network back",
                 Link::NAMES
             )),
         }

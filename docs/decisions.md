@@ -10989,7 +10989,11 @@ The live page's address holds the run's key, which D168 prints on its terminal a
 
 **Found.** On win-pc (emulator for API 37) a fork of the running shared emulator `emulator-5554` was refused by the emulator: `Another emulator instance is running. Please close it or run all emulators with -read-only flag.` The emulator runs a second instance of an AVD only when every instance is read-only, so a fork is of an AVD that is off, or of a source started with `PHONEDRIVER_EMULATOR_ARGS=-read-only`. The refusal now says that. Our first line of it was `[0;39m`, the colour code after the message. A fork of `avd:Pixel_API_31` first failed `device avd:Pixel_API_31 disconnected`: the router knew only `android:` and `sim:` ids.
 
-**Limits.** No copy booted live: win-pc's C: drive had 926 MB free and the emulator refused with `Your device does not have enough disk space to run avd: Pixel_API_31`. The start, the ports, the arguments, the console `kill` and the wait are proven against a fake `emulator` program, a fake adb server and a fake console. A copy holds what the AVD's disks hold, not what a running source changed since its last write.
+**Amended after review (2026-12-04).** An emulator's id is its console port, which another emulator takes once a copy stops, so `forks.json` keeps each copy's boot id (`/proc/sys/kernel/random/boot_id`, read when it booted) and `fork rm` and `fork list` compare it with the boot id the device on that id has now: a different one, or none, drops the record and stops nothing (`forgotten` in the reply). `forks.json` is read, changed and written under one lock per change, never written from what it held before a boot of minutes. Ports are held by the daemon from the moment they are chosen until the copy booted or was stopped, so two forks or a fork and a `boot` at once never share one. A copy, and an AVD `boot` starts, has 300 s to boot Android, then it is stopped as hung (before, `boot` waited without end). Rollback skips a copy whose process already ended (its port may be another emulator's by then), and kills the process tree (the process group on Unix, `taskkill /T /F` on Windows) of one whose console does not answer; every emulator process this daemon starts is waited for on a thread of its own, so none is left a zombie. A running fork is not its AVD: `boot avd:X` starts the AVD rather than answer a fork, and `avd:X` stays off for another `fork avd:X`. The console's `OK: killing` line, and its closing, count as done only after `kill` was sent. The "fork the AVD while it is off" hint is given only for a fork; terminal titles (`ESC ] ... BEL`) are taken out of the last log line too.
+
+**Evidence (live, win-pc, after C: was freed to 23 GB).** `fork avd:Pixel_Tablet_API_37 -n 1` booted `android:emulator-5556` in 83.8 s; Windows showed `emulator.exe -avd Pixel_Tablet_API_37 -port 5556 ... -read-only -no-snapshot-save` with its `qemu-system-x86_64.exe` as a child; `devices` listed it, `snapshot` read its launcher, and `forks.json` held its boot id. A second `fork avd:Pixel_Tablet_API_37` while the first ran made `emulator-5560` in 69.4 s (before this amendment it would have been refused: the AVD counted as on). `fork rm --all` removed both in 24 s: `devices`, `fork list` and `forks.json` were empty of them, adb no longer listed them, and no emulator process with port 5556 or 5560 was left. A record naming the shared `emulator-5554` with another boot id was forgotten by `fork rm` and the emulator kept its boot id. `Pixel_API_31` could not be the live AVD: its `.ini` names a folder that is not on win-pc.
+
+**Limits.** A copy holds what the AVD's disks hold, not what a running source changed since its last write. The boot deadline, the process-tree kill and the reaper were not seen live; the tree kill on Unix and the rollback that skips an exited copy are proven against fake emulators (`android_forks::a_fork_that_fails_stops_the_copies_it_started_and_never_the_port_of_one_that_exited`, Unix only).
 
 ## D1141. A scene runs the steps of a `together` line at once (2026-12-04, amends D340)
 
@@ -10997,7 +11001,9 @@ The live page's address holds the run's key, which D168 prints on its terminal a
 
 **Why.** Two people act at the same moment in the apps under test (a call answered while the other hangs up, two buyers on one last item). One connection per step is what lets the waits overlap: a connection's calls run one after another.
 
-**Evidence.** A test with two fake phones whose taps each wait up to 5 s for the other's tap to begin: both logged `met`; run one after the other, the first would log `alone`.
+**Evidence.** A test with two fake phones whose taps each wait up to 5 s for the other's tap to begin: both logged `met`; run one after the other, the first would log `alone`. Live on win-pc, `emulator-5554` (API 37 phone) and the fork `emulator-5556` (API 37 tablet): a block of two `shell sleep 3` steps took 3.0 s (4.4 s with the fork's guest load at 9.5), and blocks that launched Settings on both and waited for "Search Settings" on both passed.
+
+**Amended after review (2026-12-04).** Before the first step a block's steps are checked like any other's: a step done by hand and any method but the eight a block runs are refused with the line, `{{blanks}}` are filled and a missing one is refused, a secret that is not set is refused, and a `launch` in a block is read by the build check. After a block each step's reply goes through the crash, app-left and `--stop-at-crash` handling of any step, and every `--invariant` is held on each person's device. Every step that failed is named, not only the first. `--screens`, `--keep-going`, `matrix --text` and `diff-builds` read one device after each step, so a scene with a block is refused with them before the first step. Each step of a block opens its connection with the replay's own client (`beside`).
 
 ## D1142. `within_ms` bounds when a waited-for thing arrives (2026-12-04)
 
@@ -11005,7 +11011,11 @@ The live page's address holds the run's key, which D168 prints on its terminal a
 
 **Why.** "Bob sees the message within 2 s of Alice sending it" is the assertion a two-device test of a chat or a call exists for. Counting from the end of the step before needs no new marker in the file.
 
-**Limits.** The time includes the daemon's own read of the screen, about one snapshot.
+**Amended after review (2026-12-04).** The clock starts when the line before has been done, including its work after (`--invariant`), not when its call answered: an invariant's check of several hundred ms is not charged to the next wait. `--chaos` never interrupts right before a step with `within_ms`.
+
+**Evidence (live, win-pc).** Bob's wait on the fork for "Search Settings" printed `· 72 ms of 20000 ms` in a block and `· 5 ms of 5000 ms` alone; `--json` gave `latency` with `step`, `as`, `ms` and `within_ms` for each. With `"within_ms": 1` the same wait failed `what it waited for arrived after 3 ms, over its 1 ms ("within_ms")`.
+
+**Limits.** The time includes the daemon's own read of the screen, about one snapshot. What arrived while the line before's own work after it ran (an invariant's check) counts as arriving at once.
 
 ## D1143. `matrix` varies network, battery, Wi-Fi and the status bar's time (2026-12-04, amends D468)
 
@@ -11013,11 +11023,13 @@ The live page's address holds the run's key, which D168 prints on its terminal a
 
 **Why.** How an app behaves on a bad network, a low battery or without Wi-Fi is the same question as how it looks in German: one run per combination.
 
+**Amended after review (2026-12-04).** Each device is put on `full` once before the first run, so a device that cannot be shaped (a phone, a Simulator) is refused then and not in every run. A `full` run sends `profile: full`, which puts a device another run left shaped back on its own network. A clear that failed is said also after a set that failed. A run's network is set `scoped`: when the connection that set it closes first (Ctrl-C, a killed client), the daemon puts the network back, as it puts back pinned settings (D533).
+
 **Evidence.** On the API 37 emulator `emulator-5554` (win-pc): `matrix one.steps --network lossy,full --battery 15:unplugged --wifi off --time 09:41`: `1 time x 1 battery x 1 wifi x 2 network = 2 runs · 2 passed, 0 failed`; afterwards `env` showed `nothing pinned ... battery=default, wifi=on`, `dumpsys battery` `AC powered: true`, `level: 100`, Wi-Fi 1, and the console's `network status` 0 bits/s and 0 ms (no shaping).
 
 ## D1144. `network lossy` is a slow link with jumping delay, and `full` is `clear` (2026-12-04, amends D488)
 
-**Choice.** On an Android emulator `lossy` is the console's `network speed 128:384` (kbit/s up, down) and `network delay 300:1500` (ms, each packet between the two), with airplane mode off. `profile: "full"` does what `clear` does. A phone, a Simulator and an iPhone are refused as before.
+**Choice.** On an Android emulator `lossy` is the console's `network speed 128:384` (kbit/s up, down) and `network delay 300:1500` (ms, each packet between the two), with airplane mode off. `profile: "full"`, in any case, does what `clear` does, and a name that is not a network says that `full` or `clear` puts it back. A phone, a Simulator and an iPhone are refused as before.
 
 **Why.** The console cannot drop packets, so the name promises what an app meets on a poor cell: little bandwidth and a delay that does not hold still. The reply and the docs say no packet is lost.
 

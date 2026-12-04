@@ -21,7 +21,7 @@ pub type Axes = Vec<(&'static str, Vec<String>)>;
 /// The axis that puts the device on a network through `network`, not through `env`.
 pub const NETWORK: &str = "network";
 
-/// A network a cell runs on, as `network` names it, or `full`, which leaves the network as it is.
+/// A network a cell runs on, as `network` names it, or `full`, the device's own network without shaping.
 pub fn network(value: &str) -> Result<String, String> {
     if value.eq_ignore_ascii_case("full") {
         return Ok("full".into());
@@ -53,7 +53,7 @@ struct Cell {
     pairs: Vec<(String, String)>,
     locale: Option<String>,
     persona: Option<String>,
-    /// The network the cell runs on, when not the device's own.
+    /// The network the cell runs on, `full` for the device's own.
     network: Option<String>,
 }
 
@@ -318,7 +318,7 @@ fn cells(axes: &Axes, base: &[(String, String)]) -> Vec<Cell> {
                     .map(|(_, v)| v.clone()),
                 network: row
                     .iter()
-                    .find(|(k, v)| *k == NETWORK && v != "full")
+                    .find(|(k, _)| *k == NETWORK)
                     .map(|(_, v)| v.clone()),
                 pairs,
             }
@@ -373,14 +373,14 @@ async fn run_cell(
     {
         return fail(cell, f.message());
     }
-    let put_back = async |client: &mut Client, network_set: bool| {
-        let network = match &cell.network {
+    let shaped = cell.network.as_deref().filter(|n| *n != "full");
+    let put_back = async |client: &mut Client| {
+        let network = match shaped {
             Some(_) => client
                 .call("network", with(json!({"clear": true})))
                 .await
                 .map(drop)
-                .map_err(|f| format!("the network was not put back: {}", f.message()))
-                .or_else(|why| if network_set { Err(why) } else { Ok(()) }),
+                .map_err(|f| format!("the network was not put back: {}", f.message())),
             None => Ok(()),
         };
         let env = if pinned {
@@ -395,20 +395,22 @@ async fn run_cell(
     };
     let set = match &cell.network {
         Some(name) => client
-            .call("network", with(json!({"profile": name})))
+            .call(
+                "network",
+                with(json!({"profile": name, "scoped": shaped.is_some()})),
+            )
             .await
             .map(drop)
             .map_err(|f| format!("the network {name} was not set: {}", f.message())),
         None => Ok(()),
     };
-    let network_set = set.is_ok();
     let read = set.and_then(|()| {
         Replay::read(&args.file, 1, vars_of(args, cell.persona.as_deref())).map_err(|f| f.message())
     });
     let mut run = match read {
         Ok(run) => run,
         Err(why) => {
-            let back = put_back(client, network_set).await;
+            let back = put_back(client).await;
             let why = std::iter::once(why)
                 .chain(back)
                 .collect::<Vec<_>>()
@@ -442,7 +444,7 @@ async fn run_cell(
             Some(f.message().lines().next().unwrap_or_default().to_string())
         }
     };
-    let back = put_back(client, true).await;
+    let back = put_back(client).await;
     let failed = match (failed, back.is_empty()) {
         (f, true) => f,
         (f, false) => Some(f.into_iter().chain(back).collect::<Vec<_>>().join("; ")),
@@ -484,6 +486,21 @@ pub async fn run(client: &mut Client, g: &Globals, args: Args) -> Result<String,
     } else {
         args.on.iter().cloned().map(Some).collect()
     };
+    if args.axes.iter().any(|(axis, _)| *axis == NETWORK) {
+        for device in &devices {
+            let mut params = json!({"profile": "full"});
+            if let Some(d) = device {
+                params["device"] = json!(d);
+            }
+            if let Err(f) = client.call("network", params).await {
+                return Err(Failure::Local(format!(
+                    "no run started: --network shapes an Android emulator's network, and {} said: {}",
+                    device.as_deref().unwrap_or("the device"),
+                    f.message()
+                )));
+            }
+        }
+    }
     let out = args.out.clone().unwrap_or_else(|| {
         let kind = if args.personas.is_empty() {
             "matrix"
@@ -553,7 +570,11 @@ fn check_personas(args: &Args) -> Result<(), Failure> {
         .collect();
     let given: std::collections::BTreeSet<&str> =
         args.vars.iter().map(|(k, _)| k.as_str()).collect();
-    for (i, step) in steps.iter().enumerate() {
+    for (i, step) in steps
+        .iter()
+        .enumerate()
+        .flat_map(|(i, step)| crate::scene::each(step).into_iter().map(move |s| (i, s)))
+    {
         if !holds_secret(&step["params"]) {
             continue;
         }

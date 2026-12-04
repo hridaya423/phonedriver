@@ -13,9 +13,23 @@ pub(crate) const WHO: &str = "as";
 /// The field of a step that holds steps of several people to run at once (decision D1141).
 pub(crate) const TOGETHER: &str = "together";
 
+/// What a step of a `together` block may do: each runs on a connection of its own, and none of these needs the
+/// replay's own state (an install path, the camera's feed, a screenshot folder, the files folder, a person).
+const AT_ONCE: [&str; 8] = [
+    "act", "wait", "check", "assert", "shell", "setting", "location", "network",
+];
+
 /// The field of a wait, check or assert that bounds how long after the step before it what it waits for may come
 /// (decision D1142).
 pub(crate) const WITHIN: &str = "within_ms";
+
+/// The step itself, or the steps of its `together` block.
+pub(crate) fn each(step: &Value) -> Vec<&Value> {
+    match step[TOGETHER].as_array() {
+        Some(block) => block.iter().collect(),
+        None => vec![step],
+    }
+}
 
 /// A name in a scene: letters, digits, `_` and `-`.
 pub(crate) fn is_name(name: &str) -> bool {
@@ -55,6 +69,22 @@ fn block<'a>(file: &str, step: &'a Value, line: usize) -> Result<Option<&'a [Val
             return Err(at("a together block holds steps, not another block".into()));
         }
         within(file, inner, line)?;
+        if let Some(what) = inner["manual"].as_str() {
+            return Err(at(format!(
+                "this together block holds a step done by hand ({what}): give it a line of its own"
+            )));
+        }
+        let method = inner["method"].as_str().unwrap_or_default();
+        if !AT_ONCE.contains(&method) {
+            return Err(at(format!(
+                "a together block runs {} steps, and this one has {}: give that step a line of its own",
+                AT_ONCE.join(", "),
+                match method {
+                    "" => "a step with no method".to_string(),
+                    m => format!("a {m} step"),
+                }
+            )));
+        }
         match inner[WHO].as_str().filter(|n| is_name(n)) {
             None => {
                 return Err(at(format!(

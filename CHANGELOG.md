@@ -13,10 +13,10 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **`env` pins `time`, `battery` and `wifi`** (D1135), on an Android emulator and the iOS Simulator, and `env restore` puts each back. On the Simulator they change only the status bar.
 - **`dev` hot reloads Flutter and React Native** (D1136): a Dart or JavaScript change goes through `flutter run`'s VM service (`--vm-service`) or Metro, and a native change is built.
 - **A click on a notification focuses the Simulator or emulator, or opens the live page** (D1137) where the system's tools allow; the live page's address is kept for it only with `live --notify-link`.
-- **`fork` copies an Android emulator** (D1140): its AVD started again with `-read-only -no-snapshot-save` on a console port of its own, so copies never write the AVD; the emulator allows this only while every running instance of the AVD is read-only, so fork an AVD that is off (`fork avd:<name>`). `fork rm` stops a copy through its console. A phone is refused.
+- **`fork` copies an Android emulator** (D1140): its AVD started again with `-read-only -no-snapshot-save` on a console port of its own, so copies never write the AVD; the emulator allows this only while every running instance of the AVD is read-only, so fork an AVD that is off (`fork avd:<name>`). `fork rm` stops a copy through its console, and never an emulator that later took a stopped copy's port. A phone is refused.
 - **A scene runs steps at once** (D1141): a line `{"together": [...]}` runs one step for each of several people, each on their own phone, and the next line waits for all of them.
 - **`"within_ms"` on a wait, check or assert of a replay** (D1142): the step fails when what it waited for came later than that after the step before it, and its line says how long it took.
-- **`matrix --network`, `--battery`, `--wifi` and `--time`** (D1143): each run on an Android emulator's network, battery, Wi-Fi or status bar time, put back after it, also when it failed.
+- **`matrix --network`, `--battery`, `--wifi` and `--time`** (D1143): each run on an Android emulator's network, battery, Wi-Fi or status bar time, put back after it, also when it failed or the matrix was stopped with Ctrl-C.
 - **`sensor network lossy`** (D1144) puts an Android emulator on a slow link whose delay jumps between 300 and 1500 ms (it was refused); `sensor network full` is the same as `clear`.
 
 ## 0.2.0

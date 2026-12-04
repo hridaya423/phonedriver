@@ -536,24 +536,24 @@ impl Replay {
         Ok(r)
     }
 
-    /// One step of a `together` block, on a connection of its own so that it runs beside the others (decision D1141):
-    /// its answer with its time against `within_ms`, and the secrets it typed. It is not healed or tapped again.
+    /// One step of a `together` block, on a connection of its own beside `client` so that it runs beside the others
+    /// (decision D1141): its answer, the milliseconds from `since` to it, and the secrets it typed. It is not healed or
+    /// tapped again.
     async fn branch(
-        session: &str,
+        client: &Client,
         step: &Value,
         act: impl Fn(Value) -> Value + Sync,
         with: impl Fn(Value) -> Value + Sync,
         since: std::time::Instant,
         any_field: bool,
-    ) -> TimedOutcome {
+    ) -> (Result<Value, Failure>, u64, Vec<String>) {
         let mut typed = Vec::new();
-        let mut client = match Client::connect(session.to_string()).await {
+        let mut client = match client.beside().await {
             Ok(c) => c,
-            Err(f) => return (Err(f), typed),
+            Err(f) => return (Err(f), 0, typed),
         };
-        let outcome = match (step["manual"].as_str(), step["method"].as_str()) {
-            (Some(what), _) => Err(refused(what)),
-            (None, Some("act")) => match with_secret(&step["params"]["action"]) {
+        let outcome = match step["method"].as_str() {
+            Some("act") => match with_secret(&step["params"]["action"]) {
                 Ok((action, secret)) => {
                     let field_only = (!secret.is_empty()).then_some(!any_field);
                     typed.extend(secret);
@@ -570,31 +570,38 @@ impl Replay {
                 }
                 Err(why) => Err(refused(&why.message())),
             },
-            (
-                None,
-                Some(
-                    method @ ("wait" | "check" | "assert" | "shell" | "setting" | "location"
-                    | "network"),
-                ),
-            ) => client.call(method, with(own_params(&step["params"]))).await,
-            _ => Err(refused(
-                "a together block runs act, wait, check, assert, shell, setting, location and network steps",
-            )),
+            Some(method) => client.call(method, with(own_params(&step["params"]))).await,
+            None => Err(refused("this is not a step this version can run")),
         };
-        let outcome = outcome.and_then(|r| {
-            if step["changed"] == true
-                && r["changed"] == false
-                && step["params"]["action"]["kind"] != "set"
-                && step["params"]["action"]["until"].is_null()
-            {
-                return Err(refused(
-                    "it changed nothing this time; when it was saved it changed the screen",
-                ));
-            }
-            let timed = in_time(step, since)?;
-            Ok((r, timed))
+        (outcome, since.elapsed().as_millis() as u64, typed)
+    }
+
+    /// The failure that stops a replay at step `n` because the app crashed or stopped answering after it
+    /// (`--stop-at-crash`, decision D235).
+    async fn crash_stopped(
+        &self,
+        client: &mut Client,
+        with: &(dyn Fn(Value) -> Value + Sync),
+        n: usize,
+        done: &[String],
+        crashed: &Value,
+        typed: &[String],
+    ) -> Failure {
+        let what = crashed["what"].as_str().unwrap_or_default();
+        let hung = crashed["not_responding"] == true;
+        let app = crashed["app"].as_str().unwrap_or_default();
+        let why = refused(&match hung {
+            true => format!("{app} {STOPPED_ANSWERING}: {what}"),
+            false => format!("{app} crashed: {what}"),
         });
-        (outcome, typed)
+        let mut failure = self.stopped(client, with, n, done, why, None, typed).await;
+        if let Failure::Rpc(e) = &mut failure
+            && let Some(data) = e.data.as_object_mut()
+        {
+            let key = if hung { "not_responding" } else { "crashed" };
+            data.insert(key.into(), json!(what));
+        }
+        failure
     }
 
     /// Refuses before any step runs when an app the steps launch is installed in another build than the one they
@@ -605,7 +612,10 @@ impl Replay {
         with: &(dyn Fn(&Value, Value) -> Value + Sync),
     ) -> Result<(), Failure> {
         let mut checked = std::collections::BTreeSet::new();
-        for step in &self.steps[self.from - 1..] {
+        for step in self.steps[self.from - 1..]
+            .iter()
+            .flat_map(crate::scene::each)
+        {
             let (Some(app), Some(saved)) = (
                 step["params"]["action"]["app"].as_str(),
                 step["build"].as_str(),
@@ -657,6 +667,25 @@ impl Replay {
                 self.from
             )));
         }
+        let last = self.until.map_or(total, |u| u.clamp(self.from, total));
+        let ahead = &self.steps[self.from - 1..last];
+        if let Some(n) = ahead
+            .iter()
+            .position(|s| s.get(crate::scene::TOGETHER).is_some())
+            && let Some(flag) = [
+                (self.screens.is_some(), "--screens"),
+                (self.keep_going, "--keep-going"),
+                (self.probe.is_some(), "matrix --text or --layout"),
+                (self.watch.is_some(), "diff-builds"),
+            ]
+            .into_iter()
+            .find_map(|(on, flag)| on.then_some(flag))
+        {
+            return Err(refused(&format!(
+                "no step ran: step {} of {total} is a together block, and {flag} reads one device after each step, which a block of several at once does not have: run the scene without {flag}",
+                self.from + n
+            )));
+        }
         let cast = crate::scene::bind(&self.file, &self.names, &self.people, client, with).await?;
         let device = match &cast {
             Some(_) => Value::Null,
@@ -668,16 +697,17 @@ impl Replay {
                 .map_or_else(|| device.clone(), |c| c.device(step));
             params
         };
-        let last = self.until.map_or(total, |u| u.clamp(self.from, total));
         if cast.is_some() {
             for (i, step) in self.steps.iter().enumerate().take(last).skip(self.from - 1) {
-                if let Err(why) = with_secret(&step["params"]["action"]) {
-                    return Err(refused(&format!(
-                        "no step ran: step {} of {total} ({}) needs a secret, and {}",
-                        i + 1,
-                        Replay::describe(step),
-                        why.message()
-                    )));
+                for step in crate::scene::each(step) {
+                    if let Err(why) = with_secret(&step["params"]["action"]) {
+                        return Err(refused(&format!(
+                            "no step ran: step {} of {total} ({}) needs a secret, and {}",
+                            i + 1,
+                            Replay::describe(step),
+                            why.message()
+                        )));
+                    }
                 }
             }
         }
@@ -704,67 +734,97 @@ impl Replay {
         let mut healed: Vec<Value> = Vec::new();
         let (mut kept, mut same) = (0u64, 0u64);
         let mut timings: Vec<Value> = Vec::new();
-        let mut trigger = std::time::Instant::now();
+        let simulator = |step: &Value| {
+            on(step, json!({}))["device"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("sim:"))
+        };
         for (i, step) in self.steps.iter().enumerate().take(last).skip(self.from - 1) {
-            let since = trigger;
+            let since = std::time::Instant::now();
             if let Some(block) = step[crate::scene::TOGETHER].as_array() {
                 crate::client::doing(format!("step {} of {total}", i + 1));
-                let session = client.session().to_string();
+                let beside: &Client = client;
                 let ran = at_once(block.iter().map(|inner| {
                     Replay::branch(
-                        &session,
+                        beside,
                         inner,
-                        |action| on(inner, act(action)),
+                        |action| {
+                            let mut params = on(inner, act(action));
+                            if measured {
+                                count_frames(&mut params);
+                            }
+                            params
+                        },
                         |params| on(inner, with(params)),
                         since,
                         any_field,
                     )
                 }))
                 .await;
-                trigger = std::time::Instant::now();
                 let mut lines = vec![format!(
                     "{}. together: {} at once in {:.1} s",
                     i + 1,
                     plural(block.len() as u64, "step"),
                     since.elapsed().as_secs_f64()
                 )];
-                let mut stop = None;
-                for (inner, (outcome, secret)) in block.iter().zip(ran) {
+                let mut failures = Vec::new();
+                let mut crash = None;
+                for (inner, (outcome, ms, secret)) in block.iter().zip(ran) {
                     typed.extend(secret);
-                    let who = cast.as_ref().map(|c| c.who(inner)).unwrap_or_default();
-                    match outcome {
-                        Ok((r, timed)) => {
+                    let mut timed = None;
+                    let outcome = outcome.and_then(|r| {
+                        timed = in_time(inner, ms)?;
+                        Ok(r)
+                    });
+                    let crashed = outcome
+                        .as_ref()
+                        .ok()
+                        .and_then(|r| r.get("crashed").cloned());
+                    let outcome = outcome.and_then(|r| match unexpected_exit(inner, &r) {
+                        Some(why) => Err(refused(&why)),
+                        None => Ok(r),
+                    });
+                    let outcome = match outcome {
+                        Ok(r)
+                            if changed_nothing(inner, &r)
+                                && !(self.stop_at_crash && r["crashed"].is_object()) =>
+                        {
+                            Err(refused(
+                                "it changed nothing this time; when it was saved it changed the screen",
+                            ))
+                        }
+                        other => other,
+                    };
+                    match keeping_crash(outcome, crashed, simulator(inner)) {
+                        Ok(r) => {
+                            let who = cast.as_ref().map(|c| c.who(inner)).unwrap_or_default();
                             let said = r["summary"]
                                 .as_str()
                                 .map_or_else(|| Replay::describe(inner), str::to_string);
-                            lines.push(format!("   {who}{said}{}", timed_note(timed)));
+                            lines.push(format!(
+                                "   {who}{said}{}{}",
+                                timed_note(timed),
+                                crash_note(&r)
+                            ));
                             if let Some((ms, within)) = timed {
                                 timings.push(json!({"step": i + 1, "as": inner[crate::scene::WHO], "ms": ms, "within_ms": within}));
                             }
+                            if self.stop_at_crash
+                                && crash.is_none()
+                                && r["crashed"]["what"].is_string()
+                            {
+                                crash = Some((inner, r["crashed"].clone()));
+                            }
                         }
-                        Err(failure) if stop.is_none() => stop = Some((inner, failure)),
-                        Err(_) => {}
+                        Err(failure) => failures.push((inner, failure)),
                     }
                 }
-                if let Some((inner, failure)) = stop {
-                    let said = format!(
-                        "{}'s step of the together block ({}) failed",
-                        inner[crate::scene::WHO].as_str().unwrap_or_default(),
-                        Replay::describe(inner)
-                    );
-                    let failure = match failure {
-                        Failure::Rpc(mut e) => {
-                            e.message = format!("{said}: {}", e.message);
-                            Failure::Rpc(e)
-                        }
-                        Failure::Local(m) => Failure::Local(format!("{said}: {m}")),
-                        report => report,
-                    };
-                    done.push(lines.join("\n"));
+                done.push(lines.join("\n"));
+                if let Some((first, failure)) = together_failed(failures) {
                     return Err(self
                         .stopped(
                             client,
-                            &|params| on(inner, with(params)),
+                            &|params| on(first, with(params)),
                             i + 1,
                             &done,
                             failure,
@@ -773,7 +833,36 @@ impl Replay {
                         )
                         .await);
                 }
-                done.push(lines.join("\n"));
+                if let Some((inner, crashed)) = crash {
+                    return Err(self
+                        .crash_stopped(
+                            client,
+                            &|params| on(inner, with(params)),
+                            i + 1,
+                            &done,
+                            &crashed,
+                            &typed,
+                        )
+                        .await);
+                }
+                for inner in block {
+                    if let Err((failure, hint)) = self
+                        .still_holds(client, &|params| on(inner, with(params)), i + 1)
+                        .await
+                    {
+                        return Err(self
+                            .stopped(
+                                client,
+                                &|params| on(inner, with(params)),
+                                i + 1,
+                                &done,
+                                failure,
+                                Some(hint),
+                                &typed,
+                            )
+                            .await);
+                    }
+                }
                 continue;
             }
             let (act, with) = (
@@ -810,6 +899,7 @@ impl Replay {
             crate::client::doing(format!("step {} of {total}", i + 1));
             if let Some(chaos) = &self.chaos
                 && i + 1 > self.from
+                && step.get(crate::scene::WITHIN).is_none()
                 && !crate::chaos::spends_or_deletes(&Replay::describe(step))
                 && let Some(kind) = chaos.pick(i + 1)
             {
@@ -978,10 +1068,10 @@ impl Replay {
                 }
                 _ => Err(refused("this is not a step this version can run")),
             };
-            trigger = std::time::Instant::now();
+            let ms = since.elapsed().as_millis() as u64;
             let mut timed = None;
             let outcome = outcome.and_then(|r| {
-                timed = in_time(step, since)?;
+                timed = in_time(step, ms)?;
                 Ok(r)
             });
             let crashed = outcome
@@ -994,10 +1084,7 @@ impl Replay {
             });
             let outcome = match outcome {
                 Ok(r)
-                    if step["changed"] == true
-                        && r["changed"] == false
-                        && step["params"]["action"]["kind"] != "set"
-                        && step["params"]["action"]["until"].is_null()
+                    if changed_nothing(step, &r)
                         && !(self.stop_at_crash && r["crashed"].is_object()) =>
                 {
                     Err(refused(
@@ -1006,30 +1093,14 @@ impl Replay {
                 }
                 other => other,
             };
-            let simulator = on(step, json!({}))["device"]
-                .as_str()
-                .is_some_and(|id| id.starts_with("sim:"));
-            let outcome = keeping_crash(outcome, crashed, simulator);
+            let outcome = keeping_crash(outcome, crashed, simulator(step));
             if self.stop_at_crash
                 && let Ok(r) = &outcome
-                && let Some(what) = r["crashed"]["what"].as_str()
+                && r["crashed"]["what"].is_string()
             {
-                let hung = r["crashed"]["not_responding"] == true;
-                let app = r["crashed"]["app"].as_str().unwrap_or_default();
-                let why = refused(&match hung {
-                    true => format!("{app} {STOPPED_ANSWERING}: {what}"),
-                    false => format!("{app} crashed: {what}"),
-                });
-                let mut failure = self
-                    .stopped(client, with, i + 1, &done, why, None, &typed)
-                    .await;
-                if let Failure::Rpc(e) = &mut failure
-                    && let Some(data) = e.data.as_object_mut()
-                {
-                    let key = if hung { "not_responding" } else { "crashed" };
-                    data.insert(key.into(), json!(what));
-                }
-                return Err(failure);
+                return Err(self
+                    .crash_stopped(client, with, i + 1, &done, &r["crashed"], &typed)
+                    .await);
             }
             let replied = outcome.as_ref().ok().map(|r| {
                 let ms = |key: &str| r[key].as_u64().and_then(|ms| u32::try_from(ms).ok());
@@ -1461,16 +1532,54 @@ impl Replay {
     }
 }
 
-/// What a step of a `together` block answered, with its milliseconds against `within_ms`, and the secrets it typed.
-type TimedOutcome = (Result<(Value, Option<(u64, u64)>), Failure>, Vec<String>);
+/// A saved step that changed the screen and changed nothing this time, except a `set` or an action that waited
+/// `until` something, which may find the screen as it wants it.
+fn changed_nothing(step: &Value, reply: &Value) -> bool {
+    step["changed"] == true
+        && reply["changed"] == false
+        && step["params"]["action"]["kind"] != "set"
+        && step["params"]["action"]["until"].is_null()
+}
 
-/// The milliseconds since `since` of a step with `within_ms`, and that budget; a refusal when what the step waited for
-/// came later than that (decision D1142).
-fn in_time(step: &Value, since: std::time::Instant) -> Result<Option<(u64, u64)>, Failure> {
+/// The failure of a `together` block, naming each person whose step failed, with the device of the first for the
+/// screen the failure shows; `None` when every step ran (decision D1141).
+fn together_failed(failures: Vec<(&Value, Failure)>) -> Option<(&Value, Failure)> {
+    let said = |inner: &Value, why: &str| {
+        format!(
+            "{}'s step of the together block ({}) failed: {why}",
+            inner[crate::scene::WHO].as_str().unwrap_or_default(),
+            Replay::describe(inner)
+        )
+    };
+    let others: Vec<String> = failures
+        .iter()
+        .skip(1)
+        .map(|(inner, f)| said(inner, &f.message()))
+        .collect();
+    let (first, failure) = failures.into_iter().next()?;
+    let all = |m: &str| {
+        std::iter::once(said(first, m))
+            .chain(others.iter().cloned())
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let failure = match failure {
+        Failure::Rpc(mut e) => {
+            e.message = all(&e.message);
+            Failure::Rpc(e)
+        }
+        Failure::Local(m) => Failure::Local(all(&m)),
+        report => report,
+    };
+    Some((first, failure))
+}
+
+/// `ms`, a step's milliseconds from the start of its line, against its `within_ms`, and that budget; a refusal when
+/// what the step waited for came later than that (decision D1142).
+fn in_time(step: &Value, ms: u64) -> Result<Option<(u64, u64)>, Failure> {
     let Some(within) = step[crate::scene::WITHIN].as_u64() else {
         return Ok(None);
     };
-    let ms = since.elapsed().as_millis() as u64;
     if ms > within {
         return Err(refused(&format!(
             "what it waited for arrived after {ms} ms, over its {within} ms (\"within_ms\"), counted from the end of the step before it"

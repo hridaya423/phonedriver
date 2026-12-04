@@ -500,6 +500,10 @@ impl DeviceSource for Gated {
         self.inner.unfork(id).await
     }
 
+    async fn boot_id(&self, id: &str) -> Result<Option<String>, Error> {
+        self.inner.boot_id(id).await
+    }
+
     fn blocker(&self, id: &str) -> Option<&'static str> {
         self.inner.blocker(id)
     }
