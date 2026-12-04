@@ -1468,7 +1468,21 @@ impl DeviceEnvironment for AndroidDevice {
         };
         let refused = |detail: String| Error::Refused { detail };
         let keys = match step {
-            EnvStep::Check(_) => return Ok(Vec::new()),
+            EnvStep::Check(values) => {
+                let time = values
+                    .iter()
+                    .any(|(k, v)| k == phonedriver_core::env::TIME && v.is_some());
+                if time
+                    && !sh(crate::env::DEMO_MODE_DUMP.into())
+                        .await?
+                        .contains("isInDemoMode=")
+                {
+                    return Err(refused(
+                        "time: this Android's SystemUI does not say whether the status bar is in demo mode, so a pinned time could not be read back or put back (seen on Android 8)".into(),
+                    ));
+                }
+                return Ok(Vec::new());
+            }
             EnvStep::Read(keys) => keys.clone(),
             EnvStep::Put(values) => {
                 sh(crate::env::put_command(values).map_err(refused)?).await?;

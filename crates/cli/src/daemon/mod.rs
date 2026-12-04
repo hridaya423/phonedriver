@@ -471,7 +471,7 @@ impl Daemon {
         trace::clean_older_than(&config.home.join("traces"), TRACE_MAX_AGE);
         let source = Arc::new(policy::Gated::new(source, policy));
         let secrets = Arc::<secrets::Secrets>::default();
-        let notices = notify::Desk::new(source.clone(), secrets.clone());
+        let notices = notify::Desk::new(source.clone(), secrets.clone(), config.home.clone());
         let watchers = Arc::new(watch::Watchers::default());
         Arc::new(Daemon {
             stops: Arc::new(stop::Stops::load(

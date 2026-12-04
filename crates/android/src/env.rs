@@ -1,8 +1,22 @@
 //! The environment `env` pins, through the shell user's `cmd` and `settings` (decision D465). Each command was run on
 //! the API 37 emulator: `cmd locale set-device-locale`, `cmd alarm set-timezone`, `settings put system font_scale`
-//! and `time_12_24`, `cmd uimode night yes|no|auto`, and the three animation scales under `global`.
+//! and `time_12_24`, `cmd uimode night yes|no|auto`, and the three animation scales under `global`. The status
+//! bar's clock is SystemUI's demo mode, the battery is the battery service's override (`dumpsys battery`), and Wi-Fi
+//! is `svc wifi` (decision D1135). SystemUI in demo mode stops following the battery and the network, so a bar this
+//! code put in demo mode is told them again whenever one is pinned.
 
-use phonedriver_core::env::{self, ANIMATIONS, CLOCK, FONT, LOCALE, SIZE, THEME, TZ, Values};
+use phonedriver_core::env::{
+    self, ANIMATIONS, BATTERY, CLOCK, Charge, FONT, LOCALE, SIZE, THEME, TIME, TZ, Values, WIFI,
+};
+
+const BROADCAST: &str = "am broadcast -a com.android.systemui.demo -e command";
+/// Set while `time` is pinned: its value, read back as the pin.
+const PINNED_TIME: &str = "debug.phonedriver.statustime";
+/// Set while demo mode is on because `time` put it on: what `sysui_demo_allowed` held before.
+const DEMO_ALLOWED_WAS: &str = "debug.phonedriver.demoallowed";
+const IN_DEMO: &str = "dumpsys activity service com.android.systemui/.SystemUIService DemoModeController | grep -q isInDemoMode=true";
+/// Prints SystemUI's `isInDemoMode=` line, which Android 8 does not have.
+pub const DEMO_MODE_DUMP: &str = "(dumpsys activity service com.android.systemui/.SystemUIService DemoModeController | grep isInDemoMode=; true)";
 
 const SCALES: [&str; 3] = [
     "window_animation_scale",
@@ -29,6 +43,9 @@ pub fn read_command(keys: &[String]) -> Result<String, String> {
                     .join("; echo /; ")
             ),
             SIZE => "s=$(wm size | sed -n 's/Override size: //p'); d=$(wm density | sed -n 's/Override density: //p'); if [ -n \"$s\" ] && [ -z \"$d\" ]; then d=$(wm density | sed -n 's/Physical density: //p'); fi; echo size=$s@$d".to_string(),
+            TIME => format!("echo time=$({IN_DEMO} && getprop {PINNED_TIME})"),
+            BATTERY => "echo battery=$(dumpsys battery | grep -E 'UPDATES STOPPED|powered: |^ *(status|level): ' | tr '\\n' ';')".to_string(),
+            WIFI => "echo wifi=$(settings get global wifi_on)".to_string(),
             other => return Err(format!("env has no key `{other}`")),
         });
     }
@@ -52,11 +69,86 @@ pub fn parse_read(out: &str) -> Values {
                 },
                 ANIMATIONS => animations(raw),
                 SIZE => (raw != "@").then(|| raw.to_string()),
+                TIME => (!raw.is_empty()).then(|| raw.to_string()),
+                BATTERY => overridden_battery(raw),
+                WIFI => match raw {
+                    "1" | "2" => Some("on".to_string()),
+                    "0" | "3" => Some("off".to_string()),
+                    _ => None,
+                },
                 _ => None,
             };
             (key.to_string(), value)
         })
         .collect()
+}
+
+/// The battery the person or `env` set in the battery service; `None` while it reports the real one, which
+/// `dumpsys battery reset` goes back to.
+fn overridden_battery(raw: &str) -> Option<String> {
+    if !raw.contains("UPDATES STOPPED") {
+        return None;
+    }
+    let field = |name: &str| {
+        raw.split(';')
+            .find_map(|f| f.trim().strip_prefix(name))
+            .map(str::trim)
+    };
+    let level: u8 = field("level:")?.parse().ok()?;
+    let charge = if !raw.contains("powered: true") {
+        Charge::Unplugged
+    } else if field("status:") == Some("5") {
+        Charge::Charged
+    } else {
+        Charge::Charging
+    };
+    Some(format!("{level}:{}", charge.word()))
+}
+
+/// Hands SystemUI's demo mode the battery the battery service reports now.
+fn show_battery() -> String {
+    format!(
+        "L=$(dumpsys battery | sed -n 's/^ *level: //p') && P=false && {{ ! dumpsys battery | grep -q 'powered: true' || P=true; }} && {BROADCAST} battery -e level $L -e plugged $P"
+    )
+}
+
+/// Hands SystemUI's demo mode the battery, Wi-Fi (`wifi`, or what the device holds) and mobile signal.
+fn show_the_real_bar(wifi: Option<&str>) -> String {
+    let show = format!("{BROADCAST} network -e wifi show -e level 4 -e fully true");
+    let hide = format!("{BROADCAST} network -e wifi hide");
+    let wifi = match wifi {
+        Some("on") => show,
+        Some(_) => hide,
+        None => {
+            format!("case \"$(settings get global wifi_on)\" in 1|2) {show} ;; *) {hide} ;; esac")
+        }
+    };
+    format!(
+        "{} && {wifi} && {BROADCAST} network -e mobile show -e level 4 -e datatype none -e fully true",
+        show_battery()
+    )
+}
+
+/// Pins the status bar's clock, putting SystemUI in demo mode when it is not there already (as `demo on` leaves
+/// it); `None` takes the pin off, leaving demo mode when this put it there and showing `demo on`'s 9:41 when not.
+fn time_command(value: Option<&str>, wifi: Option<&str>) -> Result<String, String> {
+    let Some(value) = value else {
+        return Ok(format!(
+            "if [ -n \"$(getprop {PINNED_TIME})\" ]; then a=$(getprop {DEMO_ALLOWED_WAS}); if [ -n \"$a\" ]; then {} && {BROADCAST} exit && if [ \"$a\" = null ]; then settings delete global sysui_demo_allowed; else settings put global sysui_demo_allowed \"$a\"; fi && setprop {DEMO_ALLOWED_WAS} ''; else {BROADCAST} clock -e hhmm 0941; fi && setprop {PINNED_TIME} ''; fi",
+            show_battery()
+        ));
+    };
+    if env::check(TIME, value).as_deref() != Ok(value) {
+        return Err(format!("`{value}` is not a time env writes"));
+    }
+    let clock = match env::unix_ms(value) {
+        Some(ms) => format!("-e millis {ms}"),
+        None => format!("-e hhmm {}", value.replace(':', "")),
+    };
+    Ok(format!(
+        "if ! {IN_DEMO}; then setprop {DEMO_ALLOWED_WAS} \"$(settings get global sysui_demo_allowed)\" && settings put global sysui_demo_allowed 1 && {BROADCAST} enter && {}; fi && {BROADCAST} clock {clock} && setprop {PINNED_TIME} '{value}'",
+        show_the_real_bar(wifi)
+    ))
 }
 
 /// `off` when every scale is 0, `on` when none is set, else the three as they are (`null` for one not set), so
@@ -85,7 +177,11 @@ fn animations(raw: &str) -> Option<String> {
 /// The commands that write each value; `None` takes the setting away.
 pub fn put_command(values: &Values) -> Result<String, String> {
     let mut steps = Vec::new();
-    for (key, value) in values {
+    let wifi = values
+        .iter()
+        .find(|(k, _)| k == WIFI)
+        .and_then(|(_, v)| v.as_deref());
+    for (key, value) in values.iter().filter(|(k, _)| k != TIME) {
         let v = value.as_deref();
         match (key.as_str(), v) {
             (LOCALE, Some(v)) => steps.push(format!("cmd locale set-device-locale {}", quoted(v)?)),
@@ -129,13 +225,36 @@ pub fn put_command(values: &Values) -> Result<String, String> {
                     format!("wm density {}", quoted(dpi)?)
                 });
             }
-            (LOCALE | TZ, None) => {
+            (BATTERY, Some(v)) => {
+                let (level, charge) =
+                    env::battery(v).ok_or_else(|| format!("`{v}` is not a battery env writes"))?;
+                let (ac, status) = match charge {
+                    Charge::Unplugged => ("", 3),
+                    Charge::Charging => (" && dumpsys battery set ac 1", 2),
+                    Charge::Charged => (" && dumpsys battery set ac 1", 5),
+                };
+                steps.push(format!(
+                    "dumpsys battery unplug{ac} && dumpsys battery set status {status} && dumpsys battery set level {level}"
+                ));
+            }
+            (BATTERY, None) => steps.push("dumpsys battery reset".into()),
+            (WIFI, Some("on")) => steps.push("svc wifi enable".into()),
+            (WIFI, Some("off")) => steps.push("svc wifi disable".into()),
+            (LOCALE | TZ | WIFI, None) => {
                 return Err(format!(
                     "{key} has no default to take back to: the device always holds one"
                 ));
             }
             (key, _) => return Err(format!("env has no value of {key} for this device: {v:?}")),
         }
+    }
+    match values.iter().find(|(k, _)| k == TIME) {
+        Some((_, time)) => steps.push(time_command(time.as_deref(), wifi)?),
+        None if values.iter().any(|(k, _)| k == BATTERY || k == WIFI) => steps.push(format!(
+            "if [ -n \"$(getprop {DEMO_ALLOWED_WAS})\" ]; then {}; fi",
+            show_the_real_bar(wifi)
+        )),
+        None => {}
     }
     Ok(steps.join(" && "))
 }
@@ -192,7 +311,140 @@ mod tests {
             cmd.contains("cmd locale get-device-locale") && cmd.contains("font_scale"),
             "{cmd}"
         );
-        assert!(read_command(&["battery".to_string()]).is_err());
+        assert!(read_command(&["volume".to_string()]).is_err());
+    }
+
+    /// The lines are those the API 37 emulator printed for `dumpsys battery`, real and after `unplug` and `set`.
+    #[test]
+    fn a_battery_is_read_only_while_the_battery_service_holds_an_override() {
+        let battery = |raw: &str| get(&parse_read(&format!("battery={raw}\n")), "battery").clone();
+        assert_eq!(
+            battery("AC powered: true; USB powered: false; status: 2; level: 100;"),
+            None,
+            "the real battery"
+        );
+        let held = "(UPDATES STOPPED -- use 'reset' to restart); AC powered: false; USB powered: false; Wireless powered: false; Dock powered: false; status: 3; level: 15;";
+        assert_eq!(battery(held).as_deref(), Some("15:unplugged"));
+        let plugged = held.replace("AC powered: false", "AC powered: true");
+        assert_eq!(
+            battery(&plugged.replace("status: 3", "status: 2")).as_deref(),
+            Some("15:charging")
+        );
+        assert_eq!(
+            battery(&plugged.replace("status: 3", "status: 5")).as_deref(),
+            Some("15:charged")
+        );
+        let wifi = |raw: &str| get(&parse_read(&format!("wifi={raw}\n")), "wifi").clone();
+        assert_eq!(wifi("1").as_deref(), Some("on"));
+        assert_eq!(wifi("2").as_deref(), Some("on"));
+        assert_eq!(wifi("0").as_deref(), Some("off"));
+        assert_eq!(wifi("3").as_deref(), Some("off"));
+        assert_eq!(wifi("null"), None);
+        let time = |raw: &str| get(&parse_read(&format!("time={raw}\n")), "time").clone();
+        assert_eq!(time("09:41").as_deref(), Some("09:41"));
+        assert_eq!(time(""), None);
+        let cmd = read_command(&["time".into(), "battery".into(), "wifi".into()]).unwrap();
+        assert!(
+            cmd.contains("isInDemoMode=true && getprop debug.phonedriver.statustime")
+                && cmd.contains("tr '\\n' ';'")
+                && cmd.contains("settings get global wifi_on"),
+            "{cmd}"
+        );
+    }
+
+    #[test]
+    fn battery_and_wifi_are_written_and_taken_back() {
+        let put =
+            |k: &str, v: Option<&str>| put_command(&vec![(k.to_string(), v.map(str::to_string))]);
+        let sync_when_ours = "if [ -n \"$(getprop debug.phonedriver.demoallowed)\" ]; then";
+        for (value, set) in [
+            (
+                "15:unplugged",
+                "dumpsys battery unplug && dumpsys battery set status 3 && dumpsys battery set level 15",
+            ),
+            (
+                "50:charging",
+                "dumpsys battery unplug && dumpsys battery set ac 1 && dumpsys battery set status 2 && dumpsys battery set level 50",
+            ),
+            (
+                "100:charged",
+                "dumpsys battery unplug && dumpsys battery set ac 1 && dumpsys battery set status 5 && dumpsys battery set level 100",
+            ),
+        ] {
+            let cmd = put("battery", Some(value)).unwrap();
+            assert!(
+                cmd.starts_with(set) && cmd.contains(sync_when_ours),
+                "{cmd}"
+            );
+        }
+        assert!(
+            put("battery", None)
+                .unwrap()
+                .starts_with("dumpsys battery reset && ")
+        );
+        let off = put("wifi", Some("off")).unwrap();
+        assert!(
+            off.starts_with("svc wifi disable && ") && off.contains("network -e wifi hide"),
+            "{off}"
+        );
+        assert!(!off.contains("settings get global wifi_on"), "{off}");
+        assert!(
+            put("wifi", Some("on"))
+                .unwrap()
+                .starts_with("svc wifi enable")
+        );
+        assert!(put("wifi", None).unwrap_err().contains("no default"));
+        for bad in ["15", "150:unplugged; reboot", "15:unplugged; reboot"] {
+            let cmd = put("battery", Some(bad));
+            assert!(
+                cmd.is_err() || !cmd.clone().unwrap().contains("reboot"),
+                "{bad}: {cmd:?}"
+            );
+        }
+        assert!(put("wifi", Some("off; reboot")).is_err());
+    }
+
+    #[test]
+    fn a_pinned_time_puts_systemui_in_demo_mode_and_the_pin_off_leaves_it() {
+        let put = |v: &[(&str, Option<&str>)]| {
+            put_command(
+                &v.iter()
+                    .map(|(k, v)| (k.to_string(), v.map(str::to_string)))
+                    .collect(),
+            )
+        };
+        let on = put(&[("time", Some("09:41")), ("wifi", Some("off"))]).unwrap();
+        let enter = on.find("-e command enter").unwrap();
+        assert!(on.find("svc wifi disable").unwrap() < enter, "{on}");
+        assert!(on.contains("network -e wifi hide"), "{on}");
+        assert!(
+            on.contains("setprop debug.phonedriver.demoallowed \"$(settings get global sysui_demo_allowed)\" && settings put global sysui_demo_allowed 1"),
+            "{on}"
+        );
+        assert!(
+            on.ends_with(
+                "-e command clock -e hhmm 0941 && setprop debug.phonedriver.statustime '09:41'"
+            ),
+            "{on}"
+        );
+        let instant = put(&[("time", Some("2026-12-01T09:41:00.000Z"))]).unwrap();
+        assert!(
+            instant.contains("clock -e millis 1796118060000 && "),
+            "{instant}"
+        );
+        let off = put(&[("time", None), ("battery", None)]).unwrap();
+        assert!(off.find("dumpsys battery reset").unwrap() < off.find("-e command exit").unwrap());
+        assert!(
+            off.contains("if [ \"$a\" = null ]; then settings delete global sysui_demo_allowed")
+        );
+        assert!(off.contains(
+            "else am broadcast -a com.android.systemui.demo -e command clock -e hhmm 0941; fi"
+        ));
+        assert!(
+            put(&[("time", Some("9:41"))]).is_err(),
+            "not as check writes it"
+        );
+        assert!(put(&[("time", Some("09:41'; reboot; '"))]).is_err());
     }
 
     #[test]

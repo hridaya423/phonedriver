@@ -19,6 +19,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::client::Client;
+use crate::daemon::notify::LiveLink;
 use crate::daemon::video;
 
 const PAGE: &str = include_str!("page.html");
@@ -53,7 +54,7 @@ fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-pub fn run(port: u16) -> ExitCode {
+pub fn run(port: u16, notify_link: bool) -> ExitCode {
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -76,19 +77,50 @@ pub fn run(port: u16) -> ExitCode {
         };
         let key = random_hex();
         let port = listener.local_addr().map_or(port, |a| a.port());
-        println!("live at http://127.0.0.1:{port}/#k={key}   (this machine only; Ctrl-C to stop)");
-        let served = serve(listener, crate::daemon::socket::socket_path(), key);
-        tokio::select! {
-            r = served => {
-                if let Err(e) = r {
-                    eprintln!("error: {e}");
+        let url = format!("http://127.0.0.1:{port}/#k={key}");
+        println!("live at {url}   (this machine only; Ctrl-C to stop)");
+        let link = match notify_link {
+            false => None,
+            true => match LiveLink::write(&crate::daemon::socket::home(), &url) {
+                Ok(link) => Some(link),
+                Err(e) => {
+                    eprintln!("error: cannot keep the page's address for notifications: {e}");
                     return ExitCode::from(1);
                 }
-            }
-            _ = tokio::signal::ctrl_c() => {}
+            },
+        };
+        let served = serve(listener, crate::daemon::socket::socket_path(), key);
+        let code = tokio::select! {
+            r = served => match r {
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::from(1)
+                }
+                Ok(()) => ExitCode::SUCCESS,
+            },
+            () = interrupted() => ExitCode::SUCCESS,
+        };
+        if let Some(link) = link {
+            let _ = std::fs::remove_file(link.page);
         }
-        ExitCode::SUCCESS
+        code
     }))
+}
+
+/// Ctrl-C, or on Unix the signal `kill` sends.
+async fn interrupted() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut end) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = end.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// Serves the page on `listener` (a loopback address) until the listener fails.

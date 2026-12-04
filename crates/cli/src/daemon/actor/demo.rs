@@ -27,7 +27,35 @@ fn put_back(was: &[Before]) -> String {
 }
 
 impl Actor {
+    /// The `demo` verb. It is refused where it would change a status bar `env` holds pins on: `demo on` would take
+    /// them for someone else's dressing, and `demo off` would take them off with its own.
     pub(super) async fn demo(&mut self, p: DemoParams) -> Result<Value, Error> {
+        if let Some(action) = &p.action {
+            let device = self.device()?;
+            let store = self.ledger_key(device.as_ref()).await?;
+            let stored = |detail| Error::Transport { detail };
+            let on = matches!(action, DemoAction::On);
+            if on
+                != dressing::read(&self.home, &store)
+                    .map_err(stored)?
+                    .is_some()
+                && let Some(pinned) = self.env_bar_pins(&store)?
+            {
+                let detail = match on {
+                    true => format!(
+                        "demo on: env pins {pinned} on the status bar; `phonedriver env set demo=on` dresses it under those pins, or `phonedriver env restore` first"
+                    ),
+                    false => format!(
+                        "demo off: env pins {pinned} on the status bar, which would come off with the dressing; `phonedriver env restore` first, or `phonedriver env set demo=off` where `env` dressed it"
+                    ),
+                };
+                return Err(Error::Refused { detail });
+            }
+        }
+        self.demo_turn(p).await
+    }
+
+    pub(super) async fn demo_turn(&mut self, p: DemoParams) -> Result<Value, Error> {
         let device = self.device()?;
         let store = self.ledger_key(device.as_ref()).await?;
         let stored = |detail| Error::Transport { detail };

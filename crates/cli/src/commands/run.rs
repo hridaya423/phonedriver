@@ -151,7 +151,7 @@ pub fn run(cli: Cli) -> ExitCode {
         },
         Verb::Mcp => crate::mcp::run(cli.device),
         Verb::Expose(ExposeVerb { app, list }) => crate::expose::run(cli.device, &app, list),
-        Verb::Live(LiveVerb { port }) => crate::live::run(port),
+        Verb::Live(LiveVerb { port, notify_link }) => crate::live::run(port, notify_link),
         Verb::Screenshot(ScreenshotVerb {
             compare,
             diff_image,
@@ -266,6 +266,9 @@ pub fn run(cli: Cli) -> ExitCode {
                 once,
                 vars,
                 build,
+                hot_reload,
+                vm_service,
+                metro_port,
             }) = verb
             {
                 let dev = crate::dev::Dev {
@@ -274,6 +277,9 @@ pub fn run(cli: Cli) -> ExitCode {
                     once,
                     vars,
                     build,
+                    hot_reload,
+                    vm_service,
+                    metro_port,
                 };
                 return rt.block_on(Box::pin(dev.run(&cli.session, &globals)));
             }

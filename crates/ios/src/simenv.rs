@@ -2,11 +2,15 @@
 //! Simulator's global preferences, written with `defaults` inside it, for the language, the region and the 24-hour
 //! clock. A running app keeps the language it started with; the next start uses the new one. Each command was run
 //! on an iOS 26.5 Simulator (Settings showed `Einstellungen` in dark, in the largest text, with a 22:42 clock).
+//! The time, battery and Wi-Fi are `simctl status_bar` overrides (decision D1135), which change the status bar
+//! alone: apps keep the Mac's network.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use phonedriver_core::env::{self, CLOCK, FONT, LOCALE, THEME};
+use phonedriver_core::env::{
+    self, BATTERY, CLOCK, Charge, FONT, LOCALE, THEME, TIME, Values, WIFI,
+};
 
 const LANGUAGES: &str = "AppleLanguages";
 const REGION: &str = "AppleLocale";
@@ -33,6 +37,7 @@ pub fn read(udid: &str, key: &str) -> Result<Vec<String>, String> {
         FONT => ui(udid, "content_size", None),
         LOCALE => spawn(udid, &["read", "-g", LANGUAGES]),
         CLOCK => spawn(udid, &["read", "-g", FORCE_24]),
+        TIME | BATTERY | WIFI => status_bar(udid, &["list"]),
         other => return Err(unsupported(other)),
     })
 }
@@ -53,17 +58,223 @@ pub fn parse(key: &str, out: &str, failed: bool) -> Option<String> {
             .and_then(|l| env::check(env::LOCALE, l).ok()),
         CLOCK if failed => None,
         CLOCK => Some(if out == "1" { "24" } else { "12" }.to_string()),
+        TIME | BATTERY | WIFI => overrides(out)
+            .into_iter()
+            .filter_map(Result::ok)
+            .find(|o| o.key == key)
+            .and_then(|o| o.value),
         _ => None,
     }
 }
 
+fn status_bar(udid: &str, args: &[&str]) -> Vec<String> {
+    ["status_bar", udid]
+        .iter()
+        .chain(args)
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// One line of `simctl status_bar list`: the key `env` pins it as, if one, its value as `env` writes it, and the
+/// `override` flags that set it again.
+struct Override {
+    key: &'static str,
+    value: Option<String>,
+    flags: Vec<String>,
+}
+
+const NETWORKS: [(&str, &str); 11] = [
+    ("0", "hide"),
+    ("1", "wifi"),
+    ("6", "3g"),
+    ("7", "4g"),
+    ("8", "lte"),
+    ("9", "lte-a"),
+    ("10", "lte+"),
+    ("11", "5g"),
+    ("12", "5g+"),
+    ("13", "5g-uwb"),
+    ("14", "5g-uc"),
+];
+const WIFI_MODES: [(&str, &str); 3] = [("1", "searching"), ("2", "failed"), ("3", "active")];
+const CELL_MODES: [(&str, &str); 4] = [
+    ("0", "notSupported"),
+    ("1", "searching"),
+    ("2", "failed"),
+    ("3", "active"),
+];
+const BATTERY_STATES: [(&str, &str, Charge); 3] = [
+    ("0", "discharging", Charge::Unplugged),
+    ("1", "charging", Charge::Charging),
+    ("2", "charged", Charge::Charged),
+];
+
+fn named(table: &[(&str, &'static str)], number: &str) -> Option<&'static str> {
+    table.iter().find(|(n, _)| *n == number).map(|(_, w)| *w)
+}
+
+fn flags(pairs: &[(&str, &str)]) -> Vec<String> {
+    pairs
+        .iter()
+        .flat_map(|(flag, value)| [flag.to_string(), value.to_string()])
+        .collect()
+}
+
+/// The overrides a `status_bar list` shows, each `Err` with a line that could not be set again. The numbers it prints
+/// are those an iOS 26.5 Simulator printed after setting each name.
+fn overrides(listed: &str) -> Vec<Result<Override, String>> {
+    listed
+        .lines()
+        .map(str::trim_start)
+        .filter(|l| {
+            !l.is_empty()
+                && !l.starts_with("Current Status Bar Overrides")
+                && !l.chars().all(|c| c == '=')
+        })
+        .map(|line| override_of(line).ok_or_else(|| line.to_string()))
+        .collect()
+}
+
+fn override_of(line: &str) -> Option<Override> {
+    let (name, rest) = line.split_once(':')?;
+    let rest = rest.strip_prefix(' ').unwrap_or(rest);
+    let first = rest.split(", ").next()?.trim_end();
+    let second = |label: &str| {
+        let (found, value) = line.split(", ").nth(1)?.split_once(": ")?;
+        (found == label).then(|| value.trim())
+    };
+    let plain = |key, value, flags| Some(Override { key, value, flags });
+    match name {
+        "Time" => plain(
+            TIME,
+            Some(rest.trim_end().to_string()),
+            flags(&[("--time", rest.trim_end())]),
+        ),
+        "DataNetworkType" => plain(
+            "",
+            None,
+            flags(&[("--dataNetwork", named(&NETWORKS, first)?)]),
+        ),
+        "WiFi Mode" => {
+            let bars = second("WiFi Bars")?;
+            match named(&WIFI_MODES, first) {
+                Some(mode) => plain(
+                    WIFI,
+                    Some(match mode {
+                        "active" => "on".to_string(),
+                        "failed" => "off".to_string(),
+                        other => other.to_string(),
+                    }),
+                    flags(&[("--wifiMode", mode), ("--wifiBars", bars)]),
+                ),
+                None => plain("", None, Vec::new()),
+            }
+        }
+        "Cell Mode" => plain(
+            "",
+            None,
+            flags(&[
+                ("--cellularMode", named(&CELL_MODES, first)?),
+                ("--cellularBars", second("Cell Bars")?),
+            ]),
+        ),
+        "Operator Name" => plain("", None, flags(&[("--operatorName", rest)])),
+        "Battery State" => {
+            let level = second("Battery Level")?;
+            let (_, state, charge) = BATTERY_STATES.iter().find(|(n, _, _)| *n == first)?;
+            plain(
+                BATTERY,
+                Some(format!("{level}:{}", charge.word())),
+                flags(&[("--batteryState", state), ("--batteryLevel", level)]),
+            )
+        }
+        _ => None,
+    }
+}
+
+fn set_flags(key: &str, value: &str) -> Result<Vec<String>, String> {
+    let wrong = || format!("`{value}` is not a {key} env writes");
+    Ok(match key {
+        TIME => flags(&[("--time", value)]),
+        BATTERY => {
+            let (level, charge) = env::battery(value).ok_or_else(wrong)?;
+            let (_, state, _) = BATTERY_STATES
+                .iter()
+                .find(|(_, _, c)| *c == charge)
+                .ok_or_else(wrong)?;
+            flags(&[
+                ("--batteryState", state),
+                ("--batteryLevel", &level.to_string()),
+            ])
+        }
+        WIFI => match value {
+            "on" => flags(&[("--wifiMode", "active"), ("--wifiBars", "3")]),
+            "off" => flags(&[("--wifiMode", "failed")]),
+            "searching" => flags(&[("--wifiMode", "searching")]),
+            _ => return Err(wrong()),
+        },
+        other => return Err(unsupported(other)),
+    })
+}
+
+/// The `simctl status_bar` commands that make a status bar holding `listed` hold `puts` of `time`, `battery` and
+/// `wifi`. `override` adds to what is there; since nothing takes one override away, taking one away clears the list
+/// and sets the others again. Setting only the Wi-Fi mode also lists the data network `wifi`, which goes with it.
+pub fn status_bar_writes(
+    udid: &str,
+    listed: &str,
+    puts: &Values,
+) -> Result<Vec<Vec<String>>, String> {
+    let held = overrides(listed);
+    let removed: Vec<&str> = puts
+        .iter()
+        .filter(|(_, v)| v.is_none())
+        .map(|(k, _)| k.as_str())
+        .collect();
+    let goes = |o: &Override| {
+        removed.contains(&o.key)
+            || (removed.contains(&WIFI) && o.flags == ["--dataNetwork", "wifi"])
+    };
+    let clears = held.iter().any(|o| o.as_ref().is_ok_and(goes));
+    let mut set = Vec::new();
+    let mut commands = Vec::new();
+    if clears {
+        commands.push(status_bar(udid, &["clear"]));
+        for o in held {
+            let o = o.map_err(|line| {
+                format!(
+                    "the status bar also holds `{line}`, which env cannot set again after clearing; `xcrun simctl status_bar {udid} clear` removes every override"
+                )
+            })?;
+            if !goes(&o) && !puts.iter().any(|(k, v)| v.is_some() && k == o.key) {
+                set.extend(o.flags);
+            }
+        }
+    }
+    for (key, value) in puts {
+        if let Some(value) = value {
+            set.extend(set_flags(key, value)?);
+        }
+    }
+    if !set.is_empty() {
+        let mut command = status_bar(udid, &["override"]);
+        command.extend(set);
+        commands.push(command);
+    }
+    Ok(commands)
+}
+
 /// What a write of `wanted` reports once the Simulator is read back: it holds the nearest of 12 text sizes, so a font
-/// whose nearest size is the one it now holds is reported as the scale that was asked.
+/// whose nearest size is the one it now holds is reported as the scale that was asked. An instant is listed as the
+/// time of day the Mac's time zone gives it, so an instant that was set is reported as asked.
 pub fn reported(key: &str, wanted: Option<&str>, read: Option<String>) -> Option<String> {
     match (key, wanted) {
         (FONT, Some(want))
             if read.as_deref() == env::category(want).and_then(env::category_scale).as_deref() =>
         {
+            Some(want.to_string())
+        }
+        (TIME, Some(want)) if read.is_some() && env::unix_ms(want).is_some() => {
             Some(want.to_string())
         }
         _ => read,
@@ -346,6 +557,155 @@ mod tests {
             Some("1.0")
         );
         assert!(read("U", "tz").is_err() && read("U", "size").is_err());
+    }
+
+    /// Copied from `simctl status_bar list` on an iOS 26.5 Simulator.
+    const LISTED: &str = "Current Status Bar Overrides:\n=============================\nTime: 09:41\nDataNetworkType: 1\nWiFi Mode: 2, WiFi Bars: 3\nBattery State: 0, Battery Level: 15, Not Charging: 0\n";
+    const DRESSED: &str = "Current Status Bar Overrides:\n=============================\nTime: 09:41\nDataNetworkType: 11\nWiFi Mode: 3, WiFi Bars: 3\nCell Mode: 3, Cell Bars: 4\nOperator Name: \nBattery State: 2, Battery Level: 100, Not Charging: 0\n";
+    const EMPTY: &str = "Current Status Bar Overrides:\n=============================\n";
+
+    fn puts(v: &[(&str, Option<&str>)]) -> Values {
+        v.iter()
+            .map(|(k, v)| (k.to_string(), v.map(str::to_string)))
+            .collect()
+    }
+
+    #[test]
+    fn the_status_bar_list_is_read_as_time_battery_and_wifi() {
+        assert_eq!(read("U", "time").unwrap(), ["status_bar", "U", "list"]);
+        assert_eq!(parse("time", LISTED, false).as_deref(), Some("09:41"));
+        assert_eq!(
+            parse("battery", LISTED, false).as_deref(),
+            Some("15:unplugged")
+        );
+        assert_eq!(parse("wifi", LISTED, false).as_deref(), Some("off"));
+        assert_eq!(
+            parse("battery", DRESSED, false).as_deref(),
+            Some("100:charged")
+        );
+        assert_eq!(parse("wifi", DRESSED, false).as_deref(), Some("on"));
+        for key in ["time", "battery", "wifi"] {
+            assert_eq!(parse(key, EMPTY, false), None, "{key}");
+        }
+        assert_eq!(
+            reported(
+                "time",
+                Some("2026-12-01T09:41:00.000Z"),
+                Some("09:41".into())
+            )
+            .as_deref(),
+            Some("2026-12-01T09:41:00.000Z")
+        );
+        assert_eq!(
+            reported("time", Some("10:00"), Some("09:41".into())).as_deref(),
+            Some("09:41")
+        );
+        assert_eq!(
+            reported("time", Some("2026-12-01T09:41:00.000Z"), None),
+            None
+        );
+    }
+
+    #[test]
+    fn the_status_bar_is_set_by_override_and_a_removal_clears_and_sets_the_rest_again() {
+        let u = "U";
+        assert_eq!(
+            status_bar_writes(u, EMPTY, &puts(&[("battery", Some("15:charging"))])).unwrap(),
+            [[
+                "status_bar",
+                u,
+                "override",
+                "--batteryState",
+                "charging",
+                "--batteryLevel",
+                "15"
+            ]]
+        );
+        let set = status_bar_writes(
+            u,
+            EMPTY,
+            &puts(&[
+                ("time", Some("2026-12-01T09:41:00.000+05:30")),
+                ("wifi", Some("off")),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            set,
+            [[
+                "status_bar",
+                u,
+                "override",
+                "--time",
+                "2026-12-01T09:41:00.000+05:30",
+                "--wifiMode",
+                "failed"
+            ]]
+        );
+        let all = puts(&[("time", None), ("battery", None), ("wifi", None)]);
+        assert_eq!(
+            status_bar_writes(u, LISTED, &all).unwrap(),
+            [["status_bar", u, "clear"]]
+        );
+        assert!(
+            status_bar_writes(u, EMPTY, &all).unwrap().is_empty(),
+            "nothing to take away"
+        );
+        let one = status_bar_writes(u, LISTED, &puts(&[("battery", None)])).unwrap();
+        assert_eq!(
+            one[1],
+            [
+                "status_bar",
+                u,
+                "override",
+                "--time",
+                "09:41",
+                "--dataNetwork",
+                "wifi",
+                "--wifiMode",
+                "failed",
+                "--wifiBars",
+                "3"
+            ]
+        );
+        let dressed = status_bar_writes(
+            u,
+            DRESSED,
+            &puts(&[("time", None), ("battery", Some("5:unplugged"))]),
+        )
+        .unwrap();
+        assert_eq!(dressed[0], ["status_bar", u, "clear"]);
+        assert_eq!(
+            dressed[1],
+            [
+                "status_bar",
+                u,
+                "override",
+                "--dataNetwork",
+                "5g",
+                "--wifiMode",
+                "active",
+                "--wifiBars",
+                "3",
+                "--cellularMode",
+                "active",
+                "--cellularBars",
+                "4",
+                "--operatorName",
+                "",
+                "--batteryState",
+                "discharging",
+                "--batteryLevel",
+                "5"
+            ]
+        );
+        let odd = format!("{EMPTY}Time: 09:41\nSomething New: 4\n");
+        assert!(
+            status_bar_writes(u, &odd, &puts(&[("time", None)]))
+                .unwrap_err()
+                .contains("Something New: 4")
+        );
+        assert!(status_bar_writes(u, &odd, &puts(&[("battery", Some("9:charged"))])).is_ok());
     }
 
     #[test]

@@ -2,6 +2,12 @@
 
 Every release of phonedriver, newest first. Binaries and checksums for each version are on [GitHub Releases](https://github.com/hridaya423/phonedriver/releases).
 
+## Unreleased
+
+- **`env` pins `time`, `battery` and `wifi`** (D1135), on an Android emulator and the iOS Simulator, and `env restore` puts each back. On the Simulator they change only the status bar.
+- **`dev` hot reloads Flutter and React Native** (D1136): a Dart or JavaScript change goes through `flutter run`'s VM service (`--vm-service`) or Metro, and a native change is built.
+- **A click on a notification focuses the Simulator or emulator, or opens the live page** (D1137) where the system's tools allow; the live page's address is kept for it only with `live --notify-link`.
+
 ## 0.2.0
 
 Released 3 December 2026.
