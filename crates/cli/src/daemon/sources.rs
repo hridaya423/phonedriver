@@ -18,6 +18,21 @@ fn no_xcode(e: &Error) -> bool {
 /// Each source owns the ids that start with its prefix (`android:`, `sim:`).
 pub struct Sources(pub Vec<(&'static str, Arc<dyn DeviceSource>)>);
 
+impl Sources {
+    /// The source that forks `id`: an `avd:` id is adb's.
+    fn forker(&self, id: &str) -> Option<&Arc<dyn DeviceSource>> {
+        let owner = if id.starts_with("avd:") {
+            "android:"
+        } else {
+            id
+        };
+        self.0
+            .iter()
+            .find(|(prefix, _)| owner.starts_with(prefix))
+            .map(|(_, source)| source)
+    }
+}
+
 #[async_trait]
 impl DeviceSource for Sources {
     /// The union of every source that answered. A source that fails (no adb server, no Xcode) is left out,
@@ -247,14 +262,16 @@ impl DeviceSource for Sources {
         Ok(None)
     }
 
+    async fn fork_stops(&self, id: &str) -> Result<Vec<String>, Error> {
+        match self.forker(id) {
+            Some(source) => source.fork_stops(id).await,
+            None => Err(Error::DeviceGone { id: id.to_string() }),
+        }
+    }
+
     async fn fork(&self, id: &str, names: &[String], stop: bool) -> Result<Forked, Error> {
-        let owner = if id.starts_with("avd:") {
-            "android:"
-        } else {
-            id
-        };
-        match self.0.iter().find(|(prefix, _)| owner.starts_with(prefix)) {
-            Some((_, source)) => source.fork(id, names, stop).await,
+        match self.forker(id) {
+            Some(source) => source.fork(id, names, stop).await,
             None => Err(Error::DeviceGone { id: id.to_string() }),
         }
     }

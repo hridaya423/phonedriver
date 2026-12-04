@@ -505,7 +505,7 @@ async fn session(
         tokio::spawn(d.clone().serve_on(listener));
         let socket = crate::guard_rig::farm_front(
             host,
-            host_home.join("tmp"),
+            host_home.clone(),
             agent_dir.as_ref().unwrap().path(),
         )
         .await;
@@ -1671,7 +1671,7 @@ async fn exposed_session(
     tokio::spawn(daemon.serve_on(listener));
     let (socket, home) = if crate::guard_rig::through_the_farm_requested() {
         let agent = tempfile::tempdir_in(dir).unwrap().keep();
-        let front = crate::guard_rig::farm_front(socket, home.join("tmp"), &agent).await;
+        let front = crate::guard_rig::farm_front(socket, home.clone(), &agent).await;
         (front, agent)
     } else {
         (socket, home)

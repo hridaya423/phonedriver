@@ -169,16 +169,21 @@ impl Daemon {
                 detail: format!("fork makes 1 to {MOST_AT_ONCE} copies at a time, not {count}"),
             });
         }
+        let _one_at_a_time = self.forking.lock().await;
         let source = self.forkable(p.device.as_deref()).await?;
-        if p.stop
-            && let Some(holder) = self.holder(&source.id)
-        {
-            return Err(Error::Refused {
-                detail: format!(
-                    "{} is held by session {holder}, so it is not stopped for a copy; nothing was touched",
-                    source.id
-                ),
-            });
+        if p.stop {
+            let mut stops = vec![source.id.clone()];
+            stops.extend(self.source.fork_stops(&source.id).await?);
+            if let Some((id, holder)) = stops
+                .iter()
+                .find_map(|id| self.holder(id).map(|holder| (id, holder)))
+            {
+                return Err(Error::Refused {
+                    detail: format!(
+                        "{id} is held by session {holder}, so it is not stopped for a copy; nothing was touched"
+                    ),
+                });
+            }
         }
         let first = load(&self.home)?
             .iter()

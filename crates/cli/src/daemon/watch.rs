@@ -6,7 +6,7 @@
 //! anyone was watching.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -125,10 +125,12 @@ impl Watchers {
     }
 
     /// Shows `question` on every page and waits for a person's answer (decision D170). Its id is random and goes only
-    /// to watchers: nothing but a page that was told it can answer it. It ends when it is answered, when the last
-    /// page closes, after ten minutes, or when the call that asked is dropped.
-    pub async fn ask(&self, device: &str, mut question: Value) -> Answer {
-        if !self.watching() {
+    /// to watchers: nothing but a page that was told it can answer it. It ends when it is answered, when `pages`
+    /// (the open connections that may answer) falls to none, after ten minutes, or when the call that asked is dropped.
+    /// A watcher that is not a page keeps nothing open.
+    pub async fn ask(&self, device: &str, mut question: Value, pages: &AtomicUsize) -> Answer {
+        let gone = || !self.watching() || pages.load(Ordering::SeqCst) == 0;
+        if gone() {
             return Answer::Nobody;
         }
         let id = crate::live::random_hex();
@@ -154,7 +156,7 @@ impl Watchers {
             tokio::select! {
                 got = &mut rx => break got.map_or(Answer::Nobody, |allow| if allow { Answer::Allow } else { Answer::Decline }),
                 () = &mut limit => break Answer::Nobody,
-                () = tokio::time::sleep(GONE_CHECK) => if !self.watching() { break Answer::Nobody },
+                () = tokio::time::sleep(GONE_CHECK) => if gone() { break Answer::Nobody },
             }
         };
         drop(open);

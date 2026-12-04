@@ -134,7 +134,7 @@ async fn through_the_farm(
     host_home: tempfile::TempDir,
 ) -> Rig {
     let local_home = tempfile::tempdir().unwrap();
-    let socket = farm_front(host, host_home.path().join("tmp"), local_home.path()).await;
+    let socket = farm_front(host, host_home.path().to_path_buf(), local_home.path()).await;
     Rig {
         fake,
         socket,
@@ -148,7 +148,11 @@ pub fn through_the_farm_requested() -> bool {
 }
 
 /// A daemon with no device whose one farm host is the daemon listening on `host`; its socket.
-pub async fn farm_front(host: PathBuf, tmp: PathBuf, local_home: &std::path::Path) -> PathBuf {
+pub async fn farm_front(
+    host: PathBuf,
+    host_home: PathBuf,
+    local_home: &std::path::Path,
+) -> PathBuf {
     use phonedriver::farm::bridge;
     use phonedriver::farm::link::Transport;
     let local = Daemon::new(
@@ -158,12 +162,12 @@ pub async fn farm_front(host: PathBuf, tmp: PathBuf, local_home: &std::path::Pat
         },
     );
     let connect: phonedriver::farm::link::Connect = Arc::new(move || {
-        let (host, tmp) = (host.clone(), tmp.clone());
+        let (host, host_home) = (host.clone(), host_home.clone());
         Box::pin(async move {
             let (agent, far) = tokio::io::duplex(1 << 20);
             let (agent_read, agent_write) = tokio::io::split(agent);
             let (far_read, far_write) = tokio::io::split(far);
-            tokio::spawn(bridge::serve(far_read, far_write, host, tmp));
+            tokio::spawn(bridge::serve(far_read, far_write, host, host_home));
             Ok(Transport {
                 read: Box::new(agent_read),
                 write: Box::new(agent_write),

@@ -21,9 +21,19 @@ const CONNECT_WAIT: Duration = Duration::from_secs(12);
 const HELLO_WAIT: Duration = Duration::from_secs(15);
 const BACKOFF_FIRST: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
-/// Frames waiting for the ssh process. A link slower than its callers makes a call fail as backed up, and a file
-/// waits its turn, rather than the queue growing until the daemon runs out of memory (decision D1164).
+/// Control frames (lines, opens, closes) waiting for the ssh process. A link slower than its callers makes a call fail
+/// as backed up rather than the queue growing until the daemon runs out of memory (decision D1164).
 const QUEUE: usize = 256;
+/// A file's chunks waiting for the ssh process, in a queue of their own that the writer empties only when no control
+/// frame waits: a file of any size holds up a call by one chunk at most and never fills the control queue.
+const BULK: usize = 64;
+
+/// The two queues into the ssh process.
+#[derive(Clone)]
+struct Writer {
+    control: mpsc::Sender<Frame>,
+    bulk: mpsc::Sender<Frame>,
+}
 
 /// What a connect gives: both ends of the stream to the host's bridge, what the process said on stderr, and whatever
 /// keeps the process alive.
@@ -60,7 +70,7 @@ struct Inner {
     dest: String,
     connect: Connect,
     state: Mutex<State>,
-    writer: Mutex<Option<mpsc::Sender<Frame>>>,
+    writer: Mutex<Option<Writer>>,
     channels: Mutex<HashMap<u32, (String, Events)>>,
     tasks: Mutex<Vec<tokio::task::AbortHandle>>,
     next: AtomicU32,
@@ -101,7 +111,7 @@ impl Drop for Chan {
         if let (Some(writer), Ok(rt)) = (self.link.writer(), tokio::runtime::Handle::try_current())
         {
             rt.spawn(async move {
-                let _ = writer.send(close).await;
+                let _ = writer.control.send(close).await;
             });
         }
     }
@@ -157,7 +167,7 @@ impl Link {
         self.0.channels.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn writer(&self) -> Option<mpsc::Sender<Frame>> {
+    fn writer(&self) -> Option<Writer> {
         self.0
             .writer
             .lock()
@@ -167,7 +177,7 @@ impl Link {
 
     fn try_send(&self, frame: Frame) -> Result<(), mpsc::error::TrySendError<Frame>> {
         match self.writer() {
-            Some(w) => w.try_send(frame),
+            Some(w) => w.control.try_send(frame),
             None => Err(mpsc::error::TrySendError::Closed(frame)),
         }
     }
@@ -186,12 +196,13 @@ impl Link {
         }
     }
 
-    /// `send`, waiting for room: for a file's chunks, which a slow link holds up rather than fails.
-    async fn send_waiting(&self, frame: Frame) -> Result<(), String> {
+    /// A file's chunk, waiting for room in the bulk queue: a slow link holds a file up rather than failing it.
+    async fn send_chunk(&self, frame: Frame) -> Result<(), String> {
         let Some(writer) = self.writer() else {
             return Err(self.down_message());
         };
         writer
+            .bulk
             .send(frame)
             .await
             .map_err(|_| format!("the link to {} is closing", self.0.name))
@@ -272,10 +283,17 @@ impl Link {
                 "phonedriver on {name} is {version} and this machine runs {VERSION}: both machines must run the same version, so update whichever is older, then run `phonedriver farm up` again"
             ));
         }
-        let (frames, mut queue) = mpsc::channel::<Frame>(QUEUE);
+        let (control, mut controls) = mpsc::channel::<Frame>(QUEUE);
+        let (bulk, mut chunks) = mpsc::channel::<Frame>(BULK);
         let mut write = write;
         let writer = tokio::spawn(async move {
-            while let Some(frame) = queue.recv().await {
+            loop {
+                let frame = tokio::select! {
+                    biased;
+                    Some(frame) = controls.recv() => frame,
+                    Some(frame) = chunks.recv() => frame,
+                    else => break,
+                };
                 if write
                     .write_all(format!("{}\n", frame.encode()).as_bytes())
                     .await
@@ -298,7 +316,7 @@ impl Link {
             };
             me.dropped(epoch, why);
         });
-        *self.0.writer.lock().unwrap_or_else(|e| e.into_inner()) = Some(frames);
+        *self.0.writer.lock().unwrap_or_else(|e| e.into_inner()) = Some(Writer { control, bulk });
         *self.0.tasks.lock().unwrap_or_else(|e| e.into_inner()) =
             vec![writer.abort_handle(), reader.abort_handle()];
         self.set(State::Up {
@@ -506,7 +524,7 @@ impl Link {
                     filled += n;
                 }
                 let eof = filled < buf.len();
-                self.send_waiting(Frame::Data(id, buf[..filled].to_vec(), eof))
+                self.send_chunk(Frame::Data(id, buf[..filled].to_vec(), eof))
                     .await?;
                 if eof {
                     break;

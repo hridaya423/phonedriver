@@ -22,17 +22,17 @@ pub fn mint() -> String {
 /// Writes `token` readable by this account only. A file left from another daemon is removed first, so its mode or a
 /// link put in its place is never reused.
 pub fn keep(home: &Path, token: &str) -> std::io::Result<()> {
-    std::fs::create_dir_all(home)?;
+    crate::private::dir(home)?;
     let path = file(home);
     match std::fs::remove_file(&path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    let mut open = std::fs::OpenOptions::new();
-    open.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-    open.open(&path)?.write_all(token.as_bytes())
+    crate::private::options()
+        .write(true)
+        .create_new(true)
+        .open(&path)?
+        .write_all(token.as_bytes())
 }
 
 pub fn same(given: &str, token: &str) -> bool {
@@ -115,5 +115,13 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
+        let fresh = home.path().join("new-home");
+        keep(&fresh, "first").unwrap();
+        let mode = std::fs::metadata(&fresh).unwrap().permissions().mode();
+        assert_eq!(
+            mode & 0o777,
+            0o700,
+            "a home made for the token is this account's alone"
+        );
     }
 }

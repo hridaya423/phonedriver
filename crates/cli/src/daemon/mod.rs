@@ -234,6 +234,12 @@ pub trait DeviceSource: Send + Sync {
         Ok(None)
     }
 
+    /// The devices besides `id` that `fork(id, _, true)` would stop, so a lease on one refuses the fork first.
+    async fn fork_stops(&self, id: &str) -> Result<Vec<String>, Error> {
+        let _ = id;
+        Ok(Vec::new())
+    }
+
     /// Makes one copy of the device `id` for each of `names`, each a device of its own that this source lists, and
     /// returns them once they are on. `stop` lets the source shut `id` down for the copy and start it again after.
     async fn fork(&self, id: &str, names: &[String], stop: bool) -> Result<Forked, Error> {
@@ -465,6 +471,9 @@ pub struct Daemon {
     human: String,
     /// The connections that watch with the human token: a question is shown only while one is open (decision D1160).
     pages: AtomicUsize,
+    /// One `fork` at a time: a copy still booting is not yet in `forks.json`, and another `fork --stop` would take it
+    /// for the AVD's own emulator and stop it (decision D1163).
+    forking: tokio::sync::Mutex<()>,
 }
 
 impl Daemon {
@@ -505,12 +514,6 @@ impl Daemon {
         let notices = notify::Desk::new(source.clone(), secrets.clone(), config.home.clone());
         let watchers = Arc::new(watch::Watchers::default());
         let human = human::mint();
-        if let Err(e) = human::keep(&config.home, &human) {
-            eprintln!(
-                "cannot write {}: {e}; the live page cannot answer questions or take a phone over",
-                human::file(&config.home).display()
-            );
-        }
         Arc::new(Daemon {
             stops: Arc::new(stop::Stops::load(
                 &config.home,
@@ -542,6 +545,7 @@ impl Daemon {
             stop: Notify::new(),
             human,
             pages: AtomicUsize::new(0),
+            forking: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -790,15 +794,12 @@ impl Daemon {
             }
             "approval_ask" => {
                 let id = self.resolve(params["device"].as_str()).await?;
-                if self.pages.load(Ordering::SeqCst) == 0 {
-                    return Ok(json!({"answer": "nobody"}));
-                }
                 let mut question = params.clone();
                 if let Some(o) = question.as_object_mut() {
                     o.remove("session");
                     o.remove("device");
                 }
-                let answer = match self.watchers.ask(&id, question).await {
+                let answer = match self.watchers.ask(&id, question, &self.pages).await {
                     watch::Answer::Allow => "allow",
                     watch::Answer::Decline => "decline",
                     watch::Answer::Nobody => "nobody",
@@ -1706,7 +1707,22 @@ impl Daemon {
         self.serve_on(listener).await
     }
 
-    pub async fn serve_on(self: Arc<Self>, listener: socket::Listener) -> std::io::Result<()> {
+    /// Writes this daemon's human token when called, so only a daemon that holds the socket ever replaces the one
+    /// `phonedriver live` reads: a second daemon that lost the bind never gets here (decision D1160).
+    pub fn serve_on(
+        self: Arc<Self>,
+        listener: socket::Listener,
+    ) -> impl std::future::Future<Output = std::io::Result<()>> {
+        if let Err(e) = human::keep(&self.home, &self.human) {
+            eprintln!(
+                "cannot write {}: {e}; the live page cannot answer questions or take a phone over",
+                human::file(&self.home).display()
+            );
+        }
+        self.accept(listener)
+    }
+
+    async fn accept(self: Arc<Self>, listener: socket::Listener) -> std::io::Result<()> {
         use interprocess::local_socket::traits::tokio::Listener as _;
         loop {
             let deadline =

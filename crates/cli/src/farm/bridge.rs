@@ -46,6 +46,9 @@ struct Channel {
 /// Frames waiting for stdout, and lines waiting for one connection to the daemon: a slow link or a daemon that stops
 /// reading holds up who sends, and is never queued without end (decision D1164).
 const QUEUE: usize = 256;
+/// A file's chunks waiting for stdout, behind every line: a file being fetched never holds up a reply by more than one
+/// chunk.
+const BULK: usize = 64;
 
 /// Starts or finds the host's daemon, restarting one of another version as any client does, then serves stdin and stdout.
 pub async fn run() -> Result<(), String> {
@@ -56,23 +59,31 @@ pub async fn run() -> Result<(), String> {
         tokio::io::stdin(),
         tokio::io::stdout(),
         socket::socket_path(),
-        socket::home().join("tmp"),
+        socket::home(),
     )
     .await
     .map_err(|e| e.to_string())
 }
 
-/// Serves the frames of `input` against the daemon listening at `daemon`, writing replies to `output`, until `input` ends.
-pub async fn serve<R, W>(input: R, output: W, daemon: PathBuf, tmp: PathBuf) -> std::io::Result<()>
+/// Serves the frames of `input` against the daemon listening at `daemon`, whose home is `home`, writing replies to
+/// `output`, until `input` ends.
+pub async fn serve<R, W>(input: R, output: W, daemon: PathBuf, home: PathBuf) -> std::io::Result<()>
 where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
 {
-    let home = tmp.parent().map(Path::to_path_buf).unwrap_or_default();
-    let (out, mut queue) = mpsc::channel::<Frame>(QUEUE);
+    let tmp = home.join("tmp");
+    let (out, mut controls) = mpsc::channel::<Frame>(QUEUE);
+    let (bulk, mut chunks) = mpsc::channel::<Frame>(BULK);
     let mut writer = Guard(tokio::spawn(async move {
         let mut output = output;
-        while let Some(frame) = queue.recv().await {
+        loop {
+            let frame = tokio::select! {
+                biased;
+                Some(frame) = controls.recv() => frame,
+                Some(frame) = chunks.recv() => frame,
+                else => break,
+            };
             if output
                 .write_all(format!("{}\n", frame.encode()).as_bytes())
                 .await
@@ -90,6 +101,7 @@ where
         .await;
     let mut channels: HashMap<u32, Channel> = HashMap::new();
     let mut uploads: HashMap<u32, Upload> = HashMap::new();
+    let mut downloads: Vec<Guard> = Vec::new();
     let mut lines = BufReader::new(input).lines();
     while let Some(line) = lines.next_line().await? {
         let Ok(frame) = Frame::decode(&line) else {
@@ -108,7 +120,7 @@ where
                 let Some(channel) = channels.get(&ch) else {
                     continue;
                 };
-                match channel.to_daemon.try_send(as_human(line, &home)) {
+                match channel.to_daemon.try_send(as_human(line, &home).await) {
                     Ok(()) => {}
                     Err(mpsc::error::TrySendError::Closed(_)) => {
                         channels.remove(&ch);
@@ -134,10 +146,13 @@ where
                     .await;
             }
             Frame::Get(ch, path) => {
-                let sent = send_file(&tmp, &path, ch, &out).await;
-                if let Err(why) = sent {
-                    let _ = out.send(Frame::Close(ch, Some(why))).await;
-                }
+                let (tmp, out, bulk) = (tmp.clone(), out.clone(), bulk.clone());
+                downloads.retain(|d| !d.0.is_finished());
+                downloads.push(Guard(tokio::spawn(async move {
+                    if let Err(why) = send_file(&tmp, &path, ch, &bulk).await {
+                        let _ = out.send(Frame::Close(ch, Some(why))).await;
+                    }
+                })));
             }
             Frame::Put(ch, path) => match create(&tmp, &path).await {
                 Ok(file) => {
@@ -203,7 +218,9 @@ where
         }
     }
     drop(channels);
+    drop(downloads);
     drop(out);
+    drop(bulk);
     let _ = (&mut writer.0).await;
     Ok(())
 }
@@ -250,7 +267,7 @@ async fn open(daemon: &Path, ch: u32, out: mpsc::Sender<Frame>) -> Result<Channe
 
 /// A request the agent machine's daemon marked as the live page's (`"human": true`) carries this host's own token
 /// instead, read from the file its daemon keeps it in (decision D1160). A mark that cannot be honoured is dropped.
-fn as_human(line: String, home: &Path) -> String {
+async fn as_human(line: String, home: &Path) -> String {
     if !line.contains("\"human\"") {
         return line;
     }
@@ -262,7 +279,7 @@ fn as_human(line: String, home: &Path) -> String {
     };
     match params.remove("human") {
         Some(serde_json::Value::Bool(true)) => {
-            if let Ok(token) = std::fs::read_to_string(crate::daemon::human::file(home)) {
+            if let Ok(token) = tokio::fs::read_to_string(crate::daemon::human::file(home)).await {
                 params.insert("human".into(), token.trim().into());
             }
         }

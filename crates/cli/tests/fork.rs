@@ -17,6 +17,10 @@ struct Source {
     made: Mutex<u32>,
     boots: Mutex<std::collections::HashMap<String, String>>,
     unforked: Mutex<Vec<String>>,
+    /// What a `fork --stop` would stop besides the device it copies.
+    also_stops: Mutex<Vec<String>>,
+    /// Forks running now, and the most that ever ran at once.
+    forking: Mutex<(u32, u32)>,
 }
 
 fn listed(id: &str, model: &str) -> (Listed, Arc<FakeDevice>) {
@@ -55,9 +59,19 @@ impl DeviceSource for Source {
             .ok_or(Error::DeviceGone { id: id.into() })
     }
 
+    async fn fork_stops(&self, _id: &str) -> Result<Vec<String>, Error> {
+        Ok(self.also_stops.lock().unwrap().clone())
+    }
+
     async fn fork(&self, id: &str, names: &[String], stop: bool) -> Result<Forked, Error> {
         self.stops.lock().unwrap().push(stop);
+        {
+            let mut f = self.forking.lock().unwrap();
+            f.0 += 1;
+            f.1 = f.1.max(f.0);
+        }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        self.forking.lock().unwrap().0 -= 1;
         if !self.devices.lock().unwrap().iter().any(|(l, _)| l.id == id) {
             return Err(Error::DeviceGone { id: id.into() });
         }
@@ -108,6 +122,8 @@ fn setup() -> (Arc<Daemon>, Arc<Source>, tempfile::TempDir) {
         made: Mutex::default(),
         boots: Mutex::default(),
         unforked: Mutex::default(),
+        also_stops: Mutex::default(),
+        forking: Mutex::default(),
     });
     let home = tempfile::tempdir().unwrap();
     let d = start(&source, &home);
@@ -200,6 +216,55 @@ async fn stopping_a_device_another_session_holds_is_refused_before_anything_is_t
     .await;
     assert!(e.message.contains("owner"), "{}", e.message);
     assert!(source.stops.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn stopping_for_a_copy_is_refused_when_another_emulator_it_would_stop_is_held() {
+    let (d, source, _home) = setup();
+    source
+        .devices
+        .lock()
+        .unwrap()
+        .push(listed("fake:2", "Fake"));
+    *source.also_stops.lock().unwrap() = vec!["fake:2".into()];
+    ok(&d, "owner", "snapshot", json!({"device": "fake:2"})).await;
+    let e = refused(
+        &d,
+        "other",
+        "fork",
+        json!({"device": "fake:1", "stop": true}),
+    )
+    .await;
+    assert!(
+        e.message.contains("fake:2") && e.message.contains("owner"),
+        "{}",
+        e.message
+    );
+    assert!(source.stops.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn forks_asked_for_at_once_run_one_after_the_other() {
+    let (d, source, _home) = setup();
+    let calls: Vec<_> = (0..3)
+        .map(|i| {
+            let d = d.clone();
+            tokio::spawn(async move {
+                ok(
+                    &d,
+                    &format!("s{i}"),
+                    "fork",
+                    json!({"device": "fake:1", "stop": true}),
+                )
+                .await
+            })
+        })
+        .collect();
+    for call in calls {
+        call.await.unwrap();
+    }
+    assert_eq!(source.stops.lock().unwrap().len(), 3);
+    assert_eq!(source.forking.lock().unwrap().1, 1, "two forks ran at once");
 }
 
 #[tokio::test]

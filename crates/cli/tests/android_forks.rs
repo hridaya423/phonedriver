@@ -23,8 +23,9 @@ fn listing(serials: &Serials) -> String {
         .iter()
         .enumerate()
         .map(|(i, s)| {
+            let (serial, state) = s.split_once(' ').unwrap_or((s, "device"));
             format!(
-                "{s}          device product:sdk model:sdk_gphone64 device:emu64xa transport_id:{}\n",
+                "{serial}          {state} product:sdk model:sdk_gphone64 device:emu64xa transport_id:{}\n",
                 i + 5
             )
         })
@@ -195,31 +196,37 @@ fn avd_home(dir: &std::path::Path, names: &[&str]) -> std::path::PathBuf {
     home
 }
 
-/// A console on `port` that answers `kill` as an emulator does and takes the emulator out of adb's list.
+/// A console on `port` of an emulator of `Pixel_Fake` that says its AVD to `avd name`, answers `kill` as an emulator
+/// does and takes the emulator out of adb's list. It returns every line it was sent, over every connection.
 async fn console(port: u16, serials: Serials) -> tokio::task::JoinHandle<Vec<String>> {
     let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
     tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let (read, mut write) = stream.into_split();
-        write
-            .write_all(b"Android Console: type 'help' for a list of commands\r\nOK\r\n")
-            .await
-            .unwrap();
-        let mut lines = BufReader::new(read).lines();
         let mut got = Vec::new();
-        while let Ok(Some(line)) = lines.next_line().await {
-            got.push(line.clone());
-            if line == "kill" {
-                let _ = write.write_all(b"OK: killing emulator, bye bye\r\n").await;
-                serials
-                    .lock()
-                    .unwrap()
-                    .retain(|s| *s != format!("emulator-{port}"));
-                break;
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read, mut write) = stream.into_split();
+            write
+                .write_all(b"Android Console: type 'help' for a list of commands\r\nOK\r\n")
+                .await
+                .unwrap();
+            let mut lines = BufReader::new(read).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                got.push(line.clone());
+                if line == "kill" {
+                    let _ = write.write_all(b"OK: killing emulator, bye bye\r\n").await;
+                    let me = format!("emulator-{port}");
+                    serials
+                        .lock()
+                        .unwrap()
+                        .retain(|s| s.split(' ').next() != Some(me.as_str()));
+                    return got;
+                }
+                if line == "avd name" {
+                    let _ = write.write_all(b"Pixel_Fake\r\n").await;
+                }
+                let _ = write.write_all(b"OK\r\n").await;
             }
-            let _ = write.write_all(b"OK\r\n").await;
         }
-        got
     })
 }
 
@@ -531,4 +538,63 @@ async fn fork_with_stop_stops_the_avds_own_emulator_first_and_no_fork_of_it() {
     let left = serials.lock().unwrap().clone();
     assert!(!left.contains(&"emulator-5582".to_string()), "{left:?}");
     assert!(left.contains(&"emulator-5578".to_string()), "{left:?}");
+}
+
+/// `fork --stop` also stops an emulator of the AVD that is still starting (adb lists it offline, so only its console
+/// says its AVD), and starts no copy until the AVD's lock files are gone: the stopped emulator is still saving its
+/// quickboot snapshot (decision D1163).
+#[tokio::test(flavor = "multi_thread")]
+async fn fork_with_stop_stops_a_starting_emulator_of_the_avd_and_waits_for_its_locks() {
+    let _one = PORTS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let _stops = Stops(dir.path().into());
+    let serials: Serials = Arc::new(Mutex::new(vec!["emulator-5580 offline".into()]));
+    let addr = adb_server(serials.clone()).await;
+    boots(dir.path(), serials.clone());
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let avds = dir.path().join("avd");
+    let avd_dir = dir.path().join("disks").join("Pixel_Fake.avd");
+    std::fs::create_dir_all(&avds).unwrap();
+    std::fs::create_dir_all(&avd_dir).unwrap();
+    std::fs::write(
+        avds.join("Pixel_Fake.ini"),
+        format!("path={}\ntarget=android-37.0\n", avd_dir.display()),
+    )
+    .unwrap();
+    let lock = avd_dir.join("multiinstance.lock");
+    std::fs::write(&lock, "").unwrap();
+    let source = AdbSource::new(Adb::local(&addr, "adb"))
+        .with_avd_home(avds)
+        .with_emulator(fake_emulator(dir.path()))
+        .with_home(home);
+    let killed = console(5580, serials.clone()).await;
+    let forking = tokio::spawn(async move {
+        source
+            .fork("avd:Pixel_Fake", &["Pixel_Fake (fork 1)".to_string()], true)
+            .await
+    });
+    let said = tokio::time::timeout(Duration::from_secs(5), killed)
+        .await
+        .expect("the starting emulator was never told to stop")
+        .unwrap();
+    assert!(said.contains(&"avd name".to_string()), "{said:?}");
+    assert_eq!(said.last().map(String::as_str), Some("kill"));
+    let held_until = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < held_until {
+        assert!(
+            !dir.path().join("args.txt").exists(),
+            "a copy started while the AVD was locked"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    std::fs::remove_file(&lock).unwrap();
+    let made = tokio::time::timeout(Duration::from_secs(30), forking)
+        .await
+        .expect("the fork never finished")
+        .unwrap()
+        .unwrap();
+    assert_eq!(made.stopped, ["android:emulator-5580"]);
+    let args = std::fs::read_to_string(dir.path().join("args.txt")).unwrap();
+    assert!(args.contains("-read-only"), "{args}");
 }

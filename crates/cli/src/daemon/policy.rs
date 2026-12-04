@@ -486,6 +486,10 @@ impl DeviceSource for Gated {
         }
     }
 
+    async fn fork_stops(&self, id: &str) -> Result<Vec<String>, Error> {
+        self.inner.fork_stops(id).await
+    }
+
     async fn fork(&self, id: &str, names: &[String], stop: bool) -> Result<Forked, Error> {
         if !self.permits(id).await? {
             return Err(not_connected(id));
