@@ -62,15 +62,26 @@ impl std::fmt::Debug for LiveLink {
 }
 
 const LINK_FILE: &str = "live-focus.html";
+const LINK_PREFIX: &str = "live-focus-";
+const LINK_SUFFIX: &str = ".html";
 const LINK_START: &str = "content=\"0;url=";
 const LINK_ANSWER_WAIT: Duration = Duration::from_millis(500);
 
 impl LiveLink {
-    /// Writes the page that goes to `url`, owner-only, under `home`.
+    /// Writes the page that goes to `url`, owner-only, under `home`, keyed by process id so concurrent `live` runs do
+    /// not remove each other's file.
     pub fn write(home: &Path, url: &str) -> std::io::Result<LiveLink> {
+        Self::write_named(
+            home,
+            &format!("{LINK_PREFIX}{}{LINK_SUFFIX}", std::process::id()),
+            url,
+        )
+    }
+
+    fn write_named(home: &Path, name: &str, url: &str) -> std::io::Result<LiveLink> {
         use std::io::Write;
         crate::private::dir(home)?;
-        let page = home.join(LINK_FILE);
+        let page = home.join(name);
         match std::fs::remove_file(&page) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
             _ => {}
@@ -89,9 +100,8 @@ impl LiveLink {
         })
     }
 
-    /// The link left under `home`, with its port; `None` when there is none or it is not the live page's address.
-    fn read(home: &Path) -> Option<(LiveLink, u16)> {
-        let page = std::path::absolute(home.join(LINK_FILE)).ok()?;
+    fn parse_file(page: PathBuf) -> Option<(LiveLink, u16)> {
+        let page = std::path::absolute(page).ok()?;
         let html = std::fs::read_to_string(&page).ok()?;
         let url = html.split_once(LINK_START)?.1.split_once('"')?.0;
         let (port, key) = url.strip_prefix("http://127.0.0.1:")?.split_once("/#k=")?;
@@ -108,14 +118,54 @@ impl LiveLink {
         ))
     }
 
-    /// The link under `home`, if the live page still answers.
+    /// Valid link files under `home`, newest first.
+    fn candidates(home: &Path) -> Vec<(LiveLink, u16)> {
+        let Ok(entries) = std::fs::read_dir(home) else {
+            return Vec::new();
+        };
+        let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name();
+                let s = name.to_str()?;
+                let matches =
+                    s == LINK_FILE || (s.starts_with(LINK_PREFIX) && s.ends_with(LINK_SUFFIX));
+                if !matches {
+                    return None;
+                }
+                let modified = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                Some((modified, e.path()))
+            })
+            .collect();
+        files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        files
+            .into_iter()
+            .filter_map(|(_, path)| Self::parse_file(path))
+            .collect()
+    }
+
+    /// The newest valid link left under `home`, with its port; `None` when there is none or none holds the live
+    /// page's address.
+    #[cfg(test)]
+    fn read(home: &Path) -> Option<(LiveLink, u16)> {
+        Self::candidates(home).into_iter().next()
+    }
+
+    /// The newest link under `home` whose live page still answers.
     async fn running(home: &Path) -> Option<LiveLink> {
-        let (link, port) = LiveLink::read(home)?;
-        let connect = tokio::net::TcpStream::connect(("127.0.0.1", port));
-        match tokio::time::timeout(LINK_ANSWER_WAIT, connect).await {
-            Ok(Ok(_)) => Some(link),
-            _ => None,
+        for (link, port) in Self::candidates(home) {
+            let connect = tokio::net::TcpStream::connect(("127.0.0.1", port));
+            if matches!(
+                tokio::time::timeout(LINK_ANSWER_WAIT, connect).await,
+                Ok(Ok(_))
+            ) {
+                return Some(link);
+            }
         }
+        None
     }
 }
 
@@ -908,6 +958,31 @@ mod tests {
             LiveLink::write(home, other).unwrap();
             assert!(LiveLink::read(home).is_none(), "{other}");
         }
+    }
+
+    #[tokio::test]
+    async fn concurrent_live_links_do_not_clobber_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let second = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let p1 = first.local_addr().unwrap().port();
+        let p2 = second.local_addr().unwrap().port();
+        let l1 = LiveLink::write_named(
+            dir.path(),
+            "live-focus-1001.html",
+            &format!("http://127.0.0.1:{p1}/#k=0a"),
+        )
+        .unwrap();
+        let l2 = LiveLink::write_named(
+            dir.path(),
+            "live-focus-1002.html",
+            &format!("http://127.0.0.1:{p2}/#k=0b"),
+        )
+        .unwrap();
+        assert!(l1.page.exists() && l2.page.exists());
+        drop(second);
+        let picked = LiveLink::running(dir.path()).await.unwrap();
+        assert_eq!(picked.page, std::path::absolute(&l1.page).unwrap());
     }
 
     #[tokio::test]

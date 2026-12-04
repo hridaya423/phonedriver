@@ -1481,6 +1481,30 @@ impl DeviceEnvironment for AndroidDevice {
                         "time: this Android's SystemUI does not say whether the status bar is in demo mode, so a pinned time could not be read back or put back (seen on Android 8)".into(),
                     ));
                 }
+                let must_have_current: Vec<String> = values
+                    .iter()
+                    .filter(|(k, v)| {
+                        v.is_some()
+                            && matches!(
+                                k.as_str(),
+                                phonedriver_core::env::LOCALE
+                                    | phonedriver_core::env::TZ
+                                    | phonedriver_core::env::WIFI
+                            )
+                    })
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                if !must_have_current.is_empty() {
+                    let cmd = crate::env::read_command(&must_have_current).map_err(refused)?;
+                    let current = crate::env::parse_read(&sh(cmd).await?);
+                    for (k, v) in current {
+                        if v.is_none() {
+                            return Err(refused(format!(
+                                "{k}: this device did not report a current {k}, so it could not be put back"
+                            )));
+                        }
+                    }
+                }
                 return Ok(Vec::new());
             }
             EnvStep::Read(keys) => keys.clone(),

@@ -81,9 +81,14 @@ impl Channel {
     /// language to the running app, and native code, build files, dependencies and the bundler's settings need a
     /// build. Anything else, such as a README or a log written into the folder, is neither.
     fn kind(&self, file: &str) -> Kind {
-        let top = file.split('/').next().unwrap_or_default();
         let name = file.rsplit('/').next().unwrap_or_default();
-        if matches!(top, "android" | "ios" | "macos" | "windows" | "linux") {
+        if file
+            .rsplit_once('/')
+            .map(|(dirs, _)| dirs)
+            .unwrap_or_default()
+            .split('/')
+            .any(|seg| matches!(seg, "android" | "ios" | "macos" | "windows" | "linux"))
+        {
             return Kind::Native;
         }
         let ext = name
@@ -95,6 +100,7 @@ impl Channel {
             name,
             "pubspec.yaml"
                 | "pubspec.lock"
+                | "l10n.yaml"
                 | "package.json"
                 | "package-lock.json"
                 | "yarn.lock"
@@ -126,6 +132,11 @@ impl Channel {
                 | "xcconfig"
                 | "podspec"
                 | "properties"
+                | "xml"
+                | "storyboard"
+                | "xib"
+                | "entitlements"
+                | "arb"
                 | "so"
                 | "aar"
                 | "jar"
@@ -136,8 +147,8 @@ impl Channel {
         let asset = matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg");
         let font = matches!(ext, "ttf" | "otf");
         match self {
-            Channel::Flutter(_) if ext == "dart" => Kind::Reload,
-            Channel::Flutter(_) if asset || font => Kind::Native,
+            Channel::Flutter(_) if ext == "dart" || asset => Kind::Reload,
+            Channel::Flutter(_) if font => Kind::Native,
             Channel::Metro(_)
                 if asset || matches!(ext, "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "json") =>
             {
@@ -391,7 +402,14 @@ fn git_listed(folder: &Path) -> Result<Sources, String> {
 
 const WALK_LIMIT: usize = 20_000;
 
-const NOT_SOURCES: &[&str] = &["target", "node_modules", "build", "DerivedData", "dist"];
+const NOT_SOURCES: &[&str] = &[
+    "target",
+    "node_modules",
+    "build",
+    "DerivedData",
+    "Pods",
+    "dist",
+];
 
 /// The files under `folder` in name order, up to `WALK_LIMIT`, leaving out hidden entries and build output.
 fn walked(folder: &Path) -> Result<Sources, String> {
@@ -1371,7 +1389,11 @@ fn after(hot: Option<&Channel>, files: &BTreeSet<String>, json_out: bool) -> Nex
     };
     let native = of_kind(channel, files, Kind::Native);
     if !native.is_empty() {
-        say_native(json_out, &native, "building");
+        let then = match channel {
+            Channel::Flutter(_) => "building (restart `flutter run` if hot reload stops)",
+            Channel::Metro(_) => "building",
+        };
+        say_native(json_out, &native, then);
         return Next::Build;
     }
     match of_kind(channel, files, Kind::Reload).is_empty() {
@@ -1560,19 +1582,22 @@ mod tests {
         each(
             &flutter,
             Kind::Reload,
-            &["lib/main.dart", "packages/ui/lib/a.DART"],
+            &["lib/main.dart", "packages/ui/lib/a.DART", "assets/logo.png"],
         );
         each(
             &flutter,
             Kind::Native,
             &[
                 "pubspec.yaml",
+                "l10n.yaml",
+                "lib/l10n/app_en.arb",
                 "android/app/src/main/kotlin/Main.kt",
                 "android/app/build.gradle.kts",
+                "packages/foo/android/src/main/AndroidManifest.xml",
+                "example/ios/Runner/Main.storyboard",
                 "ios/Podfile",
                 "ios/Runner/AppDelegate.swift",
                 "macos/Runner/x.dart",
-                "assets/logo.png",
                 "fonts/Inter.ttf",
             ],
         );

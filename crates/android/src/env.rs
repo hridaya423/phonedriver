@@ -134,7 +134,7 @@ fn show_the_real_bar(wifi: Option<&str>) -> String {
 fn time_command(value: Option<&str>, wifi: Option<&str>) -> Result<String, String> {
     let Some(value) = value else {
         return Ok(format!(
-            "if [ -n \"$(getprop {PINNED_TIME})\" ]; then a=$(getprop {DEMO_ALLOWED_WAS}); if [ -n \"$a\" ]; then {} && {BROADCAST} exit && if [ \"$a\" = null ]; then settings delete global sysui_demo_allowed; else settings put global sysui_demo_allowed \"$a\"; fi && setprop {DEMO_ALLOWED_WAS} ''; else {BROADCAST} clock -e hhmm 0941; fi && setprop {PINNED_TIME} ''; fi",
+            "if [ -n \"$(getprop {PINNED_TIME})\" ] || [ -n \"$(getprop {DEMO_ALLOWED_WAS})\" ]; then a=$(getprop {DEMO_ALLOWED_WAS}); if [ -n \"$a\" ]; then {} && {BROADCAST} exit && if [ \"$a\" = null ]; then settings delete global sysui_demo_allowed; else settings put global sysui_demo_allowed \"$a\"; fi && setprop {DEMO_ALLOWED_WAS} ''; else {BROADCAST} clock -e hhmm 0941; fi && setprop {PINNED_TIME} ''; fi",
             show_battery()
         ));
     };
@@ -146,7 +146,7 @@ fn time_command(value: Option<&str>, wifi: Option<&str>) -> Result<String, Strin
         None => format!("-e hhmm {}", value.replace(':', "")),
     };
     Ok(format!(
-        "if ! {IN_DEMO}; then setprop {DEMO_ALLOWED_WAS} \"$(settings get global sysui_demo_allowed)\" && settings put global sysui_demo_allowed 1 && {BROADCAST} enter && {}; fi && {BROADCAST} clock {clock} && setprop {PINNED_TIME} '{value}'",
+        "if ! {IN_DEMO}; then if [ -z \"$(getprop {DEMO_ALLOWED_WAS})\" ]; then setprop {DEMO_ALLOWED_WAS} \"$(settings get global sysui_demo_allowed)\"; fi && settings put global sysui_demo_allowed 1 && {BROADCAST} enter && {}; fi && {BROADCAST} clock {clock} && setprop {PINNED_TIME} '{value}'",
         show_the_real_bar(wifi)
     ))
 }
@@ -418,7 +418,7 @@ mod tests {
         assert!(on.find("svc wifi disable").unwrap() < enter, "{on}");
         assert!(on.contains("network -e wifi hide"), "{on}");
         assert!(
-            on.contains("setprop debug.phonedriver.demoallowed \"$(settings get global sysui_demo_allowed)\" && settings put global sysui_demo_allowed 1"),
+            on.contains("if [ -z \"$(getprop debug.phonedriver.demoallowed)\" ]; then setprop debug.phonedriver.demoallowed \"$(settings get global sysui_demo_allowed)\"; fi && settings put global sysui_demo_allowed 1"),
             "{on}"
         );
         assert!(
@@ -434,6 +434,9 @@ mod tests {
         );
         let off = put(&[("time", None), ("battery", None)]).unwrap();
         assert!(off.find("dumpsys battery reset").unwrap() < off.find("-e command exit").unwrap());
+        assert!(off.contains(
+            "if [ -n \"$(getprop debug.phonedriver.statustime)\" ] || [ -n \"$(getprop debug.phonedriver.demoallowed)\" ]; then"
+        ));
         assert!(
             off.contains("if [ \"$a\" = null ]; then settings delete global sysui_demo_allowed")
         );

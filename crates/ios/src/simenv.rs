@@ -157,18 +157,16 @@ fn override_of(line: &str) -> Option<Override> {
         ),
         "WiFi Mode" => {
             let bars = second("WiFi Bars")?;
-            match named(&WIFI_MODES, first) {
-                Some(mode) => plain(
-                    WIFI,
-                    Some(match mode {
-                        "active" => "on".to_string(),
-                        "failed" => "off".to_string(),
-                        other => other.to_string(),
-                    }),
-                    flags(&[("--wifiMode", mode), ("--wifiBars", bars)]),
-                ),
-                None => plain("", None, Vec::new()),
-            }
+            let mode = named(&WIFI_MODES, first)?;
+            plain(
+                WIFI,
+                Some(match mode {
+                    "active" => "on".to_string(),
+                    "failed" => "off".to_string(),
+                    other => other.to_string(),
+                }),
+                flags(&[("--wifiMode", mode), ("--wifiBars", bars)]),
+            )
         }
         "Cell Mode" => plain(
             "",

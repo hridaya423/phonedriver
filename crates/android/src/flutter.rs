@@ -299,7 +299,10 @@ async fn connected(vm: &VmService, reload: bool) -> Reload {
             "nothing answers at the VM service: is `flutter run` still running?".into(),
         );
     };
-    let host = format!("127.0.0.1:{}", vm.port);
+    let host = match vm.address {
+        "::1" => format!("[::1]:{}", vm.port),
+        addr => format!("{addr}:{}", vm.port),
+    };
     reload_over(&mut s, &vm.ws_path, &host, reload).await
 }
 

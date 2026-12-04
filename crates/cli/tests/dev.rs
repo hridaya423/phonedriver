@@ -1339,9 +1339,9 @@ async fn dev_builds_a_native_change_and_reloads_a_dart_one_with_a_build_command(
     put(&at, "android/app/build.gradle.kts", "plugins {}");
     let built = tokio::task::block_in_place(|| dev.until("built ("));
     assert!(
-        built
-            .iter()
-            .any(|l| l == "native files changed (android/app/build.gradle.kts): building"),
+        built.iter().any(|l| {
+            l == "native files changed (android/app/build.gradle.kts): building (restart `flutter run` if hot reload stops)"
+        }),
         "{built:#?}"
     );
     assert_eq!(installs(&shop.fake), 1);
