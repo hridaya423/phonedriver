@@ -2,6 +2,13 @@
 
 Every release of phonedriver, newest first. Binaries and checksums for each version are on [GitHub Releases](https://github.com/hridaya423/phonedriver/releases).
 
+## Unreleased
+
+- **`store-shots run --on a,b,c` takes the pictures on several devices at once** (D1130, D1131): each takes the next size and language when it is free, under a session of its own; a device that cannot pin one passes it to another, and `manifest.json` lists the pictures in the same order whoever finished first.
+- **`diff-builds --on a,b` runs the pairs on several devices at once** (D1131 to D1133): each pair, old build then new, stays on one device. The devices have to have one system version and one screen size.
+- **`manifest.json` lists the pictures by size, language and name** (D1130), and the combinations that failed under `failures`.
+- **`store-shots` takes the Android sizes on a farm host's emulator** (D1130): it refused them with `this device is an iPhone or iPad`.
+
 ## 0.2.0
 
 Released 3 December 2026.

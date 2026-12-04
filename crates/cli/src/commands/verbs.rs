@@ -354,7 +354,7 @@ pub(crate) enum StoreShotsCommand {
     /// environment (`env`: the size on an Android emulator, the language, and the status bar dressed as `demo on`
     /// does), replays, takes the pictures into `--out` (`store-shots-<name>/<size>/<locale>/<shot>.png`), checks each
     /// file's pixel size against the store's, and writes `manifest.json`. An iPhone or iPad is the size of its model:
-    /// name that size with `--sizes`.
+    /// name that size with `--sizes`. With `--on`, several devices share the sizes and languages and work at once.
     Run {
         /// The steps file.
         file: PathBuf,
@@ -365,6 +365,10 @@ pub(crate) enum StoreShotsCommand {
         /// Locales, such as `en-US,de-DE`.
         #[arg(long, value_delimiter = ',')]
         locales: Vec<String>,
+        /// Devices to share the sizes and languages, at once: each takes the next one when it is free. An Apple size
+        /// goes to a device whose screen is that size, when one is listed.
+        #[arg(long, value_delimiter = ',')]
+        on: Vec<String>,
         /// Where the pictures and the manifest go.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,

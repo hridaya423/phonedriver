@@ -188,6 +188,7 @@ pub(super) async fn scenes_verb(
                     file,
                     sizes,
                     locales,
+                    on,
                     out,
                     vars,
                 },
@@ -199,6 +200,7 @@ pub(super) async fn scenes_verb(
                     file: steps_file(&file),
                     sizes,
                     locales,
+                    on,
                     out,
                     vars,
                 },
@@ -250,6 +252,7 @@ pub(super) async fn scenes_verb(
             old,
             new,
             runs,
+            on,
             out,
             vars,
         }) => {
@@ -258,6 +261,7 @@ pub(super) async fn scenes_verb(
                 old,
                 new,
                 runs,
+                on,
                 out,
                 vars,
             };

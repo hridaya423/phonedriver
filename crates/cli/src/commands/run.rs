@@ -81,7 +81,7 @@ pub(super) fn stays_here(verb: &Verb) -> Option<&'static str> {
 }
 
 /// `host/device` split into the two, for a name of that shape.
-pub(super) fn of_a_host(device: &str) -> Option<(&str, &str)> {
+pub(crate) fn of_a_host(device: &str) -> Option<(&str, &str)> {
     let (host, rest) = device.split_once('/')?;
     let named = !host.is_empty()
         && host
