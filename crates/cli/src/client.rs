@@ -473,15 +473,22 @@ pub async fn stop_daemon(path: &Path) -> Result<Option<Value>, Failure> {
 
 #[cfg(unix)]
 #[allow(unsafe_code)]
-async fn wait_until_exited(pid: u32) -> bool {
+fn pid_alive(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return true;
+        return false;
     };
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: signal 0 sends nothing; kill only checks that the process exists and may be signalled.
+    let rc = unsafe { libc::kill(pid, 0) };
+    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(unix)]
+async fn wait_until_exited(pid: u32) -> bool {
     for _ in 0..250 {
-        // SAFETY: signal 0 sends nothing; kill only checks that the process exists and may be signalled.
-        let rc = unsafe { libc::kill(pid, 0) };
-        let alive = rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
-        if !alive {
+        if !pid_alive(pid) {
             return true;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -809,13 +816,8 @@ mod late_tests {
         let began = std::time::Instant::now();
         assert!(wait_until_exited(i32::MAX as u32).await);
         assert!(began.elapsed() < Duration::from_millis(500));
-        if !std::process::Command::new("id")
-            .arg("-u")
-            .output()
-            .is_ok_and(|o| o.stdout.starts_with(b"0"))
-        {
-            assert!(!wait_until_exited(1).await);
-        }
+        assert!(pid_alive(1));
+        assert!(!pid_alive(0));
     }
 
     #[test]

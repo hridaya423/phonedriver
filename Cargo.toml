@@ -26,6 +26,12 @@ unsandboxed-build-scripts = ["phonedriver-android"]
 inherits = "release"
 lto = "thin"
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # An unoptimized H.264 decoder fell behind an iPhone 13 Pro Max's stream and its screenshots stopped updating.
 [profile.dev.package.openh264-sys2]
 opt-level = 3

@@ -168,12 +168,27 @@ const NOT_SOURCES: &[&str] = &["target", "node_modules", "build", "DerivedData",
 fn walked(folder: &Path) -> Result<Sources, String> {
     let mut found = Sources::new();
     let mut folders = vec![PathBuf::new()];
+    let mut visited_dirs: usize = 0;
     while let Some(sub) = folders.pop() {
+        visited_dirs += 1;
+        if visited_dirs > WALK_LIMIT {
+            return Ok(found);
+        }
         let at = folder.join(&sub);
-        let mut entries = std::fs::read_dir(&at)
-            .map_err(|e| format!("cannot list {}: {e}", at.display()))?
-            .filter_map(Result::ok)
-            .collect::<Vec<_>>();
+        let read = match std::fs::read_dir(&at) {
+            Ok(r) => r,
+            Err(e)
+                if !sub.as_os_str().is_empty()
+                    && matches!(
+                        e.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+                    ) =>
+            {
+                continue;
+            }
+            Err(e) => return Err(format!("cannot list {}: {e}", at.display())),
+        };
+        let mut entries = read.filter_map(Result::ok).collect::<Vec<_>>();
         entries.sort_by_key(|e| std::cmp::Reverse(e.file_name()));
         for entry in entries {
             let name = entry.file_name();
