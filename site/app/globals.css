@@ -112,7 +112,7 @@ tr:last-child>*{border-bottom:0}
 .body{margin-top:40px}
 .body>*{max-width:42rem}
 .body>.tw,.body>.code,.body>figure,.body>.wide{max-width:none}
-.body>figure.shot{margin:28px 0}
+.body figure.shot{margin:28px 0}
 .shot img{width:100%;box-shadow:0 0 0 1px var(--line2)}
 .shot figcaption{margin-top:12px;max-width:42rem;font:500 13px/1.5 var(--jb);letter-spacing:-.01em;color:var(--t3)}
 .body h2{font-size:clamp(23px,2.3vw,30px);line-height:1.15;letter-spacing:-.05em;margin:64px 0 16px;scroll-margin-top:96px}

@@ -45,6 +45,7 @@ export const COMPARE: [string, string][] = [
 ];
 
 export const POSTS = [
+  "phonedriver-0-2-0",
   "how-phonedriver-works",
   "how-phonedriver-reads-a-screen-170x-faster-than-adb",
   "phonedriver-vs-mobile-mcp-vs-phone-harness-vs-adb-real-phone-jobs",
