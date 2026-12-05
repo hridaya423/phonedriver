@@ -140,7 +140,7 @@ fn shaping(link: Option<phonedriver_core::sensor::Link>) -> (&'static str, &'sta
 /// The `user_rotation` that turns the default display to landscape or portrait. Quarter 0 is the panel's natural
 /// orientation, which is landscape on most tablets; `display` is any reading of the display and its rotation.
 fn user_rotation(display: crate::agent::DisplaySize, landscape: bool) -> u8 {
-    let natural_landscape = if display.rotation % 2 == 0 {
+    let natural_landscape = if display.rotation.is_multiple_of(2) {
         display.w > display.h
     } else {
         display.h > display.w
