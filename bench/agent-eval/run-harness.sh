@@ -9,6 +9,7 @@ tasks=$here/tasks.yaml
 mkdir -p "$out"; out=$(cd "$out" && pwd)
 bench() { "$PHONEDRIVER_BENCH" eval "$@"; }
 dev=android:$serial
+pkill -f "mobilecli[^ ]* daemon start" 2>/dev/null
 adb -s $serial shell "pkill -f mobilecli" >/dev/null 2>&1; sleep 10
 id=$harness-$task
 home=$(mktemp -d); workdir=$(mktemp -d)
@@ -20,11 +21,11 @@ env_extra=()
 case $harness in
   phonedriver)
     cat >"$out/$id.mcp.json" <<J
-{"mcpServers":{"phonedriver":{"command":"$PHONEDRIVER_BIN","args":["mcp"],"env":{"PHONEDRIVER_HOME":"$home","PHONEDRIVER_DEVICE":"$dev","ADB_SERVER_SOCKET":"$ADB_SERVER_SOCKET"}}}}
+{"mcpServers":{"phonedriver":{"command":"$PHONEDRIVER_BIN","args":["mcp"],"env":{"PHONEDRIVER_HOME":"$home","PHONEDRIVER_DEVICE":"$dev","PHONEDRIVER_ALLOW_DEVICES":"$dev","ADB_SERVER_SOCKET":"$ADB_SERVER_SOCKET"}}}}
 J
     args+=(--mcp-config "$out/$id.mcp.json" --allowedTools "mcp__phonedriver__*" --tools "");;
   mobile-mcp)
-    sys="The target device is the Android emulator named Pixel_Tablet_API_37 (adb serial $serial); mobile-mcp may list it as Pixel_Tablet_API_37 or emulator-5558; use only that device."
+    sys="The target device is the Android emulator named Pixel_Tablet_API_37 (adb serial $serial); mobile-mcp may list it as Pixel_Tablet_API_37 or $serial; use only that device."
     cat >"$out/$id.mcp.json" <<J
 {"mcpServers":{"mobile-mcp":{"command":"npx","args":["-y","@mobilenext/mobile-mcp@$MOBILE_MCP_VERSION"],"env":{"ANDROID_SERIAL":"$serial","ADB_SERVER_SOCKET":"$ADB_SERVER_SOCKET"}}}}
 J
@@ -48,6 +49,7 @@ pid=$!
 wd=$!
 wait "$pid" 2>/dev/null
 pkill -f "mobile-mcp@$MOBILE_MCP_VERSION" 2>/dev/null
+pkill -f "mobilecli[^ ]* daemon start" 2>/dev/null
 adb -s $serial shell "pkill -f mobilecli" >/dev/null 2>&1
 kill "$wd" 2>/dev/null
 wall=$(( $(date +%s) - start ))

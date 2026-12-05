@@ -410,6 +410,9 @@ def seed(task):
         if task == "log-code":
             sh("logcat -c")
             launch_testbed("relaylog")
+            deadline = time.time() + 20
+            while not any(e.get("ev") == "pickup_code" for e in log_events()) and time.time() < deadline:
+                time.sleep(1)
         sh("input keyevent KEYCODE_HOME")
     elif task == "messages-pin-archive":
         reset_threads()
