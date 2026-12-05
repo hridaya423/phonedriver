@@ -10204,3 +10204,20 @@ The push of `94fe99da` was the first CI run of the 75 commits made since 3 Decem
 ## 2026-12-05: the live page's tab icon and the test that the page fetches nothing
 
 `ci` failed on `b6f2c053` in the test job on all three systems: `live::the_page_is_served_at_its_own_address_with_nothing_in_it_that_is_fetched` panicked with `the page holds <link`. The wordmark commit added `<link rel="icon" href="data:…">` to the page, and the test allowed no `<link>`. I had run the page's node tests and searched for tests that named the old header, and not this Rust test. The icon is a `data:` address, so nothing is fetched and D168 holds; the test now requires every `<link>` to have a `data:` address (D168 amended). On win-pc: `cargo test --locked -p phonedriver --test all live::` gave `22 passed; 0 failed`, and `cargo fmt --check` is clean.
+
+## 2026-12-05: the README and bench charts redrawn in the site's identity (D1185)
+
+The owner called the yellow Sodium charts old branding. `site/scripts/charts.ts` now draws all of them from `docs/bench/speed.json`, `jobs.json` and `tokens.json`; `cd site && npm run charts` is the one command.
+
+- **Changed.** `hero-*.svg`, `speed-*.svg`, `jobs-*.svg`, `tokens-*.svg` in `.github/assets` (same names, so the four READMEs and `docs/bench/speed.md` did not move). `docs/bench/tokens.md` and `jobs.md` now use `<picture>` with the dark file; `speed.md`'s alt is the chart's own label (it said "log scale"). `site/lib/bench.ts` takes the newest `same_device_*` key and its date, and picks each tool's entry by the tokens `totals` gives; it imports `./site.ts` so Node can load it, which needed `allowImportingTsExtensions`. `design/brand.md` lost its Sodium section and gained Charts; `NOTICE` names JetBrains Mono, which the banner already carried.
+- **Removed.** `design/build/build.py`, `quiet.py`, `tokens_chart.py`, `marksheet.py`; `loop-light.svg`, `loop-dark.svg`, `hero-social.png`, `tokens-light.png`, `design/mark-options.png` (nothing referenced them).
+- **Left.** `design/build/sodium.py`, `fonts/` and the `demo_*` scripts: the demo compositor imports them. The README alt texts and number text: they change with the next benchmark run.
+
+**Evidence** (MacBook, Node 26.7, headless Chrome):
+
+- `npm run charts` twice: the eight files' SHA-1 sums and `git status --short` were the same after the second run.
+- `npm run typecheck`: clean. `pnpm build` then `npm run check`: `problems 0`; `/benchmarks/` still prints `10 November 2026` and `657,542`.
+- Every chart rendered at 1280 and 830 px, light and dark, and looked at. First pass: the jobs chart's "Runs passed" ran into "Time", and the tokens chart had no foot; both fixed and looked at again.
+- Through a local server sending GitHub's raw-file CSP header, `jobs-light.svg` in an `<img>` differed from the file render in no pixel. With the `@font-face` rule removed, `speed-light.svg` in Menlo had no overlap.
+
+**Not done.** Safari and Firefox were not run. With today's `speed.json` the chart headline reads 169× (169.96 rounded down, as asked) and the banner 170× (it rounds).

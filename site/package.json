@@ -8,6 +8,7 @@
     "check": "node scripts/check.mjs",
     "typecheck": "tsc --noEmit",
     "brand": "node scripts/brand.ts",
+    "charts": "node scripts/charts.ts",
     "indexnow": "node scripts/indexnow.mjs"
   },
   "dependencies": {

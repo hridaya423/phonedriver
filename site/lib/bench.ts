@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ROOT } from "./site";
+import { ROOT } from "./site.ts";
 
 export type Op = {
   id: string;
@@ -12,24 +12,21 @@ export type Op = {
   phone_harness: number | null;
   phone_harness_p95?: number | null;
   adb_ratio_ci: [number, number];
+  headline_adb: number;
   phone_harness_ratio_ci?: [number, number];
 };
 
 type Run = { pass: string; harness: string; task: string; success: boolean; total_tokens: number; tool_calls: number; wall_s: number };
 type Total = { passed: number; runs: number; sum_median_tokens: number; sum_median_tool_calls: number; sum_median_wall_s: number };
-type Passes = { passes: string[] };
-type Jobs = {
-  runs: Run[];
-  totals: Record<string, Total>;
-  totals_2026_11_07: Record<string, Total>;
-  same_device_2026_11_10: { device: string; phonedriver_cfa37b2: Passes; "mobile-mcp_1.0.16": Passes; "phone-harness_0.3.3": Passes; adb: Passes };
-};
+type Entry = Total & { passes: string[] };
+type Jobs = { runs: Run[]; totals: Record<string, Total>; totals_2026_11_07: Record<string, Total> } & Record<`same_device_${string}`, { device: string } & Record<string, Entry>>;
 
 export type Cell = { passed: number; runs: number; tokens: number; calls: number; wall: number };
 
 const json = <T>(rel: string): T => JSON.parse(readFileSync(join(ROOT, rel), "utf8"));
 
-export const speed = () => json<{ ops: Op[] }>("docs/bench/speed.json").ops;
+export const speedFile = () => json<{ title: string; subtitle: string; source: string; ops: Op[] }>("docs/bench/speed.json");
+export const speed = () => speedFile().ops;
 export const op = (id: string) => speed().find((o) => o.id === id)!;
 
 export const HARNESSES = ["phonedriver", "mobile-mcp", "phone-harness", "adb"] as const;
@@ -47,13 +44,16 @@ const median = (xs: number[]) => {
 
 export function board() {
   const j = json<Jobs>("docs/bench/jobs.json");
-  const d = j.same_device_2026_11_10;
-  const passes: Record<Harness, string[]> = {
-    phonedriver: d.phonedriver_cfa37b2.passes,
-    "mobile-mcp": d["mobile-mcp_1.0.16"].passes,
-    "phone-harness": d["phone-harness_0.3.3"].passes,
-    adb: d.adb.passes,
-  };
+  const key = (Object.keys(j) as `same_device_${string}`[]).filter((k) => k.startsWith("same_device_")).sort().at(-1)!;
+  const d = j[key];
+  const passes = Object.fromEntries(
+    HARNESSES.map((h) => {
+      const entry = (Object.entries(d) as [string, Entry][]).find(([k, e]) => (k === h || k.startsWith(`${h}_`)) && e.sum_median_tokens === j.totals[h].sum_median_tokens);
+      if (!entry) throw new Error(`jobs.json: no ${h} entry in ${key} has the tokens that totals gives`);
+      return [h, entry[1].passes];
+    }),
+  ) as Record<Harness, string[]>;
+  const [year, month, day] = key.split("_").slice(2).map(Number);
   const cell = (h: Harness, task: string): Cell | null => {
     const runs = j.runs.filter((r) => r.harness === h && r.task === task && passes[h].includes(r.pass));
     if (!runs.length) return null;
@@ -73,7 +73,7 @@ export function board() {
     const sum = TASKS.reduce((n, t) => n + (cell(h, t)?.tokens ?? 0), 0);
     if (Math.abs(sum - total(h).tokens) > 1) throw new Error(`jobs.json: ${h} per-job medians sum to ${sum}, totals say ${total(h).tokens}`);
   }
-  return { cell, total, before: j.totals_2026_11_07, device: d.device, date: "10 November 2026" };
+  return { cell, total, before: j.totals_2026_11_07, device: d.device, date: new Date(Date.UTC(year, month - 1, day)).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) };
 }
 
 type SimStep = { n: number; ok: number; medianMs: number; p90Ms: number; medianTokens: number; callsPerOp: number; reportsChange?: number };

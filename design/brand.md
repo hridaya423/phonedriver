@@ -1,6 +1,6 @@
 # phonedriver brand
 
-The identity is decisions D38, D39 and D40: an invisible chauffeur, drawn lettering, and a halftone display treatment. The README charts (`loop`, `speed`, `jobs`, `hero`) still use the Sodium tokens below until they are redrawn.
+The identity is decisions D38, D39 and D40: an invisible chauffeur, drawn lettering, and a halftone display treatment. The README charts use it too (D1185).
 
 ## The idea: the invisible chauffeur
 
@@ -43,7 +43,7 @@ Ink `#0b0b0c`, paper `#f3f2ed`, orange `#ff5b14`. The site's other tokens are in
 
 ## Files
 
-`cd site && node scripts/brand.ts` writes all of these.
+`cd site && node scripts/brand.ts` writes all of these but the last two rows. `cd site && npm run charts` writes the charts.
 
 | File | Use |
 |---|---|
@@ -56,74 +56,20 @@ Ink `#0b0b0c`, paper `#f3f2ed`, orange `#ff5b14`. The site's other tokens are in
 | `.github/assets/banner-light.svg`, `banner-dark.svg` | README banner, 1280 by 400, animated once, icon beside the tagline |
 | `.github/assets/social-preview.png`, `site/public/assets/og-home.png` | GitHub social preview (1280 by 640) and the home page's share image (1200 by 630) |
 | `.github/assets/demo.gif` | README demo: a real Claude Code run, recorded by `design/build/demo_record.py`, composited by `design/build/demo_compose.py` |
-| `.github/assets/loop-*.svg`, `speed-*.svg`, `jobs-*.svg`, `hero-*.svg` | Charts, still Sodium, built by `python3 design/build/build.py` |
+| `.github/assets/hero-*.svg`, `speed-*.svg`, `jobs-*.svg`, `tokens-*.svg` | Charts, light and dark, 1280 wide, drawn by `site/scripts/charts.ts` from `docs/bench/speed.json`, `jobs.json` and `tokens.json` |
 
-## Sodium (charts only)
+## Charts
 
-The charts are built on the [Sodium](https://design.how/systems/sodium) design system (MIT, Arlan Marat, design.how): white and warm near-black grounds, 1px rules, square corners, one weight. `design/build/build.py` builds them from the tokens in `design/build/sodium.py`; text is converted to outlines with the fonts in `design/build/fonts/`. The rest of this file describes those charts.
+`site/scripts/charts.ts` draws them, and nothing else does. They are the figures of the site's benchmarks page (`site/app/benchmarks/page.tsx`, `site/app/charts.css`) set for a README, where GitHub shows a 1280-wide image at about 830 px.
 
-### Chart colour
+- **Ground.** Paper in light, ink in dark, filled edge to edge, so a chart reads on whatever page colour is around it. Square corners, no frame.
+- **Colour.** phonedriver's bar is orange. Every other tool's bar is the site's `--them` grey (`#8f8a7c` light, `#6b675e` dark), and the row's name says which tool it is. The one orange number is the headline's. A run count below its total is the site's `--fail` red. Nothing else is coloured.
+- **Type.** JetBrains Mono only, embedded in the file as the banner embeds it, with a system monospace stack behind it. Headline 64 px at weight 800 with -0.055em tracking; a row's title 26 to 28 px at 700; names and values 20 to 22 px, phonedriver's at 700 or 800; notes 17 px, which is 11 px on GitHub and the smallest size allowed.
+- **Marks.** A bar starts at the left edge of its column and is never shorter than 3 px. A 2 px tick marks p95. Rows are divided by 1 px rules. No axis, grid or legend: each bar carries its name before it and its value after it.
+- **Scale.** Bars are to scale within one operation in the speed charts and on one scale in the token charts. The chart says which in its own text.
+- **Numbers.** Every figure comes from the data files through `site/lib/bench.ts`. The headline `Up to N×` is the largest `headline_adb`, rounded down. A row's gain is its p50 ratio.
+- **Words.** Each file's `aria-label` states its numbers. The README `alt` text repeats it.
 
-Tokens are Sodium's. Use roles, never new hex values.
+Do not: use yellow or any Sodium token; add a gradient, shadow, rounded bar, grid or legend box; colour a second number orange; set the name `phonedriver` larger than a row label (above that size it is the drawn lettering).
 
-| Role | Light | Dark | Use |
-|---|---|---|---|
-| `--page` | `#ffffff` | `#141412` | Ground |
-| `--panel` | `#fafaf7` | `#1c1b19` | Panel header rows |
-| `--well` | `#f4f3ee` | `#22211e` | Code surfaces |
-| `--line` | `#e2dfd5` | `#2c2a25` | Frames and column rules |
-| `--line-faint` | `#efede6` | `#22211e` | Rules between rows |
-| `--text-1` | `#161512` | `#f5f3ee` | Type |
-| `--text-2` | `#55524a` | `#c4c0b6` | Secondary text |
-| `--text-3` | `#6b675e` | `#a19c90` | Refs, captions, axis labels |
-| `--selected` | `#fff4bf` | `#3a3107` | The selected row (the tapped ref) |
-| `--accent` | `#ffd400` | `#ffd400` | One chart series |
-| `--accent-text` | `#7a5d00` | `#ffd400` | Yellow-family text, such as the `~` of a changed line |
-| `--ok` | `#2c6a3a` | `#8cc79a` | Success and the new value in a diff |
-| `--data-1` to `--data-5` | `#ffd400`, `#8c7a3c`, `#9a937c`, `#5b4a1a`, `#2e3a4a` | `#ffd400`, `#ebdc9c`, `#8f8a76`, `#8a6d1f`, `#5d7290` | Chart series |
-
-Yellow is `--data-1` for phonedriver in charts and `--data-5` for the other series. Yellow on white is 1.4:1, so yellow is never text on light: use `--accent-text`. Yellow appears once per composition, on the thing that was selected. The demo GIF follows the same rule: its one yellow is the diff line, and its first frame is the finished state.
-
-### Type
-
-One weight, 400, everywhere. No bold, no italic.
-
-| Role | Face | Size and line | Tracking |
-|---|---|---|---|
-| Display | Inter Display | 56/1.02 | -0.04em |
-| Title | Inter Display | 32/1.1 | -0.035em |
-| Figure | Inter Display | 40/1 | -0.035em |
-| Body | Inter Display | 15/24 | 0 |
-| Label | Commit Mono, capitals | 13/16 | 0.05em |
-| Label small | Commit Mono, capitals | 12/16 | 0.06em |
-| Code | Commit Mono | 13/20 | 0 |
-
-Sentences and headlines are Inter Display in sentence case. Mono capitals are for words a person scans (a label, an axis, a column head), never a sentence. Refs, commands and output lines are Commit Mono as written, with the product's own punctuation. The loop and charts draw Sodium at 1.2x so the text stays readable when GitHub scales the image to about 830 px.
-
-### Layout
-
-- 4px grid. Inset 12px. Header rows 38px, rows 40px.
-- Radius 0. Every line is 1px. A frame is only a region's outer edge; rules divide its parts (`--line-faint` between rows, `--line` between columns and under the header).
-- A name goes in a panel header row, never in a small label above a headline.
-- Several numbers sit on one ruled row (a status strip), not in equal cards.
-- A selected row takes the `--selected` wash. No coloured bar on an edge.
-- A status is a square mark and a word: a filled square for ok.
-- A dot gutter (4px pitch) fills an empty gutter 20px or wider, at most once per image. It is never behind content.
-- Charts: bars are flat fills starting on the axis, values printed at the bar end, a log axis with 1px ticks, no legend box.
-
-### Voice in images
-
-Use the product's own output, verbatim from the repo: snapshot lines, `~` diffs, measured figures from `docs/bench/history/m1.md`. Say what happens, in plain words. No hype words, no emoji, no em dash, no invented numbers.
-
-### Do
-
-- Use the same two typefaces and one weight in every image.
-- Check every image at 830 px wide, light and dark, before committing.
-
-### Do not
-
-- Round a corner, add a shadow, glow, gradient or blur.
-- Draw a grid or dot field behind content.
-- Put yellow text on white, or add a second yellow thing next to the first.
-- Mark a row with a coloured edge bar, or a status with a round dot.
-- Use the old direction (slab, cut corners, hi-vis fields, Big Shoulders). It is gone.
+`design/build/` now holds only the demo recorder and compositor. `sodium.py` and `fonts/` stay because `demo_term.py` and `demo_compose.py` import them.
