@@ -11428,3 +11428,15 @@ A per-call `same` in the Android agent's tree cache was tried on this branch and
 **Limits.** The Rust function reads the process environment, so no committed Rust test reads the file: a change to `socket.rs` must update the vectors by hand. They were checked against the Rust code once, as below.
 
 **Evidence.** A throwaway example on win-pc ran `socket_path()` under each Windows environment: `win32: 8 match, 0 differ`. On the Mac mini the functions cut from `socket.rs` and compiled with `rustc` ran under each Unix environment: `20 match, 0 differ`.
+
+## D1184. A Simulator copy is handed on only once its `device.plist` is written (2026-12-05, amends D159, D191)
+
+**Choice.** `simfork::clone` returns the copy's id only after `<set>/<udid>/device.plist` exists. It looks every 10 ms for up to 10 s and fails with the file's path if it never comes.
+
+**Why.** D191 keeps forks in `<home>/sims`, and every `simctl` call adds `--set` when one of its arguments is a device of that set, which it tells by that file. `simctl clone` returns before CoreSimulator writes it. `fork` boots the copies as soon as the last one is cloned, so the last copy's `bootstatus` went out without `--set`, `simctl` looked in the default set and answered `Invalid device` (exit 148), and every copy was rolled back.
+
+**Rejected.** Passing `--set` to `bootstatus` by hand: `listapps`, the rollback's `shutdown` and `delete` and a session's first call on the copy go through the same test, so the gap would stay for them. A list in the process of the copies it made: a second answer to which set holds a device.
+
+**Evidence.** Mac mini, Xcode 27, iOS 26.5 Simulator, 2026-12-05, load average 8 to 25 at the start of each run. The gap: three clones, the file absent when `simctl clone` returned 3 of 3 and present 65, 65 and 70 ms later. Before, with the build of `1c0ef6e2`: `fork "Bench iPhone 17" -n 2` failed with `simctl bootstatus exited with exit status: 148: Invalid device` (1 of 1; 10 of 12 on 2026-12-04, where an `xcrun` trace shows that copy's `bootstatus` without `--set`). After: `fork -n 2` 4 of 4 (40.6 to 55.7 s) and `fork -n 4` 1 of 1 (89.6 s), `fork rm --all` left no folder in `sims` each time, and `snapshot` on a copy read its home screen.
+
+**Limits.** The longest gap seen is 70 ms; 10 s is a bound that was chosen, not measured. Why D191's and D200's runs passed is not known: only the last copy races, and it won 2 of 12 on 2026-12-04. Booting copies is heavy on a busy Mac: two took the mini's load average from about 20 to 165 and four to 780 for a minute. Not run on a quiet machine.
