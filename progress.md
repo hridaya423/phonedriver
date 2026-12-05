@@ -10200,3 +10200,7 @@ The push of `94fe99da` was the first CI run of the 75 commits made since 3 Decem
 - Live, a build with the change on `emulator-5570` (win-pc, API 37) with three lanes, the wait started after all four screens were on the wall. Order before: `5570, +a, +c, +b`. After the wait began: `+c | The phone needs you, 5570, +a, +b`, key 1 on `+c`, and the live region read `The phone needs you: Enter the Wi-Fi password on this phone`. The capture was looked at.
 
 **Not done.** The wall tile still shows the phone's last call under `The phone needs you`, not the agent's words; they show once the phone is focused. A phone that stops waiting keeps its place until the wall is next laid out, as a phone that is unlocked does.
+
+## 2026-12-05: the live page's tab icon and the test that the page fetches nothing
+
+`ci` failed on `b6f2c053` in the test job on all three systems: `live::the_page_is_served_at_its_own_address_with_nothing_in_it_that_is_fetched` panicked with `the page holds <link`. The wordmark commit added `<link rel="icon" href="data:…">` to the page, and the test allowed no `<link>`. I had run the page's node tests and searched for tests that named the old header, and not this Rust test. The icon is a `data:` address, so nothing is fetched and D168 holds; the test now requires every `<link>` to have a `data:` address (D168 amended). On win-pc: `cargo test --locked -p phonedriver --test all live::` gave `22 passed; 0 failed`, and `cargo fmt --check` is clean.

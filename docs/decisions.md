@@ -2978,6 +2978,8 @@ The page trades the key for a session: it sends `POST /session` with `{"key"}`, 
 
 **Reopen if.** A person needs to watch from another machine (an ssh tunnel to the port works today: the `Host` must be the same, so the same port), or a browser blocks a loopback page for a reason these checks cause.
 
+**Amended 2026-12-05: the tab icon.** The page carries one `<link rel="icon">` whose address is a `data:` address holding the mark, so the browser asks the server for no `favicon.ico` and fetches nothing. The test that the page holds nothing that is fetched allowed no `<link>` at all; it now requires every `<link>` to have a `data:` address. The response's policy already allowed `img-src data:`.
+
 ## D169. The page decodes the phone's own H.264 stream, and a phone with no stream is shown as a picture a second (2026-11-28)
 
 **Question.** How does the screen reach the page, at what delay, and without costing the agent anything?
