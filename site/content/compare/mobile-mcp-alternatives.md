@@ -30,11 +30,11 @@ Targets and licenses are from each project's README or docs, read on 1 December 
 
 ## Where phonedriver differs, measured
 
-| Nine phone jobs, 10 November 2026 | phonedriver | mobile-mcp 1.0.16 |
+| Nine phone jobs, 5 December 2026 | phonedriver 0.2.0 | mobile-mcp 1.0.21 |
 |---|---|---|
-| Passed runs | 27 of 27 | 17 of 18 |
-| Tokens, sum of job medians | 657,542 | 4,567,200 |
-| Time, sum of job medians | 306 s | 523 s |
+| Passed runs | 26 of 27 | 18 of 18 |
+| Tokens, sum of job medians | 1,226,236 | 3,328,365 |
+| Time, sum of job medians | 440 s | 689 s |
 
 Claude Sonnet 5.5 on one Android 17 emulator. I chose the nine jobs, so read [the method and raw runs](/benchmarks/) before you rely on it. On the iOS Simulator, with simulator-use's own benchmark, a screen read was 59 tokens for phonedriver, 125 for agent-device and 622 for Argent.
 
@@ -61,7 +61,7 @@ For an agent on your own phone or emulator, phonedriver if token use and a payme
 
 ### Which mobile MCP server uses the fewest tokens?
 
-In my nine-job test phonedriver used 657,542 tokens and mobile-mcp 4,567,200. phone-harness used fewer than phonedriver on two of the nine jobs. I have not run Appium MCP or Maestro MCP on those jobs.
+In my nine-job test of 5 December 2026 phonedriver 0.2.0 used 1,226,236 tokens and mobile-mcp 1.0.21 used 3,328,365. phone-harness was last run on 10 November 2026, when it used fewer tokens than phonedriver on two of the nine jobs. I have not run Appium MCP or Maestro MCP on those jobs.
 
 ### Is there a mobile-mcp alternative that works with a real iPhone on Windows?
 

@@ -19,7 +19,8 @@ export type Op = {
 type Run = { pass: string; harness: string; task: string; success: boolean; total_tokens: number; tool_calls: number; wall_s: number };
 type Total = { passed: number; runs: number; sum_median_tokens: number; sum_median_tool_calls: number; sum_median_wall_s: number };
 type Entry = Total & { passes: string[] };
-type Jobs = { runs: Run[]; totals: Record<string, Total>; totals_2026_11_07: Record<string, Total> } & Record<`same_device_${string}`, { device: string } & Record<string, Entry>>;
+type Board = `same_device_${string}`;
+type Jobs = { runs: Run[]; totals: Record<string, Total> } & Record<`totals_${string}`, Record<string, Total>> & Record<Board, { device: string } & Record<string, Entry>>;
 
 export type Cell = { passed: number; runs: number; tokens: number; calls: number; wall: number };
 
@@ -32,7 +33,8 @@ export const op = (id: string) => speed().find((o) => o.id === id)!;
 export const HARNESSES = ["phonedriver", "mobile-mcp", "phone-harness", "adb"] as const;
 export type Harness = (typeof HARNESSES)[number];
 
-export const VERSIONS: Record<Harness, string> = { phonedriver: "0.1.0", "mobile-mcp": "1.0.16", "phone-harness": "0.3.3", adb: "" };
+export const VERSIONS: Record<Harness, string> = { phonedriver: "0.2.0", "mobile-mcp": "1.0.21", "phone-harness": "0.3.3", adb: "" };
+export const NOVEMBER: Board = "same_device_2026_11_10";
 
 export const TASKS = ["qa-signup", "qa-shop", "relay-code", "chrome-prefs", "clock-settings", "messages-pin-archive", "photos-crop", "wakelock-restrict", "log-code"];
 
@@ -42,20 +44,24 @@ const median = (xs: number[]) => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 
-export function board() {
+export function board(key?: Board) {
   const j = json<Jobs>("docs/bench/jobs.json");
-  const key = (Object.keys(j) as `same_device_${string}`[]).filter((k) => k.startsWith("same_device_")).sort().at(-1)!;
+  const newest = (Object.keys(j) as Board[]).filter((k) => k.startsWith("same_device_")).sort().at(-1)!;
+  key ??= newest;
   const d = j[key];
-  const passes = Object.fromEntries(
-    HARNESSES.map((h) => {
-      const entry = (Object.entries(d) as [string, Entry][]).find(([k, e]) => (k === h || k.startsWith(`${h}_`)) && e.sum_median_tokens === j.totals[h].sum_median_tokens);
-      if (!entry) throw new Error(`jobs.json: no ${h} entry in ${key} has the tokens that totals gives`);
-      return [h, entry[1].passes];
-    }),
-  ) as Record<Harness, string[]>;
+  const totals = key === newest ? j.totals : j[`totals_${key.slice("same_device_".length)}`];
+  const passes: Partial<Record<Harness, string[]>> = {};
+  for (const h of HARNESSES) {
+    const entries = (Object.entries(d) as [string, Entry][]).filter(([k]) => k === h || k.startsWith(`${h}_`));
+    if (!entries.length) continue;
+    const entry = entries.find(([, e]) => e.sum_median_tokens === totals[h].sum_median_tokens);
+    if (!entry) throw new Error(`jobs.json: no ${h} entry in ${key} has the tokens that its totals give`);
+    passes[h] = entry[1].passes;
+  }
+  const tools = HARNESSES.filter((h) => passes[h]);
   const [year, month, day] = key.split("_").slice(2).map(Number);
   const cell = (h: Harness, task: string): Cell | null => {
-    const runs = j.runs.filter((r) => r.harness === h && r.task === task && passes[h].includes(r.pass));
+    const runs = j.runs.filter((r) => r.harness === h && r.task === task && passes[h]?.includes(r.pass));
     if (!runs.length) return null;
     return {
       passed: runs.filter((r) => r.success).length,
@@ -66,14 +72,15 @@ export function board() {
     };
   };
   const total = (h: Harness): Cell => {
-    const t = j.totals[h];
+    if (!passes[h]) throw new Error(`jobs.json: ${h} was not run in ${key}`);
+    const t = totals[h];
     return { passed: t.passed, runs: t.runs, tokens: t.sum_median_tokens, calls: t.sum_median_tool_calls, wall: t.sum_median_wall_s };
   };
-  for (const h of HARNESSES) {
+  for (const h of tools) {
     const sum = TASKS.reduce((n, t) => n + (cell(h, t)?.tokens ?? 0), 0);
     if (Math.abs(sum - total(h).tokens) > 1) throw new Error(`jobs.json: ${h} per-job medians sum to ${sum}, totals say ${total(h).tokens}`);
   }
-  return { cell, total, before: j.totals_2026_11_07, device: d.device, date: new Date(Date.UTC(year, month - 1, day)).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) };
+  return { cell, total, tools, nine: tools.filter((h) => h !== "adb"), device: d.device, date: new Date(Date.UTC(year, month - 1, day)).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) };
 }
 
 type SimStep = { n: number; ok: number; medianMs: number; p90Ms: number; medianTokens: number; callsPerOp: number; reportsChange?: number };
@@ -137,13 +144,14 @@ export const PHONE = { name: "HONOR X8", os: "Android 13", read: [78.5, 2506.6],
 
 export function benchmarksMd() {
   const b = board();
-  let s =
-    "# phonedriver benchmarks\n\nReal phone jobs (nine jobs checked from device state, Claude Sonnet 5.5, one Android emulator, 10 November 2026; sums of per-job medians):\n\n| Tool | Passed | Tokens | Tool calls | Wall time |\n|---|---|---|---|---|\n";
-  for (const h of HARNESSES) {
+  const nov = board(NOVEMBER);
+  const ph = nov.total("phone-harness");
+  let s = `# phonedriver benchmarks\n\nReal phone jobs (nine jobs checked from device state, Claude Sonnet 5.5, three instances of one Android emulator, ${b.date}; sums of per-job medians):\n\n| Tool | Passed | Tokens | Tool calls | Wall time |\n|---|---|---|---|---|\n`;
+  for (const h of b.tools) {
     const t = b.total(h);
     s += `| ${h}${VERSIONS[h] ? ` ${VERSIONS[h]}` : " (2 mixed jobs)"} | ${t.passed}/${t.runs} | ${tokens(t.tokens)} | ${t.calls} | ${t.wall} s |\n`;
   }
-  s += `\nmobile-mcp used ${ratio(b.total("mobile-mcp").tokens / b.total("phonedriver").tokens)} the tokens of phonedriver. phone-harness used ${ratio(b.total("phone-harness").tokens / b.total("phonedriver").tokens)} the tokens and passed ${b.total("phone-harness").passed} of ${b.total("phone-harness").runs} runs.\n\nSpeed, p50 and p95 in ms, Android 17 emulator, 50 runs after 20 warm-ups, tools interleaved on one host.\n\n| Operation | phonedriver p50 | p95 | adb p50 | p95 | phone-harness p50 | p95 | adb / phonedriver (95% CI) |\n|---|---|---|---|---|---|---|---|\n`;
+  s += `\nmobile-mcp used ${ratio(b.total("mobile-mcp").tokens / b.total("phonedriver").tokens)} the tokens of phonedriver. phone-harness was not run again on ${b.date}: on ${nov.date} phone-harness ${VERSIONS["phone-harness"]} used ${tokens(ph.tokens)} tokens and passed ${ph.passed} of ${ph.runs} runs, where phonedriver 0.1.0 used ${tokens(nov.total("phonedriver").tokens)}.\n\nSpeed, p50 and p95 in ms, Android 17 emulator, 50 runs after 20 warm-ups, tools interleaved on one host.\n\n| Operation | phonedriver p50 | p95 | adb p50 | p95 | phone-harness p50 | p95 | adb / phonedriver (95% CI) |\n|---|---|---|---|---|---|---|---|\n`;
   for (const o of speed())
     s += `| ${o.label} | ${fmt(o.phonedriver)} | ${fmt(o.phonedriver_p95)} | ${fmt(o.adb)} | ${fmt(o.adb_p95)} | ${fmt(o.phone_harness)} | ${fmt(o.phone_harness_p95)} | ${ratio(o.adb / o.phonedriver)} (${fmt(o.adb_ratio_ci[0])} to ${fmt(o.adb_ratio_ci[1])}) |\n`;
   s += `\nOn a ${PHONE.name} phone (${PHONE.os}): reading the screen ${PHONE.read[0]} ms against ${ms(PHONE.read[1])} ms for adb, a screenshot ${PHONE.shot[0]} ms against ${ms(PHONE.shot[1])} ms.\n`;

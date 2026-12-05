@@ -102,7 +102,7 @@ No. It sees a short numbered text list, taps by number, and gets a small diff af
 
 ### How many tokens does phonedriver add to Claude Code?
 
-When the server had 14 tools, they added ~5,606 tokens on turn one of a bare `claude -p`; it now has 21. Across nine real Android phone jobs with Claude Sonnet 5.5, phonedriver summed to 657,542 tokens—6.9x fewer than mobile-mcp ([benchmarks](/benchmarks/#jobs)).
+When the server had 14 tools, they added ~5,606 tokens on turn one of a bare `claude -p`; it now has 21. Across nine real Android phone jobs with Claude Sonnet 5.5 on 5 December 2026, phonedriver 0.2.0 summed to 1,226,236 tokens, 2.7x fewer than mobile-mcp 1.0.21 ([benchmarks](/benchmarks/#jobs)).
 
 ### Does it work in a headless claude -p run?
 

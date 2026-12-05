@@ -10258,3 +10258,38 @@ Five fixes from the `v0.2.0` vs 10 November (`cfa37b2`) token-efficiency audit (
 - `cargo test --locked -p phonedriver`: 487 lib + 1,808 `tests/all` passed, 0 failed (88 device-gated ignored). `blaze test -p phonedriver` blocked by blaze E0381 on unchanged `tests/expose.rs:594`.
 
 **Not done.** No live emulator or tablet benchmark run in this session; handed off to the launch benchmarks thread for the nine-job token rerun.
+
+## 2026-12-05: the nine-job token benchmark on 0.2.0 after D1187 (`docs/bench/jobs.md`, `same_device_2026_12_05`)
+
+The nine real phone jobs of 10 November were run again on the build `024f6dd2` (0.2.0 with the D1187 fixes): phonedriver three passes, mobile-mcp 1.0.21 two, adb on the two mixed jobs two. phone-harness was not run. Branch `bench/tokens-0.2.0`.
+
+**Result.** mobile-mcp used 2.7x the tokens of phonedriver (6.9x on 10 November). phonedriver's total is 86% above its own 10 November number and mobile-mcp's is 27% below its own. phonedriver failed one run of 27, mobile-mcp none of 18.
+
+| | Passed | Tokens (sum of job medians) | Tool calls | Wall s |
+|---|---|---|---|---|
+| phonedriver 0.2.0 `024f6dd2` (`p21` to `p23`) | 26/27 | 1,226,236 | 145 | 440 |
+| mobile-mcp 1.0.21 (`m7`, `m8`) | 18/18 | 3,328,365 | 110.5 | 689 |
+| adb, 2 jobs (`a5`, `a6`) | 4/4 | 200,377 | 13.5 | 45 |
+| phonedriver before D1187, `d140a8c4` (`p18`, `p19`) | 18/18 | 1,501,376 | 158.5 | 423 |
+| phonedriver 10 November, `cfa37b2` (`p15` to `p17`) | 27/27 | 657,542 | 99 | 306 |
+
+**Commands and what they printed.**
+
+- `~/.cache/pd-v2/bench020/phonedriver --version`: `phonedriver 0.2.0`; `BUILT-FROM` beside it: `024f6dd2`. `claude --version`: `2.1.336 (Claude Code)`. `ANTHROPIC_API_KEY` unset in every lane (`key=unset` at each pass start).
+- Three read-only instances of `Pixel_Tablet_API_37` (`-port 5558|5560|5564 -read-only -no-window -no-snapshot -no-audio -gpu host -cores 8 -memory 8192`). Started 8 s apart, two hung before boot; ended by PID and started one at a time, each booted in under a minute.
+- On each instance: testbed `sha256sum` `73b48a18…b3d101`; Photos' "Update" prompt cleared; every job's check on an untouched device: `<task> check exit=1 (1 is right)`, nine of nine on all three.
+- One lane per instance, `bench/agent-eval/run-pass.sh <harness> <out>`. Before each pass: `tasklist | grep -i -c rustc` on the Windows host printed `0` and the guest's 1-minute load was 0.23 to 2.86.
+- `emulator-5560` stopped answering adb after `p21`'s fourth job (no agent running). Its five remaining jobs (`run-jobs.sh phonedriver <p21> clock-settings messages-pin-archive photos-crop`, then `ALLOW_ADB=1 … wakelock-restrict log-code`) and all of `p23` ran on `emulator-5564`.
+- `python3 bench/agent-eval/jobs/summarize.py p21=… p22=… p23=… m7=… m8=… a5=… a6=…` gave the totals above; `compare.py --base p15,p16,p17 --new p21,p22,p23`: seven of nine jobs `higher`, two `noise`; `--base p18,p19 --new p21,p22,p23`: three `lower`, one `higher` (photos-crop), five `noise`.
+- The one failed run, `p22` qa-signup, `check.txt`: `check step 1: python3 jobs/jobs.py check qa-signup failed: planted bug not reported: create-button-dead-after-an-error`.
+- `cd site && npm run charts`: `jobs: On 9 real phone jobs on three instances of one Android emulator, 5 December 2026, with Claude Sonnet 5.5, mobile-mcp used 2.7 times the tokens of phonedriver. phonedriver: 1,226,236 tokens, 145 tool calls, 26 of 27 runs passed, 7.3 min; mobile-mcp: 3,328,365 tokens, 110.5 tool calls, 18 of 18 runs passed, 11.5 min. Sums of per-job medians.` Both `jobs-*.svg` rendered in headless Chrome and read: two rows, nothing clipped, "26 of 27" in the fail colour.
+
+**Seen in the transcripts, not fixed here.**
+
+- qa-signup takes 43 to 49 calls and 430,408 to 497,166 tokens after D1187 (23 calls and 121,854 on 10 November). `press portrait` works on the first call and no run opens with `devices`; the agent tests more (rotation, Home and reopen, 5 to 7 screenshots).
+- photos-crop, all three passes: with Photos' navigation drawer open, `tap @e1` ("Hide Navigation Drawer") and `tap @e17` (the picture) each answer `no change after 20xxms`, and the agent spends four screenshots and a Back or a tap by coordinates to get on. 17 or 18 calls against 8 on 10 November.
+- The first request of a run carries 7,564 tokens (8,173 before D1187, 5,499 on 10 November with Claude Code 2.1.319). mobile-mcp's rose from 14,684 to 16,647 over the same two Claude Code versions.
+
+**Changed outside the benchmark files.** `site/lib/bench.ts`: `board()` shows only the tools the newest run has and takes a key for an older run; the home page, the benchmarks page, the share card and the chart draw phonedriver and mobile-mcp; the two blog figures and the phone-harness sentences read the 10 November run. `jobs.json` gains `totals_2026_11_10`; `totals` holds 5 December for phonedriver, mobile-mcp and adb and still 10 November for phone-harness. The token figure was taken off `/compare/mobile-mcp/` because it draws the 10 November run.
+
+**Not done.** phone-harness and agent-device were not run. The cause of the photos-crop taps and of `emulator-5560`'s hang is not diagnosed. How much of the 2,000 tokens a request is Claude Code's prompt and how much is phonedriver's tool list is not separated.

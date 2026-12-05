@@ -2,7 +2,7 @@
 
 <h3 align="center">Give your AI agent a phone.</h3>
 
-<p align="center"><b>6.9x fewer tokens than mobile-mcp (measured on 0.1.0).</b></p>
+<p align="center"><b>2.7x fewer tokens than mobile-mcp (measured on 0.2.0).</b></p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-6b675e?style=flat-square&labelColor=161512"></a>
@@ -18,7 +18,7 @@
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a></p>
 
-phonedriver gives an AI agent the controls of a phone, an Android phone or an iPhone, real or virtual. It reads the screen, taps a button, and reports what changed, and it asks you before it taps Pay. Use it through MCP with Claude Code, Codex or Cursor, or from the command line. The 6.9x is the token total on [nine phone jobs](#fewer-tokens), measured on 10 November 2026 with a phonedriver 0.1.0 build.
+phonedriver gives an AI agent the controls of a phone, an Android phone or an iPhone, real or virtual. It reads the screen, taps a button, and reports what changed, and it asks you before it taps Pay. Use it through MCP with Claude Code, Codex or Cursor, or from the command line. The 2.7x is the token total on [nine phone jobs](#fewer-tokens), measured on 5 December 2026 with phonedriver 0.2.0 against mobile-mcp 1.0.21. On 10 November 2026 it was 6.9x, with 0.1.0 against mobile-mcp 1.0.16.
 
 Ask it to test your signup form. Change a setting buried three screens deep. Find the step where your app stops working.
 
@@ -162,11 +162,11 @@ On Android, phonedriver starts a small Java helper on the phone over adb. The he
 
 ## Fewer tokens
 
-Tokens are what an agent's usage limit is spent on. I ran nine jobs that only a phone can do with Claude Sonnet 5.5 and three MCP servers: three times each with phonedriver, twice with the other two. The jobs included setting Chrome's search engine, cropping a photo, pinning and archiving Messages threads, finding the app that keeps the phone awake, and testing a sign-up flow for planted bugs. A script checked the phone's own data afterwards, not the model's report.
+Tokens are what an agent's usage limit is spent on. I ran nine jobs that only a phone can do with Claude Sonnet 5.5 and two MCP servers: three times each with phonedriver 0.2.0, twice with mobile-mcp 1.0.21. The jobs included setting Chrome's search engine, cropping a photo, pinning and archiving Messages threads, finding the app that keeps the phone awake, and testing a sign-up flow for planted bugs. A script checked the phone's own data afterwards, not the model's report.
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/jobs-dark.svg"><img alt="On nine real phone jobs on one Android emulator, 10 November 2026, with Claude Sonnet 5.5: phonedriver passed 27 of 27 runs with 658 thousand tokens in 5.1 minutes; mobile-mcp passed 17 of 18 with 4.6 million tokens in 8.7 minutes; phone-harness passed 14 of 18 with 1.1 million tokens in 22.7 minutes." src=".github/assets/jobs-light.svg" width="100%"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/jobs-dark.svg"><img alt="On 9 real phone jobs on three instances of one Android emulator, 5 December 2026, with Claude Sonnet 5.5, mobile-mcp used 2.7 times the tokens of phonedriver. phonedriver: 1,226,236 tokens, 145 tool calls, 26 of 27 runs passed, 7.3 min; mobile-mcp: 3,328,365 tokens, 110.5 tool calls, 18 of 18 runs passed, 11.5 min. Sums of per-job medians." src=".github/assets/jobs-light.svg" width="100%"></picture></p>
 
-This is my own test set. All three tools ran on the same Android emulator on 10 November 2026. Every run, the versions, the checks and what was thrown away are published in [docs/bench/jobs.md](docs/bench/jobs.md). If you maintain one of these tools and think I set it up wrong, open an issue and I will rerun it. Side by side: [phonedriver vs mobile-mcp](https://phonedriver.dev/compare/mobile-mcp/) and [phonedriver vs phone-harness](https://phonedriver.dev/compare/phone-harness/).
+This is my own test set. Both tools ran on 5 December 2026 on three instances of one Android emulator image. mobile-mcp used 2.7x the tokens of phonedriver, passed all 18 of its runs and made fewer tool calls; phonedriver passed 26 of 27. The same test on 10 November, with phonedriver 0.1.0 and mobile-mcp 1.0.16, gave 6.9x: since then phonedriver's total went up 86% and mobile-mcp's went down 27%. phone-harness was not run again, and its 10 November numbers are in the same file. Every run, the versions, the checks and what was thrown away are published in [docs/bench/jobs.md](docs/bench/jobs.md). If you maintain one of these tools and think I set it up wrong, open an issue and I will rerun it. Side by side: [phonedriver vs mobile-mcp](https://phonedriver.dev/compare/mobile-mcp/) and [phonedriver vs phone-harness](https://phonedriver.dev/compare/phone-harness/).
 
 ## Speed
 

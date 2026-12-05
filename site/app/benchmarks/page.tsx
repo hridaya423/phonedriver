@@ -3,6 +3,7 @@ import { JsonLd } from "@/components/Bits";
 import { PageTop } from "@/components/PageTop";
 import {
   HARNESSES,
+  NOVEMBER,
   PHONE,
   SIM_STEPS,
   TASKS,
@@ -27,8 +28,6 @@ import { JOBS } from "@/lib/data";
 import { meta } from "@/lib/meta";
 import { AUTHOR, PUBLISHER, REPO, TODAY, raw, url } from "@/lib/site";
 import "../charts.css";
-
-const THREE: Harness[] = ["phonedriver", "phone-harness", "mobile-mcp"];
 
 export function generateMetadata() {
   const b = board();
@@ -128,7 +127,9 @@ export default function Benchmarks() {
   const us = b.total("phonedriver");
   const mm = b.total("mobile-mcp");
   const adb = b.total("adb");
-  const most = Math.max(...THREE.map((h) => b.total(h).tokens));
+  const nov = board(NOVEMBER);
+  const ph = nov.total("phone-harness");
+  const most = Math.max(...b.nine.map((h) => b.total(h).tokens));
   const read = op("tree_list");
   const jobs = TASKS.map((task) => ({ task, info: JOBS.find(([id]) => id.split(" ")[0] === task)!, cells: HARNESSES.map((h) => [h, b.cell(h, task)] as [Harness, Cell | null]).filter(([, c]) => c) as [Harness, Cell][] }));
   const slower = jobs.flatMap(({ task, cells }) => cells.filter(([h, c]) => h !== "phonedriver" && c.wall < cells[0][1].wall).map(([h, c]) => `${h} on ${task} (${c.wall} s against ${cells[0][1].wall} s)`));
@@ -141,8 +142,8 @@ export default function Benchmarks() {
     {
       "@context": "https://schema.org",
       "@type": "Dataset",
-      name: "phonedriver benchmarks: real phone jobs (2026-11-10), Android speed (2026-12-05) and the iOS Simulator (2026-11-17)",
-      description: `Tokens, tool calls, wall time and pass counts for phonedriver, mobile-mcp 1.0.16, phone-harness 0.3.3 and adb on nine phone jobs run by Claude Sonnet 5.5; p50 and p95 latency of phonedriver, adb and phone-harness on an Android 17 emulator; and time and tokens of ${sim.tools.map((t) => `${t.name} ${t.version.replace(/^phonedriver /, "")}`).join(", ")} on simulator-use's iOS Simulator benchmark.`,
+      name: "phonedriver benchmarks: real phone jobs (2026-12-05), Android speed (2026-12-05) and the iOS Simulator (2026-11-17)",
+      description: `Tokens, tool calls, wall time and pass counts for phonedriver ${VERSIONS.phonedriver}, mobile-mcp ${VERSIONS["mobile-mcp"]} and adb on nine phone jobs run by Claude Sonnet 5.5, with the 10 November 2026 run that also had phone-harness ${VERSIONS["phone-harness"]}; p50 and p95 latency of phonedriver, adb and phone-harness on an Android 17 emulator; and time and tokens of ${sim.tools.map((t) => `${t.name} ${t.version.replace(/^phonedriver /, "")}`).join(", ")} on simulator-use's iOS Simulator benchmark.`,
       url: url("/benchmarks/"),
       license: "https://www.gnu.org/licenses/agpl-3.0.html",
       creator: AUTHOR,
@@ -210,9 +211,9 @@ export default function Benchmarks() {
               script checks each one from the phone&apos;s own data, never from the agent&apos;s report.
             </p>
             <p>
-              All tools ran on the same emulator on {b.date} with Claude Sonnet 5.5 through <code>claude -p</code>, one agent at a time: phonedriver three passes, the
-              others two. The phonedriver build is <code>cfa37b2</code>; release 0.1.0 is that build plus Windows build and test fixes. Totals are sums of per-job
-              medians.
+              Both tools ran on {b.date} with Claude Sonnet 5.5 through <code>claude -p</code>, on three instances of one emulator image with one agent to an
+              instance: phonedriver {VERSIONS.phonedriver} three passes (build <code>024f6dd2</code>), mobile-mcp {VERSIONS["mobile-mcp"]} two. Totals are sums of
+              per-job medians.
             </p>
             <div className="tk-wrap wide">
               <table className="tk full">
@@ -227,7 +228,7 @@ export default function Benchmarks() {
                   </tr>
                 </thead>
                 <tbody>
-                  {THREE.map((h) => {
+                  {b.nine.map((h) => {
                     const t = b.total(h);
                     return (
                       <tr key={h} className={h === "phonedriver" ? "us" : undefined}>
@@ -252,6 +253,15 @@ export default function Benchmarks() {
             <p>
               adb ran only the two jobs where any route is allowed: {adb.passed} of {adb.runs} runs with {tokens(adb.tokens)} tokens. phonedriver&apos;s sum for the
               same two jobs is {tokens(mixed)}.
+            </p>
+            <p>
+              On {nov.date}, with phonedriver 0.1.0 and mobile-mcp 1.0.16, the ratio was {ratio(nov.total("mobile-mcp").tokens / nov.total("phonedriver").tokens)}. Since
+              then phonedriver&apos;s total went up {Math.round(100 * (us.tokens / nov.total("phonedriver").tokens - 1))}% and mobile-mcp&apos;s went down{" "}
+              {Math.round(100 * (1 - mm.tokens / nov.total("mobile-mcp").tokens))}%. The Claude Code version changed between the two dates too.
+            </p>
+            <p>
+              phone-harness was not run again on {b.date}. On {nov.date}, on the same emulator image, phone-harness {VERSIONS["phone-harness"]} passed {ph.passed} of{" "}
+              {ph.runs} runs with {tokens(ph.tokens)} tokens, where phonedriver 0.1.0 used {tokens(nov.total("phonedriver").tokens)}.
             </p>
 
             <h3>Each job</h3>
@@ -287,6 +297,12 @@ export default function Benchmarks() {
 
             <h3>Where phonedriver does not win</h3>
             <ul>
+              {us.passed < us.runs && mm.calls < us.calls ? (
+                <li>
+                  phonedriver passed {us.passed} of {us.runs} runs where mobile-mcp passed {mm.passed} of {mm.runs}, and it made {us.calls} tool calls where mobile-mcp made{" "}
+                  {mm.calls}. In the failed run the agent did not report one of the sign-up form&apos;s two planted bugs.
+                </li>
+              ) : null}
               <li>
                 {slower.length
                   ? `phonedriver had the lowest median wall time on ${fastest} of the nine jobs. Not on these: ${list(slower)}.`
@@ -294,9 +310,9 @@ export default function Benchmarks() {
                 Wall time includes the model&apos;s own thinking, so it moves with the day.
               </li>
               <li>
-                These are two or three runs per cell on one emulator. They describe what happened and are not rates. Against its own 7 November runs phonedriver used{" "}
-                {tokens(us.tokens)} tokens where it had used {tokens(b.before.phonedriver.sum_median_tokens)}, but the emulator was not the same one, so part of that
-                is the device.
+                These are two or three runs per cell on one emulator image. They describe what happened and are not rates. Against its own {nov.date} runs
+                phonedriver used {tokens(us.tokens)} tokens where it had used {tokens(nov.total("phonedriver").tokens)}. The Claude Code version, the machine the agent
+                ran on and the number of emulator instances differ between the two dates.
               </li>
             </ul>
             <p>

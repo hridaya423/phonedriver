@@ -2,7 +2,7 @@
 
 <h3 align="center">AI 에이전트에게 스마트폰을 줍니다.</h3>
 
-<p align="center"><b>같은 작업에서 mobile-mcp는 토큰을 6.9배 더 사용했습니다(0.1.0에서 측정).</b></p>
+<p align="center"><b>같은 작업에서 mobile-mcp는 토큰을 2.7배 사용했습니다(0.2.0에서 측정).</b></p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-6b675e?style=flat-square&labelColor=161512"></a>
@@ -18,7 +18,7 @@
 
 > 이 문서는 기계 번역입니다. 내용은 [영문 README](README.md)를 기준으로 합니다. 번역 오류를 발견하면 issue나 PR로 알려 주세요.
 
-phonedriver를 사용하면 Claude Code, Codex, Cursor 등 모든 MCP 클라이언트가 Android 스마트폰이나 iPhone을 사용할 수 있습니다. 화면을 텍스트로 읽고, Pay를 탭하기 전에 사용자에게 먼저 묻습니다. 6.9배는 [스마트폰 작업 9개](#더-적은-토큰)의 토큰 합계 비교이며, 2026년 11월 10일에 phonedriver 0.1.0 빌드로 측정했습니다.
+phonedriver를 사용하면 Claude Code, Codex, Cursor 등 모든 MCP 클라이언트가 Android 스마트폰이나 iPhone을 사용할 수 있습니다. 화면을 텍스트로 읽고, Pay를 탭하기 전에 사용자에게 먼저 묻습니다. 2.7배는 [스마트폰 작업 9개](#더-적은-토큰)의 토큰 합계 비교이며, 2026년 12월 5일에 phonedriver 0.2.0과 mobile-mcp 1.0.21로 측정했습니다. 2026년 11월 10일에 0.1.0과 mobile-mcp 1.0.16으로 측정했을 때는 6.9배였습니다.
 
 <p align="center">
   <img alt="영상은 phonedriver가 Buy with GPay 탭을 보류하고 사용자에게 묻는 장면에서 시작하고, 이어서 처음부터 실행 과정을 보여 줍니다. Claude Code가 phonedriver를 통해 Android 스마트폰을 조작하며 실제 dominos.co.uk 웹사이트에서 주문합니다. Leicester Square에서 가장 가까운 Domino's에서 라지 사이즈 페퍼로니 피자를 주문하라는 요청을 받고, 매장을 찾아 장바구니와 비회원 결제 정보를 입력한 뒤 Buy with GPay를 탭합니다. phonedriver는 그 탭을 보류하고 Claude Code에서 사용자에게 묻습니다. 사용자는 거절하고, 아무것도 주문되지 않습니다." src=".github/assets/demo.gif" width="100%">
@@ -74,11 +74,11 @@ Android 에뮬레이터를 실행하거나, USB 디버깅을 켠 Android 스마�
 
 ## 더 적은 토큰
 
-토큰은 에이전트의 사용량 한도를 소모하는 단위입니다. Claude Sonnet 5.5와 MCP 서버 3개로, 스마트폰으로만 할 수 있는 작업 9개를 phonedriver로는 세 번씩, 다른 두 서버로는 두 번씩 실행했습니다. 작업에는 Chrome의 검색 엔진 설정, 사진 자르기, Messages 스레드 고정과 보관, 스마트폰이 꺼지지 않게 만드는 앱 찾기, 심어 둔 버그를 찾는 가입 흐름 테스트가 포함되었습니다. 실행 후에는 모델의 보고가 아니라 스크립트가 스마트폰 자체의 데이터를 확인했습니다.
+토큰은 에이전트의 사용량 한도를 소모하는 단위입니다. Claude Sonnet 5.5와 MCP 서버 2개로, 스마트폰으로만 할 수 있는 작업 9개를 phonedriver 0.2.0으로는 세 번씩, mobile-mcp 1.0.21로는 두 번씩 실행했습니다. 작업에는 Chrome의 검색 엔진 설정, 사진 자르기, Messages 스레드 고정과 보관, 스마트폰이 꺼지지 않게 만드는 앱 찾기, 심어 둔 버그를 찾는 가입 흐름 테스트가 포함되었습니다. 실행 후에는 모델의 보고가 아니라 스크립트가 스마트폰 자체의 데이터를 확인했습니다.
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/jobs-dark.svg"><img alt="2026년 11월 10일, Android 에뮬레이터 한 대에서 Claude Sonnet 5.5로 실제 스마트폰 작업 9개를 실행한 결과입니다. phonedriver는 27회 중 27회 통과했고 토큰은 658K, 소요 시간은 5.1분이었습니다. mobile-mcp는 18회 중 17회 통과했고 토큰은 4.6M, 소요 시간은 8.7분이었습니다. phone-harness는 18회 중 14회 통과했고 토큰은 1.1M, 소요 시간은 22.7분이었습니다." src=".github/assets/jobs-light.svg" width="100%"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/jobs-dark.svg"><img alt="2026년 12월 5일, Android 에뮬레이터 하나의 인스턴스 세 개에서 Claude Sonnet 5.5로 실제 스마트폰 작업 9개를 실행한 결과입니다. mobile-mcp는 phonedriver의 2.7배에 해당하는 토큰을 사용했습니다. phonedriver는 토큰 1,226,236개, 도구 호출 145회, 27회 중 26회 통과, 소요 시간 7.3분이었습니다. mobile-mcp는 토큰 3,328,365개, 도구 호출 110.5회, 18회 중 18회 통과, 소요 시간 11.5분이었습니다. 수치는 작업별 중앙값의 합계입니다." src=".github/assets/jobs-light.svg" width="100%"></picture></p>
 
-이것은 제가 직접 만든 테스트 세트입니다. 세 도구 모두 2026년 11월 10일에 같은 Android 에뮬레이터에서 실행했습니다. 모든 실행, 버전, 검사 내용, 제외한 데이터는 [docs/bench/jobs.md](docs/bench/jobs.md)에 공개되어 있습니다. 이 도구 중 하나를 관리하고 있고 제가 설정을 잘못했다고 생각하신다면 issue를 열어 주세요. 다시 실행하겠습니다.
+이것은 제가 직접 만든 테스트 세트입니다. 두 도구 모두 2026년 12월 5일에 같은 Android 에뮬레이터 이미지의 인스턴스 세 개에서 실행했습니다. mobile-mcp는 phonedriver의 2.7배에 해당하는 토큰을 사용했고, 18회 실행을 모두 통과했으며 도구 호출 횟수도 더 적었습니다. phonedriver는 27회 중 26회 통과했습니다. 같은 테스트를 11월 10일에 phonedriver 0.1.0과 mobile-mcp 1.0.16으로 실행했을 때는 6.9배였습니다. 그 이후 phonedriver의 합계는 86% 늘었고 mobile-mcp의 합계는 27% 줄었습니다. phone-harness는 이번에 다시 실행하지 않았으며, 11월 10일의 수치는 같은 파일에 있습니다. 모든 실행, 버전, 검사 내용, 제외한 데이터는 [docs/bench/jobs.md](docs/bench/jobs.md)에 공개되어 있습니다. 이 도구 중 하나를 관리하고 있고 제가 설정을 잘못했다고 생각하신다면 issue를 열어 주세요. 다시 실행하겠습니다.
 
 ## 모델이 보는 것
 

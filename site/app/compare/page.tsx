@@ -23,7 +23,7 @@ export default function CompareIndex() {
     adb: [ratio(read.adb / read.phonedriver), "faster screen reads"],
     "mobile-mcp": [ratio(b.total("mobile-mcp").tokens / us), "fewer tokens, nine jobs"],
     "mobile-mcp-alternatives": ["7", "tools, by use"],
-    "phone-harness": [ratio(b.total("phone-harness").tokens / us), "fewer tokens, nine jobs"],
+    "phone-harness": [ratio(op("type100").phone_harness! / op("type100").phonedriver), "faster typing"],
     appium: ["2.0x", "faster reads than tuned WebDriverAgent"],
     maestro: ["iPhone", "plus live agent diffs, no YAML"],
     zerotap: ["0 apps", "on Android, plus iOS support"],
