@@ -10301,3 +10301,10 @@ The owner asked what makes qa-signup cost 430 to 497 thousand tokens where it co
 Recorded in `docs/bench/jobs.md` and `jobs.json` (`old_binary_0.1.0_qa_signup`, in no total), one sentence in each README, and the how-it-works post no longer says 0.2.0 spends more per job. Raw runs: `~/.cache/pd-v2/bench020/tokens/runs-old-binary/`.
 
 **Not done.** Only one job was tried with the old binary. photos-crop's two taps that answer `no change` with Photos' drawer open are not diagnosed.
+
+## 2026-12-05: the SDK check lists the `files` tool again (D1187)
+
+`ci` failed on main `0c4500af` in its `sdk` job only: `server: verbs.json uses a tool \`files\` that the server does not list`. Since D1187 `phonedriver mcp` leaves `files` out of its tool list until a files folder is set, and `packaging/sdk/check-tools.mjs` started the server with none. The check now sets `PHONEDRIVER_FILES` to its scratch home, so it compares the SDKs against the whole surface.
+
+- Before, with the release build of `024f6dd2`: `node packaging/sdk/generate.mjs --check --bin <binary>` printed that line and exited 1.
+- After: no output, exit 0. `node --test packaging/sdk/test/check-tools.test.mjs`: `pass 5, fail 0`.

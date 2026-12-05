@@ -71,7 +71,7 @@ export function compare(verbs, tools) {
 
 export async function toolsOf(bin) {
   const home = mkdtempSync(join(tmpdir(), "pd-sdk-check-"));
-  const child = spawn(bin, ["mcp"], { stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, PHONEDRIVER_HOME: home }, windowsHide: true });
+  const child = spawn(bin, ["mcp"], { stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, PHONEDRIVER_HOME: home, PHONEDRIVER_FILES: home }, windowsHide: true });
   try {
     return await new Promise((resolve, reject) => {
       let buffer = "";
