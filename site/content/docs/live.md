@@ -17,7 +17,7 @@ live at http://127.0.0.1:47113/#k=3f9c…   (this machine only; Ctrl-C to stop)
 
 Open that address in a browser on the same machine.
 
-<figure class="shot"><img src="/assets/live/watch.jpg" width="1440" height="900" alt="The live page with one Android emulator on it. On the left, the line Idle for 148 ms and the last call, tapped @e59 Network & internet, new screen. In the middle the phone's Settings screen with a ring where the tap landed. On the right, the run: seven calls with their times, one marked no change after 500ms." loading="lazy" decoding="async"><figcaption>The page on 29 November 2026, during a run on an Android 17 emulator. The ring on the phone is where the agent's tap landed.</figcaption></figure>
+<figure class="shot"><img src="/assets/live/watch.jpg" width="1440" height="900" alt="The live page with one Android emulator on it. On the left, the line Idle for 151 ms and the last call, tapped @e86 Timers, new screen. In the middle the phone's Clock app on its Timers tab, with a ring on the tab where the tap landed. On the right, the run: nine calls with their times and outcomes." loading="lazy" decoding="async"><figcaption>The page on 5 December 2026, during a run on an Android 17 emulator. The ring on the phone is where the agent's tap landed.</figcaption></figure>
 
 ## What the page shows
 
@@ -31,7 +31,7 @@ A phone no agent holds is not opened until you press `Show screen`. A page opene
 
 When a tap would spend money or delete an account, phonedriver holds it and asks you. In a client that shows MCP's approval prompt, such as Claude Code, the question appears there. The page takes the question in two cases: the client cannot show the prompt, or it dismisses the prompt in under a second, as `claude -p` does. Then the page turns orange and shows the button, the app and the text near the button, with `Decline` and `Allow` on the `D` and `A` keys. Allow taps that one button once. The agent never sees the question.
 
-<figure class="shot"><img src="/assets/live/approval.jpg" width="1440" height="900" alt="The live page turned orange. The headline says Your agent is asking you. A card asks Tap Place order · $12.00? in phonedriver testbed, shows the lines 2 x Pad thai, Deliver to 12 Elm St, Total $12.00, and has the buttons Decline and Allow." loading="lazy" decoding="async"><figcaption>A held tap during a run with a model, 29 November 2026. The app is phonedriver's own testbed.</figcaption></figure>
+<figure class="shot"><img src="/assets/live/approval.jpg" width="1440" height="900" alt="The live page turned orange. The headline says Your agent is asking you. A card asks Tap Place order · $12.00? in phonedriver testbed, shows the lines 2 x Pad thai, Deliver to 12 Elm St, Total $12.00, and has the buttons Decline and Allow." loading="lazy" decoding="async"><figcaption>A held tap, 5 December 2026. The client was a script speaking MCP with no approval prompt, and the app is phonedriver's own testbed.</figcaption></figure>
 
 How the question reaches you depends on the client:
 
@@ -58,13 +58,13 @@ Your own tap on Pay is not asked about. An agent cannot reach this path.
 
 `Inspect` (or `I`) draws a box around every element the agent last read. Pointing at a box shows the element's line as `snapshot` prints it, and a click copies the command that taps it: `phonedriver tap "Display & touch"`, or `tap @e6` when the label is not unique. It uses the screen the agent was last shown and does not read the phone again.
 
-<figure class="shot"><img src="/assets/live/inspect.jpg" width="1440" height="900" alt="The live page in Inspect mode. A box sits on the Taps tab of the testbed app and a label beside it reads @e2 button Taps, click to copy phonedriver tap Taps. The run on the right lists ten calls, one failed." loading="lazy" decoding="async"><figcaption>Inspect on the testbed app. The red line in the run is a tap that found nothing, with the hint the agent got.</figcaption></figure>
+<figure class="shot"><img src="/assets/live/inspect.jpg" width="1440" height="900" alt="The live page in Inspect mode. A box sits on the Taps tab of the testbed app and a label beside it reads @e2 button Taps, click to copy phonedriver tap Taps. The run on the right lists fifteen calls, one failed." loading="lazy" decoding="async"><figcaption>Inspect on the testbed app. The red line in the run is a tap that found nothing, with the hint the agent got.</figcaption></figure>
 
 ## Several phones
 
 With more than one phone the page is a wall of large tiles, the one that needs you first. Click a tile or press its digit to focus it.
 
-<figure class="shot"><img src="/assets/live/wall.jpg" width="1440" height="900" alt="Four phone screens side by side on the live page. The first has an orange outline and says The phone needs you: the device is locked. The second says Working 707 ms, launch Settings. The third and fourth are idle." loading="lazy" decoding="async"><figcaption>Four screens of one emulator: its own and three lanes. The locked one is first.</figcaption></figure>
+<figure class="shot"><img src="/assets/live/wall.jpg" width="1440" height="900" alt="Four phone screens side by side on the live page. The first, on Settings, has an orange outline and says The phone needs you. The second shows the testbed's order screen, idle for 13 s after the allowed tap on Place order. The third, on the Clock app, has a green outline and says Working 353 ms, launch com.google.android.deskclock. The fourth, on Contacts, is idle." loading="lazy" decoding="async"><figcaption>Four screens of one emulator: its own and three lanes. The lane whose agent waits for a person is first.</figcaption></figure>
 
 Phones on other machines appear too once [`phonedriver farm up`](/docs/forks-and-scenes/#a-farm-over-ssh) has connected them. Your answer goes to the machine that has the phone.
 

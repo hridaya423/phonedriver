@@ -627,7 +627,7 @@ export default function Home() {
                   loading="lazy"
                 />
               </picture>
-              <figcaption className="tv-cap">Recorded 29 November 2026 on an Android 17 emulator, in phonedriver&apos;s own test app.</figcaption>
+              <figcaption className="tv-cap">Recorded 5 December 2026 on an Android 17 emulator, in phonedriver&apos;s own test app.</figcaption>
             </figure>
             <div>
               <h3 className="hm-kick">When your client cannot ask</h3>

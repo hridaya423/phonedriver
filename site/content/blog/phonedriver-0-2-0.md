@@ -67,7 +67,7 @@ The [approval guard](/blog/letting-claude-order-dinner-without-letting-it-spend-
 
 `phonedriver live` serves a page on 127.0.0.1 that shows each phone as the agent drives it. When a client cannot show the form, the question goes there.
 
-<figure class="shot"><img src="/assets/live/approval.jpg" width="1440" height="900" alt="The live page turned orange. The headline says Your agent is asking you. A card asks Tap Place order · $12.00? in phonedriver testbed, lists 2 x Pad thai, Deliver to 12 Elm St and Total $12.00, and has the buttons Decline and Allow." loading="lazy" decoding="async"><figcaption>A held tap during a run with a model on 29 November 2026. The app is phonedriver's testbed, not a shop.</figcaption></figure>
+<figure class="shot"><img src="/assets/live/approval.jpg" width="1440" height="900" alt="The live page turned orange. The headline says Your agent is asking you. A card asks Tap Place order · $12.00? in phonedriver testbed, lists 2 x Pad thai, Deliver to 12 Elm St and Total $12.00, and has the buttons Decline and Allow." loading="lazy" decoding="async"><figcaption>A held tap on 5 December 2026, from an MCP client with no approval prompt. The app is phonedriver's testbed, not a shop.</figcaption></figure>
 
 An audit before the release found the hole in it. The daemon refused an approval answer only from a connection that greeted as `mcp`. Any other local client could watch the device, read the open question's id from the event and answer `allow`. An agent with a shell is a local client.
 
