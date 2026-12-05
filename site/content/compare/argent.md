@@ -1,7 +1,7 @@
 ---
 title: phonedriver vs Argent
 seo: phonedriver vs Argent: an Argent alternative with shorter replies
-updated: 2026-11-18
+updated: 2026-12-04
 meta: On the iOS Simulator benchmark, phonedriver read screens in 29 ms and 59 tokens vs 185 ms and 622 tokens for Argent 0.33.0. Targets and license compared.
 description: Two MCP servers that let an AI agent drive the iOS Simulator and phones. On simulator-use's benchmark phonedriver read the screen in 29 ms and 59 tokens, and Argent in 185 ms and 622 tokens. Argent has profilers, a debugger, TVs and desktop apps, which phonedriver does not. What each installs and sends, and what I have not measured.
 ---
@@ -20,9 +20,9 @@ Argent, by Software Mansion, does far more than drive a screen. It profiles and 
 | Real devices | iPhone and iPad tested; one Android phone (HONOR X8) tested | Android devices (its README). Physical iPhones over USB, with a subset of the simulator tools; physical iPads not supported yet (its docs, [supported platforms](https://docs.swmansion.com/argent/docs/fundamentals/supported-platforms)) |
 | How it reads the screen | Pruned text tree with `@eN` refs, settled; OCR when the tree is empty | Native and React trees (its README). In the benchmark each reply carried an element list with coordinates and a screenshot |
 | Reply after an action | The lines that changed | In the benchmark, the screen after the action: a screenshot and the element list |
-| Profiling and debugging | None | Hermes, React DevTools, Xcode Instruments, Perfetto; logs, network, JS evaluation (its README) |
+| Profiling and debugging | No profiler and no debugger. Since 0.2.0: `perf` (frames, jank and memory on Android; memory and CPU on iOS), the requests behind an action (`launch --net`), `drain`, `storage`, and source lines for Flutter and React Native debug builds, experimental ([app sight](/docs/app-sight/)) | Hermes, React DevTools, Xcode Instruments, Perfetto; logs, network, JS evaluation (its README) |
 | Approval before spending money | Yes, through MCP elicitation | Not documented |
-| MCP tools | 17, 1,849 tokens | 71, 36,826 tokens (the benchmark's tool lists) |
+| MCP tools | 17, 1,849 tokens (0.1.5; 21 tools in 0.2.0) | 71, 36,826 tokens (the benchmark's tool lists) |
 | Telemetry | None | On by default: "Telemetry is opt-out: `argent telemetry disable`" (its README) |
 | Install | `claude mcp add phonedriver -- npx -y phonedriver mcp`, or Homebrew or a shell installer ([install](/docs/install/)) | `npx @swmansion/argent@latest init` (its README) |
 | License | AGPL-3.0-only | Source under Apache-2.0; the `simulator-server` and `ax-service` binaries and some `.dylib` files are proprietary (its README) |
@@ -50,7 +50,7 @@ Three things about these numbers:
 
 - **Argent's replies hold more.** After a tap or a key press Argent sends a screenshot and the whole element list. phonedriver sends the lines that changed. An agent that wants the picture every time gets it from Argent without asking. The harness counts an image as tokens by its size.
 - **The tool list is paid once per session.** Argent's 71 tools cover profilers, a debugger, network logs, TVs and Chromium. An agent that uses them gets something for the 36,826 tokens. An agent that only taps and types does not.
-- **Argent's first call booted the device.** In the harness its setup is a `boot-device` call and then a launch. phonedriver's first call is a launch, and it starts its XCTest runner first.
+- **Argent's first call booted the device.** In the harness its setup is a `boot-device` call and then a launch. phonedriver's first call is a launch, and 0.1.5 started its XCTest runner first. 0.2.0 does not, and this benchmark has not been rerun on it.
 
 Tokens are the replies' characters divided by 4, the harness's count when no API key is set.
 
@@ -66,13 +66,13 @@ From its README and its platforms page, read on 2026-11-18:
 - **More targets**: Apple TV, Android TV and Fire TV with a D-pad; Electron and Chromium apps; native Mac apps; HarmonyOS, which its docs call experimental and off by default.
 - **Adoption**: about 3.2k GitHub stars and a company behind it.
 
-phonedriver has no profiler, no debugger, no network inspection, no screenshot diff and no TV or desktop target.
+phonedriver has no profiler like Hermes or Instruments, no debugger, no JS evaluation and no TV or desktop target. Since 0.2.0 it names the requests behind an action by method, path, status and time, with no headers or bodies (`launch --net`), reports frames and memory for each action (`perf`), and holds a screen to a baseline picture (`assert pixels`): see [app sight](/docs/app-sight/) and [QA and CI](/docs/qa-and-ci/).
 
 ## What phonedriver does differently
 
 - **A settled diff.** Every action waits for the screen to stop changing and returns the lines that changed, so the agent does not re-read the screen after each tap.
 - **Saved runs.** `phonedriver save` writes what the agent did to a file, and `phonedriver replay` runs it again with no model and stops at the first screen that changed. A [GitHub Action](/docs/replay-in-ci/) replays saved runs on every commit.
-- **A short tool list.** 17 tools in 1,849 tokens in the benchmark (0.1.5); 19 tools since 0.1.8.
+- **A short tool list.** 17 tools in 1,849 tokens in the benchmark (0.1.5); 21 tools in 0.2.0.
 - **The approval guard.** phonedriver asks before a tap that spends money. See [the guard](/docs/approval-guard/).
 - **No telemetry.** Argent's is on by default and can be turned off. Its privacy notice says it collects which tools are called and the environment, and no tool inputs, file paths or source code.
 - **All of it is open source.** phonedriver is AGPL-3.0-only with no closed parts. Argent's README says its source is Apache-2.0 and some of its binaries are proprietary. Apache-2.0 is the more permissive license for the source.
@@ -83,7 +83,7 @@ phonedriver has no profiler, no debugger, no network inspection, no screenshot d
 - This is one run on one Mac, with 10 or 20 samples a step. The medians describe this run and are not rates.
 - The app, the steps and the scoring come from simulator-use, a third tool. It is one sign-in screen in a SwiftUI demo app. I have not compared the two on a React Native app, which is what Argent is built around.
 - I have not compared them on Android or on a real phone.
-- I have not measured Argent's profilers, debugger or visual regression, which phonedriver has nothing to set against, and I have not compared its e2e replay with phonedriver's.
+- I have not measured Argent's profilers, debugger or visual regression, and I have not compared its e2e replay with phonedriver's.
 - I have not run an agent on whole jobs with Argent, so I have no pass rates or job token totals.
 - The run used Argent 0.33.0. It may have changed since.
 
@@ -97,7 +97,7 @@ Choose Argent if you build a React Native app and want the agent to profile it, 
 
 ### Is phonedriver an Argent alternative?
 
-For driving an app's screen on the iOS Simulator, an iPhone or Android, yes. For profiling, debugging, network inspection, TVs and desktop apps, no: phonedriver has none of those.
+For driving an app's screen on the iOS Simulator, an iPhone or Android, yes. For profilers, a debugger, TVs and desktop apps, no: phonedriver has none of those. For network calls it names each request's method, path, status and time, and never a header or a body.
 
 ### How many tokens does Argent use compared with phonedriver?
 

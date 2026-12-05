@@ -1,7 +1,7 @@
 ---
 title: phonedriver vs simulator-use
 seo: phonedriver vs simulator-use: iOS Simulator & real phones
-updated: 2026-11-18
+updated: 2026-12-04
 meta: On simulator-use's benchmark, phonedriver read in 29 ms vs 45 ms and tapped in 316 ms vs 435 ms; simulator-use typed faster (578 ms vs 848 ms).
 description: Two MCP servers that let an AI agent use the iOS Simulator. On simulator-use's own benchmark phonedriver was faster at reading and tapping, and simulator-use was faster at typing, at the one-batch sign-in and at the first call. What each builds, installs and sends, and what I have not measured.
 ---
@@ -9,6 +9,8 @@ description: Two MCP servers that let an AI agent use the iOS Simulator. On simu
 ## The short answer
 
 **On simulator-use's own benchmark, on one Mac on 17 November 2026, each tool won some steps.** phonedriver read the sign-in screen in 29 ms against 45 ms and tapped in 316 ms against 435 ms. simulator-use typed in 578 ms against 848 ms, finished the one-batch sign-in in 1.35 s against 1.78 s, and answered its first call in 81 ms against 4.95 s. The step-by-step sign-in was 1.75 s for phonedriver and 1.78 s for simulator-use.
+
+That run measured phonedriver 0.1.5. 0.2.0 changed how it does the steps simulator-use won: it reads and types on the Simulator without starting its XCTest runner. The benchmark has not been rerun on 0.2.0 yet, so every number on this page is the 0.1.5 run.
 
 simulator-use is built for the iOS Simulator: it builds the Xcode project, runs its tests and reads its logs. Its README lists real devices and Android under what it can't do yet. phonedriver runs the same commands on the Simulator, an iPhone, an iPad and an Android phone. If you only work in the Simulator on your own Xcode project, simulator-use does more of that job.
 
@@ -20,11 +22,11 @@ simulator-use is built for the iOS Simulator: it builds the Xcode project, runs 
 | Real devices | iPhone and iPad tested; one Android phone (HONOR X8) tested | No: "Real devices, Android" are on its list of what it can't do yet (its README) |
 | How it reads the screen | Pruned text tree with `@eN` refs, settled; OCR when the tree is empty | One line per element with kind, label, `#id`, state and `@x,y` (its README) |
 | Waits after an action | Yes: settle, then the diff | Yes: a step waits until the pixels stop changing, and `ui_act` answers with what changed (its README) |
-| How it types on the Simulator | Through XCTest's text input, as on an iPhone; the on-screen keyboard comes up | Keys on the Simulator's hardware keyboard port; what a US keyboard lacks goes through the clipboard (the [benchmark notes]({{REPO}}/blob/main/docs/bench/simulator.md) and its README) |
+| How it types on the Simulator | Since 0.2.0, keys on the Simulator's own keyboard port, exact with capitals and symbols; text with quotes, `--`, characters a US keyboard lacks or over 200 characters goes through XCTest. In the benchmark (0.1.5), XCTest's text input | Keys on the Simulator's hardware keyboard port; what a US keyboard lacks goes through the clipboard (the [benchmark notes]({{REPO}}/blob/main/docs/bench/simulator.md) and its README) |
 | Builds and tests an Xcode project | No tool for it; it installs a built `.app` ([testing your app](/docs/test-a-mobile-app/)) | Yes: `app_run` builds, installs and launches; `tests_run` runs XCTest and Swift Testing case by case (its README) |
-| Test runner on the device | Its own XCTest runner, built with Xcode on first use | None: "There is no test runner to build" (its README) |
+| Test runner on the device | Its own XCTest runner, built with Xcode the first time a call needs it. Since 0.2.0 a session that only taps, types and scrolls never starts it | None: "There is no test runner to build" (its README) |
 | Approval before spending money | Yes, through MCP elicitation | Not documented |
-| MCP tools | 17 (in the benchmark, 0.1.5; 19 since 0.1.8) | 12; "a dozen tools" (its README) |
+| MCP tools | 17 (in the benchmark, 0.1.5; 21 in 0.2.0) | 12; "a dozen tools" (its README) |
 | Telemetry | None | None for the local tools: "There is no telemetry and no network access at runtime". Cloud mode sends the project and the tools' calls to NoMac (its README) |
 | Install | `claude mcp add phonedriver -- npx -y phonedriver mcp`, or Homebrew or a shell installer ([install](/docs/install/)) | `claude mcp add simulator-use -- npx -y simulator-use mcp`; needs macOS with Xcode, a Simulator runtime and Node 20 or newer (its README) |
 | License | AGPL-3.0-only | MIT (its README) |
@@ -48,13 +50,19 @@ Median time, then median tokens of the replies. simulator-use's harness, demo ap
 
 At p90 a read took 29 ms for phonedriver and 52 ms for simulator-use, and a tap 330 ms and 453 ms. Tokens are the replies' characters divided by 4, the harness's count when no API key is set.
 
-## Where simulator-use is faster, and why
+## Where simulator-use was faster, and why
 
-- **Typing, and the batch, which types twice.** simulator-use presses keys on the Simulator's hardware keyboard port, and iOS answers a hardware key by hiding the on-screen keyboard. phonedriver types through XCTest's text input, as it does on an iPhone, so the on-screen keyboard comes up. Its reply waits for the keyboard to finish rising, about half of the type step after a fresh launch, and says what the keyboard covers.
-- **The first call**, a launch of the app. phonedriver first starts its XCTest runner on the Simulator, the runner it drives an iPhone with, and later calls reuse it. simulator-use has no runner to start.
+- **Typing, and the batch, which types twice.** simulator-use presses keys on the Simulator's hardware keyboard port, and iOS answers a hardware key by hiding the on-screen keyboard. phonedriver 0.1.5 typed through XCTest's text input, as it does on an iPhone, so the on-screen keyboard came up. Its reply waited for the keyboard to finish rising, about half of the type step after a fresh launch.
+- **The first call**, a launch of the app. phonedriver 0.1.5 first started its XCTest runner on the Simulator, the runner it drives an iPhone with. simulator-use has no runner to start.
 - **A tap's reply** is 3 tokens shorter for simulator-use. phonedriver also says what a changed element showed before.
 
-I tried hardware keys for phonedriver and dropped them. With the Simulator's hardware keyboard turned off, apps started afterwards ignored shift, so `Ga@m` came out `ga2m`.
+For 0.1.5 I tried hardware keys and dropped them: with the Simulator's hardware keyboard turned off, apps started afterwards ignored shift, so `Ga@m` came out `ga2m`.
+
+## What 0.2.0 changed
+
+- **It types through the keyboard port too.** `type`, `press enter` and the other keys go through the Simulator's own keyboard port, exact with capitals and symbols. Text with quotes, `--`, characters a US keyboard lacks or over 200 characters still goes to the runner. The cost: after phonedriver types, Simulator.app's Connect Hardware Keyboard is left off for that device, and the reply waits once for the on-screen keyboard to come back.
+- **A first call starts no runner.** The screen is read through the Simulator's accessibility translator, which also presses `home` and `lock` and takes the screenshot. The runner starts only when a call needs it: several fingers, a web page, or a screen the translator does not show.
+- **The numbers wait for a rerun.** The first-call and typing times above are 0.1.5's. This benchmark has not been run on 0.2.0.
 
 ## What simulator-use has that phonedriver does not
 
@@ -68,11 +76,11 @@ From its README, read on 2026-11-18:
 - **A cloud iPhone Simulator** on NoMac, billed per minute, for Linux, Windows and CI, and a GitHub Action that uses it.
 - **No runner build.** Its first call is as fast as the rest.
 
-phonedriver has no tool for building, running tests, StoreKit or a cloud phone. It records video from its command line (`phonedriver record`), not from an MCP tool, and it reaches `simctl` through its `shell` tool ([the iOS Simulator guide](/docs/ios-simulator/)).
+phonedriver has no tool for building an Xcode project, running its tests, StoreKit or a cloud phone. It records video with `phonedriver record` or the `screenshot` tool's `record` argument. From the command line, `apps grant`, `apps notify`, `sensor location`, `env set` (locale, text size, theme, clock) and `demo on` cover most of the Simulator settings; `env` refuses a time zone on the Simulator. It reaches the rest of `simctl` through its `shell` tool ([the iOS Simulator guide](/docs/ios-simulator/)).
 
 ## What phonedriver does differently
 
-- **The same commands on a phone.** An agent that learned the Simulator with phonedriver drives an iPhone, an iPad or an Android phone the same way. On the Simulator it types the way a phone does.
+- **The same commands on a phone.** An agent that learned the Simulator with phonedriver drives an iPhone, an iPad or an Android phone the same way.
 - **The approval guard.** phonedriver asks before a tap that spends money. See [the guard](/docs/approval-guard/).
 - **Saved runs.** `phonedriver save` writes what the agent did to a file, and `phonedriver replay` runs it again with no model and stops at the first screen that changed. A [GitHub Action](/docs/replay-in-ci/) replays saved runs on every commit.
 - **Android.** A resident agent on the device, with its own numbers on the [benchmarks page](/benchmarks/).
@@ -95,7 +103,7 @@ Choose simulator-use if your work is an Xcode project in the iOS Simulator and y
 
 ### Is phonedriver faster than simulator-use?
 
-On some steps. On simulator-use's own benchmark on 17 November 2026, phonedriver read the screen in 29 ms against 45 ms and tapped in 316 ms against 435 ms. simulator-use typed in 578 ms against 848 ms, did the one-batch sign-in in 1.35 s against 1.78 s and answered its first call in 81 ms against 4.95 s. It was one run on one Mac.
+On some steps. On simulator-use's own benchmark on 17 November 2026, phonedriver 0.1.5 read the screen in 29 ms against 45 ms and tapped in 316 ms against 435 ms. simulator-use typed in 578 ms against 848 ms, did the one-batch sign-in in 1.35 s against 1.78 s and answered its first call in 81 ms against 4.95 s. It was one run on one Mac.
 
 ### Is phonedriver a simulator-use alternative?
 
@@ -105,6 +113,6 @@ For reading and using an app's screen in the iOS Simulator, yes. For building an
 
 Not according to its README, read on 2026-11-18: "Real devices, Android, rotating to landscape, pinch and multi-touch" are under what it can't do yet.
 
-### Why does phonedriver type slower in the Simulator?
+### Why did phonedriver type slower in the Simulator?
 
-It types through XCTest, as it does on an iPhone, and waits for the on-screen keyboard to finish rising before it replies. simulator-use presses keys on the Simulator's hardware keyboard, which hides the on-screen keyboard.
+In the 17 November run, phonedriver 0.1.5 typed through XCTest, as it does on an iPhone, and waited for the on-screen keyboard to finish rising before it replied. simulator-use presses keys on the Simulator's hardware keyboard, which hides the on-screen keyboard. Since 0.2.0 phonedriver types through the same keyboard port and waits once for the on-screen keyboard to come back. The type step has not been measured against simulator-use since.

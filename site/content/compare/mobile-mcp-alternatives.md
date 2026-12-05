@@ -3,7 +3,7 @@ title: mobile-mcp alternatives in 2026
 seo: mobile-mcp alternatives in 2026: 7 tools for AI agents on phones
 meta: Seven mobile-mcp alternatives for AI agents on Android and iOS, compared on targets, replies, replay, telemetry and license, with where each one wins.
 description: Seven tools that let an AI agent use a phone, what each is best for, and when to stay with mobile-mcp. I make one of them, phonedriver.
-updated: 2026-12-01
+updated: 2026-12-04
 date: 2026-12-01
 ---
 
@@ -45,13 +45,13 @@ Claude Sonnet 5.5 on one Android 17 emulator. I chose the nine jobs, so read [th
 - **You have an iPhone and a Windows PC:** phonedriver, with [these steps](/docs/iphone-from-windows/).
 - **You need a device cloud:** mobile-mcp, agent-device, or Appium MCP with a remote grid.
 - **You test TVs, web or desktop too:** [agent-device](/compare/agent-device/).
-- **Your team keeps test suites:** [Appium](/compare/appium/) or Maestro. To keep only what the agent already did, use [phonedriver replay](/docs/replay-in-ci/).
+- **Your team keeps test suites:** [Appium](/compare/appium/) or Maestro. To keep only what the agent already did, use [phonedriver replay](/docs/replay-in-ci/), or write the test in TypeScript or Python with [its SDKs](/docs/sdks/).
 - **You need a profiler or a debugger:** [Argent](/compare/argent/).
 - **You want a permissive license:** mobile-mcp, Appium MCP and Maestro are Apache-2.0; agent-device and MobileBuildMCP are MIT. phonedriver is AGPL-3.0.
 
 ## When to stay with mobile-mcp
 
-It has the larger community, with about 11,000 GitHub stars on 1 December 2026. It drives cloud devices and has location override, which phonedriver does not have. It sends anonymous telemetry unless you set `MOBILEMCP_DISABLE_TELEMETRY=1`.
+It has the larger community, with about 11,000 GitHub stars on 1 December 2026. It drives cloud devices, which phonedriver does not. It sends anonymous telemetry unless you set `MOBILEMCP_DISABLE_TELEMETRY=1`.
 
 ## Questions
 

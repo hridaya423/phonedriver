@@ -6,7 +6,7 @@ import { Paste } from "@/components/Paste";
 import { Route } from "@/components/Route";
 import { HARNESSES, PHONE, SIM_STEPS, TASKS, VERSIONS, board, minutes, ms, op, ratio, short, simulator, tokens, type Cell, type Harness, type SimKey } from "@/lib/bench";
 import { mark, PAINT } from "@/lib/chauffeur";
-import { DEMO_CAPTION, HOME_DESC, HOME_FAQ, JOBS, INIT, MCP_CONFIG, NPX } from "@/lib/data";
+import { DEMO_CAPTION, HOME_DESC, HOME_FAQ, JOBS, MCP_CONFIG, NPX, START } from "@/lib/data";
 import { softwareLd } from "@/lib/ld";
 import { inline, plain } from "@/lib/md";
 import { meta } from "@/lib/meta";
@@ -23,7 +23,7 @@ const CURSOR = `https://cursor.com/en/install-mcp?name=phonedriver&config=${Buff
 const UNIT = 10000;
 const CLIENTS = [
   { id: "prompt", name: "Ask your agent", say: BOOT },
-  { id: "init", name: "One command", cmd: INIT },
+  { id: "init", name: "One command", cmd: START },
   { id: "claude", name: "Claude Code", cmd: `claude mcp add phonedriver -- ${NPX}` },
   { id: "codex", name: "Codex", cmd: `codex mcp add phonedriver -- ${NPX}` },
   { id: "cursor", name: "Cursor", file: "~/.cursor/mcp.json" },
@@ -62,8 +62,17 @@ const RACE: [string, string][] = [
   ["tap_diff", "Tap and see what changed"],
 ];
 
-const TOOLS = ["devices", "apps", "snapshot", "screenshot", "tap", "type", "swipe", "scroll", "press", "launch", "wait", "batch", "clipboard", "shell", "setting", "logs", "replay", "files", "network"];
+const TOOLS = ["devices", "apps", "snapshot", "screenshot", "tap", "type", "swipe", "scroll", "press", "launch", "wait", "batch", "set", "checkpoint", "clipboard", "files", "shell", "setting", "logs", "network", "replay"];
 
+const LIVE = ["$ phonedriver live"];
+const SDK = [
+  'import { connect } from "phonedriver-sdk";',
+  "const phone = await connect();",
+  'await phone.launch("com.example.app", { restart: true });',
+  'await phone.type("ada@example.com", { into: "Email" });',
+  'await phone.tap("Continue");',
+  'await phone.assertText("Welcome");',
+];
 const RUNS = [
   ["Agent run", "an agent, with a model"],
   ["Replay", "replay, no model"],
@@ -71,14 +80,15 @@ const RUNS = [
 ];
 
 const ALSO: [string, string, string][] = [
-  ["record start", "An MP4 of the screen, with a file of the actions done during it", "/docs/test-a-mobile-app/#keep-the-run-as-a-test"],
-  ["page", "A whole web page as text in one call, with no scrolling", "/docs/read-a-web-page/"],
-  ["snapshot --audit", "Controls a screen reader cannot name, and tap targets that are too small", "/docs/test-a-mobile-app/#accessibility"],
-  ["compare a.png b.png", "What changed between two screenshots, said in text", "/changelog/"],
-  ["logs", "The app's last lines and its last crash", "/docs/test-a-mobile-app/#permissions-crashes-and-the-screen"],
-  ["apps grant", "Give or take away a permission without opening the app", "/docs/test-a-mobile-app/#permissions-crashes-and-the-screen"],
-  ["setting find", "Change an Android 17 setting by its key, without its screen", "/changelog/"],
-  ["boot <name>", "Start an emulator or a Simulator that is off", "/docs/android-emulator/#start-an-emulator"],
+  ["live", "A page on this machine where you watch each phone, answer its approvals and take it over", "/docs/live/"],
+  ["set", "Fill a form in one call, with each field read back", "/changelog/"],
+  ["fork", "Copy a Simulator or an emulator so several agents start from one state", "/docs/forks-and-scenes/"],
+  ["diff-builds", "One saved run on an old and a new build of your app, and what differs", "/docs/qa-and-ci/#compare-two-builds"],
+  ["store-shots", "The App Store and Play Store pictures from a saved run", "/docs/qa-and-ci/#store-pictures"],
+  ["matrix", "A saved run under every locale, theme and font size", "/docs/qa-and-ci/#one-run-under-every-setting"],
+  ["bug", "The last minutes of a session as one HTML page, with steps that replay it", "/docs/qa-and-ci/#a-bug-report-on-one-page"],
+  ["dev", "Back on the screen you are editing after each build", "/docs/app-sight/#back-on-the-screen-after-each-build"],
+  ["snapshot --source", "The file and line of the code that made each element", "/docs/app-sight/#the-code-behind-an-element"],
 ];
 
 const DEVICES: [string, React.ReactNode][] = [
@@ -89,6 +99,12 @@ const DEVICES: [string, React.ReactNode][] = [
     "iPhone or iPad",
     <>
       a Mac with Xcode and an Apple Development certificate. <code>phonedriver ios setup</code> sets up the phone (<Link href="/docs/iphone/">guide</Link>)
+    </>,
+  ],
+  [
+    "iPhone or iPad from Windows",
+    <>
+      Apple Devices, Sideloadly and a free Apple ID (<Link href="/docs/iphone-from-windows/">guide</Link>)
     </>,
   ],
 ];
@@ -170,8 +186,8 @@ export default function Home() {
       })),
       note: (
         <>
-          <b>Why simulator-use types faster.</b> It presses keys on the Simulator&apos;s hardware keyboard, so the on-screen keyboard never opens. An iPhone has no such shortcut. phonedriver types the
-          way it does on an iPhone and waits for the keyboard.
+          <b>Why simulator-use types faster here.</b> It presses keys on the Simulator&apos;s hardware keyboard, so the on-screen keyboard never opens. phonedriver 0.1.5, which this run
+          measured, typed through XCTest and waited for the keyboard. Since 0.2.0 it types through the Simulator&apos;s keyboard port too.
         </>
       ),
     },
@@ -598,6 +614,33 @@ export default function Home() {
               <PalmEngine />
             </div>
           </div>
+          <div className="hm-split live" data-land="" data-at=".2">
+            <figure className="live-shot">
+              <picture>
+                <source media="(max-width:699px)" srcSet="/assets/live/approval-phone.jpg" width={780} height={1100} />
+                <img
+                  src="/assets/live/approval.jpg"
+                  width={1440}
+                  height={900}
+                  alt="The live page turned orange, with the line Your agent is asking you. A card asks Tap Place order · $12.00? in phonedriver testbed, lists the order and its total, and has the buttons Decline and Allow."
+                  decoding="async"
+                  loading="lazy"
+                />
+              </picture>
+              <figcaption className="tv-cap">Recorded 5 December 2026 on an Android 17 emulator, in phonedriver&apos;s own test app.</figcaption>
+            </figure>
+            <div>
+              <h3 className="hm-kick">When your client cannot ask</h3>
+              <p className="live-say">The question waits on a page on your own machine, where you also watch each phone as the agent drives it and take it over.</p>
+              <Pane title="terminal" note="this machine only" lines={LIVE} label="The command that starts the live page" />
+              <p className="hm-end-links">
+                <Link href="/docs/live/">
+                  The live page
+                  <Arrow />
+                </Link>
+              </p>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -723,6 +766,26 @@ export default function Home() {
               commit.
             </p>
             <ReplayEngine />
+          </div>
+          <div className="hm-split sdk" data-land="" data-at=".2">
+            <div>
+              <h3 className="hm-kick">More than a replay</h3>
+              <p className="live-say">
+                A saved run can hold a screen to a condition (<code>assert</code>), follow a renamed button (<code>replay --heal</code>), compare two builds (<code>diff-builds</code>), take
+                the store&apos;s pictures (<code>store-shots</code>) and run under every language and theme (<code>matrix</code>), from the command line or from TypeScript and Python.
+              </p>
+              <p className="hm-end-links">
+                <Link href="/docs/qa-and-ci/">
+                  QA and CI
+                  <Arrow />
+                </Link>
+                <Link href="/docs/sdks/">
+                  The SDKs
+                  <Arrow />
+                </Link>
+              </p>
+            </div>
+            <Pane title="login.test.ts" note="no model" lines={SDK} label="Six lines of a test written with the phonedriver TypeScript SDK" />
           </div>
         </div>
       </section>

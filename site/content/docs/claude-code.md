@@ -3,7 +3,7 @@ title: How to use phonedriver with Claude Code
 seo: How to let Claude Code control an Android phone or iPhone
 nav: Claude Code
 description: Add phonedriver to Claude Code in one command, connect a phone or simulator, and ask it to drive apps in plain English.
-updated: 2026-11-29
+updated: 2026-12-04
 ---
 
 Claude Code is phonedriver's home turf: every benchmark and demo on this site runs through it. Wire it up with `npx -y phonedriver init` (or `claude mcp add` below), connect a phone, and talk to it normally.
@@ -79,7 +79,7 @@ ok tapped @e41 "Dark Appearance"
 
 ## What Claude gets
 
-Nineteen tools (`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `clipboard`, `shell`, `setting`, `logs`, `network`, `replay`, and `files`), all returning the exact same text as the CLI. `phonedriver skill` prints the full `SKILL.md` guide; the MCP server ships a compact version built in.
+Twenty-one tools (`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `set`, `checkpoint`, `clipboard`, `files`, `shell`, `setting`, `logs`, `network`, and `replay`), all returning the exact same text as the CLI. `phonedriver skill` prints the full `SKILL.md` guide; the MCP server ships a compact version built in.
 
 ## Approvals and passwords
 
@@ -102,7 +102,7 @@ No. It sees a short numbered text list, taps by number, and gets a small diff af
 
 ### How many tokens does phonedriver add to Claude Code?
 
-When the server had 14 tools, they added ~5,606 tokens on turn one of a bare `claude -p`; it now has 19. Across nine real Android phone jobs with Claude Sonnet 5.5, phonedriver summed to 657,542 tokens—6.9x fewer than mobile-mcp ([benchmarks](/benchmarks/#jobs)).
+When the server had 14 tools, they added ~5,606 tokens on turn one of a bare `claude -p`; it now has 21. Across nine real Android phone jobs with Claude Sonnet 5.5, phonedriver summed to 657,542 tokens—6.9x fewer than mobile-mcp ([benchmarks](/benchmarks/#jobs)).
 
 ### Does it work in a headless claude -p run?
 

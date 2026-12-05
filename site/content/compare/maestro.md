@@ -2,7 +2,7 @@
 title: phonedriver vs Maestro and Maestro MCP
 seo: phonedriver vs Maestro MCP: YAML suites vs live AI agents
 date: 2026-11-29
-updated: 2026-11-29
+updated: 2026-12-04
 meta: Maestro and Maestro MCP shine for human-readable YAML test suites and cloud CI; phonedriver is built for live AI agents on real Android phones and iPhones.
 description: Maestro is an open-source YAML mobile UI testing framework with a built-in MCP server. phonedriver is built for AI agents exploring apps live on real phones and saving zero-model replay runs.
 ---
@@ -20,8 +20,8 @@ description: Maestro is an open-source YAML mobile UI testing framework with a b
 | Built for | Live AI agents operating Android and iOS screens, plus zero-model replay | Declarative YAML E2E test suites, plus `maestro mcp` for agent-assisted authoring |
 | Platforms | Android phones and emulators, iOS Simulator, physical iPhones and iPads | Android phones and emulators, iOS Simulator, web (its docs and GitHub README) |
 | Physical iPhones locally | Yes, from macOS with Xcode or from Windows with a free Apple ID ([iPhone guide](/docs/iphone/)) | Limited locally; Maestro MCP targets the iOS Simulator, while physical iOS runs typically use cloud device farms |
-| How the agent works | Calls 19 MCP tools (`snapshot`, `tap`, `type`, `batch`, etc.) and gets settled `+`/`-`/`~` diffs | Inspects view hierarchies and writes, runs, or repairs YAML flow files via `maestro mcp` |
-| CI & test format | `phonedriver save` writes `.steps` files replayed with no model via [GitHub Actions](/docs/replay-in-ci/) | Human-readable YAML flows run with `maestro test` locally or on Maestro Cloud |
+| How the agent works | Calls 21 MCP tools (`snapshot`, `tap`, `type`, `batch`, etc.) and gets settled `+`/`-`/`~` diffs | Inspects view hierarchies and writes, runs, or repairs YAML flow files via `maestro mcp` |
+| CI & test format | `phonedriver save` writes `.steps` files replayed with no model via [GitHub Actions](/docs/replay-in-ci/); `assert` steps, `replay --heal`, `matrix` and `diff-builds` run on those files ([QA and CI](/docs/qa-and-ci/)); tests as code through TypeScript and Python [SDKs](/docs/sdks/) that install from the repository | Human-readable YAML flows run with `maestro test` locally or on Maestro Cloud |
 | Approval before paying | Built-in via MCP elicitation ([approval guard](/docs/approval-guard/)) | Not built in |
 | Several agents on one phone | Yes on Android 13+: hidden virtual displays (`emulator-5554+a`, `+b`) | Parallel scaling is handled across multiple emulators or Maestro Cloud |
 | Requirements | Single Rust binary (`npx -y phonedriver`), adb for Android, Xcode for iOS Simulator | Maestro CLI and Java (`JAVA_HOME` required for `maestro mcp`) |
@@ -41,7 +41,8 @@ Sources checked on 29 November 2026: [mobile-dev-inc/Maestro](https://github.com
 - **Real iPhones and iPads locally.** phonedriver drives physical iPhones over USB or Wi-Fi from a Mac or from Windows, using the same commands as the Simulator.
 - **Token-frugal live exploration.** Every tap waits for the screen to settle and returns only the lines that changed, rather than re-dumping the whole hierarchy.
 - **Safety on real phones.** Payment and account-deletion taps pause for your confirmation in MCP, secrets typed with `--secret` never hit logs or saved `.steps` files, and `PHONEDRIVER_APP_SCOPE` keeps an agent inside one app.
-- **Zero Java runtime on the host.** One Rust binary via `npx -y phonedriver init`, with no `JAVA_HOME` configuration.
+- **Saved runs as tests.** `assert` holds a step to a condition and fails with exit code 6. `replay --heal` finds a renamed control by its place and writes the file only with `--write`. `matrix` replays a run under every locale, theme and font size, and `diff-builds` plays one run on two builds and reports what differs ([QA and CI](/docs/qa-and-ci/)).
+- **Zero Java runtime on the host.** One Rust binary via `npx -y phonedriver start`, with no `JAVA_HOME` configuration.
 
 ## What I have not measured
 
@@ -49,7 +50,7 @@ I have **not** benchmarked `maestro mcp` against phonedriver on speed, token usa
 
 :::receipts How we compared
 - **Author & disclosure:** Written by the author of phonedriver. No affiliate links or sponsorships.
-- **Sources & date:** Public Maestro GitHub repository and Maestro MCP documentation checked on 29 November 2026; phonedriver `0.1.8`.
+- **Sources & date:** Public Maestro GitHub repository and Maestro MCP documentation checked on 29 November 2026; phonedriver `0.2.0`.
 - **Scope:** Architecture and capability comparison only; no speed or token benchmarks have been run against Maestro yet.
 :::
 

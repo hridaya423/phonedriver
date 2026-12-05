@@ -1,7 +1,7 @@
 ---
 title: phonedriver vs mobile-mcp
 seo: phonedriver vs mobile-mcp: 6.9x fewer tokens on mobile jobs
-updated: 2026-11-29
+updated: 2026-12-04
 meta: Two MCP servers for Android and iOS compared: 6.9x fewer tokens on nine real phone jobs, settled diffs, approval prompts, telemetry, and cloud support.
 description: Two accessibility-first MCP servers for Android and iOS. On nine real phone jobs, mobile-mcp used 6.9x the tokens of phonedriver—and still has cloud features phonedriver doesn't.
 ---
@@ -12,7 +12,7 @@ Both phonedriver and mobile-mcp are accessibility-first MCP servers that let an 
 
 Across nine real Android phone jobs (Claude Sonnet 5.5, 10 November 2026), **mobile-mcp spent 6.9x as many tokens as phonedriver**: 4,567,200 vs. 657,542 (sum of per-job medians), passing 17 of 18 runs against phonedriver's 27 of 27, in 523 s vs. 306 s.
 
-Where mobile-mcp wins outright is infrastructure: it connects to cloud devices through Mobile Next Cloud, offers location override, and has a much larger community. Choose the one that fits your setup.
+Where mobile-mcp wins outright is infrastructure: it connects to cloud devices through Mobile Next Cloud and has a much larger community. Choose the one that fits your setup.
 
 ::figure[token-snowball]
 
@@ -26,7 +26,7 @@ Where mobile-mcp wins outright is infrastructure: it connects to cloud devices t
 | After each action | Waits to settle, returns only changed lines (`+` / `-` / `~`) | Returns full element lists or screenshots |
 | Approval before paying | Built-in via MCP elicitation (11 languages) | Not built in |
 | Telemetry | None (enforced by a sandboxed network test) | Anonymous telemetry (PostHog / Scarf) on by default; opt out via `MOBILEMCP_DISABLE_TELEMETRY=1` |
-| Install | `npx -y phonedriver init`, Homebrew, or shell installer | `npx @mobilenext/mobile-mcp@latest install` |
+| Install | `npx -y phonedriver start`, Homebrew, or shell installer | `npx @mobilenext/mobile-mcp@latest install` |
 | License | AGPL-3.0-only | Apache-2.0 |
 | Maturity | Released November 2026 | ~10.6k GitHub stars (checked Nov 2026) |
 
@@ -48,7 +48,7 @@ Its one failed run was `chrome-prefs`, which finished with "Always use secure co
 
 Pick **phonedriver** if you want dramatically lower token usage, settled diffs, an approval prompt before payments, and zero telemetry.
 
-Pick **mobile-mcp** if you need Mobile Next Cloud devices, Apache-2.0 licensing, location override, or a more battle-tested community. For the other options, see [mobile-mcp alternatives](/compare/mobile-mcp-alternatives/). You can install both on the same machine, just don't point them at the same Android device simultaneously—Android only allows one `UiAutomation` client at a time.
+Pick **mobile-mcp** if you need Mobile Next Cloud devices, Apache-2.0 licensing, or a more battle-tested community. For the other options, see [mobile-mcp alternatives](/compare/mobile-mcp-alternatives/). You can install both on the same machine, just don't point them at the same Android device simultaneously—Android only allows one `UiAutomation` client at a time.
 
 ## Questions
 
@@ -58,7 +58,7 @@ Across nine real Android phone jobs on 10 November 2026, per-job medians summed 
 
 ### Is phonedriver a drop-in replacement for mobile-mcp?
 
-No—the tool names and text formats differ—but switching takes one MCP config change because the model reads the tool descriptions automatically. Note that mobile-mcp supports cloud devices and location override, which phonedriver does not.
+No—the tool names and text formats differ—but switching takes one MCP config change because the model reads the tool descriptions automatically. Note that mobile-mcp supports cloud devices, which phonedriver does not. Both set a device's location: phonedriver's `sensor location` works on an Android emulator and the iOS Simulator, and is not proven on a phone.
 
 ### Can I run mobile-mcp and phonedriver together?
 

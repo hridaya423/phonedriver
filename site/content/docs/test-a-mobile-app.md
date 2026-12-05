@@ -4,7 +4,7 @@ seo: How to have Claude Code test an Android or iOS app on a device
 nav: Test your app
 description: Install a build on an emulator, Simulator, or phone, let Claude Code or Codex hunt for bugs, and save working flows as zero-model CI replay tests.
 meta: Install a build on an emulator, simulator or phone, ask an agent to test it and report bugs, then save working flows as deterministic replay tests.
-updated: 2026-11-29
+updated: 2026-12-04
 date: 2026-11-14
 ---
 
@@ -71,7 +71,7 @@ phonedriver replay signup.steps
 phonedriver replay signup.steps --screens screens/signup
 ```
 
-Replay halts on the first failing step and shows where it stopped. With `--screens`, the first replay captures baseline screenshots and later runs flag changed text (ignoring status-bar clocks). Secret values are never in a saved `.steps` file: the step names an environment variable (`PHONEDRIVER_SECRET_1`), and replay stops there if it is not set. You can replay the same `.steps` files on every commit with [the GitHub Action](/docs/replay-in-ci/).
+Replay halts on the first failing step and shows where it stopped. With `--screens`, the first replay captures baseline screenshots and later runs flag changed text (ignoring status-bar clocks). Secret values are never in a saved `.steps` file: the step names an environment variable (`PHONEDRIVER_SECRET_1`), and replay stops there if it is not set. You can replay the same `.steps` files on every commit with [the GitHub Action](/docs/replay-in-ci/). [QA and CI](/docs/qa-and-ci/) adds assertions, `replay --heal` and a diff of two builds, and [the SDKs](/docs/sdks/) run the same calls from TypeScript or Python.
 
 While the agent works, `phonedriver record start` and `record stop` save an MP4 of the screen with a timed action log; it works on Android and the iOS Simulator (not physical iPhones). `phonedriver screenshot --compare before.png after.png` says in text what changed between two screenshots.
 
