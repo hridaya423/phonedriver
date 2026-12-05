@@ -10165,3 +10165,19 @@ All Wave 1, Wave 2A/2B, Wave 3A–3D, and Wave 4A–4D branches are merged into 
   - Smoke runs, one log-code run per harness, plumbing only: phonedriver 0.2.0, mobile-mcp 1.0.21 (mobilecli 1.0.25), phone-harness 0.3.3 and adb each ended with the check passing (`success: true`, empty check file). `claude -p`, `claude-sonnet-5-5`, Claude Code 2.1.336, `apiKeySource none`. The files are kept outside the repository.
   - `run-pass.sh` refusals seen: `ANTHROPIC_API_KEY is set`, `guest load 0.83 is over 0` (with `MAX_LOAD=0`), `... already holds a pass`, `emulator-5999 does not answer`, each exit 1.
   - Seen and not changed: phone-harness 0.3.3's pixel-text fallback raises `ValueError: NSInvalidArgumentException - key does not exist` (macOS 27.0.1; the same in a Python 3.12 venv and in the Mac mini's venv of 10 November), and its `open_app("Contacts")` resolves to `com.android.contactspicker` and fails. In the phonedriver smoke run the agent's first call was `devices {"use": "emulator-5558"}` although the device was already set.
+
+## 2026-12-05: CI on `main` after the publish of Waves 4 and 5: one lint and three tests fixed
+
+The push of `94fe99da` was the first CI run of the 75 commits made since 3 December. `site` and `replay action` passed. `ci` failed on macOS (lint and test) and Ubuntu (test); Windows passed.
+
+- **macOS lint.** `clippy::large_enum_variant` on `dev.rs`'s `Watch`: the macOS watcher is at least 256 bytes beside a variant with no data. The Windows and Linux watchers are small, so only macOS saw it. The watcher is boxed.
+- **`android_forks`, two tests** (`AddrInUse` on a console port; `it printed nothing` where `PANIC: told to stop` was expected). The seven tests take console ports from 5554 and the emulator log is `phonedriver-emulator-<port>.log` in the temp folder. Their `PORTS` mutex keeps them apart inside one process, and nextest runs each test in a process of its own. `.config/nextest.toml` now puts `android_forks::` in a group of one.
+- **`a_recorder_left_by_a_device_or_a_dropped_stop_finishes_its_file_and_is_never_killed`.** The 50 ms bound timed the making of the recorder too, which sleeps 200 ms, so it could not pass on Unix; the test is `cfg(unix)` and had been run on Windows only. It now times `finish_behind` alone, under 250 ms against a recorder that needs 300 ms.
+
+**Evidence** (Mac mini, `~/pd-v2/cifix`, Rust 1.100.1):
+
+- `cargo +1.100.1 clippy --locked -p phonedriver --all-targets -- -D warnings`: `Finished`.
+- `cargo +stable test --locked -p phonedriver-ios --lib a_recorder_left`: `1 passed`.
+- The `all` test binary with `android_forks::` as three processes at once: one `FAILED. 6 passed; 1 failed` with `AddrInUse`, two passed. As one process: `7 passed`, twice.
+
+**Not done.** nextest is not installed on the mini, so the group itself is proven by the CI run of this commit.

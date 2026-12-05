@@ -657,7 +657,7 @@ async fn settled<T: PartialEq>(
 /// cannot be set up, a look every `SOURCES_POLL` (decision D1180).
 enum Watch {
     System {
-        watcher: notify::RecommendedWatcher,
+        watcher: Box<notify::RecommendedWatcher>,
         changes: tokio::sync::mpsc::Receiver<()>,
         made: std::sync::mpsc::Receiver<PathBuf>,
         /// The folders watched without what is under them.
@@ -780,7 +780,7 @@ impl Watch {
         });
         match watching {
             Ok(watcher) => Watch::System {
-                watcher,
+                watcher: Box::new(watcher),
                 changes,
                 made,
                 alone,
