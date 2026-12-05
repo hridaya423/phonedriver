@@ -10181,3 +10181,7 @@ The push of `94fe99da` was the first CI run of the 75 commits made since 3 Decem
 - The `all` test binary with `android_forks::` as three processes at once: one `FAILED. 6 passed; 1 failed` with `AddrInUse`, two passed. As one process: `7 passed`, twice.
 
 **Not done.** nextest is not installed on the mini, so the group itself is proven by the CI run of this commit.
+
+## 2026-12-05: the replay action's iOS job no longer fails when the runner was never started
+
+`ci` passed on `56530edf` (seven jobs, the nextest group of one included). `replay action` failed in its iOS job at the step that prints the runner's log: `tail: /Users/runner/.phonedriver/runner/*.log: No such file or directory`. The replay step before it had passed. Since D1155 a Simulator run that stays on the fast read never starts the XCTest runner, so there is no log; the run of `94fe99da` had one and passed. The step now prints the log when there is one and says so when there is none.

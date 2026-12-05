@@ -146,7 +146,7 @@ jobs:
           artifact: replay-ios
       - name: The runner's log
         if: always()
-        run: tail -n 60 ~/.phonedriver/runner/*.log
+        run: tail -n 60 ~/.phonedriver/runner/*.log 2>/dev/null || echo "the XCTest runner was not started in this run, so it left no log"
       - name: Keep the Simulator's data for later boots
         if: github.ref == 'refs/heads/main' && steps.simulator.outputs.cache-hit != 'true'
         env:
