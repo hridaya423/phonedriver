@@ -40,7 +40,7 @@ I have measured one direct comparison against Appium's stack: reading an iOS scr
 
 Against default-ish WDA (only depth capped), phonedriver's runner is 8x to 19x faster; against fully tuned WDA, it is right at **2.0x** ([details in how phonedriver works](/blog/how-phonedriver-works/#ios-my-own-runner)).
 
-What I have **not** measured: Appium's Android UiAutomator2 server (which is also resident on the device, making it the fair speed rival to phonedriver's 12.7 ms list read), or Appium MCP on the nine-job token benchmark. The 170x figure on this site is strictly against one-shot `adb shell uiautomator dump`, not Appium.
+What I have **not** measured: Appium's Android UiAutomator2 server (which is also resident on the device, making it the fair speed rival to phonedriver's 8.3 ms list read), or Appium MCP on the nine-job token benchmark. The 204x figure on this site is strictly against one-shot `adb shell uiautomator dump`, not Appium.
 
 :::receipts How we compared
 - **Author & disclosure:** Written by the author of phonedriver. No affiliate links or sponsorships.

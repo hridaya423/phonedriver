@@ -10,21 +10,21 @@ phonedriver is an open-source MCP server and CLI that lets AI agents like Claude
 | Platforms | Android, iOS Simulator, iPhone and iPad | Android only | Android via adb, iPhone via Mac mirroring | Android, iOS, cloud devices |
 | Screen as text | Pruned, numbered tree (`@e10 switch "Dark theme" off`) | Raw XML from `uiautomator dump` | OCR text and `uiautomator dump` | One line per element with position and size |
 | After a tap | The lines that changed, once the screen settles | Nothing; the caller dumps and diffs | Nothing measured; "tap, then what changed" is not supported | No wait after actions in `server.ts`; the agent lists elements again |
-| Read a 1,000-row UI tree (p50) | 12.7 ms | 2,163.7 ms (170x slower) | 2,362.5 ms (186x slower) | not measured |
-| Screenshot (p50) | 9.1 ms in 0.1.1, which returned the last frame without waiting for the encoder (D74); not measured since | 291.2 ms | 348.3 ms | not measured |
-| Type 100 characters (p50) | 158.3 ms | 3,638.4 ms (23x slower) | 3,928.7 ms (25x slower) | not measured |
-| Tap and see what changed (p50) | 514.0 ms | 2,477.2 ms (4.8x slower; tap, dump and diff in the caller) | not supported | not measured |
+| Read a 1,000-row UI tree (p50) | 8.3 ms | 2,047.4 ms (at least 204x slower) | 2,133.2 ms (at least 212x slower) | not measured |
+| Screenshot (p50) | 5.2 ms, waiting for a frame newer than the request (D74, D1185) | 229.5 ms (at least 35x slower) | 272.4 ms (at least 41x slower) | not measured |
+| Type 100 characters (p50) | 106.0 ms | 3,040.4 ms (29x slower) | 3,202.2 ms (30x slower) | not measured |
+| Tap and see what changed (p50) | 573.5 ms | 2,234.4 ms (3.9x slower; tap, dump and diff in the caller) | not supported | not measured |
 | Nine phone jobs, 2026-11-10 (passed; tokens, sum of job medians) | 27 of 27; 657,542 | the two jobs it can do: 4 of 4; 203,751 | 14 of 18; 1,127,495 | 17 of 18; 4,567,200 |
 | Approval before a tap that spends money | Yes (the approval guard, D27) | No | Not checked | Not checked |
 | Shell on the device | Yes (`shell`, D21) | Yes (`adb shell`) | Not checked | Not documented in the sources read |
-| Unicode typing | Yes (mixed-script text typed in 160.6 ms) | No (`input text` raises on non-ASCII) | No | Not checked |
+| Unicode typing | Yes (mixed-script text typed in 113.8 ms) | No (`input text` raises on non-ASCII) | No | Not checked |
 | License | AGPL-3.0-only | Part of the Android SDK | MIT | Apache-2.0 |
 
-Speed is from the run of 2026-11-11 with phonedriver 0.1.1: p50 of 50 runs after 20 warm-ups on one Android 17 emulator (API 37), the three measured tools interleaved on the emulator's host. No physical Android phone and no iOS device is in this run. Method, p95 and confidence intervals: [`bench/speed.md`](bench/speed.md). Data: [`bench/speed.json`](bench/speed.json).
+Speed is from the run of 2026-12-05 with phonedriver 0.2.0: p50 of 50 runs after 20 warm-ups on one Android 17 emulator (API 37), the three measured tools interleaved on the emulator's host. No physical Android phone and no iOS device is in this run. Method, p95 and confidence intervals: [`bench/speed.md`](bench/speed.md). Data: [`bench/speed.json`](bench/speed.json).
 
 ## Speed
 
-phonedriver is faster than adb and phone-harness on every operation measured. Against adb the ratio runs from 1.9x (cold start) to 170x (reading a 1,000-row list; 95% interval on the ratio 162.0 to 177.4). Against phone-harness it runs from 2.4x to 186x. The bare tap is the closest warm row: 28.7 ms for phonedriver and 69.4 ms for adb when taps are 1.5 s apart, host to reply. adb returns raw XML and a tap that returns before the app reacts. phonedriver returns a pruned tree and waits for the app, so the two outputs differ. See [`bench/speed.md`](bench/speed.md), "What this does not show".
+phonedriver is faster than adb and phone-harness on every operation measured. Against adb the ratio of the medians runs from 1.9x (a tap, 1.5 s apart) to 247x (reading a 1,000-row list; 95% interval on the ratio 204.5 to 268.2, so the headline is 204x). Against phone-harness it runs from 2.5x (cold start) to 257x. The bare tap is the closest row: 32.5 ms for phonedriver and 61.8 ms for adb when taps are 1.5 s apart, host to reply. One row got worse since 0.1.1: a tap with the list of what changed took 573.5 ms, where it took 514.0 ms. adb returns raw XML and a tap that returns before the app reacts. phonedriver returns a pruned tree and waits for the app, so the two outputs differ. See [`bench/speed.md`](bench/speed.md), "What this does not show".
 
 ## Tokens
 

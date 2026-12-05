@@ -141,7 +141,7 @@ export default function Benchmarks() {
     {
       "@context": "https://schema.org",
       "@type": "Dataset",
-      name: "phonedriver benchmarks: real phone jobs (2026-11-10), Android speed (2026-11-11) and the iOS Simulator (2026-11-17)",
+      name: "phonedriver benchmarks: real phone jobs (2026-11-10), Android speed (2026-12-05) and the iOS Simulator (2026-11-17)",
       description: `Tokens, tool calls, wall time and pass counts for phonedriver, mobile-mcp 1.0.16, phone-harness 0.3.3 and adb on nine phone jobs run by Claude Sonnet 5.5; p50 and p95 latency of phonedriver, adb and phone-harness on an Android 17 emulator; and time and tokens of ${sim.tools.map((t) => `${t.name} ${t.version.replace(/^phonedriver /, "")}`).join(", ")} on simulator-use's iOS Simulator benchmark.`,
       url: url("/benchmarks/"),
       license: "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -311,8 +311,8 @@ export default function Benchmarks() {
 
             <h2 id="speed">Speed against adb and phone-harness</h2>
             <p>
-              p50 of 50 runs after 20 warm-ups, on an Android 17 emulator (API 37, headless, software rendering), with phonedriver 0.1.1 on 11 November 2026. The three
-              tools ran interleaved on the emulator&apos;s own host, where CPU load was 31% to 80% from other work. Bars are drawn to scale within each operation;
+              p50 of 50 runs after 20 warm-ups, on an Android 17 emulator (API 37, headless, software rendering), with phonedriver 0.2.0 on 5 December 2026. The three
+              tools ran interleaved on the emulator&apos;s own host, where CPU load read 4% to 17% around most rows and up to 43%. One pass; the screenshot row was run again after a fix in 0.2.0. Bars are drawn to scale within each operation;
               the tick is p95.
             </p>
             <div className="mgrid two wide">

@@ -88,7 +88,7 @@ export const FAQ_MORE = [
   ],
   [
     "What is the fastest way for an AI agent to control a phone?",
-    "Keeping a helper resident on the device instead of spawning `adb` per call. On an Android 17 emulator, phonedriver reads a 1,000-row list in 12.7 ms vs. adb's 2,163.7 ms (170x faster) and types 100 chars in 158.3 ms vs. 3,638.4 ms (23x). Bare taps are closer (2.4x–4.4x). See [the benchmarks](/benchmarks/)."
+    "Keeping a helper resident on the device instead of spawning `adb` per call. On an Android 17 emulator, phonedriver 0.2.0 reads a 1,000-row list in 8.3 ms vs. adb's 2,047.4 ms (at least 204x faster), takes a screenshot in 5.2 ms vs. 229.5 ms (44x) and types 100 chars in 106.0 ms vs. 3,040.4 ms (29x). Bare taps are closer (1.9x–3.6x). See [the benchmarks](/benchmarks/)."
   ],
   [
     "How is phonedriver different from mobile-mcp and phone-harness?",
@@ -120,7 +120,7 @@ export const FAQ_MORE = [
   ],
   [
     "What does it not do well yet?",
-    "Bare taps miss my 15 ms target (28.7–38.5 ms on Android, 450–530 ms on physical iPhones; Simulator single-finger taps moved to native input in 0.1.5). Custom canvases with empty accessibility trees fall back to OCR, capture-protected screens return black screenshots, and hardware testing so far covers one Android phone model (HONOR X8)."
+    "Bare taps miss my 15 ms target (26.9–32.5 ms on Android, 450–530 ms on physical iPhones; Simulator single-finger taps moved to native input in 0.1.5). Custom canvases with empty accessibility trees fall back to OCR, capture-protected screens return black screenshots, and hardware testing so far covers one Android phone model (HONOR X8)."
   ]
 ] as [string, string][];
 
@@ -130,7 +130,7 @@ export const HOME_FAQ = [...FAQ, ...FAQ_MORE.filter(([q]) => ON_HOME.includes(q)
 export const FAQ_EXTRA = [
   [
     "Why is uiautomator dump slow, and what is faster?",
-    "`uiautomator dump` boots a fresh process, connects to accessibility, and waits a full quiet second on every call—taking 2,163.7 ms on a 1,000-row list (Android 17 emulator). phonedriver keeps a resident helper open and reads the same list in 12.7 ms (51.0 ms on Settings; 78.5 ms vs. 2,506.6 ms on a HONOR X8). See [phonedriver vs adb](/compare/adb/)."
+    "`uiautomator dump` boots a fresh process, connects to accessibility, and waits a full quiet second on every call—taking 2,047.4 ms on a 1,000-row list (Android 17 emulator). phonedriver keeps a resident helper open and reads the same list in 8.3 ms (28.3 ms on Settings; 78.5 ms vs. 2,506.6 ms on a HONOR X8). See [phonedriver vs adb](/compare/adb/)."
   ],
   [
     "Does phonedriver use WebDriverAgent or Appium on iOS?",
