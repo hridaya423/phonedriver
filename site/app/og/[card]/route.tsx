@@ -20,7 +20,7 @@ const BARS = (() => {
   const max = Math.max(...rows.map((r) => r.tokens));
   return rows.map((r) => ({ ...r, f: r.tokens / max }));
 })();
-const faster = (id: string, than: "adb" | "phone_harness" = "adb") => ratio(op(id)[than]! / op(id).phonedriver);
+const faster = (id: string, than: "adb" | "phone_harness" = "adb") => ratio(than === "adb" ? op(id).headline_adb : op(id)[than]! / op(id).phonedriver);
 
 const CARDS: Record<string, [string, string]> = {
   default: ["Give your AI agent a phone", "Android and iOS. MCP and CLI. It reads the screen as text and asks before it pays."],

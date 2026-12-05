@@ -158,7 +158,7 @@ export default function Home() {
       name: "Android emulator",
       cap: "Medians of 50 runs on an Android 17 emulator, against adb.",
       href: "/benchmarks/#speed",
-      rows: race.map(({ label, o }) => ({ label, fig: ratio(o.adb / o.phonedriver), lanes: [["phonedriver", o.phonedriver], ["adb", o.adb]] as [string, number][] })),
+      rows: race.map(({ label, o }) => ({ label, fig: ratio(o.headline_adb), lanes: [["phonedriver", o.phonedriver], ["adb", o.adb]] as [string, number][] })),
       note: null as React.ReactNode,
     },
     {
@@ -507,7 +507,7 @@ export default function Home() {
         <Route n={3} say={STOPS[2][2]} short={STOPS[2][3]} />
         <div className="wrap">
           <div className="hm-head">
-            <h2>{ratio(read.adb / read.phonedriver)} faster than adb at reading the screen.</h2>
+            <h2>{ratio(read.headline_adb)} faster than adb at reading the screen.</h2>
             <p className="lede">
               A helper stays on the phone with the connection open, where <Link href="/compare/adb/">adb</Link> starts a new process on every call.
             </p>

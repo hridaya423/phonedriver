@@ -8,13 +8,13 @@ export function SpeedRace() {
   const ops = speed();
   const emulator: Lane[] = ORDER.map((id) => {
     const o = ops.find((x) => x.id === id)!;
-    return { id, label: o.label, us: o.phonedriver, them: o.adb, ratio: ratio(o.adb / o.phonedriver), old: id === "screenshot" };
+    return { id, label: o.label, us: o.phonedriver, them: o.adb, ratio: ratio(o.adb / o.phonedriver) };
   });
   const phone: Lane[] = (
     [
       ["read", "UI tree, Display & brightness", PHONE.read],
       ["shot", "Screenshot", PHONE.shot],
     ] as const
-  ).map(([id, label, [us, them]]) => ({ id, label, us, them, ratio: ratio(them / us), old: false }));
+  ).map(([id, label, [us, them]]) => ({ id, label, us, them, ratio: ratio(them / us) }));
   return <SpeedRaceView emulator={emulator} phone={phone} phoneName={`${PHONE.name}, ${PHONE.os}`} />;
 }

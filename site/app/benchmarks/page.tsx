@@ -35,7 +35,7 @@ export function generateMetadata() {
   const read = op("tree_list");
   return meta({
     path: "/benchmarks/",
-    title: `phonedriver benchmarks: ${fewer} fewer tokens, ${ratio(read.adb / read.phonedriver)} faster than adb`,
+    title: `phonedriver benchmarks: ${fewer} fewer tokens, ${ratio(read.headline_adb)} faster than adb`,
     description: `Nine phone jobs with Claude Sonnet 5.5: ${fewer} fewer tokens than mobile-mcp, speed vs adb, and iOS Simulator vs simulator-use, agent-device and Argent.`,
     og: "/og/benchmarks.png",
     md: true,
@@ -71,7 +71,7 @@ function Speed({ o }: { o: Op }) {
         </div>
       ))}
       <p>
-        {ratio(o.adb / o.phonedriver)} faster than adb
+        At the medians, {ratio(o.adb / o.phonedriver)} faster than adb
         {o.phone_harness && o.phone_harness_ratio_ci ? `, ${ratio(o.phone_harness / o.phonedriver)} faster than phone-harness` : ""}.
       </p>
     </div>

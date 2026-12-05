@@ -50,7 +50,7 @@ Three things about these numbers:
 
 - **Argent's replies hold more.** After a tap or a key press Argent sends a screenshot and the whole element list. phonedriver sends the lines that changed. An agent that wants the picture every time gets it from Argent without asking. The harness counts an image as tokens by its size.
 - **The tool list is paid once per session.** Argent's 71 tools cover profilers, a debugger, network logs, TVs and Chromium. An agent that uses them gets something for the 36,826 tokens. An agent that only taps and types does not.
-- **Argent's first call booted the device.** In the harness its setup is a `boot-device` call and then a launch. phonedriver's first call is a launch, and 0.1.5 started its XCTest runner first. 0.2.0 does not, and this benchmark has not been rerun on it.
+- **Argent's first call booted the device.** In the harness its setup is a `boot-device` call and then a launch. phonedriver's first call is a launch, and 0.1.5 started its XCTest runner first. 0.2.0 does not, and no 0.2.0 run of this benchmark is published yet.
 
 Tokens are the replies' characters divided by 4, the harness's count when no API key is set.
 

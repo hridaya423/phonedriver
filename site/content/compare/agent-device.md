@@ -9,7 +9,7 @@ description: Two CLIs with an MCP server that let an AI agent read and use a pho
 
 ## The short answer
 
-**On one iOS Simulator benchmark on 17 November 2026, phonedriver's replies were two to four times shorter than agent-device's, and its actions were faster.** A read took 29 ms and 59 tokens against 33 ms and 125 tokens. The step-by-step sign-in took 1.75 s and 173 tokens against 5.67 s and 762 tokens. agent-device's first call was faster: 1.39 s against 4.95 s. Every step of both tools passed. That run measured phonedriver 0.1.5, which started its XCTest runner before the first call; 0.2.0 reads and types on the Simulator without the runner, and the benchmark has not been rerun on it yet.
+**On one iOS Simulator benchmark on 17 November 2026, phonedriver's replies were two to four times shorter than agent-device's, and its actions were faster.** A read took 29 ms and 59 tokens against 33 ms and 125 tokens. The step-by-step sign-in took 1.75 s and 173 tokens against 5.67 s and 762 tokens. agent-device's first call was faster: 1.39 s against 4.95 s. Every step of both tools passed. That run measured phonedriver 0.1.5, which started its XCTest runner before the first call; 0.2.0 reads and types on the Simulator without the runner, and no 0.2.0 run of the benchmark is published yet.
 
 The two tools are built the same way: a CLI and an MCP server over one runtime, refs like `@e2` from the accessibility tree, and an answer after each action that lists what changed. agent-device, by Callstack, reaches more places: TVs, web, macOS and Linux desktop apps, HarmonyOS and cloud device providers, with a typed Node.js API on npm. phonedriver is smaller and does phones.
 

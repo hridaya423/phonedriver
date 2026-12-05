@@ -10322,3 +10322,17 @@ Done by hand, from that run's own files:
 - `mcp-publisher validate`: `server.json is valid`.
 
 **Not done.** `npm publish` and `mcp-publisher publish` are the owner's. The workflow is unchanged, so a release whose changelog section is over about 60 KB will fail the same way (the plan, which holds the section twice, is also passed as one variable to the Homebrew job). The Homebrew formula was not installed with `brew`.
+
+## 2026-12-05: the site's adb headline is 204x everywhere, and two stale notes are gone
+
+The owner asked whether anything on the live site was inaccurate. Read all 47 live pages as text. Found and fixed:
+
+- The home page (hero, the speed heading and its first row), the benchmarks title, the blog and compare index cards and two share cards printed the ratio of the medians, 247x, where `docs/bench/speed.md`, the READMEs and the charts headline the low end of the interval, 204x. They now read `headline_adb` from `speed.json`. The benchmarks page's per-row line says "At the medians, 247x" and its table keeps the interval.
+- The speed figure in the November speed post and on the adb page draws today's data but its caption said 11 November 2026 and marked the screenshot row 0.1.1. It now says 0.2.0, 5 December 2026.
+- The 0.2.0 post said all three benchmarks were waiting for a rerun and that it was not known who types faster on a Simulator. It now gives the two 0.2.0 results and says no 0.2.0 Simulator run is published.
+- The two November benchmark posts open with a dated update line (204x, and 2.7x where the post says 6.9x).
+- Three compare pages said the Simulator benchmark "has not been rerun" on 0.2.0. It was run on 5 December and the owner chose not to publish it yet, so they now say no 0.2.0 run is published.
+
+Proof: `npm run typecheck` clean, `pnpm build` done, `npm run check`: `problems 0`. In the built pages: home `204x faster than adb` twice and `Take a screenshot35x`, benchmarks title `2.7x fewer tokens, 204x faster than adb`, blog and compare cards `204x`, no `not been rerun` anywhere.
+
+**Not fixed, said to the owner.** The Simulator numbers on the home page and the compare pages are the 0.1.5 run of 17 November; in the unpublished 0.2.0 run simulator-use was faster at a tap and at typing. `teach` is in the binary and on no docs page.

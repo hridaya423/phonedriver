@@ -20,7 +20,7 @@ export default function Blog() {
   const figs: [string, string][] = [
     ["314 ms", "first Simulator read, no XCTest runner"],
     [`${Math.round(read.phonedriver)} ms`, "to read a 1,000-row list"],
-    [ratio(read.adb / read.phonedriver), "faster screen reads"],
+    [ratio(read.headline_adb), "faster screen reads"],
     [ratio(b.total("mobile-mcp").tokens / b.total("phonedriver").tokens), "fewer tokens than mobile-mcp"],
     ["Pay?", "the tap it holds"],
     [String(TASKS.length), "jobs only a phone can do"],

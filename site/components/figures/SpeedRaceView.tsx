@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { Btn, Fig, Seg, grouped, useClock } from "./kit";
 
-export type Lane = { id: string; label: string; us: number; them: number; ratio: string; old: boolean };
+export type Lane = { id: string; label: string; us: number; them: number; ratio: string };
 
 const SLOW = 25;
 const REST = 1600;
@@ -90,8 +90,7 @@ export function SpeedRaceView({ emulator, phone, phoneName }: { emulator: Lane[]
         dev === "emu" ? (
           <>
             Each ball is one call, out to the phone and back: phonedriver in orange, adb in gray. The number counts phonedriver calls that finish while adb finishes one. Medians of
-            50 runs after 20 warm-ups on an Android 17 emulator (API 37), 11 November 2026, from <code>docs/bench/speed.md</code>. The screenshot row is 0.1.1, which handed back
-            the newest frame on hand; since 0.1.5 a screenshot first waits for frames still inside the encoder.
+            50 runs after 20 warm-ups on an Android 17 emulator (API 37) with phonedriver 0.2.0, 5 December 2026, from <code>docs/bench/speed.md</code>.
           </>
         ) : (
           <>
@@ -112,7 +111,6 @@ export function SpeedRaceView({ emulator, phone, phoneName }: { emulator: Lane[]
             <li key={r.id} data-row="" data-back="">
               <p className="sr-name">
                 {r.label}
-                {r.old && <em>0.1.1</em>}
                 <span>
                   {ms(r.us)} <i>vs</i> {ms(r.them)} ms
                 </span>

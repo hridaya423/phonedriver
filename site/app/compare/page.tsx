@@ -20,7 +20,7 @@ export default function CompareIndex() {
   const tools = simulator().tools;
   const sim = (id: string) => tools.find((t) => t.tool === id)!;
   const figs: Record<string, [string, string]> = {
-    adb: [ratio(read.adb / read.phonedriver), "faster screen reads"],
+    adb: [ratio(read.headline_adb), "faster screen reads"],
     "mobile-mcp": [ratio(b.total("mobile-mcp").tokens / us), "fewer tokens, nine jobs"],
     "mobile-mcp-alternatives": ["7", "tools, by use"],
     "phone-harness": [ratio(op("type100").phone_harness! / op("type100").phonedriver), "faster typing"],

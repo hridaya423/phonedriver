@@ -36,7 +36,7 @@ const SETUP = [
 
 export function Hero() {
   const tree = speed().find((o) => o.id === "tree_list")!;
-  const faster = Math.round(tree.adb / tree.phonedriver);
+  const faster = Math.round(tree.headline_adb);
   const jobs = board();
   const fewer = ratio(jobs.total("mobile-mcp").tokens / jobs.total("phonedriver").tokens);
   return (

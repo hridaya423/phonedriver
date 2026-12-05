@@ -10,7 +10,7 @@ description: Two MCP servers that let an AI agent use the iOS Simulator. On simu
 
 **On simulator-use's own benchmark, on one Mac on 17 November 2026, each tool won some steps.** phonedriver read the sign-in screen in 29 ms against 45 ms and tapped in 316 ms against 435 ms. simulator-use typed in 578 ms against 848 ms, finished the one-batch sign-in in 1.35 s against 1.78 s, and answered its first call in 81 ms against 4.95 s. The step-by-step sign-in was 1.75 s for phonedriver and 1.78 s for simulator-use.
 
-That run measured phonedriver 0.1.5. 0.2.0 changed how it does the steps simulator-use won: it reads and types on the Simulator without starting its XCTest runner. The benchmark has not been rerun on 0.2.0 yet, so every number on this page is the 0.1.5 run.
+That run measured phonedriver 0.1.5. 0.2.0 changed how it does the steps simulator-use won: it reads and types on the Simulator without starting its XCTest runner. No 0.2.0 run of the benchmark is published yet, so every number on this page is the 0.1.5 run.
 
 simulator-use is built for the iOS Simulator: it builds the Xcode project, runs its tests and reads its logs. Its README lists real devices and Android under what it can't do yet. phonedriver runs the same commands on the Simulator, an iPhone, an iPad and an Android phone. If you only work in the Simulator on your own Xcode project, simulator-use does more of that job.
 
@@ -62,7 +62,7 @@ For 0.1.5 I tried hardware keys and dropped them: with the Simulator's hardware 
 
 - **It types through the keyboard port too.** `type`, `press enter` and the other keys go through the Simulator's own keyboard port, exact with capitals and symbols. Text with quotes, `--`, characters a US keyboard lacks or over 200 characters still goes to the runner. The cost: after phonedriver types, Simulator.app's Connect Hardware Keyboard is left off for that device, and the reply waits once for the on-screen keyboard to come back.
 - **A first call starts no runner.** The screen is read through the Simulator's accessibility translator, which also presses `home` and `lock` and takes the screenshot. The runner starts only when a call needs it: several fingers, a web page, or a screen the translator does not show.
-- **The numbers wait for a rerun.** The first-call and typing times above are 0.1.5's. This benchmark has not been run on 0.2.0.
+- **The numbers are 0.1.5's.** The first-call and typing times above come from that run. No 0.2.0 run of this benchmark is published yet.
 
 ## What simulator-use has that phonedriver does not
 

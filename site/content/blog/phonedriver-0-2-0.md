@@ -5,6 +5,7 @@ short: "0.2.0: the Simulator without XCTest"
 meta: How phonedriver 0.2.0 reads and types on an iOS Simulator with no XCTest runner, answers an unchanged Android screen with same, and why Compose source lines shipped switched off.
 description: A Simulator that answers in 314 ms with no runner, a keyboard that lost every Shift, an Android read that answers same, and 74 wrong lines that took a feature out of the release.
 date: 2026-12-04
+updated: 2026-12-05
 label: ENGINEERING
 short_card: "phonedriver 0.2.0: an iOS Simulator without XCTest"
 card_sub: A keyboard that lost every Shift, a read that answers same, and the feature I switched off.
@@ -91,11 +92,16 @@ The release has more in it than this post: [assertions and build diffs](/docs/qa
 - On the live page, hold and drag were tested against a fake device only. Click and type ran on an emulator.
 - CPU share, thread count and screen rate on an iPhone were proven against recorded message shapes, not on an iPhone.
 
-## Numbers this post does not have
+## Numbers against other tools
 
-The three published benchmarks were measured on 0.1.x: [speed against adb](/benchmarks/), the nine phone jobs, and the Simulator suite against simulator-use. All three are being rerun on 0.2.0. Until they are in, this post quotes no ratio against another tool, and the numbers above are each one build of phonedriver against the build before it.
+The numbers above are each one build of phonedriver against the build before it. When this post went up, the three published benchmarks were still 0.1.x runs. Two were run again on 0.2.0 on 5 December 2026:
 
-The row I most want is Simulator typing. The 0.1.5 run lost it to simulator-use, which presses keys on the Simulator's hardware keyboard while phonedriver typed through XCTest and waited for the on-screen one. Both now go through the keyboard port, and I do not know yet who is faster.
+- **[Speed against adb](/benchmarks/):** a 1,000-row list reads in 8.3 ms against 2,047.4 ms. The ratio of the medians is 247x and the low end of its interval is 204x, which is the number I headline. A screenshot takes 5.2 ms against 229.5 ms.
+- **The nine phone jobs:** mobile-mcp 1.0.21 used 2.7x the tokens of phonedriver 0.2.0. In November it was 6.9x: since then phonedriver's total went up 86% and mobile-mcp's went down 27%. phonedriver passed 26 of 27 runs and mobile-mcp 18 of 18.
+
+The Simulator suite against simulator-use has no published 0.2.0 run yet, and its pages still show 0.1.5.
+
+The row to watch there is Simulator typing. The 0.1.5 run lost it to simulator-use, which presses keys on the Simulator's hardware keyboard while phonedriver typed through XCTest and waited for the on-screen one. Both now go through the keyboard port.
 
 :::receipts Where each number comes from
 - **Simulator first read, 2,150 ms to 314 ms:** Mac mini, median of 10, [decisions D156 to D158]({{REPO}}/blob/main/docs/decisions.md).

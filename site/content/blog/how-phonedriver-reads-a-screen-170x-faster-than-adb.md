@@ -4,11 +4,13 @@ short: Reading a screen 170x faster than adb
 meta: How phonedriver reads a 1,000-row list in 12.7 ms against adb's 2,163.7 ms: profiling a 999 ms tap, bursty H.264 streams, and where the speedup disappears.
 description: Inside 12.7 ms vs. 2,163.7 ms: the micro-optimizations that barely moved the needle, the idle-stream bug that broke 18 of 40 screenshots, and the weak rows.
 date: 2026-11-07
-updated: 2026-11-20
+updated: 2026-12-05
 label: ENGINEERING
 short_card: How phonedriver reads a screen 170x faster than adb
 card_sub: Profiling a 999 ms tap, bursty video streams, and where the speedup disappears.
 ---
+
+*Update, 5 December 2026: this post tells the November run. On 0.2.0 the same list reads in 8.3 ms against 2,047.4 ms, which the [benchmarks page](/benchmarks/) headlines as 204x. The figure below shows that newer run.*
 
 On an Android 17 emulator, phonedriver reads a 1,000-row list in **12.7 ms**. `adb shell uiautomator dump` takes **2,163.7 ms** for the exact same screen. At p50 over 50 runs, that's **170x faster** (95% CI: 162.0 to 177.4).
 
