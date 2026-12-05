@@ -804,7 +804,7 @@ pub struct TeachParams {
 pub struct LogsParams {
     pub app: Option<String>,
     pub grep: Option<String>,
-    /// The last lines to keep; default 40, 0 keeps all.
+    /// The last lines to keep; default 20 (40 requests with `net`), 0 keeps all.
     pub head: Option<usize>,
     /// How far back to read, in seconds; default 60.
     pub since_s: Option<u64>,
@@ -1400,11 +1400,20 @@ pub struct BatchResult {
     pub observation: Observation,
 }
 
-/// Where the `device <id> · <model> · <os> · <size> · <orientation>` line is in a reply, if it has one.
+/// Where the `device <id> · <model> · <os> · <size> · <orientation>` line is in a reply, if it has one. The screen
+/// comes last in a reply, below a batch's steps and a shell command's output, so the last such line is the device's.
 pub fn device_line_at(text: &str) -> Option<usize> {
-    text.lines()
-        .take(3)
-        .position(|l| l.starts_with("device ") && l.matches(" · ").count() >= 3)
+    let lines: Vec<&str> = text.lines().collect();
+    lines.iter().rposition(|l| {
+        l.strip_prefix("device ").is_some_and(|rest| {
+            let parts: Vec<&str> = rest.split(" · ").collect();
+            parts.windows(2).any(|w| {
+                w[0].ends_with("pt")
+                    && w[0].contains('x')
+                    && matches!(w[1], "portrait" | "landscape")
+            })
+        })
+    })
 }
 
 /// What a person does on the screen of a phone they took over on the live page (decision D172). A touch's points are
@@ -1435,5 +1444,33 @@ impl std::fmt::Debug for PersonInput {
             PersonInput::Key { key } => write!(f, "Key({key:?})"),
             PersonInput::Button { button } => write!(f, "Button({button:?})"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::device_line_at;
+
+    const DEVICE: &str = "device android:a · Pixel · Android API 37 · 1280x800pt · landscape";
+
+    #[test]
+    fn the_device_line_is_found_below_a_batch_s_steps() {
+        let steps: String = (1..=5).map(|n| format!("{n}. tapped @e{n}\n")).collect();
+        let text = format!("{steps}{DEVICE}\napp x\n@e1 button \"A\"");
+        assert_eq!(device_line_at(&text), Some(5));
+        let failed = format!(
+            "step 3 of 5 failed: no element\n1. tapped @e1\n2. tapped @e2\nscreen now, against what you last saw:\n{DEVICE}"
+        );
+        assert_eq!(device_line_at(&failed), Some(4));
+    }
+
+    #[test]
+    fn shell_output_shaped_like_a_device_line_is_not_taken_for_one() {
+        let echoed = format!("exit 0 · 3ms\n{DEVICE}\nscreen: no element changed\n{DEVICE}\napp x");
+        assert_eq!(device_line_at(&echoed), Some(3));
+        let loose = "exit 0 · 3ms\ndevice ready · a · b · c";
+        assert_eq!(device_line_at(loose), None);
+        let noticed = format!("ok tapped\n{DEVICE} · the screen is locked");
+        assert_eq!(device_line_at(&noticed), Some(1));
     }
 }

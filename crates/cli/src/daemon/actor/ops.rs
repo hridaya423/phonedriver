@@ -9,6 +9,9 @@ use super::*;
 /// How many files a listing shows, newest first: of each shelf when it reads all three, and of one folder.
 const LISTED_OF_A_SHELF: usize = 10;
 const LISTED_OF_A_FOLDER: usize = 50;
+/// An app's log lines an unfiltered `logs` keeps. At 40, one such reply was 3,600 to 5,200 characters that the agent
+/// read again on each of its next 5 to 14 turns (0.2.0 token audit, 2026-12-05).
+const DEFAULT_LOGS_HEAD: usize = 20;
 /// How long an install waits for the app in front that it replaced: Android 17 shows "Updating..." and starts it again.
 const BACK_WITHIN: Duration = Duration::from_secs(20);
 /// This long with another app or the home screen in front, and the replaced app is not coming back.
@@ -580,7 +583,7 @@ impl Actor {
             .await?;
         let all = shell::tidy(&reply.text, "", p.grep.as_deref(), 0);
         let lines: Vec<&str> = all.text.lines().collect();
-        let keep = match p.head.unwrap_or(shell::DEFAULT_HEAD) {
+        let keep = match p.head.unwrap_or(DEFAULT_LOGS_HEAD) {
             0 => lines.len(),
             n => n.min(lines.len()),
         };

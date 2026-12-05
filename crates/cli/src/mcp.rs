@@ -296,7 +296,7 @@ struct LogsArgs {
     device: Option<String>,
     app: Option<String>,
     grep: Option<String>,
-    /// The last lines to keep; default 40, 0 for all.
+    /// The last lines to keep; default 20, 0 for all.
     #[serde(default, deserialize_with = "num")]
     head: Option<u32>,
     /// Read this many seconds back; default 60.
@@ -338,6 +338,7 @@ struct SettingArgs {
 #[serde(deny_unknown_fields)]
 struct DevicesArgs {
     device: Option<String>,
+    #[serde(default, deserialize_with = "flag")]
     release: Option<bool>,
     boot: Option<String>,
     #[serde(rename = "use")]
@@ -367,6 +368,7 @@ impl DevicesArgs {
 struct ScreenshotArgs {
     device: Option<String>,
     marks: Option<bool>,
+    #[serde(default, deserialize_with = "flag")]
     compare: Option<bool>,
     record: Option<String>,
     /// Only this element, by @ref or text.
@@ -390,6 +392,7 @@ struct ScreenshotArgs {
 struct ReplayArgs {
     device: Option<String>,
     file: String,
+    #[serde(default, deserialize_with = "flag")]
     save: Option<bool>,
     /// Start at this step.
     #[serde(default, deserialize_with = "num")]
@@ -588,6 +591,7 @@ struct TypeArgs {
     device: Option<String>,
     text: String,
     /// Default the focused field.
+    #[serde(alias = "target")]
     into: Option<String>,
     /// `paste` (default; on a hidden display, `set` for an app's own field), `set` (Android: set the field's value) or `keys` (one key at a time, ASCII only on Android).
     mode: Option<String>,
@@ -1089,17 +1093,7 @@ impl Mcp {
         if device.is_some() {
             return Err("`as` gives each person of the scene a device: leave out `device`".into());
         }
-        let scoped = self
-            .device
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .or_else(|| {
-                std::env::var("PHONEDRIVER_DEVICE")
-                    .ok()
-                    .filter(|d| !d.is_empty())
-            });
-        if let Some(scoped) = scoped {
+        if let Some(scoped) = self.pinned_device() {
             return Err(format!(
                 "this server is scoped to {scoped} (`--device` or PHONEDRIVER_DEVICE): a scene drives several devices, so run it from a server with no device set"
             ));
@@ -1138,6 +1132,16 @@ impl Mcp {
             device: Arc::new(std::sync::Mutex::new(device)),
             ..self
         }
+    }
+
+    /// The device a call that names none goes to: the pinned one, else `PHONEDRIVER_DEVICE`.
+    fn pinned_device(&self) -> Option<String> {
+        self.device
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .or_else(|| std::env::var("PHONEDRIVER_DEVICE").ok())
+            .filter(|d| !d.is_empty())
     }
 
     async fn connect(&self) -> Result<Client, Failure> {
@@ -2716,7 +2720,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Run a saved steps file; stops at the first failure. `vars` fills `{{name}}`. `save: true` writes this session's actions to it; as `paths/<app id>/<name>.steps` it is a `launch` path.",
+        description = "Run a saved steps file; stops at the first failure. `vars` {name: text} fills `{{name}}`. `save: true` writes this session's actions to it; as `paths/<app id>/<name>.steps` it is a `launch` path.",
         annotations(
             title = "Replay saved steps",
             read_only_hint = false,
@@ -2917,7 +2921,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "List apps (`name  id`; `grep` filters), or `action`: install (file in `app`), stop, clear, uninstall, grant, revoke (`permissions`), notify (`payload`, iOS Simulator).",
+        description = "List apps (`name  id`; `grep` filters), or `action`: install (file in `app`), stop, clear, uninstall, grant, revoke (`permissions` list), notify (`payload` JSON, iOS Simulator).",
         annotations(
             title = "Apps",
             read_only_hint = false,
@@ -3019,7 +3023,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Image of the screen, for what the snapshot lacks (canvas, map, photo): `unexplained` gives just those parts. `marks` boxes @refs; `within` @ref crops; `unlabeled`: unnamed controls. `compare`: changes since your last, as text. `record` start/stop: a video.",
+        description = "Image of the screen, for what the snapshot lacks (canvas, map, photo): `unexplained` gives just those parts. `marks` boxes @refs; `within` @ref crops; `unlabeled`: unnamed controls. `compare: true`: changes since your last, as text. `record` start/stop: a video.",
         annotations(title = "Screenshot", read_only_hint = true, open_world_hint = true)
     )]
     async fn screenshot(&self, Parameters(a): Parameters<ScreenshotArgs>) -> CallToolResult {
@@ -3244,7 +3248,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Press home, back, recents, notifications, lock, volume-up, volume-down, enter, hide-keyboard, landscape, portrait, or fingerprint or wrong-fingerprint (answers Face ID or fingerprint; emulator, Simulator).",
+        description = "Press home, back, recents, notifications, lock, volume-up, volume-down, enter, hide-keyboard, landscape, portrait, fingerprint or wrong-fingerprint (also Face ID; emulator, Simulator).",
         annotations(
             title = "Press a key",
             read_only_hint = false,
@@ -3284,7 +3288,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Fill form fields in order, each read back; stops at the first failure. `value`: on/off (switch, checkbox), 50% or a number (slider), 2026-12-18 or 19:45 (picker), text, or an option to pick. `secret` for a password.",
+        description = "Fill fields in order, each read back; stops at the first failure. `value`: on/off, 50% or a number (slider), 2026-12-18 or 19:45 (picker), text, or an option. `secret` for a password.",
         annotations(
             title = "Set fields",
             read_only_hint = false,
@@ -3400,10 +3404,13 @@ impl Waits {
     }
 }
 
-/// The saved paths go after this, the first sentence: with them last, after "System settings: `setting` first", a
-/// small model went to `setting` for a Settings page a path ended on.
+/// The pinned device and the saved paths go after this, the first sentence: with the paths last, after "System
+/// settings: `setting` first", a small model went to `setting` for a Settings page a path ended on.
 const LEAD: &str = "Operate an Android or iOS device.";
-const INSTRUCTIONS: &str = "Operate an Android or iOS device. System settings: `setting` first; `shell` where it is unsupported. App UI: `launch` takes an app name (no `devices` or `apps` first) and returns the screen; act on its @refs, and each action returns what changed (`snapshot` only to see the whole screen again). Notifications: `snapshot` with `notifications`. A path of taps you can predict goes in one `tap` with `then`: name every step you expect, even on unseen screens; a missing text stops there and returns that screen, so a wrong guess costs one call. Predictable interruptions (a cold app's \"No thanks\", a permission prompt): `expect` on `launch` or `batch`, `keep` for the session. `net` lines are failed or unfinished web requests: `wait` `request:<path>`, `logs` `net: true`. Calls go one at a time on the shared screen. If an error needs the user to act on the device, say so and go on when they are done. Passwords, payments, sending and deleting need the user's word for this task. A refusal naming the app scope is by design: `press back` or `home`, `launch` an app in scope, never work around it.";
+/// `devices`' description on a server whose calls already go to one device: it no longer offers `use`, `boot` or
+/// `release`, which the server still takes.
+const PINNED_DEVICES: &str = "List devices. Calls already go to the set device.";
+const INSTRUCTIONS: &str = "Operate an Android or iOS device. Never call `devices` or `apps` first: `launch` takes an app name and returns the screen; each action returns what changed. Predictable taps go in one `tap` with `then`, even through unseen screens. System settings: `setting` first, else `shell`. Notifications: `snapshot` with `notifications`. Popups: `expect` on `launch` or `batch`. `net` lines (failed requests): `wait` `request:<path>`, `logs` `net: true`. Calls go one at a time on the shared screen. Passwords, payments, sending and deleting need the user's word. If an error needs the user, say so and wait. Never work around an app-scope refusal: `press back` or `home`.";
 
 #[tool_handler]
 impl ServerHandler for Mcp {
@@ -3417,6 +3424,10 @@ impl ServerHandler for Mcp {
         } else {
             crate::expose::instructions(app, runs)
         };
+        let pinned = self
+            .pinned_device()
+            .map(|id| format!(" The device is already set to `{id}`."))
+            .unwrap_or_default();
         rmcp::model::ServerConfig::new(
             rmcp::model::ServerCapabilities::builder()
                 .enable_tools()
@@ -3426,7 +3437,11 @@ impl ServerHandler for Mcp {
             "phonedriver",
             env!("CARGO_PKG_VERSION"),
         ))
-        .with_instructions(INSTRUCTIONS.replacen(LEAD, &format!("{LEAD}{paths}"), 1))
+        .with_instructions(INSTRUCTIONS.replacen(
+            LEAD,
+            &format!("{LEAD}{pinned}{paths}"),
+            1,
+        ))
     }
 
     async fn call_tool(
@@ -3491,12 +3506,18 @@ impl ServerHandler for Mcp {
         _request: Option<rmcp::model::PaginatedRequestParams>,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
+        let pinned = self.pinned_device().is_some();
+        let files = self.files.is_some() || crate::commands::files_folder().is_some();
         let mut tools = Self::tool_router().list_all();
+        tools.retain(|t| files || t.name != "files");
         for t in &mut tools {
             let mut schema = (*t.input_schema).clone();
             slim_schema(&mut schema);
-            crate::lean::lean(&t.name, &mut schema);
+            crate::lean::lean(&t.name, &mut schema, pinned);
             t.input_schema = Arc::new(schema);
+            if pinned && t.name == "devices" {
+                t.description = Some(PINNED_DEVICES.into());
+            }
         }
         tools.extend(self.exposed.1.iter().map(crate::expose::Run::tool));
         Ok(rmcp::model::ListToolsResult {
@@ -3756,7 +3777,7 @@ mod tests {
         let shows = |name: &str| {
             let tool = tools.iter().find(|t| t.name == name).unwrap();
             let mut schema = (*tool.input_schema).clone();
-            crate::lean::lean(name, &mut schema);
+            crate::lean::lean(name, &mut schema, false);
             schema["properties"]
                 .as_object()
                 .unwrap()

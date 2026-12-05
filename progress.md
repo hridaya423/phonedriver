@@ -10239,3 +10239,22 @@ The owner called the yellow Sodium charts old branding. `site/scripts/charts.ts`
 - Through a local server sending GitHub's raw-file CSP header, `jobs-light.svg` in an `<img>` differed from the file render in no pixel. With the `@font-face` rule removed, `speed-light.svg` in Menlo had no overlap.
 
 **Not done.** Safari and Firefox were not run. With today's `speed.json` the chart headline reads 169× (169.96 rounded down, as asked) and the banner 170× (it rounds).
+
+## 2026-12-05: token-efficiency fixes from the 0.2.0 benchmark audit (D1187)
+
+Five fixes from the `v0.2.0` vs 10 November (`cfa37b2`) token-efficiency audit (sum of per-job medians 657,542 -> 1,465,310):
+
+- **Tablet rotation (`crates/android/src/device.rs`).** Store `hello.display` on `AndroidDevice` and compute `user_rotation(display, landscape)` from the panel's natural orientation so `press portrait` / `press landscape` work on landscape-native tablets (`Pixel_Tablet_API_37`).
+- **Slim MCP surface & pinned device (`crates/cli/src/mcp.rs`, `crates/cli/src/lean.rs`, `crates/cli/tests/mcp.rs`).** Cut `INSTRUCTIONS` from 1,095 to 662 chars (716 pinned) and full `tools/list` JSON from 10,733 to 9,820 unpinned / 9,592 pinned (-13% combined per turn). When pinned (`--device` or `PHONEDRIVER_DEVICE`), state the active device in `get_info` and hide `devices.use`/`boot`/`release`. Omit `files` from `list_tools` when unconfigured. Accept `target` as a serde alias for `TypeArgs::into`. Lowered schema and instruction budgets in `crates/cli/tests/mcp.rs`.
+- **Whole-screen `animating` & `@ref` find (`crates/core/src/motion.rs`, `crates/cli/src/daemon/session.rs`, `crates/cli/src/commands/look.rs`, `crates/cli/src/commands/reply_tests.rs`).** Drop frozen motion clusters covering >= 90% of the screen (`SCREEN_SHARE = 0.9`, fixing encoder frame-repeat scatter producing `1280x800 at 0,0`). Support exact `@eN` queries in `Session::find` and return a `snapshot` hint instead of `scroll down --until` when all terms are refs.
+- **Batch `device_line_at` & 20-line `logs` cap (`crates/cli/src/wire.rs`, `crates/cli/src/daemon/actor/ops.rs`, `crates/cli/src/commands/verb_fields.rs`, `crates/cli/tests/logs.rs`, `docs/reference.md`).** Scan full replies from the end (`rposition`) with `<w>x<h>pt · portrait|landscape` matching so multi-step batch replies deduplicate repeated device lines. Lower default app log cap from 40 to 20 lines (`--net` and `shell` remain 40).
+
+**Evidence** (MacBook, combined local tree):
+
+- `cargo fmt --check`: clean (exit 0).
+- `~/.cargo/bin/blaze test -p phonedriver-core`: 71 + 1 passed, 0 failed.
+- `~/.cargo/bin/blaze test -p phonedriver-android`: 102 + 32 passed, 0 failed.
+- `cargo test --locked -p phonedriver-core -p phonedriver-android`: 266 + 33 Android, 489 + 7 core, 0 failed.
+- `cargo test --locked -p phonedriver`: 487 lib + 1,808 `tests/all` passed, 0 failed (88 device-gated ignored). `blaze test -p phonedriver` blocked by blaze E0381 on unchanged `tests/expose.rs:594`.
+
+**Not done.** No live emulator or tablet benchmark run in this session; handed off to the launch benchmarks thread for the nine-job token rerun.
