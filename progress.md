@@ -10189,3 +10189,14 @@ The push of `94fe99da` was the first CI run of the 75 commits made since 3 Decem
 ## 2026-12-05: the Compose growth test runs alone in CI
 
 `replay action` passed on `45c33a5f` (iOS and Android). `ci` failed on macOS and Ubuntu in one test, `compose::tests::groups_out_of_place_are_put_back_in_time_that_grows_with_their_number`, which had passed on `56530edf` an hour before with the same Rust code. It compares the fastest of five runs of 2,500 groups with the fastest of five of 10,000 and wants under eight times. Ubuntu: `23 ms for 2,500, 309 ms for 10,000`, where the other four small runs took 84 to 112 ms; macOS: 18 ms against 957 ms, the others 160 to 302 ms. One small run met a quiet moment among 47 other tests and no large run did. Within a round the ratio was 2.8 to 5.3 on Ubuntu, so the growth is as D899 left it. `.config/nextest.toml` gives the test `threads-required = "num-test-threads"`, so nothing runs beside it. Proven by the CI run of this commit only.
+
+## 2026-12-05: the wordmark on the live and bug pages, and the wall moves a phone that waits for a person
+
+**The wordmark.** The owner's edits to `crates/cli/src/live/page.html` and `crates/cli/src/why/page.html` (the mark and wordmark in the header, the mark as the tab icon) are committed as they were. `node --test` on `live-page`, `live-screen` and `why-page`: 6, 6 and 1 passed. The bug page's template was rendered in headless Chrome and its header looked at; the live page had been captured with it for the site the same morning.
+
+**The wall.** D198 says the phone that needs you is first on the wall. A locked phone (`needs`) was; a phone whose agent called `wait human` was not, because `progressed` set the status and never called `layout`. Seen while retaking the site's captures: the waiting lane stood fourth of four.
+
+- Test first: `a phone whose agent starts waiting for a person is laid out again, once, and said aloud` in `packaging/test/live-page.test.js` runs the page's own `activity` and `progressed`. Before: `actual: [ 'needs', 'Enter the Wi-Fi password', 0 ]` against an expected 1. After: `pass 7, fail 0`.
+- Live, a build with the change on `emulator-5570` (win-pc, API 37) with three lanes, the wait started after all four screens were on the wall. Order before: `5570, +a, +c, +b`. After the wait began: `+c | The phone needs you, 5570, +a, +b`, key 1 on `+c`, and the live region read `The phone needs you: Enter the Wi-Fi password on this phone`. The capture was looked at.
+
+**Not done.** The wall tile still shows the phone's last call under `The phone needs you`, not the agent's words; they show once the phone is focused. A phone that stops waiting keeps its place until the wall is next laid out, as a phone that is unlocked does.

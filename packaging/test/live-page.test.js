@@ -138,3 +138,26 @@ test("a reloaded page whose server comes back between two requests keeps its ses
   await p.run();
   assert.deepStrictEqual([p.connected(), p.elements.nokey.hidden], ["old", true]);
 });
+
+function wall() {
+  const status = page.slice(page.indexOf('const PERSON = "waiting for a person: ";'), page.indexOf("setInterval(() => {", page.indexOf("function activity(p)")));
+  const progress = page.slice(page.indexOf("function progressed(e) {"), page.indexOf("function hoverRow(p, li) {"));
+  const text = () => ({ textContent: "", dataset: {} });
+  const p = { id: "android:emulator-5554+c", running: 1, startedAt: 0, doing: "wait human", progress: "", li: { dataset: { activity: "working" } }, word: text(), on: text(), tick: text(), detail: text() };
+  const context = { calls: new Map([[1, { session: "s", prog: text(), p }]]), question: null, laidOut: 0, said: [], dur: () => "1 s", Date };
+  context.layout = () => context.laidOut++;
+  context.say = (words) => context.said.push(words);
+  vm.runInNewContext(status + progress, context);
+  return { p, context, progressed: (message) => context.progressed({ session: "s", message }) };
+}
+
+test("a phone whose agent starts waiting for a person is laid out again, once, and said aloud", () => {
+  const w = wall();
+  w.progressed("reading the screen");
+  assert.deepStrictEqual([w.p.li.dataset.activity, w.context.laidOut], ["working", 0]);
+  w.progressed("waiting for a person: Enter the Wi-Fi password");
+  assert.deepStrictEqual([w.p.li.dataset.activity, w.p.detail.textContent, w.context.laidOut], ["needs", "Enter the Wi-Fi password", 1]);
+  assert.deepStrictEqual(w.context.said, ["The phone needs you: Enter the Wi-Fi password"]);
+  w.progressed("waiting for a person: Enter the Wi-Fi password");
+  assert.strictEqual(w.context.laidOut, 1);
+});

@@ -1259,9 +1259,11 @@ function action(e) {
 function progressed(e) {
   for (const r of [...calls.values()].reverse()) {
     if (r.session === e.session) {
+      const waited = r.p.li.dataset.activity === "needs";
       r.prog.textContent = e.message;
       r.p.progress = e.message;
       activity(r.p);
+      if (!waited && r.p.li.dataset.activity === "needs") { layout(); say("The phone needs you: " + r.p.detail.textContent); }
       return;
     }
   }
