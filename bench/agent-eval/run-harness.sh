@@ -9,7 +9,7 @@ tasks=$here/tasks.yaml
 mkdir -p "$out"; out=$(cd "$out" && pwd)
 bench() { "$PHONEDRIVER_BENCH" eval "$@"; }
 dev=android:$serial
-pkill -f "mobilecli[^ ]* daemon start" 2>/dev/null
+[ "$harness" != mobile-mcp ] || pkill -f "mobilecli[^ ]* daemon start" 2>/dev/null
 adb -s $serial shell "pkill -f mobilecli" >/dev/null 2>&1; sleep 10
 id=$harness-$task
 home=$(mktemp -d); workdir=$(mktemp -d)
@@ -48,8 +48,10 @@ pid=$!
 ( sleep 600; kill "$pid" 2>/dev/null ) &
 wd=$!
 wait "$pid" 2>/dev/null
-pkill -f "mobile-mcp@$MOBILE_MCP_VERSION" 2>/dev/null
-pkill -f "mobilecli[^ ]* daemon start" 2>/dev/null
+if [ "$harness" = mobile-mcp ]; then
+  pkill -f "mobile-mcp@$MOBILE_MCP_VERSION" 2>/dev/null
+  pkill -f "mobilecli[^ ]* daemon start" 2>/dev/null
+fi
 adb -s $serial shell "pkill -f mobilecli" >/dev/null 2>&1
 kill "$wd" 2>/dev/null
 wall=$(( $(date +%s) - start ))

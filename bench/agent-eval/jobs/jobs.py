@@ -423,7 +423,7 @@ def seed(task):
                 insert_contact(name, number)
                 emu("sms", "send", number, f"Hi from {name.split()[0]}, message {i + 1}")
     elif task == "photos-crop":
-        path = "/tmp/jobs-harbor.png"
+        path = f"/tmp/jobs-harbor-{os.environ['SERIAL']}.png"
         open(path, "wb").write(png(1200, 800))
         adb("push", path, "/sdcard/Pictures/jobs-harbor.png")
         sh("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/jobs-harbor.png")
