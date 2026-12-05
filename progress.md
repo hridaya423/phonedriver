@@ -10204,3 +10204,21 @@ The push of `94fe99da` was the first CI run of the 75 commits made since 3 Decem
 ## 2026-12-05: the live page's tab icon and the test that the page fetches nothing
 
 `ci` failed on `b6f2c053` in the test job on all three systems: `live::the_page_is_served_at_its_own_address_with_nothing_in_it_that_is_fetched` panicked with `the page holds <link`. The wordmark commit added `<link rel="icon" href="data:…">` to the page, and the test allowed no `<link>`. I had run the page's node tests and searched for tests that named the old header, and not this Rust test. The icon is a `data:` address, so nothing is fetched and D168 holds; the test now requires every `<link>` to have a `data:` address (D168 amended). On win-pc: `cargo test --locked -p phonedriver --test all live::` gave `22 passed; 0 failed`, and `cargo fmt --check` is clean.
+
+## 2026-12-05: a screenshot's barrier is written at once (D1185), and the speed benchmark rerun on 0.2.0
+
+**The regression.** The speed benchmark on 0.2.0 (main `5ccedf1d`, win-pc, `emulator-5554`) gave a screenshot 19.4 ms, where 0.1.1 had 9.1 ms. Five releases in one sitting, 20 screenshots each (`diag_taps.py`): 0.1.1 5.3 ms, 0.1.4 8.3, 0.1.5 15.1, 0.1.8 13.2, 0.2.0 12.0. It came with D74 in 0.1.5. Host-side timing of one screenshot: 1 to 3 ms to ask, 9 to 14 ms for the barrier to come back, 3 to 6 ms for the PNG. The agent's frame writer looked for a barrier only between its 10 ms waits on the encoder, which took 10.5 to 19.6 ms each.
+
+**The fix.** `Video.requestBarrier` writes the barrier itself when the frame writer is not writing, no earlier barrier is held and the encoder is not behind. `android-agent/src/dev/phonedriver/agent/Video.java`, `Lane.java`; `docs/protocol.md` and D74's note updated.
+
+**Evidence.**
+
+- `bash android-agent/test.sh`: `ok ControllerSlotTest`, `ok: 3788 patches rebuilt`.
+- win-pc, release build of this commit's source (the tree checked against the sync's hashes, no timing probe left in it), `fresh_shots.py` twice: `{"taps": 10, "right_after_a_settled_tap": 10, "600ms_after_an_unsettled_tap": 10}` both times, the daemon's stderr empty after its start line.
+- `run_speed.py --only "=screenshot"` with that build, 12:37 UTC: `| screenshot | phonedriver | 50 | 5.2 | 8.1 |`, adb 229.5 ms, `| screenshot | 44.3x | 35.9 to 50.5 | 52.6x | 41.6 to 59.1 |`.
+
+**What went wrong on the way.** The first build of the fix waited for the writer's lock, and one tap in about 60 answered that the connection dropped; the cause was not found, and the build that only takes a free lock did not show it in 40 taps. A second gap was found by reading the diff: a barrier could have been written beside the next encoder's stream header; the writer now ends under the same lock. An earlier claim of mine, that `TreeCache.silently()`'s 250 ms sleep made tap-then-what-changed slower, was wrong: a fix built on it changed nothing and was reverted.
+
+**The speed run.** `docs/bench/speed.md`, "The current run (2026-12-05)": list read 8.3 ms against adb's 2,047.4 ms (247.0x, interval 204.5 to 268.2, headline 204x; was 170x), Settings 73.5x (headline 65x), typing 28.7x, screenshot 44.3x (headline 35x), cold start 2.3x. One pass for every row but the screenshot. `bench/speed/stats.py` now rounds a lower-bound headline down, so a headline never says more than its interval.
+
+**Not done.** Tap, then what changed is about 50 ms slower than in 0.1.8 (582 ms against 525 ms side by side) and the cause was not found; the owner parked it. No test fails without the fix (the frame writer needs a `MediaCodec`). No physical phone and no API 26 run. The tree rows had no second pass.

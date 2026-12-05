@@ -38,6 +38,8 @@ final class Lane {
     volatile Control control;
     volatile boolean syncRequested;
     final ConcurrentLinkedQueue<long[]> barriers = new ConcurrentLinkedQueue<>();
+    /** The stream whose frame writer is running on this lane, or null between two encoders. */
+    volatile Video pumping;
     volatile long videoLagUs;
     volatile boolean videoTimed;
     volatile boolean fullSize;

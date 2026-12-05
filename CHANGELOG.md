@@ -4,8 +4,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ## 0.2.0
 
-Released 4 December 2026.
+Released 5 December 2026.
 
+- **A screenshot on Android no longer waits for the helper's next look at the video stream** (D1185): since 0.1.5 a screenshot of a still screen was held 10 to 20 ms on an emulator. On the speed benchmark it now takes 5.2 ms against 19.4 ms before, 44x faster than `adb exec-out screencap` (`docs/bench/speed.md`). It still shows the screen after the action it follows.
 - **Only your live page answers a held tap, takes a phone over or resumes from the page** (D1160): each daemon makes a token when it starts and writes it to `human.token` in its home, readable by your account only; `phonedriver live` presents it. A client without it sees a question but not its id, so it cannot answer `allow`, and its `takeover`, `person` and page `resume` are refused, whatever it calls itself; an SDK can no longer take a phone over. With no page open, a question ends as `nobody` at once. The limit: a process of your own account can read the file, so the token stops what reaches the daemon by the protocol alone. `autonomous: true` and `phonedriver resume` from a command line stay the agent's word that you agreed (D27, D255).
 - **One reading decides what in a call is secret, and a method the trace does not know keeps no text** (D1161): masking, the check before a secret moves to another connection, and the trace all use it, so a secret in a nested step or given by `secret_env` is masked everywhere. The daemon remembers at most 256 secrets, the least lately used forgotten first.
 - **A connection that does not say it is encrypted counts as unencrypted** (D1162): plain `adb tcpip` to another computer, a phone found as `._adb._tcp`, and every device of an adb server on another computer are unencrypted, so a secret is not carried onto them from a cable. USB, emulators, a loopback tunnel and wireless debugging's TLS name are not.

@@ -1096,7 +1096,7 @@ Of the fifteen screenshots after, eight are byte-identical to the one taken two 
 
 **Reopen if.** A phone's hardware encoder stamps frames on another clock; a screenshot is again seen older than the reply before it.
 
-**Next, not built.** Two changes would give an emulator back the fast screenshot, and neither could be measured: win-pc restarted during the session and its disk stayed saturated afterwards. (1) The phone's own screen on a software encoder takes the same lighter stream as a hidden display; a spike build of it was made and not run. An emulator's recording would then be 822x1846 at 15 frames a second, which is about the rate the software encoder reached at full size anyway. (2) A barrier asked of an encoder that keeps up is written by the control thread at once, under a lock shared with the frame writer, and not at the frame writer's next 10 ms poll.
+**Next, not built.** Two changes would give an emulator back the fast screenshot, and neither could be measured: win-pc restarted during the session and its disk stayed saturated afterwards. (1) The phone's own screen on a software encoder takes the same lighter stream as a hidden display; a spike build of it was made and not run. An emulator's recording would then be 822x1846 at 15 frames a second, which is about the rate the software encoder reached at full size anyway. (2) A barrier asked of an encoder that keeps up is written by the control thread at once, under a lock shared with the frame writer, and not at the frame writer's next 10 ms poll. Built on 2026-12-05 as D1185.
 
 
 ## D75. `init` adds the server to every agent on the machine and then runs the doctor checks
@@ -11442,3 +11442,23 @@ A per-call `same` in the Android agent's tree cache was tried on this branch and
 **Evidence.** Mac mini, Xcode 27, iOS 26.5 Simulator, 2026-12-05, load average 8 to 25 at the start of each run. The gap: three clones, the file absent when `simctl clone` returned 3 of 3 and present 65, 65 and 70 ms later. Before, with the build of `1c0ef6e2`: `fork "Bench iPhone 17" -n 2` failed with `simctl bootstatus exited with exit status: 148: Invalid device` (1 of 1; 10 of 12 on 2026-12-04, where an `xcrun` trace shows that copy's `bootstatus` without `--set`). After: `fork -n 2` 4 of 4 (40.6 to 55.7 s) and `fork -n 4` 1 of 1 (89.6 s), `fork rm --all` left no folder in `sims` each time, and `snapshot` on a copy read its home screen.
 
 **Limits.** The longest gap seen is 70 ms; 10 s is a bound that was chosen, not measured. Why D191's and D200's runs passed is not known: only the last copy races, and it won 2 of 12 on 2026-12-04. Booting copies is heavy on a busy Mac: two took the mini's load average from about 20 to 165 and four to 780 for a minute. Not run on a quiet machine.
+
+## D1185. A barrier the encoder need not be waited for is written by the thread that was asked (2026-12-05, amends D74)
+
+**Problem.** A screenshot of a still screen took 12 to 15 ms in the daemon from 0.1.5 on, where 0.1.4 took 8.3 ms and 0.1.1 5.3 ms (one sitting, 20 screenshots each, API 37 emulator). D74 foresaw it in its Limits and left it as "Next, not built".
+
+**Found.** The host's time for one screenshot, split: 1 to 3 ms to ask for the barrier, 9 to 14 ms until the barrier came back through the video stream, 3 to 6 ms to encode the PNG. The agent's frame writer looks at the list of barriers only between its waits on the encoder. Each wait asks for 10 ms and took 10.5 to 19.6 ms on the emulator, so a barrier that nothing had to be waited for was held 1.4 to 19.5 ms.
+
+**Choice.** `Video.requestBarrier` writes the barrier itself when three things hold: the frame writer is not writing at that moment, no earlier barrier is still held, and the encoder is not behind the screen by D74's rule. Otherwise the barrier joins the list and the frame writer writes it as before. Every write to the video socket after the stream's header, and the moment a stream's writer ends, are under one lock, so a barrier never lands inside a frame or beside the header of the next encoder. The asked thread takes that lock only if it is free: it never waits for a frame being written, because the host gives the agent 1.5 s to answer (D656).
+
+**Rejected.** A shorter wait on the encoder: it trades the delay for a busier loop on every phone and still leaves half the wait. Waking the frame writer from the asked thread: `dequeueOutputBuffer` cannot be interrupted. Waiting for the lock: the first build did, and one tap in about 60 lost the device (see Evidence).
+
+**Evidence.** API 37 emulator on win-pc (`Pixel_API_37`, 1080x2424, software rendering), release builds.
+
+- The barrier's wait in the host fell from 9 to 14 ms to 0.00 ms (20 of 20).
+- 20 screenshots of a still screen, p50 in the daemon, the unfixed and the fixed build alternating: 12.5 and 12.9 ms before, 6.0 and 8.6 ms after.
+- The speed benchmark's screenshot row with the build of this commit: 5.2 ms p50 and 8.1 ms p95 over 50, against adb's 229.5 ms (44.3x, interval 35.9 to 50.5), where the build of main `5ccedf1d` had 19.4 ms and 27.8 ms two hours earlier (`docs/bench/speed.md`). Host load around the row averaged 16% and 18%.
+- A screenshot still shows the screen after the action. `fresh_shots.py`: ten taps that change the tab, a screenshot right after a settled tap and one 600 ms after an unsettled tap, each compared with the screenshots before the tap and 2 s later. The first build (which waited for the lock): 10 of 10 and 10 of 10 in six rounds, and in one earlier round a tap answered that the connection dropped. The build of this commit: 10 of 10 and 10 of 10 in two rounds, and nothing on the daemon's stderr but the line that it started the agent.
+- `bash android-agent/test.sh`: `ok ControllerSlotTest`, `ok: 3788 patches rebuilt`.
+
+**Limits.** No test fails without the change: the frame writer needs a `MediaCodec`, which the agent's plain-Java tests do not have, so the proof is the emulator's. One emulator with a software encoder; no physical phone and no API 26 run. The cause of the one lost connection was not found; not waiting for the lock is a guess at it, and it was not seen again in the 40 taps of those two rounds. A screenshot asked for while a frame is being written still waits for the frame writer's next look, as before. An encoder that was on time at its last frame and then stalls is not waited for, as in D74.
