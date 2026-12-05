@@ -10222,3 +10222,20 @@ The push of `94fe99da` was the first CI run of the 75 commits made since 3 Decem
 **The speed run.** `docs/bench/speed.md`, "The current run (2026-12-05)": list read 8.3 ms against adb's 2,047.4 ms (247.0x, interval 204.5 to 268.2, headline 204x; was 170x), Settings 73.5x (headline 65x), typing 28.7x, screenshot 44.3x (headline 35x), cold start 2.3x. One pass for every row but the screenshot. `bench/speed/stats.py` now rounds a lower-bound headline down, so a headline never says more than its interval.
 
 **Not done.** Tap, then what changed is about 50 ms slower than in 0.1.8 (582 ms against 525 ms side by side) and the cause was not found; the owner parked it. No test fails without the fix (the frame writer needs a `MediaCodec`). No physical phone and no API 26 run. The tree rows had no second pass.
+
+## 2026-12-05: the README and bench charts redrawn in the site's identity (D1186)
+
+The owner called the yellow Sodium charts old branding. `site/scripts/charts.ts` now draws all of them from `docs/bench/speed.json`, `jobs.json` and `tokens.json`; `cd site && npm run charts` is the one command.
+
+- **Changed.** `hero-*.svg`, `speed-*.svg`, `jobs-*.svg`, `tokens-*.svg` in `.github/assets` (same names, so the four READMEs and `docs/bench/speed.md` did not move). `docs/bench/tokens.md` and `jobs.md` now use `<picture>` with the dark file; `speed.md`'s alt is the chart's own label (it said "log scale"). `site/lib/bench.ts` takes the newest `same_device_*` key and its date, and picks each tool's entry by the tokens `totals` gives; it imports `./site.ts` so Node can load it, which needed `allowImportingTsExtensions`. `design/brand.md` lost its Sodium section and gained Charts; `NOTICE` names JetBrains Mono, which the banner already carried.
+- **Removed.** `design/build/build.py`, `quiet.py`, `tokens_chart.py`, `marksheet.py`; `loop-light.svg`, `loop-dark.svg`, `hero-social.png`, `tokens-light.png`, `design/mark-options.png` (nothing referenced them).
+- **Left.** `design/build/sodium.py`, `fonts/` and the `demo_*` scripts: the demo compositor imports them. The README alt texts and number text: they change with the next benchmark run.
+
+**Evidence** (MacBook, Node 26.7, headless Chrome):
+
+- `npm run charts` twice: the eight files' SHA-1 sums and `git status --short` were the same after the second run.
+- `npm run typecheck`: clean. `pnpm build` then `npm run check`: `problems 0`; `/benchmarks/` still prints `10 November 2026` and `657,542`.
+- Every chart rendered at 1280 and 830 px, light and dark, and looked at. First pass: the jobs chart's "Runs passed" ran into "Time", and the tokens chart had no foot; both fixed and looked at again.
+- Through a local server sending GitHub's raw-file CSP header, `jobs-light.svg` in an `<img>` differed from the file render in no pixel. With the `@font-face` rule removed, `speed-light.svg` in Menlo had no overlap.
+
+**Not done.** Safari and Firefox were not run. With today's `speed.json` the chart headline reads 169× (169.96 rounded down, as asked) and the banner 170× (it rounds).

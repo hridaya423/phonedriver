@@ -11462,3 +11462,17 @@ A per-call `same` in the Android agent's tree cache was tried on this branch and
 - `bash android-agent/test.sh`: `ok ControllerSlotTest`, `ok: 3788 patches rebuilt`.
 
 **Limits.** No test fails without the change: the frame writer needs a `MediaCodec`, which the agent's plain-Java tests do not have, so the proof is the emulator's. One emulator with a software encoder; no physical phone and no API 26 run. The cause of the one lost connection was not found; not waiting for the lock is a guess at it, and it was not seen again in the 40 taps of those two rounds. A screenshot asked for while a frame is being written still waits for the frame writer's next look, as before. An encoder that was on time at its last frame and then stalls is not waited for, as in D74.
+
+## D1186. The README charts are drawn in the site's identity by one script, from the data files (2026-12-05, amends D36)
+
+**Choice.** `site/scripts/charts.ts` (`cd site && npm run charts`) writes `.github/assets/hero-*.svg`, `speed-*.svg`, `jobs-*.svg` and `tokens-*.svg`, light and dark. They are the benchmarks page's figures set for a README: paper or ink ground, JetBrains Mono, phonedriver's bar in orange, every other bar in the site's grey, one orange number in the headline. `design/brand.md` has the rules. The numbers come through `site/lib/bench.ts`, which now reads the newest `same_device_*` key of `jobs.json` and takes its date from the key. The Sodium builder (`design/build/build.py`, `quiet.py`, `tokens_chart.py`, `marksheet.py`) and what only it made (`loop-*.svg`, `hero-social.png`, `tokens-light.png`, `design/mark-options.png`) are removed.
+
+**Why.** The owner: "this is our old branding, dont use it anywhere, replace everything with new branding which is on the site." D36 said the README assets should move in one pass when rebuilt. A second reader of `jobs.json` would have had to be kept in step with the site's.
+
+**Rejected.** Text as outlines, as the Sodium charts had: it needs a font parser the site does not have, and the banner already carries its font inside the file. A log axis for the speed chart, as before: the site draws each operation to its own scale and says so, and one picture should not use two rules. Colouring every gain orange, as the page's table does: seven rows of two would leave no winning number.
+
+**Evidence.** Each file rendered in headless Chrome at 1280 and at 830 px, light and dark, and looked at. Served with GitHub's raw-file header (`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`) and shown in an `<img>`, `jobs-light.svg` is pixel for pixel the same as from a file. With the font taken out, the system monospace keeps every column clear of the next. Two runs of the command give the same bytes.
+
+**Limits.** Seen in Chrome only; Safari and Firefox were not run, and there the system monospace is what shows if the font is refused. The headline is the largest `headline_adb` rounded down, so with today's `speed.json` (169.96) it reads 169× above a row that reads 170×, and the banner, which rounds, says 170×. "Claude Sonnet 5.5" and "one Android emulator" in the jobs chart are words in the script, as they are on the page; `jobs.json` does not name the model. `design/build/sodium.py` and `design/build/fonts/` stay: the demo compositor imports them, and the demo recording still wears that palette.
+
+**Reopen if.** A chart must be read where an embedded font is refused and the fallback is not good enough: then draw outlines. Or the demo is recorded again: then `sodium.py` can go.

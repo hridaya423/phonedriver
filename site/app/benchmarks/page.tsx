@@ -603,7 +603,7 @@ export default function Benchmarks() {
                 <a href="/benchmarks/data/jobs.json">jobs.json</a>: every agent run of the nine jobs, with its pass, tokens, tool calls and wall time.
               </li>
               <li>
-                <a href="/benchmarks/data/speed-samples.csv">speed-samples.csv</a> and <a href="/benchmarks/data/speed-samples-second-pass.csv">second-pass samples</a>:
+                <a href="/benchmarks/data/speed-samples.csv">speed-samples.csv</a> and <a href="/benchmarks/data/speed-samples-screenshot-pass.csv">the screenshot row&apos;s second pass</a>:
                 every timed sample.
               </li>
               <li>

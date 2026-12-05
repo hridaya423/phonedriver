@@ -48,7 +48,12 @@ Round 1 (below): one run per harness per task, round 2 (`## Round 2`, medians): 
 | phone-harness | 3/3 | 337,059 | 31 | 366 | 0.193 |
 | adb | 2/3 | 240,389 | 22 | 163 | 0.163 |
 
-![Tokens per task](../../.github/assets/tokens-light.png)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../.github/assets/tokens-dark.svg">
+    <img alt="Tokens per task, round 3, phonedriver against phone-harness. The numbers are in the Round 3 table below." src="../../.github/assets/tokens-light.svg" width="100%">
+  </picture>
+</p>
 
 Raw stream-json logs, results and discarded runs: `/private/tmp/claude-501/-Users-hridyaagrawal-Honey-phone-use/4cb1136a-fafb-4ccd-b147-78d0e944ff9f/scratchpad/tokens/` (session scratch, not in the repo). `docs/bench/tokens.json` holds the table's data.
 
