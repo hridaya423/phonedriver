@@ -4,7 +4,7 @@
 
 **phonedriver is an open-source MCP server and CLI that lets AI agents like Claude Code, Codex and Cursor see and control Android and iOS phones.** It shows a screen as numbered text, every tap, type or swipe returns only the lines that changed, and it asks you before it taps Pay.
 
-- **6.9x fewer tokens than mobile-mcp** on nine real phone jobs, with 27 of 27 runs passed.
+- **2.7x fewer tokens than mobile-mcp** on nine real phone jobs, with 26 of 27 runs passed.
 - **204x faster than adb** at reading a screen (8.3 ms against 2,047.4 ms).
 - **Asks before it pays.** A tap on Pay, Buy now or Place order is held until you approve it.
 - **No telemetry.** No app to install on an Android phone.
@@ -63,13 +63,14 @@ ok tapped @e24 "Dark theme"
 
 ## Benchmarks
 
-Nine jobs that only a phone can do, Claude Sonnet 5.5, one Android emulator, 10 November 2026. A script checked the phone's own data afterwards.
+Nine jobs that only a phone can do, Claude Sonnet 5.5, three instances of one Android emulator, 5 December 2026. A script checked the phone's own data afterwards.
 
 | Tool | Runs passed | Tokens | Time |
 |---|---|---|---|
-| **phonedriver** | **27 of 27** | **657,542** | **5.1 min** |
-| phone-harness 0.3.3 | 14 of 18 | 1,127,495 | 22.7 min |
-| mobile-mcp 1.0.16 | 17 of 18 | 4,567,200 | 8.7 min |
+| **phonedriver 0.2.0** | **26 of 27** | **1,226,236** | **7.3 min** |
+| mobile-mcp 1.0.21 | 18 of 18 | 3,328,365 | 11.5 min |
+
+On 10 November 2026, with phonedriver 0.1.0 and mobile-mcp 1.0.16, the ratio was 6.9x. phone-harness was not run again: that day phone-harness 0.3.3 passed 14 of 18 runs with 1,127,495 tokens, where phonedriver 0.1.0 used 657,542.
 
 Speed against plain adb, median of 50 runs on an Android 17 emulator, phonedriver 0.2.0, 5 December 2026:
 

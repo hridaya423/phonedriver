@@ -14,7 +14,7 @@ phonedriver is an open-source MCP server and CLI that lets AI agents like Claude
 | Screenshot (p50) | 5.2 ms, waiting for a frame newer than the request (D74, D1185) | 229.5 ms (at least 35x slower) | 272.4 ms (at least 41x slower) | not measured |
 | Type 100 characters (p50) | 106.0 ms | 3,040.4 ms (29x slower) | 3,202.2 ms (30x slower) | not measured |
 | Tap and see what changed (p50) | 573.5 ms | 2,234.4 ms (3.9x slower; tap, dump and diff in the caller) | not supported | not measured |
-| Nine phone jobs, 2026-11-10 (passed; tokens, sum of job medians) | 27 of 27; 657,542 | the two jobs it can do: 4 of 4; 203,751 | 14 of 18; 1,127,495 | 17 of 18; 4,567,200 |
+| Nine phone jobs, 2026-12-05 (passed; tokens, sum of job medians) | 26 of 27; 1,226,236 | the two jobs it can do: 4 of 4; 200,377 | not run again; on 2026-11-10: 14 of 18; 1,127,495, where phonedriver 0.1.0 used 657,542 | 18 of 18; 3,328,365 |
 | Approval before a tap that spends money | Yes (the approval guard, D27) | No | Not checked | Not checked |
 | Shell on the device | Yes (`shell`, D21) | Yes (`adb shell`) | Not checked | Not documented in the sources read |
 | Unicode typing | Yes (mixed-script text typed in 113.8 ms) | No (`input text` raises on non-ASCII) | No | Not checked |
@@ -28,7 +28,7 @@ phonedriver is faster than adb and phone-harness on every operation measured. Ag
 
 ## Tokens
 
-Nine jobs that only a phone can do, on one Android emulator on 2026-11-10, `claude -p` with `claude-sonnet-5-5`, each run passed or failed from the phone's own data: phonedriver passed 27 of 27 runs (three passes) with 657,542 tokens, the sum of the nine job medians; mobile-mcp 17 of 18 (two passes) with 4,567,200, 6.9x as many; phone-harness 14 of 18 with 1,127,495. adb was run only on the two jobs that allow a shell route and passed both twice. Details: [`bench/jobs.md`](bench/jobs.md), data in [`bench/jobs.json`](bench/jobs.json).
+Nine jobs that only a phone can do, on three instances of one Android emulator image on 2026-12-05, `claude -p` with `claude-sonnet-5-5`, each run passed or failed from the phone's own data: phonedriver 0.2.0 passed 26 of 27 runs (three passes) with 1,226,236 tokens, the sum of the nine job medians; mobile-mcp 1.0.21 passed 18 of 18 (two passes) with 3,328,365, 2.7x as many. adb was run only on the two jobs that allow a shell route and passed both twice. On 2026-11-10 the ratio was 6.9x (phonedriver 0.1.0 with 657,542 tokens, mobile-mcp 1.0.16 with 4,567,200), and phone-harness 0.3.3, not run again since, passed 14 of 18 with 1,127,495. Details: [`bench/jobs.md`](bench/jobs.md), data in [`bench/jobs.json`](bench/jobs.json).
 
 An earlier, smaller run: three tasks (set an alarm, read a birth date on Wikipedia, submit a web form), `claude -p` with `claude-sonnet-5-5`, a tablet emulator, each task passed or failed from device state. phonedriver used 218,357 tokens (sum of per-task medians) against 330,375 for phone-harness, 34% fewer. Both passed every run. On `wiki-birthdate` phonedriver used more (57,753 against 53,403). Raw adb finished one task in two calls with a shell intent and failed the web form, which has no accessibility nodes. mobile-mcp failed every run because its on-device server did not start in this setup, so its totals say nothing about its design. Runs are single samples per cell. Details: [`bench/tokens.md`](bench/tokens.md), data in [`bench/tokens.json`](bench/tokens.json).
 

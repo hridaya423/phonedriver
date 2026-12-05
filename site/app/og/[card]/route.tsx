@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ImageResponse } from "next/og";
-import { VERSIONS, board, op, ratio, short, type Harness } from "@/lib/bench";
+import { VERSIONS, board, op, ratio, short } from "@/lib/bench";
 import { WIDTH, wordPath } from "@/lib/brand";
 import { lockupSvg, lockupWidth } from "@/lib/chauffeur";
 import { POSTS, page } from "@/lib/content";
@@ -16,7 +16,7 @@ const FEWER = (() => {
 })();
 const BARS = (() => {
   const b = board();
-  const rows = (["phonedriver", "phone-harness", "mobile-mcp"] as Harness[]).map((h) => ({ h, tokens: b.total(h).tokens }));
+  const rows = b.nine.map((h) => ({ h, tokens: b.total(h).tokens }));
   const max = Math.max(...rows.map((r) => r.tokens));
   return rows.map((r) => ({ ...r, f: r.tokens / max }));
 })();
@@ -25,7 +25,7 @@ const faster = (id: string, than: "adb" | "phone_harness" = "adb") => ratio(op(i
 const CARDS: Record<string, [string, string]> = {
   default: ["Give your AI agent a phone", "Android and iOS. MCP and CLI. It reads the screen as text and asks before it pays."],
   docs: ["phonedriver docs", "Install, connect your agent, drive a device, keep it from spending your money."],
-  benchmarks: [`${FEWER} fewer tokens on real phone jobs`, `Nine jobs, three MCP servers, one emulator. And ${faster("tree_list")} faster than adb at reading a screen.`],
+  benchmarks: [`${FEWER} fewer tokens on real phone jobs`, `Nine jobs, two MCP servers, one emulator image. And ${faster("tree_list")} faster than adb at reading a screen.`],
   "compare-adb": ["phonedriver vs adb", `${faster("tree_list")} faster screen reads, ${faster("screenshot")} faster screenshots. The bare tap is close.`],
   "compare-mobile-mcp": ["phonedriver vs mobile-mcp", `Two MCP servers for phones. ${FEWER} fewer tokens on nine real phone jobs.`],
   "compare-mobile-mcp-alternatives": ["mobile-mcp alternatives", "Seven tools that let an AI agent use a phone, and what each is for."],
@@ -84,7 +84,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ card: stri
                   </div>
                 </div>
               ))}
-              <div style={{ display: "flex", fontSize: 18, color: "#6b675e", letterSpacing: -0.3 }}>Tokens, Claude Sonnet 5.5, one emulator</div>
+              <div style={{ display: "flex", fontSize: 18, color: "#6b675e", letterSpacing: -0.3 }}>Tokens, Claude Sonnet 5.5, one emulator image</div>
             </div>
           </div>
         ) : (

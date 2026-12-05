@@ -64,13 +64,6 @@ phonedriver is the final binary (`126db3e`), runs `p4` and `p5`. phone-harness 0
 
 ### Totals (sum of per-job medians)
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../../.github/assets/jobs-dark.svg">
-    <img alt="Real phone jobs: tokens, tool calls, runs passed and time for each tool in the newest same-device run" src="../../.github/assets/jobs-light.svg" width="100%">
-  </picture>
-</p>
-
 | Harness | Passed | Tokens | Tool calls | Wall s |
 |---|---|---|---|---|
 | phonedriver | 18/18 | 977,780 | 123.5 | 466.5 |
@@ -226,8 +219,139 @@ What was thrown away, and why:
 
 - The first phone-harness run met Android's one-time taskbar tutorial after a cold boot. The tutorial was cleared and the pass started again.
 
-The discarded files are kept outside the repository. Claims outside this file say "6.9x" and name 10 November. The chart and `totals` in `jobs.json` are this section's numbers; the 7 November totals are kept as `totals_2026_11_07`.
+The discarded files are kept outside the repository. Until 5 December 2026 claims outside this file said "6.9x" and named 10 November; they now give the run of 5 December below. This section's totals are kept in `jobs.json` as `totals_2026_11_10`, and the 7 November totals as `totals_2026_11_07`.
 
 ### Notes for the site
 
 The site's blog text now says a field that refuses `set_text` is selected with Ctrl+A and pasted over, which is what `TextInput.java` and `Input.java` do. The results are on the benchmarks page and in blog post 4.
+
+## phonedriver 0.2.0 and mobile-mcp 1.0.21 on the same emulator image, same day (2026-12-05)
+
+Why: the 6.9x of 10 November was measured on a 0.1.0 build against mobile-mcp 1.0.16. Both tools have changed since. These are the same nine jobs, the same checks and the same model name, run on the day 0.2.0 was released.
+
+Result: mobile-mcp used 2.7x the tokens of phonedriver. On 10 November it was 6.9x. The ratio fell from both sides: phonedriver used 86% more tokens than on 10 November (1,226,236 against 657,542) and mobile-mcp used 27% fewer (3,328,365 against 4,567,200). phonedriver failed one run of 27. mobile-mcp passed all 18 and made fewer tool calls (110.5 against 145).
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../.github/assets/jobs-dark.svg">
+    <img alt="On 9 real phone jobs on three instances of one Android emulator, 5 December 2026, with Claude Sonnet 5.5, mobile-mcp used 2.7 times the tokens of phonedriver. phonedriver: 1,226,236 tokens, 145 tool calls, 26 of 27 runs passed, 7.3 min; mobile-mcp: 3,328,365 tokens, 110.5 tool calls, 18 of 18 runs passed, 11.5 min. Sums of per-job medians." src="../../.github/assets/jobs-light.svg" width="100%">
+  </picture>
+</p>
+
+Setup: `claude -p` on the subscription, `claude-sonnet-5-5`, `ANTHROPIC_API_KEY` unset. phonedriver build `024f6dd2` (0.2.0 with the fixes of D1187), three passes (`p21` to `p23`). mobile-mcp 1.0.21 (its helper `mobilecli` 1.0.25), two passes (`m7`, `m8`), with adb allowed on the two mixed jobs. adb on the two mixed jobs, two passes (`a5`, `a6`). phone-harness was not run: its last numbers are 10 November's, in the section above. Raw runs: `docs/bench/jobs.json`, `same_device_2026_12_05`.
+
+What differs from 10 November:
+
+- Claude Code 2.1.336, was 2.1.319. The model name is the same. The first request of a run carries 7,564 tokens with phonedriver (5,499 on 10 November) and 16,647 with mobile-mcp (14,684): about 2,000 more for each tool, sent again on every turn. Claude Code's own prompt and each tool's list both changed, and the two are not separated here.
+- The agent and the tools ran on a MacBook, not on the Mac mini. Wall times are not compared across the two dates.
+- Three read-only instances of the AVD `Pixel_Tablet_API_37` ran side by side on one Windows host, one agent to an instance. On 10 November there was one emulator and one agent at a time. mobile-mcp and adb ran on `emulator-5558`. phonedriver ran `p22` and `p23` on `emulator-5564`, and `p21` on `emulator-5560` for four jobs and on `emulator-5564` for five. Every instance starts from the same stored state with the flags of 10 November plus `-read-only`.
+- The emulator reads the same system image from a copy on an SSD. The guest reports 6 processors although the flags ask for 8.
+- mobile-mcp is 1.0.21 with `mobilecli` 1.0.25 (was 1.0.16 with 1.0.22). `mobilecli` 1.0.25 keeps a daemon on the host, and the harness stops it before and after each mobile-mcp run.
+- phonedriver's MCP server also gets `PHONEDRIVER_ALLOW_DEVICES` set to its own instance, so it cannot touch another one.
+- adb's own runs go through the private adb server that mobile-mcp uses, which lists one device.
+- The log-code seed waits for the logged code before it presses Home.
+- The testbed app is built from the 0.2.0 tree.
+
+Load: when each pass started, the Windows host ran no compiler (`rustc` count 0) and the guest's 1-minute load was between 0.2 and 2.9. Another build ran on the host on and off from the end of `m8` and `p23` through the two adb passes (`rustc` count 1 to 2 when each ended, 0 when each started). The guest's 1-minute load was 3.5 at the end of `p22`, and its 5-minute load 4.4 at the end of `p23`.
+
+### Totals (2026-12-05)
+
+| | Passed | Tokens (sum of job medians) | Tool calls | Wall s |
+|---|---|---|---|---|
+| phonedriver 0.2.0 `024f6dd2` | 26/27 | 1,226,236 | 145 | 440 |
+| mobile-mcp 1.0.21 | 18/18 | 3,328,365 | 110.5 | 689 |
+| adb (2 jobs) | 4/4 | 200,377 | 13.5 | 45 |
+
+mobile-mcp used 2.7x the tokens of phonedriver. It made fewer calls and each carried more: 30,121 tokens a call against 8,457.
+
+| Job | phonedriver passed | phonedriver tokens | phonedriver calls | mobile-mcp passed | mobile-mcp tokens | mobile-mcp calls | Ratio |
+|---|---|---|---|---|---|---|---|
+| qa-signup | 2/3 | 471,678 | 49 | 2/2 | 755,238 | 19.5 | 1.6x |
+| qa-shop | 3/3 | 103,876 | 31 | 2/2 | 530,054 | 15.5 | 5.1x |
+| relay-code | 3/3 | 72,998 | 7 | 2/2 | 320,344 | 12 | 4.4x |
+| chrome-prefs | 3/3 | 101,380 | 10 | 2/2 | 341,094 | 12 | 3.4x |
+| clock-settings | 3/3 | 110,002 | 11 | 2/2 | 303,100 | 11 | 2.8x |
+| messages-pin-archive | 3/3 | 60,302 | 6 | 2/2 | 205,034 | 8 | 3.4x |
+| photos-crop | 3/3 | 168,674 | 18 | 2/2 | 389,232 | 11.5 | 2.3x |
+| wakelock-restrict | 3/3 | 74,150 | 7 | 2/2 | 215,782 | 10.5 | 2.9x |
+| log-code | 3/3 | 63,176 | 6 | 2/2 | 268,486 | 10.5 | 4.2x |
+
+The ratio runs from 1.6x (qa-signup) to 5.1x (qa-shop). On 10 November it ran from 2.8x to 11.7x.
+
+adb on its two jobs: 4 of 4 with 200,377 tokens. phonedriver's sum for the same two jobs is 137,326.
+
+### phonedriver 0.2.0 against its own 10 November numbers
+
+| Job | Passed 10 Nov | Passed now | Tokens 10 Nov | Tokens now | Change | Calls 10 Nov | Calls now | Outside the spread? |
+|---|---|---|---|---|---|---|---|---|
+| qa-signup | 3/3 | 2/3 | 121,854 | 471,678 | +287.1% | 23 | 49 | yes, higher |
+| qa-shop | 3/3 | 3/3 | 92,570 | 103,876 | +12.2% | 15 | 31 | no |
+| relay-code | 3/3 | 3/3 | 49,126 | 72,998 | +48.6% | 8 | 7 | yes, higher |
+| chrome-prefs | 3/3 | 3/3 | 98,576 | 101,380 | +2.8% | 13 | 10 | yes, higher |
+| clock-settings | 3/3 | 3/3 | 95,962 | 110,002 | +14.6% | 13 | 11 | yes, higher |
+| messages-pin-archive | 3/3 | 3/3 | 45,240 | 60,302 | +33.3% | 6 | 6 | yes, higher |
+| photos-crop | 3/3 | 3/3 | 61,477 | 168,674 | +174.4% | 8 | 18 | yes, higher |
+| wakelock-restrict | 3/3 | 3/3 | 38,775 | 74,150 | +91.2% | 5 | 7 | yes, higher |
+| log-code | 3/3 | 3/3 | 53,962 | 63,176 | +17.1% | 8 | 6 | no |
+
+1,226,236 tokens against 657,542 (86% more) and 145 calls against 99. Seven of nine jobs are higher and outside the spread. What the transcripts show:
+
+- **Every request starts about 2,000 tokens heavier.** messages-pin-archive made the same 6 calls in the same 7 requests on both dates and cost 60,302 tokens against 45,240. relay-code, chrome-prefs, clock-settings and log-code made the same number of calls or fewer than on 10 November and still cost 3% to 49% more.
+- **qa-signup is 350 thousand of the 569 thousand more.** The agent tests more than it did: 43 to 49 calls against 23, in 24 to 29 model requests against 13 to 16, with rotation, Home and reopen, and 5 to 7 screenshots against 1 or 2. Its last request carries about 30,000 tokens against about 12,000. It is not going in circles, and `press portrait` works on the first call. The job says "find what is wrong", so how much testing is enough is the model's choice.
+- **photos-crop is 107 thousand more, in all three passes** (17 or 18 calls against 8). The agent opens Photos' navigation drawer, then two taps by reference, on "Hide Navigation Drawer" and on the picture, each answer "no change" after 2 s. It takes screenshots, closes the drawer with Back or a tap by coordinates, and goes on. Not diagnosed.
+- **The same model name on a later Claude Code is not the same agent.** mobile-mcp's qa-signup and wakelock-restrict are also higher than on 10 November and outside the spread (table below).
+
+mobile-mcp 1.0.21 against 1.0.16: 3,328,365 tokens against 4,567,200 (27% fewer), 110.5 calls against 276.5, and 18 of 18 runs against 17 of 18. In the 18 runs of 10 November the agent took 177 screenshots and made 170 single taps. In the 18 runs of 5 December it made 162 `mobile_batch_commands` calls and took 4 screenshots.
+
+| Job | Passed 10 Nov (1.0.16) | Passed now (1.0.21) | Tokens 10 Nov | Tokens now | Change | Outside the spread? |
+|---|---|---|---|---|---|---|
+| qa-signup | 2/2 | 2/2 | 549,354 | 755,238 | +37.5% | yes, higher |
+| qa-shop | 2/2 | 2/2 | 473,095 | 530,054 | +12.0% | no |
+| relay-code | 2/2 | 2/2 | 574,428 | 320,344 | -44.2% | no |
+| chrome-prefs | 1/2 | 2/2 | 1,052,348 | 341,094 | -67.6% | yes, lower |
+| clock-settings | 2/2 | 2/2 | 691,926 | 303,100 | -56.2% | yes, lower |
+| messages-pin-archive | 2/2 | 2/2 | 315,560 | 205,034 | -35.0% | yes, lower |
+| photos-crop | 2/2 | 2/2 | 636,680 | 389,232 | -38.9% | yes, lower |
+| wakelock-restrict | 2/2 | 2/2 | 122,772 | 215,782 | +75.8% | yes, higher |
+| log-code | 2/2 | 2/2 | 151,038 | 268,486 | +77.8% | no |
+
+### Before and after the fixes of D1187
+
+The first passes of 5 December ran on the build before D1187 (`d140a8c4`): `p18` and `p19` complete, `p20` stopped after three jobs. Tokens / tool calls per run:
+
+| Job | `p18` before | `p19` before | `p20` before | `p21` after | `p22` after | `p23` after | Median before (`p18`, `p19`) | Median after | Outside the spread? |
+|---|---|---|---|---|---|---|---|---|---|
+| qa-signup | 448,016 / 44 | 845,339 / 70 | 627,417 / 59 | 471,678 / 49 | 430,408 / 49 (failed) | 497,166 / 43 | 646,678 | 471,678 | no |
+| qa-shop | 193,480 / 40 | 157,222 / 31 | 131,635 / 41 | 103,876 / 31 | 71,553 / 17 | 141,174 / 34 | 175,351 | 103,876 | yes, lower |
+| relay-code | 77,822 / 7 | 87,545 / 8 | 87,659 / 8 | 72,992 / 7 | 83,980 / 8 | 72,998 / 7 | 82,684 | 72,998 | no |
+| chrome-prefs | 100,318 / 10 | 107,396 / 10 | not run | 101,310 / 10 | 101,380 / 10 | 101,417 / 10 | 103,857 | 101,380 | no |
+| clock-settings | 129,898 / 12 | 130,556 / 12 | not run | 122,918 / 13 | 109,899 / 11 | 110,002 / 11 | 130,227 | 110,002 | yes, lower |
+| messages-pin-archive | 74,127 / 7 | 74,140 / 7 | not run | 60,302 / 6 | 60,263 / 6 | 60,409 / 6 | 74,134 | 60,302 | yes, lower |
+| photos-crop | 108,245 / 14 | 111,118 / 12 | not run | 168,674 / 18 | 153,575 / 18 | 175,560 / 17 | 109,682 | 168,674 | yes, higher |
+| wakelock-restrict | 122,188 / 11 | 72,403 / 8 | not run | 74,150 / 7 | 94,337 / 7 | 72,020 / 6 | 97,296 | 74,150 | no |
+| log-code | 81,507 / 7 | 81,433 / 7 | not run | 63,176 / 6 | 87,742 / 10 | 60,503 / 6 | 81,470 | 63,176 | no |
+
+Sum of the per-job medians: 1,501,376 before (`p18`, `p19`; 1,468,848 with the three runs of `p20`) and 1,226,236 after, 18% fewer, with 158.5 calls before and 145 after. qa-shop, clock-settings and messages-pin-archive are lower and outside the spread. photos-crop is higher and outside the spread. qa-signup's runs overlap (448,016 to 845,339 before, 430,408 to 497,166 after). Before the fixes 21 of 22 runs opened with a `devices` call; after them none does. The first request carries 7,564 tokens against 8,173.
+
+### What failed, and why (2026-12-05)
+
+- phonedriver, qa-signup in `p22`: the check answered `planted bug not reported: create-button-dead-after-an-error`. The dead taps were answered `ok 2 steps · no element changed`, which is what happened on the screen, and the agent read that as the form accepting the input. The report names four other problems. The run stays as a failure.
+- mobile-mcp and adb failed no run.
+
+### Where phonedriver does not win (2026-12-05)
+
+- Runs passed: 26 of 27 against mobile-mcp's 18 of 18.
+- Tool calls: 145 against mobile-mcp's 110.5. mobile-mcp 1.0.21 puts several steps in one call.
+- Wall time on wakelock-restrict: 40 s against mobile-mcp's 27 s. On the other eight jobs phonedriver's median is lower.
+- Against itself: 86% more tokens than on 10 November.
+- These are two or three runs per cell. They describe what happened and are not rates.
+
+### What was thrown away, and why (2026-12-05)
+
+- `p21` clock-settings did not start on `emulator-5560`: that instance stopped answering adb after the pass's fourth job, with no agent running, and the harness blocked on its first adb call. No transcript exists. The instance was ended, and the five jobs left of `p21` and all of `p23` ran on `emulator-5564`.
+- The passes on the build before D1187 (`p18`, `p19`, three runs of `p20`) are kept in `runs` and shown above. They are in no total.
+- One mobile-mcp pass and part of a second, taken beside the build before D1187, are not used. mobile-mcp was run again beside the fixed build as `m7` and `m8`.
+- At the first start, two of the three instances hung before boot when the three were started 8 s apart. They were ended and started one at a time. No run was affected.
+- Photos showed its "Update" prompt after boot on each instance and it was cleared before the first pass, as on 10 November.
+
+The discarded files are kept outside the repository. Claims outside this file say "2.7x" and name 5 December. The chart and `totals` in `jobs.json` are this section's numbers for phonedriver, mobile-mcp and adb. phone-harness was not run again, so its entry in `totals` is still 10 November's. All four totals of 10 November are kept as `totals_2026_11_10`.

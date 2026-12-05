@@ -2,7 +2,7 @@
 
 <h3 align="center">AI エージェントにスマートフォンを持たせます。</h3>
 
-<p align="center"><b>同じ作業で、mobile-mcp が使ったトークンは 6.9 倍でした（0.1.0 で測定）。</b></p>
+<p align="center"><b>同じ作業で、mobile-mcp が使ったトークンは 2.7 倍でした（0.2.0 で測定）。</b></p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-6b675e?style=flat-square&labelColor=161512"></a>
@@ -18,7 +18,7 @@
 
 > このドキュメントは機械翻訳です。内容は[英語版 README](README.md) を正とします。誤訳を見つけたら issue や PR で教えてください。
 
-phonedriver は、Claude Code、Codex、Cursor、その他あらゆる MCP クライアントから、Android スマートフォンや iPhone を使えるようにします。画面をテキストとして読み取り、Pay をタップする前にあなたに確認します。6.9 倍は、[9 つのスマートフォン作業](#少ないトークン)のトークン合計の比で、2026 年 11 月 10 日に phonedriver 0.1.0 のビルドで測定したものです。
+phonedriver は、Claude Code、Codex、Cursor、その他あらゆる MCP クライアントから、Android スマートフォンや iPhone を使えるようにします。画面をテキストとして読み取り、Pay をタップする前にあなたに確認します。2.7 倍は、[9 つのスマートフォン作業](#少ないトークン)のトークン合計の比で、2026 年 12 月 5 日に phonedriver 0.2.0 と mobile-mcp 1.0.21 で測定したものです。2026 年 11 月 10 日に 0.1.0 と mobile-mcp 1.0.16 で測定したときは 6.9 倍でした。
 
 <p align="center">
   <img alt="動画は、phonedriver が Buy with GPay へのタップを保留して人間に確認する場面から始まり、その後、最初から実行の様子を見せます。Claude Code が phonedriver を通して Android スマートフォンを操作し、実際の dominos.co.uk のサイトで注文します。Leicester Square に最も近い Domino's で大きいサイズのペパロニピザを頼むよう指示され、店舗を見つけ、バスケットとゲストチェックアウトを入力し、Buy with GPay をタップします。phonedriver はそのタップを保留し、Claude Code で人間に確認します。人間は拒否し、何も注文されません。" src=".github/assets/demo.gif" width="100%">
@@ -74,11 +74,11 @@ Android エミュレーターを起動するか、USB デバッグを有効に�
 
 ## 少ないトークン
 
-トークンは、エージェントの利用上限を消費する単位です。Claude Sonnet 5.5 と 3 つの MCP サーバーで、スマートフォンでしかできない 9 つの作業を、phonedriver では 3 回ずつ、ほかの 2 つでは 2 回ずつ実行しました。作業には、Chrome の検索エンジンの設定、写真のトリミング、Messages のスレッドのピン留めとアーカイブ、スマートフォンをスリープさせないアプリの特定、仕込んだバグを探すサインアップフローのテストが含まれます。実行後は、モデルの報告ではなく、スクリプトがスマートフォン自身のデータを確認しました。
+トークンは、エージェントの利用上限を消費する単位です。Claude Sonnet 5.5 と 2 つの MCP サーバーで、スマートフォンでしかできない 9 つの作業を、phonedriver 0.2.0 では 3 回ずつ、mobile-mcp 1.0.21 では 2 回ずつ実行しました。作業には、Chrome の検索エンジンの設定、写真のトリミング、Messages のスレッドのピン留めとアーカイブ、スマートフォンをスリープさせないアプリの特定、仕込んだバグを探すサインアップフローのテストが含まれます。実行後は、モデルの報告ではなく、スクリプトがスマートフォン自身のデータを確認しました。
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/jobs-dark.svg"><img alt="2026 年 11 月 10 日、1 台の Android エミュレーター上で、Claude Sonnet 5.5 を使って 9 つの実際のスマートフォン作業を実行した結果です。phonedriver は 27 回中 27 回合格し、トークンは 658K、所要時間は 5.1 分でした。mobile-mcp は 18 回中 17 回合格し、トークンは 4.6M、所要時間は 8.7 分でした。phone-harness は 18 回中 14 回合格し、トークンは 1.1M、所要時間は 22.7 分でした。" src=".github/assets/jobs-light.svg" width="100%"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/jobs-dark.svg"><img alt="2026 年 12 月 5 日、1 つの Android エミュレーターの 3 つのインスタンス上で、Claude Sonnet 5.5 を使って 9 つの実際のスマートフォン作業を実行した結果です。mobile-mcp が使ったトークンは phonedriver の 2.7 倍でした。phonedriver はトークン 1,226,236、ツール呼び出し 145 回、27 回中 26 回合格、所要時間 7.3 分でした。mobile-mcp はトークン 3,328,365、ツール呼び出し 110.5 回、18 回中 18 回合格、所要時間 11.5 分でした。数値は作業ごとの中央値の合計です。" src=".github/assets/jobs-light.svg" width="100%"></picture></p>
 
-これは私自身のテストセットです。3 つのツールはすべて、2026 年 11 月 10 日に同じ Android エミュレーター上で実行しました。すべての実行、バージョン、チェック内容、除外したデータは [docs/bench/jobs.md](docs/bench/jobs.md) で公開しています。これらのツールのどれかをメンテナンスしていて、設定が間違っていると思う場合は、issue を立ててください。再実行します。
+これは私自身のテストセットです。2 つのツールはどちらも、2026 年 12 月 5 日に同じ Android エミュレーターイメージの 3 つのインスタンス上で実行しました。mobile-mcp が使ったトークンは phonedriver の 2.7 倍で、mobile-mcp は 18 回すべてに合格し、ツール呼び出しも少なく済みました。phonedriver は 27 回中 26 回の合格でした。同じテストを 11 月 10 日に phonedriver 0.1.0 と mobile-mcp 1.0.16 で実行したときは 6.9 倍でした。それ以降、phonedriver の合計は 86% 増え、mobile-mcp の合計は 27% 減りました。phone-harness は今回は再実行していません。11 月 10 日の数値は同じファイルにあります。すべての実行、バージョン、チェック内容、除外したデータは [docs/bench/jobs.md](docs/bench/jobs.md) で公開しています。これらのツールのどれかをメンテナンスしていて、設定が間違っていると思う場合は、issue を立ててください。再実行します。
 
 ## モデルに見えるもの
 

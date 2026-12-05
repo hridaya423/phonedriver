@@ -52,11 +52,11 @@ export const FAQ = [
 export const FAQ_MORE = [
   [
     "What is the best MCP server for controlling a phone?",
-    "On nine real Android jobs (Claude Sonnet 5.5, 10 November 2026), phonedriver passed 27/27 runs with 657,542 tokens—6.9x fewer than mobile-mcp (4,567,200, 17/18) and 1.7x fewer than phone-harness (1,127,495, 14/18). I wrote the test set, so check [the method and raw data](/benchmarks/) before trusting any crown."
+    "On nine real Android jobs (Claude Sonnet 5.5, 5 December 2026), phonedriver 0.2.0 passed 26/27 runs with 1,226,236 tokens, 2.7x fewer than mobile-mcp 1.0.21 (3,328,365, 18/18). phone-harness was last run on 10 November 2026, when it used 1.7x the tokens of phonedriver 0.1.0 and passed 14/18. I wrote the test set, so check [the method and raw data](/benchmarks/) before trusting any crown."
   ],
   [
     "Is there an alternative to mobile-mcp?",
-    "phonedriver is one. Both are accessibility-first MCP servers for Android and iOS; phonedriver cuts token usage by 6.9x via settled diffs, adds a payment approval prompt, and sends zero telemetry. If you need Mobile Next Cloud devices, stick with mobile-mcp. See [phonedriver vs mobile-mcp](/compare/mobile-mcp/)."
+    "phonedriver is one. Both are accessibility-first MCP servers for Android and iOS; phonedriver used 2.7x fewer tokens on nine phone jobs by returning settled diffs, adds a payment approval prompt, and sends zero telemetry. If you need Mobile Next Cloud devices, stick with mobile-mcp. See [phonedriver vs mobile-mcp](/compare/mobile-mcp/)."
   ],
   [
     "Is phonedriver an Appium alternative for AI agents?",
@@ -108,7 +108,7 @@ export const FAQ_MORE = [
   ],
   [
     "How many tokens does it use?",
-    "Across nine real Android jobs (Claude Sonnet 5.5, 10 November 2026), phonedriver summed to 657,542 tokens (27/27 passed) vs. 4,567,200 for mobile-mcp (6.9x) and 1,127,495 for phone-harness. Measured when the server had 14 tools, the tool list added ~5,600 tokens on turn one; it has 21 now. See [the benchmarks](/benchmarks/#jobs)."
+    "Across nine real Android jobs (Claude Sonnet 5.5, 5 December 2026), phonedriver 0.2.0 summed to 1,226,236 tokens (26/27 passed) vs. 3,328,365 for mobile-mcp 1.0.21 (2.7x, 18/18 passed). On 10 November 2026, with 0.1.0 and an earlier Claude Code, its sum was 657,542. Measured when the server had 14 tools, the tool list added ~5,600 tokens on turn one; it has 21 now. See [the benchmarks](/benchmarks/#jobs)."
   ],
   [
     "Can the agent work without taking over my screen?",

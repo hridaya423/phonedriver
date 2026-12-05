@@ -10,7 +10,7 @@ date: 2026-11-14
 
 Hand an agent a fresh build and it can install the app, walk through flows like a stubborn QA tester, and hand back bug reports with reproduction steps—no test IDs or brittle scripts required.
 
-On two planted-bug benchmarks (a sign-up form and a shopping cart on Android, 10 November 2026), Claude Sonnet 5.5 found every planted bug in **6 of 6 runs** (median 121,854 and 92,570 tokens). Once a flow works, you can freeze it into a zero-model replay file and run it in CI.
+On two planted-bug benchmarks (a sign-up form and a shopping cart on Android, 5 December 2026), Claude Sonnet 5.5 with phonedriver 0.2.0 found every planted bug in **5 of 6 runs** (median 471,678 and 103,876 tokens). In the sixth it missed one of the sign-up form's two bugs. Once a flow works, you can freeze it into a zero-model replay file and run it in CI.
 
 ## Install the build
 
@@ -94,7 +94,7 @@ Every benchmark on this site ran unattended (`claude -p` against `-no-window` em
 I haven't personally tested a React Native, Expo, or Flutter app yet, because phonedriver doesn't care which framework built the binary—it reads whatever accessibility tree Android or iOS exposes. Run `phonedriver snapshot` on your build; if controls are missing, [open an issue]({{REPO}}/issues) with the snapshot and I'll dig in.
 
 :::receipts Benchmark numbers & limits
-- **Planted-bug benchmark (10 November 2026, Claude Sonnet 5.5, Android emulator):** `qa-signup` (email banner drops last char; Create ignores tap after rejected submit) passed **3/3** at **121,854** median tokens (mobile-mcp: 2/2, 549k; phone-harness: 1/2). `qa-shop` (stale total after Decrease; `SAVE10` subtracts flat 10.00) passed **3/3** at **92,570** tokens (mobile-mcp: 2/2, 473k; phone-harness: 2/2). Full method on [benchmarks](/benchmarks/#jobs).
+- **Planted-bug benchmark (5 December 2026, Claude Sonnet 5.5, Android emulator, phonedriver 0.2.0):** `qa-signup` (email banner drops last char; Create ignores tap after rejected submit) passed **2/3** at **471,678** median tokens (mobile-mcp 1.0.21: 2/2, 755k). The failed run did not report the dead Create tap. `qa-shop` (stale total after Decrease; `SAVE10` subtracts flat 10.00) passed **3/3** at **103,876** tokens (mobile-mcp: 2/2, 530k). On 10 November 2026, with phonedriver 0.1.0, the two jobs passed 6 of 6 runs at 121,854 and 92,570 tokens. Full method on [benchmarks](/benchmarks/#jobs).
 - **Limits:** `FLAG_SECURE` screens produce black screenshots (text still reads); a tap alone takes 450 to 530 ms on a real iPhone against 29 to 39 ms on an Android emulator, so a long iPhone flow is slower; a saved replay repeats the exact steps one agent took, found again by their text, and doesn't self-heal like a live agent. For suites your team writes and reviews as code or YAML on cloud device farms, see [phonedriver vs Appium](/compare/appium/) and [phonedriver vs Maestro](/compare/maestro/).
 :::
 

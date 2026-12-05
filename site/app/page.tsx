@@ -145,7 +145,7 @@ function Tokens({ c }: { c: Cell | null }) {
 
 export default function Home() {
   const b = board();
-  const totals = (["phonedriver", "phone-harness", "mobile-mcp"] as Harness[]).map((h) => ({ h, t: b.total(h) }));
+  const totals = b.nine.map((h) => ({ h, t: b.total(h) }));
   const most = Math.max(...totals.map((x) => x.t.tokens));
   const runs = totals.reduce((n, x) => n + x.t.runs, 0);
   const fewer = ratio(b.total("mobile-mcp").tokens / b.total("phonedriver").tokens);
@@ -285,7 +285,7 @@ export default function Home() {
             <div>
               <h2>{fewer} fewer tokens than mobile&#8209;mcp on nine real phone jobs.</h2>
               <p className="lede">
-                Nine jobs only a phone can do, run with Claude Sonnet 5.5 through three MCP servers and checked against the phone&apos;s own data.{" "}
+                Nine jobs only a phone can do, run with Claude Sonnet 5.5 through two MCP servers and checked against the phone&apos;s own data.{" "}
                 <Link href="/benchmarks/">How it was measured</Link>
               </p>
             </div>
@@ -334,7 +334,7 @@ export default function Home() {
                 {TASKS.length} jobs, {runs} runs
               </span>
             </summary>
-            <div className="jd">
+            <div className="jd" style={{ "--tools": totals.length } as React.CSSProperties}>
               <p className="jd-head" aria-hidden="true">
                 <span />
                 <span>What Claude was asked to do</span>
@@ -389,7 +389,7 @@ export default function Home() {
               })}
             </div>
             <p className="hm-foot">
-              Median tokens, then runs passed. The orange square marks the fewest tokens among tools that passed every run: phone-harness wins two jobs. This is my
+              Median tokens, then runs passed. The orange square marks the fewest tokens among tools that passed every run: on qa-signup phonedriver failed one run of three, so the square is mobile-mcp's there. This is my
               own test set, and every run, version and check is <Link href="/benchmarks/#jobs">published</Link>. If you maintain one of these tools and think I set it
               up wrong, <a href={`${REPO}/issues`}>open an issue</a> and I will rerun it.
             </p>

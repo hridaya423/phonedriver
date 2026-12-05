@@ -148,12 +148,14 @@ function speedChart(c: Theme) {
   return svg(y + 76, label, body, c);
 }
 
-const THREE: Harness[] = ["phonedriver", "phone-harness", "mobile-mcp"];
+const DEVICE = "three instances of one emulator";
+const DEVICE_SPOKEN = "three instances of one Android emulator";
 
 function jobs(c: Theme) {
   const b = board();
+  const tools: Harness[] = b.nine;
   const fewer = b.total("mobile-mcp").tokens / b.total("phonedriver").tokens;
-  const most = Math.max(...THREE.map((h) => b.total(h).tokens));
+  const most = Math.max(...tools.map((h) => b.total(h).tokens));
   const cols = { bar: 260, calls: 846, passed: 966 };
   const width = cols.calls - cols.bar - 160;
   const th = { size: 17, fill: c.t3 };
@@ -162,12 +164,12 @@ function jobs(c: Theme) {
       [times(fewer), true],
       ["fewer tokens than mobile-mcp", false],
     ],
-    `${TASKS.length} jobs only a phone can do · Claude Sonnet 5.5 · one Android emulator · ${b.date}`,
+    `${TASKS.length} jobs only a phone can do · Claude Sonnet 5.5 · ${DEVICE} · ${b.date}`,
     c,
   );
   body += text("Tool", M, 214, th) + text(`Tokens, ${TASKS.length} jobs`, cols.bar, 214, th) + text("Tool calls", cols.calls, 214, th) + text("Runs passed", cols.passed, 214, th) + text("Time", R, 214, { ...th, end: true }) + rule(230, c);
   let y = 230;
-  for (const h of THREE) {
+  for (const h of tools) {
     const t = b.total(h);
     const us = h === "phonedriver";
     const cell = { size: 22, weight: us ? 800 : 500, fill: c.t1 };
@@ -179,7 +181,7 @@ function jobs(c: Theme) {
     body += rule(y, c);
   }
   body += text("Sums of per-job medians · a script checks the phone, not the agent's reply · docs/bench/jobs.md", M, y + 44, th);
-  const label = `On ${TASKS.length} real phone jobs on one Android emulator, ${b.date}, with Claude Sonnet 5.5, mobile-mcp used ${spoken(fewer)} the tokens of phonedriver. ${THREE.map((h) => {
+  const label = `On ${TASKS.length} real phone jobs on ${DEVICE_SPOKEN}, ${b.date}, with Claude Sonnet 5.5, mobile-mcp used ${spoken(fewer)} the tokens of phonedriver. ${tools.map((h) => {
     const t = b.total(h);
     return `${h}: ${tokens(t.tokens)} tokens, ${t.calls} tool calls, ${t.passed} of ${t.runs} runs passed, ${minutes(t.wall)}`;
   }).join("; ")}. Sums of per-job medians.`;

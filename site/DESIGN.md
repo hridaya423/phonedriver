@@ -7,7 +7,7 @@ This file is the plan for everything under the hero. Decision D44 in `docs/decis
 - Subject: phonedriver, a CLI and MCP server that lets an AI agent see and operate a phone.
 - Audience: developers who already run Claude Code, Codex or Cursor.
 - Job of the page: paste one prompt into your agent (set it up).
-- Complaint this pass answers: the sections under the hero have no linkage and feel detached and cold; the nine-job list should be one accordion; the 6.9x figure should come before "what the model sees".
+- Complaint this pass answers: the sections under the hero have no linkage and feel detached and cold; the nine-job list should be one accordion; the token ratio (6.9x then, 2.7x since the run of 5 December 2026) should come before "what the model sees".
 - Viewed mostly in dark mode. Dark is designed first, light second, both checked.
 
 ## Concept card
@@ -23,8 +23,8 @@ Signature:   The read. A real screenshot is scanned; above the scan line the pic
              the 14 lines the model is sent.
 Emotion:     Somebody capable is handling this for you.
 Motion verb: Travel like a signal: along a line, arrive, settle with a small spring. Nothing fades up.
-Screenshot:  "Doesn't that eat my tokens?" arriving on a 6.9x the height of the viewport's third,
-             with the three dot fields mid-fill.
+Screenshot:  "Doesn't that eat my tokens?" arriving on a 2.7x the height of the viewport's third,
+             with the two dot fields mid-fill.
 ```
 
 Anchor: the hero already draws a route (`.hx-route`), a weave of glyph dots and a chauffeur. Nothing new is invented; the three are carried down the page.
@@ -36,7 +36,7 @@ Three concepts were weighed. (1) One route, chosen: it reuses the hero's own dev
 | # | id | You say (on the route) | The page answers | Proof, and what the line lands on |
 |---|----|------------------------|------------------|-----------------------------------|
 | 0 | hero | Order me a large pepperoni pizza… | Your AI can use your phone. | the recorded run |
-| 1 | `real-jobs` | Doesn't that eat my tokens? | 6.9x fewer tokens than mobile-mcp on nine real phone jobs. | the 6.9x; dot fields; the nine jobs in one accordion |
+| 1 | `real-jobs` | Doesn't that eat my tokens? | 2.7x fewer tokens than mobile-mcp on nine real phone jobs. | the 2.7x; dot fields; the nine jobs in one accordion |
 | 2 | `what-the-model-sees` | How is it that cheap? | It reads the screen as text. | the snapshot pane; the read |
 | 3 | `speed` | And is it quick? | 204x faster than adb at reading the screen. | latency balls pane |
 | 4 | `asking-before-it-pays` | Can it spend my money? | It asks you before it taps Pay. | the recorded approval prompt; the raised palm |
@@ -78,7 +78,7 @@ Setup moves from second place to the end: the route starts with someone else's o
 
 ```
 1  [route ................................. ↘ ]        4  h2 lede            [pane: approval ]
-   h2 lede                          6.9x              facts                [   + raised palm]
+   h2 lede                          2.7x              facts                [   + raised palm]
    field ●●●●●●●                                   5  h2 lede      (drop)
    field ●●●●●●●●●●●●                                 [ your screen      ][ hidden screen ]
    field ●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●          6  h2   | agent ··· daemon ··· helper
@@ -112,7 +112,7 @@ lede                                                             v
 | docs | Show me how to set it up. | the Install row, tagged "start here" |
 | compare | Why not one of the others? | the first row and its number (204x) |
 | blog | What did you learn building it? | the first post and its number |
-| benchmarks | Prove it. | 6.9x in orange, beside the heading |
+| benchmarks | Prove it. | 2.7x in orange, beside the heading |
 | 404 | Open this page. | the open palm |
 
 The docs, compare and blog lists sit inside the stop on a rail (`.rail`): a dotted orange line down the left, one round stop per row, the stop fills on hover and focus. Compare and blog rows end in that page's one number (`.row-fig`), computed from the benchmark data.

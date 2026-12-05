@@ -2,7 +2,7 @@
 
 <h3 align="center">给你的 AI 智能体一部手机。</h3>
 
-<p align="center"><b>同样的任务，mobile-mcp 的 token 用量是它的 6.9 倍（在 0.1.0 上测得）。</b></p>
+<p align="center"><b>同样的任务，mobile-mcp 的 token 用量是它的 2.7 倍（在 0.2.0 上测得）。</b></p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-6b675e?style=flat-square&labelColor=161512"></a>
@@ -18,7 +18,7 @@
 
 > 本文档由机器翻译，内容以[英文 README](README.md) 为准。如有翻译错误，欢迎提 issue 或 PR。
 
-phonedriver 让 Claude Code、Codex、Cursor 或任何 MCP 客户端都能使用 Android 手机或 iPhone。它把屏幕读成文本，并且在点击 Pay 之前先问你。6.9 倍是[九个手机任务](#更少的-token)的 token 总量之比，于 2026 年 11 月 10 日用一个 phonedriver 0.1.0 构建测得。
+phonedriver 让 Claude Code、Codex、Cursor 或任何 MCP 客户端都能使用 Android 手机或 iPhone。它把屏幕读成文本，并且在点击 Pay 之前先问你。2.7 倍是[九个手机任务](#更少的-token)的 token 总量之比，于 2026 年 12 月 5 日用 phonedriver 0.2.0 对 mobile-mcp 1.0.21 测得。2026 年 11 月 10 日用 0.1.0 对 mobile-mcp 1.0.16 测得的是 6.9 倍。
 
 <p align="center">
   <img alt="视频开头是 phonedriver 拦住了对 Buy with GPay 的点击并询问用户，随后从头回放整个过程。Claude Code 通过 phonedriver 在真实的 dominos.co.uk 网站上操作一部 Android 手机。任务是从离 Leicester Square 最近的 Domino's 点一份大号意式香肠披萨，它找到门店，填好购物车和访客结账信息，然后点击 Buy with GPay。phonedriver 拦住这次点击，并在 Claude Code 中询问用户。用户拒绝，没有下单。" src=".github/assets/demo.gif" width="100%">
@@ -74,11 +74,11 @@ phonedriver 是通过 stdio 通信的标准 MCP 服务器，所以任何 MCP 客
 
 ## 更少的 token
 
-token 是智能体用量上限所消耗的单位。我用 Claude Sonnet 5.5 和三个 MCP 服务器，把九个只有手机才能完成的任务用 phonedriver 各跑了三遍，用另外两个各跑了两遍。这些任务包括设置 Chrome 的搜索引擎、裁剪照片、置顶并归档 Messages 会话、找出让手机保持唤醒的应用，以及测试注册流程里被预先植入的 bug。事后由脚本检查手机自身的数据，而不是模型的报告。
+token 是智能体用量上限所消耗的单位。我用 Claude Sonnet 5.5 和两个 MCP 服务器，把九个只有手机才能完成的任务用 phonedriver 0.2.0 各跑了三遍，用 mobile-mcp 1.0.21 各跑了两遍。这些任务包括设置 Chrome 的搜索引擎、裁剪照片、置顶并归档 Messages 会话、找出让手机保持唤醒的应用，以及测试注册流程里被预先植入的 bug。事后由脚本检查手机自身的数据，而不是模型的报告。
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/jobs-dark.svg"><img alt="在同一个 Android 模拟器上，用 Claude Sonnet 5.5 于 2026 年 11 月 10 日跑九个真实的手机任务：phonedriver 27 次运行全部通过，用了 658K token，耗时 5.1 分钟；mobile-mcp 18 次通过 17 次，用了 4.6M token，耗时 8.7 分钟；phone-harness 18 次通过 14 次，用了 1.1M token，耗时 22.7 分钟。" src=".github/assets/jobs-light.svg" width="100%"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/jobs-dark.svg"><img alt="2026 年 12 月 5 日，在同一个 Android 模拟器的三个实例上，用 Claude Sonnet 5.5 跑九个真实的手机任务，mobile-mcp 的 token 用量是 phonedriver 的 2.7 倍。phonedriver：1,226,236 token，145 次工具调用，27 次运行通过 26 次，耗时 7.3 分钟；mobile-mcp：3,328,365 token，110.5 次工具调用，18 次运行全部通过，耗时 11.5 分钟。数值为各任务中位数之和。" src=".github/assets/jobs-light.svg" width="100%"></picture></p>
 
-这是我自己的测试集。三个工具都在同一个 Android 模拟器上于 2026 年 11 月 10 日运行。每一次运行、版本、检查方式以及被丢弃的数据，都公布在 [docs/bench/jobs.md](docs/bench/jobs.md)。如果你维护其中某个工具，并认为我配置错了，请提 issue，我会重新运行。
+这是我自己的测试集。两个工具都于 2026 年 12 月 5 日在同一个 Android 模拟器镜像的三个实例上运行。mobile-mcp 的 token 用量是 phonedriver 的 2.7 倍，它的 18 次运行全部通过，工具调用次数也更少；phonedriver 27 次通过 26 次。同一套测试在 11 月 10 日用 phonedriver 0.1.0 和 mobile-mcp 1.0.16 测得的是 6.9 倍：此后 phonedriver 的总量上升了 86%，mobile-mcp 的总量下降了 27%。phone-harness 这次没有重跑，它 11 月 10 日的数据在同一份文件里。每一次运行、版本、检查方式以及被丢弃的数据，都公布在 [docs/bench/jobs.md](docs/bench/jobs.md)。如果你维护其中某个工具，并认为我配置错了，请提 issue，我会重新运行。
 
 ## 模型看到什么
 
