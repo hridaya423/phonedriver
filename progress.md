@@ -10185,3 +10185,7 @@ The push of `94fe99da` was the first CI run of the 75 commits made since 3 Decem
 ## 2026-12-05: the replay action's iOS job no longer fails when the runner was never started
 
 `ci` passed on `56530edf` (seven jobs, the nextest group of one included). `replay action` failed in its iOS job at the step that prints the runner's log: `tail: /Users/runner/.phonedriver/runner/*.log: No such file or directory`. The replay step before it had passed. Since D1155 a Simulator run that stays on the fast read never starts the XCTest runner, so there is no log; the run of `94fe99da` had one and passed. The step now prints the log when there is one and says so when there is none.
+
+## 2026-12-05: the Compose growth test runs alone in CI
+
+`replay action` passed on `45c33a5f` (iOS and Android). `ci` failed on macOS and Ubuntu in one test, `compose::tests::groups_out_of_place_are_put_back_in_time_that_grows_with_their_number`, which had passed on `56530edf` an hour before with the same Rust code. It compares the fastest of five runs of 2,500 groups with the fastest of five of 10,000 and wants under eight times. Ubuntu: `23 ms for 2,500, 309 ms for 10,000`, where the other four small runs took 84 to 112 ms; macOS: 18 ms against 957 ms, the others 160 to 302 ms. One small run met a quiet moment among 47 other tests and no large run did. Within a round the ratio was 2.8 to 5.3 on Ubuntu, so the growth is as D899 left it. `.config/nextest.toml` gives the test `threads-required = "num-test-threads"`, so nothing runs beside it. Proven by the CI run of this commit only.

@@ -19,3 +19,7 @@ priority = 100
 [[profile.ci.overrides]]
 filter = 'test(/^android_forks::/)'
 test-group = "emulator-ports"
+
+[[profile.ci.overrides]]
+filter = 'test(=compose::tests::groups_out_of_place_are_put_back_in_time_that_grows_with_their_number)'
+threads-required = "num-test-threads"
