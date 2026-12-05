@@ -110,10 +110,10 @@ ok tapped @e24 "Dark theme"
 ## 速度
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg"><img alt="Android エミュレーターでの phonedriver と adb の比較。50 回の実行の中央値。画面の読み取り: 13 ms 対 2,164 ms、170 倍高速。スクリーンショット: 9 ms 対 291 ms、32 倍高速。100 文字の入力: 158 ms 対 3,638 ms、23 倍高速。タップして変化を確認: 514 ms 対 2,477 ms、4.8 倍高速。" src=".github/assets/hero-light.svg" width="100%"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg"><img alt="Android エミュレーターでの phonedriver と adb の比較。50 回の実行の中央値。画面の読み取り: 8 ms 対 2,047 ms、204 倍高速。スクリーンショット: 5 ms 対 230 ms、35 倍高速。100 文字の入力: 106 ms 対 3,040 ms、29 倍高速。タップして変化を確認: 574 ms 対 2,234 ms、3.9 倍高速。" src=".github/assets/hero-light.svg" width="100%"></picture>
 </p>
 
-2026 年 11 月 11 日に、Android 17 エミュレーター上で phonedriver 0.1.1 を使い（0.2.0 では再測定していません）、50 回の実行の中央値を `adb shell uiautomator dump`、`screencap`、`input` と比較して測定しました。差は、phonedriver がスマートフォン上で起動する小さなヘルパープロセスから生まれます。ヘルパーはアクセシビリティ接続を開いたままにします。adb は毎回、新しいプロセスを起動して XML を書き出します。HONOR X8（Android 13）では、画面の読み取りが 78.5 ms 対 2,507 ms、スクリーンショットが 16 ms 対 1,006 ms でした。[方法と生データ。](docs/bench/speed.md)
+2026 年 12 月 5 日に、Android 17 エミュレーター上で phonedriver 0.2.0 を使い、50 回の実行の中央値を `adb shell uiautomator dump`、`screencap`、`input` と比較して測定しました。差は、phonedriver がスマートフォン上で起動する小さなヘルパープロセスから生まれます。ヘルパーはアクセシビリティ接続を開いたままにします。adb は毎回、新しいプロセスを起動して XML を書き出します。HONOR X8（Android 13）では、画面の読み取りが 78.5 ms 対 2,507 ms、スクリーンショットが 16 ms 対 1,006 ms でした。[方法と生データ。](docs/bench/speed.md)
 
 ## 支払う前に確認する
 
@@ -149,7 +149,7 @@ MCP サーバーには 14 個のツールがあります: `devices`, `apps`, `sn
 ## 制限事項
 
 0.2.0 は Android エミュレーター（API 26 と 37）、HONOR X8（Android 13）、iOS シミュレーター、iPhone 13 Pro Max で実行しました。それ以前のバージョンは iPhone 14 Plus と iPad Pro でも実行しています。他の Android スマートフォンも同じ経路を使います。それらからのバグ報告を歓迎します。
-0.1.0 の測定では、タップだけで Android エミュレーターでは 29〜39 ms、実機の iPhone では 450〜530 ms かかりました。0.2.0 では再測定していません。「速度」のグラフの 514 ms は、タップ、画面の変化が止まるまでの待機、変化した内容のリストを合わせたものです。
+タップだけなら、Android エミュレーターでは 27〜33 ms（0.2.0）、実機の iPhone では 0.1.0 の測定で 450〜530 ms かかりました。「速度」のグラフの 574 ms は、タップ、画面の変化が止まるまでの待機、変化した内容のリストを合わせたものです。0.1.1 では 514 ms で、遅くなった原因はまだ分かっていません。
 モデルは、あなたが指でできることなら、スマートフォン上で何でもできます。無人での実行には、エミュレーターか予備のスマートフォンを使ってください。
 phonedriver はパスコードを入力せず、Face ID や指紋認証を通ることもできません。ロックされたスマートフォンでは、コマンドが停止し、デバイスがロックされていると伝えます。0.1.4 以降、エージェントが使っている間、phonedriver は iPhone をスリープさせません。銀行系アプリなど、スクリーンショットをブロックする画面は、スクリーンショットでは黒くなりますが、テキストは読み取れます。
 

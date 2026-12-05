@@ -18,7 +18,12 @@ export const DOCS = [
   "iphone-from-windows",
   "test-a-mobile-app",
   "replay-in-ci",
+  "qa-and-ci",
+  "sdks",
+  "forks-and-scenes",
+  "app-sight",
   "approval-guard",
+  "live",
   "passwords",
   "no-telemetry",
   "shell",
@@ -40,6 +45,7 @@ export const COMPARE: [string, string][] = [
 ];
 
 export const POSTS = [
+  "phonedriver-0-2-0",
   "how-phonedriver-works",
   "how-phonedriver-reads-a-screen-170x-faster-than-adb",
   "phonedriver-vs-mobile-mcp-vs-phone-harness-vs-adb-real-phone-jobs",

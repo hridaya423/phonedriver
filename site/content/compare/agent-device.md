@@ -2,32 +2,32 @@
 title: phonedriver vs agent-device
 seo: phonedriver vs agent-device: tokens, speed, and targets
 date: 2026-11-28
-updated: 2026-11-28
+updated: 2026-12-04
 meta: On the iOS Simulator benchmark, phonedriver read in 29 ms and 59 tokens vs 33 ms and 125 for agent-device 0.21.39. Tool lists, targets and license compared.
 description: Two CLIs with an MCP server that let an AI agent read and use a phone screen as text. On simulator-use's benchmark phonedriver's replies were shorter and its tool list 15 times smaller; agent-device reads about as fast, starts faster, and covers TVs, web, desktop and cloud devices, which phonedriver does not.
 ---
 
 ## The short answer
 
-**On one iOS Simulator benchmark on 17 November 2026, phonedriver's replies were two to four times shorter than agent-device's, and its actions were faster.** A read took 29 ms and 59 tokens against 33 ms and 125 tokens. The step-by-step sign-in took 1.75 s and 173 tokens against 5.67 s and 762 tokens. agent-device's first call was faster: 1.39 s against 4.95 s. Every step of both tools passed.
+**On one iOS Simulator benchmark on 17 November 2026, phonedriver's replies were two to four times shorter than agent-device's, and its actions were faster.** A read took 29 ms and 59 tokens against 33 ms and 125 tokens. The step-by-step sign-in took 1.75 s and 173 tokens against 5.67 s and 762 tokens. agent-device's first call was faster: 1.39 s against 4.95 s. Every step of both tools passed. That run measured phonedriver 0.1.5, which started its XCTest runner before the first call; 0.2.0 reads and types on the Simulator without the runner, and the benchmark has not been rerun on it yet.
 
-The two tools are built the same way: a CLI and an MCP server over one runtime, refs like `@e2` from the accessibility tree, and an answer after each action that lists what changed. agent-device, by Callstack, reaches more places: TVs, web, macOS and Linux desktop apps, HarmonyOS and cloud device providers, with a typed Node.js API. phonedriver is smaller and does phones.
+The two tools are built the same way: a CLI and an MCP server over one runtime, refs like `@e2` from the accessibility tree, and an answer after each action that lists what changed. agent-device, by Callstack, reaches more places: TVs, web, macOS and Linux desktop apps, HarmonyOS and cloud device providers, with a typed Node.js API on npm. phonedriver is smaller and does phones.
 
 ## Side by side
 
 | | phonedriver | agent-device |
 |---|---|---|
 | Targets | Android phones and emulators, the iOS Simulator, iPhones and iPads | iOS, Android, HarmonyOS, TV, web, macOS and Linux apps; local or cloud devices (its README) |
-| Ways in | CLI and MCP server | CLI, MCP server and a typed Node.js API (its README) |
+| Ways in | CLI, MCP server, and TypeScript and Python [SDKs](/docs/sdks/) that install from the repository (not on npm or PyPI yet) | CLI, MCP server and a typed Node.js API (its README) |
 | How it reads the screen | Pruned text tree with `@eN` refs; OCR when the tree is empty | Accessibility snapshots with refs and selectors (its README) |
 | Reply after an action | The lines that changed, after the screen settles | With `--settle`, a diff of what changed (its README) |
 | Replay | `save` and `replay` with no model; a GitHub Action replays on every commit | `.ad` scripts for local runs and CI; export to Maestro YAML (its README) |
-| Profiling and debugging | App logs and the last crash on Android | Logs, network data, traces, performance samples, crash details, React Native render profiles (its README) |
+| Profiling and debugging | App logs and crashes; the requests behind an action (`launch --net`); `perf` for frames and memory on Android and for memory and CPU on iOS; `drain` and `storage`; source lines for Flutter and React Native debug builds, experimental ([app sight](/docs/app-sight/)). No traces and no React Native render profiles | Logs, network data, traces, performance samples, crash details, React Native render profiles (its README) |
 | Several agents on one phone | Yes on Android 13+: each agent gets a hidden screen of its own | Sessions and device ownership (its README); I have not tested it with several agents on one device |
 | Approval before spending money | Yes, through MCP elicitation | Not documented |
-| MCP tools | 17, 1,849 tokens (in the benchmark, 0.1.5; 19 since 0.1.8) | 63, 27,918 tokens (in the benchmark, 0.21.39) |
+| MCP tools | 17, 1,849 tokens (in the benchmark, 0.1.5; 21 in 0.2.0) | 63, 27,918 tokens (in the benchmark, 0.21.39) |
 | Telemetry | None | Its README does not mention any. I have not checked what it sends |
-| Install | `npx -y phonedriver init`, or `claude mcp add phonedriver -- npx -y phonedriver mcp` ([install](/docs/install/)) | `npm install -g agent-device@latest`, Node.js 22.12 or newer (its README) |
+| Install | `npx -y phonedriver start`, or `claude mcp add phonedriver -- npx -y phonedriver mcp` ([install](/docs/install/)) | `npm install -g agent-device@latest`, Node.js 22.12 or newer (its README) |
 | License | AGPL-3.0-only | MIT |
 | Adoption | New: first released on 10 November 2026 | About 5.5k GitHub stars, checked on 2026-11-28; it powers the mobile automation of e2e and T3 Code (its README) |
 
@@ -60,8 +60,8 @@ Tokens are the replies' characters divided by 4, the harness's count when no API
 From its README, read on 2026-11-28:
 
 - **More targets**: TV, web (through Vercel's agent-browser), macOS and Linux apps, HarmonyOS and Vega OS (a subset of commands), and cloud device providers.
-- **A typed Node.js API** for building an agent or a QA product on the same runtime, with AI SDK and Eve guides.
-- **Evidence and profiling**: video, logs, traces, network data, performance samples, crash details and React Native render profiles.
+- **A typed Node.js API on npm** for building an agent or a QA product on the same runtime, with AI SDK and Eve guides. phonedriver's TypeScript and Python SDKs call its MCP server from test code and install from the repository; neither is published yet.
+- **Evidence and profiling**: video, logs, traces, network data, performance samples, crash details and React Native render profiles. phonedriver 0.2.0 has video, logs, crash details, request lines and `perf`; it has no traces and no React Native render profiles.
 - **Maestro export**: a saved run can be written as strict Maestro YAML.
 - **A company and users behind it**: Callstack, about 5.5k stars, used by e2e and T3 Code.
 
@@ -71,7 +71,7 @@ From its README, read on 2026-11-28:
 - **Several agents on one Android phone**, each on a hidden screen of its own, while the phone's own screen stays free. See [several agents on one phone](/docs/several-agents-on-one-phone/).
 - **The approval guard.** phonedriver asks the human before a tap that spends money or deletes an account. See [the guard](/docs/approval-guard/).
 - **No telemetry**, with a test that fails if the process opens a socket to anything but the device. See [no telemetry](/docs/no-telemetry/).
-- **Setup for every agent at once.** `npx -y phonedriver init` adds the server to Claude Code, Codex, Cursor, VS Code and Gemini CLI where it finds them, then checks the devices.
+- **Setup for every agent at once.** `npx -y phonedriver start` finds or starts a device, adds the server to Claude Code, Codex, Cursor, VS Code and Gemini CLI where it finds them, and reads the screen once.
 
 ## What I have not measured
 
@@ -85,13 +85,13 @@ If you maintain agent-device and think it was set up wrong, open an issue and I 
 
 ## Use which
 
-Choose agent-device if you want one tool for phones, TVs, web and desktop apps, a Node.js API to build on, React Native profiling, or Maestro export. Choose phonedriver if the agent's job is to read and use a phone screen with few tokens, if several agents share one Android phone, if you want the approval prompt before it spends money, or if you want no telemetry.
+Choose agent-device if you want one tool for phones, TVs, web and desktop apps, a Node.js API on npm to build on, React Native render profiles, or Maestro export. Choose phonedriver if the agent's job is to read and use a phone screen with few tokens, if several agents share one Android phone, if you want the approval prompt before it spends money, or if you want no telemetry.
 
 ## Questions
 
 ### Is phonedriver an agent-device alternative?
 
-For an agent that reads and uses Android and iOS screens, yes. For TVs, web, desktop apps, cloud devices or a Node.js API, no: phonedriver has none of those.
+For an agent that reads and uses Android and iOS screens, yes. For TVs, web, desktop apps or cloud devices, no: phonedriver has none of those. Its TypeScript and Python SDKs install from the repository and are not on npm or PyPI yet.
 
 ### How many tokens does agent-device use compared with phonedriver?
 

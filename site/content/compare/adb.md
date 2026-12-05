@@ -1,16 +1,16 @@
 ---
 title: phonedriver vs adb for AI agents on a phone
-seo: phonedriver vs adb: 170x faster screen reads for AI agents
+seo: phonedriver vs adb: 204x faster screen reads for AI agents
 updated: 2026-11-20
-meta: phonedriver vs plain adb: 170x faster list reads, Unicode typing, settled diffs, and why adb is still better for installs, logs, and fixed scripts.
-description: Plain adb starts a new JVM and waits a full quiet second on every screen read. phonedriver keeps a helper open—170x faster on a 1,000-row list—while still relying on adb underneath.
+meta: phonedriver vs plain adb: 204x faster list reads, Unicode typing, settled diffs, and why adb is still better for installs, logs, and fixed scripts.
+description: Plain adb starts a new JVM and waits a full quiet second on every screen read. phonedriver keeps a helper open—204x faster on a 1,000-row list—while still relying on adb underneath.
 ---
 
 ## The short answer
 
 phonedriver doesn't replace `adb`—it speaks to your `adb` server directly. The difference is what happens when an AI agent has to *look* at a phone.
 
-Plain `adb shell uiautomator dump` starts a fresh process on every call, waits for a full quiet second with zero accessibility events, and dumps raw XML. On an Android 17 emulator, reading a 1,000-row list took **2,163.7 ms** with `adb` and **12.7 ms** with phonedriver (**170x faster**, 95% CI 162.0–177.4). On a real HONOR X8 over USB, reading the screen was **78.5 ms vs. 2,506.6 ms (32x)**—and on Settings, `uiautomator dump` timed out after 11.5 seconds while phonedriver finished in 110 ms.
+Plain `adb shell uiautomator dump` starts a fresh process on every call, waits for a full quiet second with zero accessibility events, and dumps raw XML. On an Android 17 emulator, reading a 1,000-row list took **2,047.4 ms** with `adb` and **8.3 ms** with phonedriver 0.2.0 (**at least 204x faster**: the ratio of the medians is 247x, 95% CI 204.5–268.2). On a real HONOR X8 over USB, reading the screen was **78.5 ms vs. 2,506.6 ms (32x)**—and on Settings, `uiautomator dump` timed out after 11.5 seconds while phonedriver finished in 110 ms.
 
 For installs, `logcat`, port forwarding, or fixed shell scripts, stick with `adb`.
 
@@ -20,8 +20,8 @@ For installs, `logcat`, port forwarding, or fixed shell scripts, stick with `adb
 
 - **Every look costs two seconds.** Process spawn + `UiAutomation` connect + a 1-second idle wait adds up fast—and screens with an animation or ticker can fail outright with `"could not get idle state"`.
 - **No Unicode typing.** `adb shell input text` chokes on accents, CJK, Arabic, and emoji. phonedriver typed 100 mixed-script characters in 160.6 ms without needing a custom keyboard APK.
-- **No settle, no diff.** `adb shell input tap` returns before the app reacts, leaving the model to guess how long to sleep and dump 25 KB of XML again. Comparing like-for-like ("tap, then see what changed") is **514.0 ms vs. 2,477.2 ms (4.8x)**.
-- **Bare taps are closer.** When you just fire a point tap and don't wait, phonedriver is 2.4x to 4.4x faster (28.7–38.5 ms vs. 69.4–170.5 ms)—the smallest gap in the suite.
+- **No settle, no diff.** `adb shell input tap` returns before the app reacts, leaving the model to guess how long to sleep and dump 25 KB of XML again. Comparing like-for-like ("tap, then see what changed") is **573.5 ms vs. 2,234.4 ms (3.9x)**.
+- **Bare taps are closer.** When you just fire a point tap and don't wait, phonedriver is 1.9x to 3.6x faster (26.9–32.5 ms vs. 61.8–96.8 ms)—the smallest gap in the suite.
 
 ## When raw adb actually wins
 
@@ -30,8 +30,8 @@ If a task has a one-line Android intent, raw `adb` is unbeatable. In my early ev
 That's why phonedriver also exposes a [`shell`](/docs/shell/) tool: when a shell command is the cleanest route, your agent can run it without leaving the session.
 
 :::receipts Measurements & 0.1.5 screenshot note
-- **Emulator run (11 November 2026, phonedriver 0.1.1):** Android 17 emulator (`emulator-5554`, headless, software rendering), 50 samples after 20 warm-ups, interleaved on `win-ts` (CPU load 31%–80%). Full table & raw CSV on [the benchmarks page](/benchmarks/#speed).
-- **0.1.5 screenshot correction:** The 9.1 ms emulator screenshot figure (32x vs. `screencap`'s 291.2 ms) came from 0.1.1's cached-frame path. In 0.1.5 screenshots wait on a freshness barrier ([speed post](/blog/how-phonedriver-reads-a-screen-170x-faster-than-adb/#a-video-stream-for-screenshots)).
+- **Emulator run (5 December 2026, phonedriver 0.2.0):** Android 17 emulator (`emulator-5554`, headless, software rendering), 50 samples after 20 warm-ups, interleaved on `win-ts` (CPU load 4%–17% around most rows, up to 43%). One pass; the screenshot row was run again after a fix. Full table & raw CSV on [the benchmarks page](/benchmarks/#speed).
+- **Screenshot:** 5.2 ms vs. `screencap`'s 229.5 ms (44x, 95% CI 35.9–50.5). Since 0.1.5 a screenshot waits on a freshness barrier ([speed post](/blog/how-phonedriver-reads-a-screen-170x-faster-than-adb/#a-video-stream-for-screenshots)); 0.2.0 stopped that wait costing 10–20 ms on a still screen.
 - **Fairer rival:** Appium's UiAutomator2 server is also resident on-device; I haven't timed it against phonedriver.
 :::
 
@@ -43,7 +43,7 @@ Use **adb** when you already know the shell command, or for app installs, port f
 
 ### What is a faster alternative to uiautomator dump?
 
-Keep a resident helper on the device with the `UiAutomation` connection already open. Instead of paying a process boot and 1-second idle wait on every call (2,163.7 ms on a 1,000-row list), phonedriver's helper reads the same list in 12.7 ms (and Settings in 51.0 ms). Appium's UiAutomator2 server also stays resident, though I haven't benchmarked it here.
+Keep a resident helper on the device with the `UiAutomation` connection already open. Instead of paying a process boot and 1-second idle wait on every call (2,047.4 ms on a 1,000-row list), phonedriver's helper reads the same list in 8.3 ms (and Settings in 28.3 ms). Appium's UiAutomator2 server also stays resident, though I haven't benchmarked it here.
 
 ### Why does uiautomator dump fail with "could not get idle state"?
 

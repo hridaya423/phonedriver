@@ -5,7 +5,7 @@
 **phonedriver is an open-source MCP server and CLI that lets AI agents like Claude Code, Codex and Cursor see and control Android and iOS phones.** It shows a screen as numbered text, every tap, type or swipe returns only the lines that changed, and it asks you before it taps Pay.
 
 - **6.9x fewer tokens than mobile-mcp** on nine real phone jobs, with 27 of 27 runs passed.
-- **170x faster than adb** at reading a screen (12.7 ms against 2,163.7 ms).
+- **204x faster than adb** at reading a screen (8.3 ms against 2,047.4 ms).
 - **Asks before it pays.** A tap on Pay, Buy now or Place order is held until you approve it.
 - **No telemetry.** No app to install on an Android phone.
 
@@ -71,16 +71,17 @@ Nine jobs that only a phone can do, Claude Sonnet 5.5, one Android emulator, 10 
 | phone-harness 0.3.3 | 14 of 18 | 1,127,495 | 22.7 min |
 | mobile-mcp 1.0.16 | 17 of 18 | 4,567,200 | 8.7 min |
 
-Speed against plain adb, median of 50 runs on an Android 17 emulator, phonedriver 0.1.1, 11 November 2026:
+Speed against plain adb, median of 50 runs on an Android 17 emulator, phonedriver 0.2.0, 5 December 2026:
 
 | Operation | phonedriver | adb | Faster |
 |---|---|---|---|
-| Read a 1,000-row screen | 12.7 ms | 2,163.7 ms | 170x |
-| Read the Settings screen | 51.0 ms | 2,215.7 ms | 43x |
-| Type 100 characters | 158.3 ms | 3,638.4 ms | 23x |
-| Tap, then see what changed | 514.0 ms | 2,477.2 ms | 4.8x |
+| Read a 1,000-row screen | 8.3 ms | 2,047.4 ms | 204x |
+| Read the Settings screen | 28.3 ms | 2,076.5 ms | 65x |
+| Screenshot | 5.2 ms | 229.5 ms | 35x |
+| Type 100 characters | 106.0 ms | 3,040.4 ms | 29x |
+| Tap, then see what changed | 573.5 ms | 2,234.4 ms | 3.9x |
 
-The screenshot is left out: 0.1.1 returned the last decoded frame without waiting for the encoder, and the time with the wait has not been benchmarked.
+Where the interval on a ratio is wide, the number is its lower bound: at the medians the list read is 247x, Settings 73x and the screenshot 44x.
 
 Method, raw samples and every run: [phonedriver.dev/benchmarks](https://phonedriver.dev/benchmarks/). Comparisons: [vs mobile-mcp](https://phonedriver.dev/compare/mobile-mcp/), [vs phone-harness](https://phonedriver.dev/compare/phone-harness/), [vs adb](https://phonedriver.dev/compare/adb/).
 

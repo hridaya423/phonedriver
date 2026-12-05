@@ -1096,7 +1096,7 @@ Of the fifteen screenshots after, eight are byte-identical to the one taken two 
 
 **Reopen if.** A phone's hardware encoder stamps frames on another clock; a screenshot is again seen older than the reply before it.
 
-**Next, not built.** Two changes would give an emulator back the fast screenshot, and neither could be measured: win-pc restarted during the session and its disk stayed saturated afterwards. (1) The phone's own screen on a software encoder takes the same lighter stream as a hidden display; a spike build of it was made and not run. An emulator's recording would then be 822x1846 at 15 frames a second, which is about the rate the software encoder reached at full size anyway. (2) A barrier asked of an encoder that keeps up is written by the control thread at once, under a lock shared with the frame writer, and not at the frame writer's next 10 ms poll.
+**Next, not built.** Two changes would give an emulator back the fast screenshot, and neither could be measured: win-pc restarted during the session and its disk stayed saturated afterwards. (1) The phone's own screen on a software encoder takes the same lighter stream as a hidden display; a spike build of it was made and not run. An emulator's recording would then be 822x1846 at 15 frames a second, which is about the rate the software encoder reached at full size anyway. (2) A barrier asked of an encoder that keeps up is written by the control thread at once, under a lock shared with the frame writer, and not at the frame writer's next 10 ms poll. Built on 2026-12-05 as D1185.
 
 
 ## D75. `init` adds the server to every agent on the machine and then runs the doctor checks
@@ -2977,6 +2977,8 @@ The page trades the key for a session: it sends `POST /session` with `{"key"}`, 
 **Limits.** Anyone who has the key can answer an approval and take a phone over (D170, D171): it is the person's. The server speaks plain HTTP: loopback traffic does not leave the machine. A browser extension that can read pages can read the page. `live` does not stop the daemon, and a second `live` has its own key. The page works in a browser that has `WebSocket` and, for the screen (D169), `VideoDecoder`.
 
 **Reopen if.** A person needs to watch from another machine (an ssh tunnel to the port works today: the `Host` must be the same, so the same port), or a browser blocks a loopback page for a reason these checks cause.
+
+**Amended 2026-12-05: the tab icon.** The page carries one `<link rel="icon">` whose address is a `data:` address holding the mark, so the browser asks the server for no `favicon.ico` and fetches nothing. The test that the page holds nothing that is fetched allowed no `<link>` at all; it now requires every `<link>` to have a `data:` address. The response's policy already allowed `img-src data:`.
 
 ## D169. The page decodes the phone's own H.264 stream, and a phone with no stream is shown as a picture a second (2026-11-28)
 
@@ -11428,3 +11430,76 @@ A per-call `same` in the Android agent's tree cache was tried on this branch and
 **Limits.** The Rust function reads the process environment, so no committed Rust test reads the file: a change to `socket.rs` must update the vectors by hand. They were checked against the Rust code once, as below.
 
 **Evidence.** A throwaway example on win-pc ran `socket_path()` under each Windows environment: `win32: 8 match, 0 differ`. On the Mac mini the functions cut from `socket.rs` and compiled with `rustc` ran under each Unix environment: `20 match, 0 differ`.
+
+## D1184. A Simulator copy is handed on only once its `device.plist` is written (2026-12-05, amends D159, D191)
+
+**Choice.** `simfork::clone` returns the copy's id only after `<set>/<udid>/device.plist` exists. It looks every 10 ms for up to 10 s and fails with the file's path if it never comes.
+
+**Why.** D191 keeps forks in `<home>/sims`, and every `simctl` call adds `--set` when one of its arguments is a device of that set, which it tells by that file. `simctl clone` returns before CoreSimulator writes it. `fork` boots the copies as soon as the last one is cloned, so the last copy's `bootstatus` went out without `--set`, `simctl` looked in the default set and answered `Invalid device` (exit 148), and every copy was rolled back.
+
+**Rejected.** Passing `--set` to `bootstatus` by hand: `listapps`, the rollback's `shutdown` and `delete` and a session's first call on the copy go through the same test, so the gap would stay for them. A list in the process of the copies it made: a second answer to which set holds a device.
+
+**Evidence.** Mac mini, Xcode 27, iOS 26.5 Simulator, 2026-12-05, load average 8 to 25 at the start of each run. The gap: three clones, the file absent when `simctl clone` returned 3 of 3 and present 65, 65 and 70 ms later. Before, with the build of `1c0ef6e2`: `fork "Bench iPhone 17" -n 2` failed with `simctl bootstatus exited with exit status: 148: Invalid device` (1 of 1; 10 of 12 on 2026-12-04, where an `xcrun` trace shows that copy's `bootstatus` without `--set`). After: `fork -n 2` 4 of 4 (40.6 to 55.7 s) and `fork -n 4` 1 of 1 (89.6 s), `fork rm --all` left no folder in `sims` each time, and `snapshot` on a copy read its home screen.
+
+**Limits.** The longest gap seen is 70 ms; 10 s is a bound that was chosen, not measured. Why D191's and D200's runs passed is not known: only the last copy races, and it won 2 of 12 on 2026-12-04. Booting copies is heavy on a busy Mac: two took the mini's load average from about 20 to 165 and four to 780 for a minute. Not run on a quiet machine.
+
+## D1185. A barrier the encoder need not be waited for is written by the thread that was asked (2026-12-05, amends D74)
+
+**Problem.** A screenshot of a still screen took 12 to 15 ms in the daemon from 0.1.5 on, where 0.1.4 took 8.3 ms and 0.1.1 5.3 ms (one sitting, 20 screenshots each, API 37 emulator). D74 foresaw it in its Limits and left it as "Next, not built".
+
+**Found.** The host's time for one screenshot, split: 1 to 3 ms to ask for the barrier, 9 to 14 ms until the barrier came back through the video stream, 3 to 6 ms to encode the PNG. The agent's frame writer looks at the list of barriers only between its waits on the encoder. Each wait asks for 10 ms and took 10.5 to 19.6 ms on the emulator, so a barrier that nothing had to be waited for was held 1.4 to 19.5 ms.
+
+**Choice.** `Video.requestBarrier` writes the barrier itself when three things hold: the frame writer is not writing at that moment, no earlier barrier is still held, and the encoder is not behind the screen by D74's rule. Otherwise the barrier joins the list and the frame writer writes it as before. Every write to the video socket after the stream's header, and the moment a stream's writer ends, are under one lock, so a barrier never lands inside a frame or beside the header of the next encoder. The asked thread takes that lock only if it is free: it never waits for a frame being written, because the host gives the agent 1.5 s to answer (D656).
+
+**Rejected.** A shorter wait on the encoder: it trades the delay for a busier loop on every phone and still leaves half the wait. Waking the frame writer from the asked thread: `dequeueOutputBuffer` cannot be interrupted. Waiting for the lock: the first build did, and one tap in about 60 lost the device (see Evidence).
+
+**Evidence.** API 37 emulator on win-pc (`Pixel_API_37`, 1080x2424, software rendering), release builds.
+
+- The barrier's wait in the host fell from 9 to 14 ms to 0.00 ms (20 of 20).
+- 20 screenshots of a still screen, p50 in the daemon, the unfixed and the fixed build alternating: 12.5 and 12.9 ms before, 6.0 and 8.6 ms after.
+- The speed benchmark's screenshot row with the build of this commit: 5.2 ms p50 and 8.1 ms p95 over 50, against adb's 229.5 ms (44.3x, interval 35.9 to 50.5), where the build of main `5ccedf1d` had 19.4 ms and 27.8 ms two hours earlier (`docs/bench/speed.md`). Host load around the row averaged 16% and 18%.
+- A screenshot still shows the screen after the action. `fresh_shots.py`: ten taps that change the tab, a screenshot right after a settled tap and one 600 ms after an unsettled tap, each compared with the screenshots before the tap and 2 s later. The first build (which waited for the lock): 10 of 10 and 10 of 10 in six rounds, and in one earlier round a tap answered that the connection dropped. The build of this commit: 10 of 10 and 10 of 10 in two rounds, and nothing on the daemon's stderr but the line that it started the agent.
+- `bash android-agent/test.sh`: `ok ControllerSlotTest`, `ok: 3788 patches rebuilt`.
+
+**Limits.** No test fails without the change: the frame writer needs a `MediaCodec`, which the agent's plain-Java tests do not have, so the proof is the emulator's. One emulator with a software encoder; no physical phone and no API 26 run. The cause of the one lost connection was not found; not waiting for the lock is a guess at it, and it was not seen again in the 40 taps of those two rounds. A screenshot asked for while a frame is being written still waits for the frame writer's next look, as before. An encoder that was on time at its last frame and then stalls is not waited for, as in D74.
+
+## D1186. The README charts are drawn in the site's identity by one script, from the data files (2026-12-05, amends D36)
+
+**Choice.** `site/scripts/charts.ts` (`cd site && npm run charts`) writes `.github/assets/hero-*.svg`, `speed-*.svg`, `jobs-*.svg` and `tokens-*.svg`, light and dark. They are the benchmarks page's figures set for a README: paper or ink ground, JetBrains Mono, phonedriver's bar in orange, every other bar in the site's grey, one orange number in the headline. `design/brand.md` has the rules. The numbers come through `site/lib/bench.ts`, which now reads the newest `same_device_*` key of `jobs.json` and takes its date from the key. The Sodium builder (`design/build/build.py`, `quiet.py`, `tokens_chart.py`, `marksheet.py`) and what only it made (`loop-*.svg`, `hero-social.png`, `tokens-light.png`, `design/mark-options.png`) are removed.
+
+**Why.** The owner: "this is our old branding, dont use it anywhere, replace everything with new branding which is on the site." D36 said the README assets should move in one pass when rebuilt. A second reader of `jobs.json` would have had to be kept in step with the site's.
+
+**Rejected.** Text as outlines, as the Sodium charts had: it needs a font parser the site does not have, and the banner already carries its font inside the file. A log axis for the speed chart, as before: the site draws each operation to its own scale and says so, and one picture should not use two rules. Colouring every gain orange, as the page's table does: seven rows of two would leave no winning number.
+
+**Evidence.** Each file rendered in headless Chrome at 1280 and at 830 px, light and dark, and looked at. Served with GitHub's raw-file header (`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`) and shown in an `<img>`, `jobs-light.svg` is pixel for pixel the same as from a file. With the font taken out, the system monospace keeps every column clear of the next. Two runs of the command give the same bytes.
+
+**Limits.** Seen in Chrome only; Safari and Firefox were not run, and there the system monospace is what shows if the font is refused. The headline is the largest `headline_adb` rounded down, so with today's `speed.json` (169.96) it reads 169× above a row that reads 170×, and the banner, which rounds, says 170×. "Claude Sonnet 5.5" and "one Android emulator" in the jobs chart are words in the script, as they are on the page; `jobs.json` does not name the model. `design/build/sodium.py` and `design/build/fonts/` stay: the demo compositor imports them, and the demo recording still wears that palette.
+
+**Reopen if.** A chart must be read where an embedded font is refused and the fallback is not good enough: then draw outlines. Or the demo is recorded again: then `sodium.py` can go.
+
+## D1187. Token-efficiency fixes from the 0.2.0 nine-job benchmark audit (2026-12-05, amends D130, D151, D153)
+
+**Problem.** Re-running the nine-job token benchmark on `v0.2.0` (`d140a8c4`) regressed the sum of per-job medians from 657,542 tokens (10 November `cfa37b2`) to 1,465,310 tokens (2.23x), or 837,892 excluding `qa-signup` (1.56x). Forensic trace inspection identified five distinct causes:
+
+1. **Tablet `press portrait` / `press landscape` inverted.** `AndroidDevice::press` hardcoded `user_rotation 0` for portrait and `1` for landscape. On a naturally landscape display (`Pixel_Tablet_API_37`, 1280x800), `0` is landscape and `1` is portrait, so `qa-signup` looped trying to reach portrait.
+2. **Per-turn MCP tool schema and instruction bloat, plus wasted Turn 1 `devices(use)` and unconfigured `files`.** Tool list JSON grew to 10,733 chars and `INSTRUCTIONS` to 1,095 chars; pinned servers still advertised `devices(use/boot/release)` and never told the agent which device was already set, causing an extra Turn 1 `devices(use)` call on every job; `files` was listed even with no folder configured; and `batch` `type` steps rejected `target` when agents used it instead of `into`.
+3. **Spurious whole-screen `animating` region and missing `@ref` support in `snapshot(find)`.** The Android encoder's 100 ms frame repeat (`KEY_REPEAT_PREVIOUS_FRAME_AFTER`) redraws scattered 4x4 samples across the screen after a page change; `Tracker::freeze` merged them via `JOIN = 2` into a full-display region (`1280x800 at 0,0`) that kept reporting `animating:` on idle screens and blinded settle. Separately, agents called `snapshot(find: "@e43|@e48")`, got no matches, and were told to `scroll down --until`.
+4. **Broken device-line deduplication on batches and verbose default `logs` output.** `wire::device_line_at` checked only the first 3 lines (`.take(3)`), so multi-step batch replies kept repeating the `device ...` header; and `logs` defaulted to 40 lines instead of 20.
+
+**Choice.**
+
+- **Natural orientation (`crates/android/src/device.rs`).** Store `hello.display` on `AndroidDevice` and compute `user_rotation(display, landscape)` from the panel's natural aspect (`if rotation % 2 == 0 { w > h } else { h > w }`), returning `u8::from(landscape != natural_landscape)`.
+- **Slim MCP surface (`crates/cli/src/mcp.rs`, `crates/cli/src/lean.rs`).** Trim `INSTRUCTIONS` from 1,095 to 662 chars (716 pinned) and lead with "Never call `devices` or `apps` first". When a device is pinned (`--device` or non-empty `PHONEDRIVER_DEVICE`), state `The device is already set to \`<id>\`.` in `get_info`, shorten `devices`'s description, and hide `devices.use`/`boot`/`release` in `lean()` while keeping them accepted. Omit `files` from `list_tools` unless `--files` or `PHONEDRIVER_FILES` is set (amends D130; direct calls still return the same error). Hide secondary flags (`swipe.from`, `replay.save`/`vars`, `screenshot.compare`/`record`, `apps.permissions`/`payload`, `wait.human`/`log`/`vpn`) in `lean()` while keeping them documented in tool descriptions and parsed with `flag`. Accept `target` as a serde alias for `TypeArgs::into` without adding it to the schema. Full `tools/list` JSON drops from 10,733 to 9,820 unpinned and 9,592 pinned (instructions + `tools/list`: 11,828 to 10,308 pinned, -13%).
+- **Motion mask cap and `@ref` find (`crates/core/src/motion.rs`, `crates/cli/src/daemon/session.rs`, `crates/cli/src/commands/look.rs`).** Drop any frozen motion cluster whose grown bounding box covers 90% or more of the screen (`SCREEN_SHARE = 0.9`, `State::fills_screen`, amends D153). Support exact `@eN` matching in `Session::find` via `ref_query`, and when every `|`-separated term is a ref, print a `snapshot` hint instead of `scroll down --until`.
+- **Whole-reply device line scan and 20-line log cap (`crates/cli/src/wire.rs`, `crates/cli/src/daemon/actor/ops.rs`, `crates/cli/src/commands/verb_fields.rs`, `docs/reference.md`).** Scan the entire reply from the end (`rposition`) in `device_line_at` and require the `<w>x<h>pt · portrait|landscape` shape so shell output cannot spoof it. Lower `DEFAULT_LOGS_HEAD` for app logs from 40 to 20 while keeping `--net` (40) and `shell` (40) unchanged.
+
+**Evidence.** Unit and integration tests written red-before-green, then verified together on `v0.2.0`:
+
+- `cargo fmt --check`: clean.
+- `blaze test -p phonedriver-core` (71 + 1 passed) and `blaze test -p phonedriver-android` (102 + 32 passed).
+- `cargo test --locked -p phonedriver-core -p phonedriver-android`: 266 + 33 Android, 489 + 7 core, 0 failed.
+- `cargo test --locked -p phonedriver`: 487 lib + 1,808 `tests/all` passed, 0 failed (88 device-gated ignored). (`blaze test -p phonedriver` currently rejects unchanged `tests/expose.rs:594` with E0381 and hits async limits in `doctor`/`start`/`daemon::ios`.)
+
+**Limits.** No live emulator or tablet run was made in this commit; proving the token reduction end to end waits for the nine-job benchmark rerun. Dropping `>= 90%` motion masks means full-screen immersive video is no longer masked by D153 and falls back to quiet-wait / "still animating". Hiding `files` when unconfigured means an agent with no folder set will not discover `PHONEDRIVER_FILES` from `list_tools` (D130 trade-off). `expect` on `launch`/`batch` and `keep` on `launch` stay visible per D151.
+
+**Reopen if.** Full-screen video taps regress in live apps, or unconfigured `files` discoverability matters more than per-turn tool-list tokens, or the benchmark rerun still shows `devices(use)` / `animating:` loops on `Pixel_Tablet_API_37`.

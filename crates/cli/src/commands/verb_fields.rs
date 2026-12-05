@@ -638,7 +638,7 @@ pub(crate) struct LogsVerb {
     /// Keep only lines containing one of these words, separated by `|`, ignoring case.
     #[arg(long)]
     pub(crate) grep: Option<String>,
-    /// Keep this many of the last lines (default 40, 0 keeps all).
+    /// Keep this many of the last lines (default 20, 40 requests with `--net`; 0 keeps all).
     #[arg(long)]
     pub(crate) head: Option<usize>,
     /// Read this many seconds back (default 60).

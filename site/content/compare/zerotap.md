@@ -2,7 +2,7 @@
 title: phonedriver vs zerotap
 seo: phonedriver vs zerotap: Android & iOS MCP servers compared
 date: 2026-11-29
-updated: 2026-11-29
+updated: 2026-12-04
 meta: zerotap runs a local MCP server inside an Android app with no adb; phonedriver installs no Android app, adds iOS and CI replay, and sends zero telemetry.
 description: Two MCP servers for letting Claude Code or Cursor control a real phone. zerotap runs directly on Android with no adb; phonedriver installs no Android app, supports iPhones and simulators, and runs zero-model CI replays.
 ---
@@ -35,7 +35,7 @@ Sources checked on 29 November 2026: [zerotap.app](https://zerotap.app) and [zer
 
 ## Where phonedriver wins
 
-- **iPhones, iPads, emulators, and simulators.** zerotap is Android-only; phonedriver runs the same 19 MCP tools on Android phones, Android emulators, the iOS Simulator, and real iPhones from macOS or Windows.
+- **iPhones, iPads, emulators, and simulators.** zerotap is Android-only; phonedriver runs the same 21 MCP tools on Android phones, Android emulators, the iOS Simulator, and real iPhones from macOS or Windows.
 - **No installed Android app or Accessibility Service.** phonedriver leaves no APK on the phone and works cleanly on fresh headless emulators in CI.
 - **Hidden screens for agents.** On Android 13+, `PHONEDRIVER_DISPLAY=hidden` and `+a`/`+b` lanes let agents work on virtual displays while you keep using your own screen.
 - **Token-saving diffs and zero-model CI replay.** Every tap waits for the screen to settle and returns only what changed, and `save`/`replay` turns working flows into deterministic GitHub Actions tests.
@@ -47,7 +47,7 @@ I have **not** benchmarked zerotap against phonedriver on latency, token usage, 
 
 :::receipts How we compared
 - **Author & disclosure:** Written by the author of phonedriver. No affiliate links or sponsorships.
-- **Sources & date:** Public `zerotap.app` site and `zerotap-app/agent` repository checked on 29 November 2026; phonedriver `0.1.8`.
+- **Sources & date:** Public `zerotap.app` site and `zerotap-app/agent` repository checked on 29 November 2026; phonedriver `0.2.0`.
 - **Scope:** Architecture and capability comparison only; no speed or token benchmarks have been run against zerotap yet.
 :::
 

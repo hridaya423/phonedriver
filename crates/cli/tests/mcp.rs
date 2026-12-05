@@ -42,16 +42,21 @@ async fn rig_with(device: Arc<dyn phonedriver_core::device::Device>) -> Rig {
 }
 
 async fn rig_on(source: Arc<dyn phonedriver::daemon::DeviceSource>) -> Rig {
-    rig_built(source, None).await
+    rig_built(source, None, None).await
 }
 
 async fn rig_with_files(device: Arc<dyn phonedriver_core::device::Device>, files: &Path) -> Rig {
-    rig_built(Arc::new(OneDevice(device)), Some(files)).await
+    rig_built(Arc::new(OneDevice(device)), Some(files), None).await
+}
+
+async fn rig_pinned(trees: Vec<RawTree>, device: &str) -> Rig {
+    rig_built(Arc::new(OneDevice(pixel_device(trees))), None, Some(device)).await
 }
 
 async fn rig_built(
     source: Arc<dyn phonedriver::daemon::DeviceSource>,
     files: Option<&Path>,
+    pinned: Option<&str>,
 ) -> Rig {
     let home = tempfile::tempdir().unwrap();
     let daemon = Daemon::new(
@@ -67,6 +72,9 @@ async fn rig_built(
     let mut mcp = Mcp::new(Some(socket.clone()), "mcp-test".into()).in_folder(home.path().into());
     if let Some(files) = files {
         mcp = mcp.with_files(files.to_path_buf());
+    }
+    if let Some(device) = pinned {
+        mcp = mcp.pinned(Some(device.into()));
     }
     tokio::spawn(async move {
         let running = mcp.serve(server_io).await.unwrap();
@@ -189,7 +197,6 @@ async fn tools_list_is_the_tools_with_short_descriptions_and_the_cli_required_ar
         ("checkpoint", vec!["action"]),
         ("set", vec!["fields"]),
         ("clipboard", vec![]),
-        ("files", vec![]),
         ("shell", vec!["command"]),
         ("setting", vec![]),
         ("logs", vec![]),
@@ -537,6 +544,85 @@ async fn argument_schemas_carry_no_boilerplate() {
     }
 }
 
+/// With `--device` or PHONEDRIVER_DEVICE set, a first `devices` call to pick one only re-reads what the server knows.
+/// The instructions name the device after their first sentence, and `devices` no longer offers `use`, `boot` or
+/// `release`; the server still takes them.
+#[tokio::test]
+async fn a_pinned_server_names_its_device_first_and_lists_devices_without_picking_one() {
+    let pinned = rig_pinned(vec![tree(&["One"])], "fake:1").await;
+    let text = pinned
+        .client
+        .peer_info()
+        .unwrap()
+        .instructions
+        .clone()
+        .unwrap();
+    assert!(
+        text.starts_with(
+            "Operate an Android or iOS device. The device is already set to `fake:1`. Never call `devices` or `apps` first:"
+        ),
+        "{text}"
+    );
+    let tools = pinned.client.list_all_tools().await.unwrap();
+    let devices = tools.iter().find(|t| t.name == "devices").unwrap();
+    let props = devices.input_schema["properties"].as_object().unwrap();
+    for gone in ["use", "boot", "release"] {
+        assert!(!props.contains_key(gone), "{gone}: {props:?}");
+    }
+    let said = devices.description.as_deref().unwrap_or_default();
+    assert!(!said.contains("`use`"), "{said}");
+    let r = pinned.call("devices", json!({"use": "fake:1"})).await;
+    assert_ne!(r.is_error, Some(true), "{:?}", texts(&r));
+
+    let unpinned = rig(vec![tree(&["One"])]).await;
+    let tools = unpinned.client.list_all_tools().await.unwrap();
+    let devices = tools.iter().find(|t| t.name == "devices").unwrap();
+    let props = devices.input_schema["properties"].as_object().unwrap();
+    for kept in ["use", "boot", "release"] {
+        assert!(props.contains_key(kept), "{kept}: {props:?}");
+    }
+    let text = unpinned
+        .client
+        .peer_info()
+        .unwrap()
+        .instructions
+        .clone()
+        .unwrap();
+    assert!(!text.contains("already set"), "{text}");
+}
+
+/// A batch step names its element `target` for every tool, so a `type` step that did the same failed with
+/// `unknown field target`. `target` is another name for `into`, and the schema still shows `into` alone.
+#[tokio::test]
+async fn type_takes_target_for_into_alone_and_as_a_batch_step() {
+    let rig = rig(vec![field_tree("", false), field_tree("hi", false)]).await;
+    rig.call("snapshot", json!({})).await;
+    let r = rig
+        .call("type", json!({"target": "@e1", "text": "hi"}))
+        .await;
+    assert_ne!(r.is_error, Some(true), "{:?}", texts(&r));
+    assert!(texts(&r)[0].contains("typed into @e1"), "{:?}", texts(&r));
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [{"tool": "type", "target": "@e1", "text": "hi"}]}),
+        )
+        .await;
+    assert_ne!(r.is_error, Some(true), "{:?}", texts(&r));
+    assert!(
+        texts(&r).join("\n").contains("1. typed into @e1"),
+        "{:?}",
+        texts(&r)
+    );
+    let tools = rig.client.list_all_tools().await.unwrap();
+    let typing = tools.iter().find(|t| t.name == "type").unwrap();
+    let props = typing.input_schema["properties"].as_object().unwrap();
+    assert!(
+        props.contains_key("into") && !props.contains_key("target"),
+        "{props:?}"
+    );
+}
+
 #[tokio::test]
 async fn tap_says_its_reply_is_what_changed_and_that_tools_go_one_at_a_time() {
     let rig = rig(vec![tree(&["One"])]).await;
@@ -593,8 +679,13 @@ async fn the_tool_list_every_turn_re_reads_fits_a_budget_and_hides_what_agents_n
         })
         .sum();
     assert!(
-        total <= 7_391,
-        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; 8,331 with 0.2.0's `unlabeled`, standing orders, `checkpoint`, `wait`'s `human` and `set`, 7,327 after the cuts of D195, 7,406 with `devices`' `resume` and `autonomous`, D255, and 7,391 with those two hidden and `snapshot`'s words back, D1010; 7,383 with D1166's directions, `set` and assert kinds in `batch`, and words cut elsewhere to pay for them); every turn re-reads it, so raise this only for a tool or argument worth its cost"
+        total <= 6_640,
+        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; 8,331 with 0.2.0's `unlabeled`, standing orders, `checkpoint`, `wait`'s `human` and `set`, 7,327 after the cuts of D195, 7,406 with `devices`' `resume` and `autonomous`, D255, and 7,391 with those two hidden and `snapshot`'s words back, D1010; 7,383 with D1166's directions, `set` and assert kinds in `batch`, and words cut elsewhere to pay for them; 6,636 with `files` listed only when a folder is set and the arguments each description names hidden); every turn re-reads it, so raise this only for a tool or argument worth its cost"
+    );
+    let full = serde_json::to_string(&tools).unwrap().len();
+    assert!(
+        full <= 9_830,
+        "tools/list as sent is {full} characters (10,733 before `files` was listed only with a folder set)"
     );
     for t in &tools {
         let text = serde_json::to_string(&*t.input_schema).unwrap();
@@ -646,11 +737,6 @@ async fn everything_added_since_0_1_7_is_still_named_in_the_tool_list() {
             "\"restore\":{\"description\":\"Put back your writes.\",\"type\":\"boolean\"}",
         ),
         ("tap", "\"select\""),
-        ("files", "\"push\""),
-        ("files", "\"pull\""),
-        ("files", "No argument lists"),
-        ("files", "PHONEDRIVER_FILES"),
-        ("files", "never contents"),
     ] {
         assert!(
             text(tool).contains(named),
@@ -1853,10 +1939,15 @@ async fn files_are_their_own_tool_and_a_call_with_no_argument_lists_what_a_pull_
     let tools = rig.client.list_all_tools().await.unwrap();
     let files = tools.iter().find(|t| t.name == "files").unwrap();
     let text = serde_json::to_string(files).unwrap();
-    assert!(
-        text.contains("\"push\"") && text.contains("\"pull\""),
-        "{text}"
-    );
+    for named in [
+        "\"push\"",
+        "\"pull\"",
+        "No argument lists",
+        "PHONEDRIVER_FILES",
+        "never contents",
+    ] {
+        assert!(text.contains(named), "{named}: {text}");
+    }
     let clipboard = tools.iter().find(|t| t.name == "clipboard").unwrap();
     assert!(
         !serde_json::to_string(clipboard).unwrap().contains("push"),
@@ -1864,9 +1955,17 @@ async fn files_are_their_own_tool_and_a_call_with_no_argument_lists_what_a_pull_
     );
 }
 
+/// A `files` call with no folder set can only be refused, so the tool is not in the list every turn re-reads until
+/// one is; a call that names it anyway gets the refusal that says how to set one.
 #[tokio::test]
 async fn a_file_is_refused_until_the_person_names_a_folder_and_says_how() {
     let rig = rig(vec![tree(&["One"])]).await;
+    let tools = rig.client.list_all_tools().await.unwrap();
+    assert!(
+        tools.iter().all(|t| t.name != "files"),
+        "{:?}",
+        tools.iter().map(|t| t.name.to_string()).collect::<Vec<_>>()
+    );
     let r = rig.call("files", json!({"push": "cat.png"})).await;
     assert_eq!(r.is_error, Some(true), "{r:?}");
     assert!(
@@ -3628,7 +3727,7 @@ async fn the_instructions_fit_a_budget_and_leave_one_platform_s_detail_to_the_re
         .clone()
         .unwrap();
     assert!(
-        text.chars().count() <= 1_100,
+        text.chars().count() <= 670,
         "{} characters: {text}",
         text.chars().count()
     );

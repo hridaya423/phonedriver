@@ -110,10 +110,10 @@ ok tapped @e24 "Dark theme"
 ## 속도
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg"><img alt="Android 에뮬레이터에서 phonedriver와 adb를 비교한 결과이며, 50회 실행의 중앙값입니다. 화면 읽기: 13 ms 대 2,164 ms, 170배 빠름. 스크린샷: 9 ms 대 291 ms, 32배 빠름. 문자 100개 입력: 158 ms 대 3,638 ms, 23배 빠름. 탭하고 바뀐 내용 확인: 514 ms 대 2,477 ms, 4.8배 빠름." src=".github/assets/hero-light.svg" width="100%"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg"><img alt="Android 에뮬레이터에서 phonedriver와 adb를 비교한 결과이며, 50회 실행의 중앙값입니다. 화면 읽기: 8 ms 대 2,047 ms, 204배 빠름. 스크린샷: 5 ms 대 230 ms, 35배 빠름. 문자 100개 입력: 106 ms 대 3,040 ms, 29배 빠름. 탭하고 바뀐 내용 확인: 574 ms 대 2,234 ms, 3.9배 빠름." src=".github/assets/hero-light.svg" width="100%"></picture>
 </p>
 
-2026년 11월 11일에 Android 17 에뮬레이터에서 phonedriver 0.1.1로(0.2.0에서는 다시 측정하지 않았습니다), 50회 실행의 중앙값을 `adb shell uiautomator dump`, `screencap`, `input`과 비교해 측정했습니다. 차이는 phonedriver가 스마트폰에서 실행하는 작은 헬퍼 프로세스에서 생깁니다. 헬퍼는 접근성 연결을 계속 열어 둡니다. adb는 매번 새 프로세스를 시작하고 XML을 씁니다. HONOR X8(Android 13)에서는 화면 읽기가 78.5 ms 대 2,507 ms, 스크린샷이 16 ms 대 1,006 ms였습니다. [방법과 원본 데이터.](docs/bench/speed.md)
+2026년 12월 5일에 Android 17 에뮬레이터에서 phonedriver 0.2.0으로, 50회 실행의 중앙값을 `adb shell uiautomator dump`, `screencap`, `input`과 비교해 측정했습니다. 차이는 phonedriver가 스마트폰에서 실행하는 작은 헬퍼 프로세스에서 생깁니다. 헬퍼는 접근성 연결을 계속 열어 둡니다. adb는 매번 새 프로세스를 시작하고 XML을 씁니다. HONOR X8(Android 13)에서는 화면 읽기가 78.5 ms 대 2,507 ms, 스크린샷이 16 ms 대 1,006 ms였습니다. [방법과 원본 데이터.](docs/bench/speed.md)
 
 ## 결제 전에 확인하기
 
@@ -149,7 +149,7 @@ MCP 서버에는 도구가 14개 있습니다. `devices`, `apps`, `snapshot`, `s
 ## 제한 사항
 
 0.2.0은 Android 에뮬레이터(API 26과 37), HONOR X8(Android 13), iOS 시뮬레이터, iPhone 13 Pro Max에서 실행했습니다. 이전 버전은 iPhone 14 Plus와 iPad Pro에서도 실행했습니다. 다른 Android 스마트폰도 같은 경로를 사용합니다. 그런 기기에서의 버그 리포트를 환영합니다.
-0.1.0 측정에서 탭 하나만 놓고 보면 Android 에뮬레이터에서는 29~39 ms, 실제 iPhone에서는 450~530 ms가 걸렸습니다. 0.2.0에서는 다시 측정하지 않았습니다. 속도 차트의 514 ms는 탭, 화면 변화가 멈출 때까지의 대기, 바뀐 내용의 목록을 합친 값입니다.
+탭 하나만 놓고 보면 Android 에뮬레이터에서는 27~33 ms(0.2.0), 실제 iPhone에서는 0.1.0 측정에서 450~530 ms가 걸렸습니다. 속도 차트의 574 ms는 탭, 화면 변화가 멈출 때까지의 대기, 바뀐 내용의 목록을 합친 값입니다. 0.1.1에서는 514 ms였고, 느려진 원인은 아직 찾지 못했습니다.
 모델은 사용자가 손가락으로 할 수 있는 모든 일을 스마트폰에서 할 수 있습니다. 사람이 지켜보지 않는 실행에는 에뮬레이터나 여분의 스마트폰을 사용하세요.
 phonedriver는 패스코드를 입력하지 않으며 Face ID나 지문 확인을 통과할 수 없습니다. 잠긴 스마트폰에서는 명령이 멈추고 기기가 잠겨 있다고 알려 줍니다. 0.1.4부터는 에이전트가 사용하는 동안 phonedriver가 iPhone이 잠들지 않게 합니다. 일부 은행 앱처럼 스크린샷을 막는 화면은 스크린샷에서 검게 나오지만, 텍스트는 여전히 읽을 수 있습니다.
 

@@ -15,6 +15,7 @@ import com.genymobile.scrcpy.wrappers.SurfaceControl;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.concurrent.locks.ReentrantLock;
 
 final class Video {
     private static final int[] MAX_SIZE_FALLBACK = {2560, 1920, 1600, 1280, 1024, 800};
@@ -46,6 +47,7 @@ final class Video {
     private static final long CLOCK_LIMIT_US = 60_000_000L;
 
     private final DataOutputStream out;
+    private final ReentrantLock writing = new ReentrantLock();
     private final Lane lane = Lane.here();
     private long wroteAtUs;
     private long wrotePtsUs;
@@ -98,9 +100,42 @@ final class Video {
     /** Milliseconds the barrier may take longer than usual, because the encoder is that far behind the screen. */
     static long requestBarrier(long id) {
         Lane lane = Lane.here();
-        lane.barriers.add(new long[] {id, System.nanoTime() / 1000});
+        long askedUs = System.nanoTime() / 1000;
+        Video pumping = lane.pumping;
+        if (pumping == null || !pumping.passedAtOnce(id, askedUs)) {
+            lane.barriers.add(new long[] {id, askedUs});
+        }
         long lag = lane.videoLagUs;
         return lag > REPEAT_US ? (REPEAT_US + 2 * lag) / 1000 : 0;
+    }
+
+    // The frame writer looks for a barrier only between its waits on the encoder. On the API 37 emulator (2026-12-05)
+    // each wait of 10 ms took 10.5 to 19.6 ms, and a screenshot of a still screen was held 1.4 to 19.5 ms for it. A
+    // barrier the encoder need not be waited for is written by the thread that was asked, behind none that waits.
+    // That thread never waits for a frame being written: the host gives the agent 1.5 s to answer (D656).
+    private boolean passedAtOnce(long id, long askedUs) {
+        if (!writing.tryLock()) {
+            return false;
+        }
+        try {
+            if (lane.pumping != this || !lane.barriers.isEmpty() || !encodedUpTo(askedUs)) {
+                return false;
+            }
+            writeBarrier(id);
+            return true;
+        } catch (IOException e) {
+            return false;
+        } finally {
+            writing.unlock();
+        }
+    }
+
+    private void writeBarrier(long id) throws IOException {
+        out.writeLong(0);
+        out.writeByte(FLAG_BARRIER);
+        out.writeInt(8);
+        out.writeLong(id);
+        out.flush();
     }
 
     // Two lanes on the API 37 emulator, both animating after a tap: the software encoder stood still for up to 611 ms
@@ -271,6 +306,22 @@ final class Video {
     }
 
     private void pump(MediaCodec codec, int displayId, int dw, int dh, int rotation, boolean canRelay) throws IOException {
+        lane.pumping = this;
+        try {
+            write(codec, displayId, dw, dh, rotation, canRelay);
+        } finally {
+            writing.lock();
+            try {
+                if (lane.pumping == this) {
+                    lane.pumping = null;
+                }
+            } finally {
+                writing.unlock();
+            }
+        }
+    }
+
+    private void write(MediaCodec codec, int displayId, int dw, int dh, int rotation, boolean canRelay) throws IOException {
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         long lastCheck = 0;
         long startedNs = System.nanoTime();
@@ -290,14 +341,15 @@ final class Video {
                 while ((ready = codec.dequeueOutputBuffer(info, 0)) >= 0) {
                     writeOutput(codec, ready, info);
                 }
-                long[] barrier;
-                while ((barrier = lane.barriers.peek()) != null && encodedUpTo(barrier[1])) {
-                    lane.barriers.poll();
-                    out.writeLong(0);
-                    out.writeByte(FLAG_BARRIER);
-                    out.writeInt(8);
-                    out.writeLong(barrier[0]);
-                    out.flush();
+                writing.lock();
+                try {
+                    long[] barrier;
+                    while ((barrier = lane.barriers.peek()) != null && encodedUpTo(barrier[1])) {
+                        lane.barriers.poll();
+                        writeBarrier(barrier[0]);
+                    }
+                } finally {
+                    writing.unlock();
                 }
             }
             int id = codec.dequeueOutputBuffer(info, OUTPUT_WAIT_US);
@@ -368,13 +420,18 @@ final class Video {
                 if ((info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
                     flags |= 2;
                 }
-                out.writeLong(info.presentationTimeUs);
-                out.writeByte(flags);
-                out.writeInt(data.length);
-                out.write(data);
-                out.flush();
-                if ((flags & 1) == 0) {
-                    wrote(info.presentationTimeUs, (flags & 2) != 0);
+                writing.lock();
+                try {
+                    out.writeLong(info.presentationTimeUs);
+                    out.writeByte(flags);
+                    out.writeInt(data.length);
+                    out.write(data);
+                    out.flush();
+                    if ((flags & 1) == 0) {
+                        wrote(info.presentationTimeUs, (flags & 2) != 0);
+                    }
+                } finally {
+                    writing.unlock();
                 }
             }
         } finally {

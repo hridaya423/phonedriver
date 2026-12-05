@@ -78,6 +78,7 @@ pub struct AndroidDevice {
     named: String,
     info: DeviceInfo,
     hidden_display: Option<u32>,
+    display: crate::agent::DisplaySize,
     api: u32,
     density: f32,
     // Before `control`: dropping a split write half shuts the socket's sending side, and the goodbye goes first.
@@ -134,6 +135,17 @@ fn shaping(link: Option<phonedriver_core::sensor::Link>) -> (&'static str, &'sta
         Some(Link::Lte) => ("lte", "none", false),
         Some(Link::Lossy) => ("128:384", "300:1500", false),
     }
+}
+
+/// The `user_rotation` that turns the default display to landscape or portrait. Quarter 0 is the panel's natural
+/// orientation, which is landscape on most tablets; `display` is any reading of the display and its rotation.
+fn user_rotation(display: crate::agent::DisplaySize, landscape: bool) -> u8 {
+    let natural_landscape = if display.rotation % 2 == 0 {
+        display.w > display.h
+    } else {
+        display.h > display.w
+    };
+    u8::from(landscape != natural_landscape)
 }
 
 /// A console that wants a token nobody gave is a refusal the person can fix, not a broken connection.
@@ -211,6 +223,7 @@ impl AndroidDevice {
                 capabilities: CAPABILITIES,
             },
             hidden_display: hello.hidden_display,
+            display: hello.display,
             api: hello.api,
             density,
             control: Control::new(id, control, density, events.clone()),
@@ -918,7 +931,7 @@ impl DeviceInput for AndroidDevice {
             Button::WrongFingerprint => return self.touch_sensor(OTHER_FINGER).await,
             Button::Landscape | Button::Portrait => {
                 // With auto-rotate on, Android ignores `user_rotation`, so it is turned off first.
-                let quarter = u8::from(b == Button::Landscape);
+                let quarter = user_rotation(self.display, b == Button::Landscape);
                 self.adb
                     .shell(
                         &self.serial,
@@ -2805,6 +2818,39 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn portrait_and_landscape_turn_from_the_panels_natural_orientation() {
+        use crate::agent::DisplaySize;
+        let phone = DisplaySize {
+            w: 1080,
+            h: 2424,
+            rotation: 0,
+        };
+        assert_eq!(user_rotation(phone, false), 0);
+        assert_eq!(user_rotation(phone, true), 1);
+        let tablet = DisplaySize {
+            w: 2560,
+            h: 1600,
+            rotation: 0,
+        };
+        assert_eq!(user_rotation(tablet, true), 0);
+        assert_eq!(user_rotation(tablet, false), 1);
+        let tablet_held_upright = DisplaySize {
+            w: 1600,
+            h: 2560,
+            rotation: 1,
+        };
+        assert_eq!(user_rotation(tablet_held_upright, true), 0);
+        assert_eq!(user_rotation(tablet_held_upright, false), 1);
+        let phone_on_its_side = DisplaySize {
+            w: 2424,
+            h: 1080,
+            rotation: 3,
+        };
+        assert_eq!(user_rotation(phone_on_its_side, false), 0);
+        assert_eq!(user_rotation(phone_on_its_side, true), 1);
+    }
 
     #[test]
     fn the_agent_gives_the_time_android_posted_a_notification_and_not_the_one_its_sender_chose() {

@@ -558,12 +558,15 @@ impl Session {
     }
 
     /// The rendered lines of the elements whose label, hint or value contains `text`, in any case. An alternative that no
-    /// label holds and that is a role word (`radio|checkbox`, as agents wrote it in run a5b) stands for that role.
+    /// label holds and that is a role word (`radio|checkbox`, as agents wrote it in run a5b) stands for that role, and
+    /// one that is a ref (`@e43|@e48`, as agents wrote it in the 0.2.0 token audit) stands for that element.
     pub fn find(&self, now: &Rendered, text: &str, role: Option<Role>) -> Vec<String> {
         let qs: Vec<String> = std::iter::once(text)
             .chain(either(text))
             .map(str::to_lowercase)
             .collect();
+        let refs: Vec<phonedriver_core::element::Ref> =
+            qs.iter().filter_map(|q| ref_query(q)).collect();
         let holds = |e: &Element, q: &str| {
             parts(e)
                 .chain(e.value.as_deref())
@@ -577,7 +580,9 @@ impl Session {
         now.elements
             .iter()
             .filter(|e| role.is_none_or(|r| e.role == r))
-            .filter(|e| qs.iter().any(|q| holds(e, q)) || roles.contains(&e.role))
+            .filter(|e| {
+                qs.iter().any(|q| holds(e, q)) || roles.contains(&e.role) || refs.contains(&e.r#ref)
+            })
             .map(|e| now.line(e))
             .collect()
     }
@@ -648,6 +653,16 @@ fn element_at(now: &Rendered, i: usize) -> Resolved {
 
 /// How far in from the screen's left edge a web element that starts there is tapped.
 const WEB_LEFT_EDGE_TAP: f32 = 8.0;
+
+/// The element `@e43` names, in any case.
+pub fn ref_query(q: &str) -> Option<phonedriver_core::element::Ref> {
+    let n = q.trim().strip_prefix('@')?;
+    let n = n.strip_prefix('e').or_else(|| n.strip_prefix('E'))?;
+    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    n.parse().ok().map(phonedriver_core::element::Ref)
+}
 
 /// The texts of a search for `A|B`; agents write alternatives that way. Empty when there is no `|`.
 fn either(text: &str) -> Vec<&str> {
@@ -1167,6 +1182,20 @@ mod tests {
             found,
             ["@e2 button \"Wi-Fi\"", "@e3 button \"Airplane Mode\""]
         );
+    }
+
+    #[test]
+    fn a_find_of_refs_lists_those_elements_and_nothing_else() {
+        let labels = ["Battery", "Wi-Fi", "Airplane Mode"];
+        let now = screen(&labels);
+        let find = |q: &str| Session::default().find(&now, q, None);
+        assert_eq!(find("@e3"), ["@e3 button \"Airplane Mode\""]);
+        assert_eq!(
+            find("@E1|@e3"),
+            ["@e1 button \"Battery\"", "@e3 button \"Airplane Mode\""]
+        );
+        assert!(find("@e4|@e43").is_empty());
+        assert_eq!(find("@e1|wi-fi"), find("battery|@e2"));
     }
 
     #[test]

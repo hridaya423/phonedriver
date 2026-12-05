@@ -925,3 +925,20 @@ fn a_batch_prints_each_steps_crash_under_it_and_does_not_repeat_a_steps_not_resp
         "crashed: com.example stopped before this action, and no reply has said so: boom\nhint: `phonedriver logs com.example` prints its last log lines"
     );
 }
+
+#[test]
+fn a_find_with_no_match_points_refs_at_a_snapshot_and_text_at_a_scroll() {
+    assert_eq!(
+        super::look::no_match("@e43|@e48"),
+        "no match on this screen\nhint: those refs are not on the current screen; run `phonedriver snapshot` to see current refs"
+    );
+    assert_eq!(
+        super::look::no_match("@E7"),
+        "no match on this screen\nhint: those refs are not on the current screen; run `phonedriver snapshot` to see current refs"
+    );
+    assert_eq!(
+        super::look::no_match("zzzz"),
+        "no match on this screen\nhint: `phonedriver scroll down --until \"zzzz\"` looks further down the list"
+    );
+    assert!(super::look::no_match("@e43|Checkout").contains("scroll down --until"));
+}

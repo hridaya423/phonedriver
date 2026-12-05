@@ -110,10 +110,10 @@ ok tapped @e24 "Dark theme"
 ## 速度
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg"><img alt="在 Android 模拟器上对比 phonedriver 和 adb，取 50 次运行的中位数。读取屏幕：13 ms 对 2,164 ms，快 170 倍。截图：9 ms 对 291 ms，快 32 倍。输入 100 个字符：158 ms 对 3,638 ms，快 23 倍。点击并查看发生了什么变化：514 ms 对 2,477 ms，快 4.8 倍。" src=".github/assets/hero-light.svg" width="100%"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg"><img alt="在 Android 模拟器上对比 phonedriver 和 adb，取 50 次运行的中位数。读取屏幕：8 ms 对 2,047 ms，快 204 倍。截图：5 ms 对 230 ms，快 35 倍。输入 100 个字符：106 ms 对 3,040 ms，快 29 倍。点击并查看发生了什么变化：574 ms 对 2,234 ms，快 3.9 倍。" src=".github/assets/hero-light.svg" width="100%"></picture>
 </p>
 
-测量于 2026 年 11 月 11 日，使用 phonedriver 0.1.1（未针对 0.2.0 重新测量），在 Android 17 模拟器上取 50 次运行的中位数，对比 `adb shell uiautomator dump`、`screencap` 和 `input`。差距来自 phonedriver 在手机上启动的一个小型辅助进程。它一直保持无障碍连接，而 adb 每次都要启动新进程并写出 XML。在一部 HONOR X8 手机（Android 13）上，读取屏幕用了 78.5 ms，对比 2,507 ms；截图用了 16 ms，对比 1,006 ms。[方法和原始数据。](docs/bench/speed.md)
+测量于 2026 年 12 月 5 日，使用 phonedriver 0.2.0，在 Android 17 模拟器上取 50 次运行的中位数，对比 `adb shell uiautomator dump`、`screencap` 和 `input`。差距来自 phonedriver 在手机上启动的一个小型辅助进程。它一直保持无障碍连接，而 adb 每次都要启动新进程并写出 XML。在一部 HONOR X8 手机（Android 13）上，读取屏幕用了 78.5 ms，对比 2,507 ms；截图用了 16 ms，对比 1,006 ms。[方法和原始数据。](docs/bench/speed.md)
 
 ## 付款前先询问
 
@@ -149,7 +149,7 @@ MCP 服务器有 14 个工具：`devices`、`apps`、`snapshot`、`screenshot`�
 ## 限制
 
 - 0.2.0 已在 Android 模拟器（API 26 和 37）、一部 HONOR X8（Android 13）、iOS 模拟器和一部 iPhone 13 Pro Max 上运行过；更早的版本还在一部 iPhone 14 Plus 和一台 iPad Pro 上运行过。其他 Android 手机走的是同一条路径。欢迎提交它们的 bug 报告。
-- 在 0.1.0 的测量中，单独一次点击在 Android 模拟器上耗时 29 到 39 ms，在真实 iPhone 上耗时 450 到 530 ms；0.2.0 没有重新测量。“速度”图表中的 514 ms 包括一次点击、等待屏幕停止变化，以及列出发生了什么变化。
+- 单独一次点击在 Android 模拟器上耗时 27 到 33 ms（0.2.0），在真实 iPhone 上耗时 450 到 530 ms（0.1.0 的测量）。“速度”图表中的 574 ms 包括一次点击、等待屏幕停止变化，以及列出发生了什么变化；0.1.1 时是 514 ms，变慢的原因尚未查明。
 - 凡是你能用手指在手机上做的事，模型都能做。对于无人值守的运行，请使用模拟器或备用手机。
 - phonedriver 从不输入锁屏密码，也无法通过 Face ID 或指纹验证。手机锁定时，命令会停止并提示设备已锁定。从 0.1.4 起，phonedriver 会在智能体使用 iPhone 时让它保持唤醒。禁止截图的界面（部分银行应用就是这样）在截图中是黑的，不过其中的文字仍然可以读取。
 

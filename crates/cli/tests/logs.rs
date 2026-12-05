@@ -193,14 +193,18 @@ async fn logs_returns_the_last_lines_of_the_app_in_front_and_its_crash() {
     let r = ok(&d, "logs", json!({})).await;
     assert_eq!(r["app"], "com.example");
     assert_eq!(r["crash"], CRASH);
-    assert_eq!(r["omitted"], 10);
+    assert_eq!(r["omitted"], 30);
     let output = r["output"].as_str().unwrap();
-    assert!(output.starts_with("I/Example( 222): line 11\n"), "{output}");
+    assert_eq!(output.lines().count(), 20, "{output}");
+    assert!(output.starts_with("I/Example( 222): line 31\n"), "{output}");
     assert!(output.ends_with("I/Example( 222): line 50"), "{output}");
     assert_eq!(
         log_reads(&fake),
         [Call::Logs(AppId("com.example".into()), false)]
     );
+    let r = ok(&d, "logs", json!({"head": 0})).await;
+    assert_eq!(r["omitted"], 0);
+    assert_eq!(r["output"].as_str().unwrap().lines().count(), 50);
     let r = ok(&d, "logs", json!({"grep": "line 7|line 49", "head": 0})).await;
     assert_eq!(
         r["output"],

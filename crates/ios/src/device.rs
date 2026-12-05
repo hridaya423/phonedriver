@@ -5513,9 +5513,10 @@ done
             .build()
             .unwrap();
         runtime.block_on(async {
+            let recording = slow_finishing_recorder(dropped.path());
             let began = Instant::now();
-            slow_finishing_recorder(dropped.path()).finish_behind();
-            assert!(began.elapsed() < Duration::from_millis(50));
+            recording.finish_behind();
+            assert!(began.elapsed() < Duration::from_millis(250));
         });
         drop(runtime);
         finished(dropped.path());

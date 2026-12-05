@@ -242,9 +242,7 @@ pub(super) async fn look_verb(
                 .map(|a| a.iter().filter_map(Value::as_str).collect())
                 .unwrap_or_default();
             Ok(if lines.is_empty() {
-                format!(
-                    "no match on this screen\nhint: `phonedriver scroll down --until {text:?}` looks further down the list"
-                )
+                no_match(&text)
             } else {
                 lines.join("\n")
             })
@@ -552,4 +550,17 @@ pub(super) async fn save_fixture_files(
     std::fs::write(dir.join(format!("{name}.png")), bytes)
         .map_err(|e| Failure::Local(format!("cannot write the fixture screenshot: {e}")))?;
     Ok(())
+}
+
+pub(super) fn no_match(text: &str) -> String {
+    let refs = text
+        .split('|')
+        .all(|q| crate::daemon::session::ref_query(q).is_some());
+    if refs {
+        "no match on this screen\nhint: those refs are not on the current screen; run `phonedriver snapshot` to see current refs".to_string()
+    } else {
+        format!(
+            "no match on this screen\nhint: `phonedriver scroll down --until {text:?}` looks further down the list"
+        )
+    }
 }

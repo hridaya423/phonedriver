@@ -10119,6 +10119,42 @@ All Wave 1, Wave 2A/2B, Wave 3A–3D, and Wave 4A–4D branches are merged into 
 - **win-pc (`v020`, wiped completely after run):** `cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0; `cargo clippy --locked --workspace --no-default-features -- -D warnings` exit 0; `phonedriver --lib` 473/473 passed (1 ignored; 1 busy-host child-exit timeout passed on immediate rerun); `phonedriver-android`, `phonedriver-core`, `phonedriver-ios`, `phonedriver-video`, `phonedriver-bench` all passed; `phonedriver --test all` 1,781 passed on `eb355650` + `a_live_page_on_a_given_port_keeps_its_key_across_restarts` passed after seeding `human.token` (21/22 in targeted `live::` rerun; the 1 failure in `the_page_is_served_at_its_own_address_with_nothing_in_it_that_is_fetched` was from uncommitted user favicon edits in `crates/cli/src/live/page.html` not in `v0.2.0`); `generate.mjs --check --bin target/debug/phonedriver.exe` exit 0.
 - **Not run:** Mac mini final merged build (279 MiB disk free on mini).
 
+## 2026-12-04 (night): benchmark reruns for 0.2.0 prepared, not sampled; the site and the changelog brought to 0.2.0
+
+**Why no numbers.** The owner asked for the three benchmarks to be run again on 0.2.0. Both machines were busy with other work: the Mac mini's load average was 20 to 37 (a dev server at about 100 % of a core for two days, Spotlight indexing, another project's builds), and win-pc's processor was 58 to 84 % busy with another project's builds beside five emulators. The owner's word: no benchmark numbers from a noisy machine; they restart and clean the machines and the runs happen then. Nothing in `docs/bench/`, the README's benchmark paragraphs or the site's benchmarks page changed.
+
+**Ready for the run.**
+- Release builds of `1c0ef6e2`: `mini:~/pd-v2/bench020/target/release/phonedriver` (2 m 36 s, `phonedriver 0.2.0`) and `win-pc:C:/pd-v2/bench020/target/release/phonedriver.exe` (3 m 40 s, `phonedriver 0.2.0`). The mini's is installed as `~/bench-tools/bin/phonedriver`; the 0.1.5 binary and its home are kept beside it as `phonedriver.015` and `phonedriver-home.015`.
+- iOS Simulator harness (`mini:~/bench-simuse`): the three other tools had been removed from `~/bench-tools`; reinstalled at simulator-use 0.19.4, agent-device 0.21.46, Argent 0.37.1. One whole pass under load (`~/bench-results/v020-a`, times not used) showed every step of phonedriver, simulator-use and agent-device passing, and Argent failing the step-by-step sign-in 10 of 10: since 0.37 Argent answers an action with the lines that changed against a tree it names, and the adapter looked for the Sign In button in that answer alone. The adapter now also looks in the last whole tree an answer carried, as an agent that holds the conversation would. Probe after: `[argent] flow #0: ok ... {"sawWelcome":true,"appSignedIn":true,"calls":7}`. The change is in `bench/simulator-use/harness.patch`.
+- Seen in the probe on a Simulator booted moments before: phonedriver's first `type` took 14.2 s, 13.5 s of it in `focus` (the daemon's trace), and the next ones 0.7 to 0.9 s. Not diagnosed; look at the first type sample of the timed run.
+- Android speed (`bench/speed/run_speed.py`): since D635 a read of an unchanged screen is answered without a walk, so the two tree rows would have set a cache hit against adb's full dump. The `phonedriver` row now runs `shell true`, untimed, before each read (a call that can act, so the read walks, D640), and a new `phonedriver, unchanged screen` row is the read with nothing in between. A dump that does not parse is asked for again. Smoke run on `emulator-5570` (10 samples, a busy host, not a result): all five tools of both tree rows gave samples, and `screen_same_after` was true for both. Command for the run: on win-pc in `C:/pd-v2/bench020`, `D:/phone-use-bench/ph/Scripts/python.exe bench/speed/run_speed.py --phonedriver target/release/phonedriver.exe --apk testbeds/android/app/build/outputs/apk/debug/app-debug.apk --serial emulator-<port> --out <dir> --ph-python D:/phone-use-bench/ph/Scripts/python.exe`, then `stats.py <dir> --md <dir>/tables.md`. phone-harness is still 0.3.3, the latest.
+- The published speed runs used AVD `Pixel_API_37` with software rendering. Started that way tonight on port 5574 it took over ten minutes to boot from the hard disk and came up with the keyguard stuck and a guest load of 17; it was shut down.
+
+**win-pc repaired.** The clean-up after the Wave 5 run had removed `C:/pd-v2/emu-run.ps1` (the script the `pdemu` to `pdemu5` tasks run), `emu-flags/`, `tools/` (sccache) and every file of the copied system image but the two the running emulators held open. Restored: the system image files from the SDK's copy; sccache 0.8.2 (the archive's SHA-256 equal to the published one); `emu-run.ps1`, written again from the command lines of the running emulators (a copy is `.context/v2/emu-run.ps1`). Proof: `schtasks /run /tn pdemu4` booted `Pixel_API_37_d` on 5566 in 100 s with `-no-window -no-snapshot -no-audio -gpu host -memory 6144 -sysdir C:\pd-v2\sysimg\... -feature -Vulkan` and qemu at AboveNormal, as the emulators the old script started run; it was stopped again through its console.
+
+**Docs.** `CHANGELOG.md` had no entry for D1160 to D1164, D1170 to D1183 or D1042; they are added at the top of 0.2.0, and the two older entries they overtake (D1155's 4.1 s, D395's `phonedriver mcp` child) are named as replaced. `README.md` printed the folded `phonedriver ios wifi off`.
+
+**Not done.** The three timed runs and everything that waits on their numbers (`docs/bench/*.md`, `speed.json`, `jobs.json` totals, the README's headline and charts, the site's benchmarks page and the compare pages' Simulator numbers). The Simulator `fork` race (10 of 12 failed on the mini on 2026-12-04, `holds` in `crates/ios/src/simulator.rs`) is not fixed and the site's new pages describe `fork`.
+
+## 2026-12-05: Simulator `fork` fixed (D1184)
+
+**Broken before.** `phonedriver fork <Simulator> -n N` failed most times with `simctl bootstatus exited with exit status: 148: Invalid device` and left no copies.
+
+**Cause.** `simctl clone` returns before the copy's `device.plist` exists, `simctl_args` adds `--set <home>/sims` only when that file exists, and the last copy is booted at once.
+
+**Change.** `crates/ios/src/simfork.rs`: `clone` waits for the file (10 ms steps, 10 s bound). Two unit tests for the wait. `docs/decisions.md` D1184, `CHANGELOG.md`.
+
+**Evidence** (Mac mini, `~/pd-v2/forkfix`, a copy of the 0.2.0 tree plus this change):
+
+- `python3 pd-plist-probe.py` (clone only): `device_plist_at_return: false` 3 of 3, `appeared_after_return_s` 0.065, 0.065, 0.07.
+- Unfixed 0.2.0 build: `fork "Bench iPhone 17" -n 2` gave `error: connection error: simctl bootstatus exited with exit status: 148: Invalid device: 81A6C9CC-…`, exit 1 after 9 s.
+- `cargo test --release --locked -p phonedriver-ios --lib simfork`: `5 passed; 0 failed`.
+- Fixed build: `ok forked Bench iPhone 17 into 2` in 40.6, 52.8, 47.1 and 55.7 s, `ok forked Bench iPhone 17 into 4 · 89.6 s`, each followed by `fork rm --all` with no folder left in `sims`; `snapshot` on `Bench iPhone 17 (fork 1)` printed its home screen.
+
+**Mistake in the proof run.** The first script took a snapshot on a copy and did not release it, so `fork rm --all` refused and the next round started with two copies still booted. The mini's load average reached 594. The script was stopped, the copies deleted with `simctl --set`, and the rest ran one fork at a time, each started only under a load of 25.
+
+**Not done.** Not run on a quiet machine. The whole test run was not repeated: the change is one function in `phonedriver-ios`.
+
 - 2026-12-04, token benchmark rerun on 0.2.0 (branch `bench/tokens-0.2.0`): setup only, no pass run. The owner stopped all benchmark passes for the night because win-pc was loaded (another project's builds, five emulators). No number from tonight is published and nothing was added to `docs/bench/jobs.md` or `jobs.json`.
   - What changed: `bench/agent-eval/run-harness.sh` names `$serial` in mobile-mcp's prompt (it said `emulator-5558`), gives phonedriver's MCP server `PHONEDRIVER_ALLOW_DEVICES` for the target device only, and stops mobile-mcp's host daemon (`mobilecli daemon start`, new in mobilecli 1.0.25) before and after each run. `bench/agent-eval/jobs/jobs.py`: the log-code seed waits up to 20 s for the `pickup_code` log line before it presses Home. New `bench/agent-eval/run-pass.sh`: one pass of the nine jobs for one harness, refusing a set `ANTHROPIC_API_KEY`, a guest load over 3, a device that does not answer, no window focus, or a folder that already holds a pass.
   - Observed failure behind the seed change: in the mobile-mcp smoke run the device log shows `START ... dev.phonedriver.testbed/.MainActivity` at 22:44:14.967, `input keyevent KEYCODE_HOME` at 22:44:17.170 and no `PUTB` line until the agent started the tab again at 22:45:06 (guest load 3.9). Four seeds at guest load 0.8 to 1.8 each logged the code, before and after the change.
@@ -10129,3 +10165,96 @@ All Wave 1, Wave 2A/2B, Wave 3A–3D, and Wave 4A–4D branches are merged into 
   - Smoke runs, one log-code run per harness, plumbing only: phonedriver 0.2.0, mobile-mcp 1.0.21 (mobilecli 1.0.25), phone-harness 0.3.3 and adb each ended with the check passing (`success: true`, empty check file). `claude -p`, `claude-sonnet-5-5`, Claude Code 2.1.336, `apiKeySource none`. The files are kept outside the repository.
   - `run-pass.sh` refusals seen: `ANTHROPIC_API_KEY is set`, `guest load 0.83 is over 0` (with `MAX_LOAD=0`), `... already holds a pass`, `emulator-5999 does not answer`, each exit 1.
   - Seen and not changed: phone-harness 0.3.3's pixel-text fallback raises `ValueError: NSInvalidArgumentException - key does not exist` (macOS 27.0.1; the same in a Python 3.12 venv and in the Mac mini's venv of 10 November), and its `open_app("Contacts")` resolves to `com.android.contactspicker` and fails. In the phonedriver smoke run the agent's first call was `devices {"use": "emulator-5558"}` although the device was already set.
+
+## 2026-12-05: CI on `main` after the publish of Waves 4 and 5: one lint and three tests fixed
+
+The push of `94fe99da` was the first CI run of the 75 commits made since 3 December. `site` and `replay action` passed. `ci` failed on macOS (lint and test) and Ubuntu (test); Windows passed.
+
+- **macOS lint.** `clippy::large_enum_variant` on `dev.rs`'s `Watch`: the macOS watcher is at least 256 bytes beside a variant with no data. The Windows and Linux watchers are small, so only macOS saw it. The watcher is boxed.
+- **`android_forks`, two tests** (`AddrInUse` on a console port; `it printed nothing` where `PANIC: told to stop` was expected). The seven tests take console ports from 5554 and the emulator log is `phonedriver-emulator-<port>.log` in the temp folder. Their `PORTS` mutex keeps them apart inside one process, and nextest runs each test in a process of its own. `.config/nextest.toml` now puts `android_forks::` in a group of one.
+- **`a_recorder_left_by_a_device_or_a_dropped_stop_finishes_its_file_and_is_never_killed`.** The 50 ms bound timed the making of the recorder too, which sleeps 200 ms, so it could not pass on Unix; the test is `cfg(unix)` and had been run on Windows only. It now times `finish_behind` alone, under 250 ms against a recorder that needs 300 ms.
+
+**Evidence** (Mac mini, `~/pd-v2/cifix`, Rust 1.100.1):
+
+- `cargo +1.100.1 clippy --locked -p phonedriver --all-targets -- -D warnings`: `Finished`.
+- `cargo +stable test --locked -p phonedriver-ios --lib a_recorder_left`: `1 passed`.
+- The `all` test binary with `android_forks::` as three processes at once: one `FAILED. 6 passed; 1 failed` with `AddrInUse`, two passed. As one process: `7 passed`, twice.
+
+**Not done.** nextest is not installed on the mini, so the group itself is proven by the CI run of this commit.
+
+## 2026-12-05: the replay action's iOS job no longer fails when the runner was never started
+
+`ci` passed on `56530edf` (seven jobs, the nextest group of one included). `replay action` failed in its iOS job at the step that prints the runner's log: `tail: /Users/runner/.phonedriver/runner/*.log: No such file or directory`. The replay step before it had passed. Since D1155 a Simulator run that stays on the fast read never starts the XCTest runner, so there is no log; the run of `94fe99da` had one and passed. The step now prints the log when there is one and says so when there is none.
+
+## 2026-12-05: the Compose growth test runs alone in CI
+
+`replay action` passed on `45c33a5f` (iOS and Android). `ci` failed on macOS and Ubuntu in one test, `compose::tests::groups_out_of_place_are_put_back_in_time_that_grows_with_their_number`, which had passed on `56530edf` an hour before with the same Rust code. It compares the fastest of five runs of 2,500 groups with the fastest of five of 10,000 and wants under eight times. Ubuntu: `23 ms for 2,500, 309 ms for 10,000`, where the other four small runs took 84 to 112 ms; macOS: 18 ms against 957 ms, the others 160 to 302 ms. One small run met a quiet moment among 47 other tests and no large run did. Within a round the ratio was 2.8 to 5.3 on Ubuntu, so the growth is as D899 left it. `.config/nextest.toml` gives the test `threads-required = "num-test-threads"`, so nothing runs beside it. Proven by the CI run of this commit only.
+
+## 2026-12-05: the wordmark on the live and bug pages, and the wall moves a phone that waits for a person
+
+**The wordmark.** The owner's edits to `crates/cli/src/live/page.html` and `crates/cli/src/why/page.html` (the mark and wordmark in the header, the mark as the tab icon) are committed as they were. `node --test` on `live-page`, `live-screen` and `why-page`: 6, 6 and 1 passed. The bug page's template was rendered in headless Chrome and its header looked at; the live page had been captured with it for the site the same morning.
+
+**The wall.** D198 says the phone that needs you is first on the wall. A locked phone (`needs`) was; a phone whose agent called `wait human` was not, because `progressed` set the status and never called `layout`. Seen while retaking the site's captures: the waiting lane stood fourth of four.
+
+- Test first: `a phone whose agent starts waiting for a person is laid out again, once, and said aloud` in `packaging/test/live-page.test.js` runs the page's own `activity` and `progressed`. Before: `actual: [ 'needs', 'Enter the Wi-Fi password', 0 ]` against an expected 1. After: `pass 7, fail 0`.
+- Live, a build with the change on `emulator-5570` (win-pc, API 37) with three lanes, the wait started after all four screens were on the wall. Order before: `5570, +a, +c, +b`. After the wait began: `+c | The phone needs you, 5570, +a, +b`, key 1 on `+c`, and the live region read `The phone needs you: Enter the Wi-Fi password on this phone`. The capture was looked at.
+
+**Not done.** The wall tile still shows the phone's last call under `The phone needs you`, not the agent's words; they show once the phone is focused. A phone that stops waiting keeps its place until the wall is next laid out, as a phone that is unlocked does.
+
+## 2026-12-05: the live page's tab icon and the test that the page fetches nothing
+
+`ci` failed on `b6f2c053` in the test job on all three systems: `live::the_page_is_served_at_its_own_address_with_nothing_in_it_that_is_fetched` panicked with `the page holds <link`. The wordmark commit added `<link rel="icon" href="data:…">` to the page, and the test allowed no `<link>`. I had run the page's node tests and searched for tests that named the old header, and not this Rust test. The icon is a `data:` address, so nothing is fetched and D168 holds; the test now requires every `<link>` to have a `data:` address (D168 amended). On win-pc: `cargo test --locked -p phonedriver --test all live::` gave `22 passed; 0 failed`, and `cargo fmt --check` is clean.
+
+## 2026-12-05: a screenshot's barrier is written at once (D1185), and the speed benchmark rerun on 0.2.0
+
+**The regression.** The speed benchmark on 0.2.0 (main `5ccedf1d`, win-pc, `emulator-5554`) gave a screenshot 19.4 ms, where 0.1.1 had 9.1 ms. Five releases in one sitting, 20 screenshots each (`diag_taps.py`): 0.1.1 5.3 ms, 0.1.4 8.3, 0.1.5 15.1, 0.1.8 13.2, 0.2.0 12.0. It came with D74 in 0.1.5. Host-side timing of one screenshot: 1 to 3 ms to ask, 9 to 14 ms for the barrier to come back, 3 to 6 ms for the PNG. The agent's frame writer looked for a barrier only between its 10 ms waits on the encoder, which took 10.5 to 19.6 ms each.
+
+**The fix.** `Video.requestBarrier` writes the barrier itself when the frame writer is not writing, no earlier barrier is held and the encoder is not behind. `android-agent/src/dev/phonedriver/agent/Video.java`, `Lane.java`; `docs/protocol.md` and D74's note updated.
+
+**Evidence.**
+
+- `bash android-agent/test.sh`: `ok ControllerSlotTest`, `ok: 3788 patches rebuilt`.
+- win-pc, release build of this commit's source (the tree checked against the sync's hashes, no timing probe left in it), `fresh_shots.py` twice: `{"taps": 10, "right_after_a_settled_tap": 10, "600ms_after_an_unsettled_tap": 10}` both times, the daemon's stderr empty after its start line.
+- `run_speed.py --only "=screenshot"` with that build, 12:37 UTC: `| screenshot | phonedriver | 50 | 5.2 | 8.1 |`, adb 229.5 ms, `| screenshot | 44.3x | 35.9 to 50.5 | 52.6x | 41.6 to 59.1 |`.
+
+**What went wrong on the way.** The first build of the fix waited for the writer's lock, and one tap in about 60 answered that the connection dropped; the cause was not found, and the build that only takes a free lock did not show it in 40 taps. A second gap was found by reading the diff: a barrier could have been written beside the next encoder's stream header; the writer now ends under the same lock. An earlier claim of mine, that `TreeCache.silently()`'s 250 ms sleep made tap-then-what-changed slower, was wrong: a fix built on it changed nothing and was reverted.
+
+**The speed run.** `docs/bench/speed.md`, "The current run (2026-12-05)": list read 8.3 ms against adb's 2,047.4 ms (247.0x, interval 204.5 to 268.2, headline 204x; was 170x), Settings 73.5x (headline 65x), typing 28.7x, screenshot 44.3x (headline 35x), cold start 2.3x. One pass for every row but the screenshot. `bench/speed/stats.py` now rounds a lower-bound headline down, so a headline never says more than its interval.
+
+**Not done.** Tap, then what changed is about 50 ms slower than in 0.1.8 (582 ms against 525 ms side by side) and the cause was not found; the owner parked it. No test fails without the fix (the frame writer needs a `MediaCodec`). No physical phone and no API 26 run. The tree rows had no second pass.
+
+## 2026-12-05: the README and bench charts redrawn in the site's identity (D1186)
+
+The owner called the yellow Sodium charts old branding. `site/scripts/charts.ts` now draws all of them from `docs/bench/speed.json`, `jobs.json` and `tokens.json`; `cd site && npm run charts` is the one command.
+
+- **Changed.** `hero-*.svg`, `speed-*.svg`, `jobs-*.svg`, `tokens-*.svg` in `.github/assets` (same names, so the four READMEs and `docs/bench/speed.md` did not move). `docs/bench/tokens.md` and `jobs.md` now use `<picture>` with the dark file; `speed.md`'s alt is the chart's own label (it said "log scale"). `site/lib/bench.ts` takes the newest `same_device_*` key and its date, and picks each tool's entry by the tokens `totals` gives; it imports `./site.ts` so Node can load it, which needed `allowImportingTsExtensions`. `design/brand.md` lost its Sodium section and gained Charts; `NOTICE` names JetBrains Mono, which the banner already carried.
+- **Removed.** `design/build/build.py`, `quiet.py`, `tokens_chart.py`, `marksheet.py`; `loop-light.svg`, `loop-dark.svg`, `hero-social.png`, `tokens-light.png`, `design/mark-options.png` (nothing referenced them).
+- **Left.** `design/build/sodium.py`, `fonts/` and the `demo_*` scripts: the demo compositor imports them. The README alt texts and number text: they change with the next benchmark run.
+
+**Evidence** (MacBook, Node 26.7, headless Chrome):
+
+- `npm run charts` twice: the eight files' SHA-1 sums and `git status --short` were the same after the second run.
+- `npm run typecheck`: clean. `pnpm build` then `npm run check`: `problems 0`; `/benchmarks/` still prints `10 November 2026` and `657,542`.
+- Every chart rendered at 1280 and 830 px, light and dark, and looked at. First pass: the jobs chart's "Runs passed" ran into "Time", and the tokens chart had no foot; both fixed and looked at again.
+- Through a local server sending GitHub's raw-file CSP header, `jobs-light.svg` in an `<img>` differed from the file render in no pixel. With the `@font-face` rule removed, `speed-light.svg` in Menlo had no overlap.
+
+**Not done.** Safari and Firefox were not run. With today's `speed.json` the chart headline reads 169× (169.96 rounded down, as asked) and the banner 170× (it rounds).
+
+## 2026-12-05: token-efficiency fixes from the 0.2.0 benchmark audit (D1187)
+
+Five fixes from the `v0.2.0` vs 10 November (`cfa37b2`) token-efficiency audit (sum of per-job medians 657,542 -> 1,465,310):
+
+- **Tablet rotation (`crates/android/src/device.rs`).** Store `hello.display` on `AndroidDevice` and compute `user_rotation(display, landscape)` from the panel's natural orientation so `press portrait` / `press landscape` work on landscape-native tablets (`Pixel_Tablet_API_37`).
+- **Slim MCP surface & pinned device (`crates/cli/src/mcp.rs`, `crates/cli/src/lean.rs`, `crates/cli/tests/mcp.rs`).** Cut `INSTRUCTIONS` from 1,095 to 662 chars (716 pinned) and full `tools/list` JSON from 10,733 to 9,820 unpinned / 9,592 pinned (-13% combined per turn). When pinned (`--device` or `PHONEDRIVER_DEVICE`), state the active device in `get_info` and hide `devices.use`/`boot`/`release`. Omit `files` from `list_tools` when unconfigured. Accept `target` as a serde alias for `TypeArgs::into`. Lowered schema and instruction budgets in `crates/cli/tests/mcp.rs`.
+- **Whole-screen `animating` & `@ref` find (`crates/core/src/motion.rs`, `crates/cli/src/daemon/session.rs`, `crates/cli/src/commands/look.rs`, `crates/cli/src/commands/reply_tests.rs`).** Drop frozen motion clusters covering >= 90% of the screen (`SCREEN_SHARE = 0.9`, fixing encoder frame-repeat scatter producing `1280x800 at 0,0`). Support exact `@eN` queries in `Session::find` and return a `snapshot` hint instead of `scroll down --until` when all terms are refs.
+- **Batch `device_line_at` & 20-line `logs` cap (`crates/cli/src/wire.rs`, `crates/cli/src/daemon/actor/ops.rs`, `crates/cli/src/commands/verb_fields.rs`, `crates/cli/tests/logs.rs`, `docs/reference.md`).** Scan full replies from the end (`rposition`) with `<w>x<h>pt · portrait|landscape` matching so multi-step batch replies deduplicate repeated device lines. Lower default app log cap from 40 to 20 lines (`--net` and `shell` remain 40).
+
+**Evidence** (MacBook, combined local tree):
+
+- `cargo fmt --check`: clean (exit 0).
+- `~/.cargo/bin/blaze test -p phonedriver-core`: 71 + 1 passed, 0 failed.
+- `~/.cargo/bin/blaze test -p phonedriver-android`: 102 + 32 passed, 0 failed.
+- `cargo test --locked -p phonedriver-core -p phonedriver-android`: 266 + 33 Android, 489 + 7 core, 0 failed.
+- `cargo test --locked -p phonedriver`: 487 lib + 1,808 `tests/all` passed, 0 failed (88 device-gated ignored). `blaze test -p phonedriver` blocked by blaze E0381 on unchanged `tests/expose.rs:594`.
+
+**Not done.** No live emulator or tablet benchmark run in this session; handed off to the launch benchmarks thread for the nine-job token rerun.

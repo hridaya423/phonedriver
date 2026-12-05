@@ -66,10 +66,10 @@ On connect, the daemon pushes `/data/local/tmp/phonedriver-agent-<sha8>.jar` onc
 
 I looked at two other designs and left them on the shelf. An installed `AccessibilityService` APK makes the user dig through Settings to switch it on and lingers as an app afterward. An instrumentation APK (Appium's UiAutomator2 route) needs installation and test signing, though it stays resident too. That makes UiAutomator2 the fairer speed rival to phonedriver; if you already run Appium suites or cloud device farms, [stick with Appium](/compare/appium/).
 
-:::receipts Speed numbers & scope (11 November 2026)
-- **Emulator (Android 17, API 37, software rendering, 50 runs after 20 warm-ups):** 1,000-row list read **12.7 ms** vs adb's **2,163.7 ms** (**170x**, 95% CI 162.0–177.4); Settings read **51.0 ms** vs **2,215.7 ms** (**43.5x**); 100-char typing **158.3 ms** vs **3,638.4 ms** (**23x**); tap-then-diff **514.0 ms** vs **2,477.2 ms** (**4.8x**); bare paced tap **28.7 ms** vs **69.4 ms** (**2.4x**); cold start to first read **1,176.0 ms**.
+:::receipts Speed numbers & scope (5 December 2026, phonedriver 0.2.0)
+- **Emulator (Android 17, API 37, software rendering, 50 runs after 20 warm-ups):** 1,000-row list read **8.3 ms** vs adb's **2,047.4 ms** (**247x** at the medians, 95% CI 204.5–268.2, so the headline is 204x); Settings read **28.3 ms** vs **2,076.5 ms** (**73.5x**); screenshot **5.2 ms** vs **229.5 ms** (**44x**); 100-char typing **106.0 ms** vs **3,040.4 ms** (**28.7x**); tap-then-diff **573.5 ms** vs **2,234.4 ms** (**3.9x**); bare paced tap **32.5 ms** vs **61.8 ms** (**1.9x**); cold start to first read **932.6 ms**.
 - **Real phone (HONOR X8, Android 13, USB, 9 November):** screen read **78.5 ms** vs **2,506.6 ms** (**32x**); screenshot **16.4 ms** vs **1,005.7 ms** (**61x**).
-- **0.1.5 screenshot note:** The 9.1 ms emulator screenshot figure came from 0.1.1, which returned the latest cached video frame. In 0.1.5 screenshots wait on a device barrier for freshness ([D74]({{REPO}}/blob/main/docs/decisions.md#d74-a-screenshot-waits-for-the-frames-the-encoder-still-holds-and-a-hidden-display-on-a-software-encoder-is-lighter)). Full speed deep-dive: [170x faster than adb](/blog/how-phonedriver-reads-a-screen-170x-faster-than-adb/).
+- **Screenshot note:** 0.1.1's 9.1 ms returned the latest cached video frame. Since 0.1.5 a screenshot waits on a device barrier for freshness, and the 5.2 ms above includes that wait ([D74]({{REPO}}/blob/main/docs/decisions.md#d74-a-screenshot-waits-for-the-frames-the-encoder-still-holds-and-a-hidden-display-on-a-software-encoder-is-lighter)). Full speed deep-dive: [170x faster than adb](/blog/how-phonedriver-reads-a-screen-170x-faster-than-adb/).
 :::
 
 ## Four UiAutomation quirks learned the hard way

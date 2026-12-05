@@ -38,7 +38,7 @@ Three concepts were weighed. (1) One route, chosen: it reuses the hero's own dev
 | 0 | hero | Order me a large pepperoni pizza… | Your AI can use your phone. | the recorded run |
 | 1 | `real-jobs` | Doesn't that eat my tokens? | 6.9x fewer tokens than mobile-mcp on nine real phone jobs. | the 6.9x; dot fields; the nine jobs in one accordion |
 | 2 | `what-the-model-sees` | How is it that cheap? | It reads the screen as text. | the snapshot pane; the read |
-| 3 | `speed` | And is it quick? | 170x faster than adb at reading the screen. | latency balls pane |
+| 3 | `speed` | And is it quick? | 204x faster than adb at reading the screen. | latency balls pane |
 | 4 | `asking-before-it-pays` | Can it spend my money? | It asks you before it taps Pay. | the recorded approval prompt; the raised palm |
 | 5 | `lanes` | Do I have to put my phone down? | One phone. A screen for each agent. | the lanes: five agents on one phone, each a video of its own screen, on one clock |
 | 6 | `saved-runs` | Do I need the model every time? | A run that worked becomes a test. | the 0; one phone and one list in three recordings, the last stopped by the palm |
@@ -110,7 +110,7 @@ lede                                                             v
 | page | line | lands on |
 |---|---|---|
 | docs | Show me how to set it up. | the Install row, tagged "start here" |
-| compare | Why not one of the others? | the first row and its number (170x) |
+| compare | Why not one of the others? | the first row and its number (204x) |
 | blog | What did you learn building it? | the first post and its number |
 | benchmarks | Prove it. | 6.9x in orange, beside the heading |
 | 404 | Open this page. | the open palm |

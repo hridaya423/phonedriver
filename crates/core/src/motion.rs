@@ -215,6 +215,11 @@ const JOIN: usize = 2;
 /// read as a change when it moves.
 const GROW: usize = 1;
 const MAX_REGIONS: usize = 16;
+/// A region whose box covers this share of the screen leaves nothing beside it to watch, and is not one. The 0.2.0
+/// token audit's still testbed screens on the tablet emulator said `animating: the 1280x800 region at 0,0`: Android's
+/// encoder repeats the last frame every 100 ms and redraws scattered samples across the screen as it sharpens it,
+/// which reads as one sweep.
+const SCREEN_SHARE: f32 = 0.9;
 const NEVER: u32 = u32::MAX;
 /// What the burst test compares a frame with: the busiest frame in this long before the action.
 const BASELINE: u32 = 1_000;
@@ -524,12 +529,7 @@ impl State {
     fn region_of_sweeps(&self, members: &[usize], now: u32) -> bool {
         let mut lasts: Vec<u32> = members.iter().map(|&i| self.last[i]).collect();
         lasts.sort_unstable();
-        let cols = self.cols;
-        let (mut c0, mut r0, mut c1, mut r1) = (usize::MAX, usize::MAX, 0, 0);
-        for &i in members {
-            (c0, r0) = (c0.min(i % cols), r0.min(i / cols));
-            (c1, r1) = (c1.max(i % cols), r1.max(i / cols));
-        }
+        let [c0, r0, c1, r1] = self.bounds(members);
         let rests: Vec<u32> = self
             .frames
             .iter()
@@ -541,6 +541,23 @@ impl State {
         lasts.last().is_some_and(|l| !paused(&rests, *l, now))
             && lasts[lasts.len() - 1] - lasts[0] >= HELD
             && lasts.windows(2).all(|w| !paused(&rests, w[0], w[1]))
+    }
+
+    fn bounds(&self, members: &[usize]) -> [usize; 4] {
+        let cols = self.cols;
+        let (mut c0, mut r0, mut c1, mut r1) = (usize::MAX, usize::MAX, 0, 0);
+        for &i in members {
+            (c0, r0) = (c0.min(i % cols), r0.min(i / cols));
+            (c1, r1) = (c1.max(i % cols), r1.max(i / cols));
+        }
+        [c0, r0, c1, r1]
+    }
+
+    fn fills_screen(&self, members: &[usize]) -> bool {
+        let [c0, r0, c1, r1] = self.bounds(members);
+        let w = (c1 + GROW + 1).min(self.cols) - c0.saturating_sub(GROW);
+        let h = (r1 + GROW + 1).min(self.rows) - r0.saturating_sub(GROW);
+        (w * h) as f32 >= SCREEN_SHARE * (self.cols * self.rows) as f32
     }
 
     fn freeze(&self, now: u32) -> Option<Frozen> {
@@ -575,6 +592,7 @@ impl State {
                     .into_iter()
                     .filter(|m| big(m) && self.region_of_sweeps(m, now)),
             )
+            .filter(|m| !self.fills_screen(m))
             .collect();
         if kept.is_empty() {
             return None;
@@ -984,18 +1002,17 @@ mod tests {
 
     #[test]
     fn a_window_change_lets_frames_in_whole_again() {
-        let whole = rect(0.0, 0.0, 400.0, 800.0);
         let t = Tracker::new();
         let mut at = 0;
         while at < 800 {
-            t.observe_at(&cells(&[whole]), ms(at));
+            t.observe_at(&cells(&[video()]), ms(at));
             at += FRAME;
         }
         assert!(!t.arm_at(ms(800)).is_empty());
-        t.observe_at(&cells(&[whole]), ms(833));
+        t.observe_at(&cells(&[video()]), ms(833));
         assert_eq!(t.take_outside().map(|o| o.area), Some(0.0));
         t.release();
-        t.observe_at(&cells(&[whole]), ms(866));
+        t.observe_at(&cells(&[video()]), ms(866));
         assert_eq!(t.take_outside(), None);
     }
 
@@ -1054,6 +1071,54 @@ mod tests {
             t.observe_at(&cells(&[rect(100.0, 100.0, 48.0, 48.0)]), ms(at));
         }
         assert!(t.arm_at(ms(600)).is_empty());
+    }
+
+    /// A page change, then the encoder's repeated frames (one each 100 ms on Android) redrawing scattered samples
+    /// across the whole still screen as it sharpens the picture, then a caret blink.
+    #[test]
+    fn an_encoder_sharpening_a_still_screen_is_not_a_region_that_animates() {
+        let t = Tracker::new();
+        let screen = rect(0.0, 0.0, COLS as f32 * 4.0, ROWS as f32 * 4.0);
+        let mut at = 0;
+        while at < 1_000 {
+            t.observe_at(&Cells::new(COLS, ROWS, 4.0), ms(at));
+            at += 100;
+        }
+        t.observe_at(&cells(&[screen]), ms(1_000));
+        let mut seed: u64 = 7;
+        for at in (1_100..=2_000).step_by(100) {
+            let mut c = Cells::new(COLS, ROWS, 4.0);
+            for i in 0..COLS * ROWS {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                if (seed >> 33).is_multiple_of(20) {
+                    c.set(i % COLS, i / COLS);
+                }
+            }
+            t.observe_at(&c, ms(at));
+        }
+        let regions = t.arm_at(ms(2_050));
+        assert!(
+            regions
+                .iter()
+                .all(|r| r.w * r.h < 0.9 * screen.w * screen.h),
+            "{regions:?}"
+        );
+        t.observe_at(&cells(&[rect(200.0, 300.0, 4.0, 20.0)]), ms(2_100));
+        assert!(t.animating_at(ms(2_150)).is_empty());
+    }
+
+    #[test]
+    fn motion_over_the_whole_screen_leaves_nothing_beside_it_and_is_not_a_region() {
+        let t = Tracker::new();
+        let screen = rect(0.0, 0.0, COLS as f32 * 4.0, ROWS as f32 * 4.0);
+        for at in (0..=600).step_by(FRAME as usize) {
+            t.observe_at(&cells(&[screen]), ms(at));
+        }
+        assert!(t.arm_at(ms(600)).is_empty());
+        t.observe_at(&cells(&[screen]), ms(633));
+        assert!(t.animating_at(ms(650)).is_empty());
     }
 
     #[test]

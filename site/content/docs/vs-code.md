@@ -3,7 +3,7 @@ title: How to use phonedriver with VS Code and GitHub Copilot
 seo: How to let GitHub Copilot in VS Code control a phone over MCP
 nav: VS Code
 description: Add phonedriver to VS Code with one command or .vscode/mcp.json so GitHub Copilot can operate an Android phone or iPhone.
-updated: 2026-11-28
+updated: 2026-12-04
 date: 2026-11-14
 ---
 
@@ -48,7 +48,7 @@ Boot an [Android emulator](/docs/android-emulator/), plug in an [Android phone](
 
 > Open Settings and turn on dark mode.
 
-All 19 tools (`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `clipboard`, `shell`, `setting`, `logs`, `network`, `replay`, `files`) become available, with `snapshot`, `screenshot`, `wait`, `logs`, and `network` annotated read-only.
+All 21 tools (`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `set`, `checkpoint`, `clipboard`, `files`, `shell`, `setting`, `logs`, `network`, `replay`) become available, with `snapshot`, `screenshot`, `wait`, `logs`, and `network` annotated read-only.
 
 ## Approval prompts
 

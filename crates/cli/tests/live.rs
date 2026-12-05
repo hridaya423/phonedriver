@@ -98,9 +98,18 @@ async fn the_page_is_served_at_its_own_address_with_nothing_in_it_that_is_fetche
     );
     assert!(r.head.contains("connect-src 'self'"));
     assert!(r.head.contains("Cache-Control: no-store"));
-    for fetched in ["http:", "https:", "<script src", "<link", "@import", "url("] {
+    for fetched in ["http:", "https:", "<script src", "@import", "url("] {
         assert!(!r.body.contains(fetched), "the page holds `{fetched}`");
     }
+    for (at, _) in r.body.match_indices("<link") {
+        let tag = &r.body[at..];
+        let tag = &tag[..tag.find('>').unwrap_or(tag.len())];
+        assert!(
+            tag.contains("href=\"data:"),
+            "the page links to an address that is fetched: {tag}"
+        );
+    }
+    assert!(r.body.contains("<link rel=\"icon\""));
     assert!(r.body.contains("prefers-color-scheme"));
 }
 

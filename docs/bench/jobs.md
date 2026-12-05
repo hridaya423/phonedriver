@@ -64,7 +64,12 @@ phonedriver is the final binary (`126db3e`), runs `p4` and `p5`. phone-harness 0
 
 ### Totals (sum of per-job medians)
 
-![Real phone jobs: passes, tokens and time](../../.github/assets/jobs-light.svg)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../.github/assets/jobs-dark.svg">
+    <img alt="Real phone jobs: tokens, tool calls, runs passed and time for each tool in the newest same-device run" src="../../.github/assets/jobs-light.svg" width="100%">
+  </picture>
+</p>
 
 | Harness | Passed | Tokens | Tool calls | Wall s |
 |---|---|---|---|---|

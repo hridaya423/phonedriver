@@ -4,7 +4,7 @@ seo: Replay AI mobile test runs in GitHub Actions with no model
 nav: Replay in CI
 description: Save what an agent did on your app as a steps file, replay it with no model, and run the files on every commit with the phonedriver GitHub Action on an Android emulator or an iOS Simulator.
 meta: Save what an AI agent did on your app as a steps file and replay it on every commit in GitHub Actions, with zero model calls.
-updated: 2026-11-22
+updated: 2026-12-04
 date: 2026-11-17
 ---
 
@@ -137,3 +137,5 @@ The outputs `passed` and `failed` count the runs.
 - A replay finds each element again by its text. A run saved on one language or screen size can miss on another; save the run on the device size and language CI uses.
 - The Action runs the Android emulator only on Linux runners, which have hardware acceleration; GitHub's macOS runners cannot run it.
 - A step that waited on something outside the app (an email, a push notification) has nothing to wait on in CI.
+
+[QA and CI](/docs/qa-and-ci/) covers what else a replay can check: `assert`, `--heal` for a renamed control, `matrix`, `store-shots` and `diff-builds`.

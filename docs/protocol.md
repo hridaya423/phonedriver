@@ -342,7 +342,7 @@ Then frames:
 
 On display change the agent sends a new codec header preceded by a frame with `pts_us = u64::MAX` and length 0.
 
-A barrier packet answers `video_barrier`: `pts_us = 0`, `flags` bit2 set, length 8, and the request's `barrier` number as a big-endian `u64`. The host reads packets in order, so when it has decoded the barrier every frame the agent wrote before it has been shown. The agent writes it after the encoder output on hand when its last frame came out within 100 ms of its presentation time. When that frame was later than that, the encoder is behind, and the barrier is held until a frame presented after the request has been written, or until the encoder has given nothing for 100 ms plus twice that lateness.
+A barrier packet answers `video_barrier`: `pts_us = 0`, `flags` bit2 set, length 8, and the request's `barrier` number as a big-endian `u64`. The host reads packets in order, so when it has decoded the barrier every frame the agent wrote before it has been shown. When the encoder's last frame came out within 100 ms of its presentation time, the agent writes the barrier at once from the thread that answers the request, between two packets (D1185); if a frame is being written at that moment or an earlier barrier is still held, the frame writer writes it after the encoder output on hand. When that frame was later than that, the encoder is behind, and the barrier is held until a frame presented after the request has been written, or until the encoder has given nothing for 100 ms plus twice that lateness.
 
 ## 3. Daemon ↔ PhonedriverRunner
 

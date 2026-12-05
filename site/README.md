@@ -8,6 +8,7 @@ pnpm dev      # http://localhost:3000
 pnpm build    # writes site/out
 pnpm check    # links, anchors, JSON-LD and page basics in site/out
 pnpm brand    # favicon, design/logo, README banners, social images
+pnpm charts   # README and docs/bench charts, from docs/bench/*.json
 node scripts/figures.mjs   # the home page's real captures (needs macOS `sips`)
 ```
 

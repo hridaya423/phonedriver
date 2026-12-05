@@ -1,7 +1,7 @@
 //! The part of each tool's argument schema the model sees on every turn. The server still accepts every argument;
-//! the ones left out here were never used by an agent in the audited runs (`docs/audits/token-audit.md`), and the
-//! hints that need one name it. `then` is shown: it saves whole model turns, and without it only an agent that
-//! loaded the skill could know it.
+//! the ones left out here were never used by an agent in the audited runs (`docs/audits/token-audit.md`) or are named
+//! in the tool's description, and the hints that need one name it. `then` is shown: it saves whole model turns, and
+//! without it only an agent that loaded the skill could know it.
 
 use serde_json::{Map, Value};
 
@@ -15,7 +15,7 @@ const HIDDEN: &[(&str, &[&str])] = &[
     ("type", &["mode", "append", "autonomous", "expect", "keep"]),
     (
         "swipe",
-        &["distance", "fast", "autonomous", "expect", "keep"],
+        &["from", "distance", "fast", "autonomous", "expect", "keep"],
     ),
     ("scroll", &["in", "max", "autonomous", "expect", "keep"]),
     ("press", &["autonomous", "expect", "keep"]),
@@ -27,6 +27,8 @@ const HIDDEN: &[(&str, &[&str])] = &[
     (
         "replay",
         &[
+            "save",
+            "vars",
             "screens",
             "from",
             "any_build",
@@ -40,14 +42,26 @@ const HIDDEN: &[(&str, &[&str])] = &[
     ),
     (
         "screenshot",
-        &["within", "unlabeled", "unexplained", "fps", "ripples"],
+        &[
+            "compare",
+            "record",
+            "within",
+            "unlabeled",
+            "unexplained",
+            "fps",
+            "ripples",
+        ],
     ),
-    ("apps", &["grep"]),
+    ("apps", &["grep", "permissions", "payload"]),
     ("files", &["list", "to"]),
     ("launch", &["vars"]),
+    ("wait", &["human", "log", "vpn"]),
 ];
 
-pub fn lean(tool: &str, schema: &mut Map<String, Value>) {
+/// What `devices` also hides when every call already goes to one device (`--device` or `PHONEDRIVER_DEVICE`).
+const PINNED: &[&str] = &["use", "boot", "release"];
+
+pub fn lean(tool: &str, schema: &mut Map<String, Value>, pinned: bool) {
     let Some(Value::Object(props)) = schema.get_mut("properties") else {
         return;
     };
@@ -57,6 +71,11 @@ pub fn lean(tool: &str, schema: &mut Map<String, Value>) {
             for h in *hidden {
                 props.remove(*h);
             }
+        }
+    }
+    if pinned && tool == "devices" {
+        for h in PINNED {
+            props.remove(*h);
         }
     }
 }
@@ -79,7 +98,7 @@ mod tests {
     #[test]
     fn a_tool_loses_the_device_argument_and_its_unused_arguments_only() {
         let mut s = schema();
-        lean("tap", &mut s);
+        lean("tap", &mut s, false);
         let props = s["properties"].as_object().unwrap();
         assert_eq!(props.keys().collect::<Vec<_>>(), ["target"]);
         assert_eq!(s["required"], json!(["target"]));
@@ -97,16 +116,31 @@ mod tests {
             }
             let mut s = Map::new();
             s.insert("properties".into(), Value::Object(props));
-            lean(tool, &mut s);
+            lean(tool, &mut s, false);
             let left = s["properties"].as_object().unwrap();
             assert_eq!(left.keys().collect::<Vec<_>>(), ["kept"], "{tool}");
         }
     }
 
     #[test]
+    fn a_pinned_server_s_devices_offers_no_way_to_pick_one() {
+        let props = |pinned: bool| {
+            let mut s = json!({"type":"object","properties":{
+                "use":{"type":"string"},"boot":{"type":"string"},"release":{"type":"boolean"}
+            }})
+            .as_object()
+            .unwrap()
+            .clone();
+            lean("devices", &mut s, pinned);
+            s["properties"].as_object().unwrap().len()
+        };
+        assert_eq!((props(false), props(true)), (3, 0));
+    }
+
+    #[test]
     fn a_tool_with_nothing_listed_keeps_everything_but_the_device() {
         let mut s = schema();
-        lean("wait", &mut s);
+        lean("network", &mut s, false);
         let props = s["properties"].as_object().unwrap();
         assert_eq!(props.len(), 3);
         assert!(!props.contains_key("device"));
