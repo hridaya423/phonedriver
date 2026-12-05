@@ -93,14 +93,38 @@ pub async fn shut_down(udid: &str) -> Result<()> {
     }
 }
 
-/// A copy-on-write copy of the shut-down device `udid`, called `name`, in the device set `set`. Its new id.
+/// `simctl clone` returns before the copy's `device.plist` is written: 65 to 70 ms before, three of three clones on
+/// Xcode 27 (2026-12-05). That file is how a later `simctl` call is known to need `--set`, so a `bootstatus` sent in
+/// that gap went to the default set and failed with `Invalid device`, 10 of 12 forks on 2026-12-04 (D1184).
+const LISTED_WAIT: Duration = Duration::from_secs(10);
+
+/// A copy-on-write copy of the shut-down device `udid`, called `name`, in the device set `set`. Its new id, once
+/// the set holds it.
 pub async fn clone(udid: &str, name: &str, set: &std::path::Path) -> Result<String> {
     std::fs::create_dir_all(set).map_err(io)?;
-    let set = set.to_string_lossy();
-    Ok(simctl(&["clone", udid, name, &set])
+    let new = simctl(&["clone", udid, name, &set.to_string_lossy()])
         .await?
         .trim()
-        .to_string())
+        .to_string();
+    written(&set.join(&new).join("device.plist"), LISTED_WAIT).await?;
+    Ok(new)
+}
+
+async fn written(file: &std::path::Path, wait: Duration) -> Result<()> {
+    let began = Instant::now();
+    while !file.is_file() {
+        if began.elapsed() > wait {
+            return Err(Error::Transport {
+                detail: format!(
+                    "simctl clone made a Simulator but {} was not written within {} s",
+                    file.display(),
+                    wait.as_secs()
+                ),
+            });
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Ok(())
 }
 
 /// The files of a Simulator's data that name where its apps live, as absolute paths holding the device's id. `simctl
@@ -223,6 +247,31 @@ mod tests {
                 .contains(OLD)
         );
         assert_eq!(repoint(devices.path(), OLD, NEW).unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_copy_is_handed_back_only_when_its_device_file_is_written() {
+        let set = tempfile::tempdir().unwrap();
+        let file = set.path().join(NEW).join("device.plist");
+        std::fs::create_dir(set.path().join(NEW)).unwrap();
+        let late = file.clone();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(70));
+            std::fs::write(late, "").unwrap();
+        });
+        let began = Instant::now();
+        written(&file, Duration::from_secs(5)).await.unwrap();
+        assert!(file.is_file());
+        assert!(began.elapsed() >= Duration::from_millis(60));
+        writer.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_copy_whose_device_file_never_comes_is_an_error_that_names_the_file() {
+        let set = tempfile::tempdir().unwrap();
+        let file = set.path().join(NEW).join("device.plist");
+        let err = written(&file, Duration::from_millis(40)).await.unwrap_err();
+        assert!(err.to_string().contains("device.plist"), "{err}");
     }
 
     #[test]

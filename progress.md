@@ -10118,3 +10118,22 @@ All Wave 1, Wave 2A/2B, Wave 3A–3D, and Wave 4A–4D branches are merged into 
 - **Local (MacBook, no `target/`):** `cargo fmt --all --check` exit 0; `cmp SKILL.md packaging/plugin/skills/phonedriver/SKILL.md` exit 0 (4,638 bytes); `android-agent/test.sh` exit 0; `packaging/sdk-ts` `npm test` 278/278; `packaging/sdk-py` `pytest -q` 280/280; `packaging/test` 25/25; `packaging/sdk/test` 5/5; `packaging/npm/test` 8/8; `generate.mjs --check` exit 0.
 - **win-pc (`v020`, wiped completely after run):** `cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0; `cargo clippy --locked --workspace --no-default-features -- -D warnings` exit 0; `phonedriver --lib` 473/473 passed (1 ignored; 1 busy-host child-exit timeout passed on immediate rerun); `phonedriver-android`, `phonedriver-core`, `phonedriver-ios`, `phonedriver-video`, `phonedriver-bench` all passed; `phonedriver --test all` 1,781 passed on `eb355650` + `a_live_page_on_a_given_port_keeps_its_key_across_restarts` passed after seeding `human.token` (21/22 in targeted `live::` rerun; the 1 failure in `the_page_is_served_at_its_own_address_with_nothing_in_it_that_is_fetched` was from uncommitted user favicon edits in `crates/cli/src/live/page.html` not in `v0.2.0`); `generate.mjs --check --bin target/debug/phonedriver.exe` exit 0.
 - **Not run:** Mac mini final merged build (279 MiB disk free on mini).
+
+## 2026-12-05: Simulator `fork` fixed (D1184)
+
+**Broken before.** `phonedriver fork <Simulator> -n N` failed most times with `simctl bootstatus exited with exit status: 148: Invalid device` and left no copies.
+
+**Cause.** `simctl clone` returns before the copy's `device.plist` exists, `simctl_args` adds `--set <home>/sims` only when that file exists, and the last copy is booted at once.
+
+**Change.** `crates/ios/src/simfork.rs`: `clone` waits for the file (10 ms steps, 10 s bound). Two unit tests for the wait. `docs/decisions.md` D1184, `CHANGELOG.md`.
+
+**Evidence** (Mac mini, `~/pd-v2/forkfix`, a copy of the 0.2.0 tree plus this change):
+
+- `python3 pd-plist-probe.py` (clone only): `device_plist_at_return: false` 3 of 3, `appeared_after_return_s` 0.065, 0.065, 0.07.
+- Unfixed 0.2.0 build: `fork "Bench iPhone 17" -n 2` gave `error: connection error: simctl bootstatus exited with exit status: 148: Invalid device: 81A6C9CC-…`, exit 1 after 9 s.
+- `cargo test --release --locked -p phonedriver-ios --lib simfork`: `5 passed; 0 failed`.
+- Fixed build: `ok forked Bench iPhone 17 into 2` in 40.6, 52.8, 47.1 and 55.7 s, `ok forked Bench iPhone 17 into 4 · 89.6 s`, each followed by `fork rm --all` with no folder left in `sims`; `snapshot` on `Bench iPhone 17 (fork 1)` printed its home screen.
+
+**Mistake in the proof run.** The first script took a snapshot on a copy and did not release it, so `fork rm --all` refused and the next round started with two copies still booted. The mini's load average reached 594. The script was stopped, the copies deleted with `simctl --set`, and the rest ran one fork at a time, each started only under a load of 25.
+
+**Not done.** Not run on a quiet machine. The whole test run was not repeated: the change is one function in `phonedriver-ios`.
