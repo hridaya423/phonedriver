@@ -6,7 +6,7 @@ With --also, the ops in DIR2 replace the same ops in DIR; the replaced rows stay
 
 Ratios are adb / phonedriver and phone-harness / phonedriver of the p50s. Each tool's samples are resampled on their own,
 10,000 times, with a fixed seed. The headline ratio of a row is its p50 ratio, unless the lower bound of the interval
-is below 90% of it, in which case the lower bound is the headline.
+is below 90% of it, in which case the lower bound, rounded down to what a chart prints, is the headline.
 """
 import argparse
 import csv
@@ -31,6 +31,11 @@ def boot_ratio(num, den, n=10000, seed=7):
         out.append(a / b)
     out.sort()
     return out[int(0.025 * n)], out[int(0.975 * n)]
+
+
+def shown_down(lo):
+    """A lower bound at the precision the charts print it, rounded down: 204.51 is claimed as 204, not 205."""
+    return float(math.floor(lo)) if lo >= 10 else math.floor(lo * 10) / 10
 
 
 def load(d):
@@ -97,7 +102,7 @@ def main():
         r = pct(t["adb"], .5) / pct(t["phonedriver"], .5)
         lo, hi = boot_ratio(t["adb"], t["phonedriver"])
         row["adb_ratio_ci"] = [round(lo, 2), round(hi, 2)]
-        row["headline_adb"] = round(lo if lo < 0.9 * r else r, 2)
+        row["headline_adb"] = shown_down(lo) if lo < 0.9 * r else round(r, 2)
         if t.get("phone-harness"):
             r2 = pct(t["phone-harness"], .5) / pct(t["phonedriver"], .5)
             lo2, hi2 = boot_ratio(t["phone-harness"], t["phonedriver"])

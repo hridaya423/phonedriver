@@ -1,6 +1,6 @@
 # Speed, phonedriver against adb and phone-harness
 
-The README chart comes from the run of 2026-11-11 with phonedriver 0.1.1. The run of 2026-11-07, which the chart showed until then, is kept below.
+The README chart comes from the run of 2026-12-05 with phonedriver 0.2.0. The runs of 2026-11-11 (0.1.1) and 2026-11-07 (0.1.0), which the chart showed before, are kept below.
 
 <p align="center">
   <picture>
@@ -10,6 +10,76 @@ The README chart comes from the run of 2026-11-11 with phonedriver 0.1.1. The ru
 </p>
 
 The bar is p50 and the tick is p95. The headline chart in the README uses four of these seven rows.
+
+## The current run (2026-12-05)
+
+phonedriver 0.2.0, built in release mode on the host (rustc 1.99.1) from main `5ccedf1d`; the screenshot row is from the commit that carries D1185, see below. Same host (`win-ts`), same emulator image (`google/sdk_gphone64_x86_64/emu64xa:17/CE2A.260420.051.A3/16571990:userdebug/dev-keys`, 1080x2424 at 420 dpi, `-gpu swangle_indirect`, software rendering), same phone-harness 0.3.3 and adb 37.0.1, same script as the runs below with one change to the two tree rows, described next. One pass, 10:19 to 11:00 UTC, and the screenshot row again at 12:37 UTC. Raw samples: `docs/bench/data/speed-2026-12-05/`, the screenshot row's in `screenshot-pass/`.
+
+Headline: reading a 1,000-row list is 204x faster than adb. The p50s are 8.3 ms against 2,047.4 ms, a ratio of 247.0, with a 95% CI of 204.5 to 268.2. The lower bound is below 90% of the p50 ratio, so by the rule in Method the lower bound is the headline. The chart shows the p50 ratio. On 11 November the same read took 12.7 ms against 2,163.7 ms (170x).
+
+**What changed in the script.** Since 0.2.0 a read of a screen that has not changed is answered from the last walk (D635), so the old tree row would have set a remembered answer against adb's full dump. The `phonedriver` row now runs `shell true`, untimed, before every read. It changes nothing on screen and counts as a call that can act, and a read after such a call walks the tree again (D640). That is the read an agent makes. The read with nothing done in between is its own row, `phonedriver, unchanged screen`, which is what the `phonedriver` row measured through 0.1.x. The screen was the same before and after both tree rows (`screen_same_after` in `meta.json`).
+
+What to know about this run:
+
+- **Host load.** `Processor(_Total)` averaged 13% over 15 s before the start, with no compiler running. The 5-second readings before and after each row average 4 to 17%, except three: 33% before the screenshot row, 38% after the tap-and-diff row and 43% before the Settings row. A check 30 minutes into the run found 35% with no compiler running, so those readings are the emulator and the three tools at work. Every reading is in `meta.json`. Another project's build started 82 s after the last sample.
+- **Emulator.** Booted 13 minutes before the first sample, the system image read from an SSD. Guest load average 0.08 at the start and 1.70 at the end. `emulator-5570` was also running, idle.
+- **One pass.** The 11 November run measured the tree rows twice and used the lower pass. A second pass of the tree rows was not possible here: the host was busy again by the time the first ended.
+- **Screenshot was measured twice, and the second is the row.** In the first pass a screenshot took 19.4 ms, where the 11 November run had 9.1 ms: since 0.1.5 a screenshot waits for a mark in the video stream (D74), and the helper on the phone noticed the request only at its next look, 10 to 20 ms apart. That was a regression, and D1185 removes the wait when the encoder is not behind. With that commit's build the row was run again, alone: 5.2 ms against adb's 229.5 ms, 44.3x, interval 35.9 to 50.5, so the headline is 35x by the lower-bound rule. Host load around it averaged 16% and 18% (highest reading 35%), with no compiler running and four other emulators up. Before the rerun, 20 screenshots taken right after taps that change the screen, and 20 taken 600 ms after a tap that was not waited for, all showed the new screen. The first pass's row is kept in the table as `screenshot (first pass)`.
+- **The unchanged-screen read is not the headline.** On the list it took 7.6 ms against 8.3 ms for the read after an act, so the two rows nearly agree. On Settings it is bimodal: 19 of 50 reads came back in under 5 ms, answered from the last walk, and 29 took 15 ms or more, a new walk, because Settings redraws itself in runs. Its p50 of 16.9 ms falls between the two.
+- **Taps.** phonedriver's times moved little (26.9 ms back to back, was 38.5; 32.5 ms paced, was 28.7). adb's fell further on the quieter host (96.8 ms, was 170.5; 61.8 ms, was 69.4), so the ratios are lower: 3.6x and 1.9x. Tap, then what changed is 3.9x (573.5 ms against 2,234.4 ms), where it was 4.8x (514.0 ms against 2,477.2 ms). That one is a loss: side by side in one sitting, 0.2.0 took about 50 ms longer than 0.1.8 (582 ms against 525 ms, 20 taps each), and the cause was not found.
+- **Typing** is 28.7x (106.0 ms against 3,040.4 ms), interval 26.3 to 31.1, up from 23.0x.
+- **Cold start** is 2.3x: 932.6 ms against 2,102.4 ms, where 0.1.1 took 1,176.0 ms.
+- **Tap, device side** is in the table and in no claim. phonedriver's p50 is 4.4 ms, the clock offset is good to about 2 ms (round trip 3.5 ms), and the interval on the ratio runs from 4.2 to 15.0.
+
+| op | tool | n | p50 ms | p95 ms |
+|---|---|---|---|---|
+| tap | phonedriver | 50 | 26.9 | 209.9 |
+| tap | phone-harness | 50 | 113.8 | 244.5 |
+| tap | adb | 50 | 96.8 | 134.1 |
+| tap, paced | phonedriver | 50 | 32.5 | 47.4 |
+| tap, paced | phone-harness | 50 | 181.8 | 1043.0 |
+| tap, paced | adb | 50 | 61.8 | 377.1 |
+| screenshot | phonedriver | 50 | 5.2 | 8.1 |
+| screenshot | phone-harness | 50 | 272.4 | 301.7 |
+| screenshot | adb | 50 | 229.5 | 248.9 |
+| tap, device side | phonedriver | 50 | 4.4 | 16.7 |
+| tap, device side | phone-harness | 50 | 34.6 | 108.7 |
+| tap, device side | adb | 50 | 28.1 | 40.0 |
+| tap, then what changed | phonedriver | 50 | 573.5 | 704.2 |
+| tap, then what changed | adb | 50 | 2234.4 | 2325.7 |
+| tree, Settings | phonedriver | 50 | 28.3 | 56.4 |
+| tree, Settings | phone-harness | 50 | 2173.7 | 2289.2 |
+| tree, Settings | adb | 50 | 2076.5 | 2162.8 |
+| tree, Settings | phonedriver, unchanged screen | 50 | 16.9 | 35.3 |
+| tree, Settings | phonedriver, settled | 50 | 2.9 | 45.0 |
+| tree, list | phonedriver | 50 | 8.3 | 16.2 |
+| tree, list | phone-harness | 50 | 2133.2 | 2223.7 |
+| tree, list | adb | 50 | 2047.4 | 2129.1 |
+| tree, list | phonedriver, unchanged screen | 50 | 7.6 | 16.3 |
+| tree, list | phonedriver, settled | 50 | 7.4 | 14.7 |
+| type 100 characters | phonedriver | 50 | 106.0 | 176.8 |
+| type 100 characters | phone-harness | 50 | 3202.2 | 3650.7 |
+| type 100 characters | adb | 50 | 3040.4 | 3445.7 |
+| type 100 characters | phonedriver, mixed Unicode | 50 | 113.8 | 167.6 |
+| cold start, first screen read | phonedriver | 10 | 932.6 | 1026.9 |
+| cold start, first screen read | phone-harness | 10 | 2327.0 | 2386.7 |
+| cold start, first screen read | adb | 10 | 2102.4 | 2131.0 |
+| screenshot (first pass) | phonedriver | 50 | 19.4 | 27.8 |
+| screenshot (first pass) | phone-harness | 50 | 251.3 | 312.0 |
+| screenshot (first pass) | adb | 50 | 223.9 | 260.8 |
+
+| op | adb / phonedriver (p50) | 95% CI | phone-harness / phonedriver (p50) | 95% CI |
+|---|---|---|---|---|
+| tap | 3.6x | 2.7 to 4.3 | 4.2x | 3.1 to 4.9 |
+| tap, paced | 1.9x | 1.7 to 2.1 | 5.6x | 5.0 to 6.3 |
+| screenshot | 44.3x | 35.9 to 50.5 | 52.6x | 41.6 to 59.1 |
+| tap, device side | 6.4x | 4.2 to 15.0 | 7.9x | 5.0 to 19.3 |
+| tap, then what changed | 3.9x | 3.7 to 4.1 | not supported |  |
+| tree, Settings | 73.5x | 65.8 to 88.0 | 76.9x | 68.9 to 92.2 |
+| tree, list | 247.0x | 204.5 to 268.2 | 257.4x | 212.5 to 279.6 |
+| type 100 characters | 28.7x | 26.3 to 31.1 | 30.2x | 28.0 to 32.3 |
+| cold start, first screen read | 2.3x | 2.2 to 2.3 | 2.5x | 2.4 to 2.6 |
+| screenshot (first pass) | 11.5x | 11.0 to 14.7 | 12.9x | 12.5 to 16.3 |
 
 ## 0.2.0 against its speed fixes (2026-12-04)
 
@@ -37,7 +107,7 @@ Two more changes make no row here but take work off the device's path: `record s
 
 None of these differences is a measured gain. The tap row's block medians overlap (0.2.0 357 to 448 ms, the fixes 335 to 400 ms) under a busy host, and the list row's differ by less than its blocks vary. Settings is bimodal in both builds: about 4 ms when the agent answers `same` and 30 ms when it walks again, because Settings stirs itself in runs. The two medians fall on either side of that line (20 walks of 50 against 25); each mode is the same in both builds (`same` 4.3 against 3.8 ms, a walk 31.2 against 30.4 ms). The "fixes" build here also carried two agent changes (D1173, D1174's timer thread) that were later taken out unproven, so the branch as merged runs the 0.2.0 agent.
 
-## The current run (2026-11-11)
+## The run of 2026-11-11
 
 phonedriver 0.1.1, built in release mode on the host from main `c3c3598`. Same host (`win-ts`), same emulator image (`google/sdk_gphone64_x86_64/emu64xa:17/CE2A.260420.051.A3/16571990:userdebug/dev-keys`, 1080x2424 at 420 dpi, software rendering), same phone-harness 0.3.3, same script and method as the 7 November run described below. Raw samples: `docs/bench/data/speed-2026-11-11/`; `second-pass/` holds the two tree rows, measured a second time.
 
