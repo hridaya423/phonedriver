@@ -103,7 +103,7 @@ Four pruning rules do the heavy lifting: drop invisible nodes; hoist child `Text
 
 When the accessibility tree fibs, pixels step in. A Chrome WebView checkbox reports neither checkable nor checked before or after a tap, which used to make agents take screenshots just to verify the tick. The daemon now inspects the checkbox's pixels directly. (A custom checkbox with a white or gray tick still reads `off`, because pixel heuristics have blind spots too.)
 
-That tiny diff is why phonedriver used **6.9x fewer tokens** than mobile-mcp across nine real phone jobs, mostly because fewer turns stop the prompt history from snowballing. The full breakdown (including the two jobs phone-harness won) lives in [the nine-job benchmark post](/blog/phonedriver-vs-mobile-mcp-vs-phone-harness-vs-adb-real-phone-jobs/).
+Across nine real phone jobs phonedriver used **2.7x fewer tokens** than mobile-mcp on 5 December 2026, and 6.9x on 10 November. The gap narrowed from both sides: mobile-mcp now batches its commands and takes far fewer screenshots, and phonedriver 0.2.0 spends more per job than 0.1.0 did. The November breakdown (including the two jobs phone-harness won) lives in [the nine-job benchmark post](/blog/phonedriver-vs-mobile-mcp-vs-phone-harness-vs-adb-real-phone-jobs/).
 
 ## iOS: my own runner
 
