@@ -10308,3 +10308,17 @@ Recorded in `docs/bench/jobs.md` and `jobs.json` (`old_binary_0.1.0_qa_signup`, 
 
 - Before, with the release build of `024f6dd2`: `node packaging/sdk/generate.mjs --check --bin <binary>` printed that line and exited 1.
 - After: no output, exit 0. `node --test packaging/sdk/test/check-tools.test.mjs`: `pass 5, fail 0`.
+
+## 2026-12-05: v0.2.0 is released, with the last step of the release done by hand
+
+Tag `v0.2.0` is on main `d70218a5` (`ci` and `site` green there). The release workflow (run 47539339840) built every file and then failed in `host` at "Create GitHub Release": `An error occurred trying to start process '/usr/bin/bash' ... Argument list too long`. The workflow passes the release notes as one environment variable, Linux allows about 128 KB for one, and the 0.2.0 section of `CHANGELOG.md` is 200,192 bytes (0.1.8's was 16,138). `publish-homebrew-formula` and `announce` were skipped. GitHub also limits a release body to 125,000 characters.
+
+Done by hand, from that run's own files:
+
+- Downloaded the run's artifacts, removed the per-job manifests, added `PhonedriverRunner.ipa.sha256` and its line in `sha256.sum` as the job does. `shasum -a 256 -c sha256.sum`: six of six `OK`. `gh attestation verify phonedriver-aarch64-apple-darwin.tar.gz`: exit 0.
+- `gh release create v0.2.0 --verify-tag --title 0.2.0 --notes-file notes.md artifacts/*`: 19 files, the same names as 0.1.8. The notes are a short summary, a link to the changelog, and the install and download sections dist generated.
+- The npm launcher from `packaging/npm`, with `HOME` at a scratch folder: `first run, downloading phonedriver-aarch64-apple-darwin.tar.gz from .../releases/download/v0.2.0`, then `phonedriver 0.2.0`, exit 0; the second run answered from its cache.
+- Homebrew tap: `Formula/phonedriver.rb` set to 0.2.0 (only the version and the four hashes differ from the 0.1.8 formula) and pushed as `ae522ba phonedriver 0.2.0`. The Intel macOS archive downloaded from the release hashes to the formula's value.
+- `mcp-publisher validate`: `server.json is valid`.
+
+**Not done.** `npm publish` and `mcp-publisher publish` are the owner's. The workflow is unchanged, so a release whose changelog section is over about 60 KB will fail the same way (the plan, which holds the section twice, is also passed as one variable to the Homebrew job). The Homebrew formula was not installed with `brew`.
