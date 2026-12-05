@@ -78,7 +78,7 @@ Android 에뮬레이터를 실행하거나, USB 디버깅을 켠 Android 스마�
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/jobs-dark.svg"><img alt="2026년 12월 5일, Android 에뮬레이터 하나의 인스턴스 세 개에서 Claude Sonnet 5.5로 실제 스마트폰 작업 9개를 실행한 결과입니다. mobile-mcp는 phonedriver의 2.7배에 해당하는 토큰을 사용했습니다. phonedriver는 토큰 1,226,236개, 도구 호출 145회, 27회 중 26회 통과, 소요 시간 7.3분이었습니다. mobile-mcp는 토큰 3,328,365개, 도구 호출 110.5회, 18회 중 18회 통과, 소요 시간 11.5분이었습니다. 수치는 작업별 중앙값의 합계입니다." src=".github/assets/jobs-light.svg" width="100%"></picture></p>
 
-이것은 제가 직접 만든 테스트 세트입니다. 두 도구 모두 2026년 12월 5일에 같은 Android 에뮬레이터 이미지의 인스턴스 세 개에서 실행했습니다. mobile-mcp는 phonedriver의 2.7배에 해당하는 토큰을 사용했고, 18회 실행을 모두 통과했으며 도구 호출 횟수도 더 적었습니다. phonedriver는 27회 중 26회 통과했습니다. 같은 테스트를 11월 10일에 phonedriver 0.1.0과 mobile-mcp 1.0.16으로 실행했을 때는 6.9배였습니다. 그 이후 phonedriver의 합계는 86% 늘었고 mobile-mcp의 합계는 27% 줄었습니다. phone-harness는 이번에 다시 실행하지 않았으며, 11월 10일의 수치는 같은 파일에 있습니다. 모든 실행, 버전, 검사 내용, 제외한 데이터는 [docs/bench/jobs.md](docs/bench/jobs.md)에 공개되어 있습니다. 이 도구 중 하나를 관리하고 있고 제가 설정을 잘못했다고 생각하신다면 issue를 열어 주세요. 다시 실행하겠습니다.
+이것은 제가 직접 만든 테스트 세트입니다. 두 도구 모두 2026년 12월 5일에 같은 Android 에뮬레이터 이미지의 인스턴스 세 개에서 실행했습니다. mobile-mcp는 phonedriver의 2.7배에 해당하는 토큰을 사용했고, 18회 실행을 모두 통과했으며 도구 호출 횟수도 더 적었습니다. phonedriver는 27회 중 26회 통과했습니다. 같은 테스트를 11월 10일에 phonedriver 0.1.0과 mobile-mcp 1.0.16으로 실행했을 때는 6.9배였습니다. 그 이후 phonedriver의 합계는 86% 늘었고 mobile-mcp의 합계는 27% 줄었습니다. phonedriver의 증가분 대부분은 qa-signup이라는 작업 하나에서 나왔는데, 지금의 에이전트는 11월보다 훨씬 많이 테스트합니다. 같은 날 이 작업을 0.1.0 바이너리로 다시 실행하니 0.2.0보다 토큰을 더 많이 썼습니다. phone-harness는 이번에 다시 실행하지 않았으며, 11월 10일의 수치는 같은 파일에 있습니다. 모든 실행, 버전, 검사 내용, 제외한 데이터는 [docs/bench/jobs.md](docs/bench/jobs.md)에 공개되어 있습니다. 이 도구 중 하나를 관리하고 있고 제가 설정을 잘못했다고 생각하신다면 issue를 열어 주세요. 다시 실행하겠습니다.
 
 ## 모델이 보는 것
 

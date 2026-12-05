@@ -4682,6 +4682,35 @@
    "p21 clock-settings never started: emulator-5560 stopped answering adb after p21's fourth job and the harness blocked on its first adb call with no agent running; the emulator was ended and the five remaining p21 jobs and all of p23 ran on emulator-5564",
    "p18 and p19 (complete) and three runs of p20, taken the same morning on the build before D1187 (d140a8c4): kept in runs as the before-fix record, not in the totals",
    "one mobile-mcp pass and part of a second taken the same morning beside the before-fix build: not used, mobile-mcp was run again beside the fixed build as m7 and m8"
-  ]
+  ],
+  "old_binary_0.1.0_qa_signup": {
+   "note": "the v0.1.0 release binary under Claude Code 2.1.336 on emulator-5558, one job, three runs; in no total",
+   "runs": [
+    {
+     "pass": "o1",
+     "task": "qa-signup",
+     "success": true,
+     "total_tokens": 721180,
+     "tool_calls": 100,
+     "wall_s": 215
+    },
+    {
+     "pass": "o2",
+     "task": "qa-signup",
+     "success": true,
+     "total_tokens": 380184,
+     "tool_calls": 80,
+     "wall_s": 169
+    },
+    {
+     "pass": "o3",
+     "task": "qa-signup",
+     "success": false,
+     "total_tokens": 691102,
+     "tool_calls": 97,
+     "wall_s": 189
+    }
+   ]
+  }
  }
 }

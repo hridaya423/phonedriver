@@ -78,7 +78,7 @@ Android エミュレーターを起動するか、USB デバッグを有効に�
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/jobs-dark.svg"><img alt="2026 年 12 月 5 日、1 つの Android エミュレーターの 3 つのインスタンス上で、Claude Sonnet 5.5 を使って 9 つの実際のスマートフォン作業を実行した結果です。mobile-mcp が使ったトークンは phonedriver の 2.7 倍でした。phonedriver はトークン 1,226,236、ツール呼び出し 145 回、27 回中 26 回合格、所要時間 7.3 分でした。mobile-mcp はトークン 3,328,365、ツール呼び出し 110.5 回、18 回中 18 回合格、所要時間 11.5 分でした。数値は作業ごとの中央値の合計です。" src=".github/assets/jobs-light.svg" width="100%"></picture></p>
 
-これは私自身のテストセットです。2 つのツールはどちらも、2026 年 12 月 5 日に同じ Android エミュレーターイメージの 3 つのインスタンス上で実行しました。mobile-mcp が使ったトークンは phonedriver の 2.7 倍で、mobile-mcp は 18 回すべてに合格し、ツール呼び出しも少なく済みました。phonedriver は 27 回中 26 回の合格でした。同じテストを 11 月 10 日に phonedriver 0.1.0 と mobile-mcp 1.0.16 で実行したときは 6.9 倍でした。それ以降、phonedriver の合計は 86% 増え、mobile-mcp の合計は 27% 減りました。phone-harness は今回は再実行していません。11 月 10 日の数値は同じファイルにあります。すべての実行、バージョン、チェック内容、除外したデータは [docs/bench/jobs.md](docs/bench/jobs.md) で公開しています。これらのツールのどれかをメンテナンスしていて、設定が間違っていると思う場合は、issue を立ててください。再実行します。
+これは私自身のテストセットです。2 つのツールはどちらも、2026 年 12 月 5 日に同じ Android エミュレーターイメージの 3 つのインスタンス上で実行しました。mobile-mcp が使ったトークンは phonedriver の 2.7 倍で、mobile-mcp は 18 回すべてに合格し、ツール呼び出しも少なく済みました。phonedriver は 27 回中 26 回の合格でした。同じテストを 11 月 10 日に phonedriver 0.1.0 と mobile-mcp 1.0.16 で実行したときは 6.9 倍でした。それ以降、phonedriver の合計は 86% 増え、mobile-mcp の合計は 27% 減りました。phonedriver の増加分の大半は qa-signup という 1 つの作業によるもので、現在のエージェントは 11 月よりもはるかに多くのテストを行います。同じ日にこの作業を 0.1.0 のバイナリでもう一度実行すると、0.2.0 よりも多くのトークンを使いました。phone-harness は今回は再実行していません。11 月 10 日の数値は同じファイルにあります。すべての実行、バージョン、チェック内容、除外したデータは [docs/bench/jobs.md](docs/bench/jobs.md) で公開しています。これらのツールのどれかをメンテナンスしていて、設定が間違っていると思う場合は、issue を立ててください。再実行します。
 
 ## モデルに見えるもの
 

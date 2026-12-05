@@ -10293,3 +10293,11 @@ The nine real phone jobs of 10 November were run again on the build `024f6dd2` (
 **Changed outside the benchmark files.** `site/lib/bench.ts`: `board()` shows only the tools the newest run has and takes a key for an older run; the home page, the benchmarks page, the share card and the chart draw phonedriver and mobile-mcp; the two blog figures and the phone-harness sentences read the 10 November run. `jobs.json` gains `totals_2026_11_10`; `totals` holds 5 December for phonedriver, mobile-mcp and adb and still 10 November for phone-harness. The token figure was taken off `/compare/mobile-mcp/` because it draws the 10 November run.
 
 **Not done.** phone-harness and agent-device were not run. The cause of the photos-crop taps and of `emulator-5560`'s hang is not diagnosed. How much of the 2,000 tokens a request is Claude Code's prompt and how much is phonedriver's tool list is not separated.
+
+## 2026-12-05: qa-signup's cost comes from the agent, not from 0.2.0
+
+The owner asked what makes qa-signup cost 430 to 497 thousand tokens where it cost 122 thousand on 10 November. From the transcripts I first said 0.2.0's tool list invited it (`press` now lists `landscape` and `portrait`, the instructions ask for batches). That was wrong, and one experiment showed it: the v0.1.0 release binary, run three times on qa-signup under today's Claude Code 2.1.336 on `emulator-5558`, took 721,180, 380,184 and 691,102 tokens in 100, 80 and 97 calls (two passed, one failed the check `p22` failed), against 114,463 to 155,169 in 22 to 25 calls in November. With the old binary the agent also restarts the app, batches, and in one run turns the screen through `shell`. 0.2.0 is the cheaper of the two today.
+
+Recorded in `docs/bench/jobs.md` and `jobs.json` (`old_binary_0.1.0_qa_signup`, in no total), one sentence in each README, and the how-it-works post no longer says 0.2.0 spends more per job. Raw runs: `~/.cache/pd-v2/bench020/tokens/runs-old-binary/`.
+
+**Not done.** Only one job was tried with the old binary. photos-crop's two taps that answer `no change` with Photos' drawer open are not diagnosed.
