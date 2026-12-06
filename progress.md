@@ -10549,3 +10549,11 @@ From V6. `SKILL.md` printed `{"field":"Dark theme","value":"on"}`; the tool requ
 - Corrected examples: `set` (the only one refused). The others were checked against `verbs.json` and the tool descriptions at the tip: `type`/`tap` `then`, `check`, `assert` (`that`,`text`), `as`, `--select` all hold. `batch`'s list now names `snapshot` with `find` (D1190; the brief says D1189, which is the `no element changed` hint).
 
 **Not done.** `launch`'s `source` over MCP (another agent). No Rust run for this commit; `cli::skill_prints_skill_md_exactly` runs once at the end.
+
+## 2026-12-06: the skill says nothing the server already says (D1272, branch v021/skill)
+
+From V7. Every sentence of `SKILL.md` checked against `INSTRUCTIONS`, the tool descriptions and `lean.rs`'s hidden arguments. `SKILL.md` 4,638 to 3,661 bytes (plugin copy identical); `cli.rs` cap 4,800 to 3,800 (red on the old file, 4,638 > 3,800: to be run on win-pc); Cursor steps added to `packaging/plugin/README.md`.
+
+- `node --test packaging/test/*.test.js`: 34 pass, 0 fail (byte parity of the plugin copy among them).
+
+**Not done.** The 2,900-byte target of the audit: the rest is not repeated anywhere. No benchmark rerun to see if a model misses a dropped line.

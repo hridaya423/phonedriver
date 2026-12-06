@@ -11929,3 +11929,17 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** 58 bytes in a file every agent that loads the skill pays for; D1272 takes more out.
 
 **Reopen if.** A tool's arguments change shape, which the test does not see for examples it cannot parse.
+
+## D1272. `SKILL.md` drops the lines the server and the tool list already say, and its test cap falls to 3,800 (2026-12-06, amends D1187)
+
+**Problem.** D1187 cut `SKILL.md` to 4,638 bytes by its own rule, to keep only what nothing else states. A second reader found 1,711 bytes (36.9%) that the server's instructions or the tool descriptions still say. The plugin's README also had no Cursor steps.
+
+**What was measured.** Each sentence against `INSTRUCTIONS` and the tool descriptions at the `v0.2.1` tip, and against `lean.rs`'s `HIDDEN` list: that list removes arguments from the tool list, so a line that names one is not a repeat unless a description names it too. The audit's list was too wide on this: `replay`'s `from` and `as`, and `snapshot`'s `source`, are hidden or undocumented, so they stay.
+
+**Choice.** Cut: `launch` by name and the diff reply, `type` `then`, "calls go one at a time", `check` and `assert` (in `batch`'s description), the `set` payload and its read-back, `tap` `select` (a schema line and `set`'s description), `scroll` `until` and `collect`, `screenshot` `unexplained`, `unlabeled` and `marks`, `wait` with `human` (in `wait`'s description), `setting` `restore` (a schema line), and `save: true`'s purpose. Kept: what a line of the screen means (`screen from N calls ago`, row against switch, `[free @e15]`, `#share`, `alert`, `under-keyboard`, `crashed:`), the whole of "The user's part" (the safety sentence among it), `source`, `emu geo fix`, `replay` `from` and `as`, `fingerprint` and Face ID, `farm up`, lanes, and the command-line paragraph, which now also lists the `batch` steps (with `snapshot`) for an agent that has no tool list. `cli::skill_prints_skill_md_exactly` caps the file at 3,800 bytes (was 4,800). `packaging/plugin/README.md` gains Cursor's install steps from the root README (D1211).
+
+**Measured.** `SKILL.md` 4,638 to 3,661 bytes (977, 21%), both copies. The audit's target of about 2,900 was not reached: the remaining lines are the ones the audit itself listed as unique, plus the user's part. `node --test packaging/test/*.test.js`: 34 pass.
+
+**Costs.** An agent that has the tool list but ignores it now learns `then` on `type`, `select`, `collect` and `until` from the schema alone; the lines were repeats there. Whether any run changes is not measured: that needs a benchmark rerun.
+
+**Reopen if.** A run shows a model missing an argument the schema names but the skill no longer does.

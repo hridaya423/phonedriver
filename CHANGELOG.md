@@ -25,6 +25,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **One odd value no longer takes the Simulator helper down** (D1238, D1239): a `CGRectNull` frame, a NaN, a cut emoji or a request of the wrong shape answered an empty line or ended the process (`simio stopped` on the call in flight); the helper now answers a clean reply or an error and keeps serving.
 - **`status_bar` and `set_value` on a Simulator ask for the attributes they read** (D1241): `status_bar` 124.8 to 94.6 ms and `set_value` 14.4 to 2.0 ms (medians of 40, iPad Simulator, one sitting); `banner` and `hit` gain under 1 ms and are left as they were.
 - **The `set` example in the skill is one the tool takes** (D1271): `SKILL.md` showed `{"field":...}` where the tool requires `{"fields":[{...}]}`, so a model that copied it got a refusal and lost a turn. A test now parses every JSON example in the skill.
+- **The skill says nothing the server already says** (D1272): `SKILL.md` drops from 4,638 to 3,661 bytes; the rules for reading the screen, the user's part and the command line stay, and its byte cap in the tests falls from 4,800 to 3,800. The plugin's README gains the Cursor install steps.
 
 ## 0.2.0
 
