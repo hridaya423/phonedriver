@@ -11905,3 +11905,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** Two implementations of the rules remain; a change to the rules in Rust that the 150 labels do not touch can still drift. A change to the rules fails the Rust test until `cases.json` is rewritten, which is meant: the diff of the file shows what changed for a person. The caption under the playground still says it agrees with the guard on all 277 labels of the eleven-language test; the check covers 150 labels, and the test file's labels are not in it.
 
 **Reopen if.** The rules change shape (the guard reads more than a label) or the site gains a second figure that uses `classify`.
+
+## D1244. The footer lettering is one cached file, not a prop on every page (2026-12-06, amends D37, D39)
+
+**Problem.** `Footer.tsx` generated the 37 KB halftone SVG of the lettering and passed it as a string prop into the `"use client"` `FootMark`. Next.js writes a client prop twice: in the HTML and again in the page's RSC payload. On a production build of `site/` the footer alone was 4.2 MB of the 8.5 MB of HTML over 50 pages and 5.0 MB of the 11.6 MB of `.txt` payloads. A docs page weighed 144,305 bytes raw and 27,435 gzipped, of which 84,883 and 14,597 were the footer mark.
+
+**Choice.** `scripts/footer-mark.ts` writes the SVG to `public/assets/footer-mark.svg` on every build (and the file is committed, so `next dev` has it). `FootMark` renders the empty `<svg viewBox>`, which keeps its height, then fetches the file once and puts the circles into it before it arms the reveal. The page's own CSS and `--d` delays apply to the circles as before, so hover, reveal and reduced motion are unchanged. `npm run check` fails when a page contains `<g id="fm">` again or the file is missing.
+
+**Measured** (same machine, same sources, `pnpm build`): HTML over 50 pages 8,469,867 to 4,225,629 bytes; `.txt` over 245 files 11,564,216 to 6,226,420; home 451,726 to 366,755 raw, 86,492 to 72,462 gzipped; `/docs/` 144,305 to 59,422 raw, 27,435 to 12,838 gzipped. The mark itself is 37,119 bytes, 6,757 gzipped, fetched once per visitor and cached.
+
+**Costs.** The lettering needs JavaScript and a second request: with scripts off, or if the request fails, the footer shows its text without the lettering (it is `aria-hidden` decoration). The mark appears one request after the page, below the fold, with its box already reserved. Vercel serves the file with `must-revalidate`, so each page after the first costs a 304.
+
+**Reopen if.** A visitor can scroll to the footer before the file arrives on a slow connection, or the no-script footer is wanted with the lettering.

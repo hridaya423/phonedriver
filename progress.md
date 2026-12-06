@@ -10531,3 +10531,12 @@ From U10. The finding held: on the production build, headless Chrome, a range-ca
 From U7. All nine differences held. The playground's old `guard-rules.ts` against 150 labels with the guard's answers (`crates/cli/src/daemon/guard/cases.json`, written by `PD_WRITE_GUARD_CASES=1 cargo test --locked -p phonedriver --lib the_site_playground` on win-pc): 27 differ, among them `Pay 50 kr`, `Buy for ₺250`, `Pay 19.99`, `Check out $24.00`, `Tap to pay $12.00`, a 13-word label opened by `Pay $12.00`, `Pay $12.00 for order #4821`, `Delete Contact`, `Ｐａｙ` and `P​ay now` (all held by `guard.rs`, none by the old port). After the port: 0 of 150, `npm run check` `problems 0`, and the Rust test passes without the variable. In the browser, "Pay 50 kr" in the playground now shows `Held.` (it showed `Tapped.`), and the default label's panel is pixel-identical before and after.
 
 **Not done.** The caption's "all 277 labels of the guard's eleven-language test" is not what the check covers; I did not touch the copy. The Rust side lives in `guard.rs` (one `mod parity;` line under `cfg(test)`) and `guard/parity.rs`; the batch `safety` also edits `guard.rs`.
+
+## 2026-12-06: the site's footer lettering is one cached file (D1244, branch v021/site)
+
+From the second-pass finding U4. `site/` on a production build, before and after, same sources: HTML over 50 pages 8,469,867 to 4,225,629 bytes, `.txt` payloads over 245 files 11,564,216 to 6,226,420, `/` 451,726 to 366,755 raw and 86,492 to 72,462 gzipped, `/docs/` 144,305 to 59,422 raw and 27,435 to 12,838 gzipped. The 37,119-byte `public/assets/footer-mark.svg` (6,757 gzipped) is fetched once and cached.
+
+- Same pixels: reduced-motion full-page screenshots of `/` below the hero, `/docs/install/` and the blog post are pixel-identical before and after (`PIL ImageChops.difference(...).getbbox()` is `None`); the hero differs by video-frame noise that also shows between two runs of the old build. With motion on, the footer revealed after scrolling to the bottom is identical on the docs page, the blog post and the phone-width home.
+- `npm run check` now fails when a page inlines `<g id="fm">` again or the file is missing: `problems 0`.
+
+**Not done.** A first screenshot run of the new build showed no lettering on the footer; 48 later loads over four pages in both motion settings (`stress.py`) and a repeat run all showed it, and I could not reproduce the empty one.
