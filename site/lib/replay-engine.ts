@@ -63,6 +63,7 @@ export function mountReplay(el: HTMLElement): () => void {
     for (const v of videos) {
       if (v.preload === "none") {
         v.preload = "auto";
+        v.addEventListener("loadedmetadata", () => paint(true), { once: true });
         if (v.readyState === 0) v.load();
       }
     }

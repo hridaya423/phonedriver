@@ -10513,3 +10513,15 @@ The audit's second pass read this and ran nothing. It reproduces on the iPad, no
 
 **Not done.** The walk's `@6` on every node and `PUFillBar`'s duplicate read are not measured. `set_value` into a secure field was not run on the narrowed helper.
 
+
+
+**Not done.** A first screenshot run of the new build showed no lettering on the footer; 48 later loads over four pages in both motion settings (`stress.py`) and a repeat run all showed it, and I could not reproduce the empty one.
+
+## 2026-12-06: the nine videos below the fold stop loading with the page (D1245, branch v021/site)
+
+From U10. The finding held: on the production build, headless Chrome, a range-capable server, cache off, 4 s after load, `/` fetched 12 `.mp4` files (the hero's `run.mp4` plus 11 requests for the nine lower ones) and 59 requests in all; after the change 1 `.mp4` (the hero) and 48 requests; phone width 51 to 40; reduced motion 61 to 49.
+
+- **Not a one-line fix.** Setting `preload="none"` alone changed what a visitor with reduced motion sees: the engines seek each video to its last frame only if it has metadata at mount, so the lanes showed `currentTime` 0.35 s instead of 11.95 s. Each engine now repaints on `loadedmetadata` after `warm()`. Checked on both builds at desktop and phone width with reduced motion on and off: each video's `currentTime` after scrolling to it matches the old build (11.95, 12.15, 11.9, 11.95, 12.1, 0, 0, 6.69, 3.13 s with reduced motion), and the screenshots are pixel-identical with reduced motion on desktop (the three phone-width differences are a 4-pixel strip of the next section's dots at the bottom edge). With motion on, the videos play and the paired screenshots match by eye.
+- **Test server.** Python's `http.server` ignores `Range` and reset the aborted requests, which left some videos with `MEDIA_ERR_SRC_NOT_SUPPORTED`; I measured against a small Node server that answers ranges (`serve.mjs` in the scratchpad), as a CDN does.
+
+**Not done.** The hero's `preload="auto"` (2.7 MB) stays: cutting it changes when the hero starts. `warm()`'s `load()` after setting `preload` aborts and repeats each request in Chrome; left as written.

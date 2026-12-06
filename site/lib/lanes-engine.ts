@@ -56,6 +56,7 @@ export function mountLanes(el: HTMLElement): () => void {
     for (const l of lanes) {
       if (l.video.preload === "none") {
         l.video.preload = "auto";
+        l.video.addEventListener("loadedmetadata", () => paint(true), { once: true });
         if (l.video.readyState === 0) l.video.load();
       }
     }

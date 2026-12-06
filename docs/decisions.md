@@ -11877,3 +11877,18 @@ The replies were identical for all five.
 
 **Limits.** One Simulator, one screen, one sitting, a machine that was not empty: the sizes are for orientation. On a screen with few elements `status_bar` saves less. `set_value` into a secure field was not run here.
 
+
+
+**Reopen if.** A visitor can scroll to the footer before the file arrives on a slow connection, or the no-script footer is wanted with the lettering.
+
+## D1245. The nine videos below the home page's first screen load when their loaders say (2026-12-06)
+
+**Problem.** The lanes, replay and trace engines each have a `warm()` that turns `preload="none"` into `"auto"` when their section is within 300 px of the screen, but the nine videos carried `preload="metadata"`, so `warm()` never did anything and the browser fetched all of them at load. On a production build of `site/` in headless Chrome (a server that answers ranges, cache off, 4 s after load) the home page's first load made 12 to 14 `.mp4` requests: the hero's `run.mp4` (2,780,338 bytes) and 11 to 13 for the lower videos, 228 to 261 KB in all, repeats included.
+
+**Choice.** `preload="none"` on the nine tags in `app/page.tsx`. The posters were already there. Each engine now also repaints once the video's metadata arrives (`loadedmetadata`): without it a visitor with reduced motion saw the first frame of the lanes, replay and trace instead of the last, because those engines seek a video to its end frame only if it already has metadata when they mount, and with `none` it has not.
+
+**Measured.** First load of `/`: `.mp4` requests 12 to 1 (only the hero), total requests 59 to 48 on desktop, 51 to 40 at phone width, 61 to 49 with reduced motion. Scrolled through, all nine videos reach `readyState` 4 and `preload` `auto`. Per-video seek positions after scrolling to each (reduced motion, desktop and phone): identical to the old build (for example 11.95, 12.15, 11.9 s on the lanes), and the screenshots of each are pixel-identical.
+
+**Costs.** A visitor who scrolls a section into view faster than its 50 to 100 KB file arrives sees the poster for that moment; before, a slow connection had already spent its bandwidth on nine files it might never show. `warm()` still calls `load()` right after setting `preload`, which in Chrome aborts the request that the change of `preload` had just started and starts it again (one `ERR_ABORTED` per video in the network log, no extra bytes served). It was written before it ever ran, and was left alone.
+
+**Reopen if.** The `ERR_ABORTED` pair shows up as a real failure on a slow network, or the hero's `preload="auto"` (2.7 MB) is to be cut too: the hero starts playing at once, so that is a visible-timing call.
