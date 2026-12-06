@@ -12002,3 +12002,61 @@ In the first sitting the tap after the cancelled shell took 8.3 s; its trace put
 **Limits.** `Held` is published when a call takes the lease and after each call, so a lease that lapsed or was released in the last instant is still seen: the margin of a second covers lapsing; a release that lands while the second call is checked gives one `device_busy` that the next try does not get.
 
 **A takeover left open.** D172 chose that an agent's call waits for a person with no limit of its own and listed the cost ("a waiting call holds the agent's turn"). With D1223 an MCP client that gives up can cancel that wait (the call is then not run) and tell its person, so the reason D172 gave for no limit still holds and it is left as it is.
+
+## D1274. The bug-report checks need evidence, not matching words, and a crashed check is not a pass (2026-12-06, amends the rubric v2 of docs/bench/jobs.md)
+
+**Problem.** The audit's V10 held at `105da8c9`. A report with one `# QA Report` heading and a numbered list made `chunks()` return the whole report as one section, so words from different bullets satisfied one list of regexes: `Decreased quantity and saw the cart screen did not change the layout` plus `SAVE10 ... should take 10% off instead of showing an unexpected total` returned both `qa-shop` bugs as found, and `After tapping Create account with terms unchecked, the error message stayed on screen` plus `valid email and the welcome line cut off the final letter` returned the dead-button bug as found. Neither report says what the bug is. Two more holes: `rescored()` in `summarize.py` kept only lines that start with `log:` as failures, but `run-harness.sh` stores the first reason behind `check step 1: ... failed: `, so a log failure never counted, and a check that died with a traceback or an adb error (no known reason on any line) was turned into a pass whenever the answer matched; and `check_photos()` raised `ValueError` on a MediaStore row with `width=NULL` and accepted any square image of 1 to 800 px, whatever it was a copy of.
+
+**Choice.** A report with one heading, or none, has no sections, only sentences. `total-stale-after-decrease` needs `total` and a stale word within 80 characters on one line (either order), next to a decrease word. `save10-takes-a-flat-10-off` needs `flat`, `fixed`, `$10`, `10.00`, `10 dollars` or `not 10%`; the bare `instead of` and `rather than` are gone. `create-button-dead-after-an-error` needs a word for the second try (`second`, `again`, `retry`, `twice`) and a word for what was done between (`tick`, `check`, `fix`, `correct`); the bare `after` and `follow` are gone. `rescored()` strips the harness's `check step N: ... failed: ` prefix, keeps the verdict as run when any line is not one of the check's own reasons, and counts `log:` lines wherever they sit. `check_photos()` reads width, height and date as digits or not at all, and takes only a new row named `jobs-harbor...` (not the original), square within 1 px, between 200 and 800 px.
+
+**Measured.** Both crafted reports: 2 of 2 passed, now 0 of 2 found. Re-scored under the new rules from the stored answers and check files: `p21` to `p23`, `m7`, `m8` (10 bug-report runs) and the 39 other stored rows (`a5`, `a6` and the rest of the five passes): 0 of 49 verdicts changed. The real copy in all five photos-crop runs is `jobs-harbor~2.jpg`, 799 x 800.
+
+**Costs.** A report that holds both bugs under one heading and no sentence that names either now fails; all ten stored reports have one section per bug. A report that describes the dead button without a word for the second try fails. 200 px is a judgment; the real copies are 799 x 800. The photos check still cannot see pixels: a square copy of the seeded name that is not a crop of it would pass. The stored photos-crop verdicts could not be re-read (they came from MediaStore, which the run folders do not keep); the answers of all five name `jobs-harbor~2.jpg` at 799 x 800, which the new rule accepts.
+
+**Reopen if.** A future model writes the bugs in words none of the patterns hold and a person agrees the report is right.
+
+## D1275. A run that cannot reset does not start, and a harness stops only what it started (2026-12-06, amends D1187)
+
+**Problem.** `run-harness.sh` printed `reset failed` and ran the agent on the unreset emulator, so a failed seed was recorded as the agent's failure. `adb shell pkill -f mobilecli` and `sleep 10` ran before every run of every harness: 270 s over the 27 phonedriver runs of 5 December, which never start `mobilecli`. After a mobile-mcp run, `pkill -f "mobilecli[^ ]* daemon start"` and `pkill -f "mobile-mcp@..."` matched every such process on the machine, so a second mobile-mcp run on another emulator lost its server.
+
+**Choice.** A failed reset prints the reason, runs `bench cleanup` and exits 1 with no agent started; `run-jobs.sh` and `run-pass.sh` stop on it. The wait and the device-side `pkill` are for mobile-mcp only. Each mobile-mcp run gets its own `MOBILECLI_HOME` (the folder where `mobilecli` keeps `daemon.pid`, `daemon.sock` and `daemon.log`; mobile-mcp 1.0.21 and the `mobilecli` binary read that variable), and at the end only the processes that have that run's working folder open and the holder of that folder's `daemon.sock` are stopped (`lsof`). `test-run-harness.sh` runs the script against stand-ins for `claude`, `adb`, `sleep`, `lsof` and the bench binary.
+
+**Measured.** `test-run-harness.sh` against the script of `905f197e`: 10 of 15 checks failed (a failed reset exits 0 and starts the agent; a phonedriver run waits 10 s and calls `adb shell pkill -f mobilecli` twice; a mobile-mcp run makes three host-wide `pkill`s). Against the new script: 15 of 15 pass. `shellcheck` on `bench/agent-eval/*.sh`: clean (it reported two warnings on `run-harness.sh` before).
+
+**Costs.** Not run against `mobilecli`: that the binary puts its socket at `$MOBILECLI_HOME/daemon.sock` is read from its strings and from mobile-mcp's own comment, not seen. If it does not, the daemon is left running after the run, as it would be with no cleanup, and the next run starts its own beside it (its `MOBILECLI_HOME` is new). A run killed by the 10-minute watchdog still leaves what the watchdog's `kill` of the subshell leaves.
+
+**Reopen if.** A mobile-mcp run shows a `mobilecli` daemon still running after it ended.
+
+## D1276. phonedriver's shell is off on the core jobs, as mobile-mcp's is (2026-12-06, amends D1187)
+
+**Problem.** The core jobs say "its own tools, no adb". phonedriver's `shell` and `logs` are its own tools, so `--allowedTools "mcp__phonedriver__*"` let them through; mobile-mcp and phone-harness had no shell. Six `shell` calls on photos-crop in `p21` to `p23` (two per run) found `jobs-harbor` and read the size of the copy from MediaStore, which is what `check_photos` reads. A reader comparing the arms would call that uneven.
+
+**Choice.** `--disallowedTools "mcp__phonedriver__shell,mcp__phonedriver__logs"` unless `ALLOW_ADB=1`. `CORE_SHELL=1` keeps them, so a run of 5 December can be reproduced. The jobs.md section says what the runs allowed.
+
+**Measured.** In the 15 checks of `test-run-harness.sh`: the flag is on the command line of a core phonedriver run, and off with `CORE_SHELL=1` and with `ALLOW_ADB=1`. Not measured: what photos-crop costs without `shell`, and whether the Claude Code build used for the next pass removes a disallowed MCP tool from the list. Both need a run.
+
+**Costs.** photos-crop may take more calls or fail on phonedriver, which is the point. The test's `claude` is a stand-in, so that the flag does what it says is read from the flag's documentation, not seen.
+
+**Reopen if.** The first run with the flag still lists `mcp__phonedriver__shell` in its `init` tools.
+
+## D1277. mobile-mcp is told one device name, and the script does not know the AVD (2026-12-06, amends D1187)
+
+**Problem.** The prompt gave mobile-mcp two names for the emulator and wrote `Pixel_Tablet_API_37` into the script. mobile-mcp 1.0.21 starts its server text with "Start with mobile_list_available_devices", lists Android emulators by AVD name (`"id":"Pixel_Tablet_API_37"` in `m7`), and takes `device` from that list. 17 of 18 runs spent a listing call; phonedriver, pinned to its device, spent none in 27.
+
+**Choice.** The prompt names the id mobile-mcp lists and says to pass it in every call. The id is `AVD_NAME`, else `getprop ro.boot.qemu.avd_name` on the emulator; with neither, the script exits 1 before anything starts.
+
+**Measured.** From `m7` and `m8`: 17 listing calls, 308,659 tokens in the turns that made them; estimated effect on the published ratio 2.71 to 2.59 (jobs.md). `test-run-harness.sh` checks that the prompt carries the name from `AVD_NAME`, from the emulator, and that a missing name exits 1.
+
+**Costs.** The model may still list devices because the server's own text tells it to; the next pass shows how many runs do. `ro.boot.qemu.avd_name` is read from the property as the emulator sets it and was not read from a device here.
+
+**Reopen if.** mobile-mcp's listing id is not the AVD name on an emulator started another way.
+
+## D1278. The 5 December numbers stand, and the page says what they allowed (2026-12-06)
+
+**Problem.** D1274 to D1277 change the test the next pass runs. The published 2.7x, the README and the site come from the old one.
+
+**Choice.** Nothing published is edited. All stored bug-report verdicts hold under D1274's rules (0 of 49 changed). `docs/bench/jobs.md` gains a section that states what the runs allowed (phonedriver's `shell` six times on photos-crop, mobile-mcp's 17 listing calls) and an estimate of the ratio without the listing calls (2.59). Whether to rerun and republish is the owner's call.
+
+**Costs.** The page now carries a number (2.59) that is an estimate, labelled as one.
+
+**Reopen if.** A pass runs with these settings: its numbers replace the estimate.

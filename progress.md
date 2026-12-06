@@ -10564,3 +10564,21 @@ From `v0.2.1` at `6abd12d5`. Built and tested on win-pc (`pdv2`), the Unix path 
 - **Takeover (optional item).** D172's "no limit" stays; a cancel now ends a call waiting for a person (D1225's note).
 
 **Not done.** A `launch` that starts the iOS runner is not cut by a cancel. A shell command keeps running on the device after a cancel (only the wait for it ends). Ctrl-C of a CLI batch was not run live; the flag and loop are the ones the MCP cancel proved live.
+
+## 2026-12-06: the benchmark's bug-report checks need evidence (D1274, branch v021/bench)
+
+From V10. Both crafted reports passed `jobs.found_bugs` at `105da8c9` (`{'total-stale-after-decrease': True, 'save10-takes-a-flat-10-off': True}` and `{'welcome-drops-last-char-of-email': True, 'create-button-dead-after-an-error': True}`); the new tests failed first (6 failures, 3 errors in `python3 -m unittest test_jobs` of `bench/agent-eval/jobs`), then `Ran 27 tests ... OK`. `rescored()` also missed `log:` failures behind the harness's `check step N:` prefix; that was not in the audit.
+
+- Re-score of `p21`..`p23`, `m7`, `m8`, `a5`, `a6` (49 rows, `summarize.load` before and after): `diff` of the two listings is empty, so no verdict changed. `p22` qa-signup stays a fail (no dead-button bug in its report).
+- The one existing test with a single bold heading (`hedged`) now has a second heading, since a one-heading report has no sections.
+
+**Not done.** The photos-crop rows of the five passes were not re-read by the new `check_photos` (MediaStore rows are not stored); the answers name `jobs-harbor~2.jpg`, 799 x 800.
+
+## 2026-12-06: the benchmark runs the same test for every tool (D1275 to D1278, branch v021/bench)
+
+From V9. Held on the code: the reset failure was ignored, the wait and `pkill` ran for every harness, the host-wide `pkill -f` patterns were as described, and `--allowedTools "mcp__phonedriver__*"` let `shell` through. Measured on the stored runs of 5 December (`asym.py` over the transcripts): 6 `shell` calls on core jobs, all photos-crop, 2 per run; 17 of 18 mobile-mcp runs with a `mobile_list_available_devices` call (308,659 tokens in the turns that made them); published sums reproduced (3,328,365 and 1,226,236); without the listing turns 3,174,036, ratio 2.59, calls 102.
+
+- `bench/agent-eval/test-run-harness.sh` (stand-ins for `claude`, `adb`, `sleep`, `lsof`, the bench binary): against `905f197e` 10 of 15 checks fail, against the new script 15 of 15 pass. `shellcheck bench/agent-eval/*.sh` is clean.
+- mobile-mcp 1.0.21 read from the npx cache (`lib/server.js`, `lib/mobilecli.js`, the `mobilecli` binary's strings): it lists an Android emulator by AVD name, and keeps its daemon state in `MOBILECLI_HOME`.
+
+**Not done.** No agent run and no device, as the brief said. Unproven until a pass: that Claude Code drops a disallowed MCP tool from the tool list, that `mobilecli` puts its socket at `$MOBILECLI_HOME/daemon.sock`, and what photos-crop costs without `shell`. A hint in a phonedriver reply that says "use `shell`" would now point at a tool that is not there; not searched for. The checks do not yet fail a core-job run that used the shell (V9's other suggestion): it would fail the 5 December runs when reproduced with `CORE_SHELL=1`.
