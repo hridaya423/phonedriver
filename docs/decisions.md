@@ -11728,3 +11728,25 @@ That is 7.45 MB less on disk (18%) and 1.2 MB less to download (7.6%) per macOS 
 
 **Limits.** An exception in the middle of `keys` with `hold` leaves the hardware keyboard attached until the next `keys`, as a crash did. No Simulator screen is known to send the daemon such a request: our host builds them.
 
+## D1241. The status bar and set_value probes ask for the attributes they read (2026-12-06, amends D999)
+
+**Problem.** `PUStatusBar` and `PUSetValue` asked CoreSimulator for all 16 attributes of every element they look at, the children array among them, though they read two and five. The audit estimated 50 to 150 ms for `status_bar` and 2 to 15 ms for the probes before a tap and did not time it.
+
+**What was measured.** iPad Air 11-inch Simulator, iOS 26.5, Contacts in front with 150 contacts, Mac mini at load 3.1 to 3.9 (one process at about 100% CPU that was not ours; not an empty machine). One helper process per variant, the released attribute lists against the narrowed ones, alternated in two blocks of 20 requests per probe, medians of 40, first reply of each compared:
+
+| probe | all 16 attributes | narrowed | change |
+|---|---|---|---|
+| `status_bar` | 124.81 ms | 94.60 ms | -30.21 ms, -24.2% |
+| `set_value` | 14.44 ms | 1.98 ms | -12.45 ms, -86.3% |
+| `banner` | 2.32 ms | 1.59 ms | -0.73 ms, -31.6% |
+| `hit` | 1.32 ms | 1.07 ms | -0.25 ms, -18.7% |
+| `tree` (unchanged) | 43.91 ms | 43.91 ms | 0.0% |
+
+The replies were identical for all five.
+
+**Choice.** The brief's bar is a median drop of 20% or 5 ms, whichever is larger. `status_bar` (bar 25.0 ms) and `set_value` (bar 5 ms) pass and ask only for what they read: `@[@77, @21]` for each hit of the bar, `@[@6]` for the frontmost app, `@[@21, @25, @33, @42, @61]` for the field. `banner` and `hit` do not (0.73 and 0.25 ms against bars of 5 ms) and keep all 16. The walk's `@6` on non-root nodes and `PUFillBar`'s second read of the same element were not touched: one measurement, one decision.
+
+**Evidence.** `set_value` with the narrowed helper took a value on Contacts' search field (`took: true`, the tree then read `bb`, set back to empty afterwards); `status_bar` answered `{"bottom": 24.5, "items": 4}`, as before.
+
+**Limits.** One Simulator, one screen, one sitting, a machine that was not empty: the sizes are for orientation. On a screen with few elements `status_bar` saves less. `set_value` into a secure field was not run here.
+

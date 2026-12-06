@@ -538,7 +538,7 @@ static NSDictionary *PUStatusBar(void)
             CGFloat in = 30 * (i % 3 + 1);
             CGPoint at = CGPointMake(i < 3 ? in : width - in, y);
             id hit = ((id (*)(id, SEL, CGPoint, unsigned, id))objc_msgSend)(PUTranslator, hitTest, at, 0, token);
-            NSDictionary *a = hit ? PUAXAttributes(hit, token) : nil;
+            NSDictionary *a = hit ? PUAXAttributesOf(hit, token, @[@77, @21]) : nil;
             if (!a || !([a[@77] unsignedLongLongValue] & (1ULL << 23))) continue;
             if (![a[@21] respondsToSelector:@selector(rectValue)]) continue;
             row = YES;
@@ -574,7 +574,7 @@ static NSDictionary *PUSetValue(NSDictionary *request)
     NSString *token = [NSUUID UUID].UUIDString;
     id front = ((id (*)(id, SEL, unsigned, id))objc_msgSend)(
         PUTranslator, sel_registerName("frontmostApplicationWithDisplayId:bridgeDelegateToken:"), 0, token);
-    NSDictionary *root = front ? PUAXAttributes(front, token) : nil;
+    NSDictionary *root = front ? PUAXAttributesOf(front, token, @[@6]) : nil;
     if (!root || ![PUText(root[@6]) isEqual:app]) return no;
     CGRect want = CGRectMake([frame[0] doubleValue], [frame[1] doubleValue], [frame[2] doubleValue],
                              [frame[3] doubleValue]);
@@ -582,7 +582,7 @@ static NSDictionary *PUSetValue(NSDictionary *request)
         PUTranslator, hitTest, CGPointMake(CGRectGetMidX(want), CGRectGetMidY(want)), 0, token);
     SEL pid = sel_registerName("pid");
     if (!hit || ((int (*)(id, SEL))objc_msgSend)(hit, pid) != ((int (*)(id, SEL))objc_msgSend)(front, pid)) return no;
-    NSDictionary *a = PUAXAttributes(hit, token);
+    NSDictionary *a = PUAXAttributesOf(hit, token, @[@21, @25, @33, @42, @61]);
     if (![a[@21] respondsToSelector:@selector(rectValue)]) return no;
     CGRect got = [a[@21] rectValue];
     if (fabs(got.origin.x - want.origin.x) > 3 || fabs(got.origin.y - want.origin.y) > 3 ||

@@ -10485,3 +10485,11 @@ The audit's second pass read this and ran nothing. It reproduces on the iPad, no
 - Green: `python3 ios-runner/tests/test_simio.py -v`: 5 tests ok; `test_server.py`: 10 ok; `cargo test -p phonedriver-ios --lib -- simio::`: 12 passed. Live helper of this branch on the Simulator: the bad touch answers `{"error":"the helper could not answer this request (NSInvalidArgumentException)","id":1,"ok":false}`, then `front`, `keys` with `"keys":"abc"` (`keys is not a list`) and `front` are answered by the same process.
 
 **Not done.** The helper's attributes are not narrowed (U6, its own entry).
+
+## 2026-12-06: the probes ask for the attributes they read (U6, D1241)
+
+- Measured once, as the brief asks: mini load 3.1 to 3.9 (one foreign process at 100% CPU, so not an empty machine), iPad Simulator, 20 runs per probe in two alternated blocks, medians of 40: `status_bar` 124.81 to 94.60 ms, `set_value` 14.44 to 1.98 ms, `banner` 2.32 to 1.59 ms, `hit` 1.32 to 1.07 ms, `tree` unchanged. Replies identical.
+- Changed `status_bar` and `set_value` only (past the bar of 20% or 5 ms); `banner` and `hit` are left. Live: `set_value` took `bb` on Contacts' search field with the narrowed helper, `status_bar` `{"bottom":24.5,"items":4}` as before.
+
+**Not done.** The walk's `@6` on every node and `PUFillBar`'s duplicate read are not measured. `set_value` into a secure field was not run on the narrowed helper.
+
