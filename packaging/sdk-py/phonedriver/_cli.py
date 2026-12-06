@@ -108,7 +108,7 @@ class Binary:
             )
         except FileNotFoundError:
             raise ServerError(
-                f"{self.command[0]} was not found: install phonedriver or pass `bin` (or set PHONEDRIVER_BIN)"
+                f"{self.command[0]} was not found: install phonedriver (`npx -y phonedriver --version` downloads it) or pass `bin` (or set PHONEDRIVER_BIN)"
             ) from None
         deadline = time.monotonic() + timeout
         try:

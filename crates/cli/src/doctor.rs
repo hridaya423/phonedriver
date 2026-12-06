@@ -671,7 +671,7 @@ pub async fn android(adb: &Adb, home: &Path, only: Option<&str>, scope: &mut Sco
                 Status::Fail,
                 "adb devices",
                 format!("{e}"),
-                "Run `adb devices` and read what it prints.",
+                ADB_STUCK,
             ));
             return checks;
         }
@@ -763,6 +763,9 @@ async fn adb_check(adb: &Adb, home: &Path) -> (Check, bool) {
 }
 
 #[cfg(feature = "android")]
+const ADB_STUCK: &str = "Run `adb kill-server && adb start-server`, then `adb devices`. If that fails, another program holds port 5037: find it with `lsof -i :5037` (macOS, Linux) or `netstat -ano | findstr 5037` (Windows).";
+
+#[cfg(feature = "android")]
 fn adb_server(
     addr: &str,
     configured: Option<&str>,
@@ -781,7 +784,7 @@ fn adb_server(
             Status::Warn,
             "adb server",
             format!("none at {addr}: {e}"),
-            "Run `adb start-server` and read what it prints.",
+            ADB_STUCK,
         ),
         (Err(_), None) => Check::bad(
             Status::Warn,
@@ -1963,6 +1966,18 @@ mod tests {
             ..Scope::default()
         };
         assert!(skipped(scope.verdict("ios:00008110-ABC")).contains("device list file"));
+    }
+
+    #[cfg(feature = "android")]
+    #[test]
+    fn a_stopped_adb_server_is_told_the_commands_that_restart_it_and_find_what_holds_the_port() {
+        let down = Err(phonedriver_core::error::Error::Transport {
+            detail: "refused".into(),
+        });
+        let fix = adb_server("127.0.0.1:5037", None, &down, true).fix.unwrap();
+        assert!(fix.contains("adb kill-server && adb start-server"), "{fix}");
+        assert!(fix.contains("5037"), "{fix}");
+        assert!(!fix.contains("read what it prints"), "{fix}");
     }
 
     #[test]

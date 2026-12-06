@@ -14,7 +14,7 @@ Both are version 0.2.0 and have no runtime dependencies. Neither is on npm or Py
 
 ## Install from the repository
 
-Both need the `phonedriver` binary, 0.2.0 or newer. `npx -y phonedriver --version` fetches it; or pass `bin`, or set `PHONEDRIVER_BIN`.
+Both need the `phonedriver` binary, 0.2.0 or newer. `phonedriver` on the path is used, else the binary `npx -y phonedriver --version` downloads and caches; or pass `bin`, or set `PHONEDRIVER_BIN`.
 
 ```sh
 git clone {{REPO}}.git

@@ -25,6 +25,7 @@ unsandboxed-build-scripts = ["phonedriver-android"]
 [profile.dist]
 inherits = "release"
 lto = "thin"
+strip = "symbols"
 
 [profile.dev]
 debug = "line-tables-only"

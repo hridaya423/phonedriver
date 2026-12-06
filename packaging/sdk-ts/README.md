@@ -15,7 +15,7 @@ await phone.check("Welcome", { equals: "Ada" });
 await phone.close();
 ```
 
-It needs the `phonedriver` binary (`npx -y phonedriver --version` fetches it; or pass `bin`, or set `PHONEDRIVER_BIN`) and Node 18 or later. It has no runtime dependencies. The npm package `phonedriver` is the binary's launcher; this library is `phonedriver-sdk`.
+It needs the `phonedriver` binary (`phonedriver` on the path, or the one `npx -y phonedriver --version` downloads and caches; or pass `bin`, or set `PHONEDRIVER_BIN`) and Node 18 or later. It has no runtime dependencies. The npm package `phonedriver` is the binary's launcher; this library is `phonedriver-sdk`.
 
 It ships ES modules (`dist/esm`) and CommonJS (`dist/cjs`), each with its own types, so `import` works in ESM and TypeScript projects and `require("phonedriver-sdk")` works in Jest as React Native and Detox projects set it up. The two builds have classes of their own: an error thrown by the CommonJS build is not `instanceof` the ESM build's `PhonedriverError`, so in a project that loads both, compare `e.kind` (or `e.name`) instead.
 

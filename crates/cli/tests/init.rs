@@ -8,6 +8,11 @@ use assert_cmd::Command;
 use serde_json::Value;
 
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
+if [ "$1" = plugin ]; then
+  echo "$@" >> "$HOME/claude.plugin.log"
+  if read -r listed < "$HOME/claude.plugins" 2>/dev/null || [ -n "$listed" ]; then echo "$listed"; else echo "[]"; fi
+  exit 0
+fi
 echo "$@" >> "$HOME/claude.log"
 if [ -e "$HOME/claude.has" ]; then
   echo "MCP server phonedriver already exists in user config"
@@ -374,5 +379,125 @@ fn start_gives_the_agents_the_server_in_this_home_and_ends_on_what_to_connect() 
     ] {
         assert!(text.contains(line), "no {line:?} in:\n{text}");
     }
+    assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
+}
+
+const PHONEDRIVER_PLUGIN: &str = r#"[{"id": "other@builtin", "enabled": true}, {"id": "phonedriver@phonedriver", "version": "0.2.0", "scope": "user", "enabled": true}]"#;
+
+fn cursor_plugin(m: &Machine) {
+    let plugin = m.path(".cursor/plugins/local/phonedriver/.cursor-plugin");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(plugin.join("plugin.json"), r#"{"name": "phonedriver"}"#).unwrap();
+}
+
+#[test]
+fn claude_code_with_the_plugin_is_not_given_the_server_beside_it() {
+    let m = Machine::new().with_every_agent();
+    fs::write(m.path("claude.plugins"), PHONEDRIVER_PLUGIN).unwrap();
+    let out = m.out(&["--register-only"]);
+    assert!(
+        !m.path("claude.log").exists(),
+        "claude was asked to add the server:\n{out}"
+    );
+    assert!(
+        out.contains("Claude Code  has the plugin, which carries the server; not added"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "To have both: claude mcp add --scope user phonedriver -- npx -y phonedriver mcp"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn claude_code_with_the_plugin_switched_off_is_given_the_server() {
+    let m = Machine::new().with_every_agent();
+    fs::write(
+        m.path("claude.plugins"),
+        PHONEDRIVER_PLUGIN.replace(r#""scope": "user", "enabled": true"#, r#""enabled": false"#),
+    )
+    .unwrap();
+    let out = m.out(&["--register-only"]);
+    assert!(out.contains("Claude Code  added"), "{out}");
+    assert!(m.path("claude.log").exists());
+}
+
+#[test]
+fn a_claude_that_cannot_list_plugins_is_given_the_server_as_before() {
+    let m = Machine::new().with_every_agent();
+    fs::write(m.path("claude.plugins"), "error: unknown command 'plugin'").unwrap();
+    let out = m.out(&["--register-only"]);
+    assert!(out.contains("Claude Code  added"), "{out}");
+}
+
+#[test]
+fn cursor_with_the_plugin_is_not_given_the_server_beside_it() {
+    let m = Machine::new().with_every_agent();
+    cursor_plugin(&m);
+    let out = m.out(&["--register-only"]);
+    assert!(!m.path(".cursor/mcp.json").exists());
+    assert!(
+        out.contains("Cursor       has the plugin, which carries the server; not added"),
+        "{out}"
+    );
+    assert!(out.contains("under `mcpServers` in "), "{out}");
+}
+
+#[test]
+fn a_dry_run_says_the_plugin_has_it_too() {
+    let m = Machine::new().with_every_agent();
+    fs::write(m.path("claude.plugins"), PHONEDRIVER_PLUGIN).unwrap();
+    cursor_plugin(&m);
+    let out = m.out(&["--register-only", "--dry-run"]);
+    assert_eq!(out.matches("has the plugin").count(), 2, "{out}");
+}
+
+#[test]
+fn codex_that_has_the_plugin_answers_for_the_server_and_is_not_asked_to_add_it() {
+    let m = Machine::new().with_every_agent();
+    fs::write(m.path("codex.has"), "").unwrap();
+    let out = m.out(&["--register-only"]);
+    assert_eq!(
+        fs::read_to_string(m.path("codex.log")).unwrap(),
+        "mcp get phonedriver\n"
+    );
+    assert!(out.contains("Codex        already there"), "{out}");
+}
+
+#[test]
+fn start_says_which_agents_have_the_plugin_and_adds_nothing_to_them() {
+    let m = Machine::new().with_every_agent();
+    fs::write(m.path("claude.plugins"), PHONEDRIVER_PLUGIN).unwrap();
+    cursor_plugin(&m);
+    let mut c = Command::cargo_bin("phonedriver").unwrap();
+    c.arg("start").env_clear();
+    for (k, v) in crate::scratch::env(m.0.path()) {
+        c.env(k, v);
+    }
+    let out = c
+        .env("PATH", m.path("bin"))
+        .env("PHONEDRIVER_HOME", m.path("pd"))
+        .env("PHONEDRIVER_NPX", "1")
+        .env("ADB_SERVER_SOCKET", "tcp:127.0.0.1:1")
+        .output()
+        .unwrap();
+    let _ = Command::cargo_bin("phonedriver")
+        .unwrap()
+        .args(["daemon", "stop"])
+        .env_clear()
+        .env("HOME", m.0.path())
+        .env("PHONEDRIVER_HOME", m.path("pd"))
+        .output();
+    let text = String::from_utf8(out.stdout).unwrap();
+    for line in [
+        "  ✓ Claude Code has the phonedriver plugin, so the server was not added",
+        "  ✓ Cursor has the phonedriver plugin, so the server was not added",
+    ] {
+        assert!(text.contains(line), "no {line:?} in:\n{text}");
+    }
+    assert!(!m.path("claude.log").exists());
+    assert!(!m.path(".cursor/mcp.json").exists());
     assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
 }

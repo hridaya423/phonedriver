@@ -124,7 +124,7 @@ export function run(bin: Binary, args: string[], timeoutMs: number, signal?: Abo
     child.once("error", (e: NodeJS.ErrnoException) => {
       if (!finish()) return;
       untrack(child);
-      reject(new ServerError(e.code === "ENOENT" ? `${command} was not found: install phonedriver or pass \`bin\` (or set PHONEDRIVER_BIN)` : `could not run ${command}: ${e.message}`));
+      reject(new ServerError(e.code === "ENOENT" ? `${command} was not found: install phonedriver (\`npx -y phonedriver --version\` downloads it) or pass \`bin\` (or set PHONEDRIVER_BIN)` : `could not run ${command}: ${e.message}`));
     });
     child.once("close", (code) => {
       if (!finish()) return;

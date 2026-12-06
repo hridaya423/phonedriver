@@ -2,6 +2,8 @@
 //!
 //! Claude Code and Codex own files that they rewrite themselves, so their own commands add the server. Cursor,
 //! VS Code and Gemini CLI read a JSON file, which is edited here when it is plain JSON and left alone otherwise.
+//! Claude Code and Cursor that have the phonedriver plugin are left without the server, which the plugin carries
+//! (decision D1211).
 //!
 //! With `--skill` each agent found also gets `SKILL.md` in the folder it reads a person's own skills from
 //! (decision D137). Plain `init` writes none: beside the MCP server the skill cost tokens and saved no turn (D136).
@@ -113,6 +115,7 @@ pub enum Outcome {
     Did(String),
     Already,
     NotChanged(String),
+    Plugin(String),
     Failed(String),
 }
 
@@ -203,21 +206,43 @@ fn first_line(text: &str) -> &str {
         .unwrap_or("it gave no reason")
 }
 
+fn claude_has_plugin(program: &Path) -> bool {
+    let Ok(out) = Command::new(program)
+        .args(["plugin", "list", "--json"])
+        .output()
+    else {
+        return false;
+    };
+    let plugins: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    out.status.success()
+        && plugins.as_array().is_some_and(|all| {
+            all.iter().any(|p| {
+                p["enabled"] == true
+                    && p["id"]
+                        .as_str()
+                        .is_some_and(|id| id.split('@').next() == Some(NAME))
+            })
+        })
+}
+
 fn claude(server: &Server, dry_run: bool) -> Outcome {
     let Some(program) = on_path("claude") else {
         return Outcome::NotFound;
     };
     let mut args = vec!["mcp", "add", "--scope", "user", NAME, "--"];
     args.extend(server.words());
-    if dry_run {
-        return Outcome::Did(format!("would run: claude {}", args.join(" ")));
-    }
     if let Some(why) = outside_scratch(
         &std::env::home_dir()
             .unwrap_or_default()
             .join(".claude.json"),
     ) {
         return Outcome::Failed(why);
+    }
+    if claude_has_plugin(&program) {
+        return Outcome::Plugin(format!("claude {}", args.join(" ")));
+    }
+    if dry_run {
+        return Outcome::Did(format!("would run: claude {}", args.join(" ")));
     }
     match Command::new(program).args(&args).output() {
         Ok(out) if out.status.success() => Outcome::Did("added, for every project".into()),
@@ -268,6 +293,30 @@ fn vs_code_user(home: &Path) -> PathBuf {
             .join("Code")
             .join("User")
     }
+}
+
+fn cursor_has_plugin(dir: &Path) -> bool {
+    std::fs::read_dir(dir.join("plugins").join("local"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            std::fs::read_to_string(entry.path().join(".cursor-plugin").join("plugin.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .is_some_and(|manifest| manifest["name"] == NAME)
+        })
+}
+
+fn cursor(dir: PathBuf, server: &Server, dry_run: bool) -> Outcome {
+    if cursor_has_plugin(&dir) {
+        return Outcome::Plugin(format!(
+            "add `\"{NAME}\": {}` under `mcpServers` in {}",
+            server.entry("mcpServers"),
+            dir.join("mcp.json").display()
+        ));
+    }
+    file_agent(dir, "mcp.json", "mcpServers", server, dry_run)
 }
 
 fn file_agent(dir: PathBuf, file: &str, key: &str, server: &Server, dry_run: bool) -> Outcome {
@@ -331,6 +380,9 @@ pub fn run(
             Outcome::Did(what) => what.clone(),
             Outcome::Already => "already there".to_string(),
             Outcome::NotChanged(why) => format!("not changed: {why}"),
+            Outcome::Plugin(how) => format!(
+                "has the plugin, which carries the server; not added, or the tools would be listed twice. To have both: {how}"
+            ),
             Outcome::Failed(why) => format!("failed: {why}"),
         };
         if skill && *outcome != Outcome::NotFound {
@@ -375,13 +427,7 @@ pub fn agents(server: &Server, dry_run: bool) -> [(&'static str, Outcome, &'stat
         ("Codex", codex(server, dry_run), SHARED_SKILLS),
         (
             "Cursor",
-            file_agent(
-                user.join(".cursor"),
-                "mcp.json",
-                "mcpServers",
-                server,
-                dry_run,
-            ),
+            cursor(user.join(".cursor"), server, dry_run),
             SHARED_SKILLS,
         ),
         (
