@@ -15,6 +15,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **The default `logs` view leaves out the framework's lines** (D1204): about thirteen tags (`HWUI`, `Surface`, `InsetsController` and the like) below a warning, with `… 17 framework lines left out`; a `grep` or a `head` brings them back.
 - **A tree has at most 10,000 nodes** (D1205): the agent stops its walk there, the host keeps no more, and the snapshot says `this screen has more than 10000 elements and only the first are listed`. Real screens read under 1,200.
 - **A runner reply that names a parent past its node list no longer panics the iOS reader** (D1206).
+- **A secret under four characters stays masked after its own reply** (D1230): a three-digit card security code typed with `secret`, or left by a person in a code field during a takeover or `wait human`, showed in the next `snapshot`, `find`, `check` and diff, and in a full trace. It is now remembered and masked where it is a whole text (a field's value, a quoted string), never inside other text, so a label or count that holds the same digits still reads.
 
 ## 0.2.0
 

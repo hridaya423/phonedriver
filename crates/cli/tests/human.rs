@@ -400,6 +400,25 @@ mod handoff {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_three_character_card_code_the_person_typed_is_in_no_reply_and_no_file() {
+        let b = bench(form(&["Pay"], Some(("Security code", "", false))));
+        let call = b.ask(Some("Paid"), 180_000);
+        pass(1_000).await;
+        b.the_person_does(form(&["Paid"], Some(("Security code", "7Qz", false))));
+        let r = call.await.unwrap().unwrap();
+        assert!(
+            !r.to_string().contains("7Qz"),
+            "the handoff reply holds the code"
+        );
+        let after = b.d.call("s", "snapshot", json!({})).await.unwrap();
+        assert!(
+            !after.to_string().contains("7Qz"),
+            "the snapshot after holds the code"
+        );
+        assert_eq!(b.files_hold("7Qz"), Vec::<String>::new());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_password_the_person_typed_is_in_no_reply_and_no_file() {
         let b = bench(form(&["Sign in"], Some(("Password", "", true))));
         let call = b.ask(Some("Accounts"), 180_000);

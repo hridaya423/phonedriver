@@ -10458,3 +10458,11 @@ A read-only second pass by another model (Gemini 4 Neon) read the merged `v0.2.1
 - **SDK lookup (D1212).** A folder named `phonedriver` in a path directory counted as the binary (TypeScript only: Python's `shutil.which` already refuses it), and `0.2.1-rc.1` was taken over `0.2.1` in the launcher's cache (both SDKs). Red: TypeScript `npm test` gave `fail 2`, Python `pytest tests/test_launcher.py` gave `1 failed, 7 passed`. Green: TypeScript `pass 284, fail 0`, Python `8 passed`.
 
 All run on the MacBook (node and Python only, no Rust).
+
+## 2026-12-06: a secret under four characters stays masked after its own reply (D1230)
+
+Reproduced first: a three-character card code typed with `secret`, left by a person during a takeover, and left during `wait human` each showed in the next read, and the property, its generator widened to 1 to 3 characters, failed. Now every secret is remembered; a short one is masked where it is a whole text and, in its own reply, anywhere.
+
+Commands (win-pc): before, `cargo test --locked -p phonedriver --test all -- a_three_character secret_property::a_secret_reaches`: 4 failed (`the snapshot after holds the code`, `a later reply holds the code: snapshot`, `the hand-back error holds the code`, `step 1 (a remark): the reply holds the secret Ʒ`). After: `secret_property:: why:: human:: watch:: a_three_character` 58 passed; `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed; `--lib secrets` 10 passed; survey `0 kinds of leak`. Live on emulator-5558: a three-character secret typed into the testbed's plain field read back as `@e32 textbox "•••" focused`, `ok "plain" = "•••"`, `"value":"•••"`; the testbed log had the text event; 0 files under the home held it.
+
+**Not done.** A short secret inside other text after its own reply still shows (a label `code 7Qz sent`); a whole label equal to one is masked for the daemon's life.

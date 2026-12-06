@@ -13968,3 +13968,92 @@ async fn the_daemon_takes_every_request_the_sdks_send() {
     }
     assert!(refused.is_empty(), "{}", refused.join("\n"));
 }
+
+fn card_code_tree(code: &str, focused: bool, paid: bool) -> RawTree {
+    let flags = if focused { "vVeEF" } else { "vVeE" };
+    let button = if paid { "Paid" } else { "Pay" };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{code}","desc":"Security code","b":[0,100,360,160],"f":"{flags}","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","text":"{button}","b":[0,300,360,360],"f":"vVe","a":["tap"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+fn files_holding(home: &Path, text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut stack = vec![home.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if std::fs::read(&path).is_ok_and(|b| String::from_utf8_lossy(&b).contains(text))
+            {
+                found.push(path.display().to_string());
+            }
+        }
+    }
+    found
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_three_character_card_code_typed_as_a_secret_is_in_no_later_reply_and_no_file() {
+    let code = "7Qz";
+    let (source, fake) = FakeSource::polled(vec![card_code_tree("", true, false)]);
+    fake.on_text(|t| {
+        use phonedriver_core::device::TextInput;
+        let (TextInput::Paste(v)
+        | TextInput::PasteSecret(v)
+        | TextInput::SetValue(v)
+        | TextInput::SetSecret(v)
+        | TextInput::Keystrokes(v)) = t;
+        Some(vec![card_code_tree(v, true, false)])
+    });
+    fake.on_gesture(move |_| Some(vec![card_code_tree("7Qz", false, true)]));
+    let (d, home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let typed = ok(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "type", "text": code, "into": {"text": "Security code"}, "secret": true}}),
+    )
+    .await;
+    assert!(
+        !typed.to_string().contains(code),
+        "the type reply holds the code"
+    );
+    let mut later = Vec::new();
+    for (method, params) in [
+        (
+            "act",
+            json!({"action": {"kind": "tap", "target": {"text": "Pay"}}}),
+        ),
+        ("snapshot", json!({"elements": true})),
+        ("find", json!({"text": "Security code"})),
+        ("check", json!({"target": {"text": "Security code"}})),
+        (
+            "check",
+            json!({"target": {"text": "Security code"}, "equals": "000"}),
+        ),
+    ] {
+        later.push(format!(
+            "{method}: {:?}",
+            d.call("default", method, params).await
+        ));
+    }
+    later.push(format!(
+        "{:?}",
+        d.call("other", "snapshot", json!({})).await
+    ));
+    for reply in &later {
+        assert!(
+            !reply.contains(code),
+            "a later reply holds the code: {}",
+            reply.replace(code, "<the code>")
+        );
+    }
+    assert_eq!(files_holding(home.path(), code), Vec::<String>::new());
+}

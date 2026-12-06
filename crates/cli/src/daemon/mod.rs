@@ -624,7 +624,7 @@ impl Daemon {
                 data.insert("fault".into(), note["fault"].take());
             }
         }
-        let secrets = self.secrets.with(carried);
+        let secrets = self.secrets.with(carried.clone());
         if matches!(method, "journal" | "teach")
             && let Ok(reply) = &mut result
             && let Some(steps) = reply.get_mut("steps")
@@ -632,6 +632,7 @@ impl Daemon {
             secrets::left_to_a_person(steps, &secrets);
         }
         secrets::hide(&mut result, &secrets);
+        secrets::hide_own(&mut result, &carried);
         if let Some(seen) = &mut seen {
             seen.remarks = settles
                 .iter()
