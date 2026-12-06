@@ -10582,3 +10582,40 @@ From V9. Held on the code: the reset failure was ignored, the wait and `pkill` r
 - mobile-mcp 1.0.21 read from the npx cache (`lib/server.js`, `lib/mobilecli.js`, the `mobilecli` binary's strings): it lists an Android emulator by AVD name, and keeps its daemon state in `MOBILECLI_HOME`.
 
 **Not done.** No agent run and no device, as the brief said. Unproven until a pass: that Claude Code drops a disallowed MCP tool from the tool list, that `mobilecli` puts its socket at `$MOBILECLI_HOME/daemon.sock`, and what photos-crop costs without `shell`. A hint in a phonedriver reply that says "use `shell`" would now point at a tool that is not there; not searched for. The checks do not yet fail a core-job run that used the shell (V9's other suggestion): it would fail the 5 December runs when reproduced with `CORE_SHELL=1`.
+
+## 2026-12-06: a gesture that ends early lifts its fingers (D1264, branch v021/agentjava)
+
+From V3 of the third audit pass. Proved on emulator-5558 (API 37) with the agent jar started by `app_process` and driven over its socket by a small script (not committed), so a gesture could carry a pointer id Android rejects (40). The gesture: finger 0 swipes up from 0 to 700 ms, finger 40 lands at 300 ms.
+
+- Released jar: reply `the system rejected an input event`; `/data/local/tmp/phonedriver-fingers` still there; `dumpsys input`: `DeviceId(-1):[touchingPointers=[Pointer(id=0, FINGER)] ...]`; the next tap's reply `the system rejected an input event`, and the testbed (taps tab, `touches=1`) logged nothing.
+- This change: same reply for the gesture; no mark; no held pointer; the next tap `ok`, and the testbed logged `{"ev":"touch","a":"down","x":540,"y":1200}`, `up`, `{"ev":"tap","id":"b19"}`.
+
+**Not done.** The stop landing inside `inject()` was not timed onto a live gesture: the window is a few microseconds. It takes the same `finally`. `android-agent/test.sh` compiles only the classes without Android dependencies, so there is no unit test.
+
+## 2026-12-06: a main-screen video stream releases its encoder (D1265, branch v021/agentjava)
+
+From V1 of the third audit pass. emulator-5558 (API 37), the agent jar driven over its socket; six main-screen video connections one second apart, each evicting the one before, encoder clients counted in `dumpsys media.resource_manager` under the agent's pid.
+
+- Released jar: `stream 1: {'11312': 1}` up to `stream 6: {'11312': 6}`, `all closed: {'11312': 6}`; the agent's log has five `stream V ended: java.io.IOException: a newer video connection took this lane`.
+- This change: `{'11479': 1}` after every connection and `all closed: {'11479': 1}`.
+
+**Not done.** Not run on a phone with a hardware encoder.
+
+## 2026-12-06: hidden lanes keep one monitor, and a version refusal arrives (D1266, D1267, branch v021/agentjava)
+
+From V4 of the third audit pass. emulator-5558 (API 37), the agent jar driven over its socket.
+
+- Monitor threads (`comm` = `monitor`), four control connections to hidden lane `a`, each closed before the next: released `1, 2, 3, 4, 5`; this change `1, 2, 2, 2, 2`.
+- 40 control hellos with version `0.0.0-wrong`: released `{'message: agent is version harness, host is 0.0.0-wrong': 1, 'nothing: EOFError': 39}`; this change `{'message: ...': 40}`. The host turns the message into `the agent refused hello: {...}` (`refused_hello` in `agent.rs`), and the end of the stream into a broken connection with no versions.
+- Not reproduced: the shade kick for an empty hidden display (the display holds the Secondary Display Launcher on the emulator, 20 nodes; a device-side loop watching `/data/local/tmp/phonedriver-shade-kick` for 4 s saw nothing), and the static fields shared by lanes (300 concurrent tree reads, Compose on the main screen and a WebView on the hidden lane, all `ok`). Neither changed.
+
+**Not done.** The host side of a version mismatch was not run with the Rust binary: the host passes its own version to the agent it starts, so a mismatch needs an older agent left running.
+
+## 2026-12-06: paste waits and tree-path waste, measured and left as they are (V2, V5, branch v021/agentjava)
+
+From V2 and V5 of the third audit pass. emulator-5558 (API 37), the agent jar driven over its socket. No code changed: neither showed in samples.
+
+- **V2, paste and set into the testbed's text tab** (10 samples each, medians in ms, released jar then the audit's fix of watching the field with `refresh()` instead of clearing the cache and finding focus, in turn released, fix, released, fix): plain paste 166 / 95 / 103 / 140, password paste 162 / 101 / 92 / 93, plain set 51 / 31 / 49 / 85, set of the same value 49 / 34 / 37 / 54. No call waited the 1,000 ms limit; a native `EditText` takes `ACTION_SET_TEXT`, so `set` never reaches the paste, and the paste's text change is seen on the first poll. The testbed logged every plain paste whole (`pasted0x` to `pasted9x`) and the password lengths 0, 4, 7, 8 that were sent. Guest load rose to 5 to 8 during the later blocks, so those blocks do not count as timings either way. `clipboard_get` from the shell reads `null` on API 37 even right after a `clipboard_set`, so the restored clip could not be read back this way.
+- **V5, 100 walked `tree` reads of Settings main (155 nodes)**, eight alternating blocks, guest load 1.5 to 4.0 at each block's start and end: released 75, 49, 82, 48, 77, 65 ms medians; with the edge bars' verdict kept by window id (no root fetch for a bar already known) 47, 54, 74, 84, 71, 61. The spread between blocks of one jar (48 to 82 ms) is far larger than the two calls saved, so it was not merged. The reflection in `clearCache()` runs only below API 34 and no API 26 emulator was up (none created), and `Keyguard.call()` is on the monitor's thread, not the tree path, so neither could show in these samples. The second `JSONObject` per node in `TreeCache.walk()` was not tried after the cheaper change showed nothing. `PHONEDRIVER_TREE_AUDIT` was not run, since no tree change was kept.
+
+**Not done.** The `Shell.java` note (busy polling `exitValue()`, `destroy()` without `destroyForcibly()`) was not in this brief's tasks and was left.

@@ -12060,3 +12060,51 @@ In the first sitting the tap after the cancelled shell took 8.3 s; its trace put
 **Costs.** The page now carries a number (2.59) that is an estimate, labelled as one.
 
 **Reopen if.** A pass runs with these settings: its numbers replace the estimate.
+
+## D1264. A gesture that ends early lifts its fingers (2026-12-06, amends D238, D743)
+
+**Problem.** `Input.gesture()` cancelled the fingers it held only at its own stop check between two planned times. An exception from any later event, the person's stop landing inside `inject()` or an event Android rejects, left the pointers down and `/data/local/tmp/phonedriver-fingers` on disk. Android then refuses every later touch as an inconsistent stream until the agent restarts.
+
+**Measured** (API 37 emulator, the agent jar driven directly over its socket). A one-finger swipe joined at 300 ms by a second finger with pointer id 40, which Android rejects: with the released jar the reply was `the system rejected an input event`, the mark file stayed, `dumpsys input` showed `DeviceId(-1):[touchingPointers=[Pointer(id=0, FINGER)]` on the testbed's window, and a tap after it was rejected too, with nothing in the testbed's log. With this change the same gesture gets the same reply, no mark, no pointer held, and the tap after it lands (`{"ev":"tap","id":"b19"}`).
+
+**Choice.** The body of `gesture()` runs in a `try` whose `finally` cancels whatever is still down and deletes the mark. A cancel must name exactly the fingers that are down, and the finger whose event was rejected never landed, so the cancel drops the last finger and tries again until Android takes it, as the next agent already did for marked fingers (D743).
+
+**Costs.** None on a gesture that finishes: nothing is down at the end and the cancel is not sent.
+
+**Reopen if.** A rejected event is ever not the last finger to land, or Android starts to accept a cancel that names a finger it never saw.
+
+## D1265. A main-screen video stream releases its encoder when it ends (2026-12-06)
+
+**Problem.** `Video.run()` creates one `MediaCodec` encoder per main-screen stream and, when the stream ends, stops and resets it but never calls `release()`. `reset()` keeps the codec instance, so every stream that ended, by a close or by a newer stream taking the lane (D561, D820), held an encoder until the agent exited or the garbage collector finalized it. `Hidden.java` releases its encoders on every path. Phones have a few encoder instances for all apps.
+
+**Measured** (API 37 emulator, the agent jar driven over its socket, six main-screen video connections one second apart, each evicting the one before, counted in `dumpsys media.resource_manager` under the agent's pid). Released jar: 1, 2, 3, 4, 5, 6 `c2.android.avc.encoder` clients, and still 6 two seconds after all six sockets closed. This change: 1 after each connection, and 1 after all closed (the last stream has not yet written to its closed socket).
+
+**Choice.** `run()` holds its codec in a `try` whose `finally` releases it, after the inner `finally` has stopped and reset it as before.
+
+**Costs.** None.
+
+**Reopen if.** A stream ever has to hand its encoder to the next one, as a hidden display does (D820).
+
+## D1266. A hidden lane has one monitor thread (2026-12-06, amends D73, D820)
+
+**Problem.** `Control.run()` started a `Monitor` thread on every control connection of a hidden lane. A host that reconnects to a lane it kept (D820, or a newer connection taking it, D515) gets the same `Lane` back, so each reconnect added a thread that polled `getDisplayInfo` every 100 ms and the keyguard every 500 ms until the lane closed, and sent each `display_changed` and `state` event once per thread.
+
+**Measured** (API 37 emulator, the agent jar driven over its socket, threads named `monitor` in `/proc/<pid>/task/*/comm`). Released jar: 1 at start (the main screen's), then 2, 3, 4, 5 after four control connections to lane `a`, each closed before the next. This change: 1, then 2, 2, 2, 2.
+
+**Choice.** A lane records that its monitor runs (`Lane.monitored`), and only the first control connection starts it. The thread ends when the lane closes, as before, and a lane opened again under the same name is a new `Lane` with a monitor of its own.
+
+**Costs.** None.
+
+**Reopen if.** The monitor ever needs state of one control connection rather than of the lane.
+
+## D1267. A hello of another version is answered before the connection closes (2026-12-06)
+
+**Problem.** A control `hello` whose `version` was not the agent's put its refusal on the writer thread's queue and returned, and `Main.serve()` closed the socket at once, so the writer usually lost the race. The host then reported a dropped connection instead of the two versions.
+
+**Measured** (API 37 emulator, 40 control connections with `version` `0.0.0-wrong`, each read until a frame or the end). Released jar: the refusal 1 time, the end of the stream 39 times. This change: the refusal 40 times.
+
+**Choice.** The version is checked before the writer starts, and the refusal is written on the connection's own thread with `Main.refuse`, as a wrong lane or a locked phone already is.
+
+**Costs.** None.
+
+**Not reproduced, so not changed** (the same audit finding, V4). An empty hidden display opening the shade on the phone's own screen: on the API 37 emulator a new hidden display holds the Secondary Display Launcher, so the tree is never hollow, and a watch on the device for the kick's mark file over the first two reads saw none. The static `tooLarge` and `waitedWebViews` shared by lanes: 150 tree reads on the main screen (a Compose tab) and 150 on a hidden lane (a WebView tab) at the same time all answered `ok`.

@@ -193,10 +193,7 @@ final class Input {
             p.id = id;
             left.add(p);
         }
-        // A cancel has to name exactly the fingers that are down, and a later one may not have landed yet.
-        while (!left.isEmpty() && !cancel(left, SystemClock.uptimeMillis())) {
-            left.remove(left.size() - 1);
-        }
+        lift(left, SystemClock.uptimeMillis());
     }
 
     /** The pointers injected touches hold on the main display now, from the first touch state `dumpsys input` prints. */
@@ -233,76 +230,79 @@ final class Input {
         Pointer[] ps = parse(pointers, times);
         markFingers(ps);
         List<Pointer> active = new ArrayList<>();
-        long start = SystemClock.uptimeMillis();
         long downTime = 0;
-        int lastT = times.last();
-        for (int t : times) {
-            long wait = start + t - SystemClock.uptimeMillis();
-            if (wait > 0 ? Stop.waitUnlessStopped(wait) : Stop.stopped) {
-                lift(active, downTime);
-                Stop.refuseIfStopped();
-            }
-            for (Pointer p : ps) {
-                if (p.t[0] != t) {
-                    continue;
+        try {
+            long start = SystemClock.uptimeMillis();
+            int lastT = times.last();
+            for (int t : times) {
+                long wait = start + t - SystemClock.uptimeMillis();
+                if (wait > 0 ? Stop.waitUnlessStopped(wait) : Stop.stopped) {
+                    Stop.refuseIfStopped();
                 }
-                p.curX = p.x[0];
-                p.curY = p.y[0];
-                active.add(p);
-                if (active.size() == 1) {
-                    downTime = SystemClock.uptimeMillis();
-                    // React Native's Android list flings by the velocity of the touches' event times: moves the agent
-                    // sent late and back to back, stamped when sent, read as thousands of points a second, and the
-                    // list went on past a screen or back after the finger held still (testbed, API 37 emulator,
-                    // decision D310). So the plan restarts at the real down and every event carries its planned time.
-                    start = downTime - t;
-                    send(MotionEvent.ACTION_DOWN, active, downTime, downTime, false);
-                } else {
-                    send(MotionEvent.ACTION_POINTER_DOWN | ((active.size() - 1) << 8), active, downTime, start + t,
-                            false);
-                }
-            }
-            boolean moved = false;
-            for (Pointer p : active) {
-                for (int k = 1; k < p.t.length - 1; k++) {
-                    if (p.t[k] == t) {
-                        p.curX = p.x[k];
-                        p.curY = p.y[k];
-                        moved = true;
+                for (Pointer p : ps) {
+                    if (p.t[0] != t) {
+                        continue;
+                    }
+                    p.curX = p.x[0];
+                    p.curY = p.y[0];
+                    active.add(p);
+                    if (active.size() == 1) {
+                        downTime = SystemClock.uptimeMillis();
+                        // React Native's Android list flings by the velocity of the touches' event times: moves the agent
+                        // sent late and back to back, stamped when sent, read as thousands of points a second, and the
+                        // list went on past a screen or back after the finger held still (testbed, API 37 emulator,
+                        // decision D310). So the plan restarts at the real down and every event carries its planned time.
+                        start = downTime - t;
+                        send(MotionEvent.ACTION_DOWN, active, downTime, downTime, false);
+                    } else {
+                        send(MotionEvent.ACTION_POINTER_DOWN | ((active.size() - 1) << 8), active, downTime, start + t,
+                                false);
                     }
                 }
-            }
-            if (moved) {
-                send(MotionEvent.ACTION_MOVE, active, downTime, start + t, false);
-            }
-            for (Pointer p : ps) {
-                int last = p.t.length - 1;
-                if (p.t[last] != t || !active.contains(p)) {
-                    continue;
+                boolean moved = false;
+                for (Pointer p : active) {
+                    for (int k = 1; k < p.t.length - 1; k++) {
+                        if (p.t[k] == t) {
+                            p.curX = p.x[k];
+                            p.curY = p.y[k];
+                            moved = true;
+                        }
+                    }
                 }
-                if (last > 0) {
-                    p.curX = p.x[last];
-                    p.curY = p.y[last];
+                if (moved) {
+                    send(MotionEvent.ACTION_MOVE, active, downTime, start + t, false);
                 }
-                boolean finish = active.size() == 1 && t == lastT;
-                int action = active.size() == 1
-                        ? MotionEvent.ACTION_UP
-                        : MotionEvent.ACTION_POINTER_UP | (active.indexOf(p) << 8);
-                send(action, active, downTime, start + t, finish);
-                active.remove(p);
+                for (Pointer p : ps) {
+                    int last = p.t.length - 1;
+                    if (p.t[last] != t || !active.contains(p)) {
+                        continue;
+                    }
+                    if (last > 0) {
+                        p.curX = p.x[last];
+                        p.curY = p.y[last];
+                    }
+                    boolean finish = active.size() == 1 && t == lastT;
+                    int action = active.size() == 1
+                            ? MotionEvent.ACTION_UP
+                            : MotionEvent.ACTION_POINTER_UP | (active.indexOf(p) << 8);
+                    send(action, active, downTime, start + t, finish);
+                    active.remove(p);
+                }
             }
+        } finally {
+            lift(active, downTime);
+            FINGERS_MARK.delete();
         }
-        FINGERS_MARK.delete();
     }
 
     /** Takes every finger still down off the glass, past the stop: it ends what was already there. */
     private static void lift(List<Pointer> active, long downTime) {
-        if (active.isEmpty()) {
-            return;
+        // A cancel has to name exactly the fingers that are down, and the last one may not have landed: a later
+        // finger not yet sent, or the one whose event the system rejected.
+        while (!active.isEmpty() && !cancel(active, downTime)) {
+            active.remove(active.size() - 1);
         }
-        cancel(active, downTime);
         active.clear();
-        FINGERS_MARK.delete();
     }
 
     private static boolean cancel(List<Pointer> fingers, long downTime) {

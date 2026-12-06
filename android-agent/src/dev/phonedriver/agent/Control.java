@@ -100,19 +100,18 @@ final class Control {
     }
 
     void run(JSONObject hello) throws IOException {
+        if (!Main.version.equals(hello.optString("version"))) {
+            Main.refuse(out, hello, "agent is version " + Main.version + ", host is " + hello.optString("version"));
+            return;
+        }
         Thread writer = new Thread(this::writer);
         writer.start();
         try {
             JSONObject reply = Json.put(new JSONObject(), "id", hello.optInt("id"));
-            if (!Main.version.equals(hello.optString("version"))) {
-                Json.put(reply, "ok", false);
-                Json.put(reply, "error", "agent is version " + Main.version + ", host is " + hello.optString("version"));
-                event(reply);
-                return;
-            }
             Lane lane = Lane.here();
             lane.control = this;
-            if (lane.hidden != null) {
+            if (lane.hidden != null && !lane.monitored) {
+                lane.monitored = true;
                 Monitor.start();
             }
             event(helloReply(reply));
