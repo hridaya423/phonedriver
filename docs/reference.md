@@ -923,6 +923,22 @@ It works for Chrome and for a web view inside an app that is a debug build (or t
 
 On an iPhone or iPad, `press back` taps the navigation bar's back button when there is one. Otherwise, on a web page, it taps the page's own link or button named `Back` or `Go back` (`via page-back`). With neither, it sends the left-edge swipe (`via edge-swipe`). On iOS 26.5 Simulators, web views did not go back from that swipe: the testbed's, which allows the gesture, through nine variants of it, and Safari's (decisions D260, D270). When the swipe over a web view changes nothing, the reply says so in one line: `ok pressed back via edge-swipe · no change: the page did not go back from the edge swipe; tap a link on the page that leads back, or open the previous page's address`. In Safari `back` taps Safari's own Back button. On the test iPhone (13 Pro Max, iOS 27.0.1) the testbed's web page did not go back from the swipe either, 5 of 5, and each reply said so; Safari was not tried there.
 
+### Reading the screen inside a batch
+
+A batch answers with one diff, so a line that did not change (the error a form still shows) is not in it. A `snapshot` step reads the screen where it stands and puts what `snapshot` would show under its line; `find` keeps the lines that match, as `snapshot --find` does:
+
+```
+$ phonedriver batch 'type "@" --into @e43' 'tap @e47' 'find "@e43|@e48"'
+ok 3 steps · no element changed
+1. typed into @e43 · verified
+2. tapped @e47 "Create account"
+3. read "@e43|@e48"
+   @e43 textbox "@" focused
+   @e48 text "Password must be at least 8 characters"
+```
+
+Over MCP it is `{"tool":"snapshot"}` or `{"tool":"snapshot","find":"@e43|@e48"}`, anywhere in the steps, so a form can be submitted and read several times in one call. The step touches nothing and does not wait: it reads the screen the step before settled. A whole read leaves out the device line, and when it is the last step and the screen is new, the screen is printed once, under it. The batch's own words (`no element changed`, `new screen`) and its diff stay those of the actions (D1190).
+
 ### Reading a value
 
 `phonedriver check "Total"` reads what the screen shows for a label and touches nothing:

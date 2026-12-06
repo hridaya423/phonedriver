@@ -888,6 +888,51 @@ async fn a_batch_trace_adds_up_the_phases_of_its_steps() {
     );
 }
 
+/// Decision D1190: a batch's `snapshot` step reads the screen where it stands. The batch's words stay the last
+/// action's, and a whole screen read last is not printed a second time as the batch's new screen.
+#[tokio::test(start_paused = true)]
+async fn a_snapshot_step_reads_the_screen_where_it_stands_and_the_batch_keeps_its_actions_words() {
+    let (source, fake) = FakeSource::with(vec![
+        tree(&["One", "Two", "Three"]),
+        tree_of("com.other", &["Alpha", "Beta"]),
+    ]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        fake.push_frame(big_frame(1));
+    });
+    let tap = json!({"kind": "tap", "target": {"point": {"x": 10.0, "y": 130.0}}});
+    let r = ok(
+        &d,
+        "default",
+        "batch",
+        json!({"steps": [tap, {"kind": "snapshot", "find": "beta|Gone"}, {"kind": "snapshot"}]}),
+    )
+    .await;
+    assert_eq!(r["settled"], true, "{r}");
+    assert_eq!(r["changed"], true, "{r}");
+    assert_eq!(r["steps"][1]["summary"], "read \"beta|Gone\"", "{r}");
+    let found = r["steps"][1]["rows"].as_array().unwrap();
+    assert_eq!(found.len(), 1, "{r}");
+    assert!(
+        found[0].as_str().unwrap().ends_with("button \"Beta\""),
+        "{r}"
+    );
+    assert_eq!(r["steps"][2]["summary"], "read the screen", "{r}");
+    let rows: Vec<&str> = r["steps"][2]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap())
+        .collect();
+    assert!(rows.iter().any(|l| l.starts_with("app com.other")), "{r}");
+    assert!(rows.iter().any(|l| l.ends_with("button \"Alpha\"")), "{r}");
+    assert!(!rows.iter().any(|l| l.starts_with("device ")), "{r}");
+    assert_eq!(r["observation"]["kind"], "full", "{r}");
+    assert_eq!(r["observation"]["text"], "", "{r}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn act_returns_a_diff_after_the_tree_changes_and_the_screen_goes_quiet() {
     let (source, fake) = FakeSource::with(vec![

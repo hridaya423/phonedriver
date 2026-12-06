@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering;
 
 use super::*;
-use crate::wire::{HANDOFF_TIMEOUT_MS, HumanCondition, Until};
+use crate::wire::{HANDOFF_TIMEOUT_MS, HumanCondition, READ, Until};
 use phonedriver_core::error::STOPPED_ANSWERING;
 use phonedriver_core::taken::{self, Took};
 
@@ -139,6 +139,7 @@ impl Actor {
         let sent = self.inputs.load(Ordering::SeqCst);
         for (i, raw) in p.steps.iter().enumerate() {
             let step = Step::parse(raw).map_err(|_| unreachable_state())?;
+            let reads = matches!(step, Step::Look { .. });
             let said = self.settles.len();
             let step_began = Instant::now();
             self.asked.clear();
@@ -201,6 +202,7 @@ impl Actor {
                     acted
                 }
                 (Ok(()), Step::Check(check)) => self.check(s, check).await.map(|(done, _)| done),
+                (Ok(()), Step::Look { find }) => self.look(s, find.as_deref()).await,
                 (Ok(()), Step::Assert(a)) => self.assert_result(s, a).await.map(|(done, _)| done),
                 (
                     Ok(()),
@@ -268,7 +270,9 @@ impl Actor {
                     }
                     typed_into.extend(r.typed_into);
                     set_refs.extend(r.set_refs.iter().copied());
-                    last = Some(r);
+                    if !reads || last.is_none() {
+                        last = Some(r);
+                    }
                     if let Some(c) = hung.filter(|_| i + 1 < p.steps.len()) {
                         failed = Some(StepFailure {
                             step: i + 2,
@@ -334,12 +338,19 @@ impl Actor {
                 unseen_ref,
             )
             .await;
-        let result = match closed {
+        let mut result = match closed {
             Err(e) if crate::daemon::dropped(&e) => {
                 return Err(self.cut(sent, &p.steps, &done, failed.as_ref(), e));
             }
             closed => closed?,
         };
+        let shown_last = failed.is_none()
+            && p.steps
+                .last()
+                .is_some_and(|raw| matches!(Step::parse(raw), Ok(Step::Look { find: None })));
+        if shown_last && result.observation.kind == Kind::Full {
+            result.observation.text.clear();
+        }
         let simulator = self.on_a_simulator();
         for (i, late) in self.heard_late(&asked, began) {
             let named = match done.get_mut(i) {
@@ -553,6 +564,79 @@ impl Actor {
             observation,
         };
         Ok((done, read))
+    }
+
+    /// A `snapshot` step of a batch: the screen as `snapshot` shows it, or with `find` the lines that match, as the
+    /// step's rows (decision D1190). Nothing is touched, and the session holds the screen read.
+    pub(super) async fn look(
+        &mut self,
+        s: &mut Session,
+        find: Option<&str>,
+    ) -> Result<ActionResult, Error> {
+        let now = self.fresh(s).await?;
+        let (summary, rows) = match find {
+            Some(text) => {
+                let found = s.find(&now, text, None);
+                let summary = match found.is_empty() {
+                    true => format!("{READ}{text:?}: no match on this screen"),
+                    false => format!("{READ}{text:?}"),
+                };
+                (summary, found)
+            }
+            None => {
+                let text = now.text(&Filters::default()).unwrap_or_default();
+                let device = crate::wire::device_line_at(&text);
+                let lines = text
+                    .lines()
+                    .enumerate()
+                    .filter(|(i, _)| Some(*i) != device)
+                    .map(|(_, l)| l.to_string())
+                    .collect();
+                (format!("{READ}the screen"), lines)
+            }
+        };
+        let observation = Observation {
+            header: now.header.clone(),
+            text: String::new(),
+            kind: Kind::Diff,
+            changed: false,
+            settled: false,
+            settle_ms: 0,
+            still_changing: None,
+            loading: now.loading(),
+            elements: None,
+            capture: None,
+            empty: false,
+            layout: None,
+        };
+        s.set_last(Some(now));
+        Ok(ActionResult {
+            rows,
+            fields: Vec::new(),
+            stopped: None,
+            at: None,
+            path: Vec::new(),
+            typed_into: None,
+            set_refs: Vec::new(),
+            nochange: None,
+            unchanged_repeats: None,
+            untouched: None,
+            moving: false,
+            crashed: None,
+            animating: Vec::new(),
+            ok: true,
+            summary,
+            via: None,
+            verified: None,
+            unverified: None,
+            settled: false,
+            settle_ms: 0,
+            changed: false,
+            woke: false,
+            unlocked: false,
+            dismissed: Vec::new(),
+            observation,
+        })
     }
 
     pub(super) async fn wait(

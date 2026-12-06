@@ -169,6 +169,20 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             step["kind"] = json!("check");
             step
         }
+        Verb::Find(FindVerb { text, role: None }) => json!({"kind": "snapshot", "find": text}),
+        Verb::Snapshot(v)
+            if !(v.diff
+                || v.interactive
+                || v.pixels
+                || v.audit
+                || v.layout
+                || v.source
+                || v.within.is_some()
+                || v.max_lines.is_some()
+                || v.save_fixture.is_some()) =>
+        {
+            json!({"kind": "snapshot"})
+        }
         _ => {
             return Err(Failure::Local(
                 "that command cannot be a step of a batch".into(),
@@ -479,7 +493,8 @@ pub(super) fn show_batch(
         head.push_str(" · no element changed");
         redrawn = r
             .steps
-            .last()
+            .iter()
+            .rfind(|s| !s.summary.starts_with(crate::wire::READ))
             .is_some_and(|s| s.nochange.is_none() && taps(&s.summary));
     }
     head.push_str(&animating_words(&r.animating));

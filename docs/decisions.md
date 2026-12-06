@@ -11535,3 +11535,47 @@ It states both readings, so it claims nothing the tree does not show, and it nam
 **Evidence.** Red on `v0.2.0`: `commands::reply_tests::a_tap_that_drew_but_changed_no_listed_element_names_both_readings_alone_and_in_a_batch` got `ok tapped @e1 · no element changed` with no hint; it passes with the change, and the hint is absent after `pressed back` and after a step with a reason. Live on `emulator-5558`: a batch typing a 7-character password and tapping `Create account` while `Password must be at least 8 characters` was shown answered `ok 3 steps · no element changed` with the hint, and the testbed logged `{"ev":"signup_tap","n":3,"accepted":false,"error":"Password must be at least 8 characters"}`: the first reading.
 
 **Limits.** Whether the hint changes what a model does is not measured: that needs the qa-signup job run again. On a screen whose app draws something on every tap (a ripple that leaves no trace in the tree is `pressed`, D223, and gets no hint), the hint is not shown.
+
+## D1190. A batch can end with the screen: a `snapshot` step (2026-12-06)
+
+**Problem.** In the 27 benchmark runs of 5 December (`p21` to `p23`, phonedriver 0.2.0, Claude Sonnet 5.5), 57 `batch` calls carried 183 steps, and 32 of the 57 were followed at once by a read of the screen. The batch answers one diff, by design: a line that did not change is not in it, and the model wanted exactly such a line (the form's error text after a submit that left it as it was). mobile-mcp's batch returned the screen inside the call in 147 of its 162 batches and needed 19.5 calls on qa-signup where phonedriver needed 49.
+
+**What the 32 asked for.** Read from the transcripts, by the reply the batch gave:
+
+| the batch answered | `snapshot` whole | `snapshot` with `find` | `screenshot` | `snapshot` with `audit` | no read |
+|---|---|---|---|---|---|
+| a diff (30) | 5 | 1 | 6 | 1 | 17 |
+| `no element changed` or `no change after` (16) | 3 | 6 | 2 | 0 | 5 |
+| `new screen` (4) | 0 | 2 | 0 | 0 | 2 |
+| only a header line such as `keyboard shown` (6) | 3 | 1 | 1 | 0 | 1 |
+| refused before it ran (1) | 1 | 0 | 0 | 0 | 0 |
+
+The 10 `find` reads returned 63 to 144 characters (`@e43 textbox "@" focused` and `@e48 text "Password must be at least 8 characters"`), the 13 whole ones 510 to 854. Six of the 9 screenshots followed a diff that already held the line they looked at (`+ @e86 text "Welcome, ..."`): the model checked the picture, not the text. Two batches put two submits in one call and read once at the end (p21 #5, #34), so the first submit's answer was lost to the net diff; mobile-mcp put 58 of its reads between steps and 85 at the end.
+
+**Choice.** A batch step `{"tool": "snapshot"}`, with `find` or without, anywhere in the steps. It reads the screen where it stands and puts what `snapshot` would have shown under its numbered line: with `find` the lines that match (`A|B`, a ref, a role word, as the `snapshot` tool), without it the whole screen, header first and without the device line (the reply's own header carries that). The step touches nothing and settles nothing: the step before it settled. The batch's words (`no element changed`, `new screen`, the diff) stay the last action's, so a read does not hide what the action did, and when the batch ends with a whole read and the screen is new, the screen is printed once, under the step. On the wire the step is `{"kind": "snapshot", "find"?}`; the CLI takes `snapshot` and `find TEXT` as step lines.
+
+```
+ok 3 steps · no element changed
+1. typed into @e43 · verified
+2. tapped @e47 "Create account"
+3. read "@e43|@e48"
+   @e43 textbox "@" focused
+   @e48 text "Password must be at least 8 characters"
+```
+
+**The alternatives, and why they lost.**
+
+- *An argument on the batch* (`look: true` or `look: "<find>"`, mobile-mcp's `listElementsAtEnd`). It reads at the end only, so the submit-and-look cycles of a form (type, submit, read, type, submit, read) still take one call each; it costs as many words in the tool list as the step; and it is a new word, where `snapshot` and `find` are the tool and argument the model already used 46 times in the same runs.
+- *The screen by default when the last step changed nothing or the batch stopped early.* 5 of the 16 batches that changed nothing were not followed by a read, and 6 of the 11 that were asked for one or two lines with `find`, so a default whole screen pays 510 to 854 characters on the testbed (several thousand on a real app's settings page) on every such batch to save a read the model would have asked for in fewer. It also cannot know which lines the model wants. A batch that stopped early already answers with the screen against what was last seen.
+- *A `screenshot` step.* 9 of the 32 reads; 6 of them checked a picture whose text the reply already held. An image in a text reply changes what every client receives, and nothing in these runs needed one inside the call. Not built.
+
+**What it costs.** A model that does not send the step pays nothing in a reply: no field, no line. The tool list grows by 50 characters (`snapshot (`find` optional; read into this reply), ` in `batch`'s list of step tools), paid for by D1191's cut. The step reads the tree once (about 60 to 200 ms on an emulator, as a `find`).
+
+**Evidence.** Red on the tree with D1188 and D1189 (win-pc): `--test all daemon::a_snapshot_step_reads_the_screen_where_it_stands_and_the_batch_keeps_its_actions_words` failed `step 2: the action snapshot is unknown to this daemon`, and `mcp::a_snapshot_step_puts_what_a_following_snapshot_would_show_in_the_batch_reply` failed `step 2: snapshot cannot be a step`. Both pass with the change: the found lines equal a following `snapshot` with the same `find`, each line of a whole read appears once, no device line. `guard_property` now generates `snapshot` steps in its batches; on win-pc `PROPTEST_CASES=60 --test all -- guard_property:: guard::` passed (126 tests, 585 s), and break B1 (every batch step sent as `autonomous`) failed 12 of 17, `wait.rs` written back and its md5 checked against the MacBook's. A step's `find` is text an agent chose, so the trace keeps its length (`text_len`) as it keeps a `find` call's, and a batch made only of reads is traced as `read`: `mcp::text_typed_in_a_batch_stays_out_of_the_trace` failed with `traces/....jsonl holds "battery staple"` before that mask and passes with it.
+
+The gate, live on `emulator-5558` (API 37, 6 GB, the testbed's sign-up tab, testbed sha256 `73b48a18…b3d101`, guest load 3.1 to 4.2 before each block, over `phonedriver mcp` from a stdio client), three batch-then-snapshot pairs of p21 qa-signup sent as one batch each, every one followed by the separate `snapshot` the model had made:
+- p21 #5 and #6 (type `plainaddress`, submit, type `@`, submit, then a whole `snapshot`): the batch's `5. read the screen` lines were the 14 lines of the following `snapshot`, `@e50 text "Password must be at least 8 characters"` among them; the testbed logged two submits, `Enter a valid email` then `Password must be at least 8 characters`.
+- p21 #11 and #12 (confirm `abcdef12` against `Abcdef12`, submit, then a whole `snapshot`): `ok 3 steps · no element changed`, then `3. read the screen` with the same 14 lines as the following `snapshot`, `@e50 text "Passwords do not match"` among them; the testbed logged `Passwords do not match`.
+- p21 #34 and #35 (terms, create, terms, create, then `snapshot` with `find`): `5. read "Welcome|Please|checkbox"` with `@e12 checkbox "I accept the terms" on` and `@e14 text "Please accept the terms"`, the two lines the following `snapshot` with that `find` returned; the testbed logged `Please accept the terms` and then the swallowed tap (`"ignored":true`).
+
+**Limits.** A `snapshot` step takes `find` only; `audit`, `within`, `interactive` and the other arguments of the tool are refused before any step runs. It reads the screen as the step before left it and does not wait for more: after a step that ends before the screen does (`wait` gives the bound), add a `wait` step first. Whether models send the step without being told more than the tool list says is not measured: that needs a benchmark rerun.
