@@ -15,6 +15,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **The default `logs` view leaves out the framework's lines** (D1204): about thirteen tags (`HWUI`, `Surface`, `InsetsController` and the like) below a warning, with `… 17 framework lines left out`; a `grep` or a `head` brings them back.
 - **A tree has at most 10,000 nodes** (D1205): the agent stops its walk there, the host keeps no more, and the snapshot says `this screen has more than 10000 elements and only the first are listed`. Real screens read under 1,200.
 - **A runner reply that names a parent past its node list no longer panics the iOS reader** (D1206).
+- **A tap under an open navigation drawer says so** (D1195): on a tablet emulator, Google Photos with its drawer open answered `no change after 2033ms` and the "may have missed" hint to a tap on the app bar's button or on a picture, and the model took four screenshots and a Back press to find out. The reply now says `no change: covered by a panel that holds @e10 "Google Photos", which took the tap`, with a hint to press back. The first dead tap still happens, so a Photos run saves about two calls and 2 s, not nine and 4 s. The panel is named only where the platform reports drawing order, holds the target whole and something tappable, is not the window's own size, and has children where the touch landed (D1198). Two parked results (D1196, D1197): the press of a dead button is worded the same on 78 of 78 taps in a run on an emulator, and the 2 s wait after a launch is left as it is.
 
 ## 0.2.0
 
