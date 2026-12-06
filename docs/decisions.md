@@ -11521,3 +11521,62 @@ A per-call `same` in the Android agent's tree cache was tried on this branch and
 **Limits.** The workflow itself was not run: only a tag push runs it, and a tag is the owner's. The two job outputs are small now, but a changelog section over about 100,000 bytes still reaches `dist`, which wrote 0.2.0's without trouble. The short page has no hand-written summary unless the section carries one; 0.2.0's has only its release date.
 
 **Reopen if.** A release run shows `host` failing before the Create step, or dist changes the heading of its install block (`## Install `), which the script looks for from the end of the body.
+
+## D1211. `start` and `init` do not add the server beside the phonedriver plugin (2026-12-06)
+
+**Problem.** The plugin carries the MCP server, and the README says to use the plugin or the MCP setup, not both, or the tools are listed twice (about 3.6k tokens on every request, estimated from the tool list's size). `start` and `init` knew nothing of the plugin, so a person who ran `start` and then followed "Plugins", or the reverse, had both.
+
+**What was seen.** In scratch homes, with the real CLIs (`claude` 2.1.337, `codex` 0.172.0) and the plugin installed from this repository's marketplace:
+
+- Claude Code: `claude plugin list --json` lists `{"id": "phonedriver@phonedriver", "enabled": true, "mcpServers": {"phonedriver": ...}, ...}`. The same facts are in `~/.claude/plugins/installed_plugins.json` and `enabledPlugins` in `~/.claude/settings.json`.
+- Codex: `codex mcp get phonedriver` exits 0 with the plugin installed, because the plugin's server is named `phonedriver` too. So `init`'s existing `mcp get` check already answered `already there`: the audit's finding does not hold for Codex. With `codex mcp add phonedriver` first and the plugin after, `codex mcp list` still shows one `phonedriver`.
+- Cursor: the documented route copies the plugin to `~/.cursor/plugins/local/<name>/`, whose `.cursor-plugin/plugin.json` names it.
+
+**Choice.** `init` and `start` ask `claude plugin list --json` and skip the entry when a plugin named `phonedriver` (any marketplace) is enabled; for Cursor they read the manifests under `~/.cursor/plugins/local/`. The new outcome `Plugin` prints `has the plugin, which carries the server; not added, or the tools would be listed twice. To have both: <the command or entry>` in `init` (the command is the `claude mcp add` it would have run; Cursor's is the entry for `mcp.json`) and `✓ <agent> has the phonedriver plugin, so the server was not added` in `start`. A plugin that is installed and switched off does not count. A `claude` that cannot list plugins (an older one, an error) is treated as having none, so the server is added as before. Nothing is removed from an agent that has both already.
+
+**Not detected, left as before.** VS Code has no phonedriver plugin. Gemini CLI has an extension manifest in the repository (`gemini-extension.json`) but no install route is documented and no `gemini` was available here to see where it records one. A Cursor plugin installed from a marketplace rather than copied to `plugins/local` is not looked for: its folder layout was not seen. The first run of `claude` also costs one more process start.
+
+**Evidence.** `cargo test --locked -p phonedriver --test all -- init::` on the Mac mini: see `progress.md`.
+
+**Reopen if.** Claude Code changes `plugin list --json`, or Codex stops sharing a name between a plugin's server and `mcp add`.
+
+## D1212. The SDKs find the binary `npx -y phonedriver` downloaded (2026-12-06)
+
+**Problem.** Both SDK READMEs and `site/content/docs/sdks.md` said `npx -y phonedriver --version` fetches the binary. Both SDKs then ran `phonedriver` from the `PATH`, where npx does not put it (the launcher caches it under `~/Library/Caches/phonedriver/npm/<version>/<target>/` on a Mac, `$XDG_CACHE_HOME` or `~/.cache` on Linux, `%LOCALAPPDATA%` on Windows, or `PHONEDRIVER_NPM_CACHE`). The documented route ended in `phonedriver was not found`.
+
+**Choice.** With no `bin` and no `PHONEDRIVER_BIN`, the SDKs use `phonedriver` when the `PATH` has it, else the newest cached version's binary for this system, else `phonedriver` (so the error still names it). Documenting `bin: ["npx", "-y", "phonedriver"]` instead was not chosen: `npx` with no version asks the registry on each start, and the SDKs start the binary several times per `connect`, so every `connect` would need the network. The fallback reads the launcher's folder layout, which `packaging/npm/lib/launcher.js` owns; the two SDKs repeat its cache path and target names (`packaging/sdk-ts/src/launcher.ts`, `packaging/sdk-py/phonedriver/_launcher.py`). The SDK's own version check (0.2.0 or newer, `VersionMismatch` otherwise) still guards an old cached binary. The not-found error now names `npx -y phonedriver --version`.
+
+**Evidence.** `node --test` over the TypeScript SDK (`npm test`: 282 pass) and `python3 -m pytest packaging/sdk-py/tests` (287 pass), both on the MacBook. The new tests fail without the lookup (TS: `Cannot find module '../src/launcher.js'`; Python: 3 of the 7 new tests fail with the module present and `Phone` not using it).
+
+**Limits.** No live `connect()` through a cached binary was run; the lookup is proven on scratch cache folders, and `Phone` taking it is proven in Python only. The SDKs are still not published. The README's Start block now says Node 18 or later is needed.
+
+**Reopen if.** The launcher moves its cache, or the SDKs are published with a dependency that can carry the lookup once.
+
+## D1210. The release binary is stripped, and CI fails when it grows past 36,000,000 bytes (2026-12-06)
+
+**Problem.** `[profile.dist]` set `lto = "thin"` and no `strip`, so every archive carried a full symbol table. The release archive grew from 5.8 MB (0.1.0) to 16.4 MB (0.2.0) and nothing watched it.
+
+**What was measured** (Mac mini, macOS arm64, rustc 1.99.1, `cargo build --locked --profile dist -p phonedriver`, same tree, 6 December 2026):
+
+| | binary | `gzip -9` | `tar czf` |
+|---|---|---|---|
+| no `strip` | 40,382,112 | 15,733,609 | 15,785,187 |
+| `strip = "symbols"` | 32,928,704 | 14,536,536 | 14,576,086 |
+
+That is 7.45 MB less on disk (18%) and 1.2 MB less to download (7.6%) per macOS archive. On win-pc (Windows, MSVC, same command, `CARGO_PROFILE_DIST_STRIP=none` against the profile's value) the `.exe` was 47,145,984 bytes without and 47,152,128 with `strip = "symbols"`: the symbols of an MSVC binary are in a separate `.pdb`, so the setting changes nothing there.
+
+**What a person loses.** A panic prints its message and `file:line:column` from constants in the binary, which `strip` leaves: the toy program built under the dist profile on the same machine printed `thread 'main' panicked at src/main.rs:4:38: index out of bounds: the len is 3 but the index is 6` with and without `strip`. Only a backtrace (`RUST_BACKTRACE=1`) loses its function names: the frames are gone from the output where `p::inner` and `p::main` stood. phonedriver never sets that variable, installs no panic hook and prints no backtrace (`rg backtrace crates` finds nothing outside tests), and no document asks a person to send one; `phonedriver bug` and the daemon log carry no frames. A crash report from macOS shows addresses in place of function names for our frames. `panic` and `opt-level` are unchanged.
+
+**Choice.** `strip = "symbols"` in `[profile.dist]` only (debug and test builds keep their symbols). A job `size` in `.github/workflows/ci.yml` builds the dist profile on `macos-latest` (arm64, the platform measured) and fails when the binary is over `BUDGET_BYTES = 36,000,000`: the measured 32,928,704 plus 9% for toolchain drift and the growth of a release or two. It prints the size and its gzip size every run. To raise the budget, change the number in `ci.yml` in the same commit as the growth, with this entry's table updated.
+
+**Limits.** The budget is measured on the mini's toolchain; the first CI run on `macos-latest` may differ and the number then follows that run. Linux and Windows archives are not checked. The job adds a full thin-LTO build to every run of `ci` that is not docs-only.
+
+**Reopen if.** A backtrace from a user becomes something we ask for (then ship the symbols as a separate file), or the budget is raised twice in a row.
+
+## D1213. The adb fixes in `doctor` name the commands (2026-12-06)
+
+**Problem.** Two of the seven `doctor` fixes that only said "read the output" belong to the likeliest first-run failure: a stopped or stuck adb server. `adb server` (none at the address, adb installed) said "Run `adb start-server` and read what it prints", and `adb devices` said "Run `adb devices` and read what it prints."
+
+**Choice.** Both say: run `adb kill-server && adb start-server`, then `adb devices`; if that fails, another program holds port 5037, found with `lsof -i :5037` (macOS, Linux) or `netstat -ano | findstr 5037` (Windows). One constant, `ADB_STUCK`, serves both. The five other "read the log" fixes (the daemon, the runner log, a profile's expiry) were not changed: each points at a file that holds the reason.
+
+**Evidence.** `cargo test --locked -p phonedriver --lib -- a_stopped_adb_server` fails on the old text (`doctor.rs:1979` assertion) and passes after, with the 29 `doctor::` tests (Mac mini). The text was not shown with a real stuck adb server.

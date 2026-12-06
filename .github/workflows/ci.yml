@@ -127,6 +127,36 @@ jobs:
       - run: node --test packaging/test/live-page.test.js
       - run: node --test packaging/npm/test/launcher.test.js
       - run: node --test packaging/test/release-notes.test.js
+  size:
+    runs-on: macos-latest
+    env:
+      BUDGET_BYTES: "36000000"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/android-agent/build/phonedriver-agent.jar
+          key: agent-jar-${{ runner.os }}-${{ hashFiles('android-agent/src/**', 'android-agent/aidl/**', 'android-agent/jvmti/**', 'android-agent/build.sh') }}
+      - name: Build the Android agent jar
+        run: |
+          [ -f android-agent/build/phonedriver-agent.jar ] || bash android-agent/build.sh
+          echo "PHONEDRIVER_AGENT_JAR=$GITHUB_WORKSPACE/android-agent/build/phonedriver-agent.jar" >> "$GITHUB_ENV"
+      - name: Build the release binary
+        run: cargo build --locked --profile dist -p phonedriver
+      - name: The release binary stays within its size budget
+        run: |
+          size=$(stat -f %z target/dist/phonedriver)
+          gz=$(gzip -9 -c target/dist/phonedriver | wc -c | tr -d ' ')
+          echo "release binary: $size bytes, $gz gzipped, budget $BUDGET_BYTES"
+          [ "$size" -le "$BUDGET_BYTES" ] || { echo "::error::the release binary is $size bytes, over the budget of $BUDGET_BYTES; see D1210 before raising it"; exit 1; }
   sdk:
     runs-on: ubuntu-latest
     steps:

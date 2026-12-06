@@ -10346,3 +10346,41 @@ Audit finding X4 (lane 7). Branch `v021/dx`, base `ddb7973a`. `.github/workflows
 - The step shell run on the manifest of run 47539339840 (`gh run download 47539339840 -n artifacts-dist-manifest`, 428,749 bytes, body 202,198) with a stub `gh`: `release notes: 202331 bytes from dist, 2358 published (short form)`, then `gh release create v0.2.0 --target d70218a5 --title 0.2.0 --notes-file .../notes.md artifacts/a.tar.gz artifacts/b.zip`. The file's `## Install` block diffs equal to the published 0.2.0 body's apart from one trailing blank line. The Homebrew loop with stub `git` and `brew` on `plan-dist-manifest.json` (417,030 bytes) ran `git add Formula/phonedriver.rb` and `git commit -m phonedriver 0.2.0`. The plan's job output is 8,891 bytes without the two keys, and `ci`, `releases`, `announcement_is_prerelease`, `publish_prereleases`, `announcement_tag` compare equal.
 
 **Not done.** The workflow was not run (a tag push runs it). The test of the script runs in the `test` job of `ci` on three systems with node only.
+
+## 2026-12-06: `start` and `init` leave the plugin's agents without a second server (D1211)
+
+Audit finding X1. Branch `v021/dx`. `init::claude` asks `claude plugin list --json` and `init::cursor` reads `~/.cursor/plugins/local/*/.cursor-plugin/plugin.json`; a plugin named `phonedriver` that is enabled gives the new outcome `Plugin`, printed by `init` with the command that adds the server anyway and by `start` as `✓ <agent> has the phonedriver plugin, so the server was not added`.
+
+- Codex needed nothing: with the real `codex` 0.172.0 and the plugin installed in a scratch `CODEX_HOME`, `codex mcp get phonedriver` exits 0, so `init` already said `already there`; `codex mcp add` first and the plugin after still lists one `phonedriver`. The audit's finding is wrong for Codex, and that test passes on the released code.
+- Red (Mac mini, `cargo test --locked -p phonedriver --test all -- init::` with `init.rs` and `start.rs` as released and the new tests): `4 failed; 18 passed` (`claude_code_with_the_plugin_is_not_given_the_server_beside_it`, `cursor_with_the_plugin_...`, `a_dry_run_says_the_plugin_has_it_too`, `start_says_which_agents_have_the_plugin_...`).
+- Green: same command, `test result: ok. 22 passed; 0 failed`. The tests run `init` and `start` only in a scratch home with `PHONEDRIVER_SCRATCH_ROOT`, as `tests/support/scratch.rs` sets.
+- Live, real `claude` 2.1.337 and `codex` 0.172.0, the mini's debug binary, `init --register-only` with `HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME` and `PHONEDRIVER_SCRATCH_ROOT` in a scratch folder where the plugin had been installed from this repository's marketplace:
+  `Claude Code  has the plugin, which carries the server; not added, or the tools would be listed twice. To have both: claude mcp add --scope user phonedriver -- npx -y phonedriver mcp` and `Codex        already there`; in a scratch home with no plugin: `Claude Code  added, for every project`, `Codex        added`.
+
+**Not done.** VS Code and Gemini CLI are not checked for a plugin (D1211 says why). Whether Claude Code really lists the tools twice with both was not run (the plugin README says it does).
+
+## 2026-12-06: the SDKs find the launcher's cached binary (D1212)
+
+Audit finding X2. `packaging/sdk-ts/src/launcher.ts` and `packaging/sdk-py/phonedriver/_launcher.py` return the newest `<cache>/<version>/<target>/phonedriver` the npm launcher wrote when `phonedriver` is not on the path; `Phone` uses it when no `bin` and no `PHONEDRIVER_BIN` is given. READMEs, `site/content/docs/sdks.md`, `docs/reference.md` and both not-found errors say so. README "Start" now says Node 18 or later.
+
+- Red, TypeScript: `npx tsc -p tsconfig.json` with `launcher.ts` absent: `error TS2307: Cannot find module '../src/launcher.js'` (twice). Python: `python3 -m pytest packaging/sdk-py/tests/test_launcher.py` with the module present and `Phone` unchanged: `3 failed` of the 7 new tests.
+- Green: `npm test` in `packaging/sdk-ts`: `tests 282, pass 282`; `python3 -m pytest packaging/sdk-py/tests`: `287 passed` (MacBook).
+
+**Not done.** No live `connect()` through a cached binary; the TypeScript wiring in `Phone.connect` is one expression and is covered only by the `defaultBinary` tests.
+
+## 2026-12-06: doctor's adb fixes name the commands (D1213)
+
+`ADB_STUCK` replaces two of the "read what it prints" fixes. Red: `cargo test --locked -p phonedriver --lib -- a_stopped_adb_server` on the old text: `FAILED ... panicked at crates/cli/src/doctor.rs:1979:9`. Green: same, then `doctor::` `29 passed; 0 failed` (Mac mini).
+
+## 2026-12-06: the release binary is stripped and CI watches its size (D1210)
+
+Audit findings C1 and C2. `strip = "symbols"` in `[profile.dist]`; job `size` in `ci.yml` (macOS arm64, budget 36,000,000 bytes).
+
+- Mac mini, `cargo build --locked --profile dist -p phonedriver`, before and after: `-rwxr-xr-x 40382112 target/dist/phonedriver` then `32928704`; `gzip -9` 15,733,609 then 14,536,536 bytes. Each build 82 s on a quiet mini (load about 2; not a benchmark).
+- win-pc, same command, once with `CARGO_PROFILE_DIST_STRIP=none` and once with the profile's value: `47145984` then `47152128` (builds of 6 m 45 s and 7 m 11 s with other agents building; sizes only). No effect on an MSVC `.exe`.
+- A panic under the dist profile, toy program on the mini: with and without `strip`, `thread 'main' panicked at src/main.rs:4:38: index out of bounds: the len is 3 but the index is 6`; with `RUST_BACKTRACE=1` the frames `p::inner`, `p::main` are gone after strip.
+- The `size` job was not run (only GitHub runs it). Its script is the shell below, run by hand on the mini binary: size 32,928,704 is under 36,000,000.
+
+## 2026-12-06: whole runs for the dx branch
+
+Mac mini: `cargo clippy --locked --workspace --all-targets -- -D warnings`: clean; `cargo test --locked --no-fail-fast -p phonedriver`: `488 passed` (lib), `1815 passed; 0 failed; 88 ignored` (`all`). MacBook: `cargo fmt --all --check` clean; `node --test` of `plugin.test.js`, `launcher.test.js` and `release-notes.test.js`: `pass 24`; TypeScript SDK `npm test` 282 pass; `pytest packaging/sdk-py/tests` 287 passed. Clippy on Linux and Windows and the other crates' tests were not run (only `phonedriver`'s own sources changed).
