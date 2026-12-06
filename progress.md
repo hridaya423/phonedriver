@@ -10555,3 +10555,11 @@ Command (Mac mini): `python3 ios-runner/tests/test_simio.py -v`. Before: `test_n
 Commands (win-pc): before, `--test all -- guard::a_changed_price guard::a_price_that_changes`: 4 failed (elicitation, retry protocol, live page, countdown). After: `guard:: mcp::` 238 passed.
 
 **Not done.** A batch's loop is not bounded (each round needs an answer). No device run: the change is in the MCP server and the guard rig drives the real daemon against the fake phone.
+
+## 2026-12-06: approval questions offer only kept answers; the live page words files and resumes (D1233)
+
+Both U9 claims held. Over MCP a file copy offered `Allow for this session`, which the daemon never keeps for a copy; the live page said `Tap "…"?` for files and resumes. `guard::session_kept` now chooses the answers, and the page's `asked(q)` the words.
+
+Commands: before, win-pc `--test all -- files_mcp::`: `left: ["allow", "session"]`, `right: ["allow"]`; MacBook `node --test packaging/test/live-page.test.js`: the files card read `Tap "copy Download/report.pdf from the phone"?`. After: 33 packaging tests passed; win-pc 305 + 67 passed, clippy clean.
+
+**Not done.** A declined file's refusal still says `nothing was tapped`.

@@ -44,6 +44,7 @@ impl DeviceSource for Phone {
 struct Human {
     allows: Arc<Mutex<VecDeque<bool>>>,
     asked: Arc<Mutex<Vec<String>>>,
+    offered: Arc<Mutex<Vec<Vec<String>>>>,
 }
 
 impl ClientHandler for Human {
@@ -59,13 +60,32 @@ impl ClientHandler for Human {
         request: ElicitRequestParams,
         _context: RequestContext<RoleClient>,
     ) -> Result<ElicitResult, rmcp::ErrorData> {
-        let ElicitRequestParams::FormElicitationParams { message, .. } = request else {
+        let ElicitRequestParams::FormElicitationParams {
+            message,
+            requested_schema,
+            ..
+        } = request
+        else {
             panic!("a form was expected");
         };
+        let schema = serde_json::to_value(requested_schema).unwrap();
+        let choices: Vec<String> = schema["properties"]["choice"]["oneOf"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c["const"].as_str().map(str::to_string))
+            .collect();
+        let choice = if choices.iter().any(|c| c == "session") {
+            "session"
+        } else {
+            "allow"
+        };
         self.asked.lock().unwrap().push(message);
+        self.offered.lock().unwrap().push(choices);
         Ok(match self.allows.lock().unwrap().pop_front() {
-            Some(true) => ElicitResult::new(ElicitationAction::Accept)
-                .with_content(json!({"choice": "session"})),
+            Some(true) => {
+                ElicitResult::new(ElicitationAction::Accept).with_content(json!({"choice": choice}))
+            }
             _ => ElicitResult::new(ElicitationAction::Decline),
         })
     }
@@ -113,9 +133,11 @@ fn on_a_phone_the_human_is_asked_for_each_file_and_a_decline_copies_nothing() {
             false, true, false, false, true,
         ])));
         let asked = Arc::new(Mutex::new(Vec::new()));
+        let offered = Arc::new(Mutex::new(Vec::new()));
         let client = Human {
             allows,
             asked: asked.clone(),
+            offered: offered.clone(),
         }
         .serve(client_io)
         .await
@@ -144,6 +166,11 @@ fn on_a_phone_the_human_is_asked_for_each_file_and_a_decline_copies_nothing() {
             "{prompt}"
         );
         assert!(!prompt.contains("Tap \""), "{prompt}");
+        assert_eq!(
+            offered.lock().unwrap()[0],
+            ["allow"],
+            "a copy is asked about each time, so the session answer is not offered for it"
+        );
 
         let r = call(json!({"push": "cat.png"})).await.unwrap();
         assert_ne!(r.is_error, Some(true), "{r:?}");
@@ -193,6 +220,7 @@ fn on_a_phone_the_human_is_asked_for_each_file_and_a_decline_copies_nothing() {
             5,
             "allowed for the session, a listing is not asked again"
         );
+        assert_eq!(offered.lock().unwrap()[3], ["allow", "session"]);
         let r = call(json!({"push": "dog.png"})).await.unwrap();
         assert!(
             text(&r).starts_with("cannot ask") || text(&r).contains("declined"),

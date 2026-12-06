@@ -4,6 +4,8 @@ use phonedriver_core::device::{Gesture, Installed};
 use phonedriver_core::error::{INSTALL_DROPPED, INSTALL_NOT_BEGUN};
 use phonedriver_video::compose;
 
+use crate::daemon::guard::FILE_LISTING;
+
 use super::*;
 
 /// How many files a listing shows, newest first: of each shelf when it reads all three, and of one folder.
@@ -1131,9 +1133,9 @@ impl Actor {
             .transpose()
             .map_err(|detail| Error::Refused { detail })?;
         let label = match &within {
-            Some(folder) => format!("list the names of the files in the phone's {folder} folder"),
+            Some(folder) => format!("{FILE_LISTING}{folder} folder"),
             None => format!(
-                "list the names of the files in the phone's {} folders",
+                "{FILE_LISTING}{} folders",
                 phonedriver_core::files::PULL_FROM.join(", ")
             ),
         };

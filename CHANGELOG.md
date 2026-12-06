@@ -27,6 +27,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **`status_bar` and `set_value` on a Simulator ask for the attributes they read** (D1241): `status_bar` 124.8 to 94.6 ms and `set_value` 14.4 to 2.0 ms (medians of 40, iPad Simulator, one sitting); `banner` and `hit` gain under 1 ms and are left as they were.
 - **The Simulator helper leaves no request in its memory** (D1231): a secret set on a Simulator's field stayed in the helper's line buffer until a longer request overwrote it; every line is now wiped after its answer, as `keys` lines were.
 - **A price that changed while the person decided is asked about again** (D1232): a single tap, type, set or file call whose button or total changed under the person's Allow ended in an error that told the model to pass `autonomous`. The person is now asked again about the screen as it is, at most three times; a screen that changes under every answer ends the call with nothing tapped and a line that says why.
+- **An approval question offers only answers that hold, and the live page words it right** (D1233): a file copied to or from a phone offered `Allow for this session`, which is never kept for a copy; it now offers `Allow` alone. The live page asked `Tap "copy … from the phone"?` for a file and for letting a stopped agent go on; it now asks the action itself.
 
 ## 0.2.0
 

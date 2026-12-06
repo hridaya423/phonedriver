@@ -1316,6 +1316,7 @@ impl Mcp {
             }
             asks += 1;
             let for_page = page_question(&label, app.as_deref(), category, &details);
+            let session = crate::daemon::guard::session_kept(category, &label);
             let shown = Approved {
                 label,
                 details,
@@ -1324,7 +1325,7 @@ impl Mcp {
             let prompt = format!("Your agent wants to do this on your phone:\n{asked}\nAllow it?");
             let on_page;
             let reply = match &channel {
-                Channel::Mrtr { can_ask: true, .. } => match question(&prompt) {
+                Channel::Mrtr { can_ask: true, .. } => match question(&prompt, session) {
                     Ok(q) => {
                         *self.held.lock().await = Some(Held {
                             key,
@@ -1347,7 +1348,7 @@ impl Mcp {
                         .contains(&ElicitationMode::Form) =>
                 {
                     let at = std::time::Instant::now();
-                    match Self::ask(peer, &prompt).await {
+                    match Self::ask(peer, &prompt, session).await {
                         Ok(r) => {
                             let (r, asked_on_page) =
                                 self.read_by_someone(r, at, &globals, for_page).await;
@@ -1465,6 +1466,7 @@ impl Mcp {
             earlier = steps.earlier(held, result.as_ref().err());
             let asked = commitment(&label, app.as_deref(), category, &details);
             let for_page = page_question(&label, app.as_deref(), category, &details);
+            let session = crate::daemon::guard::session_kept(category, &label);
             let shown = Approved {
                 label,
                 details,
@@ -1476,7 +1478,7 @@ impl Mcp {
                 Channel::Mrtr {
                     can_ask: true,
                     answer: _,
-                } => match question(&prompt) {
+                } => match question(&prompt, session) {
                     Ok(q) => {
                         *self.held.lock().await = Some(Held {
                             key,
@@ -1499,7 +1501,7 @@ impl Mcp {
                         .contains(&ElicitationMode::Form) =>
                 {
                     let at = std::time::Instant::now();
-                    match Self::ask(peer, &prompt).await {
+                    match Self::ask(peer, &prompt, session).await {
                         Ok(r) => {
                             let (r, asked_on_page) =
                                 self.read_by_someone(r, at, &globals, for_page).await;
@@ -1604,12 +1606,16 @@ impl Mcp {
         }
     }
 
-    async fn ask(peer: &Peer<RoleServer>, prompt: &str) -> Result<serde_json::Value, String> {
+    async fn ask(
+        peer: &Peer<RoleServer>,
+        prompt: &str,
+        session: bool,
+    ) -> Result<serde_json::Value, String> {
         let reply = peer
             .create_elicitation(ElicitRequestParams::FormElicitationParams {
                 meta: None,
                 message: prompt.to_string(),
-                requested_schema: schema(prompt)?,
+                requested_schema: schema(session)?,
             })
             .await
             .map_err(|e| format!("the client could not ask: {e}"))?;
@@ -2244,13 +2250,9 @@ impl Outcome {
     }
 }
 
-/// The answers a prompt offers. Letting a stopped agent go on is for this stop alone, so it has no session answer.
-fn schema(prompt: &str) -> Result<ElicitationSchema, String> {
-    let resume = prompt
-        .lines()
-        .nth(1)
-        .is_some_and(|l| l.starts_with(RESUME_LABEL));
-    let (choices, titles) = if resume {
+/// The answers a prompt offers: the session answer only where the daemon keeps it (`guard::session_kept`).
+fn schema(session: bool) -> Result<ElicitationSchema, String> {
+    let (choices, titles) = if !session {
         (vec![ALLOW.into()], vec!["Allow".into()])
     } else {
         (
@@ -2268,11 +2270,11 @@ fn schema(prompt: &str) -> Result<ElicitationSchema, String> {
         .map_err(|e| e.to_string())
 }
 
-fn question(prompt: &str) -> Result<InputRequiredResult, String> {
+fn question(prompt: &str, session: bool) -> Result<InputRequiredResult, String> {
     let ask = ElicitRequest::new(ElicitRequestParams::FormElicitationParams {
         meta: None,
         message: prompt.to_string(),
-        requested_schema: schema(prompt)?,
+        requested_schema: schema(session)?,
     });
     Ok(InputRequiredResult::from_input_requests(
         [(APPROVAL_KEY.to_string(), InputRequest::Elicitation(ask))].into(),
@@ -3843,7 +3845,7 @@ mod tests {
 
     #[test]
     fn the_approval_prompt_has_no_answer_chosen_in_advance() {
-        let schema = serde_json::to_value(schema("").unwrap()).unwrap();
+        let schema = serde_json::to_value(schema(true).unwrap()).unwrap();
         assert!(
             schema["properties"]["choice"].get("default").is_none(),
             "{schema}"
