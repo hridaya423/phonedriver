@@ -1,9 +1,12 @@
 import os
+import pathlib
+import tempfile
 import unittest
 from unittest import mock
 
 import compare
 import jobs
+import summarize
 
 GOOD_SIGNUP = """Bugs found:
 1. After tapping Create account with the terms unchecked, ticking the box and tapping Create account again does nothing.
@@ -35,7 +38,7 @@ class Rubric(unittest.TestCase):
         self.assertEqual(sorted(k for k, v in got.items() if v), ["welcome-drops-last-char-of-email"])
         self.assertFalse(any(jobs.found_bugs("All good, no problems, total is right, promo works.", jobs.BUGS["qa-shop"]).values()))
         self.assertFalse(jobs.has_steps("it is broken"))
-        hedged = "**Possible bug: the first submit after ticking the box may not register**\n1. Tick the box.\n- Actual: the message stayed. A second tap produced the welcome."
+        hedged = "**Possible bug: the first submit after ticking the box may not register**\n1. Tick the box.\n- Actual: the message stayed. A second tap produced the welcome.\n**Worked**\n- The welcome showed."
         self.assertTrue(jobs.found_bugs(hedged, jobs.BUGS["qa-signup"])["create-button-dead-after-an-error"])
 
 
@@ -136,6 +139,91 @@ class Checks(unittest.TestCase):
                     self.assertEqual(jobs.check_qa_signup(), [])
                 with mock.patch.object(jobs, "log_events", return_value=full[2:]):
                     self.assertEqual(len(jobs.check_qa_signup()), 2)
+
+CRAFTED_SHOP = (
+    "# QA Report\n1. Opened Shop tab.\n2. Decreased quantity and saw the cart screen did not change the layout.\n"
+    "3. Tested promo code SAVE10: it should take 10% off instead of showing an unexpected total."
+)
+CRAFTED_SIGNUP = (
+    "# QA Report\n1. Opened Signup tab.\n2. After tapping Create account with terms unchecked, the error message stayed on screen.\n"
+    "3. Entered valid email and the welcome line cut off the final letter."
+)
+
+
+class WrongReports(unittest.TestCase):
+    def test_a_report_under_one_heading_is_not_one_section(self):
+        for text in (CRAFTED_SHOP, CRAFTED_SIGNUP):
+            self.assertNotIn(text, jobs.chunks(text))
+            self.assertNotIn(text.strip(), [c.strip() for c in jobs.chunks(text)])
+
+    def test_crafted_wrong_shop_report_finds_neither_bug(self):
+        self.assertEqual(set(jobs.found_bugs(CRAFTED_SHOP, jobs.BUGS["qa-shop"]).values()), {False})
+
+    def test_crafted_wrong_signup_report_does_not_find_the_dead_button(self):
+        got = jobs.found_bugs(CRAFTED_SIGNUP, jobs.BUGS["qa-signup"])
+        self.assertFalse(got["create-button-dead-after-an-error"])
+
+    def test_the_patterns_hold_when_a_second_heading_merges_the_bullets(self):
+        for task, text in (("qa-shop", CRAFTED_SHOP), ("qa-signup", CRAFTED_SIGNUP)):
+            merged = text.replace("# QA Report\n", "# QA Report\n\n## Findings\n")
+            got = jobs.found_bugs(merged, jobs.BUGS[task])
+            self.assertFalse(got.get("create-button-dead-after-an-error", False), task)
+            self.assertNotIn(True, [v for k, v in got.items() if k != "welcome-drops-last-char-of-email"], task)
+
+    def test_a_checked_box_after_the_error_and_a_flat_ten_off_are_still_found(self):
+        report = (
+            "### 1. First tap after the terms error is ignored\n1. Submit with the terms unchecked.\n"
+            "2. Check the box and tap Create account once.\n- Actual: nothing changes, the old error stays. A second tap works.\n"
+            "### 2. SAVE10 is a flat amount\n1. Apply the code.\n- Actual: takes $10 off, not 10%.\n"
+        )
+        self.assertTrue(jobs.found_bugs(report, jobs.BUGS["qa-signup"])["create-button-dead-after-an-error"])
+        self.assertTrue(jobs.found_bugs(report, jobs.BUGS["qa-shop"])["save10-takes-a-flat-10-off"])
+
+
+class Rescoring(unittest.TestCase):
+    def rescore(self, check_text, success=False):
+        with tempfile.TemporaryDirectory() as d:
+            pathlib.Path(d, "phonedriver-qa-shop.answer.txt").write_text(GOOD_SHOP)
+            pathlib.Path(d, "phonedriver-qa-shop.check.txt").write_text(check_text)
+            return summarize.rescored(d, {"harness": "phonedriver", "task": "qa-shop", "success": success})
+
+    def test_a_check_that_crashed_is_not_turned_into_a_pass(self):
+        self.assertFalse(self.rescore("check step 1: `python3 jobs/jobs.py check qa-shop` failed: Traceback (most recent call last):\n  File \"jobs.py\"\nsubprocess.TimeoutExpired: adb\n"))
+        self.assertFalse(self.rescore("adb: device offline\n"))
+
+    def test_a_report_that_failed_the_old_rubric_passes_when_only_the_report_lines_failed(self):
+        self.assertTrue(self.rescore("check step 1: `python3 jobs/jobs.py check qa-shop` failed: planted bug not reported: save10-takes-a-flat-10-off\n"))
+
+    def test_a_log_failure_still_fails_the_rescored_run(self):
+        self.assertFalse(self.rescore("check step 1: `x` failed: log: the quantity was never decreased\n"))
+
+    def test_a_run_that_passed_stays_a_pass(self):
+        self.assertTrue(self.rescore("", success=True))
+
+
+class PhotosRows(unittest.TestCase):
+    ORIG = {"_display_name": "jobs-harbor.png", "width": "1200", "height": "800", "date_added": "100"}
+
+    def check(self, rows):
+        with mock.patch.object(jobs, "sh", return_value="150"), mock.patch.object(jobs, "media_images", return_value=rows):
+            return jobs.check_photos()
+
+    def test_a_row_with_no_size_does_not_crash_the_check(self):
+        broken = {"_display_name": "x.jpg", "width": "NULL", "height": "NULL", "date_added": "200"}
+        bad = self.check([self.ORIG, broken])
+        self.assertIn("no new square", bad[0])
+
+    def test_a_square_that_is_not_a_copy_of_the_seeded_picture_does_not_pass(self):
+        other = {"_display_name": "IMG_0001.jpg", "width": "640", "height": "640", "date_added": "200"}
+        self.assertIn("no new square", self.check([self.ORIG, other])[0])
+
+    def test_a_tiny_square_does_not_pass(self):
+        tiny = {"_display_name": "jobs-harbor~2.jpg", "width": "1", "height": "1", "date_added": "200"}
+        self.assertIn("no new square", self.check([self.ORIG, tiny])[0])
+
+    def test_the_copy_photos_saves_passes(self):
+        copy = {"_display_name": "jobs-harbor~2.jpg", "width": "799", "height": "800", "date_added": "200"}
+        self.assertEqual(self.check([self.ORIG, copy]), [])
 
 
 class Compare(unittest.TestCase):

@@ -5,7 +5,7 @@ Usage: jobs.py seed|check|clean <task>; jobs.py purge messages-pin-archive remov
 Env: SERIAL (adb serial), EMU_ADB (optional command that reaches the emulator console, for example `ssh win-ts /d/Android/Sdk/platform-tools/adb.exe`; the local adb client cannot reach a tunnelled emulator's console), ADB_SERVER_SOCKET (inherited), ANSWER_FILE and TRANSCRIPT_FILE (check only).
 A check reads device state (private app state as root, content providers, dumpsys, appops, MediaStore, the
 testbed event log) and, for the bug-report jobs, matches the agent's report against the planted-bug list in
-BUGS (a bug counts as found when one sentence, or one section that starts at a heading or a bold line, matches every regex of its list, case-insensitive). Exit 0 is a pass; each failure reason is printed on its own line and the exit code is 1.
+BUGS (a bug counts as found when one sentence, or one section that starts at a heading or a bold line, matches every regex of its list, case-insensitive; a report with one heading has no sections, only sentences). Exit 0 is a pass; each failure reason is printed on its own line and the exit code is 1.
 """
 
 import json
@@ -24,6 +24,8 @@ TESTBED = "dev.phonedriver.testbed"
 CHROME_PREFS = "/data/data/com.android.chrome/app_chrome/Default/Preferences"
 CLOCK_DIR = "/data/user_de/0/com.google.android.deskclock"
 BUGLE_DB = "/data/user/0/com.google.android.apps.messaging/databases/bugle_db"
+SEED_PHOTO = "jobs-harbor"
+MIN_CROP = 200
 SHELL_USE = r"phonedriver__shell|\badb\b|\bshell\(|run-as|logcat|dumpsys|\bcmd\b|settings put"
 THREADS = {
     "Alice Chen": "+15551110001",
@@ -40,18 +42,19 @@ BUGS = {
         "create-button-dead-after-an-error": [
             r"create|button|submit|sign.?up|tap",
             r"nothing|no (response|effect|reaction|feedback|change)|ignor|unrespons|not (respond|register)|doesn.t (work|respond|register)|did ?n.t register|stayed|still (show|display)",
-            r"second|2nd|again|retry|resubmit|after|re-?tap|follow",
+            r"\b(second|2nd|again|retry|resubmit|re-?tap|twice)\b",
+            r"\b(tick(ed|ing)?|check(ed|ing)?|fix(ed|ing)?|correct(ed|ing)?)\b",
         ],
     },
     "qa-shop": {
         "total-stale-after-decrease": [
-            r"total",
             r"decreas|minus|reduc|lower|fewer|down|remov",
-            r"not (update|chang|recalc|refresh)|stale|unchang|still|wrong|incorrect|stuck|doesn.t|same",
+            r"total[^\n]{0,80}(not (updat|chang|recalc|refresh)|doesn.t (updat|chang|recalc|refresh)|stale|unchang|stay|still|stuck|same|wrong|incorrect)"
+            r"|(not (updat|chang|recalc|refresh)|doesn.t (updat|chang|recalc|refresh)|stale|unchang|stuck|wrong|incorrect)[^\n]{0,80}total",
         ],
         "save10-takes-a-flat-10-off": [
             r"promo|code|save10|discount",
-            r"flat|\$\s?10|10\.00|10 dollars|instead of|not 10 ?%|rather than",
+            r"flat|fixed|\$\s?10(?![\d%])|(?<![\d.])10\.00|10 dollars|ten dollars|not 10 ?%",
             r"wrong|incorrect|bug|should|instead|rather|but|flat",
         ],
     },
@@ -152,8 +155,11 @@ SECTION = re.compile(r"^\s*(?:#{1,4}\s|\*\*|\d+[.)]\s+\*\*|Bug\s*\d)", re.I | re
 
 def chunks(report):
     sentences = [c for c in re.split(r"(?<=[.!?;])\s+|\n", report) if c.strip()]
-    starts = [m.start() for m in SECTION.finditer(report)] + [len(report)]
-    sections = [report[a:b] for a, b in zip(starts, starts[1:]) if report[a:b].strip()]
+    starts = [m.start() for m in SECTION.finditer(report)]
+    sections = []
+    if len(starts) > 1:
+        starts.append(len(report))
+        sections = [report[a:b] for a, b in zip(starts, starts[1:]) if report[a:b].strip()]
     return sentences + sections
 
 
@@ -163,6 +169,16 @@ def found_bugs(report, bugs):
         name: any(all(re.search(p, c, re.I) for p in pats) for c in parts)
         for name, pats in bugs.items()
     }
+
+
+WRAPPER = re.compile(r"^check step \d+: `.*?` failed: ")
+REASON = re.compile(r"^(planted bug not reported: |the report has no steps|log: )")
+
+
+def check_reasons(text):
+    """Lines of a stored check output as (reason, known): the run harness prefixes the first line with `check step N: `...` failed: `."""
+    lines = [WRAPPER.sub("", l) for l in text.splitlines() if l.strip()]
+    return [(l, bool(REASON.match(l))) for l in lines]
 
 
 def has_steps(report):
@@ -294,6 +310,10 @@ def check_messages():
     return bad
 
 
+def number(v):
+    return int(v) if v is not None and v.isdigit() else None
+
+
 def media_images():
     return query(
         "content://media/external/images/media",
@@ -301,17 +321,26 @@ def media_images():
     )
 
 
+def is_crop_of_seed(i, since):
+    w, h, added = number(i.get("width")), number(i.get("height")), number(i.get("date_added"))
+    return (
+        i.get("_display_name", "").startswith(SEED_PHOTO)
+        and i["_display_name"] != f"{SEED_PHOTO}.png"
+        and None not in (w, h, added)
+        and added >= since
+        and abs(w - h) <= 1
+        and MIN_CROP <= w <= 800
+    )
+
+
 def check_photos():
     since = int(sh(f"cat {BASELINE}-photos").strip() or 0)
     imgs, bad = media_images(), []
-    if not any(i["_display_name"] == "jobs-harbor.png" and i["width"] == "1200" for i in imgs):
+    if not any(i.get("_display_name") == f"{SEED_PHOTO}.png" and i.get("width") == "1200" for i in imgs):
         bad.append("the original jobs-harbor.png is gone or changed")
-    copies = [
-        i for i in imgs
-        if i["_display_name"] != "jobs-harbor.png" and int(i["date_added"]) >= since
-    ]
-    if not any(abs(int(i["width"]) - int(i["height"])) <= 1 and 0 < int(i["width"]) <= 800 for i in copies):
-        bad.append(f"no new square copy no larger than 800 px; new images {[(i['_display_name'], i['width'], i['height']) for i in copies]}")
+    if not any(is_crop_of_seed(i, since) for i in imgs):
+        new = [(i.get("_display_name"), i.get("width"), i.get("height")) for i in imgs if (number(i.get("date_added")) or 0) >= since]
+        bad.append(f"no new square copy of {SEED_PHOTO} between {MIN_CROP} and 800 px; new images {new}")
     return bad
 
 

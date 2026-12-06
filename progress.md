@@ -10540,3 +10540,12 @@ From the second-pass finding U4. `site/` on a production build, before and after
 - `npm run check` now fails when a page inlines `<g id="fm">` again or the file is missing: `problems 0`.
 
 **Not done.** A first screenshot run of the new build showed no lettering on the footer; 48 later loads over four pages in both motion settings (`stress.py`) and a repeat run all showed it, and I could not reproduce the empty one.
+
+## 2026-12-06: the benchmark's bug-report checks need evidence (D1274, branch v021/bench)
+
+From V10. Both crafted reports passed `jobs.found_bugs` at `105da8c9` (`{'total-stale-after-decrease': True, 'save10-takes-a-flat-10-off': True}` and `{'welcome-drops-last-char-of-email': True, 'create-button-dead-after-an-error': True}`); the new tests failed first (6 failures, 3 errors in `python3 -m unittest test_jobs` of `bench/agent-eval/jobs`), then `Ran 27 tests ... OK`. `rescored()` also missed `log:` failures behind the harness's `check step N:` prefix; that was not in the audit.
+
+- Re-score of `p21`..`p23`, `m7`, `m8`, `a5`, `a6` (49 rows, `summarize.load` before and after): `diff` of the two listings is empty, so no verdict changed. `p22` qa-signup stays a fail (no dead-button bug in its report).
+- The one existing test with a single bold heading (`hedged`) now has a second heading, since a one-heading report has no sections.
+
+**Not done.** The photos-crop rows of the five passes were not re-read by the new `check_photos` (MediaStore rows are not stored); the answers name `jobs-harbor~2.jpg`, 799 x 800.
