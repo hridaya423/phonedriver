@@ -160,6 +160,7 @@ async fn tools_list_is_the_tools_with_short_descriptions_and_the_cli_required_ar
         let limit = match t.name.as_ref() {
             "shell" => 450,
             "screenshot" => 400,
+            "batch" => 340,
             _ => 300,
         };
         assert!(
@@ -1029,6 +1030,89 @@ async fn a_check_step_reads_a_value_in_the_numbered_reply_and_a_wrong_one_names_
     assert!(texts(&r)[0].contains("equal"), "{r:?}");
 }
 
+/// Decision D1191: a batch refused before it ran says no step ran (p22 qa-signup spent a `snapshot` to find out), and
+/// the tool list names the operand of a text assert.
+#[tokio::test]
+async fn a_batch_refused_before_it_ran_says_no_step_ran() {
+    let rig = rig(vec![tree(&["One"])]).await;
+    rig.call("snapshot", json!({})).await;
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [
+                {"tool": "tap", "target": "One"},
+                {"tool": "assert", "that": "text", "equals": "One"},
+            ]}),
+        )
+        .await;
+    assert_eq!(r.is_error, Some(true), "{r:?}");
+    assert!(
+        texts(&r)[0].starts_with("step 2: ") && texts(&r)[0].ends_with("; no step ran"),
+        "{r:?}"
+    );
+    let tools = rig.client.list_all_tools().await.unwrap();
+    let batch = tools.iter().find(|t| t.name == "batch").unwrap();
+    let words = batch.description.as_deref().unwrap_or_default();
+    assert!(words.contains("screen + `text`"), "{words}");
+}
+
+/// Decision D1190: a `snapshot` step answers in the same call what a `snapshot` after the batch would: with `find`
+/// the lines that match, without it the whole screen, once.
+#[tokio::test]
+async fn a_snapshot_step_puts_what_a_following_snapshot_would_show_in_the_batch_reply() {
+    let rig = rig(vec![receipt("€24.99")]).await;
+    rig.call("snapshot", json!({})).await;
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [
+                {"tool": "tap", "target": "One"},
+                {"tool": "snapshot", "find": "Total|Nope"},
+            ]}),
+        )
+        .await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    let text = texts(&r).join("\n");
+    let found = rig.call("snapshot", json!({"find": "Total|Nope"})).await;
+    let found = texts(&found).join("\n");
+    assert!(
+        text.contains(&format!(
+            "\n2. read \"Total|Nope\"\n   {}",
+            found.replace('\n', "\n   ")
+        )),
+        "{text}\n--- snapshot find:\n{found}"
+    );
+
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [{"tool": "tap", "target": "One"}, {"tool": "snapshot"}]}),
+        )
+        .await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    let text = texts(&r).join("\n");
+    let screen = rig.call("snapshot", json!({})).await;
+    let screen = texts(&screen).join("\n");
+    for line in screen.lines().filter(|l| l.starts_with('@')) {
+        assert_eq!(
+            text.matches(line).count(),
+            1,
+            "{line} once in:\n{text}\n--- snapshot:\n{screen}"
+        );
+    }
+    assert!(text.contains("\n2. read the screen\n   "), "{text}");
+    assert!(!text.contains("   device "), "{text}");
+
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [{"tool": "tap", "target": "One"}, {"tool": "snapshot", "audit": true}]}),
+        )
+        .await;
+    assert_eq!(r.is_error, Some(true), "{r:?}");
+    assert!(texts(&r)[0].contains("`audit`"), "{r:?}");
+}
+
 #[tokio::test]
 async fn an_assert_step_holds_the_screen_and_a_failed_one_stops_the_batch_naming_what_it_shows() {
     let rig = rig(vec![receipt("€24.99")]).await;
@@ -1557,7 +1641,7 @@ async fn a_failing_batch_step_is_an_error_naming_the_step_with_hints_in_tool_wor
 async fn a_batch_refuses_unknown_tools_and_unknown_arguments_before_acting() {
     let rig = rig(vec![field_tree("", false)]).await;
     for (step, why) in [
-        (json!({"tool": "snapshot"}), "cannot be a step"),
+        (json!({"tool": "screenshot"}), "cannot be a step"),
         (
             json!({"tool": "tap", "target": "@e1", "colour": "red"}),
             "colour",
@@ -1591,7 +1675,17 @@ async fn text_typed_in_a_batch_stays_out_of_the_trace() {
     let r = rig
         .call(
             "batch",
-            json!({"steps": [{"tool": "type", "text": "correct horse", "into": "@e1"}]}),
+            json!({"steps": [
+                {"tool": "type", "text": "correct horse", "into": "@e1"},
+                {"tool": "snapshot", "find": "battery staple"},
+            ]}),
+        )
+        .await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [{"tool": "snapshot", "find": "battery staple"}]}),
         )
         .await;
     assert_ne!(r.is_error, Some(true), "{r:?}");
@@ -1599,12 +1693,10 @@ async fn text_typed_in_a_batch_stays_out_of_the_trace() {
         if f.extension().is_some_and(|e| e == "sock") {
             continue;
         }
-        let text = std::fs::read(&f).unwrap();
-        assert!(
-            !String::from_utf8_lossy(&text).contains("correct horse"),
-            "{} holds the typed text",
-            f.display()
-        );
+        let text = String::from_utf8_lossy(&std::fs::read(&f).unwrap()).to_string();
+        for asked in ["correct horse", "battery staple"] {
+            assert!(!text.contains(asked), "{} holds {asked:?}", f.display());
+        }
     }
 }
 

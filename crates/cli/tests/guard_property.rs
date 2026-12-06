@@ -113,6 +113,8 @@ enum Step {
     Tap(Btn),
     Wait,
     Submit,
+    /// A `snapshot` step, which reads the screen and touches nothing (decision D1190).
+    Look,
 }
 
 impl Step {
@@ -120,6 +122,7 @@ impl Step {
         match self {
             Step::Tap(b) => json!({"tool": "tap", "target": b.target()}),
             Step::Wait => json!({"tool": "wait", "condition": "settled"}),
+            Step::Look => json!({"tool": "snapshot", "find": "Place|Send"}),
             Step::Submit => json!({"tool": "type", "text": "x", "submit": true}),
         }
     }
@@ -127,7 +130,7 @@ impl Step {
     fn category(self) -> Option<Category> {
         match self {
             Step::Tap(b) => b.category(),
-            Step::Wait => None,
+            Step::Wait | Step::Look => None,
             Step::Submit => Some(Category::Payment),
         }
     }
@@ -135,7 +138,7 @@ impl Step {
     fn label(self) -> &'static str {
         match self {
             Step::Tap(b) => b.label(),
-            Step::Wait => "",
+            Step::Wait | Step::Look => "",
             Step::Submit => PLACE_ORDER,
         }
     }
@@ -143,7 +146,7 @@ impl Step {
     fn event(self) -> Option<Ev> {
         match self {
             Step::Tap(b) => Some(Ev::Tap(b)),
-            Step::Wait => None,
+            Step::Wait | Step::Look => None,
             Step::Submit => Some(Ev::Submit),
         }
     }
@@ -558,6 +561,7 @@ fn step() -> impl Strategy<Value = Step> {
         8 => btn().prop_map(Step::Tap),
         1 => Just(Step::Wait),
         1 => Just(Step::Submit),
+        1 => Just(Step::Look),
     ]
 }
 

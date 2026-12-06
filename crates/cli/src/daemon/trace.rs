@@ -75,6 +75,19 @@ impl Traces {
                 e.data["code_name"].as_str().unwrap_or("failed").to_string(),
                 None,
             ),
+            Ok(v)
+                if method == "batch"
+                    && !self.options.full
+                    && v["summary"]
+                        .as_str()
+                        .is_some_and(|s| s.starts_with(crate::wire::READ)) =>
+            {
+                (
+                    true,
+                    crate::wire::READ.trim_end().into(),
+                    v["settle_ms"].as_u64(),
+                )
+            }
             Ok(v) => (
                 true,
                 v["summary"].as_str().unwrap_or(method).to_string(),
@@ -244,6 +257,11 @@ fn hide_action(action: &mut Value, full: bool) {
     }
     if let Some(expected) = action.get("equals").filter(|_| !full).cloned() {
         action["equals"] = length("text_len", &expected);
+    }
+    if action["kind"] == "snapshot"
+        && let Some(find) = action.get("find").filter(|_| !full).cloned()
+    {
+        action["find"] = length("text_len", &find);
     }
     for key in ["target", "into", "from", "to", "at", "in", "until"] {
         hide_text(&mut action[key], full);

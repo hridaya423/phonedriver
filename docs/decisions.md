@@ -11504,6 +11504,103 @@ A per-call `same` in the Android agent's tree cache was tried on this branch and
 
 **Reopen if.** Full-screen video taps regress in live apps, or unconfigured `files` discoverability matters more than per-turn tool-list tokens, or the benchmark rerun still shows `devices(use)` / `animating:` loops on `Pixel_Tablet_API_37`.
 
+## D1188. A batch step that changed nothing says why, in a tap's words (2026-12-06, amends D222)
+
+**Problem.** D222 and D223 give a single tap that changed nothing its reason (`no change: it is disabled`, `covered by @e9 "Cookie notice", which took the tap`, `the app drew the press and nothing after it`, `no text change, pixels changed in @e14`). A tap inside a `batch`, or a `tap` or `type` with `then` (sent as a batch), lost it: `StepResult` had no field for it, and the batch's head said only `no change after Nms` or `no element changed`. In the 27 benchmark runs of 5 December, 16 of 57 batches ended that way, none with a reason, and 11 of the 16 were followed by a `snapshot` or `screenshot`; a single `tap` gave a reason in 8 of its 18 such replies.
+
+**Choice.** `StepResult` carries the step's `nochange` when the step settled, as `ActionResult` does, and the batch prints its words after that step's summary, with the reason's hint (only `drew` has one) under it. The words come from `NoChange::words` and `hint`, the ones a single tap prints. A step that changed something, or whose reason the tree cannot give, reads as before. The head of the reply is unchanged: it is about the whole batch.
+
+```
+ok 2 steps · no change after 1,020ms
+1. tapped @e4 "Continue" · no change: covered by @e9 "Cookie notice", which took the tap
+2. tapped at 180,230 · no change: @e8 there is disabled
+```
+
+**Evidence.** Red on `v0.2.0` (win-pc): `--test all nochange::a_batch_step_that_changed_nothing_says_why_as_a_tap_does` (a batch of a tap on `Covered` under a tappable cover and a tap at a disabled button) failed `left: Null, right: "covered"`: both steps carried their summaries and nothing else; `commands::reply_tests::a_batch_step_that_changed_nothing_says_why_on_its_line_in_a_tap_s_words` printed the three step lines bare. Both pass with the change. Live on `emulator-5558` (API 37, the testbed's sign-up), the tap the testbed swallowed after an error (its log: `{"ev":"signup_tap","n":6,"accepted":false,"ignored":true}`) answered, as step 3 of a batch, `3. tapped @e13 "Create account" · no change: the app drew the press and nothing after it`; the same again for `n` 9.
+
+**Limits.** A step whose reply would be a plain `no change after` or `no element changed` (no reason found) says nothing on its own line; only the last step's state reaches the head. The reason is only what D222 and D223 can tell from the tree and the frames.
+
+## D1189. `no element changed` after a tap names its two readings and the call that tells them apart (2026-12-06, amends D222)
+
+**Problem.** `no element changed` means the frames moved and no line of the element list did. It was the one no-change answer with no hint. On a form it is what a dead button looks like and also what a submit that shows the same error again looks like: the testbed's sign-up (`Buggy.java`) revalidates to the error already shown, and swallows the first valid submit after an error. The tree cannot tell the two apart, and D222 says not to guess. In the one failed run of 5 December (p22 qa-signup, check: `planted bug not reported: create-button-dead-after-an-error`) the model met this answer seven times and read every one as "the input was accepted". The two runs that found the bug tapped the same button once more and saw it work the second time.
+
+**Choice.** A tap or long press whose reply is `no element changed`, with no reason (D222) and no request line, gets one hint, alone and as the last action of a batch:
+
+`hint: something drew but no listed element changed: the app showed the same state again (an error already shown) or ignored the tap; tap a button once more to tell: a change then means it ignored the first`
+
+It states both readings, so it claims nothing the tree does not show, and it names the cheapest test: one more tap, no read. A screenshot would not tell them apart (the picture is the same in both). "A button" keeps the advice off a toggle, where a second tap undoes the first. Other actions (`press`, `type`) that change no element keep the reply they had.
+
+**Cost.** 205 characters with the `hint: ` prefix, only on such replies: 21 of 423 replies in the 27 runs, about 1,200 tokens over the benchmark.
+
+**Evidence.** Red on `v0.2.0`: `commands::reply_tests::a_tap_that_drew_but_changed_no_listed_element_names_both_readings_alone_and_in_a_batch` got `ok tapped @e1 · no element changed` with no hint; it passes with the change, and the hint is absent after `pressed back` and after a step with a reason. Live on `emulator-5558`: a batch typing a 7-character password and tapping `Create account` while `Password must be at least 8 characters` was shown answered `ok 3 steps · no element changed` with the hint, and the testbed logged `{"ev":"signup_tap","n":3,"accepted":false,"error":"Password must be at least 8 characters"}`: the first reading.
+
+**Limits.** Whether the hint changes what a model does is not measured: that needs the qa-signup job run again. On a screen whose app draws something on every tap (a ripple that leaves no trace in the tree is `pressed`, D223, and gets no hint), the hint is not shown.
+
+## D1190. A batch can end with the screen: a `snapshot` step (2026-12-06)
+
+**Problem.** In the 27 benchmark runs of 5 December (`p21` to `p23`, phonedriver 0.2.0, Claude Sonnet 5.5), 57 `batch` calls carried 183 steps, and 32 of the 57 were followed at once by a read of the screen. The batch answers one diff, by design: a line that did not change is not in it, and the model wanted exactly such a line (the form's error text after a submit that left it as it was). mobile-mcp's batch returned the screen inside the call in 147 of its 162 batches and needed 19.5 calls on qa-signup where phonedriver needed 49.
+
+**What the 32 asked for.** Read from the transcripts, by the reply the batch gave:
+
+| the batch answered | `snapshot` whole | `snapshot` with `find` | `screenshot` | `snapshot` with `audit` | no read |
+|---|---|---|---|---|---|
+| a diff (30) | 5 | 1 | 6 | 1 | 17 |
+| `no element changed` or `no change after` (16) | 3 | 6 | 2 | 0 | 5 |
+| `new screen` (4) | 0 | 2 | 0 | 0 | 2 |
+| only a header line such as `keyboard shown` (6) | 3 | 1 | 1 | 0 | 1 |
+| refused before it ran (1) | 1 | 0 | 0 | 0 | 0 |
+
+The 10 `find` reads returned 63 to 144 characters (`@e43 textbox "@" focused` and `@e48 text "Password must be at least 8 characters"`), the 13 whole ones 510 to 854. Six of the 9 screenshots followed a diff that already held the line they looked at (`+ @e86 text "Welcome, ..."`): the model checked the picture, not the text. Two batches put two submits in one call and read once at the end (p21 #5, #34), so the first submit's answer was lost to the net diff; mobile-mcp put 58 of its reads between steps and 85 at the end.
+
+**Choice.** A batch step `{"tool": "snapshot"}`, with `find` or without, anywhere in the steps. It reads the screen where it stands and puts what `snapshot` would have shown under its numbered line: with `find` the lines that match (`A|B`, a ref, a role word, as the `snapshot` tool), without it the whole screen, header first and without the device line (the reply's own header carries that). The step touches nothing and settles nothing: the step before it settled. The batch's words (`no element changed`, `new screen`, the diff) stay the last action's, so a read does not hide what the action did, and when the batch ends with a whole read and the screen is new, the screen is printed once, under the step. On the wire the step is `{"kind": "snapshot", "find"?}`; the CLI takes `snapshot` and `find TEXT` as step lines.
+
+```
+ok 3 steps · no element changed
+1. typed into @e43 · verified
+2. tapped @e47 "Create account"
+3. read "@e43|@e48"
+   @e43 textbox "@" focused
+   @e48 text "Password must be at least 8 characters"
+```
+
+**The alternatives, and why they lost.**
+
+- *An argument on the batch* (`look: true` or `look: "<find>"`, mobile-mcp's `listElementsAtEnd`). It reads at the end only, so the submit-and-look cycles of a form (type, submit, read, type, submit, read) still take one call each; it costs as many words in the tool list as the step; and it is a new word, where `snapshot` and `find` are the tool and argument the model already used 46 times in the same runs.
+- *The screen by default when the last step changed nothing or the batch stopped early.* 5 of the 16 batches that changed nothing were not followed by a read, and 6 of the 11 that were asked for one or two lines with `find`, so a default whole screen pays 510 to 854 characters on the testbed (several thousand on a real app's settings page) on every such batch to save a read the model would have asked for in fewer. It also cannot know which lines the model wants. A batch that stopped early already answers with the screen against what was last seen.
+- *A `screenshot` step.* 9 of the 32 reads; 6 of them checked a picture whose text the reply already held. An image in a text reply changes what every client receives, and nothing in these runs needed one inside the call. Not built.
+
+**What it costs.** A model that does not send the step pays nothing in a reply: no field, no line. The tool list grows by 50 characters (`snapshot (`find` optional; read into this reply), ` in `batch`'s list of step tools), paid for by D1191's cut. The step reads the tree once (about 60 to 200 ms on an emulator, as a `find`).
+
+**Evidence.** Red on the tree with D1188 and D1189 (win-pc): `--test all daemon::a_snapshot_step_reads_the_screen_where_it_stands_and_the_batch_keeps_its_actions_words` failed `step 2: the action snapshot is unknown to this daemon`, and `mcp::a_snapshot_step_puts_what_a_following_snapshot_would_show_in_the_batch_reply` failed `step 2: snapshot cannot be a step`. Both pass with the change: the found lines equal a following `snapshot` with the same `find`, each line of a whole read appears once, no device line. `guard_property` now generates `snapshot` steps in its batches; on win-pc `PROPTEST_CASES=60 --test all -- guard_property:: guard::` passed (126 tests, 585 s), and break B1 (every batch step sent as `autonomous`) failed 12 of 17, `wait.rs` written back and its md5 checked against the MacBook's. A step's `find` is text an agent chose, so the trace keeps its length (`text_len`) as it keeps a `find` call's, and a batch made only of reads is traced as `read`: `mcp::text_typed_in_a_batch_stays_out_of_the_trace` failed with `traces/....jsonl holds "battery staple"` before that mask and passes with it.
+
+The gate, live on `emulator-5558` (API 37, 6 GB, the testbed's sign-up tab, testbed sha256 `73b48a18…b3d101`, guest load 3.1 to 4.2 before each block, over `phonedriver mcp` from a stdio client), three batch-then-snapshot pairs of p21 qa-signup sent as one batch each, every one followed by the separate `snapshot` the model had made:
+- p21 #5 and #6 (type `plainaddress`, submit, type `@`, submit, then a whole `snapshot`): the batch's `5. read the screen` lines were the 14 lines of the following `snapshot`, `@e50 text "Password must be at least 8 characters"` among them; the testbed logged two submits, `Enter a valid email` then `Password must be at least 8 characters`.
+- p21 #11 and #12 (confirm `abcdef12` against `Abcdef12`, submit, then a whole `snapshot`): `ok 3 steps · no element changed`, then `3. read the screen` with the same 14 lines as the following `snapshot`, `@e50 text "Passwords do not match"` among them; the testbed logged `Passwords do not match`.
+- p21 #34 and #35 (terms, create, terms, create, then `snapshot` with `find`): `5. read "Welcome|Please|checkbox"` with `@e12 checkbox "I accept the terms" on` and `@e14 text "Please accept the terms"`, the two lines the following `snapshot` with that `find` returned; the testbed logged `Please accept the terms` and then the swallowed tap (`"ignored":true`).
+
+**Limits.** A `snapshot` step takes `find` only; `audit`, `within`, `interactive` and the other arguments of the tool are refused before any step runs. It reads the screen as the step before left it and does not wait for more: after a step that ends before the screen does (`wait` gives the bound), add a `wait` step first. Whether models send the step without being told more than the tool list says is not measured: that needs a benchmark rerun.
+
+## D1191. A batch refused before it ran says no step ran; `batch` names the assert operand and sends `expect`'s words once (2026-12-06)
+
+**Problem.** A batch that fails at a step it ran answers `step 2 of 3 failed: ...` and lists what ran. A batch refused before any step ran answered `step 3: the assertion is malformed: missing field `text``, which reads as "steps 1 and 2 ran". In p22 qa-signup (calls 7 to 9) the model spent a `snapshot` (12,431 input tokens) to find out, then sent the steps again without the assert. The assert was malformed because `batch`'s description named the assert kinds and not their operand, and the model borrowed `equals` from `check` beside it (1 of the 2 asserts in the 27 runs). And `batch`'s `expect` repeated `launch`'s 80 characters on every request.
+
+**Choice.** Every refusal of a batch before it runs ends `; no step ran`, from one function (`wire::refused_step`) used by the MCP server's step parser, the daemon's check of the steps and the CLI's step-line parser. `batch`'s description says `assert (`that` text|no-text|screen|net-seen with `text`; value|audit|net-clean|perf|storage)`, and its `expect` says `As on `launch`.`; the instructions already say `Popups: `expect` on `launch` or `batch``.
+
+**Cost.** The tool list (name, description and input schema of each tool, as `the_tool_list_every_turn_re_reads_fits_a_budget...` counts it): 6,636 characters before, 6,581 after this decision alone (+10 for the operand, -65 for `expect`), 6,631 with D1190's step (+50); measured on the built binary with a stdio client that sums as the test does. The budget of 6,640 is unchanged. `batch`'s own description goes from 272 to 332 characters, over the per-tool 300 of `tools_list_is_the_tools_with_short_descriptions...`; that test now allows `batch` 340, as it allows `shell` 450 and `screenshot` 400, because `batch` lists the step tools.
+
+**Evidence.** Red on the tree with D1188 and D1189: `--test all daemon::a_batch_refused_before_it_ran_says_no_step_ran` got `step 2: the wait condition is malformed` and `mcp::a_batch_refused_before_it_ran_says_no_step_ran` got `step 2: the assertion is malformed: missing field text`, both without `; no step ran`, and the description had no `screen + text`. Both pass with the change, and `mcp::` (133 tests) passes.
+
+**Limits.** A model that reads `batch` alone (a client that defers tools) sees `As on `launch`.` without `launch`'s words; the instructions carry the pointer.
+
+## D1192. A failed batch step whose reply shows the screen points at it, not at `snapshot` (2026-12-06)
+
+**Problem.** A single action that finds no element answers with the screen and the hint `Use what the screen below shows.` (issue #37). A batch step that fails the same way builds its error without the screen, so its hint said `Run `phonedriver snapshot` to see what is on screen.` (over MCP `Call `snapshot` ...`), while the batch's reply prints `screen now, against what you last saw:` right above the hint (p21 clock-settings call 2). A model that obeys spends a turn on a screen it holds.
+
+**Choice.** When a failed batch's reply carries the screen, the hint's sentence that sends the reader to `snapshot` (`error::SNAPSHOT_TO_SEE`) becomes `Use what the screen above shows.`; the rest of the hint (`It may be above: ...`) stays. A failed batch with no screen text keeps the hint as it was.
+
+**Evidence.** Red on `v0.2.0`: `commands::reply_tests::a_failed_batch_step_that_shows_the_screen_points_at_it_not_at_a_snapshot` got `Run phonedriver snapshot to see what is on screen. It may be above: ...` under a reply holding the screen; it passes with the change, and a failed batch with no screen text keeps the old hint.
+
+**Limits.** Only the sentence `Run `phonedriver snapshot` to see what is on screen.` is replaced; other hints that name `snapshot` are left as they are.
 
 ## D1195. A panel that takes the touch without a tap action is named as the cover (2026-12-06, amends D222)
 

@@ -169,6 +169,20 @@ pub(crate) fn step_json(verb: &Verb, secret: Option<&str>) -> Result<Value, Fail
             step["kind"] = json!("check");
             step
         }
+        Verb::Find(FindVerb { text, role: None }) => json!({"kind": "snapshot", "find": text}),
+        Verb::Snapshot(v)
+            if !(v.diff
+                || v.interactive
+                || v.pixels
+                || v.audit
+                || v.layout
+                || v.source
+                || v.within.is_some()
+                || v.max_lines.is_some()
+                || v.save_fixture.is_some()) =>
+        {
+            json!({"kind": "snapshot"})
+        }
         _ => {
             return Err(Failure::Local(
                 "that command cannot be a step of a batch".into(),
@@ -368,13 +382,25 @@ pub(super) fn show_batch(
             (Some(false), None) => " · NOT verified".to_string(),
             _ => String::new(),
         };
+        let why = s
+            .nochange
+            .as_ref()
+            .map(|n| format!(" · {}", n.words(&s.summary)))
+            .unwrap_or_default();
         lines.push(format!(
-            "{}. {}{verified}",
+            "{}. {}{verified}{why}",
             earlier.steps + i + 1,
             s.summary
         ));
         lines.extend(s.rows.iter().map(|row| format!("   {row}")));
         lines.extend(s.fields.iter().map(|f| format!("   {}", f.line())));
+        if let Some(hint) = s
+            .nochange
+            .as_ref()
+            .and_then(phonedriver_core::nochange::NoChange::hint)
+        {
+            lines.push(format!("   hint: {hint}"));
+        }
         if let Some(u) = &s.unverified {
             lines.push(format!("   hint: {}", u.hint));
         }
@@ -432,6 +458,16 @@ pub(super) fn show_batch(
             text.push_str(&r.observation.text);
         }
         let mut data = f.error["data"].clone();
+        if let Some(hint) = data["hint"]
+            .as_str()
+            .filter(|_| !r.observation.text.is_empty())
+        {
+            data["hint"] = json!(hint.replacen(
+                phonedriver_core::error::SNAPSHOT_TO_SEE,
+                "Use what the screen above shows.",
+                1
+            ));
+        }
         if let Some(o) = data.as_object_mut() {
             o.insert("step".into(), json!(f.step));
             o.insert("done".into(), json!(lines[said_before..]));
@@ -453,6 +489,7 @@ pub(super) fn show_batch(
     };
     // A check, an assert and most waits only read the screen: there was nothing to settle and nothing to have changed.
     let acted = r.settled || r.settle_ms > 0;
+    let mut redrawn = false;
     if acted && !r.settled {
         head.push_str(&format!(" · not settled after {}ms", r.settle_ms));
     } else if acted && !r.changed {
@@ -464,12 +501,20 @@ pub(super) fn show_batch(
         && !r.steps.iter().any(|s| s.fields.iter().any(|f| !f.already))
     {
         head.push_str(" · no element changed");
+        redrawn = r
+            .steps
+            .iter()
+            .rfind(|s| !s.summary.starts_with(crate::wire::READ))
+            .is_some_and(|s| s.nochange.is_none() && taps(&s.summary));
     }
     head.push_str(&animating_words(&r.animating));
     let mut out = vec![head];
     out.extend(lines);
     if !r.observation.text.is_empty() {
         out.push(r.observation.text);
+    }
+    if redrawn && said_before == 0 {
+        out.push(REDRAWN.to_string());
     }
     Ok(out.join("\n"))
 }

@@ -923,6 +923,22 @@ It works for Chrome and for a web view inside an app that is a debug build (or t
 
 On an iPhone or iPad, `press back` taps the navigation bar's back button when there is one. Otherwise, on a web page, it taps the page's own link or button named `Back` or `Go back` (`via page-back`). With neither, it sends the left-edge swipe (`via edge-swipe`). On iOS 26.5 Simulators, web views did not go back from that swipe: the testbed's, which allows the gesture, through nine variants of it, and Safari's (decisions D260, D270). When the swipe over a web view changes nothing, the reply says so in one line: `ok pressed back via edge-swipe · no change: the page did not go back from the edge swipe; tap a link on the page that leads back, or open the previous page's address`. In Safari `back` taps Safari's own Back button. On the test iPhone (13 Pro Max, iOS 27.0.1) the testbed's web page did not go back from the swipe either, 5 of 5, and each reply said so; Safari was not tried there.
 
+### Reading the screen inside a batch
+
+A batch answers with one diff, so a line that did not change (the error a form still shows) is not in it. A `snapshot` step reads the screen where it stands and puts what `snapshot` would show under its line; `find` keeps the lines that match, as `snapshot --find` does:
+
+```
+$ phonedriver batch 'type "@" --into @e43' 'tap @e47' 'find "@e43|@e48"'
+ok 3 steps · no element changed
+1. typed into @e43 · verified
+2. tapped @e47 "Create account"
+3. read "@e43|@e48"
+   @e43 textbox "@" focused
+   @e48 text "Password must be at least 8 characters"
+```
+
+Over MCP it is `{"tool":"snapshot"}` or `{"tool":"snapshot","find":"@e43|@e48"}`, anywhere in the steps, so a form can be submitted and read several times in one call. The step touches nothing and does not wait: it reads the screen the step before settled. A whole read leaves out the device line, and when it is the last step and the screen is new, the screen is printed once, under it. The batch's own words (`no element changed`, `new screen`) and its diff stay those of the actions (D1190).
+
 ### Reading a value
 
 `phonedriver check "Total"` reads what the screen shows for a label and touches nothing:
@@ -1365,6 +1381,16 @@ ok tapped @e8 "Dead" · no change: the app drew the press and did nothing more
 ```
 
 Each reason is one fact: the element says it is disabled; a tappable element drawn in front of it holds the tap's point (Android's drawing order; an overlay that takes no taps lets the tap through and is not named, but a panel that holds the target whole and something tappable, such as an open navigation drawer, is, D1195); the pixels inside the element differ from before the tap and nothing else on the screen moved, which is a receipt that a canvas, a map or a toggle drawn without text took the tap; the element drew its press and went back, with nothing else moved; the system says the app is not responding. When none can be shown, the reply and its hint are the ones from before. A tap on a disabled element by its label or ref is still refused before it is sent. With `--json` the reason is `nochange`. All five ran on the Android emulator; on iOS only the press was seen, on a Simulator, and `covered` is never said, since iOS gives no drawing order. Decisions D222 and D223.
+
+In a `batch`, and in a `tap` or `type` with `then`, the reason stands after the step's own line: `2. tapped at 180,230 · no change: @e8 there is disabled` (D1188).
+
+A tap whose frames moved while no line of the element list changed answers `no element changed` with a hint, because the tree cannot tell the two causes apart (D1189):
+
+```
+$ phonedriver tap "Create account"
+ok tapped @e47 "Create account" · no element changed
+hint: something drew but no listed element changed: the app showed the same state again (an error already shown) or ignored the tap; tap a button once more to tell: a change then means it ignored the first
+```
 
 A tap that drew only its press, or nothing at all on a button or other control, does not answer at once: a sheet can come a moment later, so it watches the screen about 1.3 s from the tap in all (1 s after a press that went quiet), and a change in that time is in the reply. A sheet that arrives in that time is read once the tree has held still for 400 ms, though one that pauses longer than that while it rises can still be listed with its title and no button (proven on a fake only); past 1.5 s the reply says `still animating` (D361). A change drawn only inside the control, with no element changed, is its press however late its frames come, and the reply says `no change` with `pressed` (D296). `no change after N ms` then counts the time watched. A tap on blank space answers after 0.5 s. This holds on a Simulator (D246, D258) and on the Android emulator (D296); a sheet that comes later than that is not in the reply.
 
