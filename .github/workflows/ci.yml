@@ -126,6 +126,7 @@ jobs:
       - run: node --test packaging/test/plugin.test.js
       - run: node --test packaging/test/live-page.test.js
       - run: node --test packaging/npm/test/launcher.test.js
+      - run: node --test packaging/test/release-notes.test.js
   sdk:
     runs-on: ubuntu-latest
     steps:

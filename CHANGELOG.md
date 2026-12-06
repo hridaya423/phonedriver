@@ -2,6 +2,10 @@
 
 Every release of phonedriver, newest first. Binaries and checksums for each version are on [GitHub Releases](https://github.com/hridaya423/phonedriver/releases).
 
+## Unreleased
+
+- **A release whose changelog section is too long no longer fails to publish** (D1209): the release workflow passed dist's release notes and plan as environment variables, which Linux refuses over 128 KiB, so the 0.2.0 release had to be finished by hand. They are now files. A section over 100,000 bytes becomes its summary line, a link to its heading in `CHANGELOG.md` and dist's install block, because GitHub rejects a release body over 125,000 characters.
+
 ## 0.2.0
 
 Released 5 December 2026.

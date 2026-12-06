@@ -10336,3 +10336,13 @@ The owner asked whether anything on the live site was inaccurate. Read all 47 li
 Proof: `npm run typecheck` clean, `pnpm build` done, `npm run check`: `problems 0`. In the built pages: home `204x faster than adb` twice and `Take a screenshot35x`, benchmarks title `2.7x fewer tokens, 204x faster than adb`, blog and compare cards `204x`, no `not been rerun` anywhere.
 
 **Not fixed, said to the owner.** The Simulator numbers on the home page and the compare pages are the 0.1.5 run of 17 November; in the unpublished 0.2.0 run simulator-use was faster at a tap and at typing. `teach` is in the binary and on no docs page.
+
+## 2026-12-06: the release notes and the plan are files in the release workflow (D1209)
+
+Audit finding X4 (lane 7). Branch `v021/dx`, base `ddb7973a`. `.github/workflows/release.yml` no longer carries `ANNOUNCEMENT_BODY` or `PLAN`: the Create step runs `.github/scripts/release-notes.js dist-manifest.json notes.md` and reads the title and prerelease flag with `jq`; the Homebrew job reads `Formula/plan-dist-manifest.json`; `plan` and `host` write their job output without the two changelog keys.
+
+- Red: `node --test packaging/test/release-notes.test.js` on the released tree: `Cannot find module '.../release-notes.js'` for three tests, and the workflow test failed (`ANNOUNCEMENT_BODY` present).
+- Green: same command, `pass 4`, `fail 0`.
+- The step shell run on the manifest of run 47539339840 (`gh run download 47539339840 -n artifacts-dist-manifest`, 428,749 bytes, body 202,198) with a stub `gh`: `release notes: 202331 bytes from dist, 2358 published (short form)`, then `gh release create v0.2.0 --target d70218a5 --title 0.2.0 --notes-file .../notes.md artifacts/a.tar.gz artifacts/b.zip`. The file's `## Install` block diffs equal to the published 0.2.0 body's apart from one trailing blank line. The Homebrew loop with stub `git` and `brew` on `plan-dist-manifest.json` (417,030 bytes) ran `git add Formula/phonedriver.rb` and `git commit -m phonedriver 0.2.0`. The plan's job output is 8,891 bytes without the two keys, and `ci`, `releases`, `announcement_is_prerelease`, `publish_prereleases`, `announcement_tag` compare equal.
+
+**Not done.** The workflow was not run (a tag push runs it). The test of the script runs in the `test` job of `ci` on three systems with node only.
