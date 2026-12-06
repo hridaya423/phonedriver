@@ -11519,7 +11519,7 @@ A blank, unlabeled leaf `FrameLayout` of the whole window sits at drawing order 
 
 **Tests.** `nochange::tests::a_drawer_that_takes_the_touch_without_a_tap_action_covers_what_is_under_it` failed on the released code (the reason was `None`, `panic at nochange.rs:332`) and passes; `a_tap_inside_the_drawer_is_not_covered_by_it` (the drawer's own rows, and the rail's Trash button that is under it); `no_tap_on_an_ordinary_screen_is_covered_by_a_panel` runs every tappable element of every stored Android screen that reports drawing order and names none.
 
-**Cost.** One new field on the wire, about 150 characters on the one reply that carries it. Nothing on any other reply.
+**Cost.** One new field on the wire, about 150 characters on the one reply that carries it. Nothing on any other reply. The saving over a Photos run is at most 6 calls of 423 and about 2 s a run, not the 9 and 4 s of the audit (D1198): the first dead tap still happens, since the reason is known only after it, and only the second tap and the screenshot after it are saved; the 527 ms is after the cold window (D1197).
 
 **Limits.** A panel is named by geometry and drawing order, not by being seen to take the touch: a panel that lets touches through and holds the target whole and something tappable would be named wrongly. Not seen in the stored screens. A scrim with nothing in it is not named, and `press back` is the usual way out, not a certainty. The cold window still pays 2 s before this reply (D1197).
 
@@ -11542,3 +11542,18 @@ A blank, unlabeled leaf `FrameLayout` of the whole window sits at drawing order 
 **Choice.** No change. The wait is set before the tap, from the clock, and the reason is known only after the settle that waited: the tree is read once more to explain (D222). Skipping the wait for these reasons means settling for the warm window, explaining, and watching on only when no reason holds, a second stage in the path every tap takes, on a Simulator too. The answer is not plainly no: the wait guards a late reply to a tap the app did receive (Clock's picker, 3 of 8 runs without it), and the reason is itself read from a tree that a cold app may still be changing. What a covered tap costs after a launch is 1.5 s, in a case the reply now names.
 
 **Reopen if.** Covered taps right after a launch turn out to be common in transcripts: then try the second stage on Android only, with `covered` and `disabled` ending the window.
+
+
+## D1198. A panel is named only where a touch would land among its own children (2026-12-06, amends D1195)
+
+**Question.** A second reader found a screen where D1195 names a panel that did not take the touch: a root with a content branch (drawing order 1) holding an enabled "Submit", and a full-window wrapper (order 2, no tap action) whose only child is a corner "Add" button 1,700 px away. On Android a view group that is not clickable passes a touch in its empty area through, so a dead tap on "Submit" is not a cover; the rule named the wrapper and the hint sent the agent to `press back`, which can leave the screen. No stored screen has that shape, so the control test of D1195 did not see it.
+
+**Reproduced.** `nochange::tests::a_wrapper_over_the_whole_window_that_holds_only_a_corner_button_is_not_a_panel` (the reader's tree, and the same wrapper 100 px short of the window) failed on `fd860598`: `covered by a panel that holds @e… "Add"`.
+
+**Choice.** Two more conditions, both from the tree and no pixels. The touch must lie within the extent of the panel's own descendants (the union of their frames): the Photos drawer's children span its whole 720 px, the wrapper's one child is a corner. And a panel with the window's own bounds is not named: a real drawer or sheet never has them. Both together name the Photos fixture (6 of 6 as before in the fixture, hamburger and picture), a side panel built the same way in a test, and none of the stored screens that report a drawing order. A reply that names too little costs a screenshot; one that names a cover that is not one costs a Back that can leave the screen, so precision comes first.
+
+**Edge cases.** The target's frame can be shared by another node in a branch drawn above the panel, and the rule took the first node with that frame as the target; it now takes the nodes of that frame that have a tap action, and the panel must be drawn above every branch they are on (`a_node_that_only_shares_the_targets_frame_does_not_hide_a_cover` failed before). Left as it is: the panel must hold the target whole, so a wide row whose centre lies under a drawer but whose end sticks out is not named and keeps the generic hint; naming it would drop the one test that keeps a partly overlapping bar from being named.
+
+**Saving, corrected.** D1195's 9 calls and 4 s a run in Photos were too many: the first dead tap still happens (the reason is known after it), and only the second tap and the screenshot after it are saved, at most 6 calls of 423 and about 2 s a run. Right after a launch the first covered tap still takes 2 s (D1197).
+
+**Limits.** Still geometry and drawing order, not a seen touch. A panel that lets touches through between its own children, holds the target whole and has children at the point is still named wrongly; no stored screen shows one. No new live run: the Photos fixture is the same tree the live run read.

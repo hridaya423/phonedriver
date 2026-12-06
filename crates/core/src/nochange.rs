@@ -298,7 +298,9 @@ fn line(tree: &RawTree, i: usize) -> impl Iterator<Item = usize> + '_ {
 /// The panel drawn over the target where a touch at `at` lands, though it declares no tap action: the frontmost
 /// node with something to show at the point is in the target's own window but not on the target's line, the child of
 /// the two lines' common ancestor that holds it is a panel that holds the target whole and has an enabled tappable
-/// node inside it, and the platform reports that panel drawn after the branch the target is on. A navigation
+/// node inside it, the platform reports that panel drawn after the branch the target is on, and the touch lies
+/// within the extent of the panel's own children (a view that only positions a corner button passes a touch in its
+/// empty area through, and a panel with the window's own bounds is not named). A navigation
 /// drawer is that (Google Photos on a tablet: it holds the app bar's button and the pictures, and takes the
 /// touch). A node with no label, no action and nothing inside it, such as the blank frame that lies over the whole
 /// window in front of that drawer, is not a thing that takes a touch and is skipped. `None` where the platform
@@ -319,9 +321,19 @@ fn panel_over(tree: &RawTree, target: Rect, at: Point) -> Option<usize> {
         .max()?
         .last()?
         .1;
-    let marks: Vec<usize> = (0..tree.nodes.len())
+    let framed: Vec<usize> = (0..tree.nodes.len())
         .filter(|&j| same(tree.nodes[j].bounds, target))
         .collect();
+    let tappable: Vec<usize> = framed
+        .iter()
+        .copied()
+        .filter(|&j| tree.nodes[j].actions.contains(Actions::TAP))
+        .collect();
+    let marks = if tappable.is_empty() {
+        framed
+    } else {
+        tappable
+    };
     let above: std::collections::HashSet<usize> =
         marks.iter().flat_map(|&j| line(tree, j)).collect();
     if line(tree, hit).any(|j| marks.contains(&j)) || above.contains(&hit) {
@@ -330,22 +342,55 @@ fn panel_over(tree: &RawTree, target: Rect, at: Point) -> Option<usize> {
     let pane = line(tree, hit).take_while(|j| !above.contains(j)).last()?;
     let p = &tree.nodes[pane];
     let joint = p.parent?;
-    let branch = line(tree, *marks.first()?).find(|&j| tree.nodes[j].parent == Some(joint))?;
-    let after = p
-        .drawing
-        .is_some_and(|d| d > 0 && tree.nodes[branch].drawing.is_some_and(|b| d > b));
+    let branches: Vec<usize> = above
+        .iter()
+        .copied()
+        .filter(|&j| tree.nodes[j].parent == Some(joint))
+        .collect();
+    let after = p.drawing.is_some_and(|d| {
+        d > 0
+            && !branches.is_empty()
+            && branches
+                .iter()
+                .all(|&b| tree.nodes[b].drawing.is_some_and(|o| d > o))
+    });
     let whole = target.x >= p.bounds.x - 1.0
         && target.y >= p.bounds.y - 1.0
         && target.x + target.w <= p.bounds.x + p.bounds.w + 1.0
         && target.y + target.h <= p.bounds.y + p.bounds.h + 1.0;
+    let inside = |i: usize| line(tree, i).any(|j| j == pane);
     let takes = (0..tree.nodes.len()).any(|i| {
         let n = &tree.nodes[i];
         n.flags
             .contains(NodeFlags::VISIBLE_TO_USER | NodeFlags::ENABLED)
             && n.actions.contains(Actions::TAP)
-            && line(tree, i).any(|j| j == pane)
+            && inside(i)
     });
-    (after && whole && takes && p.window == tree.nodes[branch].window).then_some(pane)
+    let content = (0..tree.nodes.len())
+        .filter(|&i| i != pane && inside(i))
+        .map(|i| &tree.nodes[i])
+        .filter(|n| n.flags.contains(NodeFlags::VISIBLE_TO_USER) && n.bounds.area() > 0.0)
+        .map(|n| n.bounds)
+        .reduce(|a, b| {
+            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+            Rect {
+                x,
+                y,
+                w: (a.x + a.w).max(b.x + b.w) - x,
+                h: (a.y + a.h).max(b.y + b.h) - y,
+            }
+        });
+    let whole_window = tree
+        .windows
+        .iter()
+        .any(|w| w.id == p.window && same(w.bounds, p.bounds));
+    (after
+        && whole
+        && takes
+        && !whole_window
+        && content.is_some_and(|c| holds(c, at))
+        && branches.iter().all(|&b| tree.nodes[b].window == p.window))
+    .then_some(pane)
 }
 
 #[cfg(test)]
@@ -433,6 +478,87 @@ mod tests {
         }
         let rail = element(&rendered, "Trash").r#ref;
         assert!(dead_tap(&tree, &rendered, rail).is_some());
+    }
+
+    type Spec<'a> = (i64, &'a str, Option<&'a str>, [i32; 4], &'a [&'a str], u32);
+
+    fn made(nodes: &[Spec]) -> (RawTree, Rendered) {
+        let nodes: Vec<_> = nodes
+            .iter()
+            .map(|(p, cls, label, b, a, z)| {
+                let mut n = serde_json::json!({
+                    "p": p, "w": 1, "cls": format!("android.widget.{cls}"),
+                    "b": b, "f": "vVe", "a": a, "z": z
+                });
+                if let Some(l) = label {
+                    n["desc"] = serde_json::json!(l);
+                }
+                n
+            })
+            .collect();
+        let json = serde_json::json!({
+            "bar": 48, "density": 1.0, "now_us": 1,
+            "nav": {"h": 2400, "w": 1080, "navigation_mode": "2", "rotation": 0},
+            "windows": [{"bounds": [0, 0, 1080, 2400], "id": 1, "layer": 0, "package": "made.up", "type": "application"}],
+            "nodes": nodes
+        });
+        screen(&json.to_string())
+    }
+
+    const FULL: [i32; 4] = [0, 0, 1080, 2400];
+    const SUBMIT: [i32; 4] = [100, 400, 400, 500];
+    const ADD: [i32; 4] = [900, 2100, 1050, 2250];
+
+    fn content<'a>(extra: &[Spec<'a>]) -> Vec<Spec<'a>> {
+        let mut v: Vec<Spec> = vec![
+            (-1, "FrameLayout", None, FULL, &[], 0),
+            (0, "FrameLayout", None, FULL, &[], 1),
+            (1, "Button", Some("Submit"), SUBMIT, &["tap"], 1),
+        ];
+        v.extend_from_slice(extra);
+        v
+    }
+
+    /// A wrapper that only positions a corner button lets a touch in its empty area through: a dead tap on
+    /// the button under it is not the wrapper's doing.
+    #[test]
+    fn a_wrapper_over_the_whole_window_that_holds_only_a_corner_button_is_not_a_panel() {
+        for wrapper in [FULL, [0, 0, 1080, 2300]] {
+            let (tree, rendered) = made(&content(&[
+                (0, "FrameLayout", None, wrapper, &[], 2),
+                (3, "Button", Some("Add"), ADD, &["tap"], 1),
+            ]));
+            let submit = element(&rendered, "Submit").r#ref;
+            assert_eq!(dead_tap(&tree, &rendered, submit), None, "{wrapper:?}");
+        }
+    }
+
+    #[test]
+    fn a_side_panel_with_content_at_the_touch_is_named_wherever_the_tree_puts_it() {
+        let (tree, rendered) = made(&content(&[
+            (0, "FrameLayout", None, [0, 0, 720, 2400], &[], 2),
+            (3, "LinearLayout", None, [0, 0, 720, 2400], &[], 1),
+            (4, "Button", Some("Item"), [0, 100, 720, 200], &["tap"], 1),
+        ]));
+        let submit = element(&rendered, "Submit").r#ref;
+        let said = dead_tap(&tree, &rendered, submit).unwrap();
+        assert!(said.words("").contains("a panel that holds @e"), "{said:?}");
+    }
+
+    /// Another node with the target's frame, in a branch drawn above the panel, is not the target.
+    #[test]
+    fn a_node_that_only_shares_the_targets_frame_does_not_hide_a_cover() {
+        let (tree, rendered) = made(&[
+            (-1, "FrameLayout", None, FULL, &[], 0),
+            (0, "View", None, SUBMIT, &[], 4),
+            (0, "FrameLayout", None, FULL, &[], 1),
+            (2, "Button", Some("Submit"), SUBMIT, &["tap"], 1),
+            (0, "FrameLayout", None, [0, 0, 720, 2400], &[], 3),
+            (4, "LinearLayout", None, [0, 0, 720, 2400], &[], 1),
+            (5, "Button", Some("Item"), [0, 100, 720, 200], &["tap"], 1),
+        ]);
+        let submit = element(&rendered, "Submit").r#ref;
+        assert!(dead_tap(&tree, &rendered, submit).is_some());
     }
 
     /// The control of D222: ordinary screens, every element that takes a tap, no panel named.
