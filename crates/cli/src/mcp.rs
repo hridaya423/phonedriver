@@ -3436,7 +3436,15 @@ const LEAD: &str = "Operate an Android or iOS device.";
 /// `devices`' description on a server whose calls already go to one device: it no longer offers `use`, `boot` or
 /// `release`, which the server still takes.
 const PINNED_DEVICES: &str = "List devices. Calls already go to the set device.";
-const INSTRUCTIONS: &str = "Operate an Android or iOS device. Never call `devices` or `apps` first: `launch` takes an app name and returns the screen; each action returns what changed. Predictable taps go in one `tap` with `then`, even through unseen screens. System settings: `setting` first, else `shell`. Notifications: `snapshot` with `notifications`. Popups: `expect` on `launch` or `batch`. `net` lines (failed requests): `wait` `request:<path>`, `logs` `net: true`. Calls go one at a time on the shared screen. Passwords, payments, sending and deleting need the user's word. If an error needs the user, say so and wait. Never work around an app-scope refusal: `press back` or `home`.";
+const INSTRUCTIONS: &str = "Operate an Android or iOS device. Never call `devices` or `apps` first: `launch` takes an app name and returns the screen; each action returns what changed. Predictable taps go in one `tap` with `then`, even through unseen screens. System settings: `setting` first, else `shell`. Notifications: `snapshot` with `notifications`. Popups: `expect` on `launch` or `batch`. `net` lines (failed requests): `wait` `request:<path>`, `logs` `net: true`. Calls go one at a time on the shared screen. Passwords, payments, sending and deleting need the user's word. If an error needs the user, say so and wait.";
+/// Sent only when `PHONEDRIVER_APP_SCOPE` is set: the refusal itself names the way out, and this says not to look for
+/// another (decision D1218).
+const SCOPED: &str = " An app-scope refusal means another app is on screen: `press back` or `home`, never go around it.";
+
+fn instructions(pinned: &str, paths: &str, scoped: bool) -> String {
+    let text = INSTRUCTIONS.replacen(LEAD, &format!("{LEAD}{pinned}{paths}"), 1);
+    if scoped { text + SCOPED } else { text }
+}
 
 #[tool_handler]
 impl ServerHandler for Mcp {
@@ -3463,10 +3471,10 @@ impl ServerHandler for Mcp {
             "phonedriver",
             env!("CARGO_PKG_VERSION"),
         ))
-        .with_instructions(INSTRUCTIONS.replacen(
-            LEAD,
-            &format!("{LEAD}{pinned}{paths}"),
-            1,
+        .with_instructions(instructions(
+            &pinned,
+            &paths,
+            crate::client::app_scope_is_set(),
         ))
     }
 
@@ -4137,6 +4145,20 @@ mod tests {
             wrong
                 .err()
                 .is_some_and(|e| e.to_string().contains("expected a number")),
+        );
+    }
+
+    #[test]
+    fn the_app_scope_sentence_is_sent_only_where_a_scope_is_set() {
+        let plain = instructions("", "", false);
+        let scoped = instructions("", "", true);
+        assert!(!plain.contains("scope"), "{plain}");
+        assert!(scoped.starts_with(&plain), "{scoped}");
+        assert!(
+            scoped.ends_with(
+                " An app-scope refusal means another app is on screen: `press back` or `home`, never go around it."
+            ),
+            "{scoped}"
         );
     }
 

@@ -3959,7 +3959,7 @@ async fn the_instructions_fit_a_budget_and_leave_one_platform_s_detail_to_the_re
         .clone()
         .unwrap();
     assert!(
-        text.chars().count() <= 670,
+        text.chars().count() <= 600,
         "{} characters: {text}",
         text.chars().count()
     );

@@ -21,6 +21,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **A tree has at most 10,000 nodes** (D1205): the agent stops its walk there, the host keeps no more, and the snapshot says `this screen has more than 10000 elements and only the first are listed`. Real screens read under 1,200.
 - **A runner reply that names a parent past its node list no longer panics the iOS reader** (D1206).
 - **`set` takes `then`, and `tap` says that it scrolls** (D1216): `set` with `"then": ["Save"]` fills the fields and taps the texts in one call, answered as a numbered batch (`ok 2 steps`, `1. set 4 fields`, `2. tapped @e13 "Create account"`), and a `batch` `set` step takes it too. `tap`'s description says `text (scrolls if off screen)`, since in the 27 benchmark runs 9 of 9 `scroll` calls with `until` were followed by a tap on what they showed, and 6 of 6 `set` calls by a tap on Save. The tool list is 116 characters longer.
+- **The app-scope sentence is in the instructions only when a scope is set** (D1218): 64 characters fewer on every request without `PHONEDRIVER_APP_SCOPE`, and the sentence reads as one thing where it is kept.
 
 ## 0.2.0
 

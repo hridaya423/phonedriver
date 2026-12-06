@@ -11826,3 +11826,13 @@ That is 7.45 MB less on disk (18%) and 1.2 MB less to download (7.6%) per macOS 
 ## D1217. A pinned server keeps `devices` in its list (2026-12-06, amends D1187)
 
 The audit's row 12 proposed leaving `devices` out of a server that is pinned to one device, to save 89 characters; it was called 0 times in 423 calls. It stays: on a pinned server `devices` is how a stopped agent is let go on (`resume: true`, which `lean.rs` keeps there and `mcp.rs` routes through the guard) and how a hold is ended (`release: true`), and `mcp/hints.rs` tells the model to call it for both. A client that only calls listed tools would lose both to save 89 characters, about 36 tokens a request.
+
+## D1218. The app-scope sentence is sent only where a scope is set (2026-12-06, amends D1187)
+
+**Problem.** The server instructions carried `Never work around an app-scope refusal: `press back` or `home`.` for every user, 64 characters on every request, though it only matters when `PHONEDRIVER_APP_SCOPE` is set. After D1187's trim its two halves also read as one: `press back` or `home` looked like the way to work around it.
+
+**Choice.** The instructions no longer hold it. `get_info` adds ` An app-scope refusal means another app is on screen: `press back` or `home`, never go around it.` (97 characters) when the MCP server's own environment sets a scope, the environment the daemon's scope is read from (D102). The refusal itself already says `press back` or `press home` leaves it and that `launch` opens an app in scope (`daemon/scope.rs`), so the sentence says only what the refusal cannot: not to look for another way.
+
+**Cost.** The instructions are 598 characters, down from 662 (716 to 652 on a pinned server); about 26 tokens fewer on every request without a scope, and 33 characters (14 tokens) more with one. The instructions budget in `crates/cli/tests/mcp.rs` is 600 (it was 670). Tool list and instructions together: 7,293 characters before this round's changes (2,990 tokens at 0.41), 7,345 after D1216 and this (3,011 tokens): the net of both is +52 characters, about +21 tokens a request.
+
+**Evidence.** Red on `v0.2.1`: `--test all mcp::the_instructions_fit_a_budget_and_leave_one_platform_s_detail_to_the_reply_that_needs_it` failed with `662 characters` against 600. Green with the change, and `mcp::tests::the_app_scope_sentence_is_sent_only_where_a_scope_is_set` checks that the plain text has no `scope` and the scoped text is the plain one plus the sentence. Not run live: no test sets an environment variable in a process the other tests share.
