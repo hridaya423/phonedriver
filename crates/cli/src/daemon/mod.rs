@@ -1487,7 +1487,8 @@ impl Daemon {
             .tell(json!({"kind": "takeover", "device": id, "on": false, "session": session}));
     }
 
-    /// Waits while a person other than `session` has `id` taken over, and says so once.
+    /// Waits while a person other than `session` has `id` taken over, and says so once. A client that goes away or
+    /// cancels stops waiting, and the actor then runs nothing of the call (D1223).
     async fn wait_for_the_person(&self, id: &str, session: &str) {
         let mut said = false;
         loop {
@@ -1510,7 +1511,10 @@ impl Daemon {
                         .into(),
                 );
             }
-            handed.await;
+            tokio::select! {
+                () = handed => {}
+                () = progress::gone() => return,
+            }
         }
     }
 
@@ -1557,6 +1561,20 @@ impl Daemon {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .contains(session);
+        let refused = (!share && call.takes_the_lease())
+            .then(|| {
+                let actors = self.actors.lock().unwrap_or_else(|e| e.into_inner());
+                actors
+                    .get(id)
+                    .filter(|a| !a.jobs.is_closed())?
+                    .held
+                    .borrow()
+                    .refuses(id, session)
+            })
+            .flatten();
+        if let Some(busy) = refused {
+            return Err(busy);
+        }
         self.actor(id)
             .send(Job {
                 session: session.to_string(),
@@ -1809,6 +1827,9 @@ impl Daemon {
                     continue;
                 }
             };
+            if rpc::is_cancel(&line) {
+                continue;
+            }
             let subscribed =
                 (req_is_watch(&line) && watching.is_none()).then(|| self.watchers.subscribe());
             let mut frames = None;
@@ -1930,6 +1951,9 @@ impl Daemon {
                             tokio::select! {
                                 result = &mut call => break result,
                                 line = lines.next_line(), if queued.is_none() => match line {
+                                    Ok(Some(line)) if rpc::is_cancel(&line) => {
+                                        hangup.store(true, Ordering::SeqCst);
+                                    }
                                     Ok(Some(line)) => queued = Some(line),
                                     _ => {
                                         hung_up = true;

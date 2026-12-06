@@ -15,6 +15,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 const AFTER: Duration = Duration::from_secs(1);
+const GONE_POLL: Duration = Duration::from_millis(50);
 
 /// Where the lines of one request go.
 pub type Sink = mpsc::UnboundedSender<String>;
@@ -43,6 +44,13 @@ pub fn client_gone() -> bool {
     HUNG_UP
         .try_with(|f| f.load(Ordering::SeqCst))
         .unwrap_or(false)
+}
+
+/// Ends when the client of the request this task works for has gone away or cancelled it.
+pub async fn gone() {
+    while !client_gone() {
+        tokio::time::sleep(GONE_POLL).await;
+    }
 }
 
 /// The sink of the request this task is working for, to hand to a task that does part of its work.

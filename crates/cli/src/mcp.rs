@@ -3490,6 +3490,7 @@ impl ServerHandler for Mcp {
             .or_else(|| context.meta.get_progress_token());
         let waits = Waits::of(&request);
         let peer = context.peer.clone();
+        let ct = context.ct.clone();
         let (doing, done) = tokio::sync::watch::channel(String::new());
         let work = crate::client::DOING.scope(doing, async {
             let mrtr = context
@@ -3513,16 +3514,21 @@ impl ServerHandler for Mcp {
                 other => other,
             })
         });
-        let Some(token) = token else {
-            return work.await;
-        };
+        let (cancel, cancelled) = tokio::sync::watch::channel(false);
+        let work = crate::client::CANCEL.scope(cancelled, work);
         tokio::pin!(work);
         let started = tokio::time::Instant::now();
         let mut beat = tokio::time::interval_at(started + FIRST_BEAT, BEAT);
+        let mut stopping = false;
         loop {
             tokio::select! {
                 out = &mut work => return out,
-                _ = beat.tick() => {
+                () = ct.cancelled(), if !stopping => {
+                    stopping = true;
+                    cancel.send_replace(true);
+                }
+                _ = beat.tick(), if !stopping => {
+                    let Some(token) = &token else { continue };
                     let seconds = started.elapsed().as_secs();
                     let mut said = rmcp::model::ProgressNotificationParam::new(token.clone(), seconds as f64)
                         .with_message(waits.message(&done.borrow(), seconds));

@@ -21,6 +21,15 @@ tokio::task_local! {
     pub static DOING: tokio::sync::watch::Sender<String>;
 }
 
+tokio::task_local! {
+    /// Turns true when the MCP client cancels the tool call running in this task. A daemon call then still running is
+    /// told to end with a `cancel` line on its connection, and a daemon call not yet sent is not sent.
+    pub static CANCEL: tokio::sync::watch::Receiver<bool>;
+}
+
+/// The code of a daemon call this client did not send, because its tool call was cancelled first.
+pub const CANCELLED: i32 = -32800;
+
 /// Says what a long call has reached, for whoever set `DOING`. `what` must hold no text a caller gave.
 pub fn doing(what: String) {
     let _ = DOING.try_with(|d| d.send_replace(what));
@@ -286,16 +295,7 @@ impl Client {
         progress: impl FnMut(&str),
     ) -> Result<Value, Failure> {
         params["session"] = Value::String(self.session.clone());
-        let id = self.next;
-        self.next += 1;
-        let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        self.write
-            .write_all(format!("{request}\n").as_bytes())
-            .await
-            .map_err(|e| lost(format!("lost the daemon: {e}")))?;
-        let reply = read_reply(&mut self.read, id, progress)
-            .await
-            .map_err(|e| lost_in(method, e))?;
+        let reply = self.exchange(method, params, progress).await?;
         self.late = late_line(&reply).or(self.late.take());
         Ok(reply)
     }
@@ -350,6 +350,23 @@ impl Client {
     }
 
     async fn call_raw(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
+        self.exchange(method, params, said).await
+    }
+
+    async fn exchange(
+        &mut self,
+        method: &str,
+        params: Value,
+        progress: impl FnMut(&str),
+    ) -> Result<Value, RpcError> {
+        let mut cancel = CANCEL.try_with(Clone::clone).ok();
+        if cancel.as_ref().is_some_and(|c| *c.borrow()) {
+            return Err(RpcError::new(
+                CANCELLED,
+                format!("the tool call was cancelled before `{method}` was sent"),
+                Value::Null,
+            ));
+        }
         let id = self.next;
         self.next += 1;
         let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
@@ -357,9 +374,18 @@ impl Client {
             .write_all(format!("{request}\n").as_bytes())
             .await
             .map_err(|e| lost(format!("lost the daemon: {e}")))?;
-        read_reply(&mut self.read, id, said)
-            .await
-            .map_err(|e| lost_in(method, e))
+        let reply = read_reply(&mut self.read, id, progress);
+        tokio::pin!(reply);
+        if let Some(cancel) = cancel.as_mut() {
+            tokio::select! {
+                got = &mut reply => return got.map_err(|e| lost_in(method, e)),
+                Ok(()) = async { cancel.wait_for(|c| *c).await.map(|_| ()) } => {
+                    let line = json!({"jsonrpc": "2.0", "method": "cancel"});
+                    let _ = self.write.write_all(format!("{line}\n").as_bytes()).await;
+                }
+            }
+        }
+        reply.await.map_err(|e| lost_in(method, e))
     }
 }
 

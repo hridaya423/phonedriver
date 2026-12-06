@@ -124,6 +124,18 @@ impl Actor {
         Error::Interrupted { detail: said }
     }
 
+    /// Whether a call of many steps may send its next one: not after the stop switch (D238), and not once its client
+    /// went away or cancelled the call (D1224). A step already sent runs to its end.
+    pub(super) fn may_go_on(&self) -> Result<(), Error> {
+        self.stops.check(&self.id)?;
+        match crate::daemon::progress::client_gone() {
+            true => Err(Error::Refused {
+                detail: "not run, because the client went away or cancelled the call".into(),
+            }),
+            false => Ok(()),
+        }
+    }
+
     async fn batch_steps(&mut self, s: &mut Session, p: BatchParams) -> Result<BatchResult, Error> {
         let baseline = s.last.clone();
         let mut done = Vec::new();
@@ -144,7 +156,7 @@ impl Actor {
             let step_began = Instant::now();
             self.asked.clear();
             self.owed = None;
-            let result = match (self.stops.check(&self.id), step) {
+            let result = match (self.may_go_on(), step) {
                 (Err(stopped), _) => Err(stopped),
                 (Ok(()), Step::Act(action)) => {
                     let next = p

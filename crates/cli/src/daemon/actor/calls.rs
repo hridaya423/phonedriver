@@ -246,13 +246,28 @@ impl Actor {
         }
         let look = call.shows_what_landed();
         let mut s = self.sessions.remove(&session).unwrap_or_default();
+        let seen = s.last.clone();
         let result = if let Call::Teach(p) = &call {
             self.teach_start(&mut s, &session, p).await
         } else if std::mem::take(&mut s.handed_back) && acts(&call) {
             self.after_hand_back(&mut s).await
+        } else if call.ends_when_its_client_goes() {
+            let what = match call {
+                Call::Wait(_) => "wait",
+                _ => "wait for the command",
+            };
+            tokio::select! {
+                result = self.carry(&mut s, call, display) => result,
+                () = crate::daemon::progress::gone() => Err(Error::Refused {
+                    detail: format!("the client went away, so the {what} ended"),
+                }),
+            }
         } else {
             self.carry(&mut s, call, display).await
         };
+        if crate::daemon::progress::client_gone() {
+            s.last = seen;
+        }
         if matches!(result, Err(Error::NeedsApproval { .. })) {
             s.asked_of = Some(self.agent());
         }

@@ -27,6 +27,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **`set` takes `then`, and `tap` says that it scrolls** (D1216): `set` with `"then": ["Save"]` fills the fields and taps the texts in one call, answered as a numbered batch (`ok 2 steps`, `1. set 4 fields`, `2. tapped @e13 "Create account"`), and a `batch` `set` step takes it too. `tap`'s description says `text (scrolls if off screen)`, since in the 27 benchmark runs 9 of 9 `scroll` calls with `until` were followed by a tap on what they showed, and 6 of 6 `set` calls by a tap on Save. The tool list is 116 characters longer.
 - **The app-scope sentence is in the instructions only when a scope is set** (D1218): 64 characters fewer on every request without `PHONEDRIVER_APP_SCOPE`, and the sentence reads as one thing where it is kept.
 - **Two guarded taps sent in one turn on protocol 2026-07-28: the first is told the prompt was dismissed** (D1219): found, not fixed; a test marks it.
+- **A tool call your MCP client cancels stops, and the agent's next call runs at once** (D1223): Esc in Claude Code (or a client's timeout) used to leave the call running and the agent's next call waiting behind it, up to 300 s for a `wait` on a person. Now a `wait` ends, a `shell` stops waiting for its command, a `batch` or `set` sends no further step, and a call queued or waiting for a person on the live page is not run. A step already sent finishes and is never sent again; the next reply's changes include what the cancelled call did. A held tap is never sent after a cancel, whatever the person answers.
+- **Ctrl-C of `phonedriver batch` or a multi-field `set` stops it before its next step** (D1224), where every remaining step used to go out. Ctrl-C of a `shell` frees the device at once.
+- **A second agent is told `device_busy` at once** (D1225), instead of after the call the holder is running ends.
 
 ## 0.2.0
 

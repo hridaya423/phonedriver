@@ -292,7 +292,7 @@ impl Actor {
         let mut stopped = None;
         let mut orders = Standing::of(&p, false, None)?;
         for (i, f) in fields.iter().enumerate() {
-            let attempt = match self.stops.check(&self.id) {
+            let attempt = match self.may_go_on() {
                 Ok(()) => Box::pin(self.set_field(s, &p, f, called[i].clone())).await,
                 Err(e) => Err(e),
             };

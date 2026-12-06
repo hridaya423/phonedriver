@@ -68,6 +68,13 @@ pub fn parse(line: &str) -> Result<Request, RpcError> {
     })
 }
 
+/// A client's word that it no longer wants the reply to the call running on this connection (decision D1223). It is
+/// a notification: no reply goes back, and one that arrives after the call ended is dropped.
+pub fn is_cancel(line: &str) -> bool {
+    serde_json::from_str::<Value>(line)
+        .is_ok_and(|v| v["method"] == "cancel" && v.get("id").is_none())
+}
+
 pub fn reply(id: &Value, result: Result<Value, RpcError>) -> String {
     let body = match result {
         Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
