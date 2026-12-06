@@ -10336,3 +10336,17 @@ The owner asked whether anything on the live site was inaccurate. Read all 47 li
 Proof: `npm run typecheck` clean, `pnpm build` done, `npm run check`: `problems 0`. In the built pages: home `204x faster than adb` twice and `Take a screenshot35x`, benchmarks title `2.7x fewer tokens, 204x faster than adb`, blog and compare cards `204x`, no `not been rerun` anywhere.
 
 **Not fixed, said to the owner.** The Simulator numbers on the home page and the compare pages are the 0.1.5 run of 17 November; in the unpublished 0.2.0 run simulator-use was faster at a tap and at typing. `teach` is in the binary and on no docs page.
+
+## 2026-12-06: a tap under an open drawer names the drawer (D1195 to D1197, branch v021/nochange)
+
+The audit's reading was right. On a read-only `Pixel_Tablet_API_37` of my own on win-pc (port 5574, `-gpu swangle_indirect`, 6 GB), the released build (ddb7973a) with Google Photos' drawer open answered `tap @e1` and `tap @e6` with `no change after 1421ms` / `1406ms` and the "may have missed" hint. The raw tree (`crates/core/tests/fixtures/android/photos_drawer_tablet.json` and `.png`): the drawer is a 720 by 1,600 px `FrameLayout` drawn after the content with no tap action; the app bar's button and the picture lie wholly inside it; no tappable node is in front of either. A blank full-window leaf at drawing order 2 beside it is skipped as not a thing that takes touches.
+
+**Changed.** `core::nochange::panel_over` (after the tappable-cover test of D222) names a panel in front that holds the target whole and something tappable, when the platform reports a drawing order above the target's branch. Reply: `no change: covered by a panel that holds @e10 "Google Photos", which took the tap`, hint: `press back` usually closes it, or tap what it holds. Wire: `covered` gains `panel: true`. Docs: D1195 to D1197, architecture, reference, protocol, changelog.
+
+**Proof.**
+- Red: `cargo test --locked -p phonedriver-core --lib nochange::` on win-pc, `a_drawer_that_takes_the_touch_without_a_tap_action_covers_what_is_under_it ... FAILED`, `panicked at nochange.rs:332:86: called Option::unwrap() on a None value`. Green after the change: `4 passed; 0 failed`. `cargo test --locked -p phonedriver --lib reply_tests`: `46 passed`.
+- Live, same tablet, fixed build: `tap @e1` and `tap @e6` three times each, 6 of 6 `covered by a panel that holds @e10 "Google Photos"`, `settle_ms` 527 (1,421 before); `press back` then `tap @e6`: `new screen`. The testbed's `nochange` tab, 40 taps (`Dead`, `Glass`, `Canvas`, `Works`, 10 each): no panel named.
+- Task 3 (D1196): not reproduced. `Decrease quantity` at quantity 1, 78 of 78 taps `no change: the app drew the press and nothing after it` (tablet warm 24, tablet after `launch` 24, `emulator-5558` after `launch` 30). The audit's 90% rule would turn a whole-face repaint (the canvas receipt of D223) into `pressed`. Code unchanged.
+- Task 4 (D1197): a covered tap costs 2,026, 2,025, 2,030 ms in the 30 s after `launch` and 527, 526, 521 ms after, 3 rounds. The reason is known only after the settle that waited. Code unchanged.
+
+**Not done.** The 2 s wait still precedes the `covered` reply right after a launch. `Drew` on a dead press was not seen, so its cause is not known. On `emulator-5558` another agent had left `wm size 720x1616` (physical 1080x2424); I did not touch it.

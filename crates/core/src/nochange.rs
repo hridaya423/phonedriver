@@ -18,11 +18,14 @@ pub enum NoChange {
         #[serde(rename = "ref")]
         r#ref: Ref,
     },
-    /// A tappable element drawn in front of the target holds the tap's point.
+    /// A tappable element drawn in front of the target holds the tap's point, or a panel does that holds the target
+    /// whole and something tappable (a navigation drawer declares no tap action itself, decision D1195).
     Covered {
         by: Ref,
         #[serde(skip_serializing_if = "Option::is_none", default)]
         label: Option<String>,
+        #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+        panel: bool,
     },
     /// The frames differ inside the target and nowhere else, and the tree's text did not change.
     Drew {
@@ -52,6 +55,9 @@ impl NoChange {
             NoChange::Drew { r#ref, .. } => Some(format!(
                 "`phonedriver screenshot --unexplained` crops what the snapshot has no text for, `phonedriver screenshot --within @{ref}` that element"
             )),
+            NoChange::Covered { panel: true, .. } => {
+                Some("`phonedriver press back` usually closes it, or tap what it holds".into())
+            }
             _ => None,
         }
     }
@@ -66,12 +72,13 @@ impl NoChange {
                 "no change: it is disabled".into()
             }
             NoChange::Disabled { r#ref } => format!("no change: @{ref} there is disabled"),
-            NoChange::Covered { by, label } => {
+            NoChange::Covered { by, label, panel } => {
                 let label = label
                     .as_deref()
                     .map(|l| format!(" \"{l}\""))
                     .unwrap_or_default();
-                format!("no change: covered by @{by}{label}, which took the tap")
+                let holds = if *panel { "a panel that holds " } else { "" };
+                format!("no change: covered by {holds}@{by}{label}, which took the tap")
             }
             NoChange::Drew { r#ref, area_pt2 } => format!(
                 "no text change, pixels changed in @{ref} ({} pt²)",
@@ -157,6 +164,24 @@ pub fn explain(
         return Some(NoChange::Covered {
             by: by.r#ref,
             label: by.label.clone(),
+            panel: false,
+        });
+    }
+    if let Some(pane) = panel_over(tree, e.bounds, tap.at) {
+        let by = (0..tree.nodes.len())
+            .filter(|&i| line(tree, i).any(|j| j == pane))
+            .filter_map(|i| {
+                let n = &tree.nodes[i];
+                rendered
+                    .elements
+                    .iter()
+                    .find(|c| c.r#ref != e.r#ref && same(c.bounds, n.bounds) && c.label == n.label)
+            })
+            .next()?;
+        return Some(NoChange::Covered {
+            by: by.r#ref,
+            label: by.label.clone(),
+            panel: true,
         });
     }
     let d = drawn(e.bounds)?;
@@ -253,17 +278,74 @@ fn covered(tree: &RawTree, target: Rect, at: Point) -> Option<Rect> {
         .max()?
         .last()?
         .1;
-    let line = |i: usize| std::iter::successors(Some(i), |&j| tree.nodes[j].parent);
-    let on_target = |i: usize| line(i).any(|j| same(tree.nodes[j].bounds, target));
+    let on_target = |i: usize| line(tree, i).any(|j| same(tree.nodes[j].bounds, target));
     let holds_target = |i: usize| {
         (0..tree.nodes.len())
             .filter(|&j| same(tree.nodes[j].bounds, target))
-            .any(|j| line(j).any(|k| k == i))
+            .any(|j| line(tree, j).any(|k| k == i))
     };
     if on_target(hit) || holds_target(hit) {
         return None;
     }
     Some(tree.nodes[hit].bounds)
+}
+
+/// Node `i` and the nodes above it.
+fn line(tree: &RawTree, i: usize) -> impl Iterator<Item = usize> + '_ {
+    std::iter::successors(Some(i), |&j| tree.nodes[j].parent)
+}
+
+/// The panel drawn over the target where a touch at `at` lands, though it declares no tap action: the frontmost
+/// node with something to show at the point is in the target's own window but not on the target's line, the child of
+/// the two lines' common ancestor that holds it is a panel that holds the target whole and has an enabled tappable
+/// node inside it, and the platform reports that panel drawn after the branch the target is on. A navigation
+/// drawer is that (Google Photos on a tablet: it holds the app bar's button and the pictures, and takes the
+/// touch). A node with no label, no action and nothing inside it, such as the blank frame that lies over the whole
+/// window in front of that drawer, is not a thing that takes a touch and is skipped. `None` where the platform
+/// reports no drawing order.
+fn panel_over(tree: &RawTree, target: Rect, at: Point) -> Option<usize> {
+    let shows = |i: usize| {
+        let n = &tree.nodes[i];
+        n.flags.contains(NodeFlags::VISIBLE_TO_USER)
+            && n.bounds.area() > 0.0
+            && holds(n.bounds, at)
+            && (n.label.is_some() || !n.actions.is_empty() || tree.children(i).next().is_some())
+    };
+    let hit = (0..tree.nodes.len())
+        .filter(|&i| shows(i))
+        .map(|i| tree.drawn(i))
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .max()?
+        .last()?
+        .1;
+    let marks: Vec<usize> = (0..tree.nodes.len())
+        .filter(|&j| same(tree.nodes[j].bounds, target))
+        .collect();
+    let above: std::collections::HashSet<usize> =
+        marks.iter().flat_map(|&j| line(tree, j)).collect();
+    if line(tree, hit).any(|j| marks.contains(&j)) || above.contains(&hit) {
+        return None;
+    }
+    let pane = line(tree, hit).take_while(|j| !above.contains(j)).last()?;
+    let p = &tree.nodes[pane];
+    let joint = p.parent?;
+    let branch = line(tree, *marks.first()?).find(|&j| tree.nodes[j].parent == Some(joint))?;
+    let after = p
+        .drawing
+        .is_some_and(|d| d > 0 && tree.nodes[branch].drawing.is_some_and(|b| d > b));
+    let whole = target.x >= p.bounds.x - 1.0
+        && target.y >= p.bounds.y - 1.0
+        && target.x + target.w <= p.bounds.x + p.bounds.w + 1.0
+        && target.y + target.h <= p.bounds.y + p.bounds.h + 1.0;
+    let takes = (0..tree.nodes.len()).any(|i| {
+        let n = &tree.nodes[i];
+        n.flags
+            .contains(NodeFlags::VISIBLE_TO_USER | NodeFlags::ENABLED)
+            && n.actions.contains(Actions::TAP)
+            && line(tree, i).any(|j| j == pane)
+    });
+    (after && whole && takes && p.window == tree.nodes[branch].window).then_some(pane)
 }
 
 #[cfg(test)]
@@ -285,5 +367,110 @@ mod tests {
         );
         assert_eq!(NoChange::Pressed.hint(), None);
         assert_eq!(NoChange::Disabled { r#ref: Ref(5) }.hint(), None);
+    }
+
+    const DRAWER: &str = include_str!("../tests/fixtures/android/photos_drawer_tablet.json");
+
+    fn screen(json: &str) -> (RawTree, Rendered) {
+        let density = serde_json::from_str::<serde_json::Value>(json).unwrap()["density"]
+            .as_f64()
+            .unwrap() as f32;
+        let tree = RawTree::from_android_json(json, crate::geometry::Scale { density }).unwrap();
+        let nodes = crate::prune::prune(&tree);
+        let refs = crate::refs::RefTable::default().assign(&tree, &nodes);
+        let rendered = Rendered::build(nodes, &refs, crate::render::Header::default());
+        (tree, rendered)
+    }
+
+    fn element<'a>(r: &'a Rendered, label: &str) -> &'a crate::element::Element {
+        r.elements
+            .iter()
+            .find(|e| e.label.as_deref() == Some(label))
+            .unwrap()
+    }
+
+    fn dead_tap(tree: &RawTree, rendered: &Rendered, target: Ref) -> Option<NoChange> {
+        let at = rendered.elements[rendered.index_of(target).unwrap()]
+            .bounds
+            .center();
+        let tap = Tap {
+            at,
+            target: Some(target),
+            reply: Reply::Unchanged,
+        };
+        explain(&tap, rendered, tree, |_| None)
+    }
+
+    /// Google Photos on the tablet emulator, navigation drawer open: the app bar's button and the picture are listed
+    /// and sit under a panel that takes the touch and declares no tap action (`photos_drawer_tablet.json`).
+    #[test]
+    fn a_drawer_that_takes_the_touch_without_a_tap_action_covers_what_is_under_it() {
+        let (tree, rendered) = screen(DRAWER);
+        for under in [
+            "Hide Navigation Drawer",
+            "Photo taken on Dec 6, 2026 12:08 PM",
+        ] {
+            let reason = dead_tap(&tree, &rendered, element(&rendered, under).r#ref).unwrap();
+            assert_eq!(
+                reason.words("ok tapped"),
+                "no change: covered by a panel that holds @e10 \"Google Photos\", which took the tap",
+                "{under}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tap_inside_the_drawer_is_not_covered_by_it() {
+        let (tree, rendered) = screen(DRAWER);
+        for inside in ["Trash", "PhotoScan"] {
+            let at = rendered
+                .elements
+                .iter()
+                .rfind(|e| e.label.as_deref() == Some(inside))
+                .unwrap()
+                .r#ref;
+            assert_eq!(dead_tap(&tree, &rendered, at), None, "{inside}");
+        }
+        let rail = element(&rendered, "Trash").r#ref;
+        assert!(dead_tap(&tree, &rendered, rail).is_some());
+    }
+
+    /// The control of D222: ordinary screens, every element that takes a tap, no panel named.
+    #[test]
+    fn no_tap_on_an_ordinary_screen_is_covered_by_a_panel() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/android");
+        let mut taps = 0;
+        for file in std::fs::read_dir(dir).unwrap() {
+            let path = file.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            if path.extension().is_none_or(|e| e != "json")
+                || name == "photos_drawer_tablet.json"
+                || name.contains("dialog")
+            {
+                continue;
+            }
+            let json = std::fs::read_to_string(&path).unwrap();
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&json) else {
+                continue;
+            };
+            if value.get("density").is_none() || !json.contains("\"z\":") {
+                continue;
+            }
+            let (tree, rendered) = screen(&json);
+            for e in rendered
+                .elements
+                .iter()
+                .filter(|e| e.actions.contains(Actions::TAP))
+            {
+                taps += 1;
+                let named = dead_tap(&tree, &rendered, e.r#ref);
+                assert!(
+                    !matches!(&named, Some(n) if n.words("").contains("a panel")),
+                    "{name} {:?}: {named:?}",
+                    e.label
+                );
+            }
+        }
+        assert!(taps > 100, "{taps}");
     }
 }

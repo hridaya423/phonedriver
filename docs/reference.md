@@ -1354,6 +1354,9 @@ $ phonedriver tap 180,230
 ok tapped at 180,230 · no change: @e9 there is disabled
 $ phonedriver tap 180,330
 ok tapped at 180,330 · no change: covered by @e11 "Cookie notice", which took the tap
+$ phonedriver tap @e1
+ok tapped @e1 "Hide Navigation Drawer" · no change: covered by a panel that holds @e10 "Google Photos", which took the tap
+hint: `phonedriver press back` usually closes it, or tap what it holds
 $ phonedriver tap "Canvas"
 ok tapped @e14 "Canvas" · no text change, pixels changed in @e14 (3,136 pt²)
 hint: `phonedriver screenshot --unexplained` crops what the snapshot has no text for, `phonedriver screenshot --within @e14` that element
@@ -1361,7 +1364,7 @@ $ phonedriver tap "Dead"
 ok tapped @e8 "Dead" · no change: the app drew the press and did nothing more
 ```
 
-Each reason is one fact: the element says it is disabled; a tappable element drawn in front of it holds the tap's point (Android's drawing order; an overlay that takes no taps lets the tap through and is not named); the pixels inside the element differ from before the tap and nothing else on the screen moved, which is a receipt that a canvas, a map or a toggle drawn without text took the tap; the element drew its press and went back, with nothing else moved; the system says the app is not responding. When none can be shown, the reply and its hint are the ones from before. A tap on a disabled element by its label or ref is still refused before it is sent. With `--json` the reason is `nochange`. All five ran on the Android emulator; on iOS only the press was seen, on a Simulator, and `covered` is never said, since iOS gives no drawing order. Decisions D222 and D223.
+Each reason is one fact: the element says it is disabled; a tappable element drawn in front of it holds the tap's point (Android's drawing order; an overlay that takes no taps lets the tap through and is not named, but a panel that holds the target whole and something tappable, such as an open navigation drawer, is, D1195); the pixels inside the element differ from before the tap and nothing else on the screen moved, which is a receipt that a canvas, a map or a toggle drawn without text took the tap; the element drew its press and went back, with nothing else moved; the system says the app is not responding. When none can be shown, the reply and its hint are the ones from before. A tap on a disabled element by its label or ref is still refused before it is sent. With `--json` the reason is `nochange`. All five ran on the Android emulator; on iOS only the press was seen, on a Simulator, and `covered` is never said, since iOS gives no drawing order. Decisions D222 and D223.
 
 A tap that drew only its press, or nothing at all on a button or other control, does not answer at once: a sheet can come a moment later, so it watches the screen about 1.3 s from the tap in all (1 s after a press that went quiet), and a change in that time is in the reply. A sheet that arrives in that time is read once the tree has held still for 400 ms, though one that pauses longer than that while it rises can still be listed with its title and no button (proven on a fake only); past 1.5 s the reply says `still animating` (D361). A change drawn only inside the control, with no element changed, is its press however late its frames come, and the reply says `no change` with `pressed` (D296). `no change after N ms` then counts the time watched. A tap on blank space answers after 0.5 s. This holds on a Simulator (D246, D258) and on the Android emulator (D296); a sheet that comes later than that is not in the reply.
 

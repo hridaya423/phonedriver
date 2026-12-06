@@ -2,6 +2,10 @@
 
 Every release of phonedriver, newest first. Binaries and checksums for each version are on [GitHub Releases](https://github.com/hridaya423/phonedriver/releases).
 
+## Unreleased
+
+- **A tap under an open navigation drawer says so** (D1195): on a tablet emulator, Google Photos with its drawer open answered `no change after 2033ms` and the "may have missed" hint to a tap on the app bar's button or on a picture, and the model took four screenshots and a Back press to find out. The reply now says `no change: covered by a panel that holds @e10 "Google Photos", which took the tap`, with a hint to press back, in 530 ms where it took 1,420 (2,030 right after a launch). The panel is named only where the platform reports drawing order and the panel holds the target whole and something tappable. Two parked results (D1196, D1197): the press of a dead button is worded the same on 78 of 78 taps in a run on an emulator, and the 2 s wait after a launch is left as it is.
+
 ## 0.2.0
 
 Released 5 December 2026.
