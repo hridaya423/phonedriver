@@ -665,7 +665,7 @@ export default function Home() {
                 <div className="ln-s" data-lane={l.id} data-steps={JSON.stringify(l.steps)} style={{ "--n": i } as React.CSSProperties} key={l.id}>
                   <p className="ln-id">{l.app}</p>
                   <div className="ln-shot">
-                    <video src={l.src} poster={l.poster} width={320} height={718} muted playsInline preload="metadata" aria-label={`A recording of agent ${l.id}'s hidden screen, in ${l.app}`} />
+                    <video src={l.src} poster={l.poster} width={320} height={718} muted playsInline preload="none" aria-label={`A recording of agent ${l.id}'s hidden screen, in ${l.app}`} />
                     <i className="ln-tap" aria-hidden="true" />
                   </div>
                   <p className="ln-now">{l.steps[l.steps.length - 1].cmd}</p>
@@ -737,7 +737,7 @@ export default function Home() {
               </figure>
               <div className="rp-phone">
                 {replay.passes.map((p, i) => (
-                  <video key={p.src} src={p.src} poster={p.poster} width={360} height={808} muted playsInline preload="metadata" data-run={i} data-on={i === 2 ? "" : undefined} aria-label={`A recording of the phone: ${RUNS[i][0]}`} />
+                  <video key={p.src} src={p.src} poster={p.poster} width={360} height={808} muted playsInline preload="none" data-run={i} data-on={i === 2 ? "" : undefined} aria-label={`A recording of the phone: ${RUNS[i][0]}`} />
                 ))}
                 <i className="ln-tap" aria-hidden="true" />
                 <i className="rp-box" aria-hidden="true" style={{ left: `${replay.box[0] * 100}%`, top: `${replay.box[1] * 100}%`, width: `${replay.box[2] * 100}%`, height: `${replay.box[3] * 100}%` }} />
@@ -825,7 +825,7 @@ export default function Home() {
               <div className="tr-n tr-phone">
                 <h3>Phone helper</h3>
                 <div className="tr-shot">
-                  <video src={replay.passes[0].src} poster={replay.passes[0].poster} width={360} height={808} muted playsInline preload="metadata" aria-label="A recording of the phone taking the tap" />
+                  <video src={replay.passes[0].src} poster={replay.passes[0].poster} width={360} height={808} muted playsInline preload="none" aria-label="A recording of the phone taking the tap" />
                   <i className="ln-tap" aria-hidden="true" />
                 </div>
                 <p className="tr-d">Nothing to install: it goes over adb on Android, and Xcode builds a small runner for iOS.</p>

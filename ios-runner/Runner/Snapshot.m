@@ -128,7 +128,8 @@ static void PUFlatten(id<XCElementSnapshot> s, NSInteger parent, NSInteger level
     if (hint) n[@"hint"] = hint;
 
     NSMutableString *flags = [NSMutableString string];
-    BOOL unplaced = f.origin.x == 0 && f.origin.y == 0 && f.size.width < screen.size.width * 0.9;
+    BOOL unplaced = f.origin.x == 0 && f.origin.y == 0 && f.size.width < screen.size.width * 0.9
+        && f.size.height < screen.size.height * 0.5;
     if (!unplaced && !CGRectIsEmpty(CGRectIntersection(f, screen))) [flags appendString:@"vV"];
     if (s.enabled) [flags appendString:@"e"];
     if (s.selected) [flags appendString:@"s"];

@@ -70,7 +70,7 @@ The first run downloads one binary for your machine (macOS, Linux or Windows) an
 
 ### Plugins
 
-The plugin bundles the MCP server and the [skill](SKILL.md) that teaches your agent how to use it. Use the plugin or the MCP setup, not both, or the tools are listed twice. `start` and `init` leave a Claude Code or Cursor that has the plugin without the server, and say so (Codex names both `phonedriver`, so it has one either way).
+The plugin bundles the MCP server and the [skill](SKILL.md) that teaches your agent how to use it. Use the plugin or the MCP setup, not both, or the tools are listed twice. `start` and `init` leave a Claude Code or Cursor that has the plugin without the server, and say so (Codex names both `phonedriver`, so it has one either way). If you ran `start` before installing the plugin, remove the server it added: `claude mcp remove --scope user phonedriver`, or the `phonedriver` entry in `~/.cursor/mcp.json`. `start` and `init` warn when an agent has both.
 
 **Claude Code**
 

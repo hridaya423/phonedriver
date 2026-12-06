@@ -10466,3 +10466,76 @@ Reproduced first: a three-character card code typed with `secret`, left by a per
 Commands (win-pc): before, `cargo test --locked -p phonedriver --test all -- a_three_character secret_property::a_secret_reaches`: 4 failed (`the snapshot after holds the code`, `a later reply holds the code: snapshot`, `the hand-back error holds the code`, `step 1 (a remark): the reply holds the secret Ʒ`). After: `secret_property:: why:: human:: watch:: a_three_character` 58 passed; `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed; `--lib secrets` 10 passed; survey `0 kinds of leak`. Live on emulator-5558: a three-character secret typed into the testbed's plain field read back as `@e32 textbox "•••" focused`, `ok "plain" = "•••"`, `"value":"•••"`; the testbed log had the text event; 0 files under the home held it.
 
 **Not done.** A short secret inside other text after its own reply still shows (a label `code 7Qz sent`); a whole label equal to one is masked for the daemon's life.
+
+## 2026-12-06: D1211's three review defects (D1214)
+
+`init.rs`: `claude_plugin_scope` replaces `claude_has_plugin`, the new outcome `Both` is printed by `init` and `start`, and `--skill` skips an agent with the plugin. Tests: `crates/cli/tests/init.rs`, six new. Red (Mac mini, `init::`): `22 passed; 6 failed`. Green: `28 passed; 0 failed`. Clippy `-D warnings` on the mini clean; `cargo fmt --all --check` clean. Live results are in D1214. Only the `init::` tests were run, as asked.
+
+**Not done.** A server added at project scope is not looked for; the Cursor marketplace route is still unseen.
+
+## 2026-12-06: a panel is named only among its own children (D1198, branch v021/nochange)
+
+A second reader's counter-example held: a full-window wrapper with only a corner button, drawn over the content, was named as a cover for a dead tap on a button under it, with a hint to press back. Red: `a_wrapper_over_the_whole_window_that_holds_only_a_corner_button_is_not_a_panel` and `a_node_that_only_shares_the_targets_frame_does_not_hide_a_cover` failed on `fd860598` (`cargo test --locked -p phonedriver-core --lib nochange::` on win-pc, 5 passed 2 failed). Changed in `core::nochange::panel_over`: the touch must lie in the extent of the panel's own descendants, a panel with the window's bounds is not named, and the target is the nodes of its frame that take a tap, the panel drawn above every branch they are on. Green: `7 passed; 0 failed`, including the Photos fixture (hamburger and picture), a side panel built in a test and the control over every stored screen with a drawing order. D1195's saving is corrected in its text and in D1198: at most 6 calls and about 2 s a run, not 9 and 4 s. Not done: a wide row whose centre is under a drawer but whose end sticks out keeps the generic hint (D1198); no live run.
+
+## 2026-12-06: batch replies say why, read the screen, and say when nothing ran (audit fixes D1188 to D1192)
+
+Branch `v021/batch`, from `ddb7973a`. Built and tested on win-pc only (`pdv2`); live checks on `emulator-5558` (API 37) with the testbed's sign-up tab.
+
+- **D1188, a batch step that changed nothing says why.** `StepResult` carries the step's `NoChange` and `show_batch` prints it on the step's line with `NoChange::words` and its hint, as `show_action` does for a tap. Red: `--test all nochange::a_batch_step_that_changed_nothing_says_why_as_a_tap_does` failed `left: Null, right: "covered"`; `commands::reply_tests::a_batch_step_that_changed_nothing_says_why_on_its_line_in_a_tap_s_words` printed bare lines. Green: both pass. Live: `3. tapped @e13 "Create account" · no change: the app drew the press and nothing after it`, testbed log `{"ev":"signup_tap","n":6,"accepted":false,"ignored":true}`.
+- **D1189, `no element changed` after a tap names both readings.** One hint (`show::REDRAWN`) on a tap or long press that drew but changed no listed element, alone and as a batch's last action. Red: `commands::reply_tests::a_tap_that_drew_but_changed_no_listed_element_names_both_readings_alone_and_in_a_batch` got `ok tapped @e1 · no element changed` bare. Green: passes; `--lib reply_tests` 49 passed. Live: `ok 3 steps · no element changed` plus the hint, testbed log `"error":"Password must be at least 8 characters"`.
+- **D1190, a batch can end with the screen.** A `{"tool": "snapshot", "find"?}` step reads the screen where it stands into the batch's reply (`Step::Look`, `Actor::look`); the CLI takes `snapshot` and `find TEXT` step lines; the trace keeps a step's `find` as its length. Red: `daemon::a_snapshot_step_reads_the_screen_where_it_stands_and_the_batch_keeps_its_actions_words` (`the action snapshot is unknown to this daemon`), `mcp::a_snapshot_step_puts_what_a_following_snapshot_would_show_in_the_batch_reply` (`snapshot cannot be a step`), `mcp::text_typed_in_a_batch_stays_out_of_the_trace` (`traces/....jsonl holds "battery staple"`). Green: all pass. Gate, live: three p21 qa-signup batch-then-snapshot pairs (#5/#6, #11/#12, #34/#35) sent as one batch each; each read under its step equalled the `snapshot` that followed (lines quoted in D1190). Guard: `PROPTEST_CASES=60 --test all -- guard_property:: guard::` 126 passed; break B1 failed 12 of 17.
+- **D1191, a batch refused before it ran says so.** `wire::refused_step` ends the refusal with `; no step ran` in the daemon, MCP and CLI; `batch` names `screen + text` for a text assert and points `expect` at `launch`. Red: `daemon::a_batch_refused_before_it_ran_says_no_step_ran` and `mcp::a_batch_refused_before_it_ran_says_no_step_ran`. Green: both pass, `mcp::` 133 passed. Tool list 6,636 to 6,581 characters (6,631 with D1190's step); `batch` allowed 340 in the per-tool test.
+- **D1192, a failed batch step that shows the screen points at it.** The hint says `Use what the screen above shows.` where it said to run `snapshot` under a reply that held the screen. Red: `commands::reply_tests::a_failed_batch_step_that_shows_the_screen_points_at_it_not_at_a_snapshot`. Green: passes.
+
+## 2026-12-06: a parent that names itself or a later node is no parent (D1240, branch v021/iosrunner)
+
+D1206 left it open and the audit's second pass did not name it; reproduced here first.
+
+- Red, Mac mini, `cargo test --locked -p phonedriver-ios --lib -- map::tests::a_parent`: `tidy did not return in 5 s: Timeout`.
+- Green, same command and `map::` as a whole: `test result: ok. 47 passed; 0 failed`.
+
+**Not done.** The whole `phonedriver-ios` run, clippy and fmt come at the end of the branch.
+
+## 2026-12-06: a frame at the corner as tall as the screen is on screen (U8, D1237)
+
+The audit's second pass read this and ran nothing. It reproduces on the iPad, not as it says on Settings.
+
+- Found: iPad Air 11-inch Simulator, iOS 26.5, Contacts, simio's raw tree: `CollectionView [0, 0, 410, 1180]`, `a [205, 590]`; `snapshot` lacked its list. Settings' sidebar is `[10, 32, 320, 1138]` (inset): the audit's example is wrong. The original case (12 fields at `[0, 0, 177.33, 28]` and so on in Contacts' edit form on iPhone) read the same way and has a different height.
+- Red, Mac mini, `cargo test --locked -p phonedriver-ios --lib -- simtree::tests::a_list`: `the list at the corner: eS`. Green: `simtree::` 29 passed.
+- Live, iPad with 150 contacts: before (released rule) one `list` in `snapshot`; after, `@e7 list "8 pages" scrollable↓` too, and `scroll down --within @e7` scrolled it (screenshot looked at). iPhone, edit form: `scroll down --until "Delete Contact"` still scrolls to the row.
+
+**Not done.** `Runner/Snapshot.m` has the same change and was not run (needs a signed runner). A small element really at `0,0` is still treated as undrawn.
+
+## 2026-12-06: simio answers one odd value or request instead of ending (U5, D1238, D1239)
+
+- Reproduced with a macOS harness around the released `simio.m` (`ios-runner/tests/test_simio.py`, new): a `CGRectNull` frame and a NaN end the process (`Invalid number value (infinite) in JSON write`, exit 134, 0 bytes); a cut emoji writes an empty line. On an iPhone 17 Simulator the released helper dies on `{"op":"touch","path":[7]}` (`exit -6`, no reply). No screen was found that produces the values.
+- Fix: `PUJSON` in `Runner/Json.m` (the runner's surrogate repair plus non-finite numbers), compiled into the helper from `simio.rs` (`Json.m`, `Json.h` written beside `simio.m`); `PUAnswer` wraps the dispatch.
+- Green: `python3 ios-runner/tests/test_simio.py -v`: 5 tests ok; `test_server.py`: 10 ok; `cargo test -p phonedriver-ios --lib -- simio::`: 12 passed. Live helper of this branch on the Simulator: the bad touch answers `{"error":"the helper could not answer this request (NSInvalidArgumentException)","id":1,"ok":false}`, then `front`, `keys` with `"keys":"abc"` (`keys is not a list`) and `front` are answered by the same process.
+
+**Not done.** The helper's attributes are not narrowed (U6, its own entry).
+
+## 2026-12-06: the probes ask for the attributes they read (U6, D1241)
+
+- Measured once, as the brief asks: mini load 3.1 to 3.9 (one foreign process at 100% CPU, so not an empty machine), iPad Simulator, 20 runs per probe in two alternated blocks, medians of 40: `status_bar` 124.81 to 94.60 ms, `set_value` 14.44 to 1.98 ms, `banner` 2.32 to 1.59 ms, `hit` 1.32 to 1.07 ms, `tree` unchanged. Replies identical.
+- Changed `status_bar` and `set_value` only (past the bar of 20% or 5 ms); `banner` and `hit` are left. Live: `set_value` took `bb` on Contacts' search field with the narrowed helper, `status_bar` `{"bottom":24.5,"items":4}` as before.
+
+**Not done.** The walk's `@6` on every node and `PUFillBar`'s duplicate read are not measured. `set_value` into a secure field was not run on the narrowed helper.
+
+
+
+**Not done.** A first screenshot run of the new build showed no lettering on the footer; 48 later loads over four pages in both motion settings (`stress.py`) and a repeat run all showed it, and I could not reproduce the empty one.
+
+## 2026-12-06: the nine videos below the fold stop loading with the page (D1245, branch v021/site)
+
+From U10. The finding held: on the production build, headless Chrome, a range-capable server, cache off, 4 s after load, `/` fetched 12 `.mp4` files (the hero's `run.mp4` plus 11 requests for the nine lower ones) and 59 requests in all; after the change 1 `.mp4` (the hero) and 48 requests; phone width 51 to 40; reduced motion 61 to 49.
+
+- **Not a one-line fix.** Setting `preload="none"` alone changed what a visitor with reduced motion sees: the engines seek each video to its last frame only if it has metadata at mount, so the lanes showed `currentTime` 0.35 s instead of 11.95 s. Each engine now repaints on `loadedmetadata` after `warm()`. Checked on both builds at desktop and phone width with reduced motion on and off: each video's `currentTime` after scrolling to it matches the old build (11.95, 12.15, 11.9, 11.95, 12.1, 0, 0, 6.69, 3.13 s with reduced motion), and the screenshots are pixel-identical with reduced motion on desktop (the three phone-width differences are a 4-pixel strip of the next section's dots at the bottom edge). With motion on, the videos play and the paired screenshots match by eye.
+- **Test server.** Python's `http.server` ignores `Range` and reset the aborted requests, which left some videos with `MEDIA_ERR_SRC_NOT_SUPPORTED`; I measured against a small Node server that answers ranges (`serve.mjs` in the scratchpad), as a CDN does.
+
+**Not done.** The hero's `preload="auto"` (2.7 MB) stays: cutting it changes when the hero starts. `warm()`'s `load()` after setting `preload` aborts and repeats each request in Chrome; left as written.
+
+## 2026-12-06: the blog's guard playground agrees with the guard (D1246, branch v021/site)
+
+From U7. All nine differences held. The playground's old `guard-rules.ts` against 150 labels with the guard's answers (`crates/cli/src/daemon/guard/cases.json`, written by `PD_WRITE_GUARD_CASES=1 cargo test --locked -p phonedriver --lib the_site_playground` on win-pc): 27 differ, among them `Pay 50 kr`, `Buy for ₺250`, `Pay 19.99`, `Check out $24.00`, `Tap to pay $12.00`, a 13-word label opened by `Pay $12.00`, `Pay $12.00 for order #4821`, `Delete Contact`, `Ｐａｙ` and `P​ay now` (all held by `guard.rs`, none by the old port). After the port: 0 of 150, `npm run check` `problems 0`, and the Rust test passes without the variable. In the browser, "Pay 50 kr" in the playground now shows `Held.` (it showed `Tapped.`), and the default label's panel is pixel-identical before and after.
+
+**Not done.** The caption's "all 277 labels of the guard's eleven-language test" is not what the check covers; I did not touch the copy. The Rust side lives in `guard.rs` (one `mod parity;` line under `cfg(test)`) and `guard/parity.rs`; the batch `safety` also edits `guard.rs`.

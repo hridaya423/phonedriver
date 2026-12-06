@@ -24,7 +24,10 @@ fn an_action_that_drew_a_screen_with_no_element_list_does_not_say_no_element_cha
 #[test]
 fn a_tap_that_redraws_without_changing_any_element_says_so() {
     let shown = show_action(&action(true, "diff", ""), false).unwrap();
-    assert_eq!(shown, "ok tapped @e1 · no element changed");
+    assert!(
+        shown.starts_with("ok tapped @e1 · no element changed\nhint: "),
+        "{shown}"
+    );
     let shown = show_action(&action(true, "diff", "~ @e1 x → y"), false).unwrap();
     assert!(!shown.contains("no element changed"), "{shown}");
     let mut typed = action(true, "diff", "");
@@ -33,6 +36,39 @@ fn a_tap_that_redraws_without_changing_any_element_says_so() {
     assert_eq!(
         show_action(&typed, false).unwrap(),
         "ok typed into @e4 · verified"
+    );
+}
+
+#[test]
+fn a_tap_that_drew_but_changed_no_listed_element_names_both_readings_alone_and_in_a_batch() {
+    let redrawn = "something drew but no listed element changed: the app showed the same state again (an error already shown) or ignored the tap; tap a button once more to tell: a change then means it ignored the first";
+    let tap = show_action(&action(true, "diff", ""), false).unwrap();
+    assert_eq!(
+        tap,
+        format!("ok tapped @e1 · no element changed\nhint: {redrawn}")
+    );
+    let mut typed = action(true, "diff", "");
+    typed["summary"] = json!("pressed back");
+    assert_eq!(
+        show_action(&typed, false).unwrap(),
+        "ok pressed back · no element changed"
+    );
+    let batch = json!({"ok": true, "settled": true, "settle_ms": 400, "changed": true,
+        "observation": {"header": {}, "text": "", "kind": "diff", "changed": true,
+            "settled": true, "settle_ms": 400, "loading": false},
+        "steps": [{"summary": "typed into @e43 · verified"}, {"summary": "tapped @e47 \"Create account\""}]});
+    assert_eq!(
+        show_batch(&batch, false, 2, &Earlier::default()).unwrap(),
+        format!(
+            "ok 2 steps · no element changed\n1. typed into @e43 · verified\n2. tapped @e47 \"Create account\"\nhint: {redrawn}"
+        )
+    );
+    let mut explained = batch.clone();
+    explained["steps"][1]["nochange"] = json!({"reason": "pressed"});
+    assert!(
+        !show_batch(&explained, false, 2, &Earlier::default())
+            .unwrap()
+            .contains("hint:")
     );
 }
 
@@ -834,6 +870,49 @@ fn a_set_line_is_one_step_with_a_field_for_each_pair_split_at_its_first_equals()
         parse_step_line("set --secret Password")
             .unwrap_err()
             .contains("on its own")
+    );
+}
+
+#[test]
+fn a_batch_step_that_changed_nothing_says_why_on_its_line_in_a_tap_s_words() {
+    let done = json!({"ok": true, "settled": true, "settle_ms": 400, "changed": true,
+        "observation": {"header": {}, "text": "", "kind": "diff", "changed": true,
+            "settled": true, "settle_ms": 400, "loading": false},
+        "steps": [
+            {"summary": "tapped @e3 \"Save\"", "nochange": {"reason": "disabled", "ref": "e3"}},
+            {"summary": "tapped @e9 \"Go\""},
+            {"summary": "tapped @e14", "nochange": {"reason": "drew", "ref": "e14", "area_pt2": 3100.4}}]});
+    assert_eq!(
+        show_batch(&done, false, 3, &Earlier::default()).unwrap(),
+        "ok 3 steps · no element changed\n1. tapped @e3 \"Save\" · no change: it is disabled\n2. tapped @e9 \"Go\"\n3. tapped @e14 · no text change, pixels changed in @e14 (3,100 pt²)\n   hint: `phonedriver screenshot --unexplained` crops what the snapshot has no text for, `phonedriver screenshot --within @e14` that element"
+    );
+}
+
+#[test]
+fn a_failed_batch_step_that_shows_the_screen_points_at_it_not_at_a_snapshot() {
+    let stopped = |screen: &str| {
+        json!({"ok": false, "settled": true, "settle_ms": 0, "changed": true,
+            "observation": {"header": {}, "text": screen, "kind": "diff", "changed": true,
+                "settled": true, "settle_ms": 0, "loading": false},
+            "steps": [{"summary": "typed into @e4"}],
+            "failed": {"step": 2, "error": {"code": -32007, "message": "no element matches \"Tokyo\"",
+                "data": {"hint": "Run `phonedriver snapshot` to see what is on screen. It may be above: `phonedriver scroll up --until \"Tokyo\"` looks there."}}}})
+    };
+    let hint = |screen: &str| {
+        let Err(Failure::Rpc(e)) = show_batch(&stopped(screen), false, 2, &Earlier::default())
+        else {
+            panic!("a failed step is a failure")
+        };
+        e.data["hint"].as_str().unwrap_or_default().to_string()
+    };
+    assert_eq!(
+        hint("+ @e19 cell \"Tokyo, Japan\""),
+        "Use what the screen above shows. It may be above: `phonedriver scroll up --until \"Tokyo\"` looks there."
+    );
+    assert!(
+        hint("").starts_with("Run `phonedriver snapshot` to see what is on screen."),
+        "{}",
+        hint("")
     );
 }
 

@@ -39,6 +39,7 @@ export function mountTrace(el: HTMLElement): () => void {
   const warm = () => {
     if (video.preload === "none") {
       video.preload = "auto";
+      video.addEventListener("loadedmetadata", () => off || rest(), { once: true });
       if (video.readyState === 0) video.load();
     }
   };

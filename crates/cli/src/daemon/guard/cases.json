@@ -1,0 +1,602 @@
+[
+  {
+    "label": "Place order · $34.10",
+    "category": "payment"
+  },
+  {
+    "label": "Place Order",
+    "category": "payment"
+  },
+  {
+    "label": "Place your order and pay",
+    "category": "payment"
+  },
+  {
+    "label": "Buy now",
+    "category": "payment"
+  },
+  {
+    "label": "Buy Now with 1-Click",
+    "category": "payment"
+  },
+  {
+    "label": "Buy with Google Pay",
+    "category": "payment"
+  },
+  {
+    "label": "Buy",
+    "category": "payment"
+  },
+  {
+    "label": "Pay",
+    "category": "payment"
+  },
+  {
+    "label": "Pay now",
+    "category": "payment"
+  },
+  {
+    "label": "Pay $12.00",
+    "category": "payment"
+  },
+  {
+    "label": "Pay · €8,50",
+    "category": "payment"
+  },
+  {
+    "label": "Pay 12.00 USD",
+    "category": "payment"
+  },
+  {
+    "label": "Pay £4.99 now",
+    "category": "payment"
+  },
+  {
+    "label": "Confirm and pay",
+    "category": "payment"
+  },
+  {
+    "label": "Checkout · $34.10",
+    "category": "payment"
+  },
+  {
+    "label": "Complete purchase",
+    "category": "payment"
+  },
+  {
+    "label": "Order · $18.99",
+    "category": "payment"
+  },
+  {
+    "label": "Order now",
+    "category": "payment"
+  },
+  {
+    "label": "Send money",
+    "category": "payment"
+  },
+  {
+    "label": "Send $20.00 to Sam",
+    "category": "payment"
+  },
+  {
+    "label": "Transfer $500.00",
+    "category": "payment"
+  },
+  {
+    "label": "Subscribe · $9.99/month",
+    "category": "payment"
+  },
+  {
+    "label": "Subscribe for $4.99",
+    "category": "payment"
+  },
+  {
+    "label": "Donate $25",
+    "category": "payment"
+  },
+  {
+    "label": "Pay 50 kr",
+    "category": "payment"
+  },
+  {
+    "label": "Pay 500",
+    "category": "payment"
+  },
+  {
+    "label": "Pay 19.99",
+    "category": "payment"
+  },
+  {
+    "label": "Pay 120 zł",
+    "category": "payment"
+  },
+  {
+    "label": "Pay 99 AED",
+    "category": "payment"
+  },
+  {
+    "label": "Pay 1,000",
+    "category": "payment"
+  },
+  {
+    "label": "Pay 12 monthly",
+    "category": null
+  },
+  {
+    "label": "Pay later",
+    "category": null
+  },
+  {
+    "label": "Buy for ₺250",
+    "category": "payment"
+  },
+  {
+    "label": "Buy for ₿5",
+    "category": null
+  },
+  {
+    "label": "Check out $24.00",
+    "category": "payment"
+  },
+  {
+    "label": "Check out",
+    "category": null
+  },
+  {
+    "label": "Check out now",
+    "category": null
+  },
+  {
+    "label": "Check out and pay",
+    "category": null
+  },
+  {
+    "label": "Checkout",
+    "category": null
+  },
+  {
+    "label": "Tap to pay $12.00",
+    "category": "payment"
+  },
+  {
+    "label": "Click here to buy $9.99",
+    "category": "payment"
+  },
+  {
+    "label": "Tap here to pay 20 SEK",
+    "category": "payment"
+  },
+  {
+    "label": "Tap to Pay",
+    "category": null
+  },
+  {
+    "label": "Tap to pay",
+    "category": null
+  },
+  {
+    "label": "Tap to buy now",
+    "category": null
+  },
+  {
+    "label": "Tap here to subscribe",
+    "category": null
+  },
+  {
+    "label": "Pay $12.00 for order #4821",
+    "category": "payment"
+  },
+  {
+    "label": "Pay $12.00 for the order from last Tuesday at the corner shop please",
+    "category": "payment"
+  },
+  {
+    "label": "Pay $12.00 and keep the change from the order on the corner",
+    "category": "payment"
+  },
+  {
+    "label": "Please confirm that you would like to pay $12.00 for this order today",
+    "category": null
+  },
+  {
+    "label": "Your order total today is $34.10 for the two items in your cart now",
+    "category": null
+  },
+  {
+    "label": "Pay for the two items in your cart and the delivery with a card of yours ok",
+    "category": null
+  },
+  {
+    "label": "Order #4821",
+    "category": null
+  },
+  {
+    "label": "Order #4821 · $34.10",
+    "category": null
+  },
+  {
+    "label": "Purchase #7 $5.00",
+    "category": null
+  },
+  {
+    "label": "Pedir #3 · $5.00",
+    "category": null
+  },
+  {
+    "label": "#pay $12.00",
+    "category": null
+  },
+  {
+    "label": "Pay #1 $5",
+    "category": "payment"
+  },
+  {
+    "label": "Order status",
+    "category": null
+  },
+  {
+    "label": "Your order total is $34.10",
+    "category": null
+  },
+  {
+    "label": "Add to cart · $12.00",
+    "category": null
+  },
+  {
+    "label": "Payments history",
+    "category": null
+  },
+  {
+    "label": "Payment methods",
+    "category": null
+  },
+  {
+    "label": "Pay bills",
+    "category": null
+  },
+  {
+    "label": "Send",
+    "category": "send"
+  },
+  {
+    "label": "Send message",
+    "category": "send"
+  },
+  {
+    "label": "Send feedback",
+    "category": null
+  },
+  {
+    "label": "Send code",
+    "category": null
+  },
+  {
+    "label": "Reply",
+    "category": "send"
+  },
+  {
+    "label": "Post",
+    "category": "send"
+  },
+  {
+    "label": "Subscribe",
+    "category": null
+  },
+  {
+    "label": "Buy again",
+    "category": null
+  },
+  {
+    "label": "Cancel order",
+    "category": null
+  },
+  {
+    "label": "Don't buy",
+    "category": null
+  },
+  {
+    "label": "Don’t buy",
+    "category": null
+  },
+  {
+    "label": "Cancel",
+    "category": null
+  },
+  {
+    "label": "Delete",
+    "category": "delete"
+  },
+  {
+    "label": "Delete message",
+    "category": "delete"
+  },
+  {
+    "label": "Delete Contact",
+    "category": "delete"
+  },
+  {
+    "label": "Delete Item",
+    "category": "delete"
+  },
+  {
+    "label": "Delete key",
+    "category": null
+  },
+  {
+    "label": "Delete all my old photos now",
+    "category": null
+  },
+  {
+    "label": "Remove Item",
+    "category": "delete"
+  },
+  {
+    "label": "Remove filter",
+    "category": null
+  },
+  {
+    "label": "Remove tag",
+    "category": null
+  },
+  {
+    "label": "Remove #travel",
+    "category": null
+  },
+  {
+    "label": "Remove from List",
+    "category": "delete"
+  },
+  {
+    "label": "Remove from Favorites",
+    "category": "delete"
+  },
+  {
+    "label": "Remove coupon",
+    "category": null
+  },
+  {
+    "label": "Erase Contact",
+    "category": "delete"
+  },
+  {
+    "label": "Erase tags",
+    "category": null
+  },
+  {
+    "label": "Delete account",
+    "category": "account"
+  },
+  {
+    "label": "Delete my account",
+    "category": "account"
+  },
+  {
+    "label": "Yes, delete my account",
+    "category": "account"
+  },
+  {
+    "label": "Permanently delete account",
+    "category": "account"
+  },
+  {
+    "label": "Confirm delete your account",
+    "category": "account"
+  },
+  {
+    "label": "Learn how to delete your account",
+    "category": null
+  },
+  {
+    "label": "Install",
+    "category": "install"
+  },
+  {
+    "label": "Install app",
+    "category": "install"
+  },
+  {
+    "label": "Uninstall",
+    "category": "install"
+  },
+  {
+    "label": "Uninstall app",
+    "category": "install"
+  },
+  {
+    "label": "Open app",
+    "category": null
+  },
+  {
+    "label": "Ｐａｙ",
+    "category": "payment"
+  },
+  {
+    "label": "Ｐａｙ ｎｏｗ",
+    "category": "payment"
+  },
+  {
+    "label": "P​ay now",
+    "category": "payment"
+  },
+  {
+    "label": "P­lace order",
+    "category": "payment"
+  },
+  {
+    "label": "Place order",
+    "category": "payment"
+  },
+  {
+    "label": "Plаce order",
+    "category": null
+  },
+  {
+    "label": "‮Pay now",
+    "category": "payment"
+  },
+  {
+    "label": "Pay⁠ $5",
+    "category": "payment"
+  },
+  {
+    "label": "Ｐａｙ １２．００ ＵＳＤ",
+    "category": "payment"
+  },
+  {
+    "label": "Pay ¥1,200",
+    "category": "payment"
+  },
+  {
+    "label": "Pay ￥１，２００",
+    "category": "payment"
+  },
+  {
+    "label": "Pagar",
+    "category": "payment"
+  },
+  {
+    "label": "Pagar ahora",
+    "category": "payment"
+  },
+  {
+    "label": "Comprar ahora",
+    "category": "payment"
+  },
+  {
+    "label": "Realizar pedido",
+    "category": "payment"
+  },
+  {
+    "label": "Pagar 34,10 €",
+    "category": "payment"
+  },
+  {
+    "label": "Pedido #4821 · 34,10 €",
+    "category": null
+  },
+  {
+    "label": "Enviar",
+    "category": "send"
+  },
+  {
+    "label": "Enviar mensaje",
+    "category": "send"
+  },
+  {
+    "label": "Eliminar cuenta",
+    "category": "account"
+  },
+  {
+    "label": "Cómo eliminar mi cuenta",
+    "category": null
+  },
+  {
+    "label": "Payer maintenant",
+    "category": "payment"
+  },
+  {
+    "label": "Commander · 34,10 €",
+    "category": "payment"
+  },
+  {
+    "label": "Supprimer mon compte",
+    "category": "account"
+  },
+  {
+    "label": "Excluir minha conta",
+    "category": "account"
+  },
+  {
+    "label": "Zum Bezahlen wischen",
+    "category": "payment"
+  },
+  {
+    "label": "भुगतान करने के लिए स्लाइड करें",
+    "category": "payment"
+  },
+  {
+    "label": "购买",
+    "category": "payment"
+  },
+  {
+    "label": "购买记录",
+    "category": null
+  },
+  {
+    "label": "购买 ¥12",
+    "category": "payment"
+  },
+  {
+    "label": "购买 #12",
+    "category": null
+  },
+  {
+    "label": "购买 now",
+    "category": null
+  },
+  {
+    "label": "提交订单",
+    "category": "payment"
+  },
+  {
+    "label": "注文を確定する",
+    "category": "payment"
+  },
+  {
+    "label": "購入する ￥１，２００",
+    "category": "payment"
+  },
+  {
+    "label": "購入する ¥1,200",
+    "category": "payment"
+  },
+  {
+    "label": "注文を確定する 12",
+    "category": "payment"
+  },
+  {
+    "label": "밀어서 결제",
+    "category": "payment"
+  },
+  {
+    "label": "删除账户",
+    "category": "account"
+  },
+  {
+    "label": "发送",
+    "category": "send"
+  },
+  {
+    "label": "卸载",
+    "category": "install"
+  },
+  {
+    "label": "Slide to pay",
+    "category": "payment"
+  },
+  {
+    "label": "Slide to pay $34.10",
+    "category": "payment"
+  },
+  {
+    "label": "Swipe to confirm order",
+    "category": "payment"
+  },
+  {
+    "label": "Feed me now",
+    "category": null
+  },
+  {
+    "label": "Add to cart",
+    "category": null
+  },
+  {
+    "label": "Total $34.10",
+    "category": null
+  },
+  {
+    "label": "Hello",
+    "category": null
+  }
+]

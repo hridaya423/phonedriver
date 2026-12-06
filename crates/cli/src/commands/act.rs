@@ -129,7 +129,7 @@ pub(super) async fn act_verb(
                 .enumerate()
                 .map(|(i, line)| {
                     parse_step_line(line)
-                        .map_err(|why| Failure::Local(format!("step {}: {why}", i + 1)))
+                        .map_err(|why| Failure::Local(crate::wire::refused_step(i + 1, &why)))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             run_batch(client, steps, g, &Earlier::default()).await

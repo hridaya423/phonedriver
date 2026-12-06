@@ -633,6 +633,9 @@ pub fn context(now: &Rendered, button: &Element) -> Vec<String> {
 }
 
 #[cfg(test)]
+mod parity;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

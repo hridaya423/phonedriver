@@ -157,7 +157,7 @@ struct BatchArgs {
     timeout_ms: Option<u64>,
     #[serde(default, deserialize_with = "flag")]
     autonomous: Option<bool>,
-    /// Interruptions to handle: `dismiss:"No thanks"`, `alerts:allow`, `alerts:deny`.
+    /// As on `launch`.
     #[serde(default, deserialize_with = "texts")]
     expect: Option<Vec<String>>,
     /// For the session.
@@ -932,6 +932,13 @@ fn is_pixels(step: &serde_json::Value) -> bool {
 /// `type` with `then` is several, as it is on its own, and a `wait` keeps its own `timeout_ms`. A `type` step keeps
 /// its `secret`: the daemon masks a step's secret as it masks one typed alone (decision D70). A step that names a
 /// device is refused: issue #50 saw `press home` with another device's id press home on the batch's device.
+/// A `snapshot` step of a batch reads the screen as it is: `find` is the one argument it takes (decision D1190).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SnapshotStep {
+    find: Option<String>,
+}
+
 fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> {
     let serde_json::Value::Object(mut fields) = step else {
         return Err("a step is an object with a `tool`".into());
@@ -950,6 +957,13 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
     if tool == "set" {
         let a = serde_json::from_value::<SetArgsInStep>(rest).map_err(args)?;
         return set_wire(&a.fields).map(|step| vec![step]);
+    }
+    if tool == "snapshot" {
+        let a = serde_json::from_value::<SnapshotStep>(rest).map_err(args)?;
+        return Ok(vec![match a.find {
+            Some(find) => json!({"kind": "snapshot", "find": find}),
+            None => json!({"kind": "snapshot"}),
+        }]);
     }
     if tool == "assert" {
         let mut step = assert_step(rest)?;
@@ -1043,7 +1057,7 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
         }
         other => {
             return Err(format!(
-                "`{other}` cannot be a step; use tap, type, set, swipe, scroll, press, launch, wait, check or assert"
+                "`{other}` cannot be a step; use tap, type, set, swipe, scroll, press, launch, wait, check, assert or snapshot"
             ));
         }
     };
@@ -2019,14 +2033,14 @@ fn batch_steps(raw: Vec<serde_json::Value>) -> Result<Vec<serde_json::Value>, St
                 .as_str()
                 .is_some_and(|t| t.eq_ignore_ascii_case("true"))
         {
-            return Err(format!(
-                "step {}: `autonomous` goes on the batch, not on a step",
-                i + 1
+            return Err(crate::wire::refused_step(
+                i + 1,
+                "`autonomous` goes on the batch, not on a step",
             ));
         }
         match step_wire(step) {
             Ok(wire) => steps.extend(wire),
-            Err(why) => return Err(format!("step {}: {why}", i + 1)),
+            Err(why) => return Err(crate::wire::refused_step(i + 1, &why)),
         }
     }
     if steps.is_empty() {
@@ -3308,7 +3322,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Steps in order, one diff back; stops at first failure. A step: {\"tool\":\"tap\",\"target\":\"@e3\"}; tools tap, type, set, swipe, scroll, press, launch, wait, check (`target`'s value must `equals`), assert (`that` text|no-text|screen|value|audit|net-clean|net-seen|perf|storage).",
+        description = "Steps in order, one diff back; stops at first failure. A step: {\"tool\":\"tap\",\"target\":\"@e3\"}; tools tap, type, set, swipe, scroll, press, launch, wait, snapshot (`find` optional; read into this reply), check (`target`'s value must `equals`), assert (`that` text|no-text|screen + `text`; value|audit|net-clean|net-seen|perf|storage).",
         annotations(
             title = "Run steps",
             read_only_hint = false,

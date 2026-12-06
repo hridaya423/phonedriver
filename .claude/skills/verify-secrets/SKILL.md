@@ -157,6 +157,8 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-03, watch-phone forgery fixes (D991 to D998): `secrets.rs` masks the form `render::escaped` writes, which a quoted string, a snapshot and a comparison now use, so a secret with a tab or a direction character is not printed by being escaped (unit test `a_secret_with_a_tab_or_a_direction_mark_is_masked_as_a_quoted_string_writes_it`); app names are quoted where they enter the daemon (`daemon/stop.rs`), and `--json` output passes `render::json_safe` after the mask. On win-pc at 7b99bfca: `secret_property::` and `--lib secrets` passed, B1 failed three of the four as it should. The sync commit is not moved.
 
+2026-12-06, D1190: a batch's `snapshot` step takes `find`, text an agent chose. `trace::sanitize` keeps it as its length (`text_len`), as it keeps a `find` call's, and a batch made only of reads is traced as `read`, since its summary quotes the `find`. The rows it returns leave through `Daemon::call` and its mask as a `snapshot`'s do. `mcp::text_typed_in_a_batch_stays_out_of_the_trace` now sends a `find` step and a batch of one: it failed with `traces/....jsonl holds "battery staple"` before the mask. On win-pc `--test all -- secret` (66, `secret_property::` among them) passed. The property does not generate the step. The sync commit is not moved.
+
 ## Run
 
 ```

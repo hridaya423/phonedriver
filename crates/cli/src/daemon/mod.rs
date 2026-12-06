@@ -1083,24 +1083,21 @@ impl Daemon {
                             ));
                         }
                         for (i, raw) in batch.steps.iter().enumerate() {
-                            let step = Step::parse(raw).map_err(|why| {
-                                RpcError::invalid_params(format!("step {}: {why}", i + 1))
-                            })?;
+                            let refused = |why: &str| {
+                                RpcError::invalid_params(crate::wire::refused_step(i + 1, why))
+                            };
+                            let step = Step::parse(raw).map_err(|why| refused(&why))?;
                             if let Step::Act(action) = &step
                                 && let Some(why) = action.refusal()
                             {
-                                return Err(RpcError::invalid_params(format!(
-                                    "step {}: {why}",
-                                    i + 1
-                                )));
+                                return Err(refused(&why));
                             }
                             if let Step::Act(Action::Gesture { fingers }) = &step
                                 && (fingers.is_empty() || fingers.iter().any(|f| f.len() < 2))
                             {
-                                return Err(RpcError::invalid_params(format!(
-                                    "step {}: each finger needs at least two points: where it lands and where it lifts",
-                                    i + 1
-                                )));
+                                return Err(refused(
+                                    "each finger needs at least two points: where it lands and where it lifts",
+                                ));
                             }
                         }
                         Call::Batch(batch)

@@ -1,5 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { classify } from "../components/figures/guard-rules.ts";
+import { readLists } from "../components/figures/guard-lists.ts";
 
 const OUT = join(import.meta.dirname, "../out");
 const TYPES = new Set(["SoftwareApplication", "SoftwareSourceCode", "WebSite", "FAQPage", "Question", "Answer", "BreadcrumbList", "ListItem", "BlogPosting", "TechArticle", "Article", "Blog", "Dataset", "DataDownload", "Person", "Organization", "Offer", "VideoObject", "CollectionPage", "WebPage", "ItemList"]);
@@ -84,6 +86,13 @@ for (const [f, p] of pages) {
   for (const t of p.tags.filter((t) => t.name === "img")) if (!t.a.alt || !t.a.width || !t.a.height) fail("IMG", rel, JSON.stringify(t.a));
   const prose = p.html.replace(/<(pre|code|script|style)\b[\s\S]*?<\/\1>/g, "").replace(/<[^>]+>/g, "");
   for (const m of prose.matchAll(/\*\*/g)) fail("MARKDOWN LEFT IN", rel, JSON.stringify(prose.slice(Math.max(0, m.index - 30), m.index + 30)));
+}
+const ROOT = join(import.meta.dirname, "../..");
+const lists = readLists(ROOT);
+const cases = JSON.parse(readFileSync(join(ROOT, "crates/cli/src/daemon/guard/cases.json"), "utf8"));
+for (const c of cases) {
+  const got = classify(lists, c.label).category;
+  if (got !== c.category) fail("GUARD PLAYGROUND DISAGREES WITH guard.rs", JSON.stringify(c.label), "guard.rs:", c.category, "playground:", got);
 }
 for (const f of ["sitemap.xml", "robots.txt", "llms.txt", "llms-full.txt", "blog/feed.xml", "404.html", "favicon.svg", "benchmarks/data/speed-samples.csv", "og/docs.png", "faq/index.md"])
   if (!existsSync(join(OUT, f))) fail("MISSING", f);

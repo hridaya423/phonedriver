@@ -711,6 +711,9 @@ fn unsupported(op: &Op, reason: &str) -> String {
     format!("{} is not supported on this device: {reason}", op.name())
 }
 
+/// The hint's sentence that sends the reader to read the screen; a reply that shows it says so instead (D1192).
+pub const SNAPSHOT_TO_SEE: &str = "Run `phonedriver snapshot` to see what is on screen.";
+
 fn above_hint(query: &str, above: &bool) -> String {
     match above {
         false => String::new(),
@@ -1045,7 +1048,7 @@ impl Error {
                 screen: Some(_), ..
             } => "Use what the screen below shows.".into(),
             Error::NotFound { query, above, .. } => format!(
-                "Run `phonedriver snapshot` to see what is on screen.{}",
+                "{SNAPSHOT_TO_SEE}{}",
                 above_hint(query, above)
             ),
             Error::UnknownKey { valid, .. } => {

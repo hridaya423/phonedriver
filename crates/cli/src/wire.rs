@@ -1257,8 +1257,8 @@ pub struct HealParams {
     pub near: serde_json::Value,
 }
 
-/// One step of a batch: an action, a check (`{"kind": "check", "target": ..., "equals"?: ..., "as"?: ...}`), or a wait (`{"kind": "wait", "condition": ..., "timeout_ms"?: ...}`), whose own
-/// timeout stands in for the batch's.
+/// One step of a batch: an action, a check (`{"kind": "check", "target": ..., "equals"?: ..., "as"?: ...}`), a wait (`{"kind": "wait", "condition": ..., "timeout_ms"?: ...}`), whose own
+/// timeout stands in for the batch's, or a read of the screen (`{"kind": "snapshot", "find"?: ...}`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
     Act(Action),
@@ -1268,10 +1268,30 @@ pub enum Step {
         condition: WaitCondition,
         timeout_ms: Option<u64>,
     },
+    /// The screen as `snapshot` shows it, or with `find` the lines that match, read where the step stands
+    /// (decision D1190).
+    Look {
+        find: Option<String>,
+    },
 }
 
 impl Step {
     pub fn parse(v: &serde_json::Value) -> Result<Step, String> {
+        if v["kind"] == "snapshot" {
+            if let Some(other) = v
+                .as_object()
+                .and_then(|o| o.keys().find(|k| !["kind", "find"].contains(&k.as_str())))
+            {
+                return Err(format!("a snapshot step takes only `find`, not `{other}`"));
+            }
+            return match &v["find"] {
+                serde_json::Value::Null => Ok(Step::Look { find: None }),
+                serde_json::Value::String(text) => Ok(Step::Look {
+                    find: Some(text.clone()),
+                }),
+                _ => Err("a snapshot step's `find` is text".into()),
+            };
+        }
         if v["kind"] == "wait" {
             let condition = serde_json::from_value(v["condition"].clone())
                 .map_err(|_| "the wait condition is malformed".to_string())?;
@@ -1372,6 +1392,9 @@ pub struct StepResult {
     /// The app that crashed or stopped answering, as this step's reply says it (decision D836).
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub crashed: Option<Crashed>,
+    /// Why this step changed nothing the tree shows, as a tap's reply says it (decision D1188).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub nochange: Option<phonedriver_core::nochange::NoChange>,
 }
 
 /// The step that failed: its 1-based position and the error as `Error::to_rpc` builds it.
@@ -1398,6 +1421,15 @@ pub struct BatchResult {
     pub animating: Vec<Animating>,
     /// What changed from where the agent last looked to the end of the last step that ran.
     pub observation: Observation,
+}
+
+/// How the summary of a batch's `snapshot` step begins (decision D1190).
+pub const READ: &str = "read ";
+
+/// The refusal of a batch at its `step` (from 1), sent before any step ran: it says so, since a refusal of a step
+/// that ran reads `step N of M failed` and lists what ran (decision D1191).
+pub fn refused_step(step: usize, why: &str) -> String {
+    format!("step {step}: {why}; no step ran")
 }
 
 /// Where the `device <id> · <model> · <os> · <size> · <orientation>` line is in a reply, if it has one. The screen

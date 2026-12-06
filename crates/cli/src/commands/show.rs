@@ -617,6 +617,14 @@ pub(crate) fn show_perf(result: &Value) -> String {
     out.join("\n")
 }
 
+/// The hint under a tap whose frames moved and whose element lines did not: the two readings the tree cannot tell
+/// apart, and the call that does (decision D1189).
+pub(crate) const REDRAWN: &str = "hint: something drew but no listed element changed: the app showed the same state again (an error already shown) or ignored the tap; tap a button once more to tell: a change then means it ignored the first";
+
+pub(crate) fn taps(summary: &str) -> bool {
+    summary.starts_with("tapped") || summary.starts_with("long-pressed")
+}
+
 pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure> {
     if json {
         return Ok(result.to_string());
@@ -636,6 +644,7 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         (Some(false), None) => head.push_str(" · NOT verified"),
         _ => {}
     }
+    let mut redrawn = false;
     if r.settle_ms > 0 || r.settled {
         if !r.settled {
             // Benchmark passes p6 and p7 (2026-11-10, a slow emulator): 17 launches answered "not settled after", and
@@ -663,6 +672,7 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         } else if r.observation.kind == Kind::Full {
             head.push_str(" · new screen");
         } else if r.observation.text.is_empty() && r.verified.is_none() {
+            redrawn = !r.observation.empty;
             head.push_str(if r.observation.empty {
                 " · the screen changed"
             } else {
@@ -728,6 +738,9 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
             out.push_str("\nhint: ");
             out.push_str(&hint);
         }
+    } else if redrawn && net.is_empty() && taps(&r.summary) {
+        out.push('\n');
+        out.push_str(REDRAWN);
     } else if r.settled
         && !r.changed
         && matches!(r.summary.as_str(), "pressed landscape" | "pressed portrait")
@@ -737,11 +750,7 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
         out.push_str("\nhint: a locked screen shows nothing to read: the next action wakes it, and `phonedriver screenshot` shows the picture");
     } else if r.settled && !r.changed && !r.animating.is_empty() {
         out.push_str("\nhint: nothing changed outside what keeps moving, and a change inside it is not watched: `phonedriver screenshot` shows the picture");
-    } else if r.settled
-        && !r.changed
-        && net.is_empty()
-        && (r.summary.starts_with("tapped") || r.summary.starts_with("long-pressed"))
-    {
+    } else if r.settled && !r.changed && net.is_empty() && taps(&r.summary) {
         out.push_str("\nhint: nothing changed; the tap may have missed, or changed only what the element list does not show (a web checkbox): `phonedriver screenshot` shows the picture");
     } else if r.settled
         && !r.changed

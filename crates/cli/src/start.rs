@@ -632,6 +632,14 @@ fn agents(machine: &dyn Machine, out: &mut Out<'_, '_>) -> bool {
                 quiet = false;
                 out.mark("!", &format!("{name} not changed: {why}"), None);
             }
+            Outcome::Both(how) => {
+                quiet = false;
+                out.mark(
+                    "!",
+                    &format!("{name} has the plugin and the server, so the tools are listed twice; to keep one: {how}"),
+                    None,
+                );
+            }
             Outcome::Plugin(_) => out.mark(
                 "✓",
                 &format!("{name} has the phonedriver plugin, so the server was not added"),

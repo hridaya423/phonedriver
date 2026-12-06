@@ -11504,6 +11504,103 @@ A per-call `same` in the Android agent's tree cache was tried on this branch and
 
 **Reopen if.** Full-screen video taps regress in live apps, or unconfigured `files` discoverability matters more than per-turn tool-list tokens, or the benchmark rerun still shows `devices(use)` / `animating:` loops on `Pixel_Tablet_API_37`.
 
+## D1188. A batch step that changed nothing says why, in a tap's words (2026-12-06, amends D222)
+
+**Problem.** D222 and D223 give a single tap that changed nothing its reason (`no change: it is disabled`, `covered by @e9 "Cookie notice", which took the tap`, `the app drew the press and nothing after it`, `no text change, pixels changed in @e14`). A tap inside a `batch`, or a `tap` or `type` with `then` (sent as a batch), lost it: `StepResult` had no field for it, and the batch's head said only `no change after Nms` or `no element changed`. In the 27 benchmark runs of 5 December, 16 of 57 batches ended that way, none with a reason, and 11 of the 16 were followed by a `snapshot` or `screenshot`; a single `tap` gave a reason in 8 of its 18 such replies.
+
+**Choice.** `StepResult` carries the step's `nochange` when the step settled, as `ActionResult` does, and the batch prints its words after that step's summary, with the reason's hint (only `drew` has one) under it. The words come from `NoChange::words` and `hint`, the ones a single tap prints. A step that changed something, or whose reason the tree cannot give, reads as before. The head of the reply is unchanged: it is about the whole batch.
+
+```
+ok 2 steps · no change after 1,020ms
+1. tapped @e4 "Continue" · no change: covered by @e9 "Cookie notice", which took the tap
+2. tapped at 180,230 · no change: @e8 there is disabled
+```
+
+**Evidence.** Red on `v0.2.0` (win-pc): `--test all nochange::a_batch_step_that_changed_nothing_says_why_as_a_tap_does` (a batch of a tap on `Covered` under a tappable cover and a tap at a disabled button) failed `left: Null, right: "covered"`: both steps carried their summaries and nothing else; `commands::reply_tests::a_batch_step_that_changed_nothing_says_why_on_its_line_in_a_tap_s_words` printed the three step lines bare. Both pass with the change. Live on `emulator-5558` (API 37, the testbed's sign-up), the tap the testbed swallowed after an error (its log: `{"ev":"signup_tap","n":6,"accepted":false,"ignored":true}`) answered, as step 3 of a batch, `3. tapped @e13 "Create account" · no change: the app drew the press and nothing after it`; the same again for `n` 9.
+
+**Limits.** A step whose reply would be a plain `no change after` or `no element changed` (no reason found) says nothing on its own line; only the last step's state reaches the head. The reason is only what D222 and D223 can tell from the tree and the frames.
+
+## D1189. `no element changed` after a tap names its two readings and the call that tells them apart (2026-12-06, amends D222)
+
+**Problem.** `no element changed` means the frames moved and no line of the element list did. It was the one no-change answer with no hint. On a form it is what a dead button looks like and also what a submit that shows the same error again looks like: the testbed's sign-up (`Buggy.java`) revalidates to the error already shown, and swallows the first valid submit after an error. The tree cannot tell the two apart, and D222 says not to guess. In the one failed run of 5 December (p22 qa-signup, check: `planted bug not reported: create-button-dead-after-an-error`) the model met this answer seven times and read every one as "the input was accepted". The two runs that found the bug tapped the same button once more and saw it work the second time.
+
+**Choice.** A tap or long press whose reply is `no element changed`, with no reason (D222) and no request line, gets one hint, alone and as the last action of a batch:
+
+`hint: something drew but no listed element changed: the app showed the same state again (an error already shown) or ignored the tap; tap a button once more to tell: a change then means it ignored the first`
+
+It states both readings, so it claims nothing the tree does not show, and it names the cheapest test: one more tap, no read. A screenshot would not tell them apart (the picture is the same in both). "A button" keeps the advice off a toggle, where a second tap undoes the first. Other actions (`press`, `type`) that change no element keep the reply they had.
+
+**Cost.** 205 characters with the `hint: ` prefix, only on such replies: 21 of 423 replies in the 27 runs, about 1,200 tokens over the benchmark.
+
+**Evidence.** Red on `v0.2.0`: `commands::reply_tests::a_tap_that_drew_but_changed_no_listed_element_names_both_readings_alone_and_in_a_batch` got `ok tapped @e1 · no element changed` with no hint; it passes with the change, and the hint is absent after `pressed back` and after a step with a reason. Live on `emulator-5558`: a batch typing a 7-character password and tapping `Create account` while `Password must be at least 8 characters` was shown answered `ok 3 steps · no element changed` with the hint, and the testbed logged `{"ev":"signup_tap","n":3,"accepted":false,"error":"Password must be at least 8 characters"}`: the first reading.
+
+**Limits.** Whether the hint changes what a model does is not measured: that needs the qa-signup job run again. On a screen whose app draws something on every tap (a ripple that leaves no trace in the tree is `pressed`, D223, and gets no hint), the hint is not shown.
+
+## D1190. A batch can end with the screen: a `snapshot` step (2026-12-06)
+
+**Problem.** In the 27 benchmark runs of 5 December (`p21` to `p23`, phonedriver 0.2.0, Claude Sonnet 5.5), 57 `batch` calls carried 183 steps, and 32 of the 57 were followed at once by a read of the screen. The batch answers one diff, by design: a line that did not change is not in it, and the model wanted exactly such a line (the form's error text after a submit that left it as it was). mobile-mcp's batch returned the screen inside the call in 147 of its 162 batches and needed 19.5 calls on qa-signup where phonedriver needed 49.
+
+**What the 32 asked for.** Read from the transcripts, by the reply the batch gave:
+
+| the batch answered | `snapshot` whole | `snapshot` with `find` | `screenshot` | `snapshot` with `audit` | no read |
+|---|---|---|---|---|---|
+| a diff (30) | 5 | 1 | 6 | 1 | 17 |
+| `no element changed` or `no change after` (16) | 3 | 6 | 2 | 0 | 5 |
+| `new screen` (4) | 0 | 2 | 0 | 0 | 2 |
+| only a header line such as `keyboard shown` (6) | 3 | 1 | 1 | 0 | 1 |
+| refused before it ran (1) | 1 | 0 | 0 | 0 | 0 |
+
+The 10 `find` reads returned 63 to 144 characters (`@e43 textbox "@" focused` and `@e48 text "Password must be at least 8 characters"`), the 13 whole ones 510 to 854. Six of the 9 screenshots followed a diff that already held the line they looked at (`+ @e86 text "Welcome, ..."`): the model checked the picture, not the text. Two batches put two submits in one call and read once at the end (p21 #5, #34), so the first submit's answer was lost to the net diff; mobile-mcp put 58 of its reads between steps and 85 at the end.
+
+**Choice.** A batch step `{"tool": "snapshot"}`, with `find` or without, anywhere in the steps. It reads the screen where it stands and puts what `snapshot` would have shown under its numbered line: with `find` the lines that match (`A|B`, a ref, a role word, as the `snapshot` tool), without it the whole screen, header first and without the device line (the reply's own header carries that). The step touches nothing and settles nothing: the step before it settled. The batch's words (`no element changed`, `new screen`, the diff) stay the last action's, so a read does not hide what the action did, and when the batch ends with a whole read and the screen is new, the screen is printed once, under the step. On the wire the step is `{"kind": "snapshot", "find"?}`; the CLI takes `snapshot` and `find TEXT` as step lines.
+
+```
+ok 3 steps · no element changed
+1. typed into @e43 · verified
+2. tapped @e47 "Create account"
+3. read "@e43|@e48"
+   @e43 textbox "@" focused
+   @e48 text "Password must be at least 8 characters"
+```
+
+**The alternatives, and why they lost.**
+
+- *An argument on the batch* (`look: true` or `look: "<find>"`, mobile-mcp's `listElementsAtEnd`). It reads at the end only, so the submit-and-look cycles of a form (type, submit, read, type, submit, read) still take one call each; it costs as many words in the tool list as the step; and it is a new word, where `snapshot` and `find` are the tool and argument the model already used 46 times in the same runs.
+- *The screen by default when the last step changed nothing or the batch stopped early.* 5 of the 16 batches that changed nothing were not followed by a read, and 6 of the 11 that were asked for one or two lines with `find`, so a default whole screen pays 510 to 854 characters on the testbed (several thousand on a real app's settings page) on every such batch to save a read the model would have asked for in fewer. It also cannot know which lines the model wants. A batch that stopped early already answers with the screen against what was last seen.
+- *A `screenshot` step.* 9 of the 32 reads; 6 of them checked a picture whose text the reply already held. An image in a text reply changes what every client receives, and nothing in these runs needed one inside the call. Not built.
+
+**What it costs.** A model that does not send the step pays nothing in a reply: no field, no line. The tool list grows by 50 characters (`snapshot (`find` optional; read into this reply), ` in `batch`'s list of step tools), paid for by D1191's cut. The step reads the tree once (about 60 to 200 ms on an emulator, as a `find`).
+
+**Evidence.** Red on the tree with D1188 and D1189 (win-pc): `--test all daemon::a_snapshot_step_reads_the_screen_where_it_stands_and_the_batch_keeps_its_actions_words` failed `step 2: the action snapshot is unknown to this daemon`, and `mcp::a_snapshot_step_puts_what_a_following_snapshot_would_show_in_the_batch_reply` failed `step 2: snapshot cannot be a step`. Both pass with the change: the found lines equal a following `snapshot` with the same `find`, each line of a whole read appears once, no device line. `guard_property` now generates `snapshot` steps in its batches; on win-pc `PROPTEST_CASES=60 --test all -- guard_property:: guard::` passed (126 tests, 585 s), and break B1 (every batch step sent as `autonomous`) failed 12 of 17, `wait.rs` written back and its md5 checked against the MacBook's. A step's `find` is text an agent chose, so the trace keeps its length (`text_len`) as it keeps a `find` call's, and a batch made only of reads is traced as `read`: `mcp::text_typed_in_a_batch_stays_out_of_the_trace` failed with `traces/....jsonl holds "battery staple"` before that mask and passes with it.
+
+The gate, live on `emulator-5558` (API 37, 6 GB, the testbed's sign-up tab, testbed sha256 `73b48a18…b3d101`, guest load 3.1 to 4.2 before each block, over `phonedriver mcp` from a stdio client), three batch-then-snapshot pairs of p21 qa-signup sent as one batch each, every one followed by the separate `snapshot` the model had made:
+- p21 #5 and #6 (type `plainaddress`, submit, type `@`, submit, then a whole `snapshot`): the batch's `5. read the screen` lines were the 14 lines of the following `snapshot`, `@e50 text "Password must be at least 8 characters"` among them; the testbed logged two submits, `Enter a valid email` then `Password must be at least 8 characters`.
+- p21 #11 and #12 (confirm `abcdef12` against `Abcdef12`, submit, then a whole `snapshot`): `ok 3 steps · no element changed`, then `3. read the screen` with the same 14 lines as the following `snapshot`, `@e50 text "Passwords do not match"` among them; the testbed logged `Passwords do not match`.
+- p21 #34 and #35 (terms, create, terms, create, then `snapshot` with `find`): `5. read "Welcome|Please|checkbox"` with `@e12 checkbox "I accept the terms" on` and `@e14 text "Please accept the terms"`, the two lines the following `snapshot` with that `find` returned; the testbed logged `Please accept the terms` and then the swallowed tap (`"ignored":true`).
+
+**Limits.** A `snapshot` step takes `find` only; `audit`, `within`, `interactive` and the other arguments of the tool are refused before any step runs. It reads the screen as the step before left it and does not wait for more: after a step that ends before the screen does (`wait` gives the bound), add a `wait` step first. Whether models send the step without being told more than the tool list says is not measured: that needs a benchmark rerun.
+
+## D1191. A batch refused before it ran says no step ran; `batch` names the assert operand and sends `expect`'s words once (2026-12-06)
+
+**Problem.** A batch that fails at a step it ran answers `step 2 of 3 failed: ...` and lists what ran. A batch refused before any step ran answered `step 3: the assertion is malformed: missing field `text``, which reads as "steps 1 and 2 ran". In p22 qa-signup (calls 7 to 9) the model spent a `snapshot` (12,431 input tokens) to find out, then sent the steps again without the assert. The assert was malformed because `batch`'s description named the assert kinds and not their operand, and the model borrowed `equals` from `check` beside it (1 of the 2 asserts in the 27 runs). And `batch`'s `expect` repeated `launch`'s 80 characters on every request.
+
+**Choice.** Every refusal of a batch before it runs ends `; no step ran`, from one function (`wire::refused_step`) used by the MCP server's step parser, the daemon's check of the steps and the CLI's step-line parser. `batch`'s description says `assert (`that` text|no-text|screen|net-seen with `text`; value|audit|net-clean|perf|storage)`, and its `expect` says `As on `launch`.`; the instructions already say `Popups: `expect` on `launch` or `batch``.
+
+**Cost.** The tool list (name, description and input schema of each tool, as `the_tool_list_every_turn_re_reads_fits_a_budget...` counts it): 6,636 characters before, 6,581 after this decision alone (+10 for the operand, -65 for `expect`), 6,631 with D1190's step (+50); measured on the built binary with a stdio client that sums as the test does. The budget of 6,640 is unchanged. `batch`'s own description goes from 272 to 332 characters, over the per-tool 300 of `tools_list_is_the_tools_with_short_descriptions...`; that test now allows `batch` 340, as it allows `shell` 450 and `screenshot` 400, because `batch` lists the step tools.
+
+**Evidence.** Red on the tree with D1188 and D1189: `--test all daemon::a_batch_refused_before_it_ran_says_no_step_ran` got `step 2: the wait condition is malformed` and `mcp::a_batch_refused_before_it_ran_says_no_step_ran` got `step 2: the assertion is malformed: missing field text`, both without `; no step ran`, and the description had no `screen + text`. Both pass with the change, and `mcp::` (133 tests) passes.
+
+**Limits.** A model that reads `batch` alone (a client that defers tools) sees `As on `launch`.` without `launch`'s words; the instructions carry the pointer.
+
+## D1192. A failed batch step whose reply shows the screen points at it, not at `snapshot` (2026-12-06)
+
+**Problem.** A single action that finds no element answers with the screen and the hint `Use what the screen below shows.` (issue #37). A batch step that fails the same way builds its error without the screen, so its hint said `Run `phonedriver snapshot` to see what is on screen.` (over MCP `Call `snapshot` ...`), while the batch's reply prints `screen now, against what you last saw:` right above the hint (p21 clock-settings call 2). A model that obeys spends a turn on a screen it holds.
+
+**Choice.** When a failed batch's reply carries the screen, the hint's sentence that sends the reader to `snapshot` (`error::SNAPSHOT_TO_SEE`) becomes `Use what the screen above shows.`; the rest of the hint (`It may be above: ...`) stays. A failed batch with no screen text keeps the hint as it was.
+
+**Evidence.** Red on `v0.2.0`: `commands::reply_tests::a_failed_batch_step_that_shows_the_screen_points_at_it_not_at_a_snapshot` got `Run phonedriver snapshot to see what is on screen. It may be above: ...` under a reply holding the screen; it passes with the change, and a failed batch with no screen text keeps the old hint.
+
+**Limits.** Only the sentence `Run `phonedriver snapshot` to see what is on screen.` is replaced; other hints that name `snapshot` are left as they are.
 
 ## D1195. A panel that takes the touch without a tap action is named as the cover (2026-12-06, amends D222)
 
@@ -11519,7 +11616,7 @@ A blank, unlabeled leaf `FrameLayout` of the whole window sits at drawing order 
 
 **Tests.** `nochange::tests::a_drawer_that_takes_the_touch_without_a_tap_action_covers_what_is_under_it` failed on the released code (the reason was `None`, `panic at nochange.rs:332`) and passes; `a_tap_inside_the_drawer_is_not_covered_by_it` (the drawer's own rows, and the rail's Trash button that is under it); `no_tap_on_an_ordinary_screen_is_covered_by_a_panel` runs every tappable element of every stored Android screen that reports drawing order and names none.
 
-**Cost.** One new field on the wire, about 150 characters on the one reply that carries it. Nothing on any other reply.
+**Cost.** One new field on the wire, about 150 characters on the one reply that carries it. Nothing on any other reply. The saving over a Photos run is at most 6 calls of 423 and about 2 s a run, not the 9 and 4 s of the audit (D1198): the first dead tap still happens, since the reason is known only after it, and only the second tap and the screenshot after it are saved; the 527 ms is after the cold window (D1197).
 
 **Limits.** A panel is named by geometry and drawing order, not by being seen to take the touch: a panel that lets touches through and holds the target whole and something tappable would be named wrongly. Not seen in the stored screens. A scrim with nothing in it is not named, and `press back` is the usual way out, not a certainty. The cold window still pays 2 s before this reply (D1197).
 
@@ -11697,3 +11794,128 @@ That is 7.45 MB less on disk (18%) and 1.2 MB less to download (7.6%) per macOS 
 **Evidence.** On win-pc, before (tree at v0.2.1 tip plus the tests): `cargo test --locked -p phonedriver --test all -- a_three_character secret_property::a_secret_reaches`: 4 failed: `the snapshot after holds the code` (handoff), `a later reply holds the code: snapshot: …"elements"…` (typed with `secret`), `the hand-back error holds the code` (takeover), and the property with its widened generator, `step 1 (a remark): the reply holds the secret Ʒ`. After: those 4 pass, and `secret_property:: why:: human:: watch::` 58 passed. `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed (120 s), `--lib -- secrets` 10 passed, and the survey printed `0 kinds of leak`. On the API 37 emulator (emulator-5558), the testbed's Text tab, `PHONEDRIVER_SECRET=<3 characters> type --secret --into plain` answered `ok typed into @e32 · verified`; the next `snapshot` read `@e32 textbox "•••" focused`, `find plain` the same, `check plain` `ok "plain" = "•••"`, `snapshot --json` `"value":"•••"`; the testbed's log had the field's text event with the code (`PUTB {"ev":"text","field":"plain",…}`), and `grep -rl` for the code under the run's `PHONEDRIVER_HOME` found 0 files.
 
 **Limits.** The oracle of the property searches a short secret as a whole text only, which is the promise; one inside other text after its own reply is not searched. Screenshots and recordings show what the phone shows. A daemon that restarts forgets, as D70 says.
+
+## D1214. The plugin check sees the server beside it, the plugin's scope, and its skill (2026-12-06, amends D1211)
+
+**Problem.** A second reader found three defects in D1211. (1) The README orders "Start" before "Plugins", so a person who follows it has the server first and the plugin after; a later `start` or `init` found the plugin first and printed a green tick while the tools were listed twice. (2) A plugin installed with `--scope project` or `--scope local` made `init`, run in that project, skip the user-scoped server, leaving every other project without phonedriver. (3) `init --skill` wrote `SKILL.md` beside a plugin that bundles it.
+
+**What was seen.** Real `claude` 2.1.337 in scratch homes: `claude plugin list --json` gives `"scope": "user"`, `"project"` or `"local"` for each install, and `enabled` is true only inside the project of a project- or local-scoped one (`false` from another folder). `claude mcp get phonedriver` connects to the server it names and took 30.6 s to time out, so it is not a check. The user-scoped server is a `mcpServers.phonedriver` key in `<CLAUDE_CONFIG_DIR or home>/.claude.json`; the plugin's own server is namespaced `plugin:phonedriver:phonedriver` and is not in that file.
+
+**Choice.**
+- With the plugin at user scope, `claude` reads that file and Cursor reads `~/.cursor/mcp.json`: with the server there too the outcome is `Both`, printed as a warning (`!` in `start`) with `claude mcp remove --scope user phonedriver` or the `phonedriver` key to delete from which file. Nothing is removed by us.
+- Only a plugin at user scope counts as having the plugin. A project- or local-scoped one does not stop `claude mcp add --scope user`; the line says `added, for every project; the plugin in this project (scope project) lists the tools twice here`, and when the server was already there, `not changed: ... to have one, disable the plugin here or run claude mcp remove --scope user phonedriver`.
+- `init --skill` skips an agent with the plugin (or both) and says `skill not written: the plugin carries it`.
+- The README's Plugins paragraph says what to remove if `start` ran first.
+
+**Limits.** The server check reads Claude Code's own config file, whose layout is not documented; a file that cannot be read counts as no server, which gives the plugin-only line. A server added at project scope (`.mcp.json`) is not looked for. The Cursor check still only knows plugins in `plugins/local`.
+
+**Evidence.** `cargo test --locked -p phonedriver --test all -- init::` (Mac mini): red `22 passed; 6 failed` with the six new tests against D1211's code, green `28 passed; 0 failed`; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean. Live with the real `claude`, scratch homes, the mini's debug binary: user-scope plugin plus server: `Claude Code  has the plugin and the server, so the tools are listed twice. To keep one: claude mcp remove --scope user phonedriver · skill not written: the plugin carries it` (with `--skill`); plugin at project scope, run inside that project: `Claude Code  added, for every project; the plugin in this project (scope project) lists the tools twice here`, run from another folder: `Claude Code  already there`.
+
+## D1198. A panel is named only where a touch would land among its own children (2026-12-06, amends D1195)
+
+**Question.** A second reader found a screen where D1195 names a panel that did not take the touch: a root with a content branch (drawing order 1) holding an enabled "Submit", and a full-window wrapper (order 2, no tap action) whose only child is a corner "Add" button 1,700 px away. On Android a view group that is not clickable passes a touch in its empty area through, so a dead tap on "Submit" is not a cover; the rule named the wrapper and the hint sent the agent to `press back`, which can leave the screen. No stored screen has that shape, so the control test of D1195 did not see it.
+
+**Reproduced.** `nochange::tests::a_wrapper_over_the_whole_window_that_holds_only_a_corner_button_is_not_a_panel` (the reader's tree, and the same wrapper 100 px short of the window) failed on `fd860598`: `covered by a panel that holds @e… "Add"`.
+
+**Choice.** Two more conditions, both from the tree and no pixels. The touch must lie within the extent of the panel's own descendants (the union of their frames): the Photos drawer's children span its whole 720 px, the wrapper's one child is a corner. And a panel with the window's own bounds is not named: a real drawer or sheet never has them. Both together name the Photos fixture (6 of 6 as before in the fixture, hamburger and picture), a side panel built the same way in a test, and none of the stored screens that report a drawing order. A reply that names too little costs a screenshot; one that names a cover that is not one costs a Back that can leave the screen, so precision comes first.
+
+**Edge cases.** The target's frame can be shared by another node in a branch drawn above the panel, and the rule took the first node with that frame as the target; it now takes the nodes of that frame that have a tap action, and the panel must be drawn above every branch they are on (`a_node_that_only_shares_the_targets_frame_does_not_hide_a_cover` failed before). Left as it is: the panel must hold the target whole, so a wide row whose centre lies under a drawer but whose end sticks out is not named and keeps the generic hint; naming it would drop the one test that keeps a partly overlapping bar from being named.
+
+**Saving, corrected.** D1195's 9 calls and 4 s a run in Photos were too many: the first dead tap still happens (the reason is known after it), and only the second tap and the screenshot after it are saved, at most 6 calls of 423 and about 2 s a run. Right after a launch the first covered tap still takes 2 s (D1197).
+
+**Limits.** Still geometry and drawing order, not a seen touch. A panel that lets touches through between its own children, holds the target whole and has children at the point is still named wrongly; no stored screen shows one. No new live run: the Photos fixture is the same tree the live run read.
+
+## D1240. A parent that is the node itself or comes after it is no parent (2026-12-06, amends D1206)
+
+**Problem.** D1206 treated a parent number outside the runner's node list as no parent and left open one that is in the list but names the node itself or a later node. Both loop: the keyboard window walk in `tidy` follows `p` until it reaches the application, and a cycle never does.
+
+**Choice.** `tidy` first sets `p` to `-1` for every node whose parent number is not smaller than its own index, which is the rule `RawTree::from_ios_value` already enforces (`BadParent`). The two `parent` closures are back to the plain conversion: one pass guards both the walk and `cut_off_rows_scroll`, whose only caller is `tidy`.
+
+**Evidence.** On the Mac mini, `cargo test --locked -p phonedriver-ios --lib -- map::tests::a_parent`, before: `tidy did not return in 5 s: Timeout` (a keyboard whose parent is a later node, a node that is its own parent, and a button naming a later cell); after: ok, `map::` 47 passed.
+
+**Limits.** The runner is our own code, so this takes a runner bug or a runner of another build. A node with a parent that does not precede it becomes a root and is listed, as with D1206.
+
+## D1237. A frame at the corner is unplaced only when it is shorter than half the screen (2026-12-06, amends e245b82d)
+
+**Problem.** `unplaced` (`crates/ios/src/simtree.rs`, `ios-runner/Runner/Snapshot.m`) takes a frame at `0,0` narrower than 0.9 of the screen for a row a list has not drawn, and strips `vV` from it, so `prune` drops it. It was written on 1 December for Contacts' edit form on iPhone (iOS 26.5): 12 text fields at `[0, 0, 177.33, 28]`, `[0, 0, 84.67, 22]`, and `Delete Contact` at `[0, 0, 330, 21.33]`, each with the activation point at the middle of its own frame. It had no numbered decision. The second pass of the audit said it also drops real elements.
+
+**What was measured.** iPad Air 11-inch Simulator, iOS 26.5, simio's raw tree of Contacts: node 2 is a `CollectionView` at `[0, 0, 410, 1180]` with the activation point `[205, 590]`, the contact list down the left of the screen, drawn and tappable (screenshot looked at). With the 150 made-up contacts the benchmark uses loaded, `snapshot` listed one scrollable list, the right pane's, and the left list's cells without their list, so nothing told the agent that the left list scrolls. The activation point does not tell the two cases apart (both sit at the middle of the frame). The audit's other example, Settings' sidebar, does not reproduce: it is `[10, 32, 320, 1138]`, inset. Of 16 apps tried on the iPad only Contacts and Files reached the front without a permission prompt in the way; Files had no such node. No small element (a button, a tile) was found at `0,0` for real.
+
+**Choice.** A frame is unplaced only when it is also under half the screen's height. Undrawn rows read 21 to 28 points tall; the sidebar is the screen's height. Both files take the same rule.
+
+**Evidence.** Mac mini, `cargo test --locked -p phonedriver-ios --lib -- simtree::tests::a_list`, before: `the list at the corner: eS`; after: ok, `simtree::` 29 passed. Live, iPhone 17 Simulator, iOS 26.5, after: Contacts' edit form still has its 12 fields at `0,0` in the raw tree, and `scroll down --until "Delete Contact"` scrolls to the row (it did not answer `already on screen`). Live, iPad Air 11-inch, 150 contacts: with the rule of the released build (a build of another branch with the same `unplaced`) `snapshot` has one `list`; after, it also has `@e7 list "8 pages" scrollable↓`, and `scroll down --within @e7` answers `ok scrolled down`, `~ @e7 list scrollable↓ → scrollable↑↓`, and the screenshot shows the left list moved to the `Test008` contacts.
+
+**Limits.** A small element that is really at `0,0` (a tile under a floating bar) is still taken for an undrawn row; none was found on a screen here. The runner's copy of the rule (`Snapshot.m`) was changed alike and not run: it needs a signed runner build, and the Simulator tier reads the tree through simio unless a screen is unfit.
+
+## D1238. simio's replies are encoded with the runner's guards (2026-12-06, amends D845)
+
+**Problem.** `PUReply` in `ios-runner/SimIO/simio.m` was `dataWithJSONObject:` and a write. The runner's `PUFrame` has repaired a half of a surrogate pair since D845; simio had none of that. The audit predicted a crash from a `CGRectNull` frame and an empty reply from a cut emoji.
+
+**What was measured.** A macOS harness that includes the released `simio.m` and sends `PUReply` one value each (`/tmp` build, Mac mini): a frame of `CGRectNull` and a number that is `NaN` both ended the process (`Terminating app due to uncaught exception 'NSInvalidArgumentException', reason: 'Invalid number value (infinite) in JSON write'`, exit 134, 0 bytes on stdout); a value of 511 letters and a lone high surrogate wrote one newline, which the daemon reads as `simio answered "": EOF while parsing a value at line 1 column 0`. No Simulator screen was found that produces either. What the daemon does when the helper dies is in `crates/ios/src/simio.rs`: the request in flight answers `simio stopped`, and the next request starts the helper again (D752), so one bad value fails the call it came in and, being on the screen, the next `snapshot` too.
+
+**Choice.** `Json.m` has one function for it, `PUJSON`: the plain encoding, and on a throw or `nil` the encoding of the same object with every non-finite number set to 0 and every lone surrogate replaced by U+FFFD (the runner's `PUPaired`, now with the number rule beside it). `PUFrame` uses it. `simio.rs` writes `Json.m` and `Json.h` next to `simio.m` and compiles both, and the helper's build hash covers the three. `PUReply` answers `{"ok":false,"error":"the reply could not be encoded"}` with the request's `id` when even that fails, so the host's wait for its `id` ends. A `CGRectNull` becomes `[0,0,0,0]` and is pruned.
+
+**Evidence.** `python3 ios-runner/tests/test_simio.py -v` on the Mac mini, before (released source): exit 134 and no output for the frame and the number, an empty line for the emoji; after: 5 tests ok. `test_server.py` (runner, same `Json.m`): 10 ok. `cargo test --locked -p phonedriver-ios --lib -- simio::`: 12 passed, including one that builds the helper from the three files.
+
+**Limits.** The cleaned value is not the app's (a lone half is U+FFFD, as for the runner). The harness stands in for a Simulator screen that has such a value, and none was found.
+
+## D1239. A request that makes a handler throw is answered, and the helper lives (2026-12-06)
+
+**Problem.** The request loop of `simio.m` had no `@try`. A request whose argument is of the wrong type (`{"op":"touch","path":[7]}`) raises an unrecognised-selector exception and aborts the process; the runner wraps every op (`PhonedriverRunnerTests.m`).
+
+**What was measured.** iPhone 17 Simulator, iOS 26.5, released helper compiled from `HEAD`: `{"op":"touch","path":[7],"id":1}` ended it (`helper exited code -6`, no reply). The helper of this branch: `{"error":"the helper could not answer this request (NSInvalidArgumentException)","id":1,"ok":false}`, then `front`, a `keys` request with `"keys":"abc"` (`keys is not a list`) and `front` again answered with the same process.
+
+**Choice.** The per-line work moved into `PUAnswer`, which wraps the dispatch in `@try/@catch` and names only the exception's name (its reason can hold what was sent, and `set_value` and `keys` carry secrets). A nil answer becomes an error. The wipe of the line after `keys` now also runs when the handler threw.
+
+**Limits.** An exception in the middle of `keys` with `hold` leaves the hardware keyboard attached until the next `keys`, as a crash did. No Simulator screen is known to send the daemon such a request: our host builds them.
+
+## D1241. The status bar and set_value probes ask for the attributes they read (2026-12-06, amends D999)
+
+**Problem.** `PUStatusBar` and `PUSetValue` asked CoreSimulator for all 16 attributes of every element they look at, the children array among them, though they read two and five. The audit estimated 50 to 150 ms for `status_bar` and 2 to 15 ms for the probes before a tap and did not time it.
+
+**What was measured.** iPad Air 11-inch Simulator, iOS 26.5, Contacts in front with 150 contacts, Mac mini at load 3.1 to 3.9 (one process at about 100% CPU that was not ours; not an empty machine). One helper process per variant, the released attribute lists against the narrowed ones, alternated in two blocks of 20 requests per probe, medians of 40, first reply of each compared:
+
+| probe | all 16 attributes | narrowed | change |
+|---|---|---|---|
+| `status_bar` | 124.81 ms | 94.60 ms | -30.21 ms, -24.2% |
+| `set_value` | 14.44 ms | 1.98 ms | -12.45 ms, -86.3% |
+| `banner` | 2.32 ms | 1.59 ms | -0.73 ms, -31.6% |
+| `hit` | 1.32 ms | 1.07 ms | -0.25 ms, -18.7% |
+| `tree` (unchanged) | 43.91 ms | 43.91 ms | 0.0% |
+
+The replies were identical for all five.
+
+**Choice.** The brief's bar is a median drop of 20% or 5 ms, whichever is larger. `status_bar` (bar 25.0 ms) and `set_value` (bar 5 ms) pass and ask only for what they read: `@[@77, @21]` for each hit of the bar, `@[@6]` for the frontmost app, `@[@21, @25, @33, @42, @61]` for the field. `banner` and `hit` do not (0.73 and 0.25 ms against bars of 5 ms) and keep all 16. The walk's `@6` on non-root nodes and `PUFillBar`'s second read of the same element were not touched: one measurement, one decision.
+
+**Evidence.** `set_value` with the narrowed helper took a value on Contacts' search field (`took: true`, the tree then read `bb`, set back to empty afterwards); `status_bar` answered `{"bottom": 24.5, "items": 4}`, as before.
+
+**Limits.** One Simulator, one screen, one sitting, a machine that was not empty: the sizes are for orientation. On a screen with few elements `status_bar` saves less. `set_value` into a secure field was not run here.
+
+
+
+**Reopen if.** A visitor can scroll to the footer before the file arrives on a slow connection, or the no-script footer is wanted with the lettering.
+
+## D1245. The nine videos below the home page's first screen load when their loaders say (2026-12-06)
+
+**Problem.** The lanes, replay and trace engines each have a `warm()` that turns `preload="none"` into `"auto"` when their section is within 300 px of the screen, but the nine videos carried `preload="metadata"`, so `warm()` never did anything and the browser fetched all of them at load. On a production build of `site/` in headless Chrome (a server that answers ranges, cache off, 4 s after load) the home page's first load made 12 to 14 `.mp4` requests: the hero's `run.mp4` (2,780,338 bytes) and 11 to 13 for the lower videos, 228 to 261 KB in all, repeats included.
+
+**Choice.** `preload="none"` on the nine tags in `app/page.tsx`. The posters were already there. Each engine now also repaints once the video's metadata arrives (`loadedmetadata`): without it a visitor with reduced motion saw the first frame of the lanes, replay and trace instead of the last, because those engines seek a video to its end frame only if it already has metadata when they mount, and with `none` it has not.
+
+**Measured.** First load of `/`: `.mp4` requests 12 to 1 (only the hero), total requests 59 to 48 on desktop, 51 to 40 at phone width, 61 to 49 with reduced motion. Scrolled through, all nine videos reach `readyState` 4 and `preload` `auto`. Per-video seek positions after scrolling to each (reduced motion, desktop and phone): identical to the old build (for example 11.95, 12.15, 11.9 s on the lanes), and the screenshots of each are pixel-identical.
+
+**Costs.** A visitor who scrolls a section into view faster than its 50 to 100 KB file arrives sees the poster for that moment; before, a slow connection had already spent its bandwidth on nine files it might never show. `warm()` still calls `load()` right after setting `preload`, which in Chrome aborts the request that the change of `preload` had just started and starts it again (one `ERR_ABORTED` per video in the network log, no extra bytes served). It was written before it ever ran, and was left alone.
+
+**Reopen if.** The `ERR_ABORTED` pair shows up as a real failure on a slow network, or the hero's `preload="auto"` (2.7 MB) is to be cut too: the hero starts playing at once, so that is a visible-timing call.
+
+## D1246. The blog's guard playground is checked against the guard's own answers (2026-12-06, amends D27, D960)
+
+**Problem.** `site/components/figures/guard-rules.ts` is a TypeScript port of `classify` in `guard.rs`, and it had stayed at the 0.1 rules. A second pass listed nine differences; each held when run. On 150 labels the playground gave a different answer from the guard on 27 of them. Among them `Pay 50 kr`, `Pay 19.99`, `Check out $24.00`, `Tap to pay $12.00`, `Pay $12.00 for order #4821`, `Delete Contact` (with delete asked about) and `Ｐａｙ` were "Tapped" on the page and held by the product. The product's guard held them on 0.2.0 already; the demo told a visitor they went through.
+
+**Choice.** The port is brought up to `guard.rs`: the 49 currency codes and 19 symbols, the word limits (16, and 9 unless a money verb opens the label), `Pay <number>`, `Check out <amount>`, the `Tap to` and `Click here to` lead-ins, the `#` rule (only a record noun before a `#` number is skipped), `Delete <thing>` and `Remove <thing>` (D960) and the folding of look-alike code points (`fold` in `crates/core/src/text.rs`). The lists, the symbols, the codes and both limits are now read from `guard.rs` and `guard/labels.rs` when the page is built (`guard-lists.ts`), so a new word in Rust reaches the page without an edit here.
+For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 labels with the guard's answer. A Rust test (`guard/parity.rs`, run with the crate's tests) fails when the guard's answer to any of them differs from the file, and says to run it again with `PD_WRITE_GUARD_CASES=1` to rewrite it. `npm run check` in `site/` runs the playground over the same file and fails on any difference, so it needs no Rust build.
+
+**Measured.** Before: the old `guard-rules.ts` against the file, 27 of 150 different. After: 0 of 150, and the Rust test `daemon::guard::parity::the_site_playground_answers_as_the_guard_does` passes.
+
+**Costs.** Two implementations of the rules remain; a change to the rules in Rust that the 150 labels do not touch can still drift. A change to the rules fails the Rust test until `cases.json` is rewritten, which is meant: the diff of the file shows what changed for a person. The caption under the playground still says it agrees with the guard on all 277 labels of the eleven-language test; the check covers 150 labels, and the test file's labels are not in it.
+
+**Reopen if.** The rules change shape (the guard reads more than a label) or the site gains a second figure that uses `classify`.
