@@ -10336,3 +10336,14 @@ The owner asked whether anything on the live site was inaccurate. Read all 47 li
 Proof: `npm run typecheck` clean, `pnpm build` done, `npm run check`: `problems 0`. In the built pages: home `204x faster than adb` twice and `Take a screenshot35x`, benchmarks title `2.7x fewer tokens, 204x faster than adb`, blog and compare cards `204x`, no `not been rerun` anywhere.
 
 **Not fixed, said to the owner.** The Simulator numbers on the home page and the compare pages are the 0.1.5 run of 17 November; in the unpublished 0.2.0 run simulator-use was faster at a tap and at typing. `teach` is in the binary and on no docs page.
+
+## 2026-12-06: an audit of 0.2.0, nine lanes, nothing changed in the code
+
+The owner asked where 0.2.0 can still get better at tokens, speed, AX, DX, smoothness and polish. Nine read-only lanes ran (no build, no device). Gemini 4 Neon was out of quota on Antigravity and failed on Factory Droid ("switch to a different model", eleven attempts, no report left), so the lanes ran on Claude; a Neon second pass is scheduled for 14:55 GMT. Reports and the visual report are local only, in `.context/audit-2026-12-06/` (`lane1` to `lane9`, `report.html`).
+
+- From the 27 runs of 5 December (`~/.cache/pd-v2/bench020/tokens/runs/p21..p23`): 423 calls, of which 14 were turns phonedriver caused, 110 the model wandering, 110 verification, 189 needed. My own count of the transcripts gives the published totals exactly: phonedriver 1,226,236 tokens, mobile-mcp 3,328,365.
+- The fixed prompt (7,564 tokens a request) is 63% of all tokens; reply text 15%; 35 screenshots 10%.
+- mobile-mcp uses fewer calls on qa-signup (19.5 against 49), qa-shop (15.5 against 31) and photos-crop (11.5 against 18): its batch returns the screen inside the call in 147 of 162 batches; 32 of our 57 batches were followed by a snapshot or screenshot, and a batch drops the reason a tap changed nothing (`StepResult`, `wire.rs:1360`).
+- Checked in the code by me: `only_reads` (`daemon/shell.rs:172`) lacks `content`, `cmd`, `sed` and `am`; `mcp.rs` never reads a request's cancel token; `[profile.dist]` sets no `strip`; `release.yml:387` still passes the notes as one variable; both SDKs default to `phonedriver` on the PATH.
+
+**Not done.** None of the 14 ranked fixes (section 08 of `report.html`) is started. Nothing in the audit was reproduced on a device. The 0.2.0 Simulator run's numbers are only on the mini (`~/bench-results/v020-*`).
