@@ -69,6 +69,9 @@ pub struct Header {
     /// The device could not read the whole screen, so elements are missing (decisions D4, D243).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut: bool,
+    /// The screen holds more nodes than a tree keeps (`raw::MAX_NODES`), so the rest are not listed (decision D1205).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub too_large: bool,
     /// The device read no elements because a service did not answer (decision D265).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread: Option<crate::raw::Unread>,
@@ -427,7 +430,9 @@ impl Rendered {
             out.push('\n');
             out.push_str(&unlabeled_hint(bare, "control"));
         }
-        if self.header.cut {
+        if self.header.too_large {
+            out.push_str(&format!("\nhint: this screen has more than {} elements and only the first are listed; `phonedriver screenshot` shows the rest, and `tap x,y` taps a point on the picture", crate::raw::MAX_NODES));
+        } else if self.header.cut {
             out.push_str("\nhint: this screen was read in part, so some elements are not listed; `phonedriver screenshot` shows them, and `tap x,y` taps a point on the picture");
         }
         if out.starts_with('\n') {
@@ -1352,6 +1357,7 @@ mod tests {
             popup: false,
             partial: false,
             cut: false,
+            too_large: false,
             unread: None,
         }
     }

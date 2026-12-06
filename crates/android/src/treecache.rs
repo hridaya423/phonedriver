@@ -80,8 +80,10 @@ fn parsed(
         })
         .collect();
     let mut tree = json!({"windows": reply["windows"], "nodes": nodes});
-    if let Some(bar) = reply.get("bar") {
-        tree["bar"] = bar.clone();
+    for key in ["bar", "cut"] {
+        if let Some(value) = reply.get(key) {
+            tree[key] = value.clone();
+        }
     }
     map::raw_tree(&tree, density)
 }
@@ -308,6 +310,22 @@ mod tests {
             .accept(held, &json!({"gen": 5, "same": true}), 2.0)
             .unwrap();
         assert_eq!(after, patched);
+    }
+
+    #[test]
+    fn a_whole_and_a_patched_reply_keep_the_mark_of_a_tree_the_agent_cut() {
+        let memo = TreeMemo::default();
+        let mut whole = full(4, &screen());
+        whole["cut"] = json!(true);
+        assert!(memo.accept(None, &whole, 2.0).unwrap().cut);
+        let held = memo.held();
+        assert!(held.as_ref().unwrap().tree.cut);
+        let patch = json!({"gen": 5, "from": 4, "windows": whole["windows"], "cut": true,
+            "patch": [[0, 4]], "p": [-1, 0, 1, 0]});
+        assert!(memo.accept(held, &patch, 2.0).unwrap().cut);
+        let uncut = json!({"gen": 6, "from": 5, "windows": whole["windows"],
+            "patch": [[0, 4]], "p": [-1, 0, 1, 0]});
+        assert!(!memo.accept(memo.held(), &uncut, 2.0).unwrap().cut);
     }
 
     #[test]

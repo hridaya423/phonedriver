@@ -1721,6 +1721,7 @@ impl Actor {
             popup: left && right,
             partial: left != right,
             cut: tree.cut,
+            too_large: tree.cut && tree.nodes.len() >= phonedriver_core::raw::MAX_NODES,
             unread: tree.unread,
         };
         if header.secure_hidden {

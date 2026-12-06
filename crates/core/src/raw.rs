@@ -166,11 +166,51 @@ pub enum ParseError {
     BadParent { index: usize, parent: i64 },
 }
 
+/// The most nodes a tree holds, on the device and here. Real screens read 100 to 1,200; past this the screen is cut
+/// and the reply says so (decision D1205).
+pub const MAX_NODES: usize = 10_000;
+
+/// The nodes of a wire tree, the first `MAX_NODES` of them: a longer list is not allocated for past that.
+struct Nodes {
+    kept: Vec<WireNode>,
+    over: bool,
+}
+
+impl<'de> Deserialize<'de> for Nodes {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Kept;
+        impl<'de> serde::de::Visitor<'de> for Kept {
+            type Value = Nodes;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a list of nodes")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Nodes, A::Error> {
+                let mut kept = Vec::new();
+                while kept.len() < MAX_NODES {
+                    match seq.next_element::<WireNode>()? {
+                        Some(node) => kept.push(node),
+                        None => return Ok(Nodes { kept, over: false }),
+                    }
+                }
+                let mut over = false;
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                    over = true;
+                }
+                Ok(Nodes { kept, over })
+            }
+        }
+        d.deserialize_seq(Kept)
+    }
+}
+
 #[derive(Deserialize)]
 struct WireTree {
     #[serde(default)]
     windows: Vec<WireWindow>,
-    nodes: Vec<WireNode>,
+    nodes: Nodes,
     #[serde(default)]
     bar: Option<f32>,
     #[serde(default)]
@@ -406,7 +446,8 @@ impl RawTree {
                 bounds: ltrb(w.bounds, scale),
             })
             .collect();
-        let mut wire_nodes = wire.nodes;
+        let over = wire.nodes.over;
+        let mut wire_nodes = wire.nodes.kept;
         // Compose puts a toggle's role description on a child of the node that is checkable and takes the tap.
         for i in 0..wire_nodes.len() {
             let Some(rd) = wire_nodes[i].rd.clone() else {
@@ -441,7 +482,7 @@ impl RawTree {
             nodes,
             status_bar: wire.bar.map(|b| b / scale.density),
             outside: Vec::new(),
-            cut: wire.cut,
+            cut: wire.cut || over,
             unread: None,
             screen_off: false,
         })
@@ -689,6 +730,30 @@ mod tests {
         let page = r#",{"p":1,"cls":"XCUIElementTypeTextField","text":"Name","b":[16,120,386,160],"f":"vVe"}"#;
         assert!(!tree(page).web_view_unreadable());
         assert!(tree("").web_view_unreadable());
+    }
+
+    #[test]
+    fn a_tree_over_the_node_limit_keeps_the_first_nodes_and_is_marked_cut() {
+        let tree = |n: usize| {
+            let children: String = (1..n)
+                .map(|i| format!(r#",{{"p":0,"cls":"android.widget.Button","text":"b{i}","b":[0,0,10,10],"f":"vV"}}"#))
+                .collect();
+            format!(
+                r#"{{"nodes":[{{"p":-1,"cls":"android.widget.FrameLayout","b":[0,0,10,10],"f":"vV"}}{children}]}}"#
+            )
+        };
+        let whole = RawTree::from_android_json(&tree(MAX_NODES), Scale { density: 1.0 }).unwrap();
+        assert_eq!((whole.nodes.len(), whole.cut), (MAX_NODES, false));
+        let big =
+            RawTree::from_android_json(&tree(MAX_NODES + 500), Scale { density: 1.0 }).unwrap();
+        assert_eq!((big.nodes.len(), big.cut), (MAX_NODES, true));
+        assert_eq!(
+            big.nodes[MAX_NODES - 1].label.as_deref(),
+            Some(&*format!("b{}", MAX_NODES - 1))
+        );
+        let value: serde_json::Value = serde_json::from_str(&tree(MAX_NODES + 1)).unwrap();
+        let big = RawTree::from_android_value(&value, Scale { density: 1.0 }).unwrap();
+        assert_eq!((big.nodes.len(), big.cut), (MAX_NODES, true));
     }
 
     #[test]

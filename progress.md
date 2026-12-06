@@ -10357,3 +10357,13 @@ Reproduced from the three log-code transcripts: a `grep` miss said `no line of 2
 - The testbed's first launch on that emulator answered `not responding: dev.phonedriver.testbed stopped answering during this action: Input dispatching timed out` (a hung testbed process that was there before; a `force-stop` and a second launch were clean). Not diagnosed.
 
 **Not done.** The tag list is what these logs show (13 tags and the process's own); another vendor's tags are not in it. Only the testbed's own tag `PUTB` was in a log here.
+
+## 2026-12-06: a tree is cut at 10,000 nodes and says so (D1205)
+
+The audit's finding (no node cap on the device or the host) holds: `Accessibility.walk` had no limit, and `RawTree::from_wire` allocated every node of a frame. While proving it on the emulator a second fault came up that the audit did not name: `TreeCache.whole` and `patch` on the device, and `treecache::parsed` on the host, copy `bar` and drop `cut`, so a cut tree would have said nothing on every read but the first.
+
+- Red, win-pc: `-p phonedriver-core --lib -- raw::tests::a_tree_over`: `left: (10500, false) right: (10000, true)`; `--test all -- more_nodes_than`: `assertion failed: big.cut && big.nodes.len() == limit`; `-p phonedriver-android --lib -- treecache`: `assertion failed: memo.accept(held, &patch, 2.0).unwrap().cut`.
+- Green: the same three commands pass (`treecache`: 8 passed).
+- Live, `emulator-5558`: a Settings `snapshot` with the real limit is 13 lines with no hint, as before. A debug build with both limits at 60 (`Accessibility.MAX_NODES` and `raw::MAX_NODES`) answered `9 elements` and `hint: this screen has more than 60 elements and only the first are listed; ...`, `snapshot --json` had `header: {cut: true, too_large: true}`, a second snapshot (the agent's cache) said the same, `scroll down` worked, and `find Battery` answered `no match on this screen`: `find` reads the same cut tree, so the hint names `screenshot` and `tap x,y` and not `snapshot find` as the brief had it.
+
+**Not done.** The limit is proven live only at 60; no real app reads 10,000 nodes. The host cannot stop the frame's own 64 MB read, only the second parse. The brief's "refuse a frame by its declared node count" is not built: the agent sends no count, and a cut tree is more useful than an error.

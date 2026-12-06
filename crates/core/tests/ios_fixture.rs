@@ -32,6 +32,7 @@ fn header() -> Header {
         popup: false,
         partial: false,
         cut: false,
+        too_large: false,
         unread: None,
     }
 }

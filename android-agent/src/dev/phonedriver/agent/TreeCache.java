@@ -174,6 +174,9 @@ final class TreeCache {
         if (w.tree.has("bar")) {
             r.put("bar", w.tree.getInt("bar"));
         }
+        if (w.tree.optBoolean("cut")) {
+            r.put("cut", true);
+        }
     }
 
     private static boolean patch(JSONObject r, long from, Walk was, Walk now) throws JSONException {
@@ -193,6 +196,9 @@ final class TreeCache {
         r.put("windows", now.tree.getJSONArray("windows"));
         if (now.tree.has("bar")) {
             r.put("bar", now.tree.getInt("bar"));
+        }
+        if (now.tree.optBoolean("cut")) {
+            r.put("cut", true);
         }
         return true;
     }

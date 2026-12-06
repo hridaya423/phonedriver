@@ -481,6 +481,7 @@ final class Accessibility {
     private static JSONObject read() {
         JSONArray windows = new JSONArray();
         JSONArray nodes = new JSONArray();
+        tooLarge = false;
         int statusBar = 0;
         java.util.Set<Integer> bars = new java.util.HashSet<>();
         for (AccessibilityWindowInfo w : displayWindows()) {
@@ -513,6 +514,9 @@ final class Accessibility {
         }
         Lane.here().barWindows = bars;
         JSONObject tree = Json.put(Json.put(new JSONObject(), "windows", windows), "nodes", nodes);
+        if (tooLarge) {
+            Json.put(tree, "cut", true);
+        }
         return statusBar > 0 ? Json.put(tree, "bar", statusBar) : tree;
     }
 
@@ -576,8 +580,16 @@ final class Accessibility {
         }
     }
 
+    // Decision D1205: the same limit as `raw::MAX_NODES` on the host. A tree past it is cut and says so.
+    private static final int MAX_NODES = 10000;
+    private static boolean tooLarge;
+
     private static void walk(AccessibilityNodeInfo n, int parent, JSONArray nodes) {
         int index = nodes.length();
+        if (index >= MAX_NODES) {
+            tooLarge = true;
+            return;
+        }
         nodes.put(node(n, parent));
         int count = n.getChildCount();
         for (int i = 0; i < count; i++) {
