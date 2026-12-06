@@ -15,7 +15,7 @@ phone.check("Welcome", equals="Ada")
 phone.close()
 ```
 
-It needs the `phonedriver` binary (`npx -y phonedriver --version` fetches it; or pass `bin=`, or set `PHONEDRIVER_BIN`).
+It needs the `phonedriver` binary (`phonedriver` on the path, or the one `npx -y phonedriver --version` downloads and caches; or pass `bin=`, or set `PHONEDRIVER_BIN`).
 
 ## How it works
 

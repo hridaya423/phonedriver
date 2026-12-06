@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { failure, type Binary, type Ran } from "./cli.js";
+import { defaultBinary } from "./launcher.js";
 import { OPTION_WIRE, SPECS, Verbs } from "./generated.js";
 import { orders, plan, refuse, type Args } from "./plan.js";
 import { appsOf, BatchReply, devicesOf, Forked, Forks, logsOf, matching, Reading, Recording, Reply, screenshotOf, shellOf, snapshotOf, textOf } from "./results.js";
@@ -15,7 +16,7 @@ import {
 export interface ConnectOptions {
   /** The device every call runs on, as `phonedriver devices` names it. Default: the only one, or PHONEDRIVER_DEVICE. */
   device?: string;
-  /** The phonedriver binary, which starts the daemon when none listens. Default: PHONEDRIVER_BIN, else `phonedriver`. */
+  /** The phonedriver binary, which starts the daemon when none listens. Default: PHONEDRIVER_BIN, else `phonedriver` on the path, else the one `npx -y phonedriver` downloaded. */
   bin?: string | string[];
   /** Added to this process's environment, for the SDK and the binary; `undefined` removes a variable. */
   env?: Env;
@@ -61,7 +62,7 @@ export class Phone extends Verbs {
 
   static async connect(options: ConnectOptions = {}): Promise<Phone> {
     const env = environment(options.env);
-    const command = [options.bin ?? env.PHONEDRIVER_BIN ?? "phonedriver"].flat();
+    const command = [options.bin ?? env.PHONEDRIVER_BIN ?? defaultBinary(env)].flat();
     const binary: Binary = { command, env, cwd: options.cwd ?? process.cwd() };
     const daemon = await Session.open({ binary, appScope: appScope(env.PHONEDRIVER_APP_SCOPE ?? ""), callTimeoutMs: options.callTimeoutMs ?? CALL_MS });
     return new Phone(daemon, binary, options.device ?? (env.PHONEDRIVER_DEVICE || undefined), options.callTimeoutMs);

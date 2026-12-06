@@ -9,6 +9,7 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from ._cli import Binary, failure
 from ._generated import SPECS, Verbs
+from ._launcher import default_binary
 from ._plan import Context, orders, plan, refuse
 from ._results import (
     BatchReply,
@@ -70,7 +71,8 @@ class Phone(Verbs):
 
     `Phone(...)` does nothing until its first call or `with`; `connect()` and `with_phone()` connect at once.
     `device` is as `phonedriver devices` names it (default: PHONEDRIVER_DEVICE, else the only one). `bin` is the
-    binary, which starts the daemon when none listens (default: PHONEDRIVER_BIN, else `phonedriver`). `env` is added
+    binary, which starts the daemon when none listens (default: PHONEDRIVER_BIN, else `phonedriver` on the path, else the
+    one `npx -y phonedriver` downloaded). `env` is added
     to this process's environment, and a value of None removes a variable. `call_timeout` is in seconds and covers
     the commands the SDK runs too (default: 300, and 3600 for `replay`, `matrix`, `store_shots`, `diff_builds`, `bug`
     and `dev`); the verbs that run one take their own `call_timeout`.
@@ -86,7 +88,7 @@ class Phone(Verbs):
         call_timeout: Optional[float] = None,
     ) -> None:
         merged = {k: v for k, v in {**os.environ, **(env or {})}.items() if v is not None}
-        command = [bin] if isinstance(bin, str) else list(bin or [merged.get("PHONEDRIVER_BIN", "phonedriver")])
+        command = [bin] if isinstance(bin, str) else list(bin or [merged.get("PHONEDRIVER_BIN") or default_binary(merged)])
         self._binary = Binary(command, merged, cwd or os.getcwd())
         self.device = device or merged.get("PHONEDRIVER_DEVICE") or None
         self._last_shot: Optional[Tuple[Optional[str], bytes]] = None
