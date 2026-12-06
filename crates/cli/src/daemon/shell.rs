@@ -11,6 +11,8 @@ pub struct Tidy {
     /// The lines of standard error that `text` holds.
     pub stderr: String,
     pub omitted: usize,
+    /// How many lines `grep` was given and kept none of.
+    pub missed: Option<usize>,
 }
 
 fn clean(raw: &str) -> String {
@@ -87,6 +89,7 @@ pub fn tidy(stdout: &str, stderr: &str, grep: Option<&str>, head: usize) -> Tidy
     let mut out = lines_of(stdout);
     let mut err = lines_of(stderr);
     let mut note = None;
+    let mut missed = None;
     if let Some(g) = grep.filter(|g| !g.is_empty()) {
         let keep = matcher(g);
         let total = out.len() + err.len();
@@ -94,6 +97,7 @@ pub fn tidy(stdout: &str, stderr: &str, grep: Option<&str>, head: usize) -> Tidy
         err.retain(|l| keep(l));
         if out.is_empty() && err.is_empty() && total > 0 {
             note = Some(format!("no line of {total} matches \"{g}\""));
+            missed = Some(total);
         }
     }
     let room = if head > 0 { head } else { usize::MAX };
@@ -123,7 +127,60 @@ pub fn tidy(stdout: &str, stderr: &str, grep: Option<&str>, head: usize) -> Tidy
         stdout,
         stderr,
         omitted,
+        missed,
     }
+}
+
+/// The tags of the Android framework whose lines fill an app's log without saying anything about the app.
+const FRAMEWORK_TAGS: &[&str] = &[
+    "HWUI",
+    "Surface",
+    "InsetsController",
+    "ImeTracker",
+    "WindowOnBackDispatcher",
+    "CompatChangeReporter",
+    "ProfileInstaller",
+    "libc",
+    "GFXSTREAM",
+    "GraphicsEnvironment",
+    "nativeloader",
+    "DisplayManager",
+    "Zygote",
+];
+
+fn brief_tag(line: &str) -> Option<(char, &str)> {
+    let (priority, rest) = line.split_once('/')?;
+    let mut chars = priority.chars();
+    let priority = chars.next().filter(|_| chars.next().is_none())?;
+    let (tag, after) = rest.split_once('(')?;
+    let (pid, _) = after.split_once("): ")?;
+    pid.trim()
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then_some((priority, tag.trim_end()))
+}
+
+/// An Android `brief` log without the lines the framework wrote below a warning (`I/HWUI`, `D/InsetsController`, the
+/// runtime's own tag, ...), and how many they were. Lines of any other shape are kept.
+pub fn without_framework(text: &str, package: &str) -> (String, usize) {
+    let process = package
+        .char_indices()
+        .rev()
+        .nth(14)
+        .map_or(package, |(i, _)| &package[i..]);
+    let mut left_out = 0;
+    let kept: Vec<&str> = text
+        .lines()
+        .filter(|line| {
+            let framework = brief_tag(line).is_some_and(|(priority, tag)| {
+                matches!(priority, 'V' | 'D' | 'I')
+                    && (FRAMEWORK_TAGS.contains(&tag) || tag.starts_with("VRI[") || tag == process)
+            });
+            left_out += usize::from(framework);
+            !framework
+        })
+        .collect();
+    (kept.join("\n"), left_out)
 }
 
 fn words(segment: &str) -> Vec<String> {
@@ -167,35 +224,391 @@ fn segments(command: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+const PM_READS: &[&str] = &[
+    "list",
+    "path",
+    "dump",
+    "resolve-activity",
+    "get-install-location",
+];
+
+/// The words each part of the command runs, split the way a shell splits them: a quoted `|` or `;` is data, a `$(` or
+/// a backtick starts a part of its own, even inside double quotes. `None` when the command cannot be split with
+/// certainty (an unclosed quote, `$'…'`), or when a wrapper such as `sh -c` is given a quoted string that holds
+/// shell syntax: the commands in it are not looked at.
+fn read_segments(command: &str) -> Option<Vec<Vec<String>>> {
+    #[derive(PartialEq)]
+    enum Quote {
+        Off,
+        Single,
+        Double,
+    }
+    const WRAPPERS: &[&str] = &[
+        "su", "sudo", "0", "2000", "root", "-c", "env", "nohup", "exec", "time", "busybox",
+        "toybox", "sh", "bash", "xargs", "eval", "command", "nice",
+    ];
+    fn syntax(c: char) -> bool {
+        matches!(
+            c,
+            '|' | '&' | ';' | '<' | '>' | '(' | ')' | '$' | '`' | '\n'
+        )
+    }
+    struct Split {
+        parts: Vec<Vec<String>>,
+        words: Vec<String>,
+        word: String,
+        open: bool,
+        quoted_syntax: bool,
+        unread: bool,
+    }
+    impl Split {
+        fn end_word(&mut self) {
+            if self.open {
+                self.words.push(std::mem::take(&mut self.word));
+                self.open = false;
+            }
+        }
+        fn end_part(&mut self) {
+            self.end_word();
+            let mut words = std::mem::take(&mut self.words);
+            let skip = words
+                .iter()
+                .take_while(|t| WRAPPERS.contains(&file_name(t)))
+                .count();
+            if skip > 0 && self.quoted_syntax {
+                self.unread = true;
+            }
+            self.quoted_syntax = false;
+            words.drain(..skip);
+            if let Some(first) = words.first_mut() {
+                *first = file_name(first).to_string();
+                self.parts.push(words);
+            }
+        }
+        fn push(&mut self, c: char, quoted: bool) {
+            self.word.push(c);
+            self.open = true;
+            self.quoted_syntax |= quoted && syntax(c);
+        }
+    }
+    let chars: Vec<char> = command.chars().collect();
+    let mut split = Split {
+        parts: Vec::new(),
+        words: Vec::new(),
+        word: String::new(),
+        open: false,
+        quoted_syntax: false,
+        unread: false,
+    };
+    let mut quote = Quote::Off;
+    let mut inside = 0usize;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        match quote {
+            Quote::Single if c == '\'' => quote = Quote::Off,
+            Quote::Single => split.push(c, true),
+            Quote::Double => match c {
+                '"' => quote = Quote::Off,
+                '\\' => {
+                    i += 1;
+                    split.push(*chars.get(i)?, true);
+                }
+                '`' => split.end_part(),
+                '$' if next == Some('(') => {
+                    split.end_part();
+                    inside += 1;
+                    i += 1;
+                }
+                ')' if inside > 0 => {
+                    split.end_part();
+                    inside -= 1;
+                }
+                _ => split.push(c, true),
+            },
+            Quote::Off => match c {
+                '\'' => {
+                    quote = Quote::Single;
+                    split.open = true;
+                }
+                '"' => {
+                    quote = Quote::Double;
+                    split.open = true;
+                }
+                '\\' => {
+                    i += 1;
+                    split.push(*chars.get(i)?, false);
+                }
+                '$' if matches!(next, Some('\'' | '"')) => return None,
+                '$' if next == Some('(') => {
+                    split.end_part();
+                    i += 1;
+                }
+                '\n' | ';' | '&' | '|' | '(' | ')' | '`' => split.end_part(),
+                c if c.is_whitespace() => split.end_word(),
+                _ => split.push(c, false),
+            },
+        }
+        i += 1;
+    }
+    if quote != Quote::Off {
+        return None;
+    }
+    split.end_part();
+    (!split.unread).then_some(split.parts)
+}
+
 /// True when every part of the command only reads state, so the screen cannot have changed and `shell` skips the
-/// settle wait.
+/// settle wait. A form that can write, set or run something else is not read-only, so `cmd`, `am`, `content`, `sed`,
+/// `dumpsys`, `date`, `sort` and `find` are matched by what they are asked to do, not by their name.
 pub fn only_reads(command: &str) -> bool {
     if command.contains('>') {
         return false;
     }
-    let parts = segments(command);
+    let Some(parts) = read_segments(command) else {
+        return false;
+    };
     !parts.is_empty()
         && parts.iter().all(|w| {
             let second = w.get(1).map(String::as_str);
+            let third = w.get(2).map(String::as_str);
+            let has = |names: &[&str]| w[1..].iter().any(|t| names.contains(&t.as_str()));
             match w[0].as_str() {
-                "echo" | "cat" | "ls" | "getprop" | "dumpsys" | "ps" | "id" | "whoami"
-                | "uname" | "df" | "date" | "grep" | "head" | "tail" | "wc" | "stat" | "du"
-                | "uptime" | "printenv" | "readlink" | "pidof" | "sort" | "cut" | "true"
-                | "sleep" => true,
-                "find" => !w
+                "echo" | "cat" | "ls" | "getprop" | "ps" | "id" | "whoami" | "uname" | "df"
+                | "grep" | "head" | "tail" | "wc" | "stat" | "du" | "uptime" | "printenv"
+                | "readlink" | "pidof" | "cut" | "true" | "sleep" => true,
+                "dumpsys" => !has(&[
+                    "set",
+                    "unplug",
+                    "reset",
+                    "--reset",
+                    "--enable",
+                    "--disable",
+                    "--write",
+                    "force-idle",
+                    "unforce",
+                    "step",
+                ]),
+                "date" => w[1..]
                     .iter()
-                    .any(|t| t == "-delete" || FIND_RUNS.contains(&t.as_str())),
+                    .all(|t| t.starts_with('+') || matches!(t.as_str(), "-u" | "-R")),
+                "sort" => !w[1..]
+                    .iter()
+                    .any(|t| t == "--output" || t.starts_with("--output=") || short_flag(t, 'o')),
+                "find" => {
+                    !has(FIND_RUNS) && !has(&["-delete", "-fprint", "-fprint0", "-fprintf", "-fls"])
+                }
                 "defaults" => second == Some("read"),
                 "settings" => matches!(second, Some("get" | "list")),
-                "pm" => matches!(
-                    second,
-                    Some("list" | "path" | "dump" | "resolve-activity" | "get-install-location")
-                ),
+                "pm" => second.is_some_and(|s| PM_READS.contains(&s)),
+                "cmd" => match (second, third) {
+                    (Some("package"), Some(sub)) => PM_READS.contains(&sub),
+                    (Some("appops"), Some("get")) => true,
+                    _ => false,
+                },
+                "am" => {
+                    second.is_some_and(|s| s.starts_with("get-"))
+                        || (second == Some("stack") && third == Some("list") && w.len() == 3)
+                }
+                "content" => second == Some("query"),
+                "sed" => sed_reads(&w[1..]),
                 "logcat" => w.iter().any(|t| t == "-d"),
                 "wm" => w.len() == 2 && matches!(second, Some("size" | "density")),
                 _ => false,
             }
         })
+}
+
+fn short_flag(token: &str, flag: char) -> bool {
+    token.starts_with('-') && !token.starts_with("--") && token.contains(flag)
+}
+
+/// `sed` with a script that prints or deletes and never writes: no `-i`, no `-f`, no `w`, `e` or `r`, only the
+/// commands in `sed_script_reads`.
+fn sed_reads(args: &[String]) -> bool {
+    let mut scripts = Vec::new();
+    let mut positional = Vec::new();
+    let mut with_e = false;
+    let mut args = args.iter();
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "-e" => match args.next() {
+                Some(script) => {
+                    with_e = true;
+                    scripts.push(script.as_str());
+                }
+                None => return false,
+            },
+            f if f.len() > 1
+                && f.starts_with('-')
+                && f[1..].chars().all(|c| matches!(c, 'n' | 'E' | 'r')) => {}
+            f if f.starts_with('-') && f != "-" => return false,
+            other => positional.push(other),
+        }
+    }
+    if !with_e {
+        match positional.first() {
+            Some(script) => scripts.push(script),
+            None => return false,
+        }
+    }
+    scripts
+        .iter()
+        .all(|s| sed_script_reads(s, false) && sed_script_reads(s, true))
+}
+
+/// A sed script of addresses and the commands `p d D n N P h H g G x = q Q { } s y`, with the `s` flags
+/// `g p i I m M` and a number. A delimiter inside `[...]` ends a pattern for some seds and not for others, so the
+/// caller asks for both readings.
+fn sed_script_reads(script: &str, brackets: bool) -> bool {
+    let c: Vec<char> = script.chars().collect();
+    let len = c.len();
+    let skip_blank = |mut i: usize| {
+        while i < len && matches!(c[i], ' ' | '\t') {
+            i += 1;
+        }
+        i
+    };
+    let digits = |mut i: usize| {
+        while i < len && c[i].is_ascii_digit() {
+            i += 1;
+        }
+        i
+    };
+    let part = |from: usize, delim: char, brackets: bool| -> Option<usize> {
+        let mut i = from;
+        while i < len {
+            match c[i] {
+                '\\' => i += 2,
+                '\n' => return None,
+                d if d == delim => return Some(i + 1),
+                '[' if brackets => {
+                    let mut j = i + 1;
+                    if c.get(j) == Some(&'^') {
+                        j += 1;
+                    }
+                    if c.get(j) == Some(&']') {
+                        j += 1;
+                    }
+                    while j < len && c[j] != ']' {
+                        j += 1;
+                    }
+                    i = j + 1;
+                }
+                _ => i += 1,
+            }
+        }
+        None
+    };
+    let delimiter = |i: usize| {
+        c.get(i)
+            .copied()
+            .filter(|d| !d.is_alphanumeric() && !d.is_whitespace() && !matches!(d, '\\' | ';'))
+    };
+    let address = |i: usize, second: bool| -> Option<Option<usize>> {
+        match c.get(i) {
+            Some(d) if d.is_ascii_digit() => {
+                let mut j = digits(i);
+                if c.get(j) == Some(&'~') {
+                    j = digits(j + 1);
+                }
+                Some(Some(j))
+            }
+            Some('+' | '~') if second => Some(Some(digits(i + 1))),
+            Some('$') => Some(Some(i + 1)),
+            Some(&lead @ ('/' | '\\')) => {
+                let (delim, from) = if lead == '/' {
+                    ('/', i + 1)
+                } else {
+                    (delimiter(i + 1)?, i + 2)
+                };
+                let mut j = part(from, delim, brackets)?;
+                while matches!(c.get(j), Some('I' | 'M')) {
+                    j += 1;
+                }
+                Some(Some(j))
+            }
+            _ => Some(None),
+        }
+    };
+    let mut i = 0;
+    let mut any = false;
+    loop {
+        while i < len && (c[i].is_whitespace() || c[i] == ';') {
+            i += 1;
+        }
+        if i == len {
+            return any;
+        }
+        match address(i, false) {
+            None => return false,
+            Some(Some(j)) => {
+                i = skip_blank(j);
+                if c.get(i) == Some(&',') {
+                    i = skip_blank(i + 1);
+                    match address(i, true) {
+                        Some(Some(j)) => i = j,
+                        _ => return false,
+                    }
+                }
+            }
+            Some(None) => {}
+        }
+        i = skip_blank(i);
+        while c.get(i) == Some(&'!') {
+            i = skip_blank(i + 1);
+        }
+        let Some(&command) = c.get(i) else {
+            return false;
+        };
+        i += 1;
+        match command {
+            'p' | 'd' | 'D' | 'n' | 'N' | 'P' | 'h' | 'H' | 'g' | 'G' | 'x' | '=' | '}' => {}
+            '{' => {
+                any = true;
+                continue;
+            }
+            'q' | 'Q' => i = digits(skip_blank(i)),
+            's' => {
+                let Some(delim) = delimiter(i) else {
+                    return false;
+                };
+                let Some(j) = part(i + 1, delim, brackets) else {
+                    return false;
+                };
+                let Some(mut j) = part(j, delim, false) else {
+                    return false;
+                };
+                while j < len && c[j].is_alphanumeric() {
+                    if !(c[j].is_ascii_digit() || matches!(c[j], 'g' | 'p' | 'i' | 'I' | 'm' | 'M'))
+                    {
+                        return false;
+                    }
+                    j += 1;
+                }
+                i = j;
+            }
+            'y' => {
+                let Some(delim) = delimiter(i) else {
+                    return false;
+                };
+                let Some(j) = part(i + 1, delim, false) else {
+                    return false;
+                };
+                let Some(j) = part(j, delim, false) else {
+                    return false;
+                };
+                i = j;
+            }
+            _ => return false,
+        }
+        any = true;
+        i = skip_blank(i);
+        if i < len && !matches!(c[i], ';' | '}' | '\n') {
+            return false;
+        }
+    }
 }
 
 macro_rules! refuse {
@@ -507,6 +920,166 @@ mod tests {
         ] {
             assert!(!only_reads(c), "{c}");
         }
+    }
+
+    /// The 17 read-only commands the models ran in the 27 runs of 5 December 2026, as written.
+    const SEEN_READING: &[&str] = &[
+        "find /sdcard -iname '*harbor*'; content query --uri content://media/external/images/media --projection _id:_display_name:relative_path:width:height:is_trashed",
+        "content query --uri content://media/external/images/media --projection _id:_display_name:relative_path:width:height:is_trashed",
+        "sleep 3; content query --uri content://media/external/images/media --projection _id:_display_name:relative_path:width:height:_size",
+        "content query --uri content://media/external/images/media --projection _id:_display_name:relative_path:width:height:is_trashed; dumpsys package com.google.android.apps.photos | grep -E \"READ_MEDIA|EXTERNAL_STORAGE.*granted\"",
+        "dumpsys power | grep -A20 -i \"Wake Locks:\"; echo ---; dumpsys batterystats | grep -i -E \"wake ?lock|Wake lock\" | head -60",
+        "pm list packages -U | grep -w 'uid:10235'; ps -A -o PID,UID,NAME | grep -w 10717; dumpsys package $(pm list packages -U | grep 'uid:10235$' | head -1 | sed 's/package:\\([^ ]*\\).*/\\1/') | grep -i -E \"versionName|installerPackage|label\"",
+        "cmd appops get dev.phonedriver.testbed RUN_ANY_IN_BACKGROUND; am get-standby-bucket dev.phonedriver.testbed; dumpsys power | grep -A5 \"Wake Locks:\"",
+        "sleep 20; dumpsys power | grep -A5 \"Wake Locks:\"",
+        "pm list packages -U | grep -w \"uid:10235\"; ps -p 8352 -o PID,USER,NAME; dumpsys batterystats | grep -E \"Wake lock u0a[0-9]+\" | head -30",
+        "dumpsys power | sed -n '/Wake Locks:/,/Suspend Blockers/p'; echo ----; dumpsys batterystats | grep -iE 'wake ?lock' | head -60",
+        "cmd package list packages -U | grep -w 'uid:10235'; ps -p 14621 -o PID,USER,NAME; dumpsys power | grep -i 'jobs:drain'",
+        "cmd appops get dev.phonedriver.testbed RUN_ANY_IN_BACKGROUND; dumpsys power | sed -n '/Wake Locks:/,/Suspend Blockers/p'",
+    ];
+
+    #[test]
+    fn the_commands_the_models_ran_to_read_state_skip_the_settle() {
+        for c in SEEN_READING {
+            assert!(only_reads(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn the_new_reading_forms_are_exact_and_their_writing_neighbours_still_settle() {
+        for c in [
+            "content query --uri content://settings/system",
+            "cmd appops get com.example",
+            "cmd package list packages -3",
+            "cmd package resolve-activity --brief com.example",
+            "am get-standby-bucket com.example",
+            "am get-current-user",
+            "am stack list",
+            "sed -n '5,10p'",
+            "dumpsys window | sed 's/a b/c/g'",
+            "dumpsys window | sed -n -e '/a/,/b/{p}'",
+            "sed -E 's#a|b#c#'",
+            "sed '/x/!d'",
+            "sed -n '$p'",
+            "sed 'y/abc/xyz/'",
+            "sed 2q",
+            "sed p /sdcard/f",
+            "date +%s",
+            "dumpsys battery",
+            "sort -n",
+        ] {
+            assert!(only_reads(c), "{c}");
+        }
+        for c in [
+            "content insert --uri content://settings/system --bind name:s:x",
+            "content delete --uri content://media/external/images/media",
+            "content update --uri content://settings/system --bind value:s:1",
+            "content call --uri content://settings --method PUT_system",
+            "content",
+            "cmd",
+            "cmd appops set com.example RUN_ANY_IN_BACKGROUND deny",
+            "cmd appops reset",
+            "cmd package install-existing com.example",
+            "cmd package uninstall com.example",
+            "cmd package",
+            "cmd notification post -t x tag hi",
+            "am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:x",
+            "am force-stop com.example",
+            "am broadcast -a x",
+            "am set-standby-bucket com.example rare",
+            "am stack start 0 -a x",
+            "am stack",
+            "am",
+            "sed -i 's/a/b/' /sdcard/f",
+            "sed -ni p /sdcard/f",
+            "sed --in-place s/a/b/ /sdcard/f",
+            "sed -s p /sdcard/a /sdcard/b",
+            "sed -f /sdcard/script /sdcard/f",
+            "sed -n 'w /sdcard/out'",
+            "sed -n '/x/w /sdcard/out'",
+            "sed 's/a/b/w /sdcard/out'",
+            "sed 's/a/b/e'",
+            "sed 's/a/b/ge'",
+            "sed e",
+            "sed 'e id'",
+            "sed 'r /sdcard/f'",
+            "sed 'a hi'",
+            "sed",
+            "sed 's/a/b'",
+            "sed 's/[/]/x/'",
+            "sed -n '/a/'",
+            "sed ';;'",
+            "sed 'b end'",
+            "sed 'W /sdcard/o'",
+            "dumpsys battery set level 5",
+            "dumpsys battery unplug",
+            "dumpsys battery reset",
+            "dumpsys batterystats --reset",
+            "dumpsys deviceidle force-idle",
+            "date 120612002026",
+            "date -s 20261206.120000",
+            "sort -o /sdcard/x /sdcard/y",
+            "sort -ro /sdcard/x /sdcard/y",
+            "find /sdcard -fprint /sdcard/x",
+            "find /sdcard -fls /sdcard/x",
+            "awk 'BEGIN{system(\"input tap 1 1\")}'",
+        ] {
+            assert!(!only_reads(c), "{c}");
+        }
+    }
+
+    /// The `brief` log of the testbed in front, as the p22 log-code run read it on 5 December 2026.
+    const TESTBED_LOG: &str = "\
+I/PUTB    ( 8929): {\"ev\":\"tab\",\"name\":\"relaylog\"}
+D/CompatChangeReporter( 8929): Compat change id reported: 418924588; UID 10235; state: ENABLED
+W/HWUI    ( 8929): Unknown dataspace 0
+W/libc    ( 8929): Access denied finding property \"vendor.mesa.virtgpu.kumquat\"
+D/VRI[MainActivity]( 8929): WindowInsets changed: 2560x1600 statusBars:[0,48,0,0]
+I/HWUI    ( 8929): Using FreeType backend (prop=Auto)
+I/Surface ( 8929): Creating surface for consumer unnamed-8929-0 with slotExpansion=1 for 64 slots
+D/InsetsController( 8929): hide(ime())
+I/ImeTracker( 8929): dev.phonedriver.testbed:71ba4309: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+I/edriver.testbed( 8929): Compiler allocated 5239KB to compile void android.view.ViewRootImpl.performTraversals(long)
+D/ProfileInstaller( 8929): Installing profile for dev.phonedriver.testbed
+I/GFXSTREAM( 8929): [eglDisplay.cpp(297)] Opening libGLESv2_emulation.so
+V/GraphicsEnvironment( 8929): No special selections for ANGLE, returning default driver choice
+D/nativeloader( 8929): Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering: ok
+I/DisplayManager( 8929): Choreographer implicitly registered for the refresh rate.
+I/Zygote  ( 8929): Process 8929 created for dev.phonedriver.testbed
+I/PUTB    ( 8929): {\"ev\":\"pickup_code\",\"code\":\"2354799\"}
+E/HWUI    ( 8929): real trouble
+E/AndroidRuntime( 8929): FATAL EXCEPTION: main
+    at com.example.Main.onClick(Main.kt:12)
+I/Checkout( 8929): paid";
+
+    #[test]
+    fn framework_lines_below_a_warning_are_left_out_and_counted() {
+        let (kept, left_out) = without_framework(TESTBED_LOG, "dev.phonedriver.testbed");
+        assert_eq!(left_out, 13, "{kept}");
+        let lines: Vec<&str> = kept.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "I/PUTB    ( 8929): {\"ev\":\"tab\",\"name\":\"relaylog\"}",
+                "W/HWUI    ( 8929): Unknown dataspace 0",
+                "W/libc    ( 8929): Access denied finding property \"vendor.mesa.virtgpu.kumquat\"",
+                "I/PUTB    ( 8929): {\"ev\":\"pickup_code\",\"code\":\"2354799\"}",
+                "E/HWUI    ( 8929): real trouble",
+                "E/AndroidRuntime( 8929): FATAL EXCEPTION: main",
+                "    at com.example.Main.onClick(Main.kt:12)",
+                "I/Checkout( 8929): paid",
+            ]
+        );
+    }
+
+    #[test]
+    fn lines_that_are_not_android_brief_lines_are_all_kept() {
+        let text =
+            "2026-12-06 10:00:00.1 Df app[12:34] <Notice>: Surface ready\nI/Surface without a pid";
+        assert_eq!(
+            without_framework(text, "com.example"),
+            (text.to_string(), 0)
+        );
     }
 
     #[test]

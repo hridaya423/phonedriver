@@ -10409,3 +10409,43 @@ The audit's reading was right. On a read-only `Pixel_Tablet_API_37` of my own on
 - Task 4 (D1197): a covered tap costs 2,026, 2,025, 2,030 ms in the 30 s after `launch` and 527, 526, 521 ms after, 3 rounds. The reason is known only after the settle that waited. Code unchanged.
 
 **Not done.** The 2 s wait still precedes the `covered` reply right after a launch. `Drew` on a dead press was not seen, so its cause is not known. On `emulator-5558` another agent had left `wm size 720x1616` (physical 1080x2424); I did not touch it.
+
+## 2026-12-06: `shell` skips the settle for the reads the models ran (D1202)
+
+The audit of 0.2.0 (7 of 27 runs' shell replies said `no change after 264 to 1,056 ms`, 17 of 20 carried a `screen:` tail) said `only_reads` lacked `content query`, `cmd`, `am get-*` and `sed`. Reproduced first, then found a second cause the audit did not name: `segments` cut a command at every `|` and `;` even inside quotes, so `grep -E "READ_MEDIA|EXTERNAL_STORAGE"` was never read-only. The 20 commands: 3 `am start` (writers, still settle) and 17 reads. `read_segments` now splits like a shell, `only_reads` knows the new forms, and four forms the old list let through that do change the device (`dumpsys battery set`, `date <time>`, `sort -o`, `find -fprint`) are writers.
+
+- Red, win-pc, `cargo test --locked -p phonedriver --lib -- daemon::shell`: `the_commands_the_models_ran_to_read_state_skip_the_settle` and `the_new_reading_forms_are_exact_and_their_writing_neighbours_still_settle` FAILED (`find /sdcard -iname '*harbor*'; content query ...`; `content query --uri content://settings/system`).
+- Green: `test result: ok. 11 passed`. `cargo test --locked -p phonedriver --test all -- logs:: shell::`: `20 passed`, among them the daemon test that `content query`, `cmd appops get; am get-standby-bucket` and `dumpsys power | sed -n ...` answer with no `action` and `content insert` has one.
+- Live, `emulator-5558` (API 37, guest load 0.26 before and after), `cmd appops get dev.phonedriver.testbed RUN_ANY_IN_BACKGROUND; am get-standby-bucket dev.phonedriver.testbed`, five alternating pairs, the command with `getenforce;` in front (unknown to the list, so it settles as the released build did) then without: wall 346, 345, 355, 338, 354 ms against 88, 83, 112, 88, 85 ms. Before: `exit 0 · 36ms`, three lines of output, `screen: no change after 281ms`, `hint: nothing changed on screen: \`phonedriver screenshot\` shows the picture`. After: `exit 0 · 28ms` and the three lines. `content insert` and `content delete` still answered `screen: no change after 1141ms`.
+
+**Not done.** The comparison "before" is the unknown-prefix command, not a released binary. `content read`, `awk`, `tr`, `uniq` and `basename` are not on the list (no transcript ran them).
+
+## 2026-12-06: `logs` names what a miss searched and leaves the framework out of the default view (D1203, D1204)
+
+Reproduced from the three log-code transcripts: a `grep` miss said `no line of 228 matches "pickup"` over the launcher's log (the app in front), and the default 20 lines were 18 framework lines, the pickup line among the 26 omitted. Both are as the audit said.
+
+- Red, win-pc, `cargo test --locked -p phonedriver --test all -- logs::`: `a_search_that_finds_nothing_says_what_it_searched_and_the_argument_that_widens_it` FAILED with `left: String("no line of 228 matches \"pickup\"")`; `the_default_view_leaves_the_frameworks_lines_out_and_says_how_many` FAILED (`framework` null, 20 lines of `I/Surface`).
+- Green: `logs::` and `shell::` 20 passed, `--lib -- daemon::shell reply_tests` 60 passed (the p22 buffer's framework lines left out, its `W/`, `E/` and `at` lines kept).
+- Live, `emulator-5558`, testbed just launched: `logs` began `… 17 framework lines left out (a grep or a head brings them back)` and its 20 lines held `I/PUTB    ( 5856): {"ev":"tab","name":"taps"}`; `logs --grep zzzznomatch`: `no line of 37 from dev.phonedriver.testbed (the app in front) in the last 60 s matches "zzzznomatch"; \`app\` reads another app`; `logs "phonedriver testbed" --grep zzzznomatch --since 120`: `no line of 37 from dev.phonedriver.testbed in the last 120 s matches "zzzznomatch"; \`since\` reads further back`; `logs --head 0` 37 lines against 21 for the default.
+- The testbed's first launch on that emulator answered `not responding: dev.phonedriver.testbed stopped answering during this action: Input dispatching timed out` (a hung testbed process that was there before; a `force-stop` and a second launch were clean). Not diagnosed.
+
+**Not done.** The tag list is what these logs show (13 tags and the process's own); another vendor's tags are not in it. Only the testbed's own tag `PUTB` was in a log here.
+
+## 2026-12-06: a tree is cut at 10,000 nodes and says so (D1205)
+
+The audit's finding (no node cap on the device or the host) holds: `Accessibility.walk` had no limit, and `RawTree::from_wire` allocated every node of a frame. While proving it on the emulator a second fault came up that the audit did not name: `TreeCache.whole` and `patch` on the device, and `treecache::parsed` on the host, copy `bar` and drop `cut`, so a cut tree would have said nothing on every read but the first.
+
+- Red, win-pc: `-p phonedriver-core --lib -- raw::tests::a_tree_over`: `left: (10500, false) right: (10000, true)`; `--test all -- more_nodes_than`: `assertion failed: big.cut && big.nodes.len() == limit`; `-p phonedriver-android --lib -- treecache`: `assertion failed: memo.accept(held, &patch, 2.0).unwrap().cut`.
+- Green: the same three commands pass (`treecache`: 8 passed).
+- Live, `emulator-5558`: a Settings `snapshot` with the real limit is 13 lines with no hint, as before. A debug build with both limits at 60 (`Accessibility.MAX_NODES` and `raw::MAX_NODES`) answered `9 elements` and `hint: this screen has more than 60 elements and only the first are listed; ...`, `snapshot --json` had `header: {cut: true, too_large: true}`, a second snapshot (the agent's cache) said the same, `scroll down` worked, and `find Battery` answered `no match on this screen`: `find` reads the same cut tree, so the hint names `screenshot` and `tap x,y` and not `snapshot find` as the brief had it.
+
+**Not done.** The limit is proven live only at 60; no real app reads 10,000 nodes. The host cannot stop the frame's own 64 MB read, only the second parse. The brief's "refuse a frame by its declared node count" is not built: the agent sends no count, and a cut tree is more useful than an error.
+
+## 2026-12-06: a parent number outside the runner's node list is no parent (D1206)
+
+The audit marked this low confidence and unreproduced. It is real: a scroll indicator with `p: 99` in a five-node reply panicked `tidy`.
+
+- Red, Mac mini, `cargo test --locked -p phonedriver-ios --lib -- map::tests::a_parent`: `panicked at crates/ios/src/map.rs:281:19: index out of bounds: the len is 5 but the index is 99`.
+- Green: `-p phonedriver-ios`: `test result: ok. 436 passed; 0 failed; 2 ignored`.
+
+**Not done.** A node that names a later node or itself as its parent still gets through `tidy` (the keyboard window walk could loop on a self-parent); the brief asked for out-of-range only.

@@ -429,6 +429,27 @@ async fn a_screen_read_in_part_says_so_in_full_and_a_whole_one_pays_nothing() {
 }
 
 #[tokio::test]
+async fn a_screen_with_more_nodes_than_a_tree_keeps_says_it_was_too_large_to_list_whole() {
+    let limit = phonedriver_core::raw::MAX_NODES;
+    let labels: Vec<String> = (0..limit).map(|n| format!("Row {n}")).collect();
+    let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let big = tree(&refs);
+    assert!(big.cut && big.nodes.len() == limit);
+    let (source, _fake) = FakeSource::with(vec![big]);
+    let (d, _home) = daemon(source);
+    let r = ok(&d, "default", "snapshot", json!({})).await;
+    let text = r["text"].as_str().unwrap();
+    assert!(
+        text.ends_with(&format!(
+            "\nhint: this screen has more than {limit} elements and only the first are listed; `phonedriver screenshot` shows the rest, and `tap x,y` taps a point on the picture"
+        )),
+        "{}",
+        &text[text.len().saturating_sub(300)..]
+    );
+    assert_eq!(r["header"]["too_large"], true, "{}", r["header"]);
+}
+
+#[tokio::test]
 async fn act_tap_resolves_the_ref_on_a_fresh_tree_and_taps_its_center_in_points() {
     let (source, fake) = FakeSource::with(vec![tree(&["One", "Two", "Three"])]);
     let (d, _home) = daemon(source);

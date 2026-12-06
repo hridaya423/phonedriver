@@ -105,6 +105,30 @@ async fn a_command_that_only_reads_returns_exit_and_trimmed_output_without_a_scr
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_reads_models_run_after_the_first_ones_answer_without_a_screen_part_and_their_writers_settle()
+ {
+    let (d, _fake, _home) = setup(
+        "fake:1",
+        polled(vec![tree(&["One"]), tree(&["One"]), tree(&["One"])]),
+    );
+    for c in [
+        "content query --uri content://media/external/images/media --projection _id:_display_name",
+        "cmd appops get dev.phonedriver.testbed RUN_ANY_IN_BACKGROUND; am get-standby-bucket dev.phonedriver.testbed",
+        "dumpsys power | sed -n '/Wake Locks:/,/Suspend Blockers/p'",
+    ] {
+        let r = ok(&d, "shell", command(c)).await;
+        assert!(r.get("action").is_none(), "{c}: {r}");
+    }
+    let r = ok(
+        &d,
+        "shell",
+        command("content insert --uri content://settings/system --bind name:s:x"),
+    )
+    .await;
+    assert!(r.get("action").is_some(), "{r}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_command_that_changes_things_settles_and_returns_the_screen_diff_with_its_output() {
     let (d, fake, _home) = setup(
         "fake:1",

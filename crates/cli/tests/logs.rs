@@ -227,3 +227,67 @@ async fn logs_of_a_named_app_reads_that_app() {
         [Call::Logs(AppId("com.other".into()), false)]
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_search_that_finds_nothing_says_what_it_searched_and_the_argument_that_widens_it() {
+    let text: String = (1..=228)
+        .map(|n| format!("I/Launcher( 222): line {n}\n"))
+        .collect();
+    let (d, fake, _home) = setup(
+        vec![screen("com.example.launcher", "One")],
+        Some(LogReply {
+            text,
+            crash: None,
+            pid: None,
+        }),
+    );
+    fake.install(&[("com.other", "Other")]);
+    let r = ok(&d, "logs", json!({"grep": "pickup"})).await;
+    assert_eq!(
+        r["output"],
+        "no line of 228 from com.example.launcher (the app in front) in the last 60 s matches \"pickup\"; `app` reads another app"
+    );
+    let r = ok(
+        &d,
+        "logs",
+        json!({"app": "Other", "grep": "pickup", "since_s": 300}),
+    )
+    .await;
+    assert_eq!(
+        r["output"],
+        "no line of 228 from com.other in the last 300 s matches \"pickup\"; `since` reads further back"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_default_view_leaves_the_frameworks_lines_out_and_says_how_many() {
+    let mut text = String::new();
+    text.push_str("I/PUTB    ( 8929): {\"ev\":\"pickup_code\",\"code\":\"2354799\"}\n");
+    for n in 0..30 {
+        text.push_str(&format!(
+            "I/Surface ( 8929): Creating surface for consumer unnamed-8929-{n}\n"
+        ));
+    }
+    text.push_str("I/PUTB    ( 8929): {\"ev\":\"tab\",\"name\":\"taps\"}\n");
+    let (d, _fake, _home) = setup(
+        vec![screen("dev.phonedriver.testbed", "One")],
+        Some(LogReply {
+            text,
+            crash: None,
+            pid: None,
+        }),
+    );
+    let r = ok(&d, "logs", json!({})).await;
+    assert_eq!(r["framework"], 30, "{r}");
+    assert_eq!(r["omitted"], 0, "{r}");
+    assert_eq!(
+        r["output"],
+        "I/PUTB    ( 8929): {\"ev\":\"pickup_code\",\"code\":\"2354799\"}\nI/PUTB    ( 8929): {\"ev\":\"tab\",\"name\":\"taps\"}"
+    );
+    let r = ok(&d, "logs", json!({"head": 0})).await;
+    assert!(r.get("framework").is_none(), "{r}");
+    assert_eq!(r["output"].as_str().unwrap().lines().count(), 32);
+    let r = ok(&d, "logs", json!({"grep": "Surface"})).await;
+    assert!(r.get("framework").is_none(), "{r}");
+    assert_eq!(r["omitted"], 10);
+}

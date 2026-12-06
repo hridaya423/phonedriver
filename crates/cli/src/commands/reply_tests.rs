@@ -671,6 +671,18 @@ fn logs_with_nothing_to_show_says_so() {
 }
 
 #[test]
+fn logs_say_how_many_framework_lines_the_default_view_left_out() {
+    let shown = show_logs(
+        &json!({"app": "com.example", "output": "a\nb", "omitted": 3, "framework": 14, "crash": null}),
+        60,
+    );
+    assert_eq!(
+        shown,
+        "… 3 earlier lines (narrow them with grep, or set head to 0 for all)\n… 14 framework lines left out (a grep or a head brings them back)\na\nb"
+    );
+}
+
+#[test]
 fn devices_with_nothing_connected_says_so_and_what_to_do() {
     let shown = device_table(&json!([]), None);
     assert!(shown.starts_with("no devices"), "{shown}");
