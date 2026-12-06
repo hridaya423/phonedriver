@@ -820,6 +820,21 @@ fn a_set_line_is_one_step_with_a_field_for_each_pair_split_at_its_first_equals()
 }
 
 #[test]
+fn a_batch_step_that_changed_nothing_says_why_on_its_line_in_a_tap_s_words() {
+    let done = json!({"ok": true, "settled": true, "settle_ms": 400, "changed": true,
+        "observation": {"header": {}, "text": "", "kind": "diff", "changed": true,
+            "settled": true, "settle_ms": 400, "loading": false},
+        "steps": [
+            {"summary": "tapped @e3 \"Save\"", "nochange": {"reason": "disabled", "ref": "e3"}},
+            {"summary": "tapped @e9 \"Go\""},
+            {"summary": "tapped @e14", "nochange": {"reason": "drew", "ref": "e14", "area_pt2": 3100.4}}]});
+    assert_eq!(
+        show_batch(&done, false, 3, &Earlier::default()).unwrap(),
+        "ok 3 steps · no element changed\n1. tapped @e3 \"Save\" · no change: it is disabled\n2. tapped @e9 \"Go\"\n3. tapped @e14 · no text change, pixels changed in @e14 (3,100 pt²)\n   hint: `phonedriver screenshot --unexplained` crops what the snapshot has no text for, `phonedriver screenshot --within @e14` that element"
+    );
+}
+
+#[test]
 fn a_batch_that_ends_on_a_step_that_does_not_act_says_nothing_of_settling() {
     let read = |kind: &str, settle_ms: u32| {
         json!({"ok": true, "settled": false, "settle_ms": settle_ms, "changed": false,

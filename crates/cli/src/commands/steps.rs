@@ -368,13 +368,25 @@ pub(super) fn show_batch(
             (Some(false), None) => " · NOT verified".to_string(),
             _ => String::new(),
         };
+        let why = s
+            .nochange
+            .as_ref()
+            .map(|n| format!(" · {}", n.words(&s.summary)))
+            .unwrap_or_default();
         lines.push(format!(
-            "{}. {}{verified}",
+            "{}. {}{verified}{why}",
             earlier.steps + i + 1,
             s.summary
         ));
         lines.extend(s.rows.iter().map(|row| format!("   {row}")));
         lines.extend(s.fields.iter().map(|f| format!("   {}", f.line())));
+        if let Some(hint) = s
+            .nochange
+            .as_ref()
+            .and_then(phonedriver_core::nochange::NoChange::hint)
+        {
+            lines.push(format!("   hint: {hint}"));
+        }
         if let Some(u) = &s.unverified {
             lines.push(format!("   hint: {}", u.hint));
         }

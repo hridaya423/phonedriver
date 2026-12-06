@@ -10336,3 +10336,9 @@ The owner asked whether anything on the live site was inaccurate. Read all 47 li
 Proof: `npm run typecheck` clean, `pnpm build` done, `npm run check`: `problems 0`. In the built pages: home `204x faster than adb` twice and `Take a screenshot35x`, benchmarks title `2.7x fewer tokens, 204x faster than adb`, blog and compare cards `204x`, no `not been rerun` anywhere.
 
 **Not fixed, said to the owner.** The Simulator numbers on the home page and the compare pages are the 0.1.5 run of 17 November; in the unpublished 0.2.0 run simulator-use was faster at a tap and at typing. `teach` is in the binary and on no docs page.
+
+## 2026-12-06: batch replies say why, read the screen, and say when nothing ran (audit fixes D1188 to D1192)
+
+Branch `v021/batch`, from `ddb7973a`. Built and tested on win-pc only (`pdv2`); live checks on `emulator-5558` (API 37) with the testbed's sign-up tab.
+
+- **D1188, a batch step that changed nothing says why.** `StepResult` carries the step's `NoChange` and `show_batch` prints it on the step's line with `NoChange::words` and its hint, as `show_action` does for a tap. Red: `--test all nochange::a_batch_step_that_changed_nothing_says_why_as_a_tap_does` failed `left: Null, right: "covered"`; `commands::reply_tests::a_batch_step_that_changed_nothing_says_why_on_its_line_in_a_tap_s_words` printed bare lines. Green: both pass. Live: `3. tapped @e13 "Create account" · no change: the app drew the press and nothing after it`, testbed log `{"ev":"signup_tap","n":6,"accepted":false,"ignored":true}`.

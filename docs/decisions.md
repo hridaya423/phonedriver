@@ -11503,3 +11503,19 @@ A per-call `same` in the Android agent's tree cache was tried on this branch and
 **Limits.** No live emulator or tablet run was made in this commit; proving the token reduction end to end waits for the nine-job benchmark rerun. Dropping `>= 90%` motion masks means full-screen immersive video is no longer masked by D153 and falls back to quiet-wait / "still animating". Hiding `files` when unconfigured means an agent with no folder set will not discover `PHONEDRIVER_FILES` from `list_tools` (D130 trade-off). `expect` on `launch`/`batch` and `keep` on `launch` stay visible per D151.
 
 **Reopen if.** Full-screen video taps regress in live apps, or unconfigured `files` discoverability matters more than per-turn tool-list tokens, or the benchmark rerun still shows `devices(use)` / `animating:` loops on `Pixel_Tablet_API_37`.
+
+## D1188. A batch step that changed nothing says why, in a tap's words (2026-12-06, amends D222)
+
+**Problem.** D222 and D223 give a single tap that changed nothing its reason (`no change: it is disabled`, `covered by @e9 "Cookie notice", which took the tap`, `the app drew the press and nothing after it`, `no text change, pixels changed in @e14`). A tap inside a `batch`, or a `tap` or `type` with `then` (sent as a batch), lost it: `StepResult` had no field for it, and the batch's head said only `no change after Nms` or `no element changed`. In the 27 benchmark runs of 5 December, 16 of 57 batches ended that way, none with a reason, and 11 of the 16 were followed by a `snapshot` or `screenshot`; a single `tap` gave a reason in 8 of its 18 such replies.
+
+**Choice.** `StepResult` carries the step's `nochange` when the step settled, as `ActionResult` does, and the batch prints its words after that step's summary, with the reason's hint (only `drew` has one) under it. The words come from `NoChange::words` and `hint`, the ones a single tap prints. A step that changed something, or whose reason the tree cannot give, reads as before. The head of the reply is unchanged: it is about the whole batch.
+
+```
+ok 2 steps · no change after 1,020ms
+1. tapped @e4 "Continue" · no change: covered by @e9 "Cookie notice", which took the tap
+2. tapped at 180,230 · no change: @e8 there is disabled
+```
+
+**Evidence.** Red on `v0.2.0` (win-pc): `--test all nochange::a_batch_step_that_changed_nothing_says_why_as_a_tap_does` (a batch of a tap on `Covered` under a tappable cover and a tap at a disabled button) failed `left: Null, right: "covered"`: both steps carried their summaries and nothing else; `commands::reply_tests::a_batch_step_that_changed_nothing_says_why_on_its_line_in_a_tap_s_words` printed the three step lines bare. Both pass with the change. Live on `emulator-5558` (API 37, the testbed's sign-up), the tap the testbed swallowed after an error (its log: `{"ev":"signup_tap","n":6,"accepted":false,"ignored":true}`) answered, as step 3 of a batch, `3. tapped @e13 "Create account" · no change: the app drew the press and nothing after it`; the same again for `n` 9.
+
+**Limits.** A step whose reply would be a plain `no change after` or `no element changed` (no reason found) says nothing on its own line; only the last step's state reaches the head. The reason is only what D222 and D223 can tell from the tree and the frames.

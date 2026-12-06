@@ -2,6 +2,10 @@
 
 Every release of phonedriver, newest first. Binaries and checksums for each version are on [GitHub Releases](https://github.com/hridaya423/phonedriver/releases).
 
+## Unreleased
+
+- **A batch step that changed nothing says why, as a single tap does** (D1188): `2. tapped @e4 "Continue" · no change: covered by @e9 "Cookie notice", which took the tap`. Before, a batch (and a `tap` or `type` with `then`) dropped the reason and said only `no change after` or `no element changed`.
+
 ## 0.2.0
 
 Released 5 December 2026.

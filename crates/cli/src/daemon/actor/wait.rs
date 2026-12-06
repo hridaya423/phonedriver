@@ -261,6 +261,7 @@ impl Actor {
                         verified: r.verified,
                         unverified: r.unverified.clone(),
                         crashed: r.crashed.clone(),
+                        nochange: r.nochange.clone().filter(|_| r.settled),
                     });
                     if let Some(c) = &r.crashed {
                         self.said(c, step_began);

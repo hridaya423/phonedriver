@@ -1372,6 +1372,9 @@ pub struct StepResult {
     /// The app that crashed or stopped answering, as this step's reply says it (decision D836).
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub crashed: Option<Crashed>,
+    /// Why this step changed nothing the tree shows, as a tap's reply says it (decision D1188).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub nochange: Option<phonedriver_core::nochange::NoChange>,
 }
 
 /// The step that failed: its 1-based position and the error as `Error::to_rpc` builds it.

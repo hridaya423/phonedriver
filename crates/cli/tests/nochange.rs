@@ -847,3 +847,30 @@ async fn on_android_an_open_whose_app_never_draws_says_the_old_app_is_still_show
         "{r}"
     );
 }
+
+/// Decision D1188: a batch step that changed nothing says why, in the words a single tap uses.
+#[tokio::test(start_paused = true)]
+async fn a_batch_step_that_changed_nothing_says_why_as_a_tap_does() {
+    let mut nodes = screen(&[], None);
+    for n in &mut nodes.nodes {
+        if n.label.as_deref() == Some("Cookie notice") {
+            n.drawing = Some(2);
+        }
+    }
+    let (d, fake, _home) = setup(nodes);
+    started(&d, &fake).await;
+    let r = d
+        .call(
+            "default",
+            "batch",
+            json!({"steps": [
+                {"kind": "tap", "target": {"text": "Covered"}},
+                {"kind": "tap", "target": {"point": {"x": 180.0, "y": 230.0}}},
+            ]}),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("batch failed: {e:?}"));
+    assert_eq!(r["steps"][0]["nochange"]["reason"], "covered", "{r}");
+    assert_eq!(r["steps"][0]["nochange"]["label"], "Cookie notice", "{r}");
+    assert_eq!(r["steps"][1]["nochange"]["reason"], "disabled", "{r}");
+}
