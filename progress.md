@@ -10547,3 +10547,11 @@ From U7. All nine differences held. The playground's old `guard-rules.ts` agains
 Command (Mac mini): `python3 ios-runner/tests/test_simio.py -v`. Before: `test_no_request_line_is_left_in_memory_after_its_answer` failed with `['left 102', 'left 0', 'left 25']`. After: 6 tests OK.
 
 **Not done.** The daemon's serialized copy is not wiped (D1231 says why); the JSON objects the helper parsed are freed uncleared.
+
+## 2026-12-06: a guarded single action asks again when the screen changed (D1232)
+
+`guarded` in `mcp.rs` now loops like `guarded_steps`, bounded at three questions per call (`ASKED_MOST`, carried in `Held::asks` on the retry protocol); at the bound it answers `The screen changed after each of the human's 3 answers, so nothing was tapped.` and never the `autonomous` hint.
+
+Commands (win-pc): before, `--test all -- guard::a_changed_price guard::a_price_that_changes`: 4 failed (elicitation, retry protocol, live page, countdown). After: `guard:: mcp::` 238 passed.
+
+**Not done.** A batch's loop is not bounded (each round needs an answer). No device run: the change is in the MCP server and the guard rig drives the real daemon against the fake phone.

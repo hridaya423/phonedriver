@@ -51,7 +51,7 @@ To keep a password from the model itself, see [Passwords](/docs/passwords/).
 
 In MCP clients that support elicitation (like Claude Code), a native prompt pops up showing the app, button label, and up to eight lines of nearby screen text with totals, items, or delivery addresses. Your three options:
 
-- **Allow** — runs the action in the same tool call; the reply says `approved by the human`. If the button or the amounts on screen changed in the meantime, you're asked again.
+- **Allow** — runs the action in the same tool call; the reply says `approved by the human`. If the button or the amounts on screen changed in the meantime, you're asked again, up to three times; a screen that changes under every answer (a countdown) ends the call with nothing tapped and tells the agent to call again when it holds still.
 - **Allow for this session** — the same, and later guarded taps in this category also run until the daemon exits (RAM only, never written to disk).
 - **Decline** (or cancel) — touches nothing and tells the agent `The human declined`.
 

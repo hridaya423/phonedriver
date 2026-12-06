@@ -11929,3 +11929,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Evidence.** On the Mac mini, `python3 ios-runner/tests/test_simio.py -v`, new test `test_no_request_line_is_left_in_memory_after_its_answer` (a `set_value` with a made-up value, `keys`, `front`, each followed by a count of the line's nonzero bytes): before, `['left 102', 'left 0', 'left 25']`; after, 6 tests OK. Before the merge of D1238, the same count printed from the helper on an iPhone 17 Simulator (iOS 26.5) after a `set_value` and a `front`: `102 nonzero bytes of 128` and `101` before, `0` and `0` after.
 
 **Limits.** The NSString and NSData that JSON parsing made from the line are freed without being cleared, as they were for `keys`.
+
+## D1232. A single guarded action asks again about a screen that changed while the person decided, at most three times (2026-12-06, amends D27, D104, D560)
+
+**Problem.** `guarded` in `mcp.rs` ran an approved action once and sent whatever came back. When the button's label or the amounts near it changed while the person read the question, the daemon answered `NeedsApproval` again (D104), and the model got an error whose hint said to pass `autonomous`, where the docs promised "you're asked again". On protocol 2026-07-28 the retry that carried the answer fell to the live page or to `cannot ask` for the same reason. `guarded_steps` (a batch) already asked again.
+
+**Choice.** `guarded` loops as `guarded_steps` does: each `NeedsApproval` after an answer is a new question about the screen as it is now, on the channel the call has (elicitation, the retry protocol's question, the live page). One call asks at most three times (`ASKED_MOST`, kept across retry-protocol rounds in `Held::asks`). At the fourth hold the call ends with nothing done: `The screen changed after each of the human's 3 answers, so nothing was tapped.`, the question as asked, and `Read the screen; call again when it holds still, and the human is asked once more.` It is a `needs_approval` refusal and never names `autonomous`. The person sees no further question for that call.
+
+**Why three.** A price that moved once while the person read is the common case and needs one more question; a countdown that ticks every second would otherwise ask for as long as the person keeps allowing. Three answers to a moving screen is enough to say it will not hold still.
+
+**Evidence.** On win-pc, `cargo test --locked -p phonedriver --test all -- guard::a_changed_price guard::a_price_that_changes`, before: 4 failed (open connection: one question, then `"Place order · $35.20" … needs the human's approval`; retry protocol: `Needs the human's approval; nothing was tapped (this client cannot ask the human)`; live page: `the page was shown no question in 10 s`; the countdown: one question). After: `guard:: mcp::` 238 passed; `verify-approval-guard`: `guard_property::` 17 passed, and with `PROPTEST_CASES=60` 17 passed (699 s).
+
+**Limits.** A batch keeps its own loop with no bound (each round still needs the person's answer). The bound counts questions about one call; a new call starts at zero.

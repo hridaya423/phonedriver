@@ -26,6 +26,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **One odd value no longer takes the Simulator helper down** (D1238, D1239): a `CGRectNull` frame, a NaN, a cut emoji or a request of the wrong shape answered an empty line or ended the process (`simio stopped` on the call in flight); the helper now answers a clean reply or an error and keeps serving.
 - **`status_bar` and `set_value` on a Simulator ask for the attributes they read** (D1241): `status_bar` 124.8 to 94.6 ms and `set_value` 14.4 to 2.0 ms (medians of 40, iPad Simulator, one sitting); `banner` and `hit` gain under 1 ms and are left as they were.
 - **The Simulator helper leaves no request in its memory** (D1231): a secret set on a Simulator's field stayed in the helper's line buffer until a longer request overwrote it; every line is now wiped after its answer, as `keys` lines were.
+- **A price that changed while the person decided is asked about again** (D1232): a single tap, type, set or file call whose button or total changed under the person's Allow ended in an error that told the model to pass `autonomous`. The person is now asked again about the screen as it is, at most three times; a screen that changes under every answer ends the call with nothing tapped and a line that says why.
 
 ## 0.2.0
 
