@@ -956,7 +956,13 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
         return Err("`expect` goes on the batch: every step runs under its orders".into());
     }
     let rest = serde_json::Value::Object(fields);
-    let args = |e: serde_json::Error| crate::wire::malformed_reason(&e);
+    let probe = rest.clone();
+    let args = |e: serde_json::Error| {
+        crate::wire::naming(
+            crate::wire::malformed_reason(&e),
+            wrong_field(&tool, &probe, &e.to_string()).as_deref(),
+        )
+    };
     let wire = |v: Verb| crate::commands::step_json(&v, None).map_err(|f| f.message());
     let taps = |then: Option<Vec<String>>| {
         then.into_iter().flatten().map(|target| {
@@ -1830,8 +1836,17 @@ impl Mcp {
         let args = serde_json::Value::Object(request.arguments.clone().unwrap_or_default());
         let channel = Channel::retrying(&request, context);
         let key = held_key(&json!([&request.name, &args]));
-        let tool = Touch::parse(&request.name, args)
-            .map_err(|e| rmcp::ErrorData::invalid_params(crate::wire::malformed_reason(&e), None))?
+        let tool = Touch::parse(&request.name, args.clone())
+            .map_err(|e| {
+                let said = e.to_string();
+                rmcp::ErrorData::invalid_params(
+                    crate::wire::naming(
+                        crate::wire::malformed_reason(&e),
+                        wrong_field(&request.name, &args, &said).as_deref(),
+                    ),
+                    None,
+                )
+            })?
             .ok_or_else(|| rmcp::ErrorData::invalid_params("not a touch tool", None))?;
         let outcome = self.touch(channel, key, tool).await;
         Ok(match outcome {
@@ -2365,7 +2380,7 @@ fn needs_approval(r: CallToolResult) -> CallToolResult {
 }
 
 /// rmcp answers arguments it cannot read with an error result that quotes the value it choked on.
-fn without_values(r: CallToolResult) -> CallToolResult {
+fn without_values(r: CallToolResult, tool: &str, args: &serde_json::Value) -> CallToolResult {
     const UNREAD: &str = "failed to deserialize parameters: ";
     let unread = r.is_error == Some(true)
         && r.content
@@ -2379,10 +2394,72 @@ fn without_values(r: CallToolResult) -> CallToolResult {
         .as_text()
         .map(|t| t.text.clone())
         .unwrap_or_default();
+    let said = &said[UNREAD.len()..];
     bad(&format!(
         "the arguments do not fit the tool: {}",
-        crate::wire::without_value(&said[UNREAD.len()..])
+        crate::wire::naming(
+            crate::wire::without_value(said),
+            wrong_field(tool, args, said).as_deref()
+        )
     ))
+}
+
+/// The argument of `tool` that a serde type error is about: the first the schema types differently from the value,
+/// and, when serde names the value's kind, whose value is of that kind.
+fn wrong_field(tool: &str, args: &serde_json::Value, serde_message: &str) -> Option<String> {
+    fn fits(schema: &serde_json::Value, v: &serde_json::Value) -> bool {
+        let mut types: Vec<&str> = match &schema["type"] {
+            serde_json::Value::String(t) => vec![t],
+            serde_json::Value::Array(ts) => ts.iter().filter_map(|t| t.as_str()).collect(),
+            _ => Vec::new(),
+        };
+        let others = ["anyOf", "oneOf"]
+            .iter()
+            .filter_map(|k| schema[k].as_array())
+            .flatten()
+            .collect::<Vec<_>>();
+        if types.is_empty() && others.is_empty() {
+            return true;
+        }
+        types.retain(|t| match *t {
+            "string" => v.is_string(),
+            "integer" => v.is_i64() || v.is_u64(),
+            "number" => v.is_number(),
+            "boolean" => v.is_boolean(),
+            "array" => v.is_array(),
+            "object" => v.is_object(),
+            "null" => v.is_null(),
+            _ => true,
+        });
+        !types.is_empty() || others.iter().any(|o| fits(o, v))
+    }
+    fn kind(v: &serde_json::Value) -> &'static str {
+        match v {
+            serde_json::Value::Null => "null",
+            serde_json::Value::Bool(_) => "boolean",
+            serde_json::Value::Number(n) if n.is_f64() => "floating point",
+            serde_json::Value::Number(_) => "integer",
+            serde_json::Value::String(_) => "string",
+            serde_json::Value::Array(_) => "sequence",
+            serde_json::Value::Object(_) => "map",
+        }
+    }
+    let said_kind = serde_message
+        .strip_prefix("invalid type: ")
+        .map(|m| m.split([' ', ',']).next().unwrap_or_default());
+    let schema = Mcp::tool_router()
+        .list_all()
+        .into_iter()
+        .find(|t| t.name == tool)?
+        .input_schema;
+    let props = schema.get("properties")?.as_object()?;
+    args.as_object()?
+        .iter()
+        .find(|(k, v)| {
+            props.get(*k).is_some_and(|p| !fits(p, v))
+                && said_kind.is_none_or(|said| kind(v).starts_with(said))
+        })
+        .map(|(k, _)| k.clone())
 }
 
 /// The lines of an app list that hold one of `words` (`a|b`), in any case.
@@ -3508,9 +3585,13 @@ impl ServerHandler for Mcp {
             {
                 return self.call_guarded(request, &context).await;
             }
+            let tool = request.name.clone();
+            let args = serde_json::Value::Object(request.arguments.clone().unwrap_or_default());
             let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
             Ok(match Self::tool_router().call(call).await? {
-                CallToolResponse::Complete(r) => CallToolResponse::Complete(without_values(r)),
+                CallToolResponse::Complete(r) => {
+                    CallToolResponse::Complete(without_values(r, &tool, &args))
+                }
                 other => other,
             })
         });

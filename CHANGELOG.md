@@ -32,6 +32,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **A second agent is told `device_busy` at once** (D1225), instead of after the call the holder is running ends.
 - **The benchmark's bug-report checks need evidence, and a crashed check is not a pass** (D1274): a report under one heading is no longer one section, `SAVE10` needs the flat amount and the dead button needs the second tap, `summarize.py` keeps the verdict of a check that did not finish, and `photos-crop` takes only a square copy of `jobs-harbor` between 200 and 800 px. The 5 December runs re-scored with these rules: no verdict changes.
 - **The benchmark runs the same test for both tools, and a run that cannot reset does not start** (D1275, D1276, D1277): `run-harness.sh` turns phonedriver's `shell` and `logs` off on the core jobs (`CORE_SHELL=1` brings them back), tells mobile-mcp the one name it lists the device by, exits 1 without an agent when `bench reset` fails, waits and stops `mobilecli` for mobile-mcp only, and stops only the processes of its own run. In the 5 December runs phonedriver called `shell` 6 times on photos-crop and mobile-mcp spent a listing call in 17 of 18 runs; the ratio without those 17 calls would be about 2.6 (an estimate, D1278). Published numbers are unchanged.
+- **A wrong-type argument is refused with its name** (D1254): `` `target` has the wrong type or value, expected a string `` where the reply said `a field has ...`. The value is still never quoted.
 
 ## 0.2.0
 

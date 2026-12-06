@@ -10582,3 +10582,9 @@ From V9. Held on the code: the reset failure was ignored, the wait and `pkill` r
 - mobile-mcp 1.0.21 read from the npx cache (`lib/server.js`, `lib/mobilecli.js`, the `mobilecli` binary's strings): it lists an Android emulator by AVD name, and keeps its daemon state in `MOBILECLI_HOME`.
 
 **Not done.** No agent run and no device, as the brief said. Unproven until a pass: that Claude Code drops a disallowed MCP tool from the tool list, that `mobilecli` puts its socket at `$MOBILECLI_HOME/daemon.sock`, and what photos-crop costs without `shell`. A hint in a phonedriver reply that says "use `shell`" would now point at a tool that is not there; not searched for. The checks do not yet fail a core-job run that used the shell (V9's other suggestion): it would fail the 5 December runs when reproduced with `CORE_SHELL=1`.
+
+## 2026-12-06: a wrong-type argument names the argument (D1254, branch v021/wording)
+
+From L6-6. Held: on `v0.2.1`, `snapshot {"find": 5}` answered `the arguments do not fit the tool: a field has the wrong type or value, expected a string`. Test `mcp::an_argument_of_the_wrong_type_is_refused_with_its_name` (six tools, one in a `batch` step) failed first, then `cargo test --locked -p phonedriver --test all -- mcp::an_argument` on win-pc: `2 passed; 0 failed`.
+
+**Not done.** The guarded path (`call_guarded`, protocol 2026-07-28) shares the helper but has no test of its own; the live run was not needed (a reply wording).

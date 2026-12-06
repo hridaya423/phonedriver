@@ -12060,3 +12060,15 @@ In the first sitting the tap after the cancelled shell took 8.3 s; its trace put
 **Costs.** The page now carries a number (2.59) that is an estimate, labelled as one.
 
 **Reopen if.** A pass runs with these settings: its numbers replace the estimate.
+
+## D1254. A wrong-type argument is refused with the argument's name (2026-12-06, amends D999)
+
+**Problem.** An argument of the wrong type was answered `a field has the wrong type or value, expected a string`, with no field: serde does not give one, and the value is left out on purpose (a secret may sit in it). `tap` with `target: {"x":10,"y":20}` made the model guess which of its arguments was meant (audit L6-6). Not seen in the 27 runs of 5 December.
+
+**Choice.** The server finds the argument itself: the first one whose JSON type the tool's schema does not allow and, when serde names a kind (`invalid type: map`), whose value is of that kind. The reply reads `` `target` has the wrong type or value, expected a string ``. It covers the tools rmcp routes, the guarded touch tools and the steps of a `batch` (`step 2: `target` has ...`). When no argument qualifies (a value of the right type but out of range, an enum), the old wording stays. No crate was added and the value is still never quoted.
+
+**Measured.** `mcp::an_argument_of_the_wrong_type_is_refused_with_its_name` failed on the tip of `v0.2.1` (`snapshot: the arguments do not fit the tool: a field has the wrong type or value, expected a string`) and passes for `snapshot`, `tap`, `swipe`, `set`, `shell` and a `batch` step.
+
+**Costs.** A call with two wrong arguments names the first in the call's order that fits both tests. The schema is read from the tool router on the error path only.
+
+**Reopen if.** A reply names the wrong argument.

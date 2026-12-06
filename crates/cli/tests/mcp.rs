@@ -897,6 +897,33 @@ async fn an_argument_no_tool_has_is_refused_with_the_ones_it_has() {
 }
 
 #[tokio::test]
+async fn an_argument_of_the_wrong_type_is_refused_with_its_name() {
+    let rig = rig(vec![tree(&["One"])]).await;
+    for (tool, args, field) in [
+        ("snapshot", json!({"find": 5}), "`find`"),
+        ("tap", json!({"target": {"x": 10, "y": 20}}), "`target`"),
+        (
+            "swipe",
+            json!({"direction": "up", "distance": {}}),
+            "`distance`",
+        ),
+        ("set", json!({"fields": "One"}), "`fields`"),
+        ("shell", json!({"command": ["ls"]}), "`command`"),
+        (
+            "batch",
+            json!({"steps": [{"tool": "tap", "target": 5}]}),
+            "`target`",
+        ),
+    ] {
+        let said = texts(&rig.call(tool, args).await).join("\n");
+        assert!(
+            said.contains(field) && said.contains("wrong type"),
+            "{tool}: {said}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn an_empty_clipboard_is_said_in_words() {
     let rig = rig(vec![tree(&["One"])]).await;
     let r = rig.call("clipboard", json!({})).await;
