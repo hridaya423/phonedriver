@@ -11918,7 +11918,7 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 
 **Reopen if.** A visitor can scroll to the footer before the file arrives on a slow connection, or the no-script footer is wanted with the lettering.
 
-## D1274. The bug-report checks need evidence, not matching words, and a crashed check is not a pass (2026-12-06, amends D1090)
+## D1274. The bug-report checks need evidence, not matching words, and a crashed check is not a pass (2026-12-06, amends the rubric v2 of docs/bench/jobs.md)
 
 **Problem.** The audit's V10 held at `105da8c9`. A report with one `# QA Report` heading and a numbered list made `chunks()` return the whole report as one section, so words from different bullets satisfied one list of regexes: `Decreased quantity and saw the cart screen did not change the layout` plus `SAVE10 ... should take 10% off instead of showing an unexpected total` returned both `qa-shop` bugs as found, and `After tapping Create account with terms unchecked, the error message stayed on screen` plus `valid email and the welcome line cut off the final letter` returned the dead-button bug as found. Neither report says what the bug is. Two more holes: `rescored()` in `summarize.py` kept only lines that start with `log:` as failures, but `run-harness.sh` stores the first reason behind `check step 1: ... failed: `, so a log failure never counted, and a check that died with a traceback or an adb error (no known reason on any line) was turned into a pass whenever the answer matched; and `check_photos()` raised `ValueError` on a MediaStore row with `width=NULL` and accepted any square image of 1 to 800 px, whatever it was a copy of.
 
