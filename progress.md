@@ -10552,9 +10552,10 @@ From V6. `SKILL.md` printed `{"field":"Dark theme","value":"on"}`; the tool requ
 
 ## 2026-12-06: the skill says nothing the server already says (D1272, branch v021/skill)
 
-From V7. Every sentence of `SKILL.md` checked against `INSTRUCTIONS`, the tool descriptions and `lean.rs`'s hidden arguments. `SKILL.md` 4,638 to 3,661 bytes (plugin copy identical); `cli.rs` cap 4,800 to 3,800 (red on the old file, 4,638 > 3,800: to be run on win-pc); Cursor steps added to `packaging/plugin/README.md`.
+From V7. Every sentence of `SKILL.md` checked against `INSTRUCTIONS`, the tool descriptions and `lean.rs`'s hidden arguments. `SKILL.md` 4,638 to 3,661 bytes (plugin copy identical); `cli.rs` cap 4,800 to 3,800 (the old file, 4,638 bytes, is over it); Cursor steps added to `packaging/plugin/README.md`.
 
 - `node --test packaging/test/*.test.js`: 34 pass, 0 fail (byte parity of the plugin copy among them).
+- win-pc, tree synced after the three commits (`pdv2 win sync skill`, `SKILL.md` 3661 bytes, `cli.rs:400` `<= 3_800`): `all-ce8b158be65bf7d5.exe cli::skill_prints` gave `test cli::skill_prints_skill_md_exactly ... ok`, `1 passed; 0 failed`. The `pdv2 win run skill` that built that binary lost its local process at the 10-minute limit of the tool that ran it, so its own output was lost; the test binary it had built was run by hand, and the orphaned `build2.lock` (owner `skill`, no process left) was removed.
 
 **Not done.** The 2,900-byte target of the audit: the rest is not repeated anywhere. No benchmark rerun to see if a model misses a dropped line.
 
