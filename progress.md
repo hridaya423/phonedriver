@@ -10619,3 +10619,29 @@ From V2 and V5 of the third audit pass. emulator-5558 (API 37), the agent jar dr
 - **V5, 100 walked `tree` reads of Settings main (155 nodes)**, eight alternating blocks, guest load 1.5 to 4.0 at each block's start and end: released 75, 49, 82, 48, 77, 65 ms medians; with the edge bars' verdict kept by window id (no root fetch for a bar already known) 47, 54, 74, 84, 71, 61. The spread between blocks of one jar (48 to 82 ms) is far larger than the two calls saved, so it was not merged. The reflection in `clearCache()` runs only below API 34 and no API 26 emulator was up (none created), and `Keyguard.call()` is on the monitor's thread, not the tree path, so neither could show in these samples. The second `JSONObject` per node in `TreeCache.walk()` was not tried after the cheaper change showed nothing. `PHONEDRIVER_TREE_AUDIT` was not run, since no tree change was kept.
 
 **Not done.** The `Shell.java` note (busy polling `exitValue()`, `destroy()` without `destroyForcibly()`) was not in this brief's tasks and was left.
+
+## 2026-12-06: the skill's `set` example is a payload the tool takes (D1271, branch v021/skill)
+
+From V6. `SKILL.md` printed `{"field":"Dark theme","value":"on"}`; the tool requires `{"fields":[{...}]}`. New `packaging/test/skill.test.js` parses the skill's JSON examples and requires `fields` on a `set` payload.
+
+- Red: `SKILL_UNDER_TEST=<SKILL.md of v0.2.1> node --test packaging/test/skill.test.js` gave `AssertionError: {"field":"Dark theme","value":"on"}` (1 pass, 1 fail). Green: `node --test packaging/test/*.test.js` 34 pass, 0 fail.
+- Corrected examples: `set` (the only one refused). The others were checked against `verbs.json` and the tool descriptions at the tip: `type`/`tap` `then`, `check`, `assert` (`that`,`text`), `as`, `--select` all hold. `batch`'s list now names `snapshot` with `find` (D1190; the brief says D1189, which is the `no element changed` hint).
+
+**Not done.** `launch`'s `source` over MCP (another agent). No Rust run for this commit; `cli::skill_prints_skill_md_exactly` runs once at the end.
+
+## 2026-12-06: the skill says nothing the server already says (D1272, branch v021/skill)
+
+From V7. Every sentence of `SKILL.md` checked against `INSTRUCTIONS`, the tool descriptions and `lean.rs`'s hidden arguments. `SKILL.md` 4,638 to 3,661 bytes (plugin copy identical); `cli.rs` cap 4,800 to 3,800 (the old file, 4,638 bytes, is over it); Cursor steps added to `packaging/plugin/README.md`.
+
+- `node --test packaging/test/*.test.js`: 34 pass, 0 fail (byte parity of the plugin copy among them).
+- win-pc, tree synced after the three commits (`pdv2 win sync skill`, `SKILL.md` 3661 bytes, `cli.rs:400` `<= 3_800`): `all-ce8b158be65bf7d5.exe cli::skill_prints` gave `test cli::skill_prints_skill_md_exactly ... ok`, `1 passed; 0 failed`. The `pdv2 win run skill` that built that binary lost its local process at the 10-minute limit of the tool that ran it, so its own output was lost; the test binary it had built was run by hand, and the orphaned `build2.lock` (owner `skill`, no process left) was removed.
+
+**Not done.** The 2,900-byte target of the audit: the rest is not repeated anywhere. No benchmark rerun to see if a model misses a dropped line.
+
+## 2026-12-06: the verify skills' run logs move to HISTORY.md (D1273, branch v021/skill)
+
+From V8. `verify-secrets/SKILL.md` 79,011 to 14,927 bytes, `verify-approval-guard/SKILL.md` 37,406 to 12,530; `HISTORY.md` beside each holds the 96 and 40 dated paragraphs.
+
+- Proof: `diff` of the old file's non-dated, non-blank lines against the new file's non-blank lines: only `20a21 > The dated record of every run of this check is in \`HISTORY.md\` ...` in each. `cmp` of `grep '^20..-'` of the old file against `HISTORY.md`: identical, 96 and 40 lines, same order.
+
+**Not done.** The sync commits (`4810ba8`, `4fc2204`) were left as they are. The two property tests were not run: no code changed.

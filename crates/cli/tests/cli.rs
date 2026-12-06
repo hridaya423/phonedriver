@@ -397,8 +397,8 @@ fn skill_prints_skill_md_exactly() {
     assert!(want.starts_with("---\nname: phonedriver\ndescription: "));
     assert!(want.lines().count() < 150);
     assert!(
-        want.len() <= 4_800,
-        "SKILL.md is {} bytes; every agent that loads it pays for each one, so keep it at 4,800 or less",
+        want.len() <= 3_800,
+        "SKILL.md is {} bytes; every agent that loads it pays for each one, so keep it at 3,800 or less",
         want.len()
     );
 }

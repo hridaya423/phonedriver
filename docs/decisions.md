@@ -12108,3 +12108,41 @@ In the first sitting the tap after the cancelled shell took 8.3 s; its trace put
 **Costs.** None.
 
 **Not reproduced, so not changed** (the same audit finding, V4). An empty hidden display opening the shade on the phone's own screen: on the API 37 emulator a new hidden display holds the Secondary Display Launcher, so the tree is never hollow, and a watch on the device for the kick's mark file over the first two reads saw none. The static `tooLarge` and `waitedWebViews` shared by lanes: 150 tree reads on the main screen (a Compose tab) and 150 on a hidden lane (a WebView tab) at the same time all answered `ok`.
+
+## D1271. The `set` example in `SKILL.md` is a payload the tool takes (2026-12-06, amends D1187)
+
+**Problem.** `SKILL.md` showed `set` with `{"field":"Dark theme","value":"on"}`. The tool takes `{"fields":[{"field":...,"value":...}]}` (`fields` is required), so a model that copied the line got a schema refusal and spent a turn. The `batch` step list in the same file also lacked the `snapshot` step of D1190.
+
+**Choice.** The example is the payload the tool accepts, and the list of batch steps names `snapshot` with `find`. `packaging/test/skill.test.js` parses every JSON example in `SKILL.md` and requires a `set` payload to carry a `fields` list; CI runs it beside the plugin test. The `source` argument of MCP `launch` is not touched here.
+
+**Evidence.** Red on `SKILL.md` of the 0.2.0 tip: `SKILL_UNDER_TEST=<that file> node --test packaging/test/skill.test.js` failed `AssertionError: {"field":"Dark theme","value":"on"}`; green with the change, and `packaging/test/plugin.test.js` still passes (byte parity of the plugin copy).
+
+**Costs.** 58 bytes in a file every agent that loads the skill pays for; D1272 takes more out.
+
+**Reopen if.** A tool's arguments change shape, which the test does not see for examples it cannot parse.
+
+## D1272. `SKILL.md` drops the lines the server and the tool list already say, and its test cap falls to 3,800 (2026-12-06, amends D1187)
+
+**Problem.** D1187 cut `SKILL.md` to 4,638 bytes by its own rule, to keep only what nothing else states. A second reader found 1,711 bytes (36.9%) that the server's instructions or the tool descriptions still say. The plugin's README also had no Cursor steps.
+
+**What was measured.** Each sentence against `INSTRUCTIONS` and the tool descriptions at the `v0.2.1` tip, and against `lean.rs`'s `HIDDEN` list: that list removes arguments from the tool list, so a line that names one is not a repeat unless a description names it too. The audit's list was too wide on this: `replay`'s `from` and `as`, and `snapshot`'s `source`, are hidden or undocumented, so they stay.
+
+**Choice.** Cut: `launch` by name and the diff reply, `type` `then`, "calls go one at a time", `check` and `assert` (in `batch`'s description), the `set` payload and its read-back, `tap` `select` (a schema line and `set`'s description), `scroll` `until` and `collect`, `screenshot` `unexplained`, `unlabeled` and `marks`, `wait` with `human` (in `wait`'s description), `setting` `restore` (a schema line), and `save: true`'s purpose. Kept: what a line of the screen means (`screen from N calls ago`, row against switch, `[free @e15]`, `#share`, `alert`, `under-keyboard`, `crashed:`), the whole of "The user's part" (the safety sentence among it), `source`, `emu geo fix`, `replay` `from` and `as`, `fingerprint` and Face ID, `farm up`, lanes, and the command-line paragraph, which now also lists the `batch` steps (with `snapshot`) for an agent that has no tool list. `cli::skill_prints_skill_md_exactly` caps the file at 3,800 bytes (was 4,800). `packaging/plugin/README.md` gains Cursor's install steps from the root README (D1211).
+
+**Measured.** `SKILL.md` 4,638 to 3,661 bytes (977, 21%), both copies. The audit's target of about 2,900 was not reached: the remaining lines are the ones the audit itself listed as unique, plus the user's part. `node --test packaging/test/*.test.js`: 34 pass.
+
+**Costs.** An agent that has the tool list but ignores it now learns `then` on `type`, `select`, `collect` and `until` from the schema alone; the lines were repeats there. Whether any run changes is not measured: that needs a benchmark rerun.
+
+**Reopen if.** A run shows a model missing an argument the schema names but the skill no longer does.
+
+## D1273. The two verify skills keep their instructions in `SKILL.md` and their run log in `HISTORY.md` (2026-12-06, amends D16, D27, D31, D70)
+
+**Problem.** `.claude/skills/verify-secrets/SKILL.md` was 79,011 bytes and `verify-approval-guard/SKILL.md` 37,406, of which 64,123 and 24,971 were dated paragraphs: one per run, from 16 November on. A session that touches the guard or secret handling loads the whole file on every turn, and the instructions are 15 KB and 12 KB.
+
+**Choice.** Every paragraph that starts with a date (96 and 40 of them, each one line) moved, unchanged and in the same order, to `HISTORY.md` beside its `SKILL.md`. `SKILL.md` keeps the promise, the coverage table, the commands, the break table, the findings and the limits, and gains one line after the sync-commit line that says where the record is and that a new run is appended there. No instruction and no command was changed.
+
+**Measured.** `verify-secrets/SKILL.md` 79,011 to 14,927 bytes (`HISTORY.md` 64,355); `verify-approval-guard/SKILL.md` 37,406 to 12,530 (`HISTORY.md` 25,154). The non-blank lines of each old file that do not start with a date, against the new file: `diff` shows the one added line and nothing else. The dated lines of the old file against those of `HISTORY.md`: `cmp` identical, 96 and 40 lines.
+
+**Costs.** A run is now written in a second file, which a person who forgets leaves the skill's own record stale; the git history of both files keeps the old text either way. The `Sync commit` lines still name `4810ba8` and `4fc2204`; moving them forward is a separate check of the covered files and was not done here.
+
+**Reopen if.** A run's note holds something the next run must read before it starts: that goes into `SKILL.md` as an instruction, not into the record.
