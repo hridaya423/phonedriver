@@ -2,6 +2,10 @@
 
 Every release of phonedriver, newest first. Binaries and checksums for each version are on [GitHub Releases](https://github.com/hridaya423/phonedriver/releases).
 
+## Unreleased
+
+- **`shell` answers a read without waiting for the screen** (D1202): `content query`, `cmd appops get`, `cmd package list`, `am get-*` and `sed` without `-i` or `w` were treated as commands that might draw, and a `|` or `;` inside quotes split the command, so 17 reads in 27 runs on 5 December paid 264 to 1,056 ms and carried a `screen:` line and a screenshot hint. On an emulator a read of two commands takes 88 ms instead of 346. `dumpsys battery set`, `date` with a time, `sort -o` and `find -fprint` are now commands that write.
+
 ## 0.2.0
 
 Released 5 December 2026.
