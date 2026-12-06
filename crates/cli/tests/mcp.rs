@@ -680,13 +680,13 @@ async fn the_tool_list_every_turn_re_reads_fits_a_budget_and_hides_what_agents_n
         })
         .sum();
     assert!(
-        total <= 6_640,
-        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; 8,331 with 0.2.0's `unlabeled`, standing orders, `checkpoint`, `wait`'s `human` and `set`, 7,327 after the cuts of D195, 7,406 with `devices`' `resume` and `autonomous`, D255, and 7,391 with those two hidden and `snapshot`'s words back, D1010; 7,383 with D1166's directions, `set` and assert kinds in `batch`, and words cut elsewhere to pay for them; 6,636 with `files` listed only when a folder is set and the arguments each description names hidden); every turn re-reads it, so raise this only for a tool or argument worth its cost"
+        total <= 6_760,
+        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; 8,331 with 0.2.0's `unlabeled`, standing orders, `checkpoint`, `wait`'s `human` and `set`, 7,327 after the cuts of D195, 7,406 with `devices`' `resume` and `autonomous`, D255, and 7,391 with those two hidden and `snapshot`'s words back, D1010; 7,383 with D1166's directions, `set` and assert kinds in `batch`, and words cut elsewhere to pay for them; 6,636 with `files` listed only when a folder is set and the arguments each description names hidden; 6,747 with D1216's `set` `then` (95) and `tap`'s \"scrolls if off screen\" (21)); every turn re-reads it, so raise this only for a tool or argument worth its cost"
     );
     let full = serde_json::to_string(&tools).unwrap().len();
     assert!(
-        full <= 9_830,
-        "tools/list as sent is {full} characters (10,733 before `files` was listed only with a folder set)"
+        full <= 9_945,
+        "tools/list as sent is {full} characters (10,733 before `files` was listed only with a folder set; 9,930 with D1216)"
     );
     for t in &tools {
         let text = serde_json::to_string(&*t.input_schema).unwrap();
@@ -3500,6 +3500,146 @@ async fn set_over_mcp_replies_with_one_receipt_line_per_field() {
     let text = texts(&again).join("\n");
     assert!(text.starts_with("ok set 1 field · 1 already"), "{text}");
     assert!(text.contains("\n= \"Field\" Ada Lovelace"), "{text}");
+}
+
+fn form_tree(value: &str) -> RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{value}","desc":"Field","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","text":"Save","b":[0,200,360,260],"f":"vVe","a":["tap"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, phonedriver_core::geometry::Scale { density: 1.0 }).unwrap()
+}
+
+fn a_form() -> Arc<phonedriver_core::testing::FakeDevice> {
+    use phonedriver_core::device::TextInput;
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![form_tree(
+        "",
+    )]));
+    fake.on_text(|t| {
+        let (TextInput::Paste(text)
+        | TextInput::PasteSecret(text)
+        | TextInput::SetValue(text)
+        | TextInput::SetSecret(text)
+        | TextInput::Keystrokes(text)) = t;
+        Some(vec![form_tree(text)])
+    });
+    fake
+}
+
+fn taps_after_the_text(fake: &phonedriver_core::testing::FakeDevice) -> usize {
+    use phonedriver_core::testing::Call;
+    let calls = fake.calls();
+    let text = calls
+        .iter()
+        .position(|c| matches!(c, Call::Text(_) | Call::FieldSet(..)))
+        .expect("the field was set");
+    calls[text..]
+        .iter()
+        .filter(|c| matches!(c, Call::Gesture(_)))
+        .count()
+}
+
+/// The benchmark's six `set` calls were each followed by a tap on Save: `set` takes `then` as `tap` and `type` do.
+#[tokio::test]
+async fn set_with_then_fills_the_fields_and_taps_the_texts_after_them_in_one_reply() {
+    let fake = a_form();
+    let rig = rig_with(fake.clone()).await;
+    rig.call("snapshot", json!({})).await;
+    let r = rig
+        .call(
+            "set",
+            json!({"fields": [{"field": "Field", "value": "Ada"}], "then": ["Save"]}),
+        )
+        .await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    let text = texts(&r).join("\n");
+    assert!(text.starts_with("ok 2 steps"), "{text}");
+    assert!(
+        text.contains("\n1. set 1 field\n   ✓ \"Field\" Ada"),
+        "{text}"
+    );
+    assert!(text.contains("\n2. tapped @e2 \"Save\""), "{text}");
+    assert_eq!(taps_after_the_text(&fake), 1);
+}
+
+#[tokio::test]
+async fn a_set_whose_then_text_is_not_on_the_screen_stops_there_and_names_the_step() {
+    let rig = rig_with(a_form()).await;
+    rig.call("snapshot", json!({})).await;
+    let r = rig
+        .call(
+            "set",
+            json!({"fields": [{"field": "Field", "value": "Ada"}], "then": ["Nope", "Save"]}),
+        )
+        .await;
+    assert_eq!(r.is_error, Some(true), "{r:?}");
+    let text = texts(&r).join("\n");
+    assert!(text.starts_with("step 2 of 3 failed"), "{text}");
+    assert!(text.contains("1. set 1 field"), "{text}");
+}
+
+#[tokio::test]
+async fn a_set_that_fails_taps_nothing_after_it() {
+    let fake = a_form();
+    let rig = rig_with(fake.clone()).await;
+    rig.call("snapshot", json!({})).await;
+    let r = rig
+        .call(
+            "set",
+            json!({"fields": [{"field": "Nothing", "value": "Ada"}], "then": ["Save"]}),
+        )
+        .await;
+    assert_eq!(r.is_error, Some(true), "{r:?}");
+    let text = texts(&r).join("\n");
+    assert!(text.starts_with("step 1 of 2 failed"), "{text}");
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|c| matches!(c, phonedriver_core::testing::Call::Gesture(_))),
+        "{:?}",
+        fake.calls()
+    );
+}
+
+#[tokio::test]
+async fn a_set_step_of_a_batch_takes_then_as_a_tap_step_does() {
+    let fake = a_form();
+    let rig = rig_with(fake.clone()).await;
+    rig.call("snapshot", json!({})).await;
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [
+                {"tool": "set", "fields": [{"field": "Field", "value": "Ada"}], "then": ["Save"]},
+            ]}),
+        )
+        .await;
+    assert_ne!(r.is_error, Some(true), "{r:?}");
+    let text = texts(&r).join("\n");
+    assert!(text.starts_with("ok 2 steps"), "{text}");
+    assert!(text.contains("\n2. tapped @e2 \"Save\""), "{text}");
+    assert_eq!(taps_after_the_text(&fake), 1);
+}
+
+/// 15 of 423 calls in the 27 benchmark runs were a `tap` on what a `scroll` had just shown: a model that is not told a
+/// tap scrolls to its text scrolls first. `scroll` gets no `then` (D1216).
+#[tokio::test]
+async fn the_tool_list_says_set_chains_and_a_tap_scrolls_to_its_text() {
+    let rig = rig(vec![tree(&["One"])]).await;
+    let tools = rig.client.list_all_tools().await.unwrap();
+    let find = |name: &str| tools.iter().find(|t| t.name == name).unwrap();
+    let schema = |name: &str| serde_json::to_string(&*find(name).input_schema).unwrap();
+    assert!(schema("set").contains("\"then\""), "{}", schema("set"));
+    assert!(
+        !schema("scroll").contains("\"then\""),
+        "{}",
+        schema("scroll")
+    );
+    let tap = find("tap").description.as_deref().unwrap_or_default();
+    assert!(tap.contains("scrolls if off screen"), "{tap}");
 }
 
 #[tokio::test]
