@@ -11705,3 +11705,26 @@ That is 7.45 MB less on disk (18%) and 1.2 MB less to download (7.6%) per macOS 
 **Evidence.** Mac mini, `cargo test --locked -p phonedriver-ios --lib -- simtree::tests::a_list`, before: `the list at the corner: eS`; after: ok, `simtree::` 29 passed. Live, iPhone 17 Simulator, iOS 26.5, after: Contacts' edit form still has its 12 fields at `0,0` in the raw tree, and `scroll down --until "Delete Contact"` scrolls to the row (it did not answer `already on screen`). Live, iPad Air 11-inch, 150 contacts: with the rule of the released build (a build of another branch with the same `unplaced`) `snapshot` has one `list`; after, it also has `@e7 list "8 pages" scrollable↓`, and `scroll down --within @e7` answers `ok scrolled down`, `~ @e7 list scrollable↓ → scrollable↑↓`, and the screenshot shows the left list moved to the `Test008` contacts.
 
 **Limits.** A small element that is really at `0,0` (a tile under a floating bar) is still taken for an undrawn row; none was found on a screen here. The runner's copy of the rule (`Snapshot.m`) was changed alike and not run: it needs a signed runner build, and the Simulator tier reads the tree through simio unless a screen is unfit.
+
+## D1238. simio's replies are encoded with the runner's guards (2026-12-06, amends D845)
+
+**Problem.** `PUReply` in `ios-runner/SimIO/simio.m` was `dataWithJSONObject:` and a write. The runner's `PUFrame` has repaired a half of a surrogate pair since D845; simio had none of that. The audit predicted a crash from a `CGRectNull` frame and an empty reply from a cut emoji.
+
+**What was measured.** A macOS harness that includes the released `simio.m` and sends `PUReply` one value each (`/tmp` build, Mac mini): a frame of `CGRectNull` and a number that is `NaN` both ended the process (`Terminating app due to uncaught exception 'NSInvalidArgumentException', reason: 'Invalid number value (infinite) in JSON write'`, exit 134, 0 bytes on stdout); a value of 511 letters and a lone high surrogate wrote one newline, which the daemon reads as `simio answered "": EOF while parsing a value at line 1 column 0`. No Simulator screen was found that produces either. What the daemon does when the helper dies is in `crates/ios/src/simio.rs`: the request in flight answers `simio stopped`, and the next request starts the helper again (D752), so one bad value fails the call it came in and, being on the screen, the next `snapshot` too.
+
+**Choice.** `Json.m` has one function for it, `PUJSON`: the plain encoding, and on a throw or `nil` the encoding of the same object with every non-finite number set to 0 and every lone surrogate replaced by U+FFFD (the runner's `PUPaired`, now with the number rule beside it). `PUFrame` uses it. `simio.rs` writes `Json.m` and `Json.h` next to `simio.m` and compiles both, and the helper's build hash covers the three. `PUReply` answers `{"ok":false,"error":"the reply could not be encoded"}` with the request's `id` when even that fails, so the host's wait for its `id` ends. A `CGRectNull` becomes `[0,0,0,0]` and is pruned.
+
+**Evidence.** `python3 ios-runner/tests/test_simio.py -v` on the Mac mini, before (released source): exit 134 and no output for the frame and the number, an empty line for the emoji; after: 5 tests ok. `test_server.py` (runner, same `Json.m`): 10 ok. `cargo test --locked -p phonedriver-ios --lib -- simio::`: 12 passed, including one that builds the helper from the three files.
+
+**Limits.** The cleaned value is not the app's (a lone half is U+FFFD, as for the runner). The harness stands in for a Simulator screen that has such a value, and none was found.
+
+## D1239. A request that makes a handler throw is answered, and the helper lives (2026-12-06)
+
+**Problem.** The request loop of `simio.m` had no `@try`. A request whose argument is of the wrong type (`{"op":"touch","path":[7]}`) raises an unrecognised-selector exception and aborts the process; the runner wraps every op (`PhonedriverRunnerTests.m`).
+
+**What was measured.** iPhone 17 Simulator, iOS 26.5, released helper compiled from `HEAD`: `{"op":"touch","path":[7],"id":1}` ended it (`helper exited code -6`, no reply). The helper of this branch: `{"error":"the helper could not answer this request (NSInvalidArgumentException)","id":1,"ok":false}`, then `front`, a `keys` request with `"keys":"abc"` (`keys is not a list`) and `front` again answered with the same process.
+
+**Choice.** The per-line work moved into `PUAnswer`, which wraps the dispatch in `@try/@catch` and names only the exception's name (its reason can hold what was sent, and `set_value` and `keys` carry secrets). A nil answer becomes an error. The wipe of the line after `keys` now also runs when the handler threw.
+
+**Limits.** An exception in the middle of `keys` with `hold` leaves the hardware keyboard attached until the next `keys`, as a crash did. No Simulator screen is known to send the daemon such a request: our host builds them.
+

@@ -16,6 +16,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 const SOURCE: &str = include_str!("../../../ios-runner/SimIO/simio.m");
+const JSON_M: &str = include_str!("../../../ios-runner/Runner/Json.m");
+const JSON_H: &str = include_str!("../../../ios-runner/Runner/Json.h");
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -49,7 +51,11 @@ pub struct ScreenSize {
 }
 
 fn hash() -> String {
-    Sha256::digest(SOURCE.as_bytes())[..8]
+    let mut sources = Sha256::new();
+    for part in [SOURCE, JSON_M, JSON_H] {
+        sources.update(part.as_bytes());
+    }
+    sources.finalize()[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
@@ -72,12 +78,14 @@ async fn build(home: &Path) -> Result<PathBuf> {
     }
     std::fs::create_dir_all(&dir)
         .and_then(|()| std::fs::write(dir.join("simio.m"), SOURCE))
+        .and_then(|()| std::fs::write(dir.join("Json.m"), JSON_M))
+        .and_then(|()| std::fs::write(dir.join("Json.h"), JSON_H))
         .map_err(|e| failed(format!("cannot write {}: {e}", dir.display())))?;
     let out = Command::new("xcrun")
         .args(["clang", "-O2", "-fobjc-arc", "-framework", "Foundation"])
         .args(["-framework", "CoreGraphics", "-framework", "IOSurface"])
         .args(["-framework", "ImageIO"])
-        .args(["simio.m", "-o", "simio.part"])
+        .args(["simio.m", "Json.m", "-o", "simio.part"])
         .current_dir(&dir)
         .stdin(Stdio::null())
         .output()
@@ -558,6 +566,15 @@ pub(crate) fn stand_in(home: &Path, script: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn the_helper_builds_from_its_own_source_and_the_runner_s_json_file() {
+        let home = tempfile::tempdir().unwrap();
+        let exe = build(home.path()).await.unwrap();
+        assert!(exe.is_file());
+        assert!(exe.parent().unwrap().join("Json.m").is_file());
+    }
 
     #[cfg(target_os = "macos")]
     #[tokio::test]

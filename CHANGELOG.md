@@ -17,6 +17,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **A runner reply that names a parent past its node list no longer panics the iOS reader** (D1206).
 - **A runner reply whose parent numbers point at the node itself or at a later node no longer hangs the tree read** (D1240): such a node is a root, as one that names a parent past the list already was (D1206).
 - **A Simulator element at the top-left corner is no longer dropped when it is as tall as the screen** (D1237): the iPad's Contacts list starts at `0,0` and was missing from `snapshot`; the rule that hides rows a list has not drawn now needs a frame under half the screen's height.
+- **One odd value no longer takes the Simulator helper down** (D1238, D1239): a `CGRectNull` frame, a NaN, a cut emoji or a request of the wrong shape answered an empty line or ended the process (`simio stopped` on the call in flight); the helper now answers a clean reply or an error and keeps serving.
 
 ## 0.2.0
 

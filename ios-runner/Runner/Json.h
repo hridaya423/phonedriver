@@ -17,6 +17,8 @@ NSString *PUErrorCodeName(NSError *error);
 
 NSData *PUFrame(NSDictionary *message);
 
+NSData *_Nullable PUJSON(NSDictionary *message);
+
 NSDictionary *_Nullable PUParse(NSData *body, NSError **error);
 
 NSNumber *PUPoint(CGFloat value);

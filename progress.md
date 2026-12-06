@@ -10477,3 +10477,11 @@ The audit's second pass read this and ran nothing. It reproduces on the iPad, no
 - Live, iPad with 150 contacts: before (released rule) one `list` in `snapshot`; after, `@e7 list "8 pages" scrollable↓` too, and `scroll down --within @e7` scrolled it (screenshot looked at). iPhone, edit form: `scroll down --until "Delete Contact"` still scrolls to the row.
 
 **Not done.** `Runner/Snapshot.m` has the same change and was not run (needs a signed runner). A small element really at `0,0` is still treated as undrawn.
+
+## 2026-12-06: simio answers one odd value or request instead of ending (U5, D1238, D1239)
+
+- Reproduced with a macOS harness around the released `simio.m` (`ios-runner/tests/test_simio.py`, new): a `CGRectNull` frame and a NaN end the process (`Invalid number value (infinite) in JSON write`, exit 134, 0 bytes); a cut emoji writes an empty line. On an iPhone 17 Simulator the released helper dies on `{"op":"touch","path":[7]}` (`exit -6`, no reply). No screen was found that produces the values.
+- Fix: `PUJSON` in `Runner/Json.m` (the runner's surrogate repair plus non-finite numbers), compiled into the helper from `simio.rs` (`Json.m`, `Json.h` written beside `simio.m`); `PUAnswer` wraps the dispatch.
+- Green: `python3 ios-runner/tests/test_simio.py -v`: 5 tests ok; `test_server.py`: 10 ok; `cargo test -p phonedriver-ios --lib -- simio::`: 12 passed. Live helper of this branch on the Simulator: the bad touch answers `{"error":"the helper could not answer this request (NSInvalidArgumentException)","id":1,"ok":false}`, then `front`, `keys` with `"keys":"abc"` (`keys is not a list`) and `front` are answered by the same process.
+
+**Not done.** The helper's attributes are not narrowed (U6, its own entry).
