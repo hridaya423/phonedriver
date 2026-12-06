@@ -197,6 +197,11 @@ fn file_name(word: &str) -> &str {
         .unwrap_or(word)
 }
 
+const WRAPPERS: &[&str] = &[
+    "su", "sudo", "0", "2000", "root", "-c", "env", "nohup", "exec", "time", "busybox", "toybox",
+    "sh", "bash", "xargs", "eval", "command", "nice",
+];
+
 fn segments(command: &str) -> Vec<Vec<String>> {
     let spaced = command
         .replace("$(", "\n")
@@ -206,10 +211,6 @@ fn segments(command: &str) -> Vec<Vec<String>> {
         .map(words)
         .filter(|w| !w.is_empty())
         .map(|mut w| {
-            const WRAPPERS: &[&str] = &[
-                "su", "sudo", "0", "2000", "root", "-c", "env", "nohup", "exec", "time", "busybox",
-                "toybox", "sh", "bash", "xargs", "eval", "command", "nice",
-            ];
             let skip = w
                 .iter()
                 .take_while(|t| WRAPPERS.contains(&file_name(t)))
@@ -243,10 +244,6 @@ fn read_segments(command: &str) -> Option<Vec<Vec<String>>> {
         Single,
         Double,
     }
-    const WRAPPERS: &[&str] = &[
-        "su", "sudo", "0", "2000", "root", "-c", "env", "nohup", "exec", "time", "busybox",
-        "toybox", "sh", "bash", "xargs", "eval", "command", "nice",
-    ];
     fn syntax(c: char) -> bool {
         matches!(
             c,
