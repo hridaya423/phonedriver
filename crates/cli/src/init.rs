@@ -116,6 +116,7 @@ pub enum Outcome {
     Already,
     NotChanged(String),
     Plugin(String),
+    Both(String),
     Failed(String),
 }
 
@@ -206,23 +207,41 @@ fn first_line(text: &str) -> &str {
         .unwrap_or("it gave no reason")
 }
 
-fn claude_has_plugin(program: &Path) -> bool {
-    let Ok(out) = Command::new(program)
+/// The scope of the first enabled `phonedriver` plugin `claude plugin list --json` shows from here: `user` is in every
+/// project; `project` and `local` are in this one only.
+fn claude_plugin_scope(program: &Path) -> Option<String> {
+    let out = Command::new(program)
         .args(["plugin", "list", "--json"])
         .output()
-    else {
-        return false;
-    };
-    let plugins: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
-    out.status.success()
-        && plugins.as_array().is_some_and(|all| {
-            all.iter().any(|p| {
-                p["enabled"] == true
-                    && p["id"]
-                        .as_str()
-                        .is_some_and(|id| id.split('@').next() == Some(NAME))
-            })
+        .ok()
+        .filter(|o| o.status.success())?;
+    let plugins: Value = serde_json::from_slice(&out.stdout).ok()?;
+    let mut scopes: Vec<&str> = plugins
+        .as_array()?
+        .iter()
+        .filter(|p| {
+            p["enabled"] == true
+                && p["id"]
+                    .as_str()
+                    .is_some_and(|id| id.split('@').next() == Some(NAME))
         })
+        .map(|p| p["scope"].as_str().unwrap_or("user"))
+        .collect();
+    scopes.sort_by_key(|scope| *scope != "user");
+    scopes.first().map(|scope| (*scope).to_string())
+}
+
+fn claude_config_file() -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map_or_else(|| std::env::home_dir().unwrap_or_default(), PathBuf::from)
+        .join(".claude.json")
+}
+
+fn json_has_server(file: &Path, key: &str) -> bool {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .is_some_and(|root| root[key][NAME].is_object())
 }
 
 fn claude(server: &Server, dry_run: bool) -> Outcome {
@@ -231,24 +250,35 @@ fn claude(server: &Server, dry_run: bool) -> Outcome {
     };
     let mut args = vec!["mcp", "add", "--scope", "user", NAME, "--"];
     args.extend(server.words());
-    if let Some(why) = outside_scratch(
-        &std::env::home_dir()
-            .unwrap_or_default()
-            .join(".claude.json"),
-    ) {
+    if let Some(why) = outside_scratch(&claude_config_file()) {
         return Outcome::Failed(why);
     }
-    if claude_has_plugin(&program) {
-        return Outcome::Plugin(format!("claude {}", args.join(" ")));
+    let scope = claude_plugin_scope(&program);
+    if scope.as_deref() == Some("user") {
+        return if json_has_server(&claude_config_file(), "mcpServers") {
+            Outcome::Both("claude mcp remove --scope user phonedriver".into())
+        } else {
+            Outcome::Plugin(format!("claude {}", args.join(" ")))
+        };
     }
+    let here = scope.map(|scope| {
+        format!("the plugin in this project (scope {scope}) lists the tools twice here")
+    });
     if dry_run {
         return Outcome::Did(format!("would run: claude {}", args.join(" ")));
     }
-    match Command::new(program).args(&args).output() {
+    let added = match Command::new(program).args(&args).output() {
         Ok(out) if out.status.success() => Outcome::Did("added, for every project".into()),
         Ok(out) if said(&out).contains("already exists") => Outcome::Already,
         Ok(out) => Outcome::Failed(first_line(&said(&out)).to_string()),
         Err(e) => Outcome::Failed(format!("cannot run claude: {e}")),
+    };
+    match (added, here) {
+        (Outcome::Did(what), Some(here)) => Outcome::Did(format!("{what}; {here}")),
+        (Outcome::Already, Some(here)) => Outcome::NotChanged(format!(
+            "the server is there for every project, and {here}; to have one, disable the plugin here or run claude mcp remove --scope user phonedriver"
+        )),
+        (added, _) => added,
     }
 }
 
@@ -310,11 +340,19 @@ fn cursor_has_plugin(dir: &Path) -> bool {
 
 fn cursor(dir: PathBuf, server: &Server, dry_run: bool) -> Outcome {
     if cursor_has_plugin(&dir) {
-        return Outcome::Plugin(format!(
-            "add `\"{NAME}\": {}` under `mcpServers` in {}",
-            server.entry("mcpServers"),
-            dir.join("mcp.json").display()
-        ));
+        let file = dir.join("mcp.json");
+        return if json_has_server(&file, "mcpServers") {
+            Outcome::Both(format!(
+                "delete the `{NAME}` entry under `mcpServers` in {}",
+                file.display()
+            ))
+        } else {
+            Outcome::Plugin(format!(
+                "add `\"{NAME}\": {}` under `mcpServers` in {}",
+                server.entry("mcpServers"),
+                file.display()
+            ))
+        };
     }
     file_agent(dir, "mcp.json", "mcpServers", server, dry_run)
 }
@@ -383,9 +421,16 @@ pub fn run(
             Outcome::Plugin(how) => format!(
                 "has the plugin, which carries the server; not added, or the tools would be listed twice. To have both: {how}"
             ),
+            Outcome::Both(how) => format!(
+                "has the plugin and the server, so the tools are listed twice. To keep one: {how}"
+            ),
             Outcome::Failed(why) => format!("failed: {why}"),
         };
-        if skill && *outcome != Outcome::NotFound {
+        if matches!(outcome, Outcome::Plugin(_) | Outcome::Both(_)) {
+            if skill {
+                line = format!("{line} · skill not written: the plugin carries it");
+            }
+        } else if skill && *outcome != Outcome::NotFound {
             let said = with_skill(&user.join(skills), dry_run).unwrap_or_else(|why| {
                 skill_failed = true;
                 why

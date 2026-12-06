@@ -501,3 +501,129 @@ fn start_says_which_agents_have_the_plugin_and_adds_nothing_to_them() {
     assert!(!m.path(".cursor/mcp.json").exists());
     assert!(text.lines().all(|l| l.chars().count() <= 80), "{text}");
 }
+
+fn claude_server_entry(m: &Machine) {
+    fs::write(
+        m.path(".claude.json"),
+        r#"{"mcpServers": {"phonedriver": {"type": "stdio", "command": "npx", "args": ["-y", "phonedriver", "mcp"]}}}"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn claude_code_with_the_plugin_and_the_server_is_warned_and_told_what_removes_the_duplicate() {
+    let m = Machine::new().with_every_agent();
+    fs::write(m.path("claude.plugins"), PHONEDRIVER_PLUGIN).unwrap();
+    claude_server_entry(&m);
+    let out = m.out(&["--register-only"]);
+    assert!(
+        out.contains("Claude Code  has the plugin and the server, so the tools are listed twice. To keep one: claude mcp remove --scope user phonedriver"),
+        "{out}"
+    );
+    assert!(!out.contains("not added"), "{out}");
+    assert!(!m.path("claude.log").exists());
+}
+
+#[test]
+fn cursor_with_the_plugin_and_the_server_is_warned_and_its_file_is_left_alone() {
+    let m = Machine::new().with_every_agent();
+    cursor_plugin(&m);
+    let theirs = r#"{"mcpServers": {"phonedriver": {"command": "npx", "args": ["-y", "phonedriver", "mcp"]}}}"#;
+    fs::write(m.path(".cursor/mcp.json"), theirs).unwrap();
+    let out = m.out(&["--register-only"]);
+    assert_eq!(
+        fs::read_to_string(m.path(".cursor/mcp.json")).unwrap(),
+        theirs
+    );
+    assert!(
+        out.contains("Cursor       has the plugin and the server, so the tools are listed twice. To keep one: delete the `phonedriver` entry under `mcpServers` in "),
+        "{out}"
+    );
+}
+
+#[test]
+fn start_warns_when_an_agent_has_both_and_says_how_to_keep_one() {
+    let m = Machine::new().with_every_agent();
+    fs::write(m.path("claude.plugins"), PHONEDRIVER_PLUGIN).unwrap();
+    claude_server_entry(&m);
+    let mut c = Command::cargo_bin("phonedriver").unwrap();
+    c.arg("start").env_clear();
+    for (k, v) in crate::scratch::env(m.0.path()) {
+        c.env(k, v);
+    }
+    let out = c
+        .env("PATH", m.path("bin"))
+        .env("PHONEDRIVER_HOME", m.path("pd"))
+        .env("PHONEDRIVER_NPX", "1")
+        .env("ADB_SERVER_SOCKET", "tcp:127.0.0.1:1")
+        .output()
+        .unwrap();
+    let _ = Command::cargo_bin("phonedriver")
+        .unwrap()
+        .args(["daemon", "stop"])
+        .env_clear()
+        .env("HOME", m.0.path())
+        .env("PHONEDRIVER_HOME", m.path("pd"))
+        .output();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains(
+            "! Claude Code has the plugin and the server, so the tools are listed twice;"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("claude mcp remove --scope user phonedriver"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_plugin_of_one_project_does_not_stop_the_server_for_every_project_and_the_line_says_so() {
+    let m = Machine::new().with_every_agent();
+    fs::write(
+        m.path("claude.plugins"),
+        PHONEDRIVER_PLUGIN.replace(r#""scope": "user""#, r#""scope": "project""#),
+    )
+    .unwrap();
+    let out = m.out(&["--register-only"]);
+    assert!(m.path("claude.log").exists(), "{out}");
+    assert!(
+        out.contains("Claude Code  added, for every project; the plugin in this project (scope project) lists the tools twice here"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_local_plugin_beside_a_server_that_is_there_says_both_and_how_to_keep_one() {
+    let m = Machine::new().with_every_agent();
+    fs::write(m.path("claude.has"), "").unwrap();
+    fs::write(
+        m.path("claude.plugins"),
+        PHONEDRIVER_PLUGIN.replace(r#""scope": "user""#, r#""scope": "local""#),
+    )
+    .unwrap();
+    let out = m.out(&["--register-only"]);
+    assert!(
+        out.contains("the plugin in this project (scope local) lists the tools twice here; to have one, disable the plugin here or run claude mcp remove --scope user phonedriver"),
+        "{out}"
+    );
+}
+
+#[test]
+fn init_skill_writes_no_second_copy_of_the_skill_beside_the_plugin() {
+    let m = Machine::new().with_every_agent();
+    fs::write(m.path("claude.plugins"), PHONEDRIVER_PLUGIN).unwrap();
+    cursor_plugin(&m);
+    let out = m.out(&["--register-only", "--skill"]);
+    assert!(
+        !m.path(".claude/skills/phonedriver/SKILL.md").exists(),
+        "{out}"
+    );
+    assert_eq!(
+        out.matches("skill not written: the plugin carries it")
+            .count(),
+        2,
+        "{out}"
+    );
+}

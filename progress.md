@@ -10384,3 +10384,9 @@ Audit findings C1 and C2. `strip = "symbols"` in `[profile.dist]`; job `size` in
 ## 2026-12-06: whole runs for the dx branch
 
 Mac mini: `cargo clippy --locked --workspace --all-targets -- -D warnings`: clean; `cargo test --locked --no-fail-fast -p phonedriver`: `488 passed` (lib), `1815 passed; 0 failed; 88 ignored` (`all`). MacBook: `cargo fmt --all --check` clean; `node --test` of `plugin.test.js`, `launcher.test.js` and `release-notes.test.js`: `pass 24`; TypeScript SDK `npm test` 282 pass; `pytest packaging/sdk-py/tests` 287 passed. Clippy on Linux and Windows and the other crates' tests were not run (only `phonedriver`'s own sources changed).
+
+## 2026-12-06: D1211's three review defects (D1214)
+
+`init.rs`: `claude_plugin_scope` replaces `claude_has_plugin`, the new outcome `Both` is printed by `init` and `start`, and `--skill` skips an agent with the plugin. Tests: `crates/cli/tests/init.rs`, six new. Red (Mac mini, `init::`): `22 passed; 6 failed`. Green: `28 passed; 0 failed`. Clippy `-D warnings` on the mini clean; `cargo fmt --all --check` clean. Live results are in D1214. Only the `init::` tests were run, as asked.
+
+**Not done.** A server added at project scope is not looked for; the Cursor marketplace route is still unseen.

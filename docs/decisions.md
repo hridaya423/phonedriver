@@ -11580,3 +11580,19 @@ That is 7.45 MB less on disk (18%) and 1.2 MB less to download (7.6%) per macOS 
 **Choice.** Both say: run `adb kill-server && adb start-server`, then `adb devices`; if that fails, another program holds port 5037, found with `lsof -i :5037` (macOS, Linux) or `netstat -ano | findstr 5037` (Windows). One constant, `ADB_STUCK`, serves both. The five other "read the log" fixes (the daemon, the runner log, a profile's expiry) were not changed: each points at a file that holds the reason.
 
 **Evidence.** `cargo test --locked -p phonedriver --lib -- a_stopped_adb_server` fails on the old text (`doctor.rs:1979` assertion) and passes after, with the 29 `doctor::` tests (Mac mini). The text was not shown with a real stuck adb server.
+
+## D1214. The plugin check sees the server beside it, the plugin's scope, and its skill (2026-12-06, amends D1211)
+
+**Problem.** A second reader found three defects in D1211. (1) The README orders "Start" before "Plugins", so a person who follows it has the server first and the plugin after; a later `start` or `init` found the plugin first and printed a green tick while the tools were listed twice. (2) A plugin installed with `--scope project` or `--scope local` made `init`, run in that project, skip the user-scoped server, leaving every other project without phonedriver. (3) `init --skill` wrote `SKILL.md` beside a plugin that bundles it.
+
+**What was seen.** Real `claude` 2.1.337 in scratch homes: `claude plugin list --json` gives `"scope": "user"`, `"project"` or `"local"` for each install, and `enabled` is true only inside the project of a project- or local-scoped one (`false` from another folder). `claude mcp get phonedriver` connects to the server it names and took 30.6 s to time out, so it is not a check. The user-scoped server is a `mcpServers.phonedriver` key in `<CLAUDE_CONFIG_DIR or home>/.claude.json`; the plugin's own server is namespaced `plugin:phonedriver:phonedriver` and is not in that file.
+
+**Choice.**
+- With the plugin at user scope, `claude` reads that file and Cursor reads `~/.cursor/mcp.json`: with the server there too the outcome is `Both`, printed as a warning (`!` in `start`) with `claude mcp remove --scope user phonedriver` or the `phonedriver` key to delete from which file. Nothing is removed by us.
+- Only a plugin at user scope counts as having the plugin. A project- or local-scoped one does not stop `claude mcp add --scope user`; the line says `added, for every project; the plugin in this project (scope project) lists the tools twice here`, and when the server was already there, `not changed: ... to have one, disable the plugin here or run claude mcp remove --scope user phonedriver`.
+- `init --skill` skips an agent with the plugin (or both) and says `skill not written: the plugin carries it`.
+- The README's Plugins paragraph says what to remove if `start` ran first.
+
+**Limits.** The server check reads Claude Code's own config file, whose layout is not documented; a file that cannot be read counts as no server, which gives the plugin-only line. A server added at project scope (`.mcp.json`) is not looked for. The Cursor check still only knows plugins in `plugins/local`.
+
+**Evidence.** `cargo test --locked -p phonedriver --test all -- init::` (Mac mini): red `22 passed; 6 failed` with the six new tests against D1211's code, green `28 passed; 0 failed`; `cargo clippy --locked --workspace --all-targets -- -D warnings` clean. Live with the real `claude`, scratch homes, the mini's debug binary: user-scope plugin plus server: `Claude Code  has the plugin and the server, so the tools are listed twice. To keep one: claude mcp remove --scope user phonedriver · skill not written: the plugin carries it` (with `--skill`); plugin at project scope, run inside that project: `Claude Code  added, for every project; the plugin in this project (scope project) lists the tools twice here`, run from another folder: `Claude Code  already there`.
