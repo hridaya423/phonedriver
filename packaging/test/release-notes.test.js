@@ -59,6 +59,19 @@ test("a section over GitHub's limit becomes a summary, a link to its changelog h
   assert.ok(!/^- /m.test(notes));
 });
 
+test("a long section with no entries in it still becomes a short page", () => {
+  const m = manifest(0, "prose ".repeat(40000).trim());
+  assert.ok(Buffer.byteLength(m.announcement_github_body) > 200000);
+  const notes = load().notesFor(m, "o/r");
+  assert.ok(Buffer.byteLength(notes) < 5000, `${Buffer.byteLength(notes)} bytes`);
+  assert.ok(notes.includes("CHANGELOG.md#999"));
+  assert.ok(notes.endsWith(INSTALL));
+});
+
+test("a manifest with no notes publishes an empty page", () => {
+  assert.strictEqual(load().notesFor({ ...manifest(1), announcement_github_body: null }, "o/r"), "");
+});
+
 test("the script reads the manifest file and writes the notes file", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "notes-"));
   const m = path.join(dir, "dist-manifest.json");

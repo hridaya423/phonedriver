@@ -6,20 +6,21 @@ const fs = require("node:fs");
 const LIMIT = 100000;
 
 function notesFor(manifest, repo) {
-  const body = manifest.announcement_github_body;
+  const body = manifest.announcement_github_body ?? "";
   if (Buffer.byteLength(body) <= LIMIT) return body;
   const at = body.lastIndexOf("\n## Install ");
   const install = at < 0 ? "" : body.slice(at + 1);
   const lines = body.slice(0, at < 0 ? body.length : at).split("\n").slice(1);
   const first = lines.findIndex((l) => l.startsWith("- "));
-  const intro = lines.slice(0, first < 0 ? lines.length : first).join("\n").trim();
+  const intro = first < 0 ? "" : lines.slice(0, first).join("\n").trim();
   const entries = lines.filter((l) => l.startsWith("- ")).length;
   const version = manifest.releases[0].app_version;
   const anchor = version.toLowerCase().replace(/[^a-z0-9_-]/g, "");
   const link = `https://github.com/${repo}/blob/${manifest.announcement_tag}/CHANGELOG.md#${anchor}`;
   const parts = ["## Release Notes"];
-  if (intro) parts.push(intro);
-  parts.push(`The ${version} section of the changelog has ${entries.toLocaleString("en-US")} entries and is too long for this page. Read it in [CHANGELOG.md](${link}).`);
+  if (intro && Buffer.byteLength(intro) <= LIMIT / 2) parts.push(intro);
+  const count = entries ? `has ${entries.toLocaleString("en-US")} entries and ` : "";
+  parts.push(`The ${version} section of the changelog ${count}is too long for this page. Read it in [CHANGELOG.md](${link}).`);
   if (install) parts.push(install);
   return parts.join("\n\n");
 }
