@@ -27,6 +27,12 @@ def test_the_newest_cached_binary_is_found_when_none_is_on_the_path(tmp_path):
     assert found == str(tmp_path / "cache" / "0.10.1" / TARGET / "phonedriver")
 
 
+def test_a_release_is_taken_over_its_own_prerelease(tmp_path):
+    cache_with(tmp_path / "cache", "0.2.1", "0.2.1-rc.1", "0.2.0")
+    found = cached_binary(env_for(tmp_path), "darwin", "arm64")
+    assert found == str(tmp_path / "cache" / "0.2.1" / TARGET / "phonedriver")
+
+
 def test_a_download_in_progress_or_another_systems_binary_is_not_taken(tmp_path):
     cache_with(tmp_path / "cache", ".dl-123-abc", "0.2.0", target="x86_64-unknown-linux-gnu")
     assert cached_binary(env_for(tmp_path), "darwin", "arm64") is None

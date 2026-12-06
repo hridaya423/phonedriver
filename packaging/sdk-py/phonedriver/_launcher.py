@@ -32,8 +32,9 @@ def _root(env: Mapping[str, str], system: str) -> Path:
 
 
 def _version(name: str) -> Optional[Tuple[int, ...]]:
-    found = re.match(r"^(\d+)\.(\d+)\.(\d+)", name)
-    return tuple(int(n) for n in found.groups()) if found else None
+    """A version folder's name as numbers, a release ranking above its own prereleases (`0.2.1` over `0.2.1-rc.1`)."""
+    found = re.match(r"^(\d+)\.(\d+)\.(\d+)(-)?", name)
+    return (*(int(n) for n in found.groups()[:3]), 0 if found.group(4) else 1) if found else None
 
 
 def cached_binary(env: Mapping[str, str], system: str, machine: str) -> Optional[str]:

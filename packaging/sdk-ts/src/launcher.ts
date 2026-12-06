@@ -1,4 +1,4 @@
-import { accessSync, constants, existsSync, readdirSync } from "node:fs";
+import { accessSync, constants, existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { Env } from "./socket.js";
@@ -18,7 +18,11 @@ function root(env: Env, platform: string): string {
   return join(env.XDG_CACHE_HOME || join(homedir(), ".cache"), "phonedriver", "npm");
 }
 
-const version = (name: string): number[] | null => /^(\d+)\.(\d+)\.(\d+)/.exec(name)?.slice(1).map(Number) ?? null;
+/** A version folder's name as numbers, a release ranking above its own prereleases (`0.2.1` over `0.2.1-rc.1`). */
+function version(name: string): number[] | null {
+  const found = /^(\d+)\.(\d+)\.(\d+)(-)?/.exec(name);
+  return found ? [Number(found[1]), Number(found[2]), Number(found[3]), found[4] ? 0 : 1] : null;
+}
 
 /** The newest binary the `phonedriver` npm launcher has downloaded for this system, which it keeps under its cache. */
 export function cachedBinary(env: Env, platform: string = process.platform, arch: string = process.arch): string | undefined {
@@ -31,7 +35,7 @@ export function cachedBinary(env: Env, platform: string = process.platform, arch
       const v = version(name);
       return v && existsSync(join(base, name, target, exe)) ? [{ v, path: join(base, name, target, exe) }] : [];
     })
-    .sort((a, b) => a.v[0]! - b.v[0]! || a.v[1]! - b.v[1]! || a.v[2]! - b.v[2]!);
+    .sort((a, b) => a.v[0]! - b.v[0]! || a.v[1]! - b.v[1]! || a.v[2]! - b.v[2]! || a.v[3]! - b.v[3]!);
   return found.at(-1)?.path;
 }
 
@@ -41,7 +45,7 @@ function onPath(env: Env, platform: string): boolean {
     dir && names.some((name) => {
       try {
         accessSync(join(dir, name), constants.X_OK);
-        return true;
+        return statSync(join(dir, name)).isFile();
       } catch {
         return false;
       }

@@ -10449,3 +10449,12 @@ The audit marked this low confidence and unreproduced. It is real: a scroll indi
 - Green: `-p phonedriver-ios`: `test result: ok. 436 passed; 0 failed; 2 ignored`.
 
 **Not done.** A node that names a later node or itself as its parent still gets through `tidy` (the keyboard window walk could loop on a self-parent); the brief asked for out-of-range only.
+
+## 2026-12-06: three edge cases a second reader found in the merged dx work
+
+A read-only second pass by another model (Gemini 4 Neon) read the merged `v0.2.1` code. Three of its points held when checked and are fixed, each red first.
+
+- **Release notes (D1209).** A section over the limit with no `- ` entry lines put the whole section into the short page's opening, so the page was still too long; a manifest with no notes threw. Red: `node --test packaging/test/release-notes.test.js` gave `fail 2` (`a long section with no entries in it still becomes a short page`, `a manifest with no notes publishes an empty page`). Green: `pass 6, fail 0`.
+- **SDK lookup (D1212).** A folder named `phonedriver` in a path directory counted as the binary (TypeScript only: Python's `shutil.which` already refuses it), and `0.2.1-rc.1` was taken over `0.2.1` in the launcher's cache (both SDKs). Red: TypeScript `npm test` gave `fail 2`, Python `pytest tests/test_launcher.py` gave `1 failed, 7 passed`. Green: TypeScript `pass 284, fail 0`, Python `8 passed`.
+
+All run on the MacBook (node and Python only, no Rust).

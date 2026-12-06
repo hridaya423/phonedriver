@@ -28,6 +28,19 @@ test("the newest cached binary is found when none is on the path", () => {
   assert.equal(cachedBinary(env, "darwin", "arm64"), join(dir, "cache", "0.10.1", TARGET, "phonedriver"));
 });
 
+test("a release is taken over its own prerelease", () => {
+  const { dir, env } = scratch();
+  cache(env.PHONEDRIVER_NPM_CACHE, ["0.2.1", "0.2.1-rc.1", "0.2.0"]);
+  assert.equal(cachedBinary(env, "darwin", "arm64"), join(dir, "cache", "0.2.1", TARGET, "phonedriver"));
+});
+
+test("a folder named phonedriver on the path is not a binary", () => {
+  const { dir, env } = scratch();
+  cache(env.PHONEDRIVER_NPM_CACHE, ["0.2.0"]);
+  mkdirSync(join(dir, "empty", "phonedriver"));
+  assert.equal(defaultBinary(env, "darwin", "arm64"), join(dir, "cache", "0.2.0", TARGET, "phonedriver"));
+});
+
 test("a download in progress or another system's binary is not taken", () => {
   const { env } = scratch();
   cache(env.PHONEDRIVER_NPM_CACHE, [".dl-123-abc", "0.2.0"], "x86_64-unknown-linux-gnu");
