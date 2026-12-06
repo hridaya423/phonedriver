@@ -115,7 +115,7 @@ type BatchResult = {
 }
 // The steps run in order in one lease, each acted on and settled like `act`. The first error ends the batch with
 // `ok: false` (a result, not a JSON-RPC error, so the steps that ran and the screen are not lost). An empty list or a
-// step the daemon cannot parse is -32602 and nothing runs.
+// step the daemon cannot parse is -32602 and nothing runs; its message is `step N: <why>; no step ran` (D1191).
 
 type Observation = {
   header: Header,                 // core::render::Header: device {id, model, os, screen, orientation}, app {id, name},

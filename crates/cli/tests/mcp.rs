@@ -1030,6 +1030,32 @@ async fn a_check_step_reads_a_value_in_the_numbered_reply_and_a_wrong_one_names_
     assert!(texts(&r)[0].contains("equal"), "{r:?}");
 }
 
+/// Decision D1191: a batch refused before it ran says no step ran (p22 qa-signup spent a `snapshot` to find out), and
+/// the tool list names the operand of a text assert.
+#[tokio::test]
+async fn a_batch_refused_before_it_ran_says_no_step_ran() {
+    let rig = rig(vec![tree(&["One"])]).await;
+    rig.call("snapshot", json!({})).await;
+    let r = rig
+        .call(
+            "batch",
+            json!({"steps": [
+                {"tool": "tap", "target": "One"},
+                {"tool": "assert", "that": "text", "equals": "One"},
+            ]}),
+        )
+        .await;
+    assert_eq!(r.is_error, Some(true), "{r:?}");
+    assert!(
+        texts(&r)[0].starts_with("step 2: ") && texts(&r)[0].ends_with("; no step ran"),
+        "{r:?}"
+    );
+    let tools = rig.client.list_all_tools().await.unwrap();
+    let batch = tools.iter().find(|t| t.name == "batch").unwrap();
+    let words = batch.description.as_deref().unwrap_or_default();
+    assert!(words.contains("screen + `text`"), "{words}");
+}
+
 /// Decision D1190: a `snapshot` step answers in the same call what a `snapshot` after the batch would: with `find`
 /// the lines that match, without it the whole screen, once.
 #[tokio::test]

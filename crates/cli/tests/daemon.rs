@@ -888,6 +888,25 @@ async fn a_batch_trace_adds_up_the_phases_of_its_steps() {
     );
 }
 
+/// Decision D1191: a batch the daemon refuses before it runs says no step ran.
+#[tokio::test(start_paused = true)]
+async fn a_batch_refused_before_it_ran_says_no_step_ran() {
+    let (source, _fake) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, _home) = daemon(source);
+    let tap = json!({"kind": "tap", "target": {"point": {"x": 10.0, "y": 130.0}}});
+    let e = err(
+        &d,
+        "default",
+        "batch",
+        json!({"steps": [tap, {"kind": "wait", "condition": 3}]}),
+    )
+    .await;
+    assert_eq!(
+        e.message,
+        "step 2: the wait condition is malformed; no step ran"
+    );
+}
+
 /// Decision D1190: a batch's `snapshot` step reads the screen where it stands. The batch's words stay the last
 /// action's, and a whole screen read last is not printed a second time as the batch's new screen.
 #[tokio::test(start_paused = true)]

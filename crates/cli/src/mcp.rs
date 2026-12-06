@@ -157,7 +157,7 @@ struct BatchArgs {
     timeout_ms: Option<u64>,
     #[serde(default, deserialize_with = "flag")]
     autonomous: Option<bool>,
-    /// Interruptions to handle: `dismiss:"No thanks"`, `alerts:allow`, `alerts:deny`.
+    /// As on `launch`.
     #[serde(default, deserialize_with = "texts")]
     expect: Option<Vec<String>>,
     /// For the session.
@@ -2033,14 +2033,14 @@ fn batch_steps(raw: Vec<serde_json::Value>) -> Result<Vec<serde_json::Value>, St
                 .as_str()
                 .is_some_and(|t| t.eq_ignore_ascii_case("true"))
         {
-            return Err(format!(
-                "step {}: `autonomous` goes on the batch, not on a step",
-                i + 1
+            return Err(crate::wire::refused_step(
+                i + 1,
+                "`autonomous` goes on the batch, not on a step",
             ));
         }
         match step_wire(step) {
             Ok(wire) => steps.extend(wire),
-            Err(why) => return Err(format!("step {}: {why}", i + 1)),
+            Err(why) => return Err(crate::wire::refused_step(i + 1, &why)),
         }
     }
     if steps.is_empty() {
@@ -3322,7 +3322,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Steps in order, one diff back; stops at first failure. A step: {\"tool\":\"tap\",\"target\":\"@e3\"}; tools tap, type, set, swipe, scroll, press, launch, wait, snapshot (`find` optional; read into this reply), check (`target`'s value must `equals`), assert (`that` text|no-text|screen|value|audit|net-clean|net-seen|perf|storage).",
+        description = "Steps in order, one diff back; stops at first failure. A step: {\"tool\":\"tap\",\"target\":\"@e3\"}; tools tap, type, set, swipe, scroll, press, launch, wait, snapshot (`find` optional; read into this reply), check (`target`'s value must `equals`), assert (`that` text|no-text|screen + `text`; value|audit|net-clean|net-seen|perf|storage).",
         annotations(
             title = "Run steps",
             read_only_hint = false,

@@ -1426,6 +1426,12 @@ pub struct BatchResult {
 /// How the summary of a batch's `snapshot` step begins (decision D1190).
 pub const READ: &str = "read ";
 
+/// The refusal of a batch at its `step` (from 1), sent before any step ran: it says so, since a refusal of a step
+/// that ran reads `step N of M failed` and lists what ran (decision D1191).
+pub fn refused_step(step: usize, why: &str) -> String {
+    format!("step {step}: {why}; no step ran")
+}
+
 /// Where the `device <id> · <model> · <os> · <size> · <orientation>` line is in a reply, if it has one. The screen
 /// comes last in a reply, below a batch's steps and a shell command's output, so the last such line is the device's.
 pub fn device_line_at(text: &str) -> Option<usize> {
