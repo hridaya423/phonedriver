@@ -11558,3 +11558,12 @@ A per-call `same` in the Android agent's tree cache was tried on this branch and
 
 **Reopen if.** A real app has a screen over 10,000 nodes that a person wants listed, or the walk of a screen near the limit is slow enough to need a time limit as well.
 
+## D1206. A parent number outside the runner's node list is no parent (2026-12-06, amends D243)
+
+**Problem.** `crates/ios/src/map.rs` indexed `nodes[p]`, `barred[p]` and `nodes[a]` with the parent number of the runner's reply before anything checked it (the Android path checks `p < index`). The audit read it and did not run it.
+
+**Choice.** The `parent` closure of `tidy` and of `cut_off_rows_scroll` answers `None` for a number that is not an index of the list, so such a node is a root, like one with `p: -1`.
+
+**Evidence.** On the Mac mini, `cargo test --locked -p phonedriver-ios --lib -- map::tests::a_parent`, before: `panicked at crates/ios/src/map.rs:281:19: index out of bounds: the len is 5 but the index is 99` (a scroll indicator with `p: 99`, so a runner reply that names a parent past the list did panic); after: ok, and `-p phonedriver-ios`: `test result: ok. 436 passed; 0 failed; 2 ignored`.
+
+**Limits.** A parent that is in the list but does not come before its child, or two nodes that name each other, is not rejected here: it would loop in the keyboard window walk instead of panicking. The runner is our own code, so this takes a runner bug or a runner of another build.

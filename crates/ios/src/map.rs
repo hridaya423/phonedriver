@@ -185,7 +185,12 @@ fn scroll_position(n: &Value) -> Option<(bool, u32, f32)> {
 /// first reads after the runner started (iPhone 17 Pro Simulator, iOS 26.5, decision D312). A row is a `Cell` whose
 /// nearest table, collection view or scroll view is the list.
 fn cut_off_rows_scroll(nodes: &mut [Value], barred: &[bool]) {
-    let parent = |n: &Value| usize::try_from(n["p"].as_i64().unwrap_or(-1)).ok();
+    let count = nodes.len();
+    let parent = |n: &Value| {
+        usize::try_from(n["p"].as_i64().unwrap_or(-1))
+            .ok()
+            .filter(|&p| p < count)
+    };
     let ltrb = |n: &Value| -> Option<[f64; 4]> {
         let b = n["b"].as_array()?;
         Some([
@@ -256,7 +261,12 @@ fn tidy(reply: &mut Value) {
     let Some(nodes) = reply["nodes"].as_array_mut() else {
         return;
     };
-    let parent = |n: &Value| usize::try_from(n["p"].as_i64().unwrap_or(-1)).ok();
+    let count = nodes.len();
+    let parent = |n: &Value| {
+        usize::try_from(n["p"].as_i64().unwrap_or(-1))
+            .ok()
+            .filter(|&p| p < count)
+    };
     let is_switch = |n: &Value| n["cls"] == "XCUIElementTypeSwitch";
     let mut drop: Vec<bool> = nodes
         .iter()
@@ -928,6 +938,25 @@ mod tests {
         assert_eq!(kept, [alert, label]);
         assert_eq!(tree.windows.len(), 2);
         assert_eq!(tree.windows[1].package.as_deref(), Some("dev.example"));
+    }
+
+    #[test]
+    fn a_parent_number_outside_the_list_is_no_parent() {
+        let mut reply = json!({
+            "app": {"bundle_id": "dev.example"},
+            "nodes": [
+                {"p": -1, "cls": "XCUIElementTypeApplication", "b": [0, 0, 402, 874], "f": "vVe"},
+                {"p": 0, "cls": "XCUIElementTypeCell", "text": "Row", "b": [0, 100, 402, 150], "f": "vVe"},
+                {"p": 99, "cls": "XCUIElementTypeOther", "text": "Vertical scroll bar, 2 pages", "sd": "0%", "b": [0, 0, 4, 4], "f": "vVe"},
+                {"p": 7, "cls": "XCUIElementTypeButton", "text": "Orphan", "b": [0, 0, 40, 40], "f": "vVe"},
+                {"p": 0, "cls": "XCUIElementTypeKeyboard", "b": [0, 500, 402, 874], "f": "vVe"}
+            ]
+        });
+        tidy(&mut reply);
+        let nodes = reply["nodes"].as_array().unwrap();
+        let parents: Vec<i64> = nodes.iter().map(|n| n["p"].as_i64().unwrap()).collect();
+        assert_eq!(parents, [-1, 0, -1, 0]);
+        assert_eq!(nodes[2]["text"], "Orphan");
     }
 
     #[test]

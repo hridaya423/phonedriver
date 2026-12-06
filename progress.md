@@ -10367,3 +10367,12 @@ The audit's finding (no node cap on the device or the host) holds: `Accessibilit
 - Live, `emulator-5558`: a Settings `snapshot` with the real limit is 13 lines with no hint, as before. A debug build with both limits at 60 (`Accessibility.MAX_NODES` and `raw::MAX_NODES`) answered `9 elements` and `hint: this screen has more than 60 elements and only the first are listed; ...`, `snapshot --json` had `header: {cut: true, too_large: true}`, a second snapshot (the agent's cache) said the same, `scroll down` worked, and `find Battery` answered `no match on this screen`: `find` reads the same cut tree, so the hint names `screenshot` and `tap x,y` and not `snapshot find` as the brief had it.
 
 **Not done.** The limit is proven live only at 60; no real app reads 10,000 nodes. The host cannot stop the frame's own 64 MB read, only the second parse. The brief's "refuse a frame by its declared node count" is not built: the agent sends no count, and a cut tree is more useful than an error.
+
+## 2026-12-06: a parent number outside the runner's node list is no parent (D1206)
+
+The audit marked this low confidence and unreproduced. It is real: a scroll indicator with `p: 99` in a five-node reply panicked `tidy`.
+
+- Red, Mac mini, `cargo test --locked -p phonedriver-ios --lib -- map::tests::a_parent`: `panicked at crates/ios/src/map.rs:281:19: index out of bounds: the len is 5 but the index is 99`.
+- Green: `-p phonedriver-ios`: `test result: ok. 436 passed; 0 failed; 2 ignored`.
+
+**Not done.** A node that names a later node or itself as its parent still gets through `tidy` (the keyboard window walk could loop on a self-parent); the brief asked for out-of-range only.
