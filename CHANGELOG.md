@@ -24,6 +24,9 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **A Simulator element at the top-left corner is no longer dropped when it is as tall as the screen** (D1237): the iPad's Contacts list starts at `0,0` and was missing from `snapshot`; the rule that hides rows a list has not drawn now needs a frame under half the screen's height.
 - **One odd value no longer takes the Simulator helper down** (D1238, D1239): a `CGRectNull` frame, a NaN, a cut emoji or a request of the wrong shape answered an empty line or ended the process (`simio stopped` on the call in flight); the helper now answers a clean reply or an error and keeps serving.
 - **`status_bar` and `set_value` on a Simulator ask for the attributes they read** (D1241): `status_bar` 124.8 to 94.6 ms and `set_value` 14.4 to 2.0 ms (medians of 40, iPad Simulator, one sitting); `banner` and `hit` gain under 1 ms and are left as they were.
+- **`set` takes `then`, and `tap` says that it scrolls** (D1216): `set` with `"then": ["Save"]` fills the fields and taps the texts in one call, answered as a numbered batch (`ok 2 steps`, `1. set 4 fields`, `2. tapped @e13 "Create account"`), and a `batch` `set` step takes it too. `tap`'s description says `text (scrolls if off screen)`, since in the 27 benchmark runs 9 of 9 `scroll` calls with `until` were followed by a tap on what they showed, and 6 of 6 `set` calls by a tap on Save. The tool list is 116 characters longer.
+- **The app-scope sentence is in the instructions only when a scope is set** (D1218): 64 characters fewer on every request without `PHONEDRIVER_APP_SCOPE`, and the sentence reads as one thing where it is kept.
+- **Two guarded taps sent in one turn on protocol 2026-07-28: the first is told the prompt was dismissed** (D1219): found, not fixed; a test marks it.
 
 ## 0.2.0
 

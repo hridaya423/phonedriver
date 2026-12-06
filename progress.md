@@ -10540,3 +10540,14 @@ From the second-pass finding U4. `site/` on a production build, before and after
 - `npm run check` now fails when a page inlines `<g id="fm">` again or the file is missing: `problems 0`.
 
 **Not done.** A first screenshot run of the new build showed no lettering on the footer; 48 later loads over four pages in both motion settings (`stress.py`) and a repeat run all showed it, and I could not reproduce the empty one.
+
+## 2026-12-06: `set` takes `then`, and the tool list and instructions (D1216 to D1219, branch v021/surface)
+
+Branch `v021/surface`, from the merged `v0.2.1` (`6abd12d5`). Built and tested on win-pc (`pdv2`); the live proof on `emulator-5558` (API 37, the testbed's Signup and Relay tabs).
+
+- **D1216, `set` takes `then`.** `Touch::Set` builds the `set` step and `chained` adds a `tap` step for each text, so the call is the batch `tap` and `type` with `then` already are, guard included; a `set` step of a `batch` takes `then` as a `tap` step does. `tap`'s description says `text (scrolls if off screen)`; `scroll` gets nothing. Red on `v0.2.1`: `--test all mcp::set_with_then_fills_the_fields_and_taps_the_texts_after_them_in_one_reply` and four siblings failed (`unknown field `then``); all pass after. Live: `set` of four fields with `then: ["Create account"]` answered `ok 2 steps · new screen` with `1. set 4 fields` and `2. tapped @e13 "Create account"`, and the testbed logged `{"ev":"signup_tap","n":1,"accepted":true,...}`; `tap "Relay"` off screen answered `ok scrolled right 3 times, then tapped @e42 "Relay"` and logged `{"ev":"tab","name":"relay"}`. The SDK lists `then` on `set`; `generate.mjs --check --bin` passes. Tool list 6,631 to 6,747 characters, budget 6,640 to 6,760 (and 9,830 to 9,945 for the sent JSON).
+- **D1217, a pinned server keeps `devices`.** Two lines in the decision; no code.
+- **D1218, the app-scope sentence only where a scope is set.** `get_info` adds it when `PHONEDRIVER_APP_SCOPE` is set; instructions 662 to 598 characters. Red: `--test all mcp::the_instructions_fit...` failed with `662 characters` against a budget lowered to 600.
+- **D1219, calls sent together.** Order, diff baseline and stale refs read from the code. One wrong reply found and not fixed: two guarded taps sent together on protocol 2026-07-28, the first is told the prompt was dismissed (`guard::two_guarded_taps_sent_together_are_asked_and_answered_one_by_one_on_the_retry_protocol`, `#[ignore]`d with the reason).
+
+**Not done.** Whether the tap's new words stop models from scrolling first needs the benchmark again. The held-question slot of D1219 is agent `safety`'s.

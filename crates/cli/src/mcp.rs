@@ -207,6 +207,9 @@ struct SetArgs {
     device: Option<String>,
     #[schemars(schema_with = "set_fields")]
     fields: Vec<SetField>,
+    /// Texts to tap next (Save).
+    #[serde(default, deserialize_with = "texts")]
+    then: Option<Vec<String>>,
     #[serde(default, deserialize_with = "num")]
     timeout_ms: Option<u64>,
     #[serde(default, deserialize_with = "flag")]
@@ -928,9 +931,9 @@ fn is_pixels(step: &serde_json::Value) -> bool {
             .is_some_and(|t| t.trim().eq_ignore_ascii_case("pixels"))
 }
 
-/// A step of `batch`: `tool` and that tool's arguments, as the wire steps the tool itself would send. A `tap` or
-/// `type` with `then` is several, as it is on its own, and a `wait` keeps its own `timeout_ms`. A `type` step keeps
-/// its `secret`: the daemon masks a step's secret as it masks one typed alone (decision D70). A step that names a
+/// A step of `batch`: `tool` and that tool's arguments, as the wire steps the tool itself would send. A `tap`,
+/// `type` or `set` with `then` is several, as it is on its own, and a `wait` keeps its own `timeout_ms`. A `type`
+/// step keeps its `secret`: the daemon masks a step's secret as it masks one typed alone (decision D70). A step that names a
 /// device is refused: issue #50 saw `press home` with another device's id press home on the batch's device.
 /// A `snapshot` step of a batch reads the screen as it is: `find` is the one argument it takes (decision D1190).
 #[derive(Deserialize)]
@@ -954,9 +957,25 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
     }
     let rest = serde_json::Value::Object(fields);
     let args = |e: serde_json::Error| crate::wire::malformed_reason(&e);
+    let wire = |v: Verb| crate::commands::step_json(&v, None).map_err(|f| f.message());
+    let taps = |then: Option<Vec<String>>| {
+        then.into_iter().flatten().map(|target| {
+            Verb::Tap(TapVerb {
+                target,
+                role: None,
+                count: None,
+                long: None,
+                select: None,
+                autonomous: false,
+            })
+        })
+    };
     if tool == "set" {
         let a = serde_json::from_value::<SetArgsInStep>(rest).map_err(args)?;
-        return set_wire(&a.fields).map(|step| vec![step]);
+        let first = set_wire(&a.fields)?;
+        return std::iter::once(Ok(first))
+            .chain(taps(a.then).map(wire))
+            .collect();
     }
     if tool == "snapshot" {
         let a = serde_json::from_value::<SnapshotStep>(rest).map_err(args)?;
@@ -978,19 +997,6 @@ fn step_wire(step: serde_json::Value) -> Result<Vec<serde_json::Value>, String> 
         step["kind"] = json!("assert");
         return Ok(vec![step]);
     }
-    let wire = |v: Verb| crate::commands::step_json(&v, None).map_err(|f| f.message());
-    let taps = |then: Option<Vec<String>>| {
-        then.into_iter().flatten().map(|target| {
-            Verb::Tap(TapVerb {
-                target,
-                role: None,
-                count: None,
-                long: None,
-                select: None,
-                autonomous: false,
-            })
-        })
-    };
     let verb = match tool.as_str() {
         "tap" => {
             let mut a = serde_json::from_value::<TapArgs>(rest).map_err(args)?;
@@ -1726,8 +1732,12 @@ impl Mcp {
             }
             Touch::Set(a) => {
                 let extras = extras(a.autonomous);
-                let step = json!({"tool": "set", "fields": a.fields});
-                self.chain(channel, a.device, vec![step], a.timeout_ms, extras)
+                let first = json!({"tool": "set", "fields": a.fields});
+                let steps = match a.then.filter(|t| !t.is_empty()) {
+                    Some(then) => chained(first, then),
+                    None => vec![first],
+                };
+                self.chain(channel, a.device, steps, a.timeout_ms, extras)
                     .await
             }
             Touch::Resume(a) => {
@@ -2002,6 +2012,8 @@ fn chained(mut first: serde_json::Value, then: Vec<String>) -> Vec<serde_json::V
 #[serde(deny_unknown_fields)]
 struct SetArgsInStep {
     fields: Vec<SetField>,
+    #[serde(default, deserialize_with = "texts")]
+    then: Option<Vec<String>>,
 }
 
 /// The wire step of a `set`: each field's target as a tap names it, with its `secret` kept so the daemon masks it as
@@ -3181,7 +3193,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Tap by @ref, #id, text or x,y (from a screenshot). `long` holds that many ms (context menus). The reply is what changed; tools go one at a time.",
+        description = "Tap by @ref, #id, text (scrolls if off screen) or x,y (from a screenshot). `long` holds that many ms (context menus). The reply is what changed; tools go one at a time.",
         annotations(
             title = "Tap",
             read_only_hint = false,
@@ -3424,7 +3436,15 @@ const LEAD: &str = "Operate an Android or iOS device.";
 /// `devices`' description on a server whose calls already go to one device: it no longer offers `use`, `boot` or
 /// `release`, which the server still takes.
 const PINNED_DEVICES: &str = "List devices. Calls already go to the set device.";
-const INSTRUCTIONS: &str = "Operate an Android or iOS device. Never call `devices` or `apps` first: `launch` takes an app name and returns the screen; each action returns what changed. Predictable taps go in one `tap` with `then`, even through unseen screens. System settings: `setting` first, else `shell`. Notifications: `snapshot` with `notifications`. Popups: `expect` on `launch` or `batch`. `net` lines (failed requests): `wait` `request:<path>`, `logs` `net: true`. Calls go one at a time on the shared screen. Passwords, payments, sending and deleting need the user's word. If an error needs the user, say so and wait. Never work around an app-scope refusal: `press back` or `home`.";
+const INSTRUCTIONS: &str = "Operate an Android or iOS device. Never call `devices` or `apps` first: `launch` takes an app name and returns the screen; each action returns what changed. Predictable taps go in one `tap` with `then`, even through unseen screens. System settings: `setting` first, else `shell`. Notifications: `snapshot` with `notifications`. Popups: `expect` on `launch` or `batch`. `net` lines (failed requests): `wait` `request:<path>`, `logs` `net: true`. Calls go one at a time on the shared screen. Passwords, payments, sending and deleting need the user's word. If an error needs the user, say so and wait.";
+/// Sent only when `PHONEDRIVER_APP_SCOPE` is set: the refusal itself names the way out, and this says not to look for
+/// another (decision D1218).
+const SCOPED: &str = " An app-scope refusal means another app is on screen: `press back` or `home`, never go around it.";
+
+fn instructions(pinned: &str, paths: &str, scoped: bool) -> String {
+    let text = INSTRUCTIONS.replacen(LEAD, &format!("{LEAD}{pinned}{paths}"), 1);
+    if scoped { text + SCOPED } else { text }
+}
 
 #[tool_handler]
 impl ServerHandler for Mcp {
@@ -3451,10 +3471,10 @@ impl ServerHandler for Mcp {
             "phonedriver",
             env!("CARGO_PKG_VERSION"),
         ))
-        .with_instructions(INSTRUCTIONS.replacen(
-            LEAD,
-            &format!("{LEAD}{pinned}{paths}"),
-            1,
+        .with_instructions(instructions(
+            &pinned,
+            &paths,
+            crate::client::app_scope_is_set(),
         ))
     }
 
@@ -4125,6 +4145,20 @@ mod tests {
             wrong
                 .err()
                 .is_some_and(|e| e.to_string().contains("expected a number")),
+        );
+    }
+
+    #[test]
+    fn the_app_scope_sentence_is_sent_only_where_a_scope_is_set() {
+        let plain = instructions("", "", false);
+        let scoped = instructions("", "", true);
+        assert!(!plain.contains("scope"), "{plain}");
+        assert!(scoped.starts_with(&plain), "{scoped}");
+        assert!(
+            scoped.ends_with(
+                " An app-scope refusal means another app is on screen: `press back` or `home`, never go around it."
+            ),
+            "{scoped}"
         );
     }
 

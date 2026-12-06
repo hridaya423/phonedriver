@@ -317,6 +317,11 @@
    ],
    "options": [
     {
+     "name": "then",
+     "type": "string[]",
+     "doc": "Texts to tap next, in order."
+    },
+    {
      "name": "timeout_ms",
      "type": "int",
      "doc": "Per-field wait in milliseconds."

@@ -71,6 +71,11 @@ fn app_scope() -> String {
     }
 }
 
+/// Whether this client's environment sets an app scope.
+pub(crate) fn app_scope_is_set() -> bool {
+    !app_scope().is_empty()
+}
+
 /// Why a command failed: the daemon said so, or the CLI could not reach it.
 #[derive(Debug)]
 pub enum Failure {
