@@ -11892,3 +11892,16 @@ The replies were identical for all five.
 **Costs.** A visitor who scrolls a section into view faster than its 50 to 100 KB file arrives sees the poster for that moment; before, a slow connection had already spent its bandwidth on nine files it might never show. `warm()` still calls `load()` right after setting `preload`, which in Chrome aborts the request that the change of `preload` had just started and starts it again (one `ERR_ABORTED` per video in the network log, no extra bytes served). It was written before it ever ran, and was left alone.
 
 **Reopen if.** The `ERR_ABORTED` pair shows up as a real failure on a slow network, or the hero's `preload="auto"` (2.7 MB) is to be cut too: the hero starts playing at once, so that is a visible-timing call.
+
+## D1246. The blog's guard playground is checked against the guard's own answers (2026-12-06, amends D27, D960)
+
+**Problem.** `site/components/figures/guard-rules.ts` is a TypeScript port of `classify` in `guard.rs`, and it had stayed at the 0.1 rules. A second pass listed nine differences; each held when run. On 150 labels the playground gave a different answer from the guard on 27 of them. Among them `Pay 50 kr`, `Pay 19.99`, `Check out $24.00`, `Tap to pay $12.00`, `Pay $12.00 for order #4821`, `Delete Contact` (with delete asked about) and `Ｐａｙ` were "Tapped" on the page and held by the product. The product's guard held them on 0.2.0 already; the demo told a visitor they went through.
+
+**Choice.** The port is brought up to `guard.rs`: the 49 currency codes and 19 symbols, the word limits (16, and 9 unless a money verb opens the label), `Pay <number>`, `Check out <amount>`, the `Tap to` and `Click here to` lead-ins, the `#` rule (only a record noun before a `#` number is skipped), `Delete <thing>` and `Remove <thing>` (D960) and the folding of look-alike code points (`fold` in `crates/core/src/text.rs`). The lists, the symbols, the codes and both limits are now read from `guard.rs` and `guard/labels.rs` when the page is built (`guard-lists.ts`), so a new word in Rust reaches the page without an edit here.
+For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 labels with the guard's answer. A Rust test (`guard/parity.rs`, run with the crate's tests) fails when the guard's answer to any of them differs from the file, and says to run it again with `PD_WRITE_GUARD_CASES=1` to rewrite it. `npm run check` in `site/` runs the playground over the same file and fails on any difference, so it needs no Rust build.
+
+**Measured.** Before: the old `guard-rules.ts` against the file, 27 of 150 different. After: 0 of 150, and the Rust test `daemon::guard::parity::the_site_playground_answers_as_the_guard_does` passes.
+
+**Costs.** Two implementations of the rules remain; a change to the rules in Rust that the 150 labels do not touch can still drift. A change to the rules fails the Rust test until `cases.json` is rewritten, which is meant: the diff of the file shows what changed for a person. The caption under the playground still says it agrees with the guard on all 277 labels of the eleven-language test; the check covers 150 labels, and the test file's labels are not in it.
+
+**Reopen if.** The rules change shape (the guard reads more than a label) or the site gains a second figure that uses `classify`.
