@@ -11810,3 +11810,11 @@ That is 7.45 MB less on disk (18%) and 1.2 MB less to download (7.6%) per macOS 
 **Saving, corrected.** D1195's 9 calls and 4 s a run in Photos were too many: the first dead tap still happens (the reason is known after it), and only the second tap and the screenshot after it are saved, at most 6 calls of 423 and about 2 s a run. Right after a launch the first covered tap still takes 2 s (D1197).
 
 **Limits.** Still geometry and drawing order, not a seen touch. A panel that lets touches through between its own children, holds the target whole and has children at the point is still named wrongly; no stored screen shows one. No new live run: the Photos fixture is the same tree the live run read.
+
+## D1224. A batch or a set stops before its next step when its client goes away or cancels (2026-12-06, amends D354, D523)
+
+**Problem.** Ctrl-C of `phonedriver batch` closes the socket and sets the hangup flag, but the batch loop (`actor/wait.rs`) checked only the stop switch (D238) between steps, and `set` (`actor/set.rs`) the same between fields, so every remaining step went out, about 1.7 s each on an emulator. D523 listed it as a limit.
+
+**Choice.** `Actor::may_go_on`, the check both loops make before each step, is the stop switch and then the flag: a step not sent yet fails `not run, because the client went away or cancelled the call`, and the batch or `set` closes as one stopped at a failed step does, with the screen. Replay runs in the client and stops with it.
+
+**Evidence.** Red on the released code (win-pc): `daemon::a_batch_stops_before_its_next_step_when_its_client_goes_away`, eight taps from a socket closed after the first: `8 taps went out, 1 of them before the client went away`; `set::a_set_stops_before_its_next_field_when_its_client_goes_away`: `left: ["dark", "terms"]`. Both pass with the change on win-pc and on the Mac mini (macOS, the Unix socket path: the two, the MCP cancel tests and the early refusal, `7 passed; 0 failed`). Live, Ctrl-C was not run on an emulator: the cancel above takes the same flag into the same loop.
