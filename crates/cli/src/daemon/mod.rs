@@ -1561,6 +1561,20 @@ impl Daemon {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .contains(session);
+        let refused = (!share && call.takes_the_lease())
+            .then(|| {
+                let actors = self.actors.lock().unwrap_or_else(|e| e.into_inner());
+                actors
+                    .get(id)
+                    .filter(|a| !a.jobs.is_closed())?
+                    .held
+                    .borrow()
+                    .refuses(id, session)
+            })
+            .flatten();
+        if let Some(busy) = refused {
+            return Err(busy);
+        }
         self.actor(id)
             .send(Job {
                 session: session.to_string(),

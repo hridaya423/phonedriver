@@ -648,6 +648,36 @@ async fn a_second_session_gets_device_busy_until_release_or_share() {
     ok(&d, "y", "snapshot", json!({})).await;
 }
 
+#[tokio::test]
+async fn a_second_session_is_told_device_busy_without_waiting_for_the_holder_s_running_call() {
+    let (source, _) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, _home) = daemon(source);
+    ok(&d, "x", "snapshot", json!({})).await;
+    let holding = {
+        let d = d.clone();
+        tokio::spawn(async move {
+            d.call(
+                "x",
+                "wait",
+                json!({"condition": {"appears": {"text": "Never"}}, "timeout_ms": 3000}),
+            )
+            .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let started = std::time::Instant::now();
+    let busy = err(&d, "y", "snapshot", json!({})).await;
+    assert_eq!(busy.code, -32004, "{busy:?}");
+    assert_eq!(busy.data["held_by"], "x");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "the refusal waited {:?} for the holder's wait",
+        started.elapsed()
+    );
+    ok(&d, "y", "snapshot", json!({"share": true})).await;
+    let _ = holding.await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn device_busy_says_how_long_the_holder_has_been_idle_and_when_its_lease_ends() {
     let (source, _) = FakeSource::with(vec![tree(&["One"])]);

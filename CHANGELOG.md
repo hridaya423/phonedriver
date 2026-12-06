@@ -22,6 +22,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **A runner reply that names a parent past its node list no longer panics the iOS reader** (D1206).
 - **A tool call your MCP client cancels stops, and the agent's next call runs at once** (D1223): Esc in Claude Code (or a client's timeout) used to leave the call running and the agent's next call waiting behind it, up to 300 s for a `wait` on a person. Now a `wait` ends, a `shell` stops waiting for its command, a `batch` or `set` sends no further step, and a call queued or waiting for a person on the live page is not run. A step already sent finishes and is never sent again; the next reply's changes include what the cancelled call did. A held tap is never sent after a cancel, whatever the person answers.
 - **Ctrl-C of `phonedriver batch` or a multi-field `set` stops it before its next step** (D1224), where every remaining step used to go out. Ctrl-C of a `shell` frees the device at once.
+- **A second agent is told `device_busy` at once** (D1225), instead of after the call the holder is running ends.
 
 ## 0.2.0
 
