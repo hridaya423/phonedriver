@@ -8,6 +8,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **`no element changed` after a tap names its two readings** (D1189): the app showed the same state again (an error already shown) or ignored the tap, and one more tap on a button tells which. It was the one no-change answer with no hint, and on 5 December a model read it seven times as "the input was accepted" and missed a dead button.
 - **A batch can end with the screen** (D1190): a `{"tool": "snapshot"}` step, with `find` or without, puts what `snapshot` would show under its line in the batch's reply, anywhere in the steps (`phonedriver batch "tap @e3" "find Total"` on the command line). In the 5 December runs 22 of 57 batches were followed by a `snapshot` call that this step answers in the same call.
 - **A batch refused before it ran says no step ran** (D1191): `step 3: the assertion is malformed: missing field `text`; no step ran`. The `batch` tool names the operand of a text `assert` (`with `text``), and its `expect` points at `launch`'s instead of repeating it.
+- **A failed batch step that shows the screen points at it** (D1192): the hint says `Use what the screen above shows.` where it said to call `snapshot` under a screen the reply already held.
 
 ## 0.2.0
 

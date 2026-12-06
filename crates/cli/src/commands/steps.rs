@@ -458,6 +458,16 @@ pub(super) fn show_batch(
             text.push_str(&r.observation.text);
         }
         let mut data = f.error["data"].clone();
+        if let Some(hint) = data["hint"]
+            .as_str()
+            .filter(|_| !r.observation.text.is_empty())
+        {
+            data["hint"] = json!(hint.replacen(
+                phonedriver_core::error::SNAPSHOT_TO_SEE,
+                "Use what the screen above shows.",
+                1
+            ));
+        }
         if let Some(o) = data.as_object_mut() {
             o.insert("step".into(), json!(f.step));
             o.insert("done".into(), json!(lines[said_before..]));

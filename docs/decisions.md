@@ -11591,3 +11591,13 @@ The gate, live on `emulator-5558` (API 37, 6 GB, the testbed's sign-up tab, test
 **Evidence.** Red on the tree with D1188 and D1189: `--test all daemon::a_batch_refused_before_it_ran_says_no_step_ran` got `step 2: the wait condition is malformed` and `mcp::a_batch_refused_before_it_ran_says_no_step_ran` got `step 2: the assertion is malformed: missing field text`, both without `; no step ran`, and the description had no `screen + text`. Both pass with the change, and `mcp::` (133 tests) passes.
 
 **Limits.** A model that reads `batch` alone (a client that defers tools) sees `As on `launch`.` without `launch`'s words; the instructions carry the pointer.
+
+## D1192. A failed batch step whose reply shows the screen points at it, not at `snapshot` (2026-12-06)
+
+**Problem.** A single action that finds no element answers with the screen and the hint `Use what the screen below shows.` (issue #37). A batch step that fails the same way builds its error without the screen, so its hint said `Run `phonedriver snapshot` to see what is on screen.` (over MCP `Call `snapshot` ...`), while the batch's reply prints `screen now, against what you last saw:` right above the hint (p21 clock-settings call 2). A model that obeys spends a turn on a screen it holds.
+
+**Choice.** When a failed batch's reply carries the screen, the hint's sentence that sends the reader to `snapshot` (`error::SNAPSHOT_TO_SEE`) becomes `Use what the screen above shows.`; the rest of the hint (`It may be above: ...`) stays. A failed batch with no screen text keeps the hint as it was.
+
+**Evidence.** Red on `v0.2.0`: `commands::reply_tests::a_failed_batch_step_that_shows_the_screen_points_at_it_not_at_a_snapshot` got `Run phonedriver snapshot to see what is on screen. It may be above: ...` under a reply holding the screen; it passes with the change, and a failed batch with no screen text keeps the old hint.
+
+**Limits.** Only the sentence `Run `phonedriver snapshot` to see what is on screen.` is replaced; other hints that name `snapshot` are left as they are.

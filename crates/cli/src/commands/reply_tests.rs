@@ -871,6 +871,34 @@ fn a_batch_step_that_changed_nothing_says_why_on_its_line_in_a_tap_s_words() {
 }
 
 #[test]
+fn a_failed_batch_step_that_shows_the_screen_points_at_it_not_at_a_snapshot() {
+    let stopped = |screen: &str| {
+        json!({"ok": false, "settled": true, "settle_ms": 0, "changed": true,
+            "observation": {"header": {}, "text": screen, "kind": "diff", "changed": true,
+                "settled": true, "settle_ms": 0, "loading": false},
+            "steps": [{"summary": "typed into @e4"}],
+            "failed": {"step": 2, "error": {"code": -32007, "message": "no element matches \"Tokyo\"",
+                "data": {"hint": "Run `phonedriver snapshot` to see what is on screen. It may be above: `phonedriver scroll up --until \"Tokyo\"` looks there."}}}})
+    };
+    let hint = |screen: &str| {
+        let Err(Failure::Rpc(e)) = show_batch(&stopped(screen), false, 2, &Earlier::default())
+        else {
+            panic!("a failed step is a failure")
+        };
+        e.data["hint"].as_str().unwrap_or_default().to_string()
+    };
+    assert_eq!(
+        hint("+ @e19 cell \"Tokyo, Japan\""),
+        "Use what the screen above shows. It may be above: `phonedriver scroll up --until \"Tokyo\"` looks there."
+    );
+    assert!(
+        hint("").starts_with("Run `phonedriver snapshot` to see what is on screen."),
+        "{}",
+        hint("")
+    );
+}
+
+#[test]
 fn a_batch_that_ends_on_a_step_that_does_not_act_says_nothing_of_settling() {
     let read = |kind: &str, settle_ms: u32| {
         json!({"ok": true, "settled": false, "settle_ms": settle_ms, "changed": false,
