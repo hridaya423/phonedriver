@@ -273,9 +273,10 @@ fn overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
 }
 
 /// The translator gives a row of a list that has not drawn it yet the frame `0,0` with its own size (Contacts'
-/// edit form, `Delete Contact` below the fold, iOS 26.5): it is not on the screen, whatever the frame says.
+/// edit form, `Delete Contact` below the fold, iOS 26.5): it is not on the screen, whatever the frame says. A row is
+/// never half the screen tall; the sidebar of an iPad's Contacts is, and starts at `0,0` for real (D1237).
 fn unplaced(frame: [f64; 4], screen: [f64; 4]) -> bool {
-    frame[0] == 0.0 && frame[1] == 0.0 && frame[2] < screen[2] * 0.9
+    frame[0] == 0.0 && frame[1] == 0.0 && frame[2] < screen[2] * 0.9 && frame[3] < screen[3] * 0.5
 }
 
 fn type_name(n: &Node) -> &'static str {
@@ -950,6 +951,23 @@ mod tests {
         let t = translate(&r).unwrap();
         assert!(!t.wire["nodes"][1]["f"].as_str().unwrap().contains('v'));
         assert!(t.wire["nodes"][2]["f"].as_str().unwrap().contains('v'));
+    }
+
+    #[test]
+    fn a_list_that_fills_the_screen_height_at_the_corner_is_on_screen_and_the_rows_it_has_not_drawn_are_not()
+     {
+        let r = read(
+            "a.b",
+            vec![
+                app(),
+                node(0, 32, "", [0.0, 0.0, 320.0, 800.0]),
+                node(0, 49, "Street", [0.0, 0.0, 177.33, 28.0]),
+            ],
+        );
+        let t = translate(&r).unwrap();
+        let f = |i: usize| t.wire["nodes"][i]["f"].as_str().unwrap().to_string();
+        assert!(f(1).contains('v'), "the list at the corner: {}", f(1));
+        assert!(!f(2).contains('v'), "the row not drawn: {}", f(2));
     }
 
     #[test]

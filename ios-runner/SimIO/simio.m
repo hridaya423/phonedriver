@@ -60,6 +60,8 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 
+#import "Json.h"
+
 typedef void *(*PUMouseMessage)(CGPoint *, CGPoint *, int, int, BOOL);
 
 static const int PUTargetDigitizer = 0x32;
@@ -81,7 +83,12 @@ static double PUScale;
 
 static void PUReply(NSDictionary *reply)
 {
-    NSData *data = [NSJSONSerialization dataWithJSONObject:reply options:0 error:NULL];
+    NSData *data = reply ? PUJSON(reply) : nil;
+    if (!data) {
+        NSMutableDictionary *failure = [@{@"ok": @NO, @"error": @"the reply could not be encoded"} mutableCopy];
+        if ([reply isKindOfClass:NSDictionary.class] && [reply[@"id"] isKindOfClass:NSNumber.class]) failure[@"id"] = reply[@"id"];
+        data = PUJSON(failure);
+    }
     fwrite(data.bytes, 1, data.length, stdout);
     fputc('\n', stdout);
     fflush(stdout);
@@ -531,7 +538,7 @@ static NSDictionary *PUStatusBar(void)
             CGFloat in = 30 * (i % 3 + 1);
             CGPoint at = CGPointMake(i < 3 ? in : width - in, y);
             id hit = ((id (*)(id, SEL, CGPoint, unsigned, id))objc_msgSend)(PUTranslator, hitTest, at, 0, token);
-            NSDictionary *a = hit ? PUAXAttributes(hit, token) : nil;
+            NSDictionary *a = hit ? PUAXAttributesOf(hit, token, @[@77, @21]) : nil;
             if (!a || !([a[@77] unsignedLongLongValue] & (1ULL << 23))) continue;
             if (![a[@21] respondsToSelector:@selector(rectValue)]) continue;
             row = YES;
@@ -567,7 +574,7 @@ static NSDictionary *PUSetValue(NSDictionary *request)
     NSString *token = [NSUUID UUID].UUIDString;
     id front = ((id (*)(id, SEL, unsigned, id))objc_msgSend)(
         PUTranslator, sel_registerName("frontmostApplicationWithDisplayId:bridgeDelegateToken:"), 0, token);
-    NSDictionary *root = front ? PUAXAttributes(front, token) : nil;
+    NSDictionary *root = front ? PUAXAttributesOf(front, token, @[@6]) : nil;
     if (!root || ![PUText(root[@6]) isEqual:app]) return no;
     CGRect want = CGRectMake([frame[0] doubleValue], [frame[1] doubleValue], [frame[2] doubleValue],
                              [frame[3] doubleValue]);
@@ -575,7 +582,7 @@ static NSDictionary *PUSetValue(NSDictionary *request)
         PUTranslator, hitTest, CGPointMake(CGRectGetMidX(want), CGRectGetMidY(want)), 0, token);
     SEL pid = sel_registerName("pid");
     if (!hit || ((int (*)(id, SEL))objc_msgSend)(hit, pid) != ((int (*)(id, SEL))objc_msgSend)(front, pid)) return no;
-    NSDictionary *a = PUAXAttributes(hit, token);
+    NSDictionary *a = PUAXAttributesOf(hit, token, @[@21, @25, @33, @42, @61]);
     if (![a[@21] respondsToSelector:@selector(rectValue)]) return no;
     CGRect got = [a[@21] rectValue];
     if (fabs(got.origin.x - want.origin.x) > 3 || fabs(got.origin.y - want.origin.y) > 3 ||
@@ -850,6 +857,51 @@ static void PUFrames(id device, double pixelsPerPoint)
     }
 }
 
+// A request that makes a handler throw (a path that is not a list of points, a value of the wrong type) answers an
+// error and the helper lives; the daemon would otherwise start it again and meet the same request.
+static NSDictionary *PUAnswer(char *line, size_t capacity)
+{
+    NSData *data = [NSData dataWithBytesNoCopy:line length:strlen(line) freeWhenDone:NO];
+    NSDictionary *request = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    NSDictionary *answer;
+    @try {
+        if (![request isKindOfClass:NSDictionary.class]) {
+            answer = @{@"ok": @NO, @"error": @"a request is one JSON object per line"};
+        } else if ([request[@"op"] isEqual:@"touch"]) {
+            answer = PUTouch(request[@"path"]);
+        } else if ([request[@"op"] isEqual:@"button"]) {
+            answer = PUPressButton(request[@"name"]);
+        } else if ([request[@"op"] isEqual:@"tree"]) {
+            answer = PUTree();
+        } else if ([request[@"op"] isEqual:@"front"]) {
+            answer = PUFront();
+        } else if ([request[@"op"] isEqual:@"set_value"]) {
+            answer = PUSetValue(request);
+        } else if ([request[@"op"] isEqual:@"banner"]) {
+            answer = PUBanner(request);
+        } else if ([request[@"op"] isEqual:@"hit"]) {
+            answer = PUHit(request);
+        } else if ([request[@"op"] isEqual:@"status_bar"]) {
+            answer = PUStatusBar();
+        } else if ([request[@"op"] isEqual:@"screenshot"]) {
+            answer = PUScreenshot();
+        } else if ([request[@"op"] isEqual:@"keys"]) {
+            answer = PUKeys(request[@"keys"], [request[@"hold"] isEqual:@YES]);
+        } else if ([request[@"op"] isEqual:@"release_keys"]) {
+            answer = PUReleaseKeys();
+        } else {
+            answer = @{@"ok": @NO, @"error": [NSString stringWithFormat:@"unknown op %@", request[@"op"]]};
+        }
+    } @catch (NSException *e) {
+        answer = @{@"ok": @NO, @"error": [NSString stringWithFormat:@"the helper could not answer this request (%@)", e.name]};
+    }
+    // The keys may spell a secret; the line that carried them is not left in this process's memory.
+    if ([request isKindOfClass:NSDictionary.class] && [request[@"op"] isEqual:@"keys"]) memset_s(line, capacity, 0, capacity);
+    NSMutableDictionary *tagged = [(answer ?: @{@"ok": @NO, @"error": @"the helper had no answer"}) mutableCopy];
+    if ([request isKindOfClass:NSDictionary.class] && request[@"id"]) tagged[@"id"] = request[@"id"];
+    return tagged;
+}
+
 int main(int argc, const char *argv[])
 {
     @autoreleasepool {
@@ -903,41 +955,7 @@ int main(int argc, const char *argv[])
         size_t capacity = 0;
         while (getline(&line, &capacity, stdin) > 0) {
             @autoreleasepool {
-                NSData *data = [NSData dataWithBytesNoCopy:line length:strlen(line) freeWhenDone:NO];
-                NSDictionary *request = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-                NSDictionary *answer;
-                if (![request isKindOfClass:NSDictionary.class]) {
-                    answer = @{@"ok": @NO, @"error": @"a request is one JSON object per line"};
-                } else if ([request[@"op"] isEqual:@"touch"]) {
-                    answer = PUTouch(request[@"path"]);
-                } else if ([request[@"op"] isEqual:@"button"]) {
-                    answer = PUPressButton(request[@"name"]);
-                } else if ([request[@"op"] isEqual:@"tree"]) {
-                    answer = PUTree();
-                } else if ([request[@"op"] isEqual:@"front"]) {
-                    answer = PUFront();
-                } else if ([request[@"op"] isEqual:@"set_value"]) {
-                    answer = PUSetValue(request);
-                } else if ([request[@"op"] isEqual:@"banner"]) {
-                    answer = PUBanner(request);
-                } else if ([request[@"op"] isEqual:@"hit"]) {
-                    answer = PUHit(request);
-                } else if ([request[@"op"] isEqual:@"status_bar"]) {
-                    answer = PUStatusBar();
-                } else if ([request[@"op"] isEqual:@"screenshot"]) {
-                    answer = PUScreenshot();
-                } else if ([request[@"op"] isEqual:@"keys"]) {
-                    answer = PUKeys(request[@"keys"], [request[@"hold"] isEqual:@YES]);
-                    // The keys may spell a secret; the line that carried them is not left in this process's memory.
-                    memset_s(line, capacity, 0, capacity);
-                } else if ([request[@"op"] isEqual:@"release_keys"]) {
-                    answer = PUReleaseKeys();
-                } else {
-                    answer = @{@"ok": @NO, @"error": [NSString stringWithFormat:@"unknown op %@", request[@"op"]]};
-                }
-                NSMutableDictionary *tagged = [answer mutableCopy];
-                if ([request isKindOfClass:NSDictionary.class] && request[@"id"]) tagged[@"id"] = request[@"id"];
-                PUReply(tagged);
+                PUReply(PUAnswer(line, capacity));
             }
         }
     }

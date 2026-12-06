@@ -11810,3 +11810,70 @@ That is 7.45 MB less on disk (18%) and 1.2 MB less to download (7.6%) per macOS 
 **Saving, corrected.** D1195's 9 calls and 4 s a run in Photos were too many: the first dead tap still happens (the reason is known after it), and only the second tap and the screenshot after it are saved, at most 6 calls of 423 and about 2 s a run. Right after a launch the first covered tap still takes 2 s (D1197).
 
 **Limits.** Still geometry and drawing order, not a seen touch. A panel that lets touches through between its own children, holds the target whole and has children at the point is still named wrongly; no stored screen shows one. No new live run: the Photos fixture is the same tree the live run read.
+
+## D1240. A parent that is the node itself or comes after it is no parent (2026-12-06, amends D1206)
+
+**Problem.** D1206 treated a parent number outside the runner's node list as no parent and left open one that is in the list but names the node itself or a later node. Both loop: the keyboard window walk in `tidy` follows `p` until it reaches the application, and a cycle never does.
+
+**Choice.** `tidy` first sets `p` to `-1` for every node whose parent number is not smaller than its own index, which is the rule `RawTree::from_ios_value` already enforces (`BadParent`). The two `parent` closures are back to the plain conversion: one pass guards both the walk and `cut_off_rows_scroll`, whose only caller is `tidy`.
+
+**Evidence.** On the Mac mini, `cargo test --locked -p phonedriver-ios --lib -- map::tests::a_parent`, before: `tidy did not return in 5 s: Timeout` (a keyboard whose parent is a later node, a node that is its own parent, and a button naming a later cell); after: ok, `map::` 47 passed.
+
+**Limits.** The runner is our own code, so this takes a runner bug or a runner of another build. A node with a parent that does not precede it becomes a root and is listed, as with D1206.
+
+## D1237. A frame at the corner is unplaced only when it is shorter than half the screen (2026-12-06, amends e245b82d)
+
+**Problem.** `unplaced` (`crates/ios/src/simtree.rs`, `ios-runner/Runner/Snapshot.m`) takes a frame at `0,0` narrower than 0.9 of the screen for a row a list has not drawn, and strips `vV` from it, so `prune` drops it. It was written on 1 December for Contacts' edit form on iPhone (iOS 26.5): 12 text fields at `[0, 0, 177.33, 28]`, `[0, 0, 84.67, 22]`, and `Delete Contact` at `[0, 0, 330, 21.33]`, each with the activation point at the middle of its own frame. It had no numbered decision. The second pass of the audit said it also drops real elements.
+
+**What was measured.** iPad Air 11-inch Simulator, iOS 26.5, simio's raw tree of Contacts: node 2 is a `CollectionView` at `[0, 0, 410, 1180]` with the activation point `[205, 590]`, the contact list down the left of the screen, drawn and tappable (screenshot looked at). With the 150 made-up contacts the benchmark uses loaded, `snapshot` listed one scrollable list, the right pane's, and the left list's cells without their list, so nothing told the agent that the left list scrolls. The activation point does not tell the two cases apart (both sit at the middle of the frame). The audit's other example, Settings' sidebar, does not reproduce: it is `[10, 32, 320, 1138]`, inset. Of 16 apps tried on the iPad only Contacts and Files reached the front without a permission prompt in the way; Files had no such node. No small element (a button, a tile) was found at `0,0` for real.
+
+**Choice.** A frame is unplaced only when it is also under half the screen's height. Undrawn rows read 21 to 28 points tall; the sidebar is the screen's height. Both files take the same rule.
+
+**Evidence.** Mac mini, `cargo test --locked -p phonedriver-ios --lib -- simtree::tests::a_list`, before: `the list at the corner: eS`; after: ok, `simtree::` 29 passed. Live, iPhone 17 Simulator, iOS 26.5, after: Contacts' edit form still has its 12 fields at `0,0` in the raw tree, and `scroll down --until "Delete Contact"` scrolls to the row (it did not answer `already on screen`). Live, iPad Air 11-inch, 150 contacts: with the rule of the released build (a build of another branch with the same `unplaced`) `snapshot` has one `list`; after, it also has `@e7 list "8 pages" scrollable↓`, and `scroll down --within @e7` answers `ok scrolled down`, `~ @e7 list scrollable↓ → scrollable↑↓`, and the screenshot shows the left list moved to the `Test008` contacts.
+
+**Limits.** A small element that is really at `0,0` (a tile under a floating bar) is still taken for an undrawn row; none was found on a screen here. The runner's copy of the rule (`Snapshot.m`) was changed alike and not run: it needs a signed runner build, and the Simulator tier reads the tree through simio unless a screen is unfit.
+
+## D1238. simio's replies are encoded with the runner's guards (2026-12-06, amends D845)
+
+**Problem.** `PUReply` in `ios-runner/SimIO/simio.m` was `dataWithJSONObject:` and a write. The runner's `PUFrame` has repaired a half of a surrogate pair since D845; simio had none of that. The audit predicted a crash from a `CGRectNull` frame and an empty reply from a cut emoji.
+
+**What was measured.** A macOS harness that includes the released `simio.m` and sends `PUReply` one value each (`/tmp` build, Mac mini): a frame of `CGRectNull` and a number that is `NaN` both ended the process (`Terminating app due to uncaught exception 'NSInvalidArgumentException', reason: 'Invalid number value (infinite) in JSON write'`, exit 134, 0 bytes on stdout); a value of 511 letters and a lone high surrogate wrote one newline, which the daemon reads as `simio answered "": EOF while parsing a value at line 1 column 0`. No Simulator screen was found that produces either. What the daemon does when the helper dies is in `crates/ios/src/simio.rs`: the request in flight answers `simio stopped`, and the next request starts the helper again (D752), so one bad value fails the call it came in and, being on the screen, the next `snapshot` too.
+
+**Choice.** `Json.m` has one function for it, `PUJSON`: the plain encoding, and on a throw or `nil` the encoding of the same object with every non-finite number set to 0 and every lone surrogate replaced by U+FFFD (the runner's `PUPaired`, now with the number rule beside it). `PUFrame` uses it. `simio.rs` writes `Json.m` and `Json.h` next to `simio.m` and compiles both, and the helper's build hash covers the three. `PUReply` answers `{"ok":false,"error":"the reply could not be encoded"}` with the request's `id` when even that fails, so the host's wait for its `id` ends. A `CGRectNull` becomes `[0,0,0,0]` and is pruned.
+
+**Evidence.** `python3 ios-runner/tests/test_simio.py -v` on the Mac mini, before (released source): exit 134 and no output for the frame and the number, an empty line for the emoji; after: 5 tests ok. `test_server.py` (runner, same `Json.m`): 10 ok. `cargo test --locked -p phonedriver-ios --lib -- simio::`: 12 passed, including one that builds the helper from the three files.
+
+**Limits.** The cleaned value is not the app's (a lone half is U+FFFD, as for the runner). The harness stands in for a Simulator screen that has such a value, and none was found.
+
+## D1239. A request that makes a handler throw is answered, and the helper lives (2026-12-06)
+
+**Problem.** The request loop of `simio.m` had no `@try`. A request whose argument is of the wrong type (`{"op":"touch","path":[7]}`) raises an unrecognised-selector exception and aborts the process; the runner wraps every op (`PhonedriverRunnerTests.m`).
+
+**What was measured.** iPhone 17 Simulator, iOS 26.5, released helper compiled from `HEAD`: `{"op":"touch","path":[7],"id":1}` ended it (`helper exited code -6`, no reply). The helper of this branch: `{"error":"the helper could not answer this request (NSInvalidArgumentException)","id":1,"ok":false}`, then `front`, a `keys` request with `"keys":"abc"` (`keys is not a list`) and `front` again answered with the same process.
+
+**Choice.** The per-line work moved into `PUAnswer`, which wraps the dispatch in `@try/@catch` and names only the exception's name (its reason can hold what was sent, and `set_value` and `keys` carry secrets). A nil answer becomes an error. The wipe of the line after `keys` now also runs when the handler threw.
+
+**Limits.** An exception in the middle of `keys` with `hold` leaves the hardware keyboard attached until the next `keys`, as a crash did. No Simulator screen is known to send the daemon such a request: our host builds them.
+
+## D1241. The status bar and set_value probes ask for the attributes they read (2026-12-06, amends D999)
+
+**Problem.** `PUStatusBar` and `PUSetValue` asked CoreSimulator for all 16 attributes of every element they look at, the children array among them, though they read two and five. The audit estimated 50 to 150 ms for `status_bar` and 2 to 15 ms for the probes before a tap and did not time it.
+
+**What was measured.** iPad Air 11-inch Simulator, iOS 26.5, Contacts in front with 150 contacts, Mac mini at load 3.1 to 3.9 (one process at about 100% CPU that was not ours; not an empty machine). One helper process per variant, the released attribute lists against the narrowed ones, alternated in two blocks of 20 requests per probe, medians of 40, first reply of each compared:
+
+| probe | all 16 attributes | narrowed | change |
+|---|---|---|---|
+| `status_bar` | 124.81 ms | 94.60 ms | -30.21 ms, -24.2% |
+| `set_value` | 14.44 ms | 1.98 ms | -12.45 ms, -86.3% |
+| `banner` | 2.32 ms | 1.59 ms | -0.73 ms, -31.6% |
+| `hit` | 1.32 ms | 1.07 ms | -0.25 ms, -18.7% |
+| `tree` (unchanged) | 43.91 ms | 43.91 ms | 0.0% |
+
+The replies were identical for all five.
+
+**Choice.** The brief's bar is a median drop of 20% or 5 ms, whichever is larger. `status_bar` (bar 25.0 ms) and `set_value` (bar 5 ms) pass and ask only for what they read: `@[@77, @21]` for each hit of the bar, `@[@6]` for the frontmost app, `@[@21, @25, @33, @42, @61]` for the field. `banner` and `hit` do not (0.73 and 0.25 ms against bars of 5 ms) and keep all 16. The walk's `@6` on non-root nodes and `PUFillBar`'s second read of the same element were not touched: one measurement, one decision.
+
+**Evidence.** `set_value` with the narrowed helper took a value on Contacts' search field (`took: true`, the tree then read `bb`, set back to empty afterwards); `status_bar` answered `{"bottom": 24.5, "items": 4}`, as before.
+
+**Limits.** One Simulator, one screen, one sitting, a machine that was not empty: the sizes are for orientation. On a screen with few elements `status_bar` saves less. `set_value` into a secure field was not run here.
+

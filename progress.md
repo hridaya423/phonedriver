@@ -10478,3 +10478,38 @@ Branch `v021/batch`, from `ddb7973a`. Built and tested on win-pc only (`pdv2`); 
 - **D1190, a batch can end with the screen.** A `{"tool": "snapshot", "find"?}` step reads the screen where it stands into the batch's reply (`Step::Look`, `Actor::look`); the CLI takes `snapshot` and `find TEXT` step lines; the trace keeps a step's `find` as its length. Red: `daemon::a_snapshot_step_reads_the_screen_where_it_stands_and_the_batch_keeps_its_actions_words` (`the action snapshot is unknown to this daemon`), `mcp::a_snapshot_step_puts_what_a_following_snapshot_would_show_in_the_batch_reply` (`snapshot cannot be a step`), `mcp::text_typed_in_a_batch_stays_out_of_the_trace` (`traces/....jsonl holds "battery staple"`). Green: all pass. Gate, live: three p21 qa-signup batch-then-snapshot pairs (#5/#6, #11/#12, #34/#35) sent as one batch each; each read under its step equalled the `snapshot` that followed (lines quoted in D1190). Guard: `PROPTEST_CASES=60 --test all -- guard_property:: guard::` 126 passed; break B1 failed 12 of 17.
 - **D1191, a batch refused before it ran says so.** `wire::refused_step` ends the refusal with `; no step ran` in the daemon, MCP and CLI; `batch` names `screen + text` for a text assert and points `expect` at `launch`. Red: `daemon::a_batch_refused_before_it_ran_says_no_step_ran` and `mcp::a_batch_refused_before_it_ran_says_no_step_ran`. Green: both pass, `mcp::` 133 passed. Tool list 6,636 to 6,581 characters (6,631 with D1190's step); `batch` allowed 340 in the per-tool test.
 - **D1192, a failed batch step that shows the screen points at it.** The hint says `Use what the screen above shows.` where it said to run `snapshot` under a reply that held the screen. Red: `commands::reply_tests::a_failed_batch_step_that_shows_the_screen_points_at_it_not_at_a_snapshot`. Green: passes.
+
+## 2026-12-06: a parent that names itself or a later node is no parent (D1240, branch v021/iosrunner)
+
+D1206 left it open and the audit's second pass did not name it; reproduced here first.
+
+- Red, Mac mini, `cargo test --locked -p phonedriver-ios --lib -- map::tests::a_parent`: `tidy did not return in 5 s: Timeout`.
+- Green, same command and `map::` as a whole: `test result: ok. 47 passed; 0 failed`.
+
+**Not done.** The whole `phonedriver-ios` run, clippy and fmt come at the end of the branch.
+
+## 2026-12-06: a frame at the corner as tall as the screen is on screen (U8, D1237)
+
+The audit's second pass read this and ran nothing. It reproduces on the iPad, not as it says on Settings.
+
+- Found: iPad Air 11-inch Simulator, iOS 26.5, Contacts, simio's raw tree: `CollectionView [0, 0, 410, 1180]`, `a [205, 590]`; `snapshot` lacked its list. Settings' sidebar is `[10, 32, 320, 1138]` (inset): the audit's example is wrong. The original case (12 fields at `[0, 0, 177.33, 28]` and so on in Contacts' edit form on iPhone) read the same way and has a different height.
+- Red, Mac mini, `cargo test --locked -p phonedriver-ios --lib -- simtree::tests::a_list`: `the list at the corner: eS`. Green: `simtree::` 29 passed.
+- Live, iPad with 150 contacts: before (released rule) one `list` in `snapshot`; after, `@e7 list "8 pages" scrollable↓` too, and `scroll down --within @e7` scrolled it (screenshot looked at). iPhone, edit form: `scroll down --until "Delete Contact"` still scrolls to the row.
+
+**Not done.** `Runner/Snapshot.m` has the same change and was not run (needs a signed runner). A small element really at `0,0` is still treated as undrawn.
+
+## 2026-12-06: simio answers one odd value or request instead of ending (U5, D1238, D1239)
+
+- Reproduced with a macOS harness around the released `simio.m` (`ios-runner/tests/test_simio.py`, new): a `CGRectNull` frame and a NaN end the process (`Invalid number value (infinite) in JSON write`, exit 134, 0 bytes); a cut emoji writes an empty line. On an iPhone 17 Simulator the released helper dies on `{"op":"touch","path":[7]}` (`exit -6`, no reply). No screen was found that produces the values.
+- Fix: `PUJSON` in `Runner/Json.m` (the runner's surrogate repair plus non-finite numbers), compiled into the helper from `simio.rs` (`Json.m`, `Json.h` written beside `simio.m`); `PUAnswer` wraps the dispatch.
+- Green: `python3 ios-runner/tests/test_simio.py -v`: 5 tests ok; `test_server.py`: 10 ok; `cargo test -p phonedriver-ios --lib -- simio::`: 12 passed. Live helper of this branch on the Simulator: the bad touch answers `{"error":"the helper could not answer this request (NSInvalidArgumentException)","id":1,"ok":false}`, then `front`, `keys` with `"keys":"abc"` (`keys is not a list`) and `front` are answered by the same process.
+
+**Not done.** The helper's attributes are not narrowed (U6, its own entry).
+
+## 2026-12-06: the probes ask for the attributes they read (U6, D1241)
+
+- Measured once, as the brief asks: mini load 3.1 to 3.9 (one foreign process at 100% CPU, so not an empty machine), iPad Simulator, 20 runs per probe in two alternated blocks, medians of 40: `status_bar` 124.81 to 94.60 ms, `set_value` 14.44 to 1.98 ms, `banner` 2.32 to 1.59 ms, `hit` 1.32 to 1.07 ms, `tree` unchanged. Replies identical.
+- Changed `status_bar` and `set_value` only (past the bar of 20% or 5 ms); `banner` and `hit` are left. Live: `set_value` took `bb` on Contacts' search field with the narrowed helper, `status_bar` `{"bottom":24.5,"items":4}` as before.
+
+**Not done.** The walk's `@6` on every node and `PUFillBar`'s duplicate read are not measured. `set_value` into a secure field was not run on the narrowed helper.
+

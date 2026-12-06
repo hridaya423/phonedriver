@@ -39,28 +39,47 @@ static NSString *PUPaired(NSString *s)
     return paired ?: s;
 }
 
-static id PUPairedIn(id value)
+static id PUCleaned(id value)
 {
     if ([value isKindOfClass:NSString.class]) return PUPaired(value);
+    if ([value isKindOfClass:NSNumber.class]) {
+        NSNumber *number = value;
+        return CFNumberIsFloatType((CFNumberRef)number) && !isfinite(number.doubleValue) ? @0 : value;
+    }
     if ([value isKindOfClass:NSArray.class]) {
         NSMutableArray *items = [NSMutableArray array];
-        for (id item in value) [items addObject:PUPairedIn(item)];
+        for (id item in value) [items addObject:PUCleaned(item)];
         return items;
     }
     if ([value isKindOfClass:NSDictionary.class]) {
         NSMutableDictionary *fields = [NSMutableDictionary dictionary];
-        for (id key in value) fields[key] = PUPairedIn(value[key]);
+        for (id key in value) fields[key] = PUCleaned(value[key]);
         return fields;
     }
     return value;
 }
 
+NSData *PUJSON(NSDictionary *message)
+{
+    NSData *json = nil;
+    // iOS cuts an accessibility value at 512 UTF-16 units, also between the halves of an emoji. NSJSONSerialization
+    // then writes nothing at all (Foundation error 3852, macOS 27), and the host read an empty frame. A frame that
+    // is NaN or infinite (a CGRectNull) makes it throw.
+    @try {
+        json = [NSJSONSerialization dataWithJSONObject:message options:0 error:nil];
+    } @catch (NSException *e) {
+    }
+    if (json) return json;
+    @try {
+        json = [NSJSONSerialization dataWithJSONObject:PUCleaned(message) options:0 error:nil];
+    } @catch (NSException *e) {
+    }
+    return json;
+}
+
 NSData *PUFrame(NSDictionary *message)
 {
-    NSData *json = [NSJSONSerialization dataWithJSONObject:message options:0 error:nil];
-    // iOS cuts an accessibility value at 512 UTF-16 units, also between the halves of an emoji. NSJSONSerialization
-    // then writes nothing at all (Foundation error 3852, macOS 27), and the host read an empty frame.
-    if (!json) json = [NSJSONSerialization dataWithJSONObject:PUPairedIn(message) options:0 error:nil];
+    NSData *json = PUJSON(message);
     uint32_t length = CFSwapInt32HostToBig((uint32_t)json.length);
     NSMutableData *frame = [NSMutableData dataWithBytes:&length length:sizeof length];
     [frame appendData:json];

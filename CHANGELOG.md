@@ -20,6 +20,10 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **The default `logs` view leaves out the framework's lines** (D1204): about thirteen tags (`HWUI`, `Surface`, `InsetsController` and the like) below a warning, with `… 17 framework lines left out`; a `grep` or a `head` brings them back.
 - **A tree has at most 10,000 nodes** (D1205): the agent stops its walk there, the host keeps no more, and the snapshot says `this screen has more than 10000 elements and only the first are listed`. Real screens read under 1,200.
 - **A runner reply that names a parent past its node list no longer panics the iOS reader** (D1206).
+- **A runner reply whose parent numbers point at the node itself or at a later node no longer hangs the tree read** (D1240): such a node is a root, as one that names a parent past the list already was (D1206).
+- **A Simulator element at the top-left corner is no longer dropped when it is as tall as the screen** (D1237): the iPad's Contacts list starts at `0,0` and was missing from `snapshot`; the rule that hides rows a list has not drawn now needs a frame under half the screen's height.
+- **One odd value no longer takes the Simulator helper down** (D1238, D1239): a `CGRectNull` frame, a NaN, a cut emoji or a request of the wrong shape answered an empty line or ended the process (`simio stopped` on the call in flight); the helper now answers a clean reply or an error and keeps serving.
+- **`status_bar` and `set_value` on a Simulator ask for the attributes they read** (D1241): `status_bar` 124.8 to 94.6 ms and `set_value` 14.4 to 2.0 ms (medians of 40, iPad Simulator, one sitting); `banner` and `hit` gain under 1 ms and are left as they were.
 
 ## 0.2.0
 
