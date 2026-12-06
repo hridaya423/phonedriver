@@ -15,6 +15,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **The default `logs` view leaves out the framework's lines** (D1204): about thirteen tags (`HWUI`, `Surface`, `InsetsController` and the like) below a warning, with `… 17 framework lines left out`; a `grep` or a `head` brings them back.
 - **A tree has at most 10,000 nodes** (D1205): the agent stops its walk there, the host keeps no more, and the snapshot says `this screen has more than 10000 elements and only the first are listed`. Real screens read under 1,200.
 - **A runner reply that names a parent past its node list no longer panics the iOS reader** (D1206).
+- **A runner reply whose parent numbers point at the node itself or at a later node no longer hangs the tree read** (D1240): such a node is a root, as one that names a parent past the list already was (D1206).
 
 ## 0.2.0
 

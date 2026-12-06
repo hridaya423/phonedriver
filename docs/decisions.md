@@ -11683,3 +11683,13 @@ That is 7.45 MB less on disk (18%) and 1.2 MB less to download (7.6%) per macOS 
 **Evidence.** On the Mac mini, `cargo test --locked -p phonedriver-ios --lib -- map::tests::a_parent`, before: `panicked at crates/ios/src/map.rs:281:19: index out of bounds: the len is 5 but the index is 99` (a scroll indicator with `p: 99`, so a runner reply that names a parent past the list did panic); after: ok, and `-p phonedriver-ios`: `test result: ok. 436 passed; 0 failed; 2 ignored`.
 
 **Limits.** A parent that is in the list but does not come before its child, or two nodes that name each other, is not rejected here: it would loop in the keyboard window walk instead of panicking. The runner is our own code, so this takes a runner bug or a runner of another build.
+
+## D1240. A parent that is the node itself or comes after it is no parent (2026-12-06, amends D1206)
+
+**Problem.** D1206 treated a parent number outside the runner's node list as no parent and left open one that is in the list but names the node itself or a later node. Both loop: the keyboard window walk in `tidy` follows `p` until it reaches the application, and a cycle never does.
+
+**Choice.** `tidy` first sets `p` to `-1` for every node whose parent number is not smaller than its own index, which is the rule `RawTree::from_ios_value` already enforces (`BadParent`). The two `parent` closures are back to the plain conversion: one pass guards both the walk and `cut_off_rows_scroll`, whose only caller is `tidy`.
+
+**Evidence.** On the Mac mini, `cargo test --locked -p phonedriver-ios --lib -- map::tests::a_parent`, before: `tidy did not return in 5 s: Timeout` (a keyboard whose parent is a later node, a node that is its own parent, and a button naming a later cell); after: ok, `map::` 47 passed.
+
+**Limits.** The runner is our own code, so this takes a runner bug or a runner of another build. A node with a parent that does not precede it becomes a root and is listed, as with D1206.

@@ -10458,3 +10458,13 @@ A read-only second pass by another model (Gemini 4 Neon) read the merged `v0.2.1
 - **SDK lookup (D1212).** A folder named `phonedriver` in a path directory counted as the binary (TypeScript only: Python's `shutil.which` already refuses it), and `0.2.1-rc.1` was taken over `0.2.1` in the launcher's cache (both SDKs). Red: TypeScript `npm test` gave `fail 2`, Python `pytest tests/test_launcher.py` gave `1 failed, 7 passed`. Green: TypeScript `pass 284, fail 0`, Python `8 passed`.
 
 All run on the MacBook (node and Python only, no Rust).
+
+## 2026-12-06: a parent that names itself or a later node is no parent (D1240, branch v021/iosrunner)
+
+D1206 left it open and the audit's second pass did not name it; reproduced here first.
+
+- Red, Mac mini, `cargo test --locked -p phonedriver-ios --lib -- map::tests::a_parent`: `tidy did not return in 5 s: Timeout`.
+- Green, same command and `map::` as a whole: `test result: ok. 47 passed; 0 failed`.
+
+**Not done.** The whole `phonedriver-ios` run, clippy and fmt come at the end of the branch.
+
