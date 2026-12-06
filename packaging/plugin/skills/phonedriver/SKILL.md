@@ -11,8 +11,8 @@ phonedriver shows an Android or iOS screen as text and operates it, through MCP 
 
 - `launch` an app by name and read the screen it returns (`@e4 button "Save"`); each action returns what changed. `screen from 4 calls ago ("Alarms") is back` means that screen's lines and refs hold again, apart from the changes listed.
 - `type {"text":"Paris","then":["Paris, France"]}` picks a suggestion, as `then` on `tap` follows a menu path.
-- Calls go one at a time on the shared screen. Other steps in a row: one `batch`. `{"tool":"check","target":"Total","equals":"€24.99"}` stops it when the screen says otherwise; `{"tool":"assert","that":"text","text":"Order placed"}` tests the app.
-- A form: one `set`, `{"field":"Dark theme","value":"on"}`. It reads each field back and stops at the first that fails; the ones before stay set.
+- Calls go one at a time on the shared screen. Other steps in a row: one `batch`. `{"tool":"check","target":"Total","equals":"€24.99"}` stops it when the screen says otherwise; `{"tool":"assert","that":"text","text":"Order placed"}` tests the app. A step can also be a `snapshot` with `find`.
+- A form: one `set`, `{"fields":[{"field":"Dark theme","value":"on"}]}`. It reads each field back and stops at the first that fails; the ones before stay set.
 - A picker: `tap` the field, or an open picker's `OK`, with `select` (`2026-12-18`, `19:45`).
 - A list: `scroll` with `until` reaches a row; `collect: 60` returns every row it passed.
 - A web page's text off screen: `snapshot` with `page: true`. To act, use refs from a plain `snapshot`.

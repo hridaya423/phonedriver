@@ -10540,3 +10540,12 @@ From the second-pass finding U4. `site/` on a production build, before and after
 - `npm run check` now fails when a page inlines `<g id="fm">` again or the file is missing: `problems 0`.
 
 **Not done.** A first screenshot run of the new build showed no lettering on the footer; 48 later loads over four pages in both motion settings (`stress.py`) and a repeat run all showed it, and I could not reproduce the empty one.
+
+## 2026-12-06: the skill's `set` example is a payload the tool takes (D1271, branch v021/skill)
+
+From V6. `SKILL.md` printed `{"field":"Dark theme","value":"on"}`; the tool requires `{"fields":[{...}]}`. New `packaging/test/skill.test.js` parses the skill's JSON examples and requires `fields` on a `set` payload.
+
+- Red: `SKILL_UNDER_TEST=<SKILL.md of v0.2.1> node --test packaging/test/skill.test.js` gave `AssertionError: {"field":"Dark theme","value":"on"}` (1 pass, 1 fail). Green: `node --test packaging/test/*.test.js` 34 pass, 0 fail.
+- Corrected examples: `set` (the only one refused). The others were checked against `verbs.json` and the tool descriptions at the tip: `type`/`tap` `then`, `check`, `assert` (`that`,`text`), `as`, `--select` all hold. `batch`'s list now names `snapshot` with `find` (D1190; the brief says D1189, which is the `no element changed` hint).
+
+**Not done.** `launch`'s `source` over MCP (another agent). No Rust run for this commit; `cli::skill_prints_skill_md_exactly` runs once at the end.

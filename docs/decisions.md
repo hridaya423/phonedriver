@@ -11917,3 +11917,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** The lettering needs JavaScript and a second request: with scripts off, or if the request fails, the footer shows its text without the lettering (it is `aria-hidden` decoration). The mark appears one request after the page, below the fold, with its box already reserved. Vercel serves the file with `must-revalidate`, so each page after the first costs a 304.
 
 **Reopen if.** A visitor can scroll to the footer before the file arrives on a slow connection, or the no-script footer is wanted with the lettering.
+
+## D1271. The `set` example in `SKILL.md` is a payload the tool takes (2026-12-06, amends D1187)
+
+**Problem.** `SKILL.md` showed `set` with `{"field":"Dark theme","value":"on"}`. The tool takes `{"fields":[{"field":...,"value":...}]}` (`fields` is required), so a model that copied the line got a schema refusal and spent a turn. The `batch` step list in the same file also lacked the `snapshot` step of D1190.
+
+**Choice.** The example is the payload the tool accepts, and the list of batch steps names `snapshot` with `find`. `packaging/test/skill.test.js` parses every JSON example in `SKILL.md` and requires a `set` payload to carry a `fields` list; CI runs it beside the plugin test. The `source` argument of MCP `launch` is not touched here.
+
+**Evidence.** Red on `SKILL.md` of the 0.2.0 tip: `SKILL_UNDER_TEST=<that file> node --test packaging/test/skill.test.js` failed `AssertionError: {"field":"Dark theme","value":"on"}`; green with the change, and `packaging/test/plugin.test.js` still passes (byte parity of the plugin copy).
+
+**Costs.** 58 bytes in a file every agent that loads the skill pays for; D1272 takes more out.
+
+**Reopen if.** A tool's arguments change shape, which the test does not see for examples it cannot parse.
