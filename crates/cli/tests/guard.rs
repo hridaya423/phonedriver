@@ -1958,3 +1958,42 @@ async fn no_answer_to_a_resume_names_the_way_on_on_the_open_connection() {
 async fn no_answer_to_a_resume_names_the_way_on_on_the_retry_protocol() {
     no_answer_resumes_nothing_and_names_the_way_on(ProtocolVersion::V_2026_07_28).await;
 }
+
+/// Decision D1219: two guarded taps in one model turn queue behind each other, and each is asked and answered on its own.
+async fn two_guarded_taps_sent_together_each_get_their_own_answer(v: ProtocolVersion) {
+    let m = mcp_thinking(
+        accept("allow"),
+        v,
+        vec![Category::Delete],
+        std::time::Duration::from_millis(150),
+    )
+    .await;
+    let (a, b) = tokio::join!(
+        m.tap(json!({"target": "Place order"})),
+        m.tap(json!({"target": "Delete photo"}))
+    );
+    for (what, r) in [("Place order", &a), ("Delete photo", &b)] {
+        assert_ne!(r.is_error, Some(true), "{what}: {r:?}");
+        assert!(
+            text(r).contains("approved by the human"),
+            "{what}: {}",
+            text(r)
+        );
+    }
+    assert_eq!(m.rig.gestures(), 2);
+}
+
+#[test]
+fn two_guarded_taps_sent_together_are_asked_and_answered_one_by_one_on_the_open_connection() {
+    phonedriver::mcp::server_runtime().unwrap().block_on(
+        two_guarded_taps_sent_together_each_get_their_own_answer(ProtocolVersion::V_2025_11_25),
+    );
+}
+
+#[test]
+#[ignore = "fails: the server keeps one open question, so the first of two guarded taps sent together is told the prompt was dismissed (D1219)"]
+fn two_guarded_taps_sent_together_are_asked_and_answered_one_by_one_on_the_retry_protocol() {
+    phonedriver::mcp::server_runtime().unwrap().block_on(
+        two_guarded_taps_sent_together_each_get_their_own_answer(ProtocolVersion::V_2026_07_28),
+    );
+}
