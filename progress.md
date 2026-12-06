@@ -10458,3 +10458,9 @@ A read-only second pass by another model (Gemini 4 Neon) read the merged `v0.2.1
 - **SDK lookup (D1212).** A folder named `phonedriver` in a path directory counted as the binary (TypeScript only: Python's `shutil.which` already refuses it), and `0.2.1-rc.1` was taken over `0.2.1` in the launcher's cache (both SDKs). Red: TypeScript `npm test` gave `fail 2`, Python `pytest tests/test_launcher.py` gave `1 failed, 7 passed`. Green: TypeScript `pass 284, fail 0`, Python `8 passed`.
 
 All run on the MacBook (node and Python only, no Rust).
+
+## 2026-12-06: D1211's three review defects (D1214)
+
+`init.rs`: `claude_plugin_scope` replaces `claude_has_plugin`, the new outcome `Both` is printed by `init` and `start`, and `--skill` skips an agent with the plugin. Tests: `crates/cli/tests/init.rs`, six new. Red (Mac mini, `init::`): `22 passed; 6 failed`. Green: `28 passed; 0 failed`. Clippy `-D warnings` on the mini clean; `cargo fmt --all --check` clean. Live results are in D1214. Only the `init::` tests were run, as asked.
+
+**Not done.** A server added at project scope is not looked for; the Cursor marketplace route is still unseen.
