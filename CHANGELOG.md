@@ -26,6 +26,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **`status_bar` and `set_value` on a Simulator ask for the attributes they read** (D1241): `status_bar` 124.8 to 94.6 ms and `set_value` 14.4 to 2.0 ms (medians of 40, iPad Simulator, one sitting); `banner` and `hit` gain under 1 ms and are left as they were.
 - **A gesture stopped or rejected part-way lifts its fingers** (D1264): on Android a stop that landed inside a gesture's event, or an event the system rejected, left the finger down, and every later touch was refused until the agent restarted.
 - **The Android agent lets go of each video encoder it is done with** (D1265): a main-screen stream that ended or was replaced kept its encoder until the agent exited, six on the emulator after six reconnects; phones have only a few.
+- **A lane's host that reconnects no longer adds a thread to the Android agent** (D1266): each reconnect to a hidden lane started one more monitor, which polled the display every 100 ms and sent each event once more.
+- **An agent of another version says so** (D1267): it closed the connection before its answer was written in 39 of 40 tries, so the host saw the connection drop instead of `agent is version …, host is …`.
 
 ## 0.2.0
 

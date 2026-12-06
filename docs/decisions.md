@@ -11941,3 +11941,27 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** None.
 
 **Reopen if.** A stream ever has to hand its encoder to the next one, as a hidden display does (D820).
+
+## D1266. A hidden lane has one monitor thread (2026-12-06, amends D73, D820)
+
+**Problem.** `Control.run()` started a `Monitor` thread on every control connection of a hidden lane. A host that reconnects to a lane it kept (D820, or a newer connection taking it, D515) gets the same `Lane` back, so each reconnect added a thread that polled `getDisplayInfo` every 100 ms and the keyguard every 500 ms until the lane closed, and sent each `display_changed` and `state` event once per thread.
+
+**Measured** (API 37 emulator, the agent jar driven over its socket, threads named `monitor` in `/proc/<pid>/task/*/comm`). Released jar: 1 at start (the main screen's), then 2, 3, 4, 5 after four control connections to lane `a`, each closed before the next. This change: 1, then 2, 2, 2, 2.
+
+**Choice.** A lane records that its monitor runs (`Lane.monitored`), and only the first control connection starts it. The thread ends when the lane closes, as before, and a lane opened again under the same name is a new `Lane` with a monitor of its own.
+
+**Costs.** None.
+
+**Reopen if.** The monitor ever needs state of one control connection rather than of the lane.
+
+## D1267. A hello of another version is answered before the connection closes (2026-12-06)
+
+**Problem.** A control `hello` whose `version` was not the agent's put its refusal on the writer thread's queue and returned, and `Main.serve()` closed the socket at once, so the writer usually lost the race. The host then reported a dropped connection instead of the two versions.
+
+**Measured** (API 37 emulator, 40 control connections with `version` `0.0.0-wrong`, each read until a frame or the end). Released jar: the refusal 1 time, the end of the stream 39 times. This change: the refusal 40 times.
+
+**Choice.** The version is checked before the writer starts, and the refusal is written on the connection's own thread with `Main.refuse`, as a wrong lane or a locked phone already is.
+
+**Costs.** None.
+
+**Not reproduced, so not changed** (the same audit finding, V4). An empty hidden display opening the shade on the phone's own screen: on the API 37 emulator a new hidden display holds the Secondary Display Launcher, so the tree is never hollow, and a watch on the device for the kick's mark file over the first two reads saw none. The static `tooLarge` and `waitedWebViews` shared by lanes: 150 tree reads on the main screen (a Compose tab) and 150 on a hidden lane (a WebView tab) at the same time all answered `ok`.

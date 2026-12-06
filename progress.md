@@ -10558,3 +10558,13 @@ From V1 of the third audit pass. emulator-5558 (API 37), the agent jar driven ov
 - This change: `{'11479': 1}` after every connection and `all closed: {'11479': 1}`.
 
 **Not done.** Not run on a phone with a hardware encoder.
+
+## 2026-12-06: hidden lanes keep one monitor, and a version refusal arrives (D1266, D1267, branch v021/agentjava)
+
+From V4 of the third audit pass. emulator-5558 (API 37), the agent jar driven over its socket.
+
+- Monitor threads (`comm` = `monitor`), four control connections to hidden lane `a`, each closed before the next: released `1, 2, 3, 4, 5`; this change `1, 2, 2, 2, 2`.
+- 40 control hellos with version `0.0.0-wrong`: released `{'message: agent is version harness, host is 0.0.0-wrong': 1, 'nothing: EOFError': 39}`; this change `{'message: ...': 40}`. The host turns the message into `the agent refused hello: {...}` (`refused_hello` in `agent.rs`), and the end of the stream into a broken connection with no versions.
+- Not reproduced: the shade kick for an empty hidden display (the display holds the Secondary Display Launcher on the emulator, 20 nodes; a device-side loop watching `/data/local/tmp/phonedriver-shade-kick` for 4 s saw nothing), and the static fields shared by lanes (300 concurrent tree reads, Compose on the main screen and a WebView on the hidden lane, all `ok`). Neither changed.
+
+**Not done.** The host side of a version mismatch was not run with the Rust binary: the host passes its own version to the agent it starts, so a mismatch needs an older agent left running.

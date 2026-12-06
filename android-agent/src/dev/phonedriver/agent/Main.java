@@ -176,7 +176,7 @@ public final class Main {
         }
     }
 
-    private static void refuse(DataOutputStream out, JSONObject hello, String error) throws IOException {
+    static void refuse(DataOutputStream out, JSONObject hello, String error) throws IOException {
         JSONObject reply = Json.put(new JSONObject(), "id", hello.optInt("id"));
         Json.put(reply, "ok", false);
         Json.put(reply, "error", error);
