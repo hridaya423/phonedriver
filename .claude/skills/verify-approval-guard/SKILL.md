@@ -78,6 +78,8 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-03, D834 to D836 (`actor/wait.rs`, `actor/act.rs`, `actor/set.rs`, `actor.rs`): the batch loop records which apps each step asked about, puts a pushed fault into a step's result or its failure, and after its closing read names one heard late; a call whose app was declared unanswering refuses any further input. A step the guard holds uses no fault up. Nothing changes what is held or what an answer covers. On win-pc, tree 12b5694c (v0.2.0 01299c29 merged): `PROPTEST_CASES=60 --test all guard_property::` 16 passed (615 s). The property pushes no fault. No break was run. The sync commit is not moved.
 
+2026-12-06, D1188 to D1192 (`actor/wait.rs`, `mcp.rs`, `wire.rs`, `daemon/mod.rs`): a batch step carries its no-change reason, a `snapshot` step (`Step::Look`) reads the screen and sends no input, and a batch refused before it ran says so. A read step goes through no `guard_*` function and leaves `last` to the action before it, so what is held and what an answer covers are unchanged. The property now puts `{"tool": "snapshot", "find": ...}` steps in its batches (weight 1). On win-pc: `PROPTEST_CASES=60 --test all -- guard_property:: guard::` 126 passed (585 s); break B1 failed 12 of 17, `wait.rs` written back and checked by md5. The sync commit is not moved.
+
 ## Run
 
 ```
