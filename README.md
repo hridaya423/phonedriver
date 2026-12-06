@@ -36,6 +36,8 @@ Ask it to test your signup form. Change a setting buried three screens deep. Fin
 
 ## Start
 
+Node 18 or later runs the launcher.
+
 ```sh
 npx -y phonedriver start
 ```
@@ -68,7 +70,7 @@ The first run downloads one binary for your machine (macOS, Linux or Windows) an
 
 ### Plugins
 
-The plugin bundles the MCP server and the [skill](SKILL.md) that teaches your agent how to use it. Use the plugin or the MCP setup, not both, or the tools are listed twice.
+The plugin bundles the MCP server and the [skill](SKILL.md) that teaches your agent how to use it. Use the plugin or the MCP setup, not both, or the tools are listed twice. `start` and `init` leave a Claude Code or Cursor that has the plugin without the server, and say so (Codex names both `phonedriver`, so it has one either way).
 
 **Claude Code**
 
