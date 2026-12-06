@@ -356,3 +356,21 @@ Sum of the per-job medians: 1,501,376 before (`p18`, `p19`; 1,468,848 with the t
 - Photos showed its "Update" prompt after boot on each instance and it was cleared before the first pass, as on 10 November.
 
 The discarded files are kept outside the repository. Claims outside this file say "2.7x" and name 5 December. The chart and `totals` in `jobs.json` are this section's numbers for phonedriver, mobile-mcp and adb. phone-harness was not run again, so its entry in `totals` is still 10 November's. All four totals of 10 November are kept as `totals_2026_11_10`.
+
+## What the 5 December runs allowed, and what runs from here on do (2026-12-06)
+
+The rule for the seven core jobs is that the harness uses its own tools and no adb. The runs of 5 December kept to it for mobile-mcp and phone-harness, which got no shell. They did not for phonedriver, and two settings made the two tools' tests different.
+
+**phonedriver's `shell` and `logs` were on for the seven core jobs.** They are phonedriver's own tools, so the written rule did not forbid them, but mobile-mcp had nothing like them. In `p21` to `p23` phonedriver called `shell` six times on core jobs, all on photos-crop, two in each run: once near the start (`find /sdcard` and a `content query` of MediaStore, to find `jobs-harbor`) and once near the end (a `content query` of MediaStore, to read the size of the saved copy). `check_photos` reads the same MediaStore rows. The six turns that made those calls held 77,213 tokens between them (each turn re-reads the whole conversation, so that is the size of those turns, not what the calls added). No other core job used `shell` or `logs`. The two mixed jobs allow adb, and phonedriver used `shell` 14 times on wakelock-restrict and `logs` 8 times on log-code, as the rule lets it.
+
+**mobile-mcp was told two names for the device.** The prompt said it might list the emulator as the AVD name or as the adb serial. mobile-mcp 1.0.21 lists it by the AVD name (`Pixel_Tablet_API_37`); 173 of the 185 later calls that name a device used that, and 12 used the serial. In 17 of the 18 runs in `m7` and `m8` the first or second call was `mobile_list_available_devices`, to find out which. The one run without it (`m8` log-code) had 5 turns. The 17 turns that made those calls held 308,659 tokens between them, 16,665 to 28,689 each, and the result itself is 232 characters. phonedriver was pinned to its device and called `devices` in none of its 27 runs.
+
+**What it would change in the published ratio.** This is an estimate, not a run. Taking from each mobile-mcp run the turn that made its listing call and keeping the medians per job as before, the sum of mobile-mcp's medians goes from 3,328,365 to 3,174,036 tokens and its tool calls from 110.5 to 102. Against phonedriver's 1,226,236 the ratio goes from 2.71 to 2.59. It is still more than two and a half times, and "2.7x" was a fair reading of the runs as they were run. What taking `shell` away from phonedriver on photos-crop would do is not estimated: it needs a run.
+
+From this commit on, `run-harness.sh` runs the same test for both:
+
+- phonedriver gets `--disallowedTools "mcp__phonedriver__shell,mcp__phonedriver__logs"` unless `ALLOW_ADB=1` (the two mixed jobs). `CORE_SHELL=1` turns the tools back on, to reproduce a run of 5 December.
+- mobile-mcp is told its device by one name: the AVD name, taken from `AVD_NAME` or read from the emulator, and to pass it in every call. The name `Pixel_Tablet_API_37` is no longer written into the script.
+- A failed `bench reset` ends the run with exit 1 before an agent starts. The wait of 10 s and the stop of `mobilecli` on the device happen for mobile-mcp only (they cost 270 s over 27 phonedriver runs). Each mobile-mcp run has its own `MOBILECLI_HOME`, so its daemon is its own, and only the processes of that run (those with the run's working folder open, and the holder of its daemon socket) are stopped.
+
+The published numbers, the README and the site are not changed. The 5 December runs stay as run, and the next run with these settings gets its own section.
