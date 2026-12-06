@@ -10539,3 +10539,11 @@ From U10. The finding held: on the production build, headless Chrome, a range-ca
 From U7. All nine differences held. The playground's old `guard-rules.ts` against 150 labels with the guard's answers (`crates/cli/src/daemon/guard/cases.json`, written by `PD_WRITE_GUARD_CASES=1 cargo test --locked -p phonedriver --lib the_site_playground` on win-pc): 27 differ, among them `Pay 50 kr`, `Buy for ₺250`, `Pay 19.99`, `Check out $24.00`, `Tap to pay $12.00`, a 13-word label opened by `Pay $12.00`, `Pay $12.00 for order #4821`, `Delete Contact`, `Ｐａｙ` and `P​ay now` (all held by `guard.rs`, none by the old port). After the port: 0 of 150, `npm run check` `problems 0`, and the Rust test passes without the variable. In the browser, "Pay 50 kr" in the playground now shows `Held.` (it showed `Tapped.`), and the default label's panel is pixel-identical before and after.
 
 **Not done.** The caption's "all 277 labels of the guard's eleven-language test" is not what the check covers; I did not touch the copy. The Rust side lives in `guard.rs` (one `mod parity;` line under `cfg(test)`) and `guard/parity.rs`; the batch `safety` also edits `guard.rs`.
+
+## 2026-12-06: the Simulator helper wipes every request line (D1231)
+
+`PUAnswer` in `ios-runner/SimIO/simio.m` wiped the line after `keys` only; a `set_value` (a Simulator's `--secret`) stayed in the buffer. Now every line is wiped after its answer.
+
+Command (Mac mini): `python3 ios-runner/tests/test_simio.py -v`. Before: `test_no_request_line_is_left_in_memory_after_its_answer` failed with `['left 102', 'left 0', 'left 25']`. After: 6 tests OK.
+
+**Not done.** The daemon's serialized copy is not wiped (D1231 says why); the JSON objects the helper parsed are freed uncleared.

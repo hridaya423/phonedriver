@@ -895,8 +895,8 @@ static NSDictionary *PUAnswer(char *line, size_t capacity)
     } @catch (NSException *e) {
         answer = @{@"ok": @NO, @"error": [NSString stringWithFormat:@"the helper could not answer this request (%@)", e.name]};
     }
-    // The keys may spell a secret; the line that carried them is not left in this process's memory.
-    if ([request isKindOfClass:NSDictionary.class] && [request[@"op"] isEqual:@"keys"]) memset_s(line, capacity, 0, capacity);
+    // Keys or a set value may carry a secret; no request line is left in this process's memory.
+    memset_s(line, capacity, 0, capacity);
     NSMutableDictionary *tagged = [(answer ?: @{@"ok": @NO, @"error": @"the helper had no answer"}) mutableCopy];
     if ([request isKindOfClass:NSDictionary.class] && request[@"id"]) tagged[@"id"] = request[@"id"];
     return tagged;

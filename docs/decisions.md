@@ -11919,3 +11919,13 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** Two implementations of the rules remain; a change to the rules in Rust that the 150 labels do not touch can still drift. A change to the rules fails the Rust test until `cases.json` is rewritten, which is meant: the diff of the file shows what changed for a person. The caption under the playground still says it agrees with the guard on all 277 labels of the eleven-language test; the check covers 150 labels, and the test file's labels are not in it.
 
 **Reopen if.** The rules change shape (the guard reads more than a label) or the site gains a second figure that uses `classify`.
+
+## D1231. The Simulator helper wipes every request line after its answer (2026-12-06, amends D625)
+
+**Problem.** `simio.m` wiped the `getline` buffer after a `keys` request only. A `set_value` request, D625's route for `--secret` on a Simulator, carries the secret as plain JSON, and the helper lives as long as the daemon's connection, so the line stayed in its memory until a longer request overwrote it.
+
+**Choice.** `PUAnswer` wipes the line after every request, with the one `memset_s` that was there for `keys`. It runs on a line of a few hundred bytes, after the answer is made, and also when a handler threw. The daemon's own copy of the serialized line (`simio.rs` `ask`) is not wiped: the daemon keeps every secret in memory until it stops to mask it (D70, D1230), so clearing that copy would not change what its memory holds.
+
+**Evidence.** On the Mac mini, `python3 ios-runner/tests/test_simio.py -v`, new test `test_no_request_line_is_left_in_memory_after_its_answer` (a `set_value` with a made-up value, `keys`, `front`, each followed by a count of the line's nonzero bytes): before, `['left 102', 'left 0', 'left 25']`; after, 6 tests OK. Before the merge of D1238, the same count printed from the helper on an iPhone 17 Simulator (iOS 26.5) after a `set_value` and a `front`: `102 nonzero bytes of 128` and `101` before, `0` and `0` after.
+
+**Limits.** The NSString and NSData that JSON parsing made from the line are freed without being cleared, as they were for `keys`.
