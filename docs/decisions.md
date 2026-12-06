@@ -11519,3 +11519,19 @@ ok 2 steps · no change after 1,020ms
 **Evidence.** Red on `v0.2.0` (win-pc): `--test all nochange::a_batch_step_that_changed_nothing_says_why_as_a_tap_does` (a batch of a tap on `Covered` under a tappable cover and a tap at a disabled button) failed `left: Null, right: "covered"`: both steps carried their summaries and nothing else; `commands::reply_tests::a_batch_step_that_changed_nothing_says_why_on_its_line_in_a_tap_s_words` printed the three step lines bare. Both pass with the change. Live on `emulator-5558` (API 37, the testbed's sign-up), the tap the testbed swallowed after an error (its log: `{"ev":"signup_tap","n":6,"accepted":false,"ignored":true}`) answered, as step 3 of a batch, `3. tapped @e13 "Create account" · no change: the app drew the press and nothing after it`; the same again for `n` 9.
 
 **Limits.** A step whose reply would be a plain `no change after` or `no element changed` (no reason found) says nothing on its own line; only the last step's state reaches the head. The reason is only what D222 and D223 can tell from the tree and the frames.
+
+## D1189. `no element changed` after a tap names its two readings and the call that tells them apart (2026-12-06, amends D222)
+
+**Problem.** `no element changed` means the frames moved and no line of the element list did. It was the one no-change answer with no hint. On a form it is what a dead button looks like and also what a submit that shows the same error again looks like: the testbed's sign-up (`Buggy.java`) revalidates to the error already shown, and swallows the first valid submit after an error. The tree cannot tell the two apart, and D222 says not to guess. In the one failed run of 5 December (p22 qa-signup, check: `planted bug not reported: create-button-dead-after-an-error`) the model met this answer seven times and read every one as "the input was accepted". The two runs that found the bug tapped the same button once more and saw it work the second time.
+
+**Choice.** A tap or long press whose reply is `no element changed`, with no reason (D222) and no request line, gets one hint, alone and as the last action of a batch:
+
+`hint: something drew but no listed element changed: the app showed the same state again (an error already shown) or ignored the tap; tap a button once more to tell: a change then means it ignored the first`
+
+It states both readings, so it claims nothing the tree does not show, and it names the cheapest test: one more tap, no read. A screenshot would not tell them apart (the picture is the same in both). "A button" keeps the advice off a toggle, where a second tap undoes the first. Other actions (`press`, `type`) that change no element keep the reply they had.
+
+**Cost.** 205 characters with the `hint: ` prefix, only on such replies: 21 of 423 replies in the 27 runs, about 1,200 tokens over the benchmark.
+
+**Evidence.** Red on `v0.2.0`: `commands::reply_tests::a_tap_that_drew_but_changed_no_listed_element_names_both_readings_alone_and_in_a_batch` got `ok tapped @e1 · no element changed` with no hint; it passes with the change, and the hint is absent after `pressed back` and after a step with a reason. Live on `emulator-5558`: a batch typing a 7-character password and tapping `Create account` while `Password must be at least 8 characters` was shown answered `ok 3 steps · no element changed` with the hint, and the testbed logged `{"ev":"signup_tap","n":3,"accepted":false,"error":"Password must be at least 8 characters"}`: the first reading.
+
+**Limits.** Whether the hint changes what a model does is not measured: that needs the qa-signup job run again. On a screen whose app draws something on every tap (a ripple that leaves no trace in the tree is `pressed`, D223, and gets no hint), the hint is not shown.

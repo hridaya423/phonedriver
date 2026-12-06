@@ -24,7 +24,10 @@ fn an_action_that_drew_a_screen_with_no_element_list_does_not_say_no_element_cha
 #[test]
 fn a_tap_that_redraws_without_changing_any_element_says_so() {
     let shown = show_action(&action(true, "diff", ""), false).unwrap();
-    assert_eq!(shown, "ok tapped @e1 · no element changed");
+    assert!(
+        shown.starts_with("ok tapped @e1 · no element changed\nhint: "),
+        "{shown}"
+    );
     let shown = show_action(&action(true, "diff", "~ @e1 x → y"), false).unwrap();
     assert!(!shown.contains("no element changed"), "{shown}");
     let mut typed = action(true, "diff", "");
@@ -33,6 +36,39 @@ fn a_tap_that_redraws_without_changing_any_element_says_so() {
     assert_eq!(
         show_action(&typed, false).unwrap(),
         "ok typed into @e4 · verified"
+    );
+}
+
+#[test]
+fn a_tap_that_drew_but_changed_no_listed_element_names_both_readings_alone_and_in_a_batch() {
+    let redrawn = "something drew but no listed element changed: the app showed the same state again (an error already shown) or ignored the tap; tap a button once more to tell: a change then means it ignored the first";
+    let tap = show_action(&action(true, "diff", ""), false).unwrap();
+    assert_eq!(
+        tap,
+        format!("ok tapped @e1 · no element changed\nhint: {redrawn}")
+    );
+    let mut typed = action(true, "diff", "");
+    typed["summary"] = json!("pressed back");
+    assert_eq!(
+        show_action(&typed, false).unwrap(),
+        "ok pressed back · no element changed"
+    );
+    let batch = json!({"ok": true, "settled": true, "settle_ms": 400, "changed": true,
+        "observation": {"header": {}, "text": "", "kind": "diff", "changed": true,
+            "settled": true, "settle_ms": 400, "loading": false},
+        "steps": [{"summary": "typed into @e43 · verified"}, {"summary": "tapped @e47 \"Create account\""}]});
+    assert_eq!(
+        show_batch(&batch, false, 2, &Earlier::default()).unwrap(),
+        format!(
+            "ok 2 steps · no element changed\n1. typed into @e43 · verified\n2. tapped @e47 \"Create account\"\nhint: {redrawn}"
+        )
+    );
+    let mut explained = batch.clone();
+    explained["steps"][1]["nochange"] = json!({"reason": "pressed"});
+    assert!(
+        !show_batch(&explained, false, 2, &Earlier::default())
+            .unwrap()
+            .contains("hint:")
     );
 }
 

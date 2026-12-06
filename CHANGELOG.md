@@ -5,6 +5,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 ## Unreleased
 
 - **A batch step that changed nothing says why, as a single tap does** (D1188): `2. tapped @e4 "Continue" · no change: covered by @e9 "Cookie notice", which took the tap`. Before, a batch (and a `tap` or `type` with `then`) dropped the reason and said only `no change after` or `no element changed`.
+- **`no element changed` after a tap names its two readings** (D1189): the app showed the same state again (an error already shown) or ignored the tap, and one more tap on a button tells which. It was the one no-change answer with no hint, and on 5 December a model read it seven times as "the input was accepted" and missed a dead button.
 
 ## 0.2.0
 
