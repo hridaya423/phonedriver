@@ -598,7 +598,7 @@ The API 37 emulator lists 182 settings on 196 screens; 105 can be written. A wri
 
 ### Logs and crashes
 
-On Android, `phonedriver logs` prints the last 20 log lines of the app in front (`logs <app>` for another, `--grep "error|warn"`, `--head 0` for all, `--since 300` to read five minutes back) and, first, its last crash. An action during which the app in front crashed carries the crash in its own reply, an `open` of an address included, also one that started an app which was not in front (D630, D632; `launch` has its own words, below):
+On Android, `phonedriver logs` prints the last 20 log lines of the app in front (`logs <app>` for another, `--grep "error|warn"`, `--head 0` for all, `--since 300` to read five minutes back) and, first, its last crash. With no `--grep` and no `--head` it leaves out the framework's own lines below a warning (`I/HWUI`, `D/InsetsController`, `I/Surface` and the like, about ten tags) and says how many: `… 17 framework lines left out (a grep or a head brings them back)` (D1204). A `--grep` that matches nothing says what it searched and what widens it: `no line of 228 from com.example.launcher (the app in front) in the last 60 s matches "pickup"; \`app\` reads another app`, or `...; \`since\` reads further back` when the app was named (D1203). An action during which the app in front crashed carries the crash in its own reply, an `open` of an address included, also one that started an app which was not in front (D630, D632; `launch` has its own words, below):
 
 ```
 ok tapped @e6 "Busy" · new screen

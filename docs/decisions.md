@@ -11518,3 +11518,29 @@ A per-call `same` in the Android agent's tree cache was tried on this branch and
 
 **Reopen if.** A read-only classification skips a settle for a command that changed the screen (the reply would then say nothing changed): move that form to the writers and add its test.
 
+## D1203. A `logs` search that finds nothing says what it searched and the one argument that widens it (2026-12-06, amends D58)
+
+**Problem.** `logs` with a `grep` that matched none of an app's lines answered `no line of 228 matches "pickup"`: no app, no time window. In the log-code job (`p22`) the app in front was the launcher, so the first two searches read the launcher's 228 and 229 lines, then the model launched the testbed on a guess and asked again: three turns that one clause in the reply would have saved. 0 of 3 models could tell from the reply whether to name another app or look further back.
+
+**Choice.** The reply names the app, whether it was chosen by the call or is the one in front, the window, and the argument that widens the search: `no line of 228 from com.example.launcher (the app in front) in the last 60 s matches "pickup"; \`app\` reads another app` when the app was not named, `no line of 229 from com.other in the last 300 s matches "pickup"; \`since\` reads further back` when it was. It is the `output` of the reply as before; no field was added. `shell` keeps its own `no line of N matches "x"` (it has no app or window).
+
+**Evidence.** `cargo test --locked -p phonedriver --test all -- logs::`, before: `a_search_that_finds_nothing_says_what_it_searched_and_the_argument_that_widens_it` failed with `left: "no line of 228 matches \"pickup\""`; after: it passes with the two replies above (20 tests of `logs::` and `shell::` passed). On an emulator with the testbed in front: `logs --grep zzzznomatch` answered `no line of 37 from dev.phonedriver.testbed (the app in front) in the last 60 s matches "zzzznomatch"; \`app\` reads another app`, and `logs "phonedriver testbed" --grep zzzznomatch --since 120` answered `no line of 37 from dev.phonedriver.testbed in the last 120 s matches "zzzznomatch"; \`since\` reads further back`.
+
+**Limits.** One argument is named, not both: with the app in front it is the app that was wrong more often (2 of 2 misses in `p22`). A search of an app with no lines at all in the window still answers `no log lines from <app> in the last N s`.
+
+**Reopen if.** A model that named the app still widens with `app` and not with `since`.
+
+## D1204. The default `logs` view leaves out the Android framework's lines below a warning and says how many (2026-12-06, amends D58, D1187)
+
+**Problem.** D1187 cut the default from 40 lines to 20 to save tokens, and the newest 20 lines of an app are mostly the framework's: in `p22` log-code, 18 of the 20 lines were `I/Surface`, `D/InsetsController`, `I/ImeTracker`, `I/HWUI` and the runtime's GC lines, 2 were the app's own `I/PUTB`, and the pickup code was among the 26 earlier lines. The model needed two more calls (`grep PUTB`, then `grep code`).
+
+**Choice.** With no `grep` and no `head`, the reply leaves out the lines of Android `brief` format that are at priority `V`, `D` or `I` and carry one of these tags: `HWUI`, `Surface`, `InsetsController`, `ImeTracker`, `WindowOnBackDispatcher`, `CompatChangeReporter`, `ProfileInstaller`, `libc`, `GFXSTREAM`, `GraphicsEnvironment`, `nativeloader`, `DisplayManager`, `Zygote`, `VRI[...]`, and the app's process name (the last 15 characters of its package: the runtime logs its collections under it). A warning or an error from any tag stays. The reply then carries `framework: N` and the CLI prints `… N framework lines left out (a grep or a head brings them back)` after the line about earlier lines. A `grep` or a `head` (0 for all) turns the filter off, so what the tool printed before is one argument away. Lines in another shape (iOS, a stack trace's `at` lines) are never left out. The list holds the tags that the p22 and p21 logs and the emulator run below show, not a guess at others; D58's rule that the app's lines are picked by uid is unchanged.
+
+**Rejected.** A longer default (D1187 shortened it for a reason). Putting the app's own tag first: the app's tag is not known to the daemon, and a different order would still cut the oldest lines. Dropping warnings from the same tags too (`W/HWUI Unknown dataspace 0`): 3 to 5 lines, and a warning is what a developer asks `logs` for.
+
+**Evidence.** `cargo test --locked -p phonedriver --test all -- logs::` before: `the_default_view_leaves_the_frameworks_lines_out_and_says_how_many` failed (`framework` was null and the 20 lines shown were `I/Surface`); after, it passes, and `cargo test -p phonedriver --lib -- daemon::shell` passes the unit tests over the p22 buffer with four launch lines added (13 framework lines left out; the `W/`, the `E/HWUI` and the unparsed `at` lines kept). On the emulator (API 37, guest load 1.5), the testbed just launched: `logs` printed `… 17 framework lines left out ...` then 20 lines with `I/PUTB    ( 5856): {"ev":"tab","name":"taps"}` among them; `logs --head 0` printed 37 lines, and `--head 30` the first of them `D/CompatChangeReporter`.
+
+**Limits.** The tag list is for the framework's tags on API 37 emulators; another vendor's tags (`Adreno`, `mali`) are not in it. The reply is on the order of 20 lines either way: the saving is in the calls, not the characters.
+
+**Reopen if.** A model asks for `head 0` after the default more than once in ten `logs` calls.
+

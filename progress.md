@@ -10346,3 +10346,14 @@ The audit of 0.2.0 (7 of 27 runs' shell replies said `no change after 264 to 1,0
 - Live, `emulator-5558` (API 37, guest load 0.26 before and after), `cmd appops get dev.phonedriver.testbed RUN_ANY_IN_BACKGROUND; am get-standby-bucket dev.phonedriver.testbed`, five alternating pairs, the command with `getenforce;` in front (unknown to the list, so it settles as the released build did) then without: wall 346, 345, 355, 338, 354 ms against 88, 83, 112, 88, 85 ms. Before: `exit 0 · 36ms`, three lines of output, `screen: no change after 281ms`, `hint: nothing changed on screen: \`phonedriver screenshot\` shows the picture`. After: `exit 0 · 28ms` and the three lines. `content insert` and `content delete` still answered `screen: no change after 1141ms`.
 
 **Not done.** The comparison "before" is the unknown-prefix command, not a released binary. `content read`, `awk`, `tr`, `uniq` and `basename` are not on the list (no transcript ran them).
+
+## 2026-12-06: `logs` names what a miss searched and leaves the framework out of the default view (D1203, D1204)
+
+Reproduced from the three log-code transcripts: a `grep` miss said `no line of 228 matches "pickup"` over the launcher's log (the app in front), and the default 20 lines were 18 framework lines, the pickup line among the 26 omitted. Both are as the audit said.
+
+- Red, win-pc, `cargo test --locked -p phonedriver --test all -- logs::`: `a_search_that_finds_nothing_says_what_it_searched_and_the_argument_that_widens_it` FAILED with `left: String("no line of 228 matches \"pickup\"")`; `the_default_view_leaves_the_frameworks_lines_out_and_says_how_many` FAILED (`framework` null, 20 lines of `I/Surface`).
+- Green: `logs::` and `shell::` 20 passed, `--lib -- daemon::shell reply_tests` 60 passed (the p22 buffer's framework lines left out, its `W/`, `E/` and `at` lines kept).
+- Live, `emulator-5558`, testbed just launched: `logs` began `… 17 framework lines left out (a grep or a head brings them back)` and its 20 lines held `I/PUTB    ( 5856): {"ev":"tab","name":"taps"}`; `logs --grep zzzznomatch`: `no line of 37 from dev.phonedriver.testbed (the app in front) in the last 60 s matches "zzzznomatch"; \`app\` reads another app`; `logs "phonedriver testbed" --grep zzzznomatch --since 120`: `no line of 37 from dev.phonedriver.testbed in the last 120 s matches "zzzznomatch"; \`since\` reads further back`; `logs --head 0` 37 lines against 21 for the default.
+- The testbed's first launch on that emulator answered `not responding: dev.phonedriver.testbed stopped answering during this action: Input dispatching timed out` (a hung testbed process that was there before; a `force-stop` and a second launch were clean). Not diagnosed.
+
+**Not done.** The tag list is what these logs show (13 tags and the process's own); another vendor's tags are not in it. Only the testbed's own tag `PUTB` was in a log here.

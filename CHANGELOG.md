@@ -5,6 +5,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 ## Unreleased
 
 - **`shell` answers a read without waiting for the screen** (D1202): `content query`, `cmd appops get`, `cmd package list`, `am get-*` and `sed` without `-i` or `w` were treated as commands that might draw, and a `|` or `;` inside quotes split the command, so 17 reads in 27 runs on 5 December paid 264 to 1,056 ms and carried a `screen:` line and a screenshot hint. On an emulator a read of two commands takes 88 ms instead of 346. `dumpsys battery set`, `date` with a time, `sort -o` and `find -fprint` are now commands that write.
+- **A `logs` search that finds nothing says what it searched** (D1203): `no line of 228 from com.example.launcher (the app in front) in the last 60 s matches "pickup"; \`app\` reads another app`.
+- **The default `logs` view leaves out the framework's lines** (D1204): about thirteen tags (`HWUI`, `Surface`, `InsetsController` and the like) below a warning, with `… 17 framework lines left out`; a `grep` or a `head` brings them back.
 
 ## 0.2.0
 

@@ -563,6 +563,7 @@ impl Actor {
             }
             return Ok(reply);
         }
+        let named = p.app.is_some();
         let app = match p.app {
             Some(name) => self.find_app(&device.apps().await?, &name)?.id.clone(),
             None => {
@@ -581,19 +582,46 @@ impl Actor {
                 crashes: false,
             })
             .await?;
-        let all = shell::tidy(&reply.text, "", p.grep.as_deref(), 0);
+        let grep = p.grep.as_deref().filter(|g| !g.is_empty());
+        let since = p.since_s.unwrap_or(LOGS_SINCE_S);
+        let (text, framework) = if grep.is_none() && p.head.is_none() {
+            shell::without_framework(&reply.text, &app.0)
+        } else {
+            (reply.text, 0)
+        };
+        let all = shell::tidy(&text, "", grep, 0);
+        if let (Some(total), Some(grep)) = (all.missed, grep) {
+            let (whose, widen) = if named {
+                ("", "`since` reads further back")
+            } else {
+                (" (the app in front)", "`app` reads another app")
+            };
+            return Ok(json!({
+                "app": app.0,
+                "output": format!(
+                    "no line of {total} from {}{whose} in the last {since} s matches \"{grep}\"; {widen}",
+                    app.0
+                ),
+                "omitted": 0,
+                "crash": reply.crash,
+            }));
+        }
         let lines: Vec<&str> = all.text.lines().collect();
         let keep = match p.head.unwrap_or(DEFAULT_LOGS_HEAD) {
             0 => lines.len(),
             n => n.min(lines.len()),
         };
         let omitted = lines.len() - keep;
-        Ok(json!({
+        let mut result = json!({
             "app": app.0,
             "output": lines[omitted..].join("\n"),
             "omitted": omitted,
             "crash": reply.crash,
-        }))
+        });
+        if framework > 0 {
+            result["framework"] = json!(framework);
+        }
+        Ok(result)
     }
 
     /// The web page in front as text, whole (decision D71): no blank lines, and cut at a line end near `PAGE_CHARS`

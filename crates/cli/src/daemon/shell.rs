@@ -11,6 +11,8 @@ pub struct Tidy {
     /// The lines of standard error that `text` holds.
     pub stderr: String,
     pub omitted: usize,
+    /// How many lines `grep` was given and kept none of.
+    pub missed: Option<usize>,
 }
 
 fn clean(raw: &str) -> String {
@@ -87,6 +89,7 @@ pub fn tidy(stdout: &str, stderr: &str, grep: Option<&str>, head: usize) -> Tidy
     let mut out = lines_of(stdout);
     let mut err = lines_of(stderr);
     let mut note = None;
+    let mut missed = None;
     if let Some(g) = grep.filter(|g| !g.is_empty()) {
         let keep = matcher(g);
         let total = out.len() + err.len();
@@ -94,6 +97,7 @@ pub fn tidy(stdout: &str, stderr: &str, grep: Option<&str>, head: usize) -> Tidy
         err.retain(|l| keep(l));
         if out.is_empty() && err.is_empty() && total > 0 {
             note = Some(format!("no line of {total} matches \"{g}\""));
+            missed = Some(total);
         }
     }
     let room = if head > 0 { head } else { usize::MAX };
@@ -123,7 +127,60 @@ pub fn tidy(stdout: &str, stderr: &str, grep: Option<&str>, head: usize) -> Tidy
         stdout,
         stderr,
         omitted,
+        missed,
     }
+}
+
+/// The tags of the Android framework whose lines fill an app's log without saying anything about the app.
+const FRAMEWORK_TAGS: &[&str] = &[
+    "HWUI",
+    "Surface",
+    "InsetsController",
+    "ImeTracker",
+    "WindowOnBackDispatcher",
+    "CompatChangeReporter",
+    "ProfileInstaller",
+    "libc",
+    "GFXSTREAM",
+    "GraphicsEnvironment",
+    "nativeloader",
+    "DisplayManager",
+    "Zygote",
+];
+
+fn brief_tag(line: &str) -> Option<(char, &str)> {
+    let (priority, rest) = line.split_once('/')?;
+    let mut chars = priority.chars();
+    let priority = chars.next().filter(|_| chars.next().is_none())?;
+    let (tag, after) = rest.split_once('(')?;
+    let (pid, _) = after.split_once("): ")?;
+    pid.trim()
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then_some((priority, tag.trim_end()))
+}
+
+/// An Android `brief` log without the lines the framework wrote below a warning (`I/HWUI`, `D/InsetsController`, the
+/// runtime's own tag, ...), and how many they were. Lines of any other shape are kept.
+pub fn without_framework(text: &str, package: &str) -> (String, usize) {
+    let process = package
+        .char_indices()
+        .rev()
+        .nth(14)
+        .map_or(package, |(i, _)| &package[i..]);
+    let mut left_out = 0;
+    let kept: Vec<&str> = text
+        .lines()
+        .filter(|line| {
+            let framework = brief_tag(line).is_some_and(|(priority, tag)| {
+                matches!(priority, 'V' | 'D' | 'I')
+                    && (FRAMEWORK_TAGS.contains(&tag) || tag.starts_with("VRI[") || tag == process)
+            });
+            left_out += usize::from(framework);
+            !framework
+        })
+        .collect();
+    (kept.join("\n"), left_out)
 }
 
 fn words(segment: &str) -> Vec<String> {
@@ -969,6 +1026,60 @@ mod tests {
         ] {
             assert!(!only_reads(c), "{c}");
         }
+    }
+
+    /// The `brief` log of the testbed in front, as the p22 log-code run read it on 5 December 2026.
+    const TESTBED_LOG: &str = "\
+I/PUTB    ( 8929): {\"ev\":\"tab\",\"name\":\"relaylog\"}
+D/CompatChangeReporter( 8929): Compat change id reported: 418924588; UID 10235; state: ENABLED
+W/HWUI    ( 8929): Unknown dataspace 0
+W/libc    ( 8929): Access denied finding property \"vendor.mesa.virtgpu.kumquat\"
+D/VRI[MainActivity]( 8929): WindowInsets changed: 2560x1600 statusBars:[0,48,0,0]
+I/HWUI    ( 8929): Using FreeType backend (prop=Auto)
+I/Surface ( 8929): Creating surface for consumer unnamed-8929-0 with slotExpansion=1 for 64 slots
+D/InsetsController( 8929): hide(ime())
+I/ImeTracker( 8929): dev.phonedriver.testbed:71ba4309: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+I/edriver.testbed( 8929): Compiler allocated 5239KB to compile void android.view.ViewRootImpl.performTraversals(long)
+D/ProfileInstaller( 8929): Installing profile for dev.phonedriver.testbed
+I/GFXSTREAM( 8929): [eglDisplay.cpp(297)] Opening libGLESv2_emulation.so
+V/GraphicsEnvironment( 8929): No special selections for ANGLE, returning default driver choice
+D/nativeloader( 8929): Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering: ok
+I/DisplayManager( 8929): Choreographer implicitly registered for the refresh rate.
+I/Zygote  ( 8929): Process 8929 created for dev.phonedriver.testbed
+I/PUTB    ( 8929): {\"ev\":\"pickup_code\",\"code\":\"2354799\"}
+E/HWUI    ( 8929): real trouble
+E/AndroidRuntime( 8929): FATAL EXCEPTION: main
+    at com.example.Main.onClick(Main.kt:12)
+I/Checkout( 8929): paid";
+
+    #[test]
+    fn framework_lines_below_a_warning_are_left_out_and_counted() {
+        let (kept, left_out) = without_framework(TESTBED_LOG, "dev.phonedriver.testbed");
+        assert_eq!(left_out, 13, "{kept}");
+        let lines: Vec<&str> = kept.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "I/PUTB    ( 8929): {\"ev\":\"tab\",\"name\":\"relaylog\"}",
+                "W/HWUI    ( 8929): Unknown dataspace 0",
+                "W/libc    ( 8929): Access denied finding property \"vendor.mesa.virtgpu.kumquat\"",
+                "I/PUTB    ( 8929): {\"ev\":\"pickup_code\",\"code\":\"2354799\"}",
+                "E/HWUI    ( 8929): real trouble",
+                "E/AndroidRuntime( 8929): FATAL EXCEPTION: main",
+                "    at com.example.Main.onClick(Main.kt:12)",
+                "I/Checkout( 8929): paid",
+            ]
+        );
+    }
+
+    #[test]
+    fn lines_that_are_not_android_brief_lines_are_all_kept() {
+        let text =
+            "2026-12-06 10:00:00.1 Df app[12:34] <Notice>: Surface ready\nI/Surface without a pid";
+        assert_eq!(
+            without_framework(text, "com.example"),
+            (text.to_string(), 0)
+        );
     }
 
     #[test]

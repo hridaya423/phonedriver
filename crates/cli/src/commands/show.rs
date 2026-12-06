@@ -75,6 +75,12 @@ pub(crate) fn show_logs(result: &Value, seconds: u64) -> String {
         )),
         _ => {}
     }
+    match result["framework"].as_u64() {
+        Some(n) if n > 0 => out.push(format!(
+            "… {n} framework lines left out (a grep or a head brings them back)"
+        )),
+        _ => {}
+    }
     if !output.is_empty() {
         out.push(output.to_string());
     }
