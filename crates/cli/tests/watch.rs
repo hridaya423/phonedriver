@@ -687,6 +687,57 @@ async fn a_person_who_takes_the_phone_over_plays_on_it_and_the_agent_waits_until
 }
 
 #[tokio::test]
+async fn a_call_waiting_for_a_person_that_its_client_cancels_ends_and_sends_nothing() {
+    let fake = Arc::new(FakeDevice::new(vec![tree(&["One", "Two"])]));
+    let s = served(fake.clone()).await;
+    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
+    let mut page = Conn::page(&s).await;
+    page.call(
+        "takeover",
+        json!({"device": "fake:1", "on": true, "session": "person"}),
+    )
+    .await;
+    let mut agent = agent_with_progress(&s.path).await;
+    let asked = agent
+        .send(
+            "act",
+            json!({"action": {"kind": "tap", "target": {"text": "Two"}}, "session": "agent"}),
+        )
+        .await;
+    agent.note("progress").await;
+    agent
+        .write
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"cancel\"}\n")
+        .await
+        .unwrap();
+    let reply = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let v = agent.line().await;
+            if v["id"] == json!(asked) {
+                break v;
+            }
+        }
+    })
+    .await
+    .expect("the cancelled call still waits for the person");
+    assert!(!reply["error"].is_null(), "{reply}");
+    page.call(
+        "takeover",
+        json!({"device": "fake:1", "on": false, "session": "person"}),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|c| matches!(c, phonedriver_core::testing::Call::Gesture(_))),
+        "the cancelled tap went out after the hand-back: {:?}",
+        fake.calls()
+    );
+}
+
+#[tokio::test]
 async fn a_page_that_closes_hands_the_phone_back() {
     let s = served(fake(&["One", "Two"])).await;
     let mut page = Conn::page(&s).await;

@@ -1,10 +1,9 @@
 import Link from "next/link";
-import { displaySvg, METRICS, ORANGE, WIDTH } from "@/lib/brand";
+import { METRICS, WIDTH } from "@/lib/brand";
 import { GLAMA, REPO, SPONSORS, X, X_HANDLE } from "@/lib/site";
 import { FootMark } from "./FootMark";
 import { Wordmark } from "./Wordmark";
 
-const DISPLAY = displaySvg({ ink: "currentColor", accent: ORANGE, pitch: 12, animate: "vars", id: "fm" });
 const VIEW = `0 ${METRICS.top} ${WIDTH} ${METRICS.height}`;
 
 export function Footer() {
@@ -49,7 +48,7 @@ export function Footer() {
           phonedriver sends <Link href="/docs/no-telemetry/">no telemetry</Link>. This site sets no cookies and loads no third-party scripts. The phonedriver lettering is drawn for this project. JetBrains Mono and Inter Display are
           under the SIL Open Font License 1.1.
         </p>
-        <FootMark svg={DISPLAY} sweep={Math.round(WIDTH * 0.62)} view={VIEW} />
+        <FootMark sweep={Math.round(WIDTH * 0.62)} view={VIEW} />
       </div>
     </footer>
   );

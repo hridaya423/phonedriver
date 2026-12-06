@@ -130,9 +130,35 @@ impl Call {
         }
     }
 
-    /// A call that only watches: nothing of it has reached the device, so it ends when its client goes away (D354).
-    fn only_watches(&self) -> bool {
-        matches!(self, Call::Wait(_))
+    /// A call that ends when its client goes away or cancels it (D354): a `wait` has sent nothing to the device, and a
+    /// `shell` has sent all it will, so only the waiting for its output stops (D1223).
+    fn ends_when_its_client_goes(&self) -> bool {
+        matches!(self, Call::Wait(_) | Call::Shell(_))
+    }
+
+    /// Whether the actor takes the lease for this call's session before running it (`Actor::handle`); the others
+    /// run whoever holds the device.
+    pub fn takes_the_lease(&self) -> bool {
+        !matches!(
+            self,
+            Call::Release
+                | Call::Forget
+                | Call::ProfileEnd
+                | Call::Resume
+                | Call::Attach
+                | Call::Take
+                | Call::HandBack
+                | Call::Person(_)
+                | Call::Teach(crate::wire::TeachParams { stop: true, .. })
+        )
+    }
+
+    /// Calls that tidy up after a client, which run even when that client has gone.
+    fn tidies_up(&self) -> bool {
+        matches!(
+            self,
+            Call::Release | Call::Forget | Call::ProfileEnd | Call::HandBack
+        )
     }
 
     /// What shows whether a call of this kind that was cut took effect.
@@ -227,6 +253,8 @@ pub struct Held {
     /// A call that holds the device is running.
     pub busy: bool,
     pub terminal: bool,
+    /// The lease is a watcher's, which any session takes, or a person's, which a call waits for (D172).
+    pub yields: bool,
     pub hidden_display: Option<u32>,
     pub device: Option<Arc<dyn Device>>,
     /// The device has a profile of this lane, or one is being made: a daemon that stops has it to remove.
@@ -248,6 +276,30 @@ impl Held {
     /// Whether the holder's lease still keeps other sessions out.
     pub fn live(&self) -> bool {
         !self.terminal || self.idle().is_some_and(|idle| idle < TERMINAL_HOLD)
+    }
+
+    /// The refusal `acquire` gives `session` after the call running now, when it surely will: another session's
+    /// lease that does not yield and has a second or more left. A call refused here waits for nothing (D1225).
+    pub fn refuses(&self, id: &str, session: &str) -> Option<Error> {
+        let holder = self
+            .session
+            .as_ref()
+            .filter(|s| *s != session && !self.yields)?;
+        let idle = self.idle()?;
+        let hold = if self.terminal {
+            TERMINAL_HOLD
+        } else {
+            LEASE_TTL
+        };
+        let left = hold
+            .checked_sub(idle)
+            .filter(|left| *left >= Duration::from_secs(1))?;
+        Some(Error::DeviceBusy {
+            id: id.to_string(),
+            held_by: holder.clone(),
+            idle_s: idle.as_secs(),
+            expires_s: left.as_secs(),
+        })
     }
 }
 
@@ -670,10 +722,9 @@ impl Actor {
                     let teaches = matches!(&job.call, Call::Teach(p) if !p.stop);
                     let tell = job.tell.clone();
                     let name = job.call.name();
-                    let watches = job.call.only_watches();
                     let waited = job.queued.elapsed();
                     let behind = self.previous;
-                    let mut reply = job.reply;
+                    let reply = job.reply;
                     let work = crate::daemon::progress::hung_up_by(job.hangup, crate::daemon::progress::told(job.tell, async {
                         if waited >= QUEUE_NOTICE {
                             crate::daemon::progress::say(format!(
@@ -681,18 +732,14 @@ impl Actor {
                                 waited.as_secs_f32()
                             ));
                         }
+                        if crate::daemon::progress::client_gone() && !job.call.tidies_up() {
+                            return Err(Error::Refused {
+                                detail: format!("the client went away before this {name} began; nothing was sent"),
+                            });
+                        }
                         self.handle(job.session, job.terminal, job.share, job.display, job.call).await
                     }));
-                    let result = if watches {
-                        tokio::select! {
-                            result = work => result,
-                            () = reply.closed() => Err(Error::Refused {
-                                detail: "the client went away, so the wait ended".into(),
-                            }),
-                        }
-                    } else {
-                        work.await
-                    };
+                    let result = work.await;
                     self.previous = name;
                     let result = match result {
                         Ok(mut done) if waited >= QUEUE_NOTICE => {
@@ -791,6 +838,7 @@ impl Actor {
             last_call: self.lease.as_ref().map(|l| l.last_call),
             busy: self.busy,
             terminal: self.lease.as_ref().is_some_and(|l| l.terminal),
+            yields: self.lease.as_ref().is_some_and(|l| l.viewer || l.person),
             hidden_display: self.live.as_ref().and_then(|l| l.device.hidden_display()),
             device: self.live.as_ref().map(|l| l.device.clone()),
             profile: self.kept.is_some() || self.making_profile,

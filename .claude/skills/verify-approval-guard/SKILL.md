@@ -80,6 +80,8 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-06, D1188 to D1192 (`actor/wait.rs`, `mcp.rs`, `wire.rs`, `daemon/mod.rs`): a batch step carries its no-change reason, a `snapshot` step (`Step::Look`) reads the screen and sends no input, and a batch refused before it ran says so. A read step goes through no `guard_*` function and leaves `last` to the action before it, so what is held and what an answer covers are unchanged. The property now puts `{"tool": "snapshot", "find": ...}` steps in its batches (weight 1). On win-pc: `PROPTEST_CASES=60 --test all -- guard_property:: guard::` 126 passed (585 s); break B1 failed 12 of 17, `wait.rs` written back and checked by md5. The sync commit is not moved.
 
+2026-12-06, D1223 to D1225 (`mcp.rs` `call_tool`, `client.rs`, `actor.rs`, `actor/wait.rs`, `actor/set.rs`, `actor/calls.rs`, `daemon/mod.rs`): a tool call the client cancels sends no daemon call after the cancel, so an answer that comes after it never sends the held step (`--test all mcp::a_tool_call_cancelled_while_the_human_is_asked_taps_nothing_whatever_they_answer`, red on the released code: the Pay tap went out after `allow`); the batch and `set` loops stop before a step when the client went away or cancelled (`may_go_on`), which only sends less. The property cancels nothing. On win-pc: `PROPTEST_CASES=60 --test all -- guard_property:: guard::` 126 passed (649 s); break B1 failed 8 of 17, `wait.rs` written back and checked by md5. The sync commit is not moved.
+
 ## Run
 
 ```

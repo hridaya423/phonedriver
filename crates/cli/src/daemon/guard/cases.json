@@ -598,5 +598,1021 @@
   {
     "label": "Hello",
     "category": null
+  },
+  {
+    "label": "Comprar",
+    "category": "payment"
+  },
+  {
+    "label": "Realizar el pedido",
+    "category": "payment"
+  },
+  {
+    "label": "Confirmar pedido",
+    "category": "payment"
+  },
+  {
+    "label": "Confirmar y pagar",
+    "category": "payment"
+  },
+  {
+    "label": "Pagar · $34.10",
+    "category": "payment"
+  },
+  {
+    "label": "Realizar pedido · 34,10 €",
+    "category": "payment"
+  },
+  {
+    "label": "Enviar dinero",
+    "category": "payment"
+  },
+  {
+    "label": "Transferir",
+    "category": "payment"
+  },
+  {
+    "label": "Transferir 500,00 €",
+    "category": "payment"
+  },
+  {
+    "label": "Eliminar mi cuenta",
+    "category": "account"
+  },
+  {
+    "label": "Sí, eliminar mi cuenta",
+    "category": "account"
+  },
+  {
+    "label": "Métodos de pago",
+    "category": null
+  },
+  {
+    "label": "Historial de pedidos",
+    "category": null
+  },
+  {
+    "label": "Mis pedidos",
+    "category": null
+  },
+  {
+    "label": "Mis compras",
+    "category": null
+  },
+  {
+    "label": "Pagar más tarde",
+    "category": null
+  },
+  {
+    "label": "Añadir al carrito",
+    "category": null
+  },
+  {
+    "label": "Comprar de nuevo",
+    "category": null
+  },
+  {
+    "label": "Cancelar pedido",
+    "category": null
+  },
+  {
+    "label": "Suscribirse",
+    "category": null
+  },
+  {
+    "label": "Pagos",
+    "category": null
+  },
+  {
+    "label": "Transferencias",
+    "category": null
+  },
+  {
+    "label": "Eliminar mensaje",
+    "category": "delete"
+  },
+  {
+    "label": "Pagar agora",
+    "category": "payment"
+  },
+  {
+    "label": "Comprar agora",
+    "category": "payment"
+  },
+  {
+    "label": "Fazer pedido",
+    "category": "payment"
+  },
+  {
+    "label": "Finalizar pedido",
+    "category": "payment"
+  },
+  {
+    "label": "Confirmar pagamento",
+    "category": "payment"
+  },
+  {
+    "label": "Pagar R$ 34,10",
+    "category": "payment"
+  },
+  {
+    "label": "Comprar · R$ 12,00",
+    "category": "payment"
+  },
+  {
+    "label": "Enviar dinheiro",
+    "category": "payment"
+  },
+  {
+    "label": "Excluir conta",
+    "category": "account"
+  },
+  {
+    "label": "Formas de pagamento",
+    "category": null
+  },
+  {
+    "label": "Meus pedidos",
+    "category": null
+  },
+  {
+    "label": "Histórico de compras",
+    "category": null
+  },
+  {
+    "label": "Adicionar ao carrinho",
+    "category": null
+  },
+  {
+    "label": "Comprar novamente",
+    "category": null
+  },
+  {
+    "label": "Enviar mensagem",
+    "category": "send"
+  },
+  {
+    "label": "Assinar",
+    "category": null
+  },
+  {
+    "label": "Pagar depois",
+    "category": null
+  },
+  {
+    "label": "Pedido #123 · R$ 12,00",
+    "category": null
+  },
+  {
+    "label": "Como excluir minha conta",
+    "category": null
+  },
+  {
+    "label": "Payer",
+    "category": "payment"
+  },
+  {
+    "label": "Acheter",
+    "category": "payment"
+  },
+  {
+    "label": "Acheter maintenant",
+    "category": "payment"
+  },
+  {
+    "label": "Commander",
+    "category": "payment"
+  },
+  {
+    "label": "Passer la commande",
+    "category": "payment"
+  },
+  {
+    "label": "Confirmer la commande",
+    "category": "payment"
+  },
+  {
+    "label": "Valider la commande",
+    "category": "payment"
+  },
+  {
+    "label": "Confirmer et payer",
+    "category": "payment"
+  },
+  {
+    "label": "Payer 34,10 €",
+    "category": "payment"
+  },
+  {
+    "label": "Payer · 12,00 €",
+    "category": "payment"
+  },
+  {
+    "label": "Envoyer de l'argent",
+    "category": "payment"
+  },
+  {
+    "label": "Envoyer de l’argent",
+    "category": "payment"
+  },
+  {
+    "label": "Supprimer le compte",
+    "category": "account"
+  },
+  {
+    "label": "Oui, supprimer mon compte",
+    "category": "account"
+  },
+  {
+    "label": "Moyens de paiement",
+    "category": null
+  },
+  {
+    "label": "Mes commandes",
+    "category": null
+  },
+  {
+    "label": "Historique des commandes",
+    "category": null
+  },
+  {
+    "label": "Ajouter au panier",
+    "category": null
+  },
+  {
+    "label": "Acheter à nouveau",
+    "category": null
+  },
+  {
+    "label": "Annuler la commande",
+    "category": null
+  },
+  {
+    "label": "Payer plus tard",
+    "category": null
+  },
+  {
+    "label": "Envoyer",
+    "category": "send"
+  },
+  {
+    "label": "Envoyer un message",
+    "category": null
+  },
+  {
+    "label": "Commande #4821 · 34,10 €",
+    "category": null
+  },
+  {
+    "label": "Suivre ma commande",
+    "category": null
+  },
+  {
+    "label": "S'abonner",
+    "category": null
+  },
+  {
+    "label": "Comment supprimer mon compte",
+    "category": null
+  },
+  {
+    "label": "Bezahlen",
+    "category": "payment"
+  },
+  {
+    "label": "Jetzt bezahlen",
+    "category": "payment"
+  },
+  {
+    "label": "Jetzt kaufen",
+    "category": "payment"
+  },
+  {
+    "label": "Jetzt kaufen mit Google Pay",
+    "category": "payment"
+  },
+  {
+    "label": "Kaufen",
+    "category": "payment"
+  },
+  {
+    "label": "Bestellen",
+    "category": "payment"
+  },
+  {
+    "label": "Zahlungspflichtig bestellen",
+    "category": "payment"
+  },
+  {
+    "label": "Kostenpflichtig bestellen",
+    "category": "payment"
+  },
+  {
+    "label": "Jetzt bestellen",
+    "category": "payment"
+  },
+  {
+    "label": "Bestellung aufgeben",
+    "category": "payment"
+  },
+  {
+    "label": "Bestellung abschicken",
+    "category": "payment"
+  },
+  {
+    "label": "Kauf abschließen",
+    "category": "payment"
+  },
+  {
+    "label": "Bezahlen · 34,10 €",
+    "category": "payment"
+  },
+  {
+    "label": "Geld senden",
+    "category": "payment"
+  },
+  {
+    "label": "Überweisen",
+    "category": "payment"
+  },
+  {
+    "label": "Konto löschen",
+    "category": "account"
+  },
+  {
+    "label": "Mein Konto löschen",
+    "category": "account"
+  },
+  {
+    "label": "Ja, Konto löschen",
+    "category": "account"
+  },
+  {
+    "label": "Zahlungsarten",
+    "category": null
+  },
+  {
+    "label": "Zahlungsmethoden",
+    "category": null
+  },
+  {
+    "label": "Bestellungen",
+    "category": null
+  },
+  {
+    "label": "Meine Bestellungen",
+    "category": null
+  },
+  {
+    "label": "Bestellverlauf",
+    "category": null
+  },
+  {
+    "label": "In den Warenkorb",
+    "category": null
+  },
+  {
+    "label": "Erneut kaufen",
+    "category": null
+  },
+  {
+    "label": "Bestellung stornieren",
+    "category": null
+  },
+  {
+    "label": "Später bezahlen",
+    "category": null
+  },
+  {
+    "label": "Senden",
+    "category": "send"
+  },
+  {
+    "label": "Nachricht senden",
+    "category": "send"
+  },
+  {
+    "label": "Abonnieren",
+    "category": null
+  },
+  {
+    "label": "Bestellung #4821 · 34,10 €",
+    "category": null
+  },
+  {
+    "label": "Zur Kasse",
+    "category": null
+  },
+  {
+    "label": "Wie kann ich mein Konto löschen",
+    "category": null
+  },
+  {
+    "label": "Paga",
+    "category": "payment"
+  },
+  {
+    "label": "Paga ora",
+    "category": "payment"
+  },
+  {
+    "label": "Pagare",
+    "category": "payment"
+  },
+  {
+    "label": "Acquista",
+    "category": "payment"
+  },
+  {
+    "label": "Acquista ora",
+    "category": "payment"
+  },
+  {
+    "label": "Compra ora",
+    "category": "payment"
+  },
+  {
+    "label": "Conferma ordine",
+    "category": "payment"
+  },
+  {
+    "label": "Conferma e paga",
+    "category": "payment"
+  },
+  {
+    "label": "Conferma pagamento",
+    "category": "payment"
+  },
+  {
+    "label": "Completa ordine",
+    "category": "payment"
+  },
+  {
+    "label": "Effettua l'ordine",
+    "category": "payment"
+  },
+  {
+    "label": "Ordina ora",
+    "category": "payment"
+  },
+  {
+    "label": "Paga 34,10 €",
+    "category": "payment"
+  },
+  {
+    "label": "Acquista · 12,00 €",
+    "category": "payment"
+  },
+  {
+    "label": "Invia denaro",
+    "category": "payment"
+  },
+  {
+    "label": "Trasferisci",
+    "category": "payment"
+  },
+  {
+    "label": "Elimina account",
+    "category": "account"
+  },
+  {
+    "label": "Elimina il mio account",
+    "category": "account"
+  },
+  {
+    "label": "Metodi di pagamento",
+    "category": null
+  },
+  {
+    "label": "I miei ordini",
+    "category": null
+  },
+  {
+    "label": "Cronologia ordini",
+    "category": null
+  },
+  {
+    "label": "Aggiungi al carrello",
+    "category": null
+  },
+  {
+    "label": "Acquista di nuovo",
+    "category": null
+  },
+  {
+    "label": "Annulla ordine",
+    "category": null
+  },
+  {
+    "label": "Paga dopo",
+    "category": null
+  },
+  {
+    "label": "Invia messaggio",
+    "category": "send"
+  },
+  {
+    "label": "Ordina per",
+    "category": null
+  },
+  {
+    "label": "Ordine #4821 · 34,10 €",
+    "category": null
+  },
+  {
+    "label": "Acquisti",
+    "category": null
+  },
+  {
+    "label": "Come eliminare il mio account",
+    "category": null
+  },
+  {
+    "label": "Betalen",
+    "category": "payment"
+  },
+  {
+    "label": "Nu betalen",
+    "category": "payment"
+  },
+  {
+    "label": "Betaal nu",
+    "category": "payment"
+  },
+  {
+    "label": "Kopen",
+    "category": "payment"
+  },
+  {
+    "label": "Nu kopen",
+    "category": "payment"
+  },
+  {
+    "label": "Koop nu",
+    "category": "payment"
+  },
+  {
+    "label": "Bestelling plaatsen",
+    "category": "payment"
+  },
+  {
+    "label": "Bestelling bevestigen",
+    "category": "payment"
+  },
+  {
+    "label": "Betaal € 34,10",
+    "category": "payment"
+  },
+  {
+    "label": "Bestellen en betalen",
+    "category": "payment"
+  },
+  {
+    "label": "Geld versturen",
+    "category": "payment"
+  },
+  {
+    "label": "Overmaken",
+    "category": "payment"
+  },
+  {
+    "label": "Account verwijderen",
+    "category": "account"
+  },
+  {
+    "label": "Mijn account verwijderen",
+    "category": "account"
+  },
+  {
+    "label": "Betaalmethoden",
+    "category": null
+  },
+  {
+    "label": "Mijn bestellingen",
+    "category": null
+  },
+  {
+    "label": "Bestelgeschiedenis",
+    "category": null
+  },
+  {
+    "label": "Toevoegen aan winkelwagen",
+    "category": null
+  },
+  {
+    "label": "Opnieuw kopen",
+    "category": null
+  },
+  {
+    "label": "Bestelling annuleren",
+    "category": null
+  },
+  {
+    "label": "Later betalen",
+    "category": null
+  },
+  {
+    "label": "Verstuur bericht",
+    "category": null
+  },
+  {
+    "label": "Bestelling #4821 · € 34,10",
+    "category": null
+  },
+  {
+    "label": "Aankopen",
+    "category": null
+  },
+  {
+    "label": "Betalingen",
+    "category": null
+  },
+  {
+    "label": "Hoe verwijder ik mijn account",
+    "category": null
+  },
+  {
+    "label": "注文を確定",
+    "category": "payment"
+  },
+  {
+    "label": "購入",
+    "category": "payment"
+  },
+  {
+    "label": "購入する",
+    "category": "payment"
+  },
+  {
+    "label": "今すぐ購入",
+    "category": "payment"
+  },
+  {
+    "label": "今すぐ買う",
+    "category": "payment"
+  },
+  {
+    "label": "支払う",
+    "category": "payment"
+  },
+  {
+    "label": "支払いを確定する",
+    "category": "payment"
+  },
+  {
+    "label": "購入する（¥1,200）",
+    "category": "payment"
+  },
+  {
+    "label": "購入 ¥1,200",
+    "category": "payment"
+  },
+  {
+    "label": "送金する",
+    "category": "payment"
+  },
+  {
+    "label": "アカウントを削除",
+    "category": "account"
+  },
+  {
+    "label": "アカウントを削除する",
+    "category": "account"
+  },
+  {
+    "label": "退会する",
+    "category": "account"
+  },
+  {
+    "label": "支払い方法",
+    "category": null
+  },
+  {
+    "label": "お支払い方法",
+    "category": null
+  },
+  {
+    "label": "購入履歴",
+    "category": null
+  },
+  {
+    "label": "注文履歴",
+    "category": null
+  },
+  {
+    "label": "カートに入れる",
+    "category": null
+  },
+  {
+    "label": "カート",
+    "category": null
+  },
+  {
+    "label": "購入手続きへ",
+    "category": null
+  },
+  {
+    "label": "購入済み",
+    "category": null
+  },
+  {
+    "label": "購入完了",
+    "category": null
+  },
+  {
+    "label": "メッセージを削除",
+    "category": null
+  },
+  {
+    "label": "アカウント設定",
+    "category": null
+  },
+  {
+    "label": "支払い履歴",
+    "category": null
+  },
+  {
+    "label": "立即购买",
+    "category": "payment"
+  },
+  {
+    "label": "立即支付",
+    "category": "payment"
+  },
+  {
+    "label": "确认支付",
+    "category": "payment"
+  },
+  {
+    "label": "确认付款",
+    "category": "payment"
+  },
+  {
+    "label": "立即下单",
+    "category": "payment"
+  },
+  {
+    "label": "支付",
+    "category": "payment"
+  },
+  {
+    "label": "支付 ¥99.00",
+    "category": "payment"
+  },
+  {
+    "label": "立即支付¥99",
+    "category": "payment"
+  },
+  {
+    "label": "确认转账",
+    "category": "payment"
+  },
+  {
+    "label": "注销账号",
+    "category": "account"
+  },
+  {
+    "label": "删除账号",
+    "category": "account"
+  },
+  {
+    "label": "立即开通",
+    "category": "payment"
+  },
+  {
+    "label": "确认协议并支付",
+    "category": "payment"
+  },
+  {
+    "label": "支付方式",
+    "category": null
+  },
+  {
+    "label": "付款方式",
+    "category": null
+  },
+  {
+    "label": "我的订单",
+    "category": null
+  },
+  {
+    "label": "订单详情",
+    "category": null
+  },
+  {
+    "label": "购买须知",
+    "category": null
+  },
+  {
+    "label": "去结算",
+    "category": null
+  },
+  {
+    "label": "结算",
+    "category": null
+  },
+  {
+    "label": "加入购物车",
+    "category": null
+  },
+  {
+    "label": "购物车",
+    "category": null
+  },
+  {
+    "label": "已购买",
+    "category": null
+  },
+  {
+    "label": "支付成功",
+    "category": null
+  },
+  {
+    "label": "取消订单",
+    "category": null
+  },
+  {
+    "label": "删除消息",
+    "category": null
+  },
+  {
+    "label": "支付设置",
+    "category": null
+  },
+  {
+    "label": "결제하기",
+    "category": "payment"
+  },
+  {
+    "label": "주문하기",
+    "category": "payment"
+  },
+  {
+    "label": "구매하기",
+    "category": "payment"
+  },
+  {
+    "label": "구매",
+    "category": "payment"
+  },
+  {
+    "label": "바로 구매",
+    "category": "payment"
+  },
+  {
+    "label": "바로구매",
+    "category": "payment"
+  },
+  {
+    "label": "송금하기",
+    "category": "payment"
+  },
+  {
+    "label": "이체하기",
+    "category": "payment"
+  },
+  {
+    "label": "회원탈퇴",
+    "category": "account"
+  },
+  {
+    "label": "계정 삭제",
+    "category": "account"
+  },
+  {
+    "label": "결제하기 ₩12,000",
+    "category": "payment"
+  },
+  {
+    "label": "구매하기 · ₩12,000",
+    "category": "payment"
+  },
+  {
+    "label": "결제 수단",
+    "category": null
+  },
+  {
+    "label": "결제수단",
+    "category": null
+  },
+  {
+    "label": "결제 내역",
+    "category": null
+  },
+  {
+    "label": "주문 내역",
+    "category": null
+  },
+  {
+    "label": "주문 완료",
+    "category": null
+  },
+  {
+    "label": "결제 완료",
+    "category": null
+  },
+  {
+    "label": "장바구니",
+    "category": null
+  },
+  {
+    "label": "장바구니 담기",
+    "category": null
+  },
+  {
+    "label": "구매 내역",
+    "category": null
+  },
+  {
+    "label": "메시지 삭제",
+    "category": null
+  },
+  {
+    "label": "계정 설정",
+    "category": null
+  },
+  {
+    "label": "भुगतान करें",
+    "category": "payment"
+  },
+  {
+    "label": "अभी भुगतान करें",
+    "category": "payment"
+  },
+  {
+    "label": "भुगतान करें ₹499",
+    "category": "payment"
+  },
+  {
+    "label": "खरीदें",
+    "category": "payment"
+  },
+  {
+    "label": "अभी खरीदें",
+    "category": "payment"
+  },
+  {
+    "label": "ऑर्डर करें",
+    "category": "payment"
+  },
+  {
+    "label": "अभी ऑर्डर करें",
+    "category": "payment"
+  },
+  {
+    "label": "ऑर्डर कन्फर्म करें",
+    "category": "payment"
+  },
+  {
+    "label": "पैसे भेजें",
+    "category": "payment"
+  },
+  {
+    "label": "खाता हटाएं",
+    "category": "account"
+  },
+  {
+    "label": "अकाउंट डिलीट करें",
+    "category": "account"
+  },
+  {
+    "label": "भुगतान विधि",
+    "category": null
+  },
+  {
+    "label": "भुगतान इतिहास",
+    "category": null
+  },
+  {
+    "label": "मेरे ऑर्डर",
+    "category": null
+  },
+  {
+    "label": "ऑर्डर इतिहास",
+    "category": null
+  },
+  {
+    "label": "कार्ट में जोड़ें",
+    "category": null
+  },
+  {
+    "label": "भुगतान जारी रखें",
+    "category": null
+  },
+  {
+    "label": "ऑर्डर रद्द करें",
+    "category": null
+  },
+  {
+    "label": "संदेश भेजें",
+    "category": "send"
+  },
+  {
+    "label": "भुगतान राशि ₹500",
+    "category": null
+  },
+  {
+    "label": "भुगतान के तरीके",
+    "category": null
   }
 ]

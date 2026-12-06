@@ -107,6 +107,8 @@ export interface TypeOptions {
 }
 
 export interface SetOptions {
+  /** Texts to tap next, in order. */
+  then?: string[];
   /** Per-field wait in milliseconds. */
   timeoutMs?: number;
   /** Say yes to an action that needs a person's approval (payment, delete, send); only when your test is meant to do it. */
@@ -731,6 +733,7 @@ export const SPECS: Readonly<Record<string, VerbSpec>> = {
     "options": true,
     "takes": [
       "fields",
+      "then",
       "timeout_ms",
       "autonomous",
       "no_settle"

@@ -10563,3 +10563,36 @@ Both U9 claims held. Over MCP a file copy offered `Allow for this session`, whic
 Commands: before, win-pc `--test all -- files_mcp::`: `left: ["allow", "session"]`, `right: ["allow"]`; MacBook `node --test packaging/test/live-page.test.js`: the files card read `Tap "copy Download/report.pdf from the phone"?`. After: 33 packaging tests passed; win-pc 305 + 67 passed, clippy clean.
 
 **Not done.** A declined file's refusal still says `nothing was tapped`.
+
+## 2026-12-06: the site's footer lettering is one cached file (D1244, branch v021/site)
+
+From the second-pass finding U4. `site/` on a production build, before and after, same sources: HTML over 50 pages 8,469,867 to 4,225,629 bytes, `.txt` payloads over 245 files 11,564,216 to 6,226,420, `/` 451,726 to 366,755 raw and 86,492 to 72,462 gzipped, `/docs/` 144,305 to 59,422 raw and 27,435 to 12,838 gzipped. The 37,119-byte `public/assets/footer-mark.svg` (6,757 gzipped) is fetched once and cached.
+
+- Same pixels: reduced-motion full-page screenshots of `/` below the hero, `/docs/install/` and the blog post are pixel-identical before and after (`PIL ImageChops.difference(...).getbbox()` is `None`); the hero differs by video-frame noise that also shows between two runs of the old build. With motion on, the footer revealed after scrolling to the bottom is identical on the docs page, the blog post and the phone-width home.
+- `npm run check` now fails when a page inlines `<g id="fm">` again or the file is missing: `problems 0`.
+
+**Not done.** A first screenshot run of the new build showed no lettering on the footer; 48 later loads over four pages in both motion settings (`stress.py`) and a repeat run all showed it, and I could not reproduce the empty one.
+
+## 2026-12-06: `set` takes `then`, and the tool list and instructions (D1216 to D1219, branch v021/surface)
+
+Branch `v021/surface`, from the merged `v0.2.1` (`6abd12d5`). Built and tested on win-pc (`pdv2`); the live proof on `emulator-5558` (API 37, the testbed's Signup and Relay tabs).
+
+- **D1216, `set` takes `then`.** `Touch::Set` builds the `set` step and `chained` adds a `tap` step for each text, so the call is the batch `tap` and `type` with `then` already are, guard included; a `set` step of a `batch` takes `then` as a `tap` step does. `tap`'s description says `text (scrolls if off screen)`; `scroll` gets nothing. Red on `v0.2.1`: `--test all mcp::set_with_then_fills_the_fields_and_taps_the_texts_after_them_in_one_reply` and four siblings failed (`unknown field `then``); all pass after. Live: `set` of four fields with `then: ["Create account"]` answered `ok 2 steps · new screen` with `1. set 4 fields` and `2. tapped @e13 "Create account"`, and the testbed logged `{"ev":"signup_tap","n":1,"accepted":true,...}`; `tap "Relay"` off screen answered `ok scrolled right 3 times, then tapped @e42 "Relay"` and logged `{"ev":"tab","name":"relay"}`. The SDK lists `then` on `set`; `generate.mjs --check --bin` passes. Tool list 6,631 to 6,747 characters, budget 6,640 to 6,760 (and 9,830 to 9,945 for the sent JSON).
+- **D1217, a pinned server keeps `devices`.** Two lines in the decision; no code.
+- **D1218, the app-scope sentence only where a scope is set.** `get_info` adds it when `PHONEDRIVER_APP_SCOPE` is set; instructions 662 to 598 characters. Red: `--test all mcp::the_instructions_fit...` failed with `662 characters` against a budget lowered to 600.
+- **D1219, calls sent together.** Order, diff baseline and stale refs read from the code. One wrong reply found and not fixed: two guarded taps sent together on protocol 2026-07-28, the first is told the prompt was dismissed (`guard::two_guarded_taps_sent_together_are_asked_and_answered_one_by_one_on_the_retry_protocol`, `#[ignore]`d with the reason).
+
+**Not done.** Whether the tap's new words stop models from scrolling first needs the benchmark again. The held-question slot of D1219 is agent `safety`'s.
+
+## 2026-12-06: a cancelled call stops, a batch stops when its client leaves, `device_busy` at once (D1223 to D1225, branch v021/cancel)
+
+From `v0.2.1` at `6abd12d5`. Built and tested on win-pc (`pdv2`), the Unix path on the Mac mini; live on `emulator-5558`.
+
+- **Task 1, what a cancel does.** rmcp 3.12 cancels the request's token and drops the reply; the handler runs on (`service.rs` 1672, 1723 to 1728, 1571), as the brief's second pass said. Red on the released code: `mcp::a_cancelled_wait_ends_and_the_next_call_runs_at_once` (`the call after the cancelled wait took 19.619979s`). The finding holds.
+- **Task 2, D1223.** `call_tool` watches `context.ct` and sets `client::CANCEL`; the client writes a `cancel` line on the running call's connection and sends nothing more; the daemon sets the call's hangup flag on it. The actor ends `wait` and `shell` on the flag inside `handle`, skips a job whose client is gone, and puts the session's last screen back; `wait_for_the_person` ends on it too. Red: the wait test above, `mcp::a_cancelled_batch_stops_before_its_next_step_and_the_next_reply_shows_what_it_did` (`8 taps went out, 1 of them before the cancel`), `mcp::a_tool_call_cancelled_while_the_human_is_asked_taps_nothing_whatever_they_answer` (the held Pay tap went out), `watch::a_call_waiting_for_a_person_that_its_client_cancels_ends_and_sends_nothing` (`Elapsed`). Green: `--test all -- mcp:: daemon:: set:: watch:: progress::` 639 passed, 0 failed. Live (MCP line client, emulator-5558, load 1.41 to 1.38): tap after a cancelled `shell sleep 60` answered in 0.582 s (control tap 0.588 s); a four-tap batch cancelled 0.3 s in logged one tap in the testbed and the next `snapshot` showed `~ @e13 button "Works 6" → "Works 7"`.
+- **Task 3, D1224.** `Actor::may_go_on` (stop switch, then the flag) before each batch step and each `set` field. Red: `daemon::a_batch_stops_before_its_next_step_when_its_client_goes_away` (`8 taps went out, 1 of them before the client went away`), `set::a_set_stops_before_its_next_field_when_its_client_goes_away` (`left: ["dark", "terms"]`). Green on win-pc, and on the Mac mini (the same with the MCP cancel and lease tests: `7 passed; 0 failed`).
+- **Task 4, D1225.** `Daemon::send` refuses with `acquire`'s `DeviceBusy` before the queue (`Held::refuses`, `Held::yields`, `Call::takes_the_lease`). Red: `daemon::a_second_session_is_told_device_busy_without_waiting_for_the_holder_s_running_call` (`the refusal waited 2.6990989s`). Green.
+- **Not reproduced.** `daemon::a_wait_cut_by_its_client_leaving_keeps_the_session_s_refs` passed on the released code: a cut `wait` did not lose the session's refs, as I had read it would. Kept as a guard; no claim made.
+- **Takeover (optional item).** D172's "no limit" stays; a cancel now ends a call waiting for a person (D1225's note).
+
+**Not done.** A `launch` that starts the iOS runner is not cut by a cancel. A shell command keeps running on the device after a cancel (only the wait for it ends). Ctrl-C of a CLI batch was not run live; the flag and loop are the ones the MCP cancel proved live.

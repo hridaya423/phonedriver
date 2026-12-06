@@ -112,6 +112,7 @@ SPECS: Dict[str, Dict[str, Any]] = {
     "options": True,
     "takes": [
       "fields",
+      "then",
       "timeout_ms",
       "autonomous",
       "no_settle"
@@ -767,9 +768,9 @@ class Verbs:
         """Type text into a field (the focused one unless `into`). With `secret` the text is masked in every reply."""
         return self._run("type", {"text": text}, {"into": into, "mode": mode, "submit": submit, "append": append, "secret": secret, "then": then, "autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
 
-    def set(self, fields: SetFields, *, timeout_ms: Optional[int] = None, autonomous: Optional[bool] = None, no_settle: Optional[bool] = None) -> Reply:
+    def set(self, fields: SetFields, *, then: Optional[List[str]] = None, timeout_ms: Optional[int] = None, autonomous: Optional[bool] = None, no_settle: Optional[bool] = None) -> Reply:
         """Put form fields in the state their values name, in order, each read back."""
-        return self._run("set", {"fields": fields}, {"timeout_ms": timeout_ms, "autonomous": autonomous, "no_settle": no_settle})  # type: ignore[no-any-return]
+        return self._run("set", {"fields": fields}, {"then": then, "timeout_ms": timeout_ms, "autonomous": autonomous, "no_settle": no_settle})  # type: ignore[no-any-return]
 
     def scroll(self, direction: Literal["up", "down", "left", "right"], *, in_: Optional[str] = None, until: Optional[str] = None, max: Optional[int] = None, collect: Optional[int] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
         """Scroll a list, or until `until` shows."""
@@ -1008,9 +1009,9 @@ class AsyncVerbs:
         """Type text into a field (the focused one unless `into`). With `secret` the text is masked in every reply."""
         return await self._run("type", {"text": text}, {"into": into, "mode": mode, "submit": submit, "append": append, "secret": secret, "then": then, "autonomous": autonomous, "expect": expect, "keep": keep, "timeout_ms": timeout_ms, "no_settle": no_settle})  # type: ignore[no-any-return]
 
-    async def set(self, fields: SetFields, *, timeout_ms: Optional[int] = None, autonomous: Optional[bool] = None, no_settle: Optional[bool] = None) -> Reply:
+    async def set(self, fields: SetFields, *, then: Optional[List[str]] = None, timeout_ms: Optional[int] = None, autonomous: Optional[bool] = None, no_settle: Optional[bool] = None) -> Reply:
         """Put form fields in the state their values name, in order, each read back."""
-        return await self._run("set", {"fields": fields}, {"timeout_ms": timeout_ms, "autonomous": autonomous, "no_settle": no_settle})  # type: ignore[no-any-return]
+        return await self._run("set", {"fields": fields}, {"then": then, "timeout_ms": timeout_ms, "autonomous": autonomous, "no_settle": no_settle})  # type: ignore[no-any-return]
 
     async def scroll(self, direction: Literal["up", "down", "left", "right"], *, in_: Optional[str] = None, until: Optional[str] = None, max: Optional[int] = None, collect: Optional[int] = None, autonomous: Optional[bool] = None, expect: Optional[List[str]] = None, keep: Optional[bool] = None, timeout_ms: Optional[int] = None, no_settle: Optional[bool] = None) -> Reply:
         """Scroll a list, or until `until` shows."""

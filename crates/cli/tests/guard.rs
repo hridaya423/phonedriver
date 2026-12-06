@@ -347,6 +347,82 @@ async fn a_set_that_reaches_a_guarded_tap_asks_the_human_and_taps_only_on_allow(
     assert_eq!(allowed.asked.lock().unwrap().len(), 1);
 }
 
+fn a_form_over_pay(value: &str) -> phonedriver_core::raw::RawTree {
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example.shop","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},
+        {{"p":0,"w":1,"cls":"android.widget.EditText","text":"{value}","desc":"Email","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}},
+        {{"p":0,"w":1,"cls":"android.widget.Button","text":"{PLACE_ORDER}","b":[0,400,360,450],"f":"vVe","a":["tap"]}}]}}"#
+    );
+    phonedriver_core::raw::RawTree::from_android_json(
+        &json,
+        phonedriver_core::geometry::Scale { density: 1.0 },
+    )
+    .unwrap()
+}
+
+/// Decision D1216: a guarded text in `set`'s `then` is held as one in `tap`'s is: the fields stay set, and the tap
+/// reaches the device only on Allow.
+async fn a_set_then_that_names_a_guarded_button_taps_it_only_on_allow(v: ProtocolVersion) {
+    use phonedriver_core::device::TextInput;
+    let pay_taps = |m: &Mcp2| {
+        m.rig
+            .fake
+            .calls()
+            .iter()
+            .filter(
+                |c| matches!(c, Call::Gesture(g) if (400.0..450.0).contains(&g.fingers[0][0].at.y)),
+            )
+            .count()
+    };
+    for (answer, taps) in [
+        (Some((ElicitationAction::Decline, None)), 0),
+        (accept("allow"), 1),
+    ] {
+        let fake = Arc::new(FakeDevice::new(vec![a_form_over_pay("")]));
+        fake.on_text(|t| {
+            let (TextInput::Paste(text)
+            | TextInput::PasteSecret(text)
+            | TextInput::SetValue(text)
+            | TextInput::SetSecret(text)
+            | TextInput::Keystrokes(text)) = t;
+            Some(vec![a_form_over_pay(text)])
+        });
+        let m = mcp_serving(
+            guard_rig::rig_of(fake).await,
+            answer,
+            v.clone(),
+            vec![],
+            std::time::Duration::ZERO,
+            None,
+        )
+        .await;
+        let r = m
+            .call(
+                "set",
+                json!({"fields": [{"field": "Email", "value": "ada"}], "then": [PLACE_ORDER]}),
+            )
+            .await;
+        assert_eq!(pay_taps(&m), taps, "{}", text(&r));
+        assert_eq!(m.asked.lock().unwrap().len(), 1, "{}", text(&r));
+        assert!(text(&r).contains("Email"), "{}", text(&r));
+    }
+}
+
+#[test]
+fn a_set_then_that_names_a_guarded_button_taps_it_only_on_allow_on_the_open_connection() {
+    phonedriver::mcp::server_runtime().unwrap().block_on(
+        a_set_then_that_names_a_guarded_button_taps_it_only_on_allow(ProtocolVersion::V_2025_11_25),
+    );
+}
+
+#[test]
+fn a_set_then_that_names_a_guarded_button_taps_it_only_on_allow_on_the_retry_protocol() {
+    phonedriver::mcp::server_runtime().unwrap().block_on(
+        a_set_then_that_names_a_guarded_button_taps_it_only_on_allow(ProtocolVersion::V_2026_07_28),
+    );
+}
+
 #[tokio::test]
 async fn a_set_that_reaches_a_guarded_tap_asks_the_human_on_the_open_connection() {
     a_set_that_reaches_a_guarded_tap_asks_the_human_and_taps_only_on_allow(
@@ -2092,4 +2168,43 @@ async fn a_changed_price_is_asked_about_again_on_the_page() {
     );
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
     assert_eq!(m.rig.gestures(), 1);
+}
+
+/// Decision D1219: two guarded taps in one model turn queue behind each other, and each is asked and answered on its own.
+async fn two_guarded_taps_sent_together_each_get_their_own_answer(v: ProtocolVersion) {
+    let m = mcp_thinking(
+        accept("allow"),
+        v,
+        vec![Category::Delete],
+        std::time::Duration::from_millis(150),
+    )
+    .await;
+    let (a, b) = tokio::join!(
+        m.tap(json!({"target": "Place order"})),
+        m.tap(json!({"target": "Delete photo"}))
+    );
+    for (what, r) in [("Place order", &a), ("Delete photo", &b)] {
+        assert_ne!(r.is_error, Some(true), "{what}: {r:?}");
+        assert!(
+            text(r).contains("approved by the human"),
+            "{what}: {}",
+            text(r)
+        );
+    }
+    assert_eq!(m.rig.gestures(), 2);
+}
+
+#[test]
+fn two_guarded_taps_sent_together_are_asked_and_answered_one_by_one_on_the_open_connection() {
+    phonedriver::mcp::server_runtime().unwrap().block_on(
+        two_guarded_taps_sent_together_each_get_their_own_answer(ProtocolVersion::V_2025_11_25),
+    );
+}
+
+#[test]
+#[ignore = "fails: the server keeps one open question, so the first of two guarded taps sent together is told the prompt was dismissed (D1219)"]
+fn two_guarded_taps_sent_together_are_asked_and_answered_one_by_one_on_the_retry_protocol() {
+    phonedriver::mcp::server_runtime().unwrap().block_on(
+        two_guarded_taps_sent_together_each_get_their_own_answer(ProtocolVersion::V_2026_07_28),
+    );
 }

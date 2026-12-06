@@ -697,6 +697,32 @@ async fn a_set_types_a_text_field_and_turns_a_switch_and_a_checkbox_on_and_reads
 }
 
 #[tokio::test]
+async fn a_set_stops_before_its_next_field_when_its_client_goes_away() {
+    let rig = rig(Form::new());
+    rig.daemon.call("s", "snapshot", json!({})).await.unwrap();
+    let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watch = {
+        let (gone, fake) = (gone.clone(), rig.fake.clone());
+        tokio::spawn(async move {
+            while !fake.calls().iter().any(|c| matches!(c, Call::Gesture(_))) {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+            gone.store(true, std::sync::atomic::Ordering::SeqCst);
+        })
+    };
+    let fields = [("Dark theme", "on"), ("Accept terms", "on")];
+    let _ = phonedriver::daemon::progress::hung_up_by(
+        Some(gone),
+        rig.daemon
+            .call("s", "act", json!({"action": pairs(&fields)})),
+    )
+    .await;
+    watch.await.unwrap();
+    assert_eq!(rig.taps(), ["dark"], "the field after the hang-up was set");
+    assert!(!rig.form.lock().unwrap().terms);
+}
+
+#[tokio::test]
 async fn a_second_set_of_the_same_values_sends_no_input_at_all() {
     let rig = rig(Form::new());
     let asked = [
