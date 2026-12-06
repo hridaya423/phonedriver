@@ -10557,3 +10557,11 @@ From V7. Every sentence of `SKILL.md` checked against `INSTRUCTIONS`, the tool d
 - `node --test packaging/test/*.test.js`: 34 pass, 0 fail (byte parity of the plugin copy among them).
 
 **Not done.** The 2,900-byte target of the audit: the rest is not repeated anywhere. No benchmark rerun to see if a model misses a dropped line.
+
+## 2026-12-06: the verify skills' run logs move to HISTORY.md (D1273, branch v021/skill)
+
+From V8. `verify-secrets/SKILL.md` 79,011 to 14,927 bytes, `verify-approval-guard/SKILL.md` 37,406 to 12,530; `HISTORY.md` beside each holds the 96 and 40 dated paragraphs.
+
+- Proof: `diff` of the old file's non-dated, non-blank lines against the new file's non-blank lines: only `20a21 > The dated record of every run of this check is in \`HISTORY.md\` ...` in each. `cmp` of `grep '^20..-'` of the old file against `HISTORY.md`: identical, 96 and 40 lines, same order.
+
+**Not done.** The sync commits (`4810ba8`, `4fc2204`) were left as they are. The two property tests were not run: no code changed.

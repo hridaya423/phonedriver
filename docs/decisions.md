@@ -11943,3 +11943,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** An agent that has the tool list but ignores it now learns `then` on `type`, `select`, `collect` and `until` from the schema alone; the lines were repeats there. Whether any run changes is not measured: that needs a benchmark rerun.
 
 **Reopen if.** A run shows a model missing an argument the schema names but the skill no longer does.
+
+## D1273. The two verify skills keep their instructions in `SKILL.md` and their run log in `HISTORY.md` (2026-12-06, amends D16, D27, D31, D70)
+
+**Problem.** `.claude/skills/verify-secrets/SKILL.md` was 79,011 bytes and `verify-approval-guard/SKILL.md` 37,406, of which 64,123 and 24,971 were dated paragraphs: one per run, from 16 November on. A session that touches the guard or secret handling loads the whole file on every turn, and the instructions are 15 KB and 12 KB.
+
+**Choice.** Every paragraph that starts with a date (96 and 40 of them, each one line) moved, unchanged and in the same order, to `HISTORY.md` beside its `SKILL.md`. `SKILL.md` keeps the promise, the coverage table, the commands, the break table, the findings and the limits, and gains one line after the sync-commit line that says where the record is and that a new run is appended there. No instruction and no command was changed.
+
+**Measured.** `verify-secrets/SKILL.md` 79,011 to 14,927 bytes (`HISTORY.md` 64,355); `verify-approval-guard/SKILL.md` 37,406 to 12,530 (`HISTORY.md` 25,154). The non-blank lines of each old file that do not start with a date, against the new file: `diff` shows the one added line and nothing else. The dated lines of the old file against those of `HISTORY.md`: `cmp` identical, 96 and 40 lines.
+
+**Costs.** A run is now written in a second file, which a person who forgets leaves the skill's own record stale; the git history of both files keeps the old text either way. The `Sync commit` lines still name `4810ba8` and `4fc2204`; moving them forward is a separate check of the covered files and was not done here.
+
+**Reopen if.** A run's note holds something the next run must read before it starts: that goes into `SKILL.md` as an instruction, not into the record.

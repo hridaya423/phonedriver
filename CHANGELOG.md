@@ -26,6 +26,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **`status_bar` and `set_value` on a Simulator ask for the attributes they read** (D1241): `status_bar` 124.8 to 94.6 ms and `set_value` 14.4 to 2.0 ms (medians of 40, iPad Simulator, one sitting); `banner` and `hit` gain under 1 ms and are left as they were.
 - **The `set` example in the skill is one the tool takes** (D1271): `SKILL.md` showed `{"field":...}` where the tool requires `{"fields":[{...}]}`, so a model that copied it got a refusal and lost a turn. A test now parses every JSON example in the skill.
 - **The skill says nothing the server already says** (D1272): `SKILL.md` drops from 4,638 to 3,661 bytes; the rules for reading the screen, the user's part and the command line stay, and its byte cap in the tests falls from 4,800 to 3,800. The plugin's README gains the Cursor install steps.
+- **The two verification skills load 89 KB less** (D1273): the dated log of each run of `verify-secrets` and `verify-approval-guard` moved to a `HISTORY.md` beside it, unchanged. Their `SKILL.md` files go from 79,011 to 14,927 and from 37,406 to 12,530 bytes.
 
 ## 0.2.0
 
