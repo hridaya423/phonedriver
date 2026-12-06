@@ -64,6 +64,12 @@ fn an_unchanged_tap_with_a_reason_says_it_on_the_summary_line_and_drops_the_scre
             r#"ok tapped @e4 "Continue" · no change: covered by @e31 "Cookie notice", which took the tap"#,
         ),
         (
+            false,
+            r#"tapped @e1 "Hide Navigation Drawer""#,
+            json!({"reason": "covered", "by": "e10", "label": "Google Photos", "panel": true}),
+            "ok tapped @e1 \"Hide Navigation Drawer\" · no change: covered by a panel that holds @e10 \"Google Photos\", which took the tap\nhint: `phonedriver press back` usually closes it, or tap what it holds",
+        ),
+        (
             true,
             "tapped @e14",
             json!({"reason": "drew", "ref": "e14", "area_pt2": 3100.4}),

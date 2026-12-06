@@ -11504,6 +11504,45 @@ A per-call `same` in the Android agent's tree cache was tried on this branch and
 
 **Reopen if.** Full-screen video taps regress in live apps, or unconfigured `files` discoverability matters more than per-turn tool-list tokens, or the benchmark rerun still shows `devices(use)` / `animating:` loops on `Pixel_Tablet_API_37`.
 
+
+## D1195. A panel that takes the touch without a tap action is named as the cover (2026-12-06, amends D222)
+
+**Question.** With Google Photos' navigation drawer open on a tablet, `tap @e1` ("Hide Navigation Drawer") and `tap @e17` (a picture) each answered `no change after 2033ms` and the hint "the tap may have missed". Three of three photos-crop runs of the 5 December benchmark then spent about three calls and 4 s finding the drawer: 9 calls of 423. Was the 0.2.0 audit right that `covered` stays silent because the drawer declares no tap action?
+
+**Reproduced.** The released build (ddb7973a) on a read-only `Pixel_Tablet_API_37` of my own on win-pc (swangle_indirect, port 5574): both taps answered `no change after 1421ms` and `1406ms` with the generic hint. The raw tree, saved as `crates/core/tests/fixtures/android/photos_drawer_tablet.json` (and `.png`, the stock gradient picture, no account), has the cause: the drawer is a `FrameLayout` of 720 px by 1,600 under the `DrawerLayout`, drawn after the content (drawing order 2, the content's is 1), with no tap action itself; its rows have one. The app bar's button (16 to 128 px) and the picture (244 to 516 px) lie wholly inside it, and no tappable node is in front of either at the touch point, so `covered` found none. Both targets are the same case: tapping the hamburger lands on the drawer's header, which is the drawer working as designed.
+
+A blank, unlabeled leaf `FrameLayout` of the whole window sits at drawing order 2 beside the `DrawerLayout` (order 1), so by order alone it is in front of the drawer too; the drawer's own rows work under it, so a blank leaf is not something that takes a touch.
+
+**Choice.** After the D222 test for a tappable cover, `nochange::panel_over` looks for a panel: the frontmost node at the point with a label, an action or children (drawing order as D222; none on iOS) that is in the target's window and not on the target's line; the child of the two lines' common ancestor that holds it must hold the target whole, hold an enabled tappable node, and have a nonzero drawing order above the order of the target's branch under the same ancestor. A tie or no reported order gives no reason, since the stored fixtures of Chrome's fixed bar (all orders 0) would otherwise be named by tree order. The reply names the first element inside the panel (`@e10 "Google Photos"`) and says `no change: covered by a panel that holds @e10 "Google Photos", which took the tap`, with the hint "`press back` usually closes it, or tap what it holds". The wire reason is `covered` with `panel: true`.
+
+**Live, the same tablet, the fixed build.** `tap @e1` and `tap @e6` three times each: 6 of 6 name the panel, `settle_ms` 527 (1,421 before), and `press back` then `tap @e6` opened the picture. The testbed's `nochange` tab, 10 rounds of `Dead`, `Glass`, `Canvas`, `Works`: no panel named in 40 taps (`Covered` is refused before the tap, `@e47 is under the Cookie notice button`, as before); `Dead` said `the app drew the press` 7 times and `no element changed` twice, `Canvas` `pixels changed` 3 times and `no element changed` 7 times: unchanged by this decision, the tablet's software renderer drops frames.
+
+**Tests.** `nochange::tests::a_drawer_that_takes_the_touch_without_a_tap_action_covers_what_is_under_it` failed on the released code (the reason was `None`, `panic at nochange.rs:332`) and passes; `a_tap_inside_the_drawer_is_not_covered_by_it` (the drawer's own rows, and the rail's Trash button that is under it); `no_tap_on_an_ordinary_screen_is_covered_by_a_panel` runs every tappable element of every stored Android screen that reports drawing order and names none.
+
+**Cost.** One new field on the wire, about 150 characters on the one reply that carries it. Nothing on any other reply.
+
+**Limits.** A panel is named by geometry and drawing order, not by being seen to take the touch: a panel that lets touches through and holds the target whole and something tappable would be named wrongly. Not seen in the stored screens. A scrim with nothing in it is not named, and `press back` is the usual way out, not a certainty. The cold window still pays 2 s before this reply (D1197).
+
+## D1196. The press of a dead button comes out one way where it was tried (2026-12-06, amends D223, D296)
+
+**Question.** The audit saw six taps on `Decrease quantity` at quantity 1 answered `no text change, pixels changed in @e (44,6xx pt²)` twice and `the app drew the press and nothing after it` four times, and proposed reading a change of at least 90% of the element as the press.
+
+**Tried.** The native testbed's `shop` tab, the same button, `launch` then 6 taps, 4 rounds on my tablet (cold window every time) and 24 taps warm; and 5 rounds of 6 on a phone-size emulator (`emulator-5558`, 1080 by 2424 with another agent's `wm size` override 720 by 1616 left on it, guest load 0.8 to 3.7): 78 of 78 taps said `no change: the app drew the press and nothing after it`.
+
+**Choice.** No change. The 90% rule would also turn a canvas that repaints its whole face into `pressed` (D223's canvas test and the testbed's `Canvas`, 7,621 pt², which says `pixels changed` where the toggle did draw), so the receipt of a drawn change would be lost to word a press the same way. Without a run that shows `Drew` for a press, the two words stay: `Drew` carries the area and a crop to look at, `Pressed` says nothing followed.
+
+**Reopen if.** A run with the frames kept shows `Drew` on a dead press: the missing fact is whether the region differed because the button was held in its pressed look or because a frame arrived late.
+
+## D1197. The cold window is left as it is (2026-12-06, amends D296)
+
+**Question.** A tap that changes nothing in the 30 s after a `launch` waits 2,000 ms where a warm one waits 500 ms (`COLD_CHANGE_WAIT`). When the reason is already `covered` or `disabled`, so the tap cannot have reached the app, does that wait still buy anything?
+
+**Measured.** Photos on my tablet, `launch`, open the drawer, `tap @e6` (covered by the panel of D1195), three rounds: `settle_ms` 2,026, 2,025, 2,030 in the window and 527, 526, 521 after it. The 1.5 s is the cold wait alone.
+
+**Choice.** No change. The wait is set before the tap, from the clock, and the reason is known only after the settle that waited: the tree is read once more to explain (D222). Skipping the wait for these reasons means settling for the warm window, explaining, and watching on only when no reason holds, a second stage in the path every tap takes, on a Simulator too. The answer is not plainly no: the wait guards a late reply to a tap the app did receive (Clock's picker, 3 of 8 runs without it), and the reason is itself read from a tree that a cold app may still be changing. What a covered tap costs after a launch is 1.5 s, in a case the reply now names.
+
+**Reopen if.** Covered taps right after a launch turn out to be common in transcripts: then try the second stage on Android only, with `covered` and `disabled` ending the window.
+
 ## D1209. The release notes and the plan travel as files, and a changelog section over the limit becomes a short page (2026-12-06)
 
 **Problem.** The 0.2.0 release (run 47539339840) failed in `host` at "Create GitHub Release" with `Argument list too long`: the workflow passed dist's announcement body as the environment variable `ANNOUNCEMENT_BODY`, and Linux refuses one string over 128 KiB. The body was the 200,192-byte 0.2.0 section of `CHANGELOG.md` (dist's manifest held 202,198 bytes of it). `publish-homebrew-formula` took the plan, which holds the same section again, as `PLAN` and would have failed the same way. GitHub also rejects a release body over 125,000 characters, so a file alone would not have fixed it. The release was finished by hand.
