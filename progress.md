@@ -10549,3 +10549,12 @@ From V3 of the third audit pass. Proved on emulator-5558 (API 37) with the agent
 - This change: same reply for the gesture; no mark; no held pointer; the next tap `ok`, and the testbed logged `{"ev":"touch","a":"down","x":540,"y":1200}`, `up`, `{"ev":"tap","id":"b19"}`.
 
 **Not done.** The stop landing inside `inject()` was not timed onto a live gesture: the window is a few microseconds. It takes the same `finally`. `android-agent/test.sh` compiles only the classes without Android dependencies, so there is no unit test.
+
+## 2026-12-06: a main-screen video stream releases its encoder (D1265, branch v021/agentjava)
+
+From V1 of the third audit pass. emulator-5558 (API 37), the agent jar driven over its socket; six main-screen video connections one second apart, each evicting the one before, encoder clients counted in `dumpsys media.resource_manager` under the agent's pid.
+
+- Released jar: `stream 1: {'11312': 1}` up to `stream 6: {'11312': 6}`, `all closed: {'11312': 6}`; the agent's log has five `stream V ended: java.io.IOException: a newer video connection took this lane`.
+- This change: `{'11479': 1}` after every connection and `all closed: {'11479': 1}`.
+
+**Not done.** Not run on a phone with a hardware encoder.

@@ -11929,3 +11929,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** None on a gesture that finishes: nothing is down at the end and the cancel is not sent.
 
 **Reopen if.** A rejected event is ever not the last finger to land, or Android starts to accept a cancel that names a finger it never saw.
+
+## D1265. A main-screen video stream releases its encoder when it ends (2026-12-06)
+
+**Problem.** `Video.run()` creates one `MediaCodec` encoder per main-screen stream and, when the stream ends, stops and resets it but never calls `release()`. `reset()` keeps the codec instance, so every stream that ended, by a close or by a newer stream taking the lane (D561, D820), held an encoder until the agent exited or the garbage collector finalized it. `Hidden.java` releases its encoders on every path. Phones have a few encoder instances for all apps.
+
+**Measured** (API 37 emulator, the agent jar driven over its socket, six main-screen video connections one second apart, each evicting the one before, counted in `dumpsys media.resource_manager` under the agent's pid). Released jar: 1, 2, 3, 4, 5, 6 `c2.android.avc.encoder` clients, and still 6 two seconds after all six sockets closed. This change: 1 after each connection, and 1 after all closed (the last stream has not yet written to its closed socket).
+
+**Choice.** `run()` holds its codec in a `try` whose `finally` releases it, after the inner `finally` has stopped and reset it as before.
+
+**Costs.** None.
+
+**Reopen if.** A stream ever has to hand its encoder to the next one, as a hidden display does (D820).

@@ -200,100 +200,104 @@ final class Video {
             return;
         }
         MediaCodec codec = MediaCodec.createEncoderByType("video/avc");
-        MediaCodecInfo.VideoCapabilities caps =
-                codec.getCodecInfo().getCapabilitiesForType("video/avc").getVideoCapabilities();
-        int align = Math.max(caps.getWidthAlignment(), caps.getHeightAlignment());
-        // Asked for 400 kbit/s without a rate mode, the HONOR X8's encoder sent 853 kbit/s of its lock screen.
-        boolean constantRate = codec.getCodecInfo().getCapabilitiesForType("video/avc").getEncoderCapabilities()
-                .isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
-        capped = software(codec);
-        lane.fullSize = false;
-        lane.askedFps = 0;
-        boolean first = true;
-        int fallback = -1;
-        while (true) {
-            DisplayInfo di = ServiceManager.getDisplayManager().getDisplayInfo(0);
-            int dw = di.getSize().getWidth();
-            int dh = di.getSize().getHeight();
-            int rotation = di.getRotation();
-            cappedFull = lane.fullSize;
-            setFps = lane.askedFps;
-            int limit = capped && !cappedFull && (maxSize == 0 || maxSize > SOFTWARE_MAX_SIZE) ? SOFTWARE_MAX_SIZE : maxSize;
-            int[] size = fit(dw, dh, limit, align);
-            Surface surface = null;
-            GlRelay relay = null;
-            VirtualDisplay display = null;
-            IBinder legacyDisplay = null;
-            boolean started = false;
-            try {
-                codec.configure(format(size[0], size[1], bitRate, setFps > 0 ? setFps : fps, constantRate), null, null,
-                        MediaCodec.CONFIGURE_FLAG_ENCODE);
-                surface = codec.createInputSurface();
-                if (relayFallback || GlRelay.wanted()) {
+        try {
+            MediaCodecInfo.VideoCapabilities caps =
+                    codec.getCodecInfo().getCapabilitiesForType("video/avc").getVideoCapabilities();
+            int align = Math.max(caps.getWidthAlignment(), caps.getHeightAlignment());
+            // Asked for 400 kbit/s without a rate mode, the HONOR X8's encoder sent 853 kbit/s of its lock screen.
+            boolean constantRate = codec.getCodecInfo().getCapabilitiesForType("video/avc").getEncoderCapabilities()
+                    .isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
+            capped = software(codec);
+            lane.fullSize = false;
+            lane.askedFps = 0;
+            boolean first = true;
+            int fallback = -1;
+            while (true) {
+                DisplayInfo di = ServiceManager.getDisplayManager().getDisplayInfo(0);
+                int dw = di.getSize().getWidth();
+                int dh = di.getSize().getHeight();
+                int rotation = di.getRotation();
+                cappedFull = lane.fullSize;
+                setFps = lane.askedFps;
+                int limit = capped && !cappedFull && (maxSize == 0 || maxSize > SOFTWARE_MAX_SIZE) ? SOFTWARE_MAX_SIZE : maxSize;
+                int[] size = fit(dw, dh, limit, align);
+                Surface surface = null;
+                GlRelay relay = null;
+                VirtualDisplay display = null;
+                IBinder legacyDisplay = null;
+                boolean started = false;
+                try {
+                    codec.configure(format(size[0], size[1], bitRate, setFps > 0 ? setFps : fps, constantRate), null, null,
+                            MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    surface = codec.createInputSurface();
+                    if (relayFallback || GlRelay.wanted()) {
+                        try {
+                            relay = GlRelay.start(size[0], size[1], surface);
+                        } catch (Exception e) {
+                            System.err.println("video: no OpenGL relay, rendering straight to the encoder: " + e);
+                        }
+                    }
+                    Surface target = relay != null ? relay.input() : surface;
                     try {
-                        relay = GlRelay.start(size[0], size[1], surface);
+                        display = ServiceManager.getDisplayManager().createVirtualDisplay("phonedriver", size[0], size[1], 0, target);
                     } catch (Exception e) {
-                        System.err.println("video: no OpenGL relay, rendering straight to the encoder: " + e);
+                        legacyDisplay = SurfaceControl.createDisplay("phonedriver", false);
+                        SurfaceControl.openTransaction();
+                        try {
+                            SurfaceControl.setDisplaySurface(legacyDisplay, target);
+                            SurfaceControl.setDisplayProjection(legacyDisplay, 0, new Rect(0, 0, dw, dh), new Rect(0, 0, size[0], size[1]));
+                            SurfaceControl.setDisplayLayerStack(legacyDisplay, di.getLayerStack());
+                        } finally {
+                            SurfaceControl.closeTransaction();
+                        }
                     }
-                }
-                Surface target = relay != null ? relay.input() : surface;
-                try {
-                    display = ServiceManager.getDisplayManager().createVirtualDisplay("phonedriver", size[0], size[1], 0, target);
-                } catch (Exception e) {
-                    legacyDisplay = SurfaceControl.createDisplay("phonedriver", false);
-                    SurfaceControl.openTransaction();
-                    try {
-                        SurfaceControl.setDisplaySurface(legacyDisplay, target);
-                        SurfaceControl.setDisplayProjection(legacyDisplay, 0, new Rect(0, 0, dw, dh), new Rect(0, 0, size[0], size[1]));
-                        SurfaceControl.setDisplayLayerStack(legacyDisplay, di.getLayerStack());
-                    } finally {
-                        SurfaceControl.closeTransaction();
+                    codec.start();
+                    started = true;
+                    if (!first) {
+                        out.writeLong(-1L);
+                        out.writeByte(0);
+                        out.writeInt(0);
                     }
-                }
-                codec.start();
-                started = true;
-                if (!first) {
-                    out.writeLong(-1L);
-                    out.writeByte(0);
-                    out.writeInt(0);
-                }
-                first = false;
-                out.writeInt(FOURCC_H264);
-                out.writeInt(size[0]);
-                out.writeInt(size[1]);
-                out.flush();
-                streamed(size[0], size[1], !capped, cappedFull);
-                pump(codec, 0, dw, dh, rotation, relay == null && !capped);
-            } catch (IOException e) {
-                throw e;
-            } catch (Exception e) {
-                if (started || fallback + 1 >= MAX_SIZE_FALLBACK.length) {
+                    first = false;
+                    out.writeInt(FOURCC_H264);
+                    out.writeInt(size[0]);
+                    out.writeInt(size[1]);
+                    out.flush();
+                    streamed(size[0], size[1], !capped, cappedFull);
+                    pump(codec, 0, dw, dh, rotation, relay == null && !capped);
+                } catch (IOException e) {
                     throw e;
-                }
-                fallback++;
-                maxSize = MAX_SIZE_FALLBACK[fallback];
-                System.err.println("encoder rejected " + size[0] + "x" + size[1] + ": " + e + "; retrying with max size " + maxSize);
-            } finally {
-                try {
-                    if (started) {
-                        codec.stop();
+                } catch (Exception e) {
+                    if (started || fallback + 1 >= MAX_SIZE_FALLBACK.length) {
+                        throw e;
                     }
-                } catch (Exception ignored) {
-                }
-                codec.reset();
-                if (display != null) {
-                    display.release();
-                }
-                if (legacyDisplay != null) {
-                    SurfaceControl.destroyDisplay(legacyDisplay);
-                }
-                if (relay != null) {
-                    relay.release();
-                }
-                if (surface != null) {
-                    surface.release();
+                    fallback++;
+                    maxSize = MAX_SIZE_FALLBACK[fallback];
+                    System.err.println("encoder rejected " + size[0] + "x" + size[1] + ": " + e + "; retrying with max size " + maxSize);
+                } finally {
+                    try {
+                        if (started) {
+                            codec.stop();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    codec.reset();
+                    if (display != null) {
+                        display.release();
+                    }
+                    if (legacyDisplay != null) {
+                        SurfaceControl.destroyDisplay(legacyDisplay);
+                    }
+                    if (relay != null) {
+                        relay.release();
+                    }
+                    if (surface != null) {
+                        surface.release();
+                    }
                 }
             }
+        } finally {
+            codec.release();
         }
     }
 
