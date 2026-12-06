@@ -10540,3 +10540,12 @@ From the second-pass finding U4. `site/` on a production build, before and after
 - `npm run check` now fails when a page inlines `<g id="fm">` again or the file is missing: `problems 0`.
 
 **Not done.** A first screenshot run of the new build showed no lettering on the footer; 48 later loads over four pages in both motion settings (`stress.py`) and a repeat run all showed it, and I could not reproduce the empty one.
+
+## 2026-12-06: a gesture that ends early lifts its fingers (D1264, branch v021/agentjava)
+
+From V3 of the third audit pass. Proved on emulator-5558 (API 37) with the agent jar started by `app_process` and driven over its socket by a small script (not committed), so a gesture could carry a pointer id Android rejects (40). The gesture: finger 0 swipes up from 0 to 700 ms, finger 40 lands at 300 ms.
+
+- Released jar: reply `the system rejected an input event`; `/data/local/tmp/phonedriver-fingers` still there; `dumpsys input`: `DeviceId(-1):[touchingPointers=[Pointer(id=0, FINGER)] ...]`; the next tap's reply `the system rejected an input event`, and the testbed (taps tab, `touches=1`) logged nothing.
+- This change: same reply for the gesture; no mark; no held pointer; the next tap `ok`, and the testbed logged `{"ev":"touch","a":"down","x":540,"y":1200}`, `up`, `{"ev":"tap","id":"b19"}`.
+
+**Not done.** The stop landing inside `inject()` was not timed onto a live gesture: the window is a few microseconds. It takes the same `finally`. `android-agent/test.sh` compiles only the classes without Android dependencies, so there is no unit test.

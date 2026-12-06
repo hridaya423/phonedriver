@@ -11917,3 +11917,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** The lettering needs JavaScript and a second request: with scripts off, or if the request fails, the footer shows its text without the lettering (it is `aria-hidden` decoration). The mark appears one request after the page, below the fold, with its box already reserved. Vercel serves the file with `must-revalidate`, so each page after the first costs a 304.
 
 **Reopen if.** A visitor can scroll to the footer before the file arrives on a slow connection, or the no-script footer is wanted with the lettering.
+
+## D1264. A gesture that ends early lifts its fingers (2026-12-06, amends D238, D743)
+
+**Problem.** `Input.gesture()` cancelled the fingers it held only at its own stop check between two planned times. An exception from any later event, the person's stop landing inside `inject()` or an event Android rejects, left the pointers down and `/data/local/tmp/phonedriver-fingers` on disk. Android then refuses every later touch as an inconsistent stream until the agent restarts.
+
+**Measured** (API 37 emulator, the agent jar driven directly over its socket). A one-finger swipe joined at 300 ms by a second finger with pointer id 40, which Android rejects: with the released jar the reply was `the system rejected an input event`, the mark file stayed, `dumpsys input` showed `DeviceId(-1):[touchingPointers=[Pointer(id=0, FINGER)]` on the testbed's window, and a tap after it was rejected too, with nothing in the testbed's log. With this change the same gesture gets the same reply, no mark, no pointer held, and the tap after it lands (`{"ev":"tap","id":"b19"}`).
+
+**Choice.** The body of `gesture()` runs in a `try` whose `finally` cancels whatever is still down and deletes the mark. A cancel must name exactly the fingers that are down, and the finger whose event was rejected never landed, so the cancel drops the last finger and tries again until Android takes it, as the next agent already did for marked fingers (D743).
+
+**Costs.** None on a gesture that finishes: nothing is down at the end and the cancel is not sent.
+
+**Reopen if.** A rejected event is ever not the last finger to land, or Android starts to accept a cancel that names a finger it never saw.
