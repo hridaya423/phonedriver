@@ -10468,3 +10468,12 @@ D1206 left it open and the audit's second pass did not name it; reproduced here 
 
 **Not done.** The whole `phonedriver-ios` run, clippy and fmt come at the end of the branch.
 
+## 2026-12-06: a frame at the corner as tall as the screen is on screen (U8, D1237)
+
+The audit's second pass read this and ran nothing. It reproduces on the iPad, not as it says on Settings.
+
+- Found: iPad Air 11-inch Simulator, iOS 26.5, Contacts, simio's raw tree: `CollectionView [0, 0, 410, 1180]`, `a [205, 590]`; `snapshot` lacked its list. Settings' sidebar is `[10, 32, 320, 1138]` (inset): the audit's example is wrong. The original case (12 fields at `[0, 0, 177.33, 28]` and so on in Contacts' edit form on iPhone) read the same way and has a different height.
+- Red, Mac mini, `cargo test --locked -p phonedriver-ios --lib -- simtree::tests::a_list`: `the list at the corner: eS`. Green: `simtree::` 29 passed.
+- Live, iPad with 150 contacts: before (released rule) one `list` in `snapshot`; after, `@e7 list "8 pages" scrollable↓` too, and `scroll down --within @e7` scrolled it (screenshot looked at). iPhone, edit form: `scroll down --until "Delete Contact"` still scrolls to the row.
+
+**Not done.** `Runner/Snapshot.m` has the same change and was not run (needs a signed runner). A small element really at `0,0` is still treated as undrawn.

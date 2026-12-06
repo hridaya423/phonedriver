@@ -16,6 +16,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **A tree has at most 10,000 nodes** (D1205): the agent stops its walk there, the host keeps no more, and the snapshot says `this screen has more than 10000 elements and only the first are listed`. Real screens read under 1,200.
 - **A runner reply that names a parent past its node list no longer panics the iOS reader** (D1206).
 - **A runner reply whose parent numbers point at the node itself or at a later node no longer hangs the tree read** (D1240): such a node is a root, as one that names a parent past the list already was (D1206).
+- **A Simulator element at the top-left corner is no longer dropped when it is as tall as the screen** (D1237): the iPad's Contacts list starts at `0,0` and was missing from `snapshot`; the rule that hides rows a list has not drawn now needs a frame under half the screen's height.
 
 ## 0.2.0
 
