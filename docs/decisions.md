@@ -11811,6 +11811,35 @@ That is 7.45 MB less on disk (18%) and 1.2 MB less to download (7.6%) per macOS 
 
 **Limits.** Still geometry and drawing order, not a seen touch. A panel that lets touches through between its own children, holds the target whole and has children at the point is still named wrongly; no stored screen shows one. No new live run: the Photos fixture is the same tree the live run read.
 
+## D1223. A tool call the MCP client cancels stops, and the agent's next call runs at once (2026-12-06, amends D354, D523)
+
+**Problem.** When an MCP client cancels a tool call (Esc in Claude Code, a client's timeout) it sends `notifications/cancelled`. rmcp 3.12 answers it by cancelling the request's token (`service.rs`, `ct.cancel()`) and dropping the reply when it comes; it does not stop the handler. phonedriver's `call_tool` never looked at the token, the daemon ends a call only when its socket closes, and an MCP server's connection never closes. So the cancelled call ran on, and the agent's next call waited behind it on the server's one connection: up to 300 s for a `wait` on a person, about 35 s for a `shell`, every remaining step of a `batch`.
+
+**Measured (red, win-pc, released code with the tests added).** `--test all mcp::a_cancelled_wait_ends_and_the_next_call_runs_at_once`, a client that starts a 20 s `wait`, cancels it 0.4 s in and sends `snapshot`: `the call after the cancelled wait took 19.619979s`. `mcp::a_cancelled_batch_stops_before_its_next_step_and_the_next_reply_shows_what_it_did`, eight taps cancelled after the first: `8 taps went out, 1 of them before the cancel`. `mcp::a_tool_call_cancelled_while_the_human_is_asked_taps_nothing_whatever_they_answer`, a tap on `Place order · $34.10` cancelled while the human was asked, then answered `allow`: `the held tap went out after the cancel: [Gesture(...)]`. `watch::a_call_waiting_for_a_person_that_its_client_cancels_ends_and_sends_nothing`: `the cancelled call still waits for the person: Elapsed(())`.
+
+**Choice.** One mechanism, the one a closed socket already used. `call_tool` watches `context.ct`; when it fires, a task-local (`client::CANCEL`) turns true. A daemon call still running then writes `{"jsonrpc":"2.0","method":"cancel"}` on its own connection and reads its reply as before, and a daemon call not yet sent is not sent (`-32800`). The daemon's connection, which already reads the socket while a call runs, sets that call's hangup flag (D523) on a `cancel` line, and drops a `cancel` that arrives with no call running. On that flag:
+
+- a `wait` ends, and a `shell` stops waiting for its command (the command already on the device runs on to its end or its time limit: Android runs shell commands on a pool of their own, so the next tap does not wait for it);
+- a `batch` or a `set` sends no further step (D1224); a step already sent runs to its end and nothing is undone or sent again;
+- a call still queued behind another, or waiting for a person who took the phone over on the live page (D172), is not run;
+- the session's last screen is put back to the one before the call, because the client never saw the reply: the next reply's changes count from what the agent last saw, so they include what the cancelled call did.
+
+The server waits for the daemon's reply and then drops it, so the connection, the lease and the session stay as they were, and the progress beat stops at the cancel. The guard holds: an answer that comes after the cancel finds the tool call cancelled, so the held tap is never sent.
+
+`wait` used to end by the actor dropping the call when its reply channel closed (D354). The flag is now the one signal: the actor ends a `wait` or `shell` inside `handle` when it is set (polled every 50 ms), so a cancel, which closes no channel, reaches them too, and the session is put back as after any call. A test that a command line's refs survive a `wait` cut this way passed before the change as well: no loss was there to fix.
+
+**Rejected.** Dropping the handler's future on cancel: it can be dropped in the middle of writing a request line, and the daemon would still run the call. Closing the connection: the daemon would forget the session and release the lease (D984). A second connection to name the call to cancel (the audit's suggestion): the daemon would need a table of running calls by session, where the connection that runs the call already reads the line.
+
+**Evidence.** The same four pass with the change (win-pc, `--test all -- mcp:: daemon:: set:: watch:: progress::`, 639 passed, 0 failed). Live on `emulator-5558` (API 37, the testbed's `nochange` tab, testbed sha256 `73b48a18…` at the start and end, guest load 1.41 then 1.38), over `phonedriver mcp` from a line client that sends `notifications/cancelled`:
+- a tap with nothing before it answered in 0.588 s; `shell sleep 60` cancelled 1.5 s in, then the same tap: answered in 0.582 s (`ok tapped @e13 "Works 5"`), and the trace shows the shell call ended at 1,548 ms;
+- a batch of four taps on `Works` cancelled 0.3 s in: the testbed logged one tap for it (`{"ev":"nochange","tap":"works"}` at 21:48:46.030, none after), the batch's trace line ended at 463 ms, and the `snapshot` sent after the cancel answered in 0.207 s with `~ @e13 button "Works 6" → "Works 7"`, the change the cancelled batch made.
+
+The guard and secrets checks: `PROPTEST_CASES=60 --test all -- guard_property:: guard::` 126 passed and break B1 failed 8 of 17; `--lib secrets` 10 passed, `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed and break B1 failed 3 of 4 (win-pc).
+
+In the first sitting the tap after the cancelled shell took 8.3 s; its trace put 6.2 s in a tree read of its own settle, right after a cold launch of a testbed that had just shown an ANR, and 0.0 s in waiting for the shell (which ended at 1,543 ms). The second sitting, warm, is the one above.
+
+**Limits.** A `launch` that starts the iOS runner (up to 180 s) is not cut: the cancel lands when they end, and then nothing more is sent. A cancel that comes after the daemon answered changes nothing. Shell commands on an iPhone or Simulator were not cancelled live.
+
 ## D1224. A batch or a set stops before its next step when its client goes away or cancels (2026-12-06, amends D354, D523)
 
 **Problem.** Ctrl-C of `phonedriver batch` closes the socket and sets the hangup flag, but the batch loop (`actor/wait.rs`) checked only the stop switch (D238) between steps, and `set` (`actor/set.rs`) the same between fields, so every remaining step went out, about 1.7 s each on an emulator. D523 listed it as a limit.

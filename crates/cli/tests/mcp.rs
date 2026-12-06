@@ -4134,3 +4134,199 @@ async fn the_tools_say_which_way_scroll_and_swipe_go_and_that_a_tap_returns_what
     }
     assert!(said("apps").contains("`grep`"), "{}", said("apps"));
 }
+
+/// A client that speaks the protocol as lines, so a test can cancel a call the way a client does when its person
+/// presses Esc: `notifications/cancelled` with the request's id.
+struct Lines {
+    write: tokio::io::WriteHalf<tokio::io::DuplexStream>,
+    lines: tokio::io::Lines<tokio::io::BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>>,
+}
+
+impl Lines {
+    async fn open(socket: &Path) -> Lines {
+        Self::open_with(socket, json!({})).await
+    }
+
+    async fn open_with(socket: &Path, capabilities: Value) -> Lines {
+        use tokio::io::AsyncBufReadExt;
+        let (client_io, server_io) = tokio::io::duplex(1 << 20);
+        let mcp = Mcp::new(Some(socket.to_path_buf()), "mcp-lines".into());
+        tokio::spawn(async move {
+            let running = mcp.serve(server_io).await.unwrap();
+            let _ = running.waiting().await;
+        });
+        let (read, write) = tokio::io::split(client_io);
+        let mut c = Lines {
+            write,
+            lines: tokio::io::BufReader::new(read).lines(),
+        };
+        c.send(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": capabilities, "clientInfo": {"name": "lines", "version": "0"}
+        }}))
+        .await;
+        c.lines.next_line().await.unwrap().unwrap();
+        c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+            .await;
+        c
+    }
+
+    async fn send(&mut self, message: Value) {
+        use tokio::io::AsyncWriteExt;
+        self.write
+            .write_all(format!("{message}\n").as_bytes())
+            .await
+            .unwrap()
+    }
+
+    async fn call(&mut self, id: u64, tool: &str, args: Value) {
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": tool, "arguments": args}}))
+            .await
+    }
+
+    async fn cancel(&mut self, id: u64) {
+        self.send(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id, "reason": "Esc"}}))
+            .await
+    }
+
+    /// The next request the server sends the client, such as `elicitation/create`.
+    async fn asked(&mut self) -> Value {
+        loop {
+            let line: Value =
+                serde_json::from_str(&self.lines.next_line().await.unwrap().unwrap()).unwrap();
+            if line.get("method").is_some() && line.get("id").is_some() {
+                return line;
+            }
+        }
+    }
+
+    /// The text of the reply to `id`, and every reply to another id read on the way.
+    async fn reply(&mut self, id: u64) -> (String, Vec<Value>) {
+        let mut others = Vec::new();
+        loop {
+            let line: Value =
+                serde_json::from_str(&self.lines.next_line().await.unwrap().unwrap()).unwrap();
+            if line["id"] == id {
+                let text = line["result"]["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| c["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                return (text, others);
+            }
+            if line.get("id").is_some() {
+                others.push(line);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_wait_ends_and_the_next_call_runs_at_once() {
+    let rig = rig(vec![tree(&["One", "Two"])]).await;
+    let mut c = Lines::open(&rig.socket).await;
+    c.call(2, "snapshot", json!({})).await;
+    c.reply(2).await;
+
+    c.call(
+        3,
+        "wait",
+        json!({"condition": "Zebra", "timeout_ms": 20000}),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    c.cancel(3).await;
+    let started = std::time::Instant::now();
+    c.call(4, "snapshot", json!({})).await;
+    let (text, others) = c.reply(4).await;
+    assert!(text.contains("One"), "{text}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "the call after the cancelled wait took {:?}",
+        started.elapsed()
+    );
+    assert!(
+        others.is_empty(),
+        "a cancelled call is not answered: {others:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_cancelled_batch_stops_before_its_next_step_and_the_next_reply_shows_what_it_did() {
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![tree(&[
+        "One", "Two",
+    ])]));
+    fake.on_gesture(|_| Some(vec![tree(&["One", "Two", "Saved"])]));
+    let rig = rig_with(fake.clone()).await;
+    let mut c = Lines::open(&rig.socket).await;
+    c.call(2, "snapshot", json!({})).await;
+    c.reply(2).await;
+    let taps = || {
+        fake.calls()
+            .iter()
+            .filter(|call| matches!(call, phonedriver_core::testing::Call::Gesture(_)))
+            .count()
+    };
+
+    let steps: Vec<Value> = (0..8)
+        .map(|i| json!({"tool": "tap", "target": if i % 2 == 0 { "One" } else { "Two" }}))
+        .collect();
+    c.call(3, "batch", json!({"steps": steps})).await;
+    while taps() == 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    c.cancel(3).await;
+    let at_cancel = taps();
+    c.call(4, "snapshot", json!({"diff": true})).await;
+    let (text, others) = c.reply(4).await;
+    assert!(
+        taps() <= at_cancel + 1 && taps() < 8,
+        "{} taps went out, {at_cancel} of them before the cancel",
+        taps()
+    );
+    assert!(
+        text.contains("Saved"),
+        "the next reply shows what the cancelled batch did: {text}"
+    );
+    assert!(
+        others.is_empty(),
+        "a cancelled call is not answered: {others:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_tool_call_cancelled_while_the_human_is_asked_taps_nothing_whatever_they_answer() {
+    let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![
+        crate::guard_rig::checkout(),
+    ]));
+    let rig = rig_with(fake.clone()).await;
+    let mut c = Lines::open_with(&rig.socket, json!({"elicitation": {}})).await;
+    c.call(2, "snapshot", json!({})).await;
+    c.reply(2).await;
+
+    c.call(3, "tap", json!({"target": crate::guard_rig::PLACE_ORDER}))
+        .await;
+    let question = c.asked().await;
+    assert_eq!(question["method"], "elicitation/create", "{question}");
+    c.cancel(3).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    c.send(json!({"jsonrpc": "2.0", "id": question["id"], "result": {"action": "accept", "content": {"choice": "allow"}}}))
+        .await;
+    c.call(4, "snapshot", json!({})).await;
+    let (_, others) = c.reply(4).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let gestures: Vec<_> = fake
+        .calls()
+        .into_iter()
+        .filter(|call| matches!(call, phonedriver_core::testing::Call::Gesture(_)))
+        .collect();
+    assert!(
+        gestures.is_empty(),
+        "the held tap went out after the cancel: {gestures:?}"
+    );
+    assert!(
+        others.is_empty(),
+        "a cancelled call is not answered: {others:?}"
+    );
+}

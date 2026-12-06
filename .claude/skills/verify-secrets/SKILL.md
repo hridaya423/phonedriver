@@ -159,6 +159,8 @@ Empty output means the check still describes the code. Otherwise read the diff f
 
 2026-12-06, D1190: a batch's `snapshot` step takes `find`, text an agent chose. `trace::sanitize` keeps it as its length (`text_len`), as it keeps a `find` call's, and a batch made only of reads is traced as `read`, since its summary quotes the `find`. The rows it returns leave through `Daemon::call` and its mask as a `snapshot`'s do. `mcp::text_typed_in_a_batch_stays_out_of_the_trace` now sends a `find` step and a batch of one: it failed with `traces/....jsonl holds "battery staple"` before the mask. On win-pc `--test all -- secret` (66, `secret_property::` among them) passed. The property does not generate the step. The sync commit is not moved.
 
+2026-12-06, D1223 (`daemon/mod.rs`, `daemon/rpc.rs`, `actor.rs`, `actor/calls.rs`, `client.rs`): a `cancel` line ends a running call through the hangup flag; a cut `wait` or `shell` answers a fixed sentence, a job whose client left answers one that names the call's kind, and the MCP server's own refusal names the daemon method. None quotes a call's text, and all leave through `Daemon::call`. On win-pc: `--lib secrets` 10 passed, `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed (242 s); break B1 failed 3 of 4. The property cancels nothing. The sync commit is not moved.
+
 ## Run
 
 ```

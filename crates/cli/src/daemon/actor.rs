@@ -130,9 +130,18 @@ impl Call {
         }
     }
 
-    /// A call that only watches: nothing of it has reached the device, so it ends when its client goes away (D354).
-    fn only_watches(&self) -> bool {
-        matches!(self, Call::Wait(_))
+    /// A call that ends when its client goes away or cancels it (D354): a `wait` has sent nothing to the device, and a
+    /// `shell` has sent all it will, so only the waiting for its output stops (D1223).
+    fn ends_when_its_client_goes(&self) -> bool {
+        matches!(self, Call::Wait(_) | Call::Shell(_))
+    }
+
+    /// Calls that tidy up after a client, which run even when that client has gone.
+    fn tidies_up(&self) -> bool {
+        matches!(
+            self,
+            Call::Release | Call::Forget | Call::ProfileEnd | Call::HandBack
+        )
     }
 
     /// What shows whether a call of this kind that was cut took effect.
@@ -249,6 +258,7 @@ impl Held {
     pub fn live(&self) -> bool {
         !self.terminal || self.idle().is_some_and(|idle| idle < TERMINAL_HOLD)
     }
+
 }
 
 #[derive(Clone)]
@@ -670,10 +680,9 @@ impl Actor {
                     let teaches = matches!(&job.call, Call::Teach(p) if !p.stop);
                     let tell = job.tell.clone();
                     let name = job.call.name();
-                    let watches = job.call.only_watches();
                     let waited = job.queued.elapsed();
                     let behind = self.previous;
-                    let mut reply = job.reply;
+                    let reply = job.reply;
                     let work = crate::daemon::progress::hung_up_by(job.hangup, crate::daemon::progress::told(job.tell, async {
                         if waited >= QUEUE_NOTICE {
                             crate::daemon::progress::say(format!(
@@ -681,18 +690,14 @@ impl Actor {
                                 waited.as_secs_f32()
                             ));
                         }
+                        if crate::daemon::progress::client_gone() && !job.call.tidies_up() {
+                            return Err(Error::Refused {
+                                detail: format!("the client went away before this {name} began; nothing was sent"),
+                            });
+                        }
                         self.handle(job.session, job.terminal, job.share, job.display, job.call).await
                     }));
-                    let result = if watches {
-                        tokio::select! {
-                            result = work => result,
-                            () = reply.closed() => Err(Error::Refused {
-                                detail: "the client went away, so the wait ended".into(),
-                            }),
-                        }
-                    } else {
-                        work.await
-                    };
+                    let result = work.await;
                     self.previous = name;
                     let result = match result {
                         Ok(mut done) if waited >= QUEUE_NOTICE => {

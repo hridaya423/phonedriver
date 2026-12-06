@@ -2759,6 +2759,46 @@ async fn a_batch_stops_before_its_next_step_when_its_client_goes_away() {
     );
 }
 
+#[tokio::test]
+async fn a_wait_cut_by_its_client_leaving_keeps_the_session_s_refs() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One", "Two"])]);
+    let (d, home) = daemon(source);
+    let path = local_socket(home.path(), "d.sock");
+    tokio::spawn(d.clone().serve(path.clone()));
+    wait_for_socket(&path).await;
+    rpc(&path, "s", "snapshot", json!({})).await;
+    let stream = phonedriver::daemon::socket::connect(&path).await.unwrap();
+    let (read, mut write) = tokio::io::split(stream);
+    let req = json!({"jsonrpc": "2.0", "id": 1, "method": "wait", "params": {
+        "session": "s", "condition": {"appears": {"text": "Never"}}, "timeout_ms": 20000
+    }});
+    write
+        .write_all(format!("{req}\n").as_bytes())
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(write);
+    drop(read);
+    let started = std::time::Instant::now();
+    let reply = rpc(
+        &path,
+        "s",
+        "act",
+        json!({"action": {"kind": "tap", "target": {"ref": "e1"}}}),
+    )
+    .await;
+    assert!(
+        reply.get("result").is_some(),
+        "@e1 is still the session's: {reply}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(fake.calls().iter().any(|c| matches!(c, Call::Gesture(_))));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_call_that_waited_behind_another_says_so_in_its_summary() {
     let (source, _fake) = FakeSource::with(vec![tree(&["One"])]);
