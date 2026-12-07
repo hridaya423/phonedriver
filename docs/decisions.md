@@ -12376,3 +12376,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** A release bumps one more line, held by the test. The download's timeout in the clients was not measured.
 
 **Reopen if.** The launcher answers `initialize` before it downloads, or the pytest plugin takes a list of devices.
+
+## D1294. The npm launcher keeps the newest two versions and the one it runs (2026-12-07)
+
+**Problem.** The launcher never removed a version, so each release left about 40 MB in its cache (X8).
+
+**Choice.** Once the binary has started, the launcher deletes every version folder of its cache older than the newest two, never the one it runs. It deletes only a folder whose name is a version and that holds nothing but target folders: a download in progress (`.dl-*` inside it), a file of someone else's (`PHONEDRIVER_NPM_CACHE` may point anywhere), a symlink or another name is left. A removal that fails is silent, as a running `.exe` on Windows will. The SDK launchers take the newest cached binary, which is always kept.
+
+**Measured.** `node --test packaging/npm/test/launcher.test.js`: the pruning case failed first, 11 of 11 pass. A cache of 0.0.9, 0.1.8, 0.1.9 and 0.2.0 after one start holds 0.1.9 and 0.2.0, and the Python SDK's `cached_binary` finds 0.2.0.
+
+**Costs.** With three or more versions in use at once (a plugin pinned to an old release beside newer ones), a newer start deletes the old one and its next start downloads it again, inside the MCP handshake. Not run on Windows.
+
+**Reopen if.** Anyone reports a download that comes back at every start.

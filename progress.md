@@ -10873,3 +10873,9 @@ Left over from `safety` (U9). `files_mcp::` failed first on the mini (`The human
 From X3 and X9. `node --test packaging/test/plugin.test.js`: red on the new case, then 13 passed. The README's `conftest.py`, run with `pytest -n 2` against the fake daemon: `6 passed`, the log shows each worker's session sending one device only (`emulator-5554` 6 taps, `emulator-5556` 6).
 
 **Not done.** The CI job was not run; no real devices; the TypeScript SDK has no such recipe.
+
+## 2026-12-07: the npm launcher prunes old versions (D1294, branch v021/tidy)
+
+From X8. `node --test packaging/npm/test/launcher.test.js`: `a start removes the cached versions older than the newest two` failed first; then `pass 11, fail 0`. A scratch cache of four versions after one start holds two; the Python SDK's `cached_binary` finds the newest; `pytest tests/test_launcher.py` `8 passed`.
+
+**Not done.** Not run on Windows (the tests that start a fake release are POSIX only). The TypeScript SDK's launcher tests were not run (no change to it).

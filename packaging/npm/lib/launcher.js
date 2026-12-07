@@ -131,6 +131,32 @@ async function ensureBinary({ env = process.env, platform = process.platform, ar
   return cached;
 }
 
+// A release ranks above its own prereleases, as the SDKs' launchers rank them.
+function rank(name) {
+  const found = /^(\d+)\.(\d+)\.(\d+)(-)?/.exec(name);
+  return found && [Number(found[1]), Number(found[2]), Number(found[3]), found[4] ? 0 : 1];
+}
+
+// Each release leaves about 40 MB. A version folder holding anything but target folders (a download in progress,
+// a file of someone else's in PHONEDRIVER_NPM_CACHE) is left alone, and so is one Windows will not delete.
+function prune(root, running) {
+  const targets = Object.values(TARGETS);
+  try {
+    fs.readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && rank(entry.name))
+      .filter((entry) => fs.readdirSync(path.join(root, entry.name)).every((name) => targets.includes(name)))
+      .map((entry) => [rank(entry.name), entry.name])
+      .sort(([a], [b]) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2] || b[3] - a[3])
+      .slice(2)
+      .filter(([, name]) => name !== running)
+      .forEach(([, name]) => {
+        try {
+          fs.rmSync(path.join(root, name), { recursive: true, force: true });
+        } catch {}
+      });
+  } catch {}
+}
+
 async function main(argv, opts = {}) {
   const env = opts.env || process.env;
   const log = opts.log || ((line) => process.stderr.write(`${line}\n`));
@@ -140,6 +166,7 @@ async function main(argv, opts = {}) {
     const forward = (sig) => () => child.kill(sig);
     const handlers = ["SIGINT", "SIGTERM", "SIGHUP"].map((sig) => [sig, forward(sig)]);
     for (const [sig, fn] of handlers) process.on(sig, fn);
+    child.on("spawn", () => prune(cacheRoot(env, opts.platform || process.platform), pkg.version));
     child.on("error", reject);
     child.on("exit", (code, signal) => {
       for (const [sig, fn] of handlers) process.off(sig, fn);

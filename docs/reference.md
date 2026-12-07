@@ -2188,7 +2188,7 @@ rm -rf ~/.phonedriver
 
 `~/.phonedriver` (or `PHONEDRIVER_HOME`) holds the socket, `daemon.log`, `traces/`, `tmp/`, the iOS `runner/` builds, `default-device` and `start-wifi` (what `start` remembers).
 
-`npx phonedriver` keeps each version it downloads and never deletes an old one. They are under `<cache>/<version>/` in `~/Library/Caches/phonedriver/npm` on macOS, `%LOCALAPPDATA%\phonedriver\npm` on Windows, and `$XDG_CACHE_HOME/phonedriver/npm` (`~/.cache/phonedriver/npm`) elsewhere; `PHONEDRIVER_NPM_CACHE` moves it. Delete the folder, or the versions you do not use.
+`npx phonedriver` keeps the versions it downloads: each start deletes the ones older than the newest two (never the one it runs). They are under `<cache>/<version>/` in `~/Library/Caches/phonedriver/npm` on macOS, `%LOCALAPPDATA%\phonedriver\npm` on Windows, and `$XDG_CACHE_HOME/phonedriver/npm` (`~/.cache/phonedriver/npm`) elsewhere; `PHONEDRIVER_NPM_CACHE` moves it. Delete the folder, or the versions you do not use.
 
 What phonedriver put on a device stays there until you remove it:
 
