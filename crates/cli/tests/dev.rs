@@ -158,23 +158,33 @@ struct Watching {
 }
 
 impl Watching {
-    /// The lines up to and including the first that holds `wanted`, and the ones that follow it within a moment.
+    /// The lines up to and including the first that holds `wanted`, and the ones printed with it. It waits for that
+    /// line or for `dev` to close its output, however long a round takes on a loaded machine; only five minutes with
+    /// no line at all counts as a hang.
     fn until(&self, wanted: &str) -> Vec<String> {
-        let started = Instant::now();
         let mut seen = Vec::new();
-        while started.elapsed() < Duration::from_secs(20) {
-            if let Ok(line) = self.lines.recv_timeout(Duration::from_millis(100)) {
-                let found = line.contains(wanted);
-                seen.push(line);
-                if found {
-                    while let Ok(more) = self.lines.recv_timeout(Duration::from_millis(400)) {
-                        seen.push(more);
+        loop {
+            match self.lines.recv_timeout(Duration::from_secs(300)) {
+                Ok(line) => {
+                    let found = line.contains(wanted);
+                    seen.push(line);
+                    if found {
+                        while let Ok(more) = self.lines.recv_timeout(Duration::from_millis(400)) {
+                            seen.push(more);
+                        }
+                        return seen;
                     }
-                    return seen;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!("`dev` closed its output before a line with {wanted:?}: {seen:#?}")
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    panic!(
+                        "`dev` printed nothing for 5 minutes and no line with {wanted:?}: {seen:#?}"
+                    )
                 }
             }
         }
-        panic!("no line with {wanted:?} in 20 s: {seen:#?}");
     }
 }
 

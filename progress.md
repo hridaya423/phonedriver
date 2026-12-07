@@ -10905,3 +10905,35 @@ A default server's `tools/list` printed 20 tools on the mini, `files` not among 
 Found while building `init --remove`. Red on the mini (`--test all -- init::`, `31 passed; 6 failed`): the link replaced, `left: 420 right: 384`, a UTF-16 config written over, and `--remove` through a link refused by the scratch guard. Green: `38 passed; 0 failed` (with `cli::`, 85 passed before the `start` case was added); `cargo clippy --locked --workspace --all-targets -- -D warnings` clean.
 
 **Not done.** Not built or run on Windows. The whole `phonedriver` suite was not run again.
+
+## 2026-12-07: two daemons on one leftover socket leave one serving (D1283, branch v021/loose)
+
+From audit L6. Reproduced on the Mac mini before the change, tests written first: `cargo test --locked -p phonedriver --lib -- daemon::socket::tests::of_two` failed `round 14: No such file or directory (os error 2)` (left `NotFound`, right `AddrInUse`); `cargo test --locked -p phonedriver --test all -- cli::two_daemons` failed `round 0: error: cannot listen on …/run/daemon.sock: Address already in use (os error 48)`. After the lock: `daemon::socket` `5 passed; 0 failed`; `cli::two_daemons cli::a_socket` `2 passed; 0 failed` (20 rounds each, two real `phonedriver daemon` processes in the CLI test).
+
+**Not done.** Windows was read, not run: the first pipe instance is exclusive (`FILE_FLAG_FIRST_PIPE_INSTANCE` in interprocess 2.4.10) and a pipe leaves no file, so no change there. The gap between an exiting daemon closing its listener and `interprocess` removing the file is not locked (D1283, Costs).
+
+## 2026-12-07: a released device's video ring lets its video go (D1284, branch v021/loose)
+
+From audit L8, the half D1259 left. Measured first on the Mac mini (a throwaway `--ignored` test, not committed: 20 fake devices, each taken, sent 30 one-megabyte units and released; live bytes from `heap`): 0.6 MB at the start, 32.2 MB at 1 device idle, 158.5 MB at 5, 632.0 MB at 20 (`1024KB[600]`). Non-video state per device about 140 KB, so the actors stay. Red: `cargo test --locked -p phonedriver --lib -- daemon::why::tests::a_span` failed `left: 30000, right: 10000`. Green: `daemon::why` `10 passed; 0 failed`; `--test all -- why bug` `47 passed; 0 failed`; the measurement 31 s after the last release: `All zones: 5887 nodes (212518224 bytes)`, `1024KB[200]`.
+
+**Not done.** RSS on macOS does not fall (the allocator keeps the freed blocks for reuse). Not measured on an emulator's real stream.
+
+## 2026-12-07: a command line that shares `default` with another process is told once (D1285, branch v021/loose)
+
+From audit L4, the smallest step the brief asked for. Red (Mac mini): `cargo test --locked -p phonedriver --test all -- cli::a_command_line_that_shares` failed at the `told` assertion (empty stderr). Green: `cli::` `50 passed; 0 failed` (with the SKILL.md byte cap test: 3,736 of 3,800), `--lib -- client` `14 passed; 0 failed`; `node --test packaging/test/plugin.test.js` passes on the MacBook (the plugin's SKILL.md is the root one).
+
+**Not done.** Two agents whose commands never overlap are not told (D1285, Costs). No change to how sessions work.
+
+## 2026-12-07: three tests wait for their event, not a clock or a fixed port (D1286, branch v021/loose)
+
+Reds (Mac mini): with a temporary `sleep 25` in the last round's build script, `dev::dev_with_a_build_command…` failed `no line with "replayed checkout" in 20 s: []` on the old wait and passed on the new; with 5580 and 5582 held by a Python listener, `android_forks::fork_with_stop…` (2 tests) failed `Os { code: 48, kind: AddrInUse }`. The old `client::late_tests::a_pid_with_no_process…` passed 20 of 20 at load 24 to 34 (not reproduced; its sibling `a_stopped_process…` also 20 of 20). Greens: each of the four 20 of 20 under a looping `cargo build -p phonedriver-core` and six `yes` (load 12 to 24); `android_forks::` `7 passed; 0 failed` with 5580 and 5582 held.
+
+**Not done.** The Windows run of these tests (the orchestrator's gate). No changelog line: nothing a user sees changed.
+
+## 2026-12-07: `Shell.java` timeout left alone (branch v021/loose)
+
+The note at the end of the audit's third pass (`Shell.run()` polls `exitValue()` every 2 ms and calls `destroy()` without `destroyForcibly()`). Not reproduced and not changed: the brief allowed the `sh -c "sleep 60 & wait"` run through the agent jar only with an emulator free and win-pc quiet, and at 09:40 UTC win-pc ran 31 compiler processes of another project at 100 % CPU.
+
+## 2026-12-07: the fork tests' fake emulator exits with its folder (branch v021/loose)
+
+Found while cleaning up after D1286: the fake `emulator` script waited for a `stop` file that `Stops` writes just before the test's temporary folder is deleted, so it never saw it and looped every 50 ms for good. On the Mac mini, 69 such loops from this tree's runs, and 10 each from `base` and `tidy` (left alone: not this tree's). It now also exits when its folder is gone. `android_forks::` `7 passed; 0 failed`, and `pgrep` finds 0 loops of this tree after the run (69 stopped by pid before it).

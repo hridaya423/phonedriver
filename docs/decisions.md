@@ -12329,6 +12329,54 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 
 **Reopen if.** A pass runs with these settings: its numbers replace the estimate.
 
+## D1283. A daemon checks for a leftover socket and binds under a lock (2026-12-07, amends D105)
+
+**Problem.** Two daemons that start at once on a socket file left by a dead daemon both found the file, both failed to connect, and both went on to remove it and bind (audit L6). Three outcomes followed, depending on timing: one removed the file the other had just bound and both served, the second to know only of its own; the loser's `remove_file` found nothing and it exited with `No such file or directory (os error 2)`; or the loser found no file, bound after the winner and exited with `Address already in use (os error 48)`. The last two do not say a daemon is running.
+
+**Measured.** On the Mac mini, before the change: `daemon::socket::tests::of_two_daemons_that_start_on_one_leftover_socket_one_listens_and_the_other_is_told` (two threads at a barrier, 20 rounds) failed in round 14 with `No such file or directory (os error 2)`; `cli::two_daemons_started_at_once_on_a_leftover_socket_leave_one_serving_and_one_that_says_why` (two `phonedriver daemon` processes on one `PHONEDRIVER_HOME`, 20 rounds) failed in round 0 with `cannot listen on …/run/daemon.sock: Address already in use (os error 48)`. After: both pass, 20 of 20 rounds each.
+
+**Choice.** On Unix, `socket::listen` takes an exclusive lock on `daemon.lock` beside the socket (`File::lock`, an `flock`), then checks for a listener with a plain connect, removes a dead file and binds, and lets the lock go once the socket listens. A second daemon that waited on the lock finds the first listening and exits with `a phonedriver daemon is already listening`. Windows is unchanged: the pipe is made with `FILE_FLAG_FIRST_PIPE_INSTANCE` (interprocess 2.4), so a second daemon's create fails while the first holds it, and a pipe leaves no file when its daemon dies, so there is nothing stale to remove.
+
+**Costs.** A file `daemon.lock` stays in the socket's folder. The lock is held only across a connect to a local socket and a bind; a daemon that waits for it waits that long. A daemon that exits closes its listener before `interprocess` removes the file, so a daemon that starts in that gap and binds can lose its fresh file to the old one's removal; no failure of this kind has been seen, and the lock is not held there.
+
+**Reopen if.** A daemon runs with no socket file while another serves, or a daemon start waits on `daemon.lock`.
+
+## D1284. A device's video ring keeps only its last keyframe group once its stream has been gone 30 s (2026-12-07, amends D218, D1259)
+
+**Problem.** The ring that `phonedriver bug` reads (D218) trims its video only when a new unit arrives. A device whose lease ended or that was released sends none, so the last 30 to 40 s of its video stayed in memory for as long as the daemon ran (audit L8, the half D1259 left).
+
+**Measured.** On the Mac mini with the fake device, each of 20 devices taken, sent 30 one-megabyte units (the 8 Mbit/s cap for 30 s, a keyframe every ten) and released, one after another; live bytes from `heap`: 0.6 MB at the start, 32.2 MB with 1 device idle, 158.5 MB with 5, 632.0 MB with 20, and 600 of the one-megabyte units still allocated. Without the video, a device's actor and its ring held about 140 KB, so idle actors are not worth releasing and are left alone. After the change, 31 s after the last release: 212.5 MB, 200 units, the last group of each device. `ps` resident size and the physical footprint do not fall with it on macOS (610 MB both times): the allocator keeps freed large blocks for the process, and the next device's video reuses them. Test: `daemon::why::tests::a_span_after_its_device_goes_a_ring_keeps_only_the_group_of_the_last_picture` failed before (`left: 30000, right: 10000`) and passes after.
+
+**Choice.** When the actor's device goes away, `keep_video` waits one span (30 s) and then drops every unit before the last keyframe. From that moment `export` would show exactly that group anyway, since every unit is older than the span, so a bug report made at any later time is the same. The calls' words and screens are untouched (they age out on their own 10-minute clock at the next `why`).
+
+**Costs.** The last group stays: up to 10 s of video, 10 MB at the cap, per device the daemon has seen, so the final picture of a bug report made later is kept. A daemon that has seen many devices keeps that much for each.
+
+**Reopen if.** A long-running daemon's live memory grows with the number of devices it has seen past about 10 MB each.
+
+## D1285. A command line that shares the session `default` with another process is told once (2026-12-07, amends D52)
+
+**Problem.** Every command line that does not set `PHONEDRIVER_SESSION` is the session `default`, so two agents that drive phonedriver through a shell share one lease, one set of refs and one diff baseline: no `device_busy`, and one agent's `snapshot` changes what the other's next reply calls changed. Nothing told either (audit L4).
+
+**Measured.** `cli::a_command_line_that_shares_the_default_session_with_another_process_is_told_once` (a fake daemon; a connection that greets as `cli` on `default` with another pid stays open while `phonedriver snapshot` runs) failed before the change: the command's stderr was empty. After, on the Mac mini, it passes: a command alone is told nothing, the one that overlaps another process is told, and the next is not.
+
+**Choice.** `hello` carries the client's pid. The daemon counts the open connections of `cli` clients on `default` by pid; a `hello` that arrives while another pid has one open gets `note` in its result, once a daemon, and the CLI prints `note: another process is using the session `default` too, so the two share one device lease, one set of refs and one baseline; give each agent its own with PHONEDRIVER_SESSION=<name>` on stderr. A second connection of the same process (`Client::beside`) is not another process. `SKILL.md`, which `init --skill` writes, says that two agents on one machine each set their own `PHONEDRIVER_SESSION=<name>` (75 bytes; the file is 3,736 of its 3,800). How sessions work is unchanged.
+
+**Costs.** Only overlapping commands are seen: two agents whose commands never run at the same moment are not told, and one agent that runs a command in the background beside another is told once without cause. The note is said once a daemon, to the client that arrived second.
+
+**Reopen if.** Agents that share `default` still report stale refs or wrong diffs without having been told.
+
+## D1286. Three tests wait for the event they mean, not a clock or a fixed port (2026-12-07)
+
+**Problem.** Three tests failed once under load on 7 December and passed alone. `dev::dev_with_a_build_command_builds_on_each_change_and_prints_a_failed_build` gave up when a round's line took more than 20 s; `client::late_tests::a_pid_with_no_process_has_exited_and_one_owned_by_another_user_has_not` asserted that a check took under 500 ms of wall time; two `android_forks` tests bound the console ports 5580 and 5582, which another test run on the same computer may hold.
+
+**Measured.** On the Mac mini. With a build that takes 25 s in its last round, the old `dev` wait failed `no line with "replayed checkout" in 20 s: []`, the new one passed. With 5580 and 5582 held by another process, both fork tests failed `AddrInUse` at the bind; after, all 7 `android_forks::` tests pass with both ports held. The old client test passed 20 of 20 at a load of 24 to 34 and was not seen to fail here; it fails only when the test's thread is starved for half a second, as on CI's 48 threads on 3 cores. After the change, 20 runs of each of the four tests under load (a `cargo build` of `phonedriver-core` in a loop and six `yes` processes, load 12 to 24): 20 passed, 0 failed, each.
+
+**Choice.** `dev`'s `until` waits for the line or for `dev` to close its output; five minutes with no line at all is a hang and fails. The client test runs on a paused clock and asserts that no time passed, which is what "at once" means: one poll of `wait_until_exited` would move the paused clock by 20 ms. The fork tests' console listens on a port the system picks, and the emulator it stands for is `emulator-<that port>` (the console port is read from the serial, `console.rs`).
+
+**Costs.** A `dev` that hangs is found after five minutes instead of 20 s.
+
+**Reopen if.** One of these fails again under load.
+
 ## D1290. Three opaque entries in the tool list say what they do, at no added size (2026-12-07, amends D986 and D1187)
 
 **Problem.** `snapshot.source` reached a model as a bare boolean, `launch.keep` read only `For the session.`, and `checkpoint`'s description opened with a parameter rather than a purpose. The audit's fourth item, `expect` sent twice, was already gone: D1191 left `batch.expect` as `As on `launch`.`.

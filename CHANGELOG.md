@@ -36,6 +36,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **The `set` example in the skill is one the tool takes** (D1271): `SKILL.md` showed `{"field":...}` where the tool requires `{"fields":[{...}]}`, so a model that copied it got a refusal and lost a turn. A test now parses every JSON example in the skill.
 - **The skill says nothing the server already says** (D1272): `SKILL.md` drops from 4,638 to 3,661 bytes; the rules for reading the screen, the user's part and the command line stay, and its byte cap in the tests falls from 4,800 to 3,800. The plugin's README gains the Cursor install steps.
 - **The tool list says what `source`, `keep` and `checkpoint` do** (D1290): `snapshot`'s `source` had no words, `launch`'s `keep` said `For the session.` and `checkpoint` opened with a parameter. The list is the same size.
+- **A command line that shares the session `default` with another process is told once** (D1285): two agents that use the CLI without `PHONEDRIVER_SESSION` share one lease, one set of refs and one baseline. The second, while the first has a command running, gets one `note:` on stderr naming `PHONEDRIVER_SESSION=<name>`; `SKILL.md` says to set it when two agents share a machine.
 
 ### Speed
 
@@ -78,6 +79,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **A lane's host that reconnects no longer adds a thread to the Android agent** (D1266): each reconnect to a hidden lane started one more monitor, which polled the display every 100 ms and sent each event once more.
 - **An agent of another version says so** (D1267): it closed the connection before its answer was written in 39 of 40 tries, so the host saw the connection drop instead of `agent is version …, host is …`.
 - **A verification skill's break that hangs is stopped** (D1292): after 30 minutes the test run's own processes are stopped, and a break counts as caught only if a test had already failed.
+- **Two daemons that start at once on a dead daemon's socket leave one running and one that says so** (D1283): both used to remove the leftover file, so one could delete the other's fresh socket, or exit with `No such file or directory` or `Address already in use`. On macOS and Linux the check and the bind now run under a lock on `daemon.lock`, and the second exits with `a phonedriver daemon is already listening`.
+- **A device the daemon no longer holds lets its video go** (D1284): the last 30 s of video kept for `phonedriver bug` stayed in memory after a device was released, about 30 MB per device at the stream's cap. Thirty seconds after the device goes, only its last keyframe group stays, which is all a later bug report shows.
 
 ## 0.2.0
 
