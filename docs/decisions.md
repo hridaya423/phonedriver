@@ -12132,3 +12132,13 @@ In the first sitting the tap after the cancelled shell took 8.3 s; its trace put
 **Costs.** A folder emptied by a pass could have been about to be written to by a call that made it a moment before; the folder is older than 24 hours in every case except the one this pass emptied, and a failed write there is a plain error of that call. Each device's `why` ring and the actors are still never released while the daemon lives (the audit's second half of L8): not built, the estimate was up to 64 MB per distinct device.
 
 **Reopen if.** A daemon that ran for days holds `tmp` or `traces` files past their limits.
+
+## D1260. MCP `launch` does not take `source` while Compose lines are off (2026-12-06, amends D864, D865)
+
+**Problem.** The audit (V6) found that `LaunchArgs` in `mcp.rs` sets `source: false`, so an MCP agent cannot start a Compose app with its reader as `phonedriver launch --source` does.
+
+**What was found.** On this release `launch --source` is refused: `launch_sourced` in `crates/android/src/device.rs` answers `Compose source lines are not in this release, so `launch <app> --source` has nothing to start; launch it without `--source`` (D910), and `reference.md` says so. An MCP argument that reaches that verb could only carry the same refusal, at the cost of a hidden argument, a `LaunchArgs` field, its SDK entry and a test, so the finding's premise (that the CLI route works) does not hold.
+
+**Choice.** Not built. `source` is added to `LaunchArgs` (hidden in `lean.rs`, as `vars` is) in the change that switches Compose lines on again.
+
+**Reopen if.** `native::COMPOSE_LINES` is set.

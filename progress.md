@@ -10618,3 +10618,7 @@ From L9. Held by the code: `actor.rs` filtered the expiry on `teaching` only. Te
 From L8. Held by the code (`daemon/mod.rs` pruned once, in `start`; `trace.rs` removed files only). Test written first (it did not compile without `prune_every`, so its red is a build error, not a quoted assertion); green on win-pc with the rest of `daemon::` (`605 passed; 0 failed`).
 
 **Not done.** The release of each device's `why` ring and of idle actors (the other half of L8). The Unix side (the symlink test) was not run on the mini.
+
+## 2026-12-06: MCP `launch` and `source` not built (D1260, branch v021/wording)
+
+From V6, last part. Not reproduced as a gap: `phonedriver launch --source` is refused in this release (`device.rs` `launch_sourced`, `COMPOSE_LINES` off), so the MCP `launch` has nothing to reach. No code, no test; the reasoning is in D1260.
