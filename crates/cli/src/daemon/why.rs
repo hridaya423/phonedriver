@@ -174,6 +174,16 @@ impl Ring {
         k.trim(now);
     }
 
+    /// The stream stopped a span ago, so `export` would show only the group of the last keyframe from now on: the
+    /// rest is let go, since no new unit will come to push it out (decision D1284).
+    fn stopped(&self) {
+        let mut k = self.kept();
+        let last = k.units.iter().rposition(|(_, u)| u.keyframe).unwrap_or(0);
+        for _ in 0..last {
+            k.drop_front();
+        }
+    }
+
     pub fn video_bytes(&self) -> usize {
         self.kept().bytes
     }
@@ -363,8 +373,18 @@ pub async fn keep_video(ring: Arc<Ring>, mut held: watch::Receiver<Held>) {
     loop {
         let device = held.borrow().device.clone();
         let Some(device) = device else {
-            if held.changed().await.is_err() {
-                return;
+            let until = tokio::time::Instant::now() + SPAN;
+            let mut aged = false;
+            while held.borrow().device.is_none() {
+                tokio::select! {
+                    changed = held.changed() => if changed.is_err() {
+                        return;
+                    },
+                    () = tokio::time::sleep_until(until), if !aged => {
+                        ring.stopped();
+                        aged = true;
+                    }
+                }
             }
             continue;
         };
@@ -750,6 +770,41 @@ mod tests {
         );
         assert!(k.units[0].1.keyframe);
         assert_eq!(k.bytes, 30);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_span_after_its_device_goes_a_ring_keeps_only_the_group_of_the_last_picture() {
+        let fake = Arc::new(phonedriver_core::testing::FakeDevice::new(vec![]).streaming());
+        let ring = Arc::new(Ring::default());
+        let (held, seen) = watch::channel(Held {
+            device: Some(fake.clone() as Arc<dyn phonedriver_core::device::Device>),
+            ..Held::default()
+        });
+        tokio::spawn(keep_video(ring.clone(), seen));
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        for k in 0..30 {
+            fake.send_video(VideoUnit {
+                pts_us: k * 1_000_000,
+                config: false,
+                keyframe: k % 10 == 0,
+                data: vec![7; 1000],
+            });
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert_eq!(ring.video_bytes(), 30_000);
+        held.send_replace(Held::default());
+        for _ in 0..5 {
+            tokio::time::sleep(SPAN / 6).await;
+            held.send_replace(Held::default());
+        }
+        assert_eq!(
+            ring.video_bytes(),
+            30_000,
+            "a bug report within the span still has it"
+        );
+        tokio::time::sleep(SPAN / 6 + Duration::from_secs(1)).await;
+        assert_eq!(ring.video_bytes(), 10_000);
+        assert!(ring.kept().units[0].1.keyframe);
     }
 
     #[test]

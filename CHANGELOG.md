@@ -56,6 +56,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **The live page says why it cannot reach the daemon** (D1250): a daemon of another version is named with its version and the command that ends it, where the page said `The daemon stopped` for any failure to connect.
 - **A "Remove phonedriver" section in the reference** (D1251): where `init` and `start` wrote, where the launcher keeps downloaded binaries, what stays on a phone, and the command that removes each. `CONTRIBUTING.md` says that a build without the NDK has no Compose reader.
 - **Two daemons that start at once on a dead daemon's socket leave one running and one that says so** (D1283): both used to remove the leftover file, so one could delete the other's fresh socket, or exit with `No such file or directory` or `Address already in use`. On macOS and Linux the check and the bind now run under a lock on `daemon.lock`, and the second exits with `a phonedriver daemon is already listening`.
+- **A device the daemon no longer holds lets its video go** (D1284): the last 30 s of video kept for `phonedriver bug` stayed in memory after a device was released, about 30 MB per device at the stream's cap. Thirty seconds after the device goes, only its last keyframe group stays, which is all a later bug report shows.
 
 ## 0.2.0
 

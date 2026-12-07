@@ -12341,3 +12341,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 
 **Reopen if.** A daemon runs with no socket file while another serves, or a daemon start waits on `daemon.lock`.
 
+## D1284. A device's video ring keeps only its last keyframe group once its stream has been gone 30 s (2026-12-07, amends D218, D1259)
+
+**Problem.** The ring that `phonedriver bug` reads (D218) trims its video only when a new unit arrives. A device whose lease ended or that was released sends none, so the last 30 to 40 s of its video stayed in memory for as long as the daemon ran (audit L8, the half D1259 left).
+
+**Measured.** On the Mac mini with the fake device, each of 20 devices taken, sent 30 one-megabyte units (the 8 Mbit/s cap for 30 s, a keyframe every ten) and released, one after another; live bytes from `heap`: 0.6 MB at the start, 32.2 MB with 1 device idle, 158.5 MB with 5, 632.0 MB with 20, and 600 of the one-megabyte units still allocated. Without the video, a device's actor and its ring held about 140 KB, so idle actors are not worth releasing and are left alone. After the change, 31 s after the last release: 212.5 MB, 200 units, the last group of each device. `ps` resident size and the physical footprint do not fall with it on macOS (610 MB both times): the allocator keeps freed large blocks for the process, and the next device's video reuses them. Test: `daemon::why::tests::a_span_after_its_device_goes_a_ring_keeps_only_the_group_of_the_last_picture` failed before (`left: 30000, right: 10000`) and passes after.
+
+**Choice.** When the actor's device goes away, `keep_video` waits one span (30 s) and then drops every unit before the last keyframe. From that moment `export` would show exactly that group anyway, since every unit is older than the span, so a bug report made at any later time is the same. The calls' words and screens are untouched (they age out on their own 10-minute clock at the next `why`).
+
+**Costs.** The last group stays: up to 10 s of video, 10 MB at the cap, per device the daemon has seen, so the final picture of a bug report made later is kept. A daemon that has seen many devices keeps that much for each.
+
+**Reopen if.** A long-running daemon's live memory grows with the number of devices it has seen past about 10 MB each.
+

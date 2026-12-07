@@ -10855,3 +10855,9 @@ The tests at the tip against the sources of `0b4bda2e` for the files tasks 2 to 
 From audit L6. Reproduced on the Mac mini before the change, tests written first: `cargo test --locked -p phonedriver --lib -- daemon::socket::tests::of_two` failed `round 14: No such file or directory (os error 2)` (left `NotFound`, right `AddrInUse`); `cargo test --locked -p phonedriver --test all -- cli::two_daemons` failed `round 0: error: cannot listen on …/run/daemon.sock: Address already in use (os error 48)`. After the lock: `daemon::socket` `5 passed; 0 failed`; `cli::two_daemons cli::a_socket` `2 passed; 0 failed` (20 rounds each, two real `phonedriver daemon` processes in the CLI test).
 
 **Not done.** Windows was read, not run: the first pipe instance is exclusive (`FILE_FLAG_FIRST_PIPE_INSTANCE` in interprocess 2.4.10) and a pipe leaves no file, so no change there. The gap between an exiting daemon closing its listener and `interprocess` removing the file is not locked (D1283, Costs).
+
+## 2026-12-07: a released device's video ring lets its video go (D1284, branch v021/loose)
+
+From audit L8, the half D1259 left. Measured first on the Mac mini (a throwaway `--ignored` test, not committed: 20 fake devices, each taken, sent 30 one-megabyte units and released; live bytes from `heap`): 0.6 MB at the start, 32.2 MB at 1 device idle, 158.5 MB at 5, 632.0 MB at 20 (`1024KB[600]`). Non-video state per device about 140 KB, so the actors stay. Red: `cargo test --locked -p phonedriver --lib -- daemon::why::tests::a_span` failed `left: 30000, right: 10000`. Green: `daemon::why` `10 passed; 0 failed`; `--test all -- why bug` `47 passed; 0 failed`; the measurement 31 s after the last release: `All zones: 5887 nodes (212518224 bytes)`, `1024KB[200]`.
+
+**Not done.** RSS on macOS does not fall (the allocator keeps the freed blocks for reuse). Not measured on an emulator's real stream.
