@@ -11917,3 +11917,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** The lettering needs JavaScript and a second request: with scripts off, or if the request fails, the footer shows its text without the lettering (it is `aria-hidden` decoration). The mark appears one request after the page, below the fold, with its box already reserved. Vercel serves the file with `must-revalidate`, so each page after the first costs a 304.
 
 **Reopen if.** A visitor can scroll to the footer before the file arrives on a slow connection, or the no-script footer is wanted with the lettering.
+## D1247. `doctor` does the touch walk only on a Simulator that is on the home screen or was named (2026-12-06, amends D246, D101)
+
+**Problem.** The `touch` check presses Home, swipes down, presses Home and relaunches the app that was in front, on every booted Simulator no session holds. `init` runs `doctor` at its end, so `npx -y phonedriver init` did this to a Simulator a person had open on a half-filled form. Reproduced with the fake device behind a daemon (`tests/doctor_touch.rs`): a Simulator with `com.example` in front and nothing named got `not checked: home did not bring up the home screen`, which is the walk's own result, so the Home press had gone out.
+
+**Choice.** Before the walk, `touch_on` reads the front app, which is a snapshot and sends no input. With `--device` naming nothing and an app other than the home screen in front, the line is a warning, `not checked: <app> is in front and the Simulator was not named, so doctor left it alone`, with `phonedriver doctor --device <id>` as the fix. A named Simulator is walked as before. D101's scope check (a session that holds the device) and the fix of `35c5a45` (doctor honours `--device`) are untouched.
+
+**Measured.** Red: the unnamed case got the walk's line. Green on win-pc with the fake device: no gesture, key, button or launch reaches the device unnamed; the named case sends input. Not run on a real Simulator: the fake proves what is sent, not how Simulator draws it.
+
+**Costs.** A plain `doctor` no longer proves that touches reach a Simulator that has an app open; it says so and names the command. A Simulator on the home screen is still walked.
+
+**Reopen if.** A person reports a dead-touch Simulator that `doctor` passed over because an app was in front.
+

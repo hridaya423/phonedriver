@@ -10540,3 +10540,11 @@ From the second-pass finding U4. `site/` on a production build, before and after
 - `npm run check` now fails when a page inlines `<g id="fm">` again or the file is missing: `problems 0`.
 
 **Not done.** A first screenshot run of the new build showed no lettering on the footer; 48 later loads over four pages in both motion settings (`stress.py`) and a repeat run all showed it, and I could not reproduce the empty one.
+
+## 2026-12-06: doctor leaves a Simulator alone that has an app in front (D1247, branch v021/polish)
+
+From X10. Reproduced: `crates/cli/tests/doctor_touch.rs` runs `doctor::touch_on` against a real daemon with a fake device that shows `com.example` in front. Before the change, `cargo test --locked -p phonedriver --test all -- doctor_touch` on win-pc failed with `touch sim:ABCD ... not checked: home did not bring up the home screen (com.example stayed in front)`, which is the walk's own line, so Home had been pressed. After: both tests pass, the unnamed one with `not checked: com.example is in front and the Simulator was not named, so doctor left it alone` and no gesture, key, button or launch on the fake; the named one sends input as before.
+
+- `touch_on` reads the front app first (a snapshot, no input); `touch_arrives` and the `ios()` call site pass whether `--device` was given.
+
+**Not done.** Not run on a real Simulator (the fake shows what is sent, not what a Simulator does with it). The `touch` line stays a warning, so `init` still exits 0.

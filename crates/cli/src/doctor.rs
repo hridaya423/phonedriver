@@ -573,7 +573,7 @@ pub async fn ios(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Check> {
     for s in probed {
         checks.push(simio_reads(home, &s.udid).await);
         checks.push(runner_answers(&format!("sim:{}", s.udid)).await);
-        checks.push(touch_arrives(&format!("sim:{}", s.udid)).await);
+        checks.push(touch_arrives(&format!("sim:{}", s.udid), only.is_some()).await);
     }
     checks.extend(left_alone(
         "runner",
@@ -1092,15 +1092,45 @@ struct Walk {
 
 /// Whether a touch reaches the Simulator (decision D246): from the home screen a swipe down opens Spotlight, which
 /// a Simulator always offers. The app that was in front is brought back after.
-async fn touch_arrives(id: &str) -> Check {
-    let name = format!("touch {id}");
+async fn touch_arrives(id: &str, named: bool) -> Check {
     let mut client = match Client::connect("doctor".into()).await {
         Ok(c) => c,
-        Err(e) => return cannot_reach_daemon(name, &e),
+        Err(e) => return cannot_reach_daemon(format!("touch {id}"), &e),
     };
-    let walked = walk_home_and_back(&mut client, id).await;
+    let check = touch_on(&mut client, id, named).await;
     let _ = client.call("release", json!({"device": id})).await;
-    match walked {
+    check
+}
+
+pub async fn touch_on(client: &mut Client, id: &str, named: bool) -> Check {
+    let name = format!("touch {id}");
+    if !named {
+        match in_front(client, id).await {
+            Ok(front) if front != SPRINGBOARD => {
+                return Check::bad(
+                    Status::Warn,
+                    name,
+                    format!(
+                        "not checked: {} is in front and the Simulator was not named, so doctor left it alone",
+                        called(&front)
+                    ),
+                    format!(
+                        "`phonedriver doctor --device {id}` checks it: it presses Home, swipes down and brings the app back."
+                    ),
+                );
+            }
+            Ok(_) => {}
+            Err(e) => {
+                return Check::bad(
+                    Status::Fail,
+                    name,
+                    e.message(),
+                    fix_for(&e, &boot_again(id)),
+                );
+            }
+        }
+    }
+    match walk_home_and_back(client, id).await {
         Ok(walk) => touched(id, &walk),
         Err(e) => Check::bad(
             Status::Fail,
@@ -1135,6 +1165,14 @@ async fn walk_home_and_back(client: &mut Client, id: &str) -> Result<Walk, Failu
         act_on(client, id, json!({"kind": "press", "key": "home"})).await?;
         back = in_front(client, id).await?;
     }
+fn called(app: &str) -> String {
+    match app {
+        SPRINGBOARD => "the home screen".to_string(),
+        "" => "no app".to_string(),
+        app => app.to_string(),
+    }
+}
+
     if front != SPRINGBOARD && back == SPRINGBOARD {
         act_on(client, id, json!({"kind": "launch", "app": front})).await?;
         back = in_front(client, id).await?;
@@ -1171,11 +1209,6 @@ fn boot_again(id: &str) -> String {
 
 fn touched(id: &str, walk: &Walk) -> Check {
     let name = format!("touch {id}");
-    let called = |app: &str| match app {
-        SPRINGBOARD => "the home screen".to_string(),
-        "" => "no app".to_string(),
-        app => app.to_string(),
-    };
     if walk.home != SPRINGBOARD {
         return Check::bad(
             Status::Warn,
