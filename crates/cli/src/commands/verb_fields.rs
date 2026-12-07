@@ -872,6 +872,9 @@ pub(crate) struct InitVerb {
     /// Also put the skill (what `phonedriver skill` prints) where each agent found reads a person's own skills.
     #[arg(long)]
     pub(crate) skill: bool,
+    /// Take out what `init` and `start` put in each agent: the server entry, and the skill if its text is this version's. Anything else is left and named.
+    #[arg(long, conflicts_with_all = ["skill", "register_only"])]
+    pub(crate) remove: bool,
 }
 
 #[derive(Args, Clone)]

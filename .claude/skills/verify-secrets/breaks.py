@@ -1,5 +1,8 @@
 import os, subprocess, sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import limit
+
 OUT = "target/verify-secrets"
 BREAKS = {
     "B1-replies-are-not-masked": ("crates/cli/src/daemon/mod.rs", "        secrets::hide(&mut result, &secrets);\n", ""),
@@ -34,13 +37,14 @@ old, new = (t.encode().replace(b"\n", b"\r\n" if b"\r\n" in src else b"\n") for 
 assert src.count(old) == 1, (name, src.count(old))
 os.makedirs(OUT, exist_ok=True)
 open(path, "wb").write(src.replace(old, new))
+command = ["cargo", "test", "--locked", "-p", "phonedriver", "--test", "all", "secret_property::"]
 try:
-    r = subprocess.run(["cargo", "test", "--locked", "-p", "phonedriver", "--test", "all", "secret_property::"], capture_output=True, text=True)
-    out = r.stdout + r.stderr
+    subprocess.run(command + ["--no-run"], capture_output=True)
+    code, out = limit.run(command, f"{OUT}/break-{name}.txt")
 finally:
     open(path, "wb").write(src)
-open(f"{OUT}/break-{name}.txt", "w").write(out)
-print(name, "EXIT", r.returncode)
+status = limit.report(name, code, out)
 for line in out.splitlines():
     if line.startswith(("test ", "step ", "the ", "F")) or "error[" in line or "error:" in line:
         print("   ", line[:300])
+sys.exit(status)

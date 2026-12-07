@@ -117,6 +117,51 @@ def test_login(phone):
 
 `pytest --phonedriver-device android:emulator-5554 --phonedriver-bin ./phonedriver`, or set `PHONEDRIVER_DEVICE` and `PHONEDRIVER_BIN`. Override the `phonedriver_options` fixture to pass others. In this repository add `pytest_plugins = ["phonedriver.pytest_plugin"]` to a `conftest.py`, as [examples/conftest.py](examples/conftest.py) does. Without pytest, `with with_phone("android:emulator-5554") as phone:` does the same for one block.
 
+### One device for each pytest-xdist worker
+
+Each worker is a process of its own, and the `phone` fixture connects and releases for each test, so a worker that is given its own device never meets another's. In `conftest.py`:
+
+```python
+import os
+
+import pytest
+
+DEVICES = os.environ["DEVICES"].split()
+
+
+@pytest.fixture
+def phonedriver_options(phonedriver_options):
+    worker = int(os.environ.get("PYTEST_XDIST_WORKER", "gw0")[2:])
+    return {**phonedriver_options, "env": {"PHONEDRIVER_DEVICE": DEVICES[worker]}}
+```
+
+```sh
+DEVICES="android:emulator-5554 android:emulator-5556" pytest -n 2
+```
+
+Run no more workers than there are devices, and leave `--phonedriver-device` out: it would send every worker to one.
+
+In CI the simplest split is a job for each device. This GitHub Actions job is a sketch that has not been run:
+
+```yaml
+jobs:
+  device-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        tests: [tests/checkout, tests/profile]
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - run: pip install pytest "git+https://github.com/hridaya423/phonedriver#subdirectory=packaging/sdk-py"
+      - run: npx -y phonedriver --version
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: pytest ${{ matrix.tests }} --phonedriver-device android:emulator-5554
+```
+
 ## Kept in step with phonedriver
 
 The calls are generated from [`packaging/sdk/verbs.json`](../sdk/verbs.json) by `node packaging/sdk/generate.mjs` (`--check` fails when the committed code is stale), and a server test fails when a tool or an argument in that file is renamed or removed, or when the server gains one the file does not list. The TypeScript SDK is generated from the same file.

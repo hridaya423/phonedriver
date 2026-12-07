@@ -730,12 +730,12 @@ async fn the_tool_list_every_turn_re_reads_fits_a_budget_and_hides_what_agents_n
         })
         .sum();
     assert!(
-        total <= 6_760,
-        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; 8,331 with 0.2.0's `unlabeled`, standing orders, `checkpoint`, `wait`'s `human` and `set`, 7,327 after the cuts of D195, 7,406 with `devices`' `resume` and `autonomous`, D255, and 7,391 with those two hidden and `snapshot`'s words back, D1010; 7,383 with D1166's directions, `set` and assert kinds in `batch`, and words cut elsewhere to pay for them; 6,636 with `files` listed only when a folder is set and the arguments each description names hidden; 6,747 with D1216's `set` `then` (95) and `tap`'s \"scrolls if off screen\" (21)); every turn re-reads it, so raise this only for a tool or argument worth its cost"
+        total <= 6_747,
+        "what a model reads of tools/list is {total} characters (6,371 in 0.1.7 and 7,383 before the cuts of decision D130; 6,877 with every tool since, `files` among them; 8,331 with 0.2.0's `unlabeled`, standing orders, `checkpoint`, `wait`'s `human` and `set`, 7,327 after the cuts of D195, 7,406 with `devices`' `resume` and `autonomous`, D255, and 7,391 with those two hidden and `snapshot`'s words back, D1010; 7,383 with D1166's directions, `set` and assert kinds in `batch`, and words cut elsewhere to pay for them; 6,636 with `files` listed only when a folder is set and the arguments each description names hidden; 6,747 with D1216's `set` `then` (95) and `tap`'s \"scrolls if off screen\" (21), and 6,747 still with D1290's three docs, paid for by words cut elsewhere); every turn re-reads it, so raise this only for a tool or argument worth its cost"
     );
     let full = serde_json::to_string(&tools).unwrap().len();
     assert!(
-        full <= 8_790,
+        full <= 8_776,
         "tools/list as sent is {full} characters (10,733 before `files` was listed only with a folder set; 9,930 with D1216; 8,776 with D1255, which leaves out the 1,199 characters of annotations that equal the protocol's defaults)"
     );
     for t in &tools {
@@ -761,6 +761,27 @@ async fn the_tool_list_every_turn_re_reads_fits_a_budget_and_hides_what_agents_n
         .call("snapshot", json!({"max_lines": 2, "interactive": true}))
         .await;
     assert_ne!(r.is_error, Some(true), "{:?}", texts(&r));
+}
+
+#[tokio::test]
+async fn an_argument_its_name_does_not_explain_has_words_and_checkpoint_opens_with_what_it_does() {
+    let rig = rig(vec![tree(&["One"])]).await;
+    let tools = rig.client.list_all_tools().await.unwrap();
+    let tool = |name: &str| tools.iter().find(|t| t.name == name).unwrap();
+    let doc = |name: &str, arg: &str| {
+        let schema = &tool(name).input_schema;
+        schema["properties"][arg]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert_eq!(doc("snapshot", "source"), "File and line of each element.");
+    assert_eq!(doc("launch", "keep"), "`expect` lasts the session.");
+    let words = tool("checkpoint")
+        .description
+        .as_deref()
+        .unwrap_or_default();
+    assert!(words.starts_with("Save and rewind"), "{words}");
 }
 
 /// Decision D130: the list was cut by a few hundred characters. What an agent needs to find each thing added since

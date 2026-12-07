@@ -493,9 +493,10 @@ struct SnapshotArgs {
     pixels: Option<bool>,
     audit: Option<bool>,
     find: Option<String>,
-    /// The web page as text (Chrome, debug web views).
+    /// Web page as text (Chrome, debug web views).
     page: Option<bool>,
     notifications: Option<bool>,
+    /// File and line of each element.
     #[serde(default, deserialize_with = "flag")]
     source: Option<bool>,
 }
@@ -579,9 +580,9 @@ struct TapArgs {
     count: Option<u32>,
     #[serde(default, deserialize_with = "num")]
     long: Option<u32>,
-    /// The picker this opens: `2026-12-18` or `19:45`.
+    /// Picker this opens: `2026-12-18` or `19:45`.
     select: Option<String>,
-    /// Texts to tap next, in order (a menu path); stops at the first missing.
+    /// Texts to tap next, in order (a menu path); stops at first missing.
     #[serde(default, deserialize_with = "texts")]
     then: Option<Vec<String>>,
     #[serde(default, deserialize_with = "flag")]
@@ -599,7 +600,7 @@ struct TapArgs {
 struct TypeArgs {
     device: Option<String>,
     text: String,
-    /// Default the focused field.
+    /// Default: focused field.
     #[serde(alias = "target")]
     into: Option<String>,
     /// `paste` (default; on a hidden display, `set` for an app's own field), `set` (Android: set the field's value) or `keys` (one key at a time, ASCII only on Android).
@@ -667,7 +668,7 @@ struct ScrollArgs {
     /// Give up after this many scrolls. Default 30.
     #[serde(default, deserialize_with = "num")]
     max: Option<u32>,
-    /// List every row passed, up to this many.
+    /// List rows passed, at most this many.
     #[serde(default, deserialize_with = "num")]
     collect: Option<u32>,
     #[serde(default, deserialize_with = "flag")]
@@ -705,10 +706,10 @@ struct LaunchArgs {
     restart: Option<bool>,
     path: Option<String>,
     vars: Option<std::collections::BTreeMap<String, String>>,
-    /// Interruptions to handle: `dismiss:"No thanks"`, `alerts:allow`, `alerts:deny`.
+    /// Popups: `dismiss:"No thanks"`, `alerts:allow`, `alerts:deny`.
     #[serde(default, deserialize_with = "texts")]
     expect: Option<Vec<String>>,
-    /// For the session.
+    /// `expect` lasts the session.
     #[serde(default, deserialize_with = "flag")]
     keep: Option<bool>,
 }
@@ -2200,14 +2201,21 @@ fn resumes(request: &CallToolRequestParams) -> bool {
         .is_some_and(|v| v == true || v.as_str().is_some_and(|t| t.eq_ignore_ascii_case("true")))
 }
 
-/// What did not happen when the person did not say yes: a guarded tap was not tapped, or a stopped agent stays stopped.
+/// What did not happen when the person did not say yes, in the words of what was asked. A tap's question always
+/// begins `Tap "`, so an app's label cannot pass for another kind.
 fn undone(asked: &str, ran: &[String]) -> &'static str {
     if asked.starts_with(RESUME_LABEL) {
         "the agent stays stopped"
-    } else if ran.is_empty() {
-        "nothing was tapped"
-    } else {
+    } else if asked.starts_with(crate::daemon::guard::FILE_LISTING) {
+        "nothing was listed"
+    } else if asked.starts_with("copy ") {
+        "nothing was copied"
+    } else if !ran.is_empty() {
         "the step it held was not run"
+    } else if asked.is_empty() {
+        "nothing was done"
+    } else {
+        "nothing was tapped"
     }
 }
 
@@ -2814,7 +2822,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "An app's last log lines and crash (Android; `app` default the one in front). `grep` keeps lines with these words.",
+        description = "An app's last log lines and crash (Android; `app` default: front app). `grep` filters lines.",
         annotations(title = "Read an app's logs", read_only_hint = true)
     )]
     async fn logs(&self, Parameters(a): Parameters<LogsArgs>) -> CallToolResult {
@@ -2831,7 +2839,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Run a saved steps file; stops at the first failure. `vars` {name: text} fills `{{name}}`. `save: true` writes this session's actions to it; as `paths/<app id>/<name>.steps` it is a `launch` path.",
+        description = "Run a saved steps file; stops at first failure. `vars` {name: text} fills `{{name}}`. `save: true` writes this session's actions to it; as `paths/<app id>/<name>.steps` it is a `launch` path.",
         annotations(title = "Replay saved steps")
     )]
     async fn replay(&self, Parameters(mut a): Parameters<ReplayArgs>) -> CallToolResult {
@@ -2970,7 +2978,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "`action` save `name` (a whole emulator, else `app`'s data, default the one in front), rewind to it, list, rm.",
+        description = "Save and rewind a whole emulator, else `app`'s data (default: front app): `action` save or rewind `name`, list, rm.",
         annotations(title = "Checkpoint", open_world_hint = false)
     )]
     async fn checkpoint(&self, Parameters(a): Parameters<CheckpointArgs>) -> CallToolResult {
@@ -3334,7 +3342,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Fill fields in order, each read back; stops at the first failure. `value`: on/off, 50% or a number (slider), 2026-12-18 or 19:45 (picker), text, or an option. `secret` for a password.",
+        description = "Fill fields in order, each read back; stops at first failure. `value`: on/off, 50% or a number (slider), 2026-12-18 or 19:45 (picker), text, or an option. `secret` for a password.",
         annotations(title = "Set fields", idempotent_hint = true)
     )]
     async fn set(

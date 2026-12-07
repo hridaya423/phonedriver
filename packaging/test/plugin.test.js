@@ -36,6 +36,10 @@ test("the Codex manifest points at the skill folder and the MCP file", () => {
   assert.strictEqual(m.mcpServers, "./.mcp.json");
 });
 
+test("the plugin README warms the cache with the version the plugin starts", () => {
+  assert.ok(read(plugin, "README.md").includes(`npx -y phonedriver@${release} doctor`));
+});
+
 test("Cursor's mcp.json is the MCP file, byte for byte", () => {
   assert.strictEqual(json(plugin, ".cursor-plugin", "plugin.json").skills, "./skills/");
   assert.strictEqual(read(plugin, "mcp.json"), read(plugin, ".mcp.json"));

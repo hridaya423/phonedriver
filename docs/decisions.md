@@ -12328,3 +12328,85 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** The page now carries a number (2.59) that is an estimate, labelled as one.
 
 **Reopen if.** A pass runs with these settings: its numbers replace the estimate.
+
+## D1290. Three opaque entries in the tool list say what they do, at no added size (2026-12-07, amends D986 and D1187)
+
+**Problem.** `snapshot.source` reached a model as a bare boolean, `launch.keep` read only `For the session.`, and `checkpoint`'s description opened with a parameter rather than a purpose. The audit's fourth item, `expect` sent twice, was already gone: D1191 left `batch.expect` as `As on `launch`.`.
+
+**Choice.** `source`: `File and line of each element.` `keep`: `` `expect` lasts the session. `` `checkpoint` opens `Save and rewind a whole emulator, else `app`'s data`. The 74 characters are paid for with words that carried nothing (`the`, `with these words`, `Interruptions to handle` for `Popups`, `up to` for `at most`). `screenshot`'s description is not touched.
+
+**Measured.** `tools/list` as a model reads it: 6,747 characters before and 6,747 after; as sent: 8,776 before and after. The budgets are lowered from 6,760 and 8,790 to the measured 6,747 and 8,776.
+
+**Costs.** No agent run measured the new words. `source` still does not say which apps give lines (a Flutter or React Native debug build, Android layout views); the reply says so when there are none.
+
+**Reopen if.** An agent run shows `source`, `keep` or `checkpoint` misread.
+
+## D1291. A refusal says what did not happen in the words of what was asked (2026-12-07, amends D1233)
+
+**Problem.** A file copy or listing the person declined, dismissed or could not be asked about answered `nothing was tapped`: true, and no answer to whether the file moved.
+
+**Choice.** `undone` reads how the question begins: a listing says `nothing was listed`, a copy `nothing was copied`, a resume `the agent stays stopped` as before, and a retry whose question the server no longer holds `nothing was done`. A tap's question always begins `Tap "`, so an app's label cannot pick another kind's words.
+
+**Measured.** `files_mcp::` failed first with `The human declined; nothing was tapped.` over `copy cat.png to the phone's Pictures folder`, and passes with the new words; `guard::`, `guard_property::`, `mcp::` pass.
+
+**Costs.** The match is on the first words of the label (`copy `, the listing's constant), built in `actor/ops.rs`; a new file question needs its own arm, or it reads as a tap.
+
+**Reopen if.** A third kind of file question is added.
+
+## D1292. A break of a verification skill has a time limit (2026-12-07)
+
+**Problem.** On 7 December two breaks of `verify-approval-guard` (B4, B13) failed two tests and then hung on a third; their processes were found and stopped by hand.
+
+**Choice.** `.claude/skills/limit.py` runs the check in a process group of its own and, after 30 minutes (`BREAK_LIMIT_S`), stops that group (on Windows `taskkill /T` on the PID it started): never by name. The build is done before the clock starts. A stopped run counts as caught only if a test had already printed `FAILED`; otherwise it prints `HUNG` and `breaks.py` exits 1. Both skills use it.
+
+**Measured.** `python3 .claude/skills/test_limit.py` (a made-up command that prints, starts a child and sleeps): the child is gone after the limit, a printed failure is caught, none is `HUNG`; it failed first with `No module named 'limit'`. On the mini, `breaks.py B8-opt-in-categories-ignored` ends `EXIT 101` with eight tests `FAILED`, and with `BREAK_LIMIT_S=8` it ends `HUNG`, exit 1, nothing of the tree left running, `guard.rs` byte for byte as before. The unbroken check takes 77 s there.
+
+**Costs.** A machine so loaded that the check takes over 30 minutes would read as hung. B4 and B13 were not run again here.
+
+**Reopen if.** A run says `HUNG` on a machine where the unbroken check also takes that long.
+
+## D1293. The plugin and SDK pages say how to warm the download and how to give each test worker a device (2026-12-07)
+
+**Problem.** A plugin-only install never runs `start`, so the first start of the MCP server downloads the binary while the agent waits for `initialize` (X3). The pytest plugin takes one `--phonedriver-device`, and no page said how workers get one each (X9).
+
+**Choice.** The plugin README says to run `npx -y phonedriver@<release> doctor` once. The version is written out because the launcher's cache is per version, so a bare `npx -y phonedriver` can warm another one; `packaging/test/plugin.test.js` fails when the line and the release differ. The Python SDK README gives a `phonedriver_options` override that sets `PHONEDRIVER_DEVICE` from `PYTEST_XDIST_WORKER`, and a CI job for each device.
+
+**Measured.** The recipe with pytest 9.2.0 and pytest-xdist 3.8.0, `-n 2`, six tests, against `fake-phonedriver.mjs`: two sessions' processes, each sending only its own device, six taps each. The plugin test failed before the README had the line. The CI job was not run, and the page says so.
+
+**Costs.** A release bumps one more line, held by the test. The download's timeout in the clients was not measured.
+
+**Reopen if.** The launcher answers `initialize` before it downloads, or the pytest plugin takes a list of devices.
+
+## D1294. The npm launcher keeps the newest two versions and the one it runs (2026-12-07)
+
+**Problem.** The launcher never removed a version, so each release left about 40 MB in its cache (X8).
+
+**Choice.** Once the binary has started, the launcher deletes every version folder of its cache older than the newest two, never the one it runs. It deletes only a folder whose name is a version and that holds nothing but target folders: a download in progress (`.dl-*` inside it), a file of someone else's (`PHONEDRIVER_NPM_CACHE` may point anywhere), a symlink or another name is left. A removal that fails is silent, as a running `.exe` on Windows will. The SDK launchers take the newest cached binary, which is always kept.
+
+**Measured.** `node --test packaging/npm/test/launcher.test.js`: the pruning case failed first, 11 of 11 pass. A cache of 0.0.9, 0.1.8, 0.1.9 and 0.2.0 after one start holds 0.1.9 and 0.2.0, and the Python SDK's `cached_binary` finds 0.2.0.
+
+**Costs.** With three or more versions in use at once (a plugin pinned to an old release beside newer ones), a newer start deletes the old one and its next start downloads it again, inside the MCP handshake. Not run on Windows.
+
+**Reopen if.** Anyone reports a download that comes back at every start.
+
+## D1295. `init --remove` cuts out what `init` wrote and leaves everything else (2026-12-07, amends D1251)
+
+**Problem.** `init` and `start` write the server into up to five agents and, with `--skill`, three skill folders; taking them out was six places by hand (X8).
+
+**Choice.** `init --remove` (with `--dry-run`) goes through the agents as `init` does and prints one line each. Claude Code and Codex are asked with their own `mcp remove`. Cursor, VS Code and Gemini CLI have only the `phonedriver` member cut out of the JSON text, never a re-serialized file, and the result is parsed and compared with the original minus that entry before it is written; permissions and a symlink are kept. Only an entry that runs `phonedriver mcp` (by name or path) or `npx -y phonedriver[@v] mcp` (through `cmd /c` too) is ours; an `env` a person added goes with it. A `SKILL.md` is removed only when its text is this binary's and neither it nor its folder is a link. Whatever is left is named with the reason. `--skill` and `--register-only` are refused beside it. The daemon's folder, the plugin, the launcher's cache and the files on a device stay.
+
+**Measured.** Four tests in `tests/init.rs` failed first (`unexpected argument '--remove'`) and pass; they cover the entry first, last and alone in its object, byte for byte. On the Mac mini with a scratch `HOME` and the real `claude`: `init --register-only --skill`, then `--remove` removed all four agents' entries and three skills, a second run found nothing, and the mini's own configs held the same `phonedriver` counts before and after. With the real `codex` 0.172.0 (`CODEX_HOME` at a scratch folder): added, removed, nothing left.
+
+**Costs.** A skill written by an older version is left, to be deleted by hand: its text cannot be told from one a person edited. An emptied `mcpServers` object stays. The tests are Unix only, like the rest of `init`'s; not run on Windows.
+
+**Reopen if.** An agent changes how `mcp get --json` names its command, or where it keeps user servers.
+
+## D1296. The README counts what a default server lists, and the changelog's unreleased lines are grouped (2026-12-07)
+
+**Problem.** The README said `The 21 MCP tools`; a server with no files folder lists 20. The Unreleased section was 59 lines in the order they were merged, and one of them (D1219) described a bug that a later line (D1234) fixes.
+
+**Choice.** The README says 20, and that `PHONEDRIVER_FILES` adds `files`. The Unreleased section is grouped under six headings (safety and secrets; agents; speed; setup and docs; the benchmark; fixes), the D1219 line is removed, and no other line is reworded. The version and the date are the owner's.
+
+**Costs.** The site's pages still say 21.
+
+**Reopen if.** `files` is listed without a folder.

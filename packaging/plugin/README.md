@@ -27,6 +27,12 @@ cp -R packaging/plugin ~/.cursor/plugins/local/phonedriver
 
 If you already added the server with `mcp add`, remove it first. If you keep both, the tools are listed twice.
 
+Then run this once. It downloads the binary the plugin starts and checks your devices; without it the download happens while your agent waits for the server to start.
+
+```sh
+npx -y phonedriver@0.2.0 doctor
+```
+
 ## What it needs
 
 - Node.js 18 or later. The plugin starts the server with `npx -y phonedriver@<version> mcp`, at the version the plugin was released with. That downloads the phonedriver binary for your system from GitHub Releases on its first run.

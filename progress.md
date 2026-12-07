@@ -10849,3 +10849,53 @@ The tests at the tip against the sources of `0b4bda2e` for the files tasks 2 to 
 - **D1256.** `commands::reply_tests::a_find_with_a_pattern_says_find_takes_words` failed (`left: "no match on this screen\nhint: `phonedriver scroll down --until \"@e4[3-8]\"` looks further down the list"`); `nochange::tests::a_tap_on_text_with_no_tap_action_under_it_is_said_to_take_none` failed (the reason was `None`). The control `text_inside_a_row_that_takes_a_tap_is_not_said_to_take_none` passes on the old code, as a control should. The assertion on the `setting open` refusal was not run red (a wrong test filter in that run); it asserts a string the old source does not contain, and passes after.
 - **D1257.** `commands::tests::only_a_tap_that_changed_nothing_is_told_it_may_have_missed` failed (the new hint words). The two `mcp::hints` cases pass on the old code: they map a literal string pair, so they prove the CLI-to-MCP rewrite of the new sentence, not the sentence the daemon prints.
 - **D1258, D1259.** Not run red: the tests for tasks 5 and 6 were written before the code; the prune test does not compile against the old code (no `prune_every`), which is red enough. Task 5's red is in the entry above.
+
+## 2026-12-07: three opaque entries of the tool list say what they do (D1290, branch v021/tidy)
+
+From T7 and T9. T7 did not reproduce: D1191 had already cut the second copy of `expect`'s words. T9 held: `mcp::an_argument_its_name_does_not_explain_has_words_and_checkpoint_opens_with_what_it_does` failed first on the mini (`left: ""  right: "File and line of each element."`), then `cargo test --locked -p phonedriver --test all -- mcp::` `136 passed; 0 failed`. `tools/list`: 6,747 characters read and 8,776 sent, both unchanged; the budgets are lowered to those. `generate.mjs --check --bin target/debug/phonedriver` on the mini: exit 0.
+
+**Not done.** No agent run measured the words.
+
+## 2026-12-07: a declined file copy no longer says nothing was tapped (D1291, branch v021/tidy)
+
+Left over from `safety` (U9). `files_mcp::` failed first on the mini (`The human declined; nothing was tapped.` for `copy cat.png to the phone's Pictures folder`), then `--test all -- files_mcp:: guard:: mcp::` `253 passed; 0 failed`, `--lib mcp::` `33 passed`, `guard_property::` `17 passed; 0 failed`.
+
+**Not done.** No device run: a files question is asked on a person's phone only. The `nothing was done` arm (a retry whose question the server dropped) has no test of its own.
+
+## 2026-12-07: a hung break of a verification skill is stopped (D1292, branch v021/tidy)
+
+`.claude/skills/limit.py`, used by both `breaks.py`. `python3 .claude/skills/test_limit.py`: `Ran 3 tests ... OK` (red before: `No module named 'limit'`). Mini: `breaks.py B8-opt-in-categories-ignored` `EXIT 101`, eight `FAILED`; with `BREAK_LIMIT_S=8`, `HUNG: stopped after 8 s`, exit 1, no process of the tree left, `guard.rs` md5 unchanged.
+
+**Not done.** The whole break sets (many builds), B4 and B13 among them. The Windows arm (`taskkill /T /PID`) was not run.
+
+## 2026-12-07: the plugin README warms the download; one device for each pytest worker (D1293, branch v021/tidy)
+
+From X3 and X9. `node --test packaging/test/plugin.test.js`: red on the new case, then 13 passed. The README's `conftest.py`, run with `pytest -n 2` against the fake daemon: `6 passed`, the log shows each worker's session sending one device only (`emulator-5554` 6 taps, `emulator-5556` 6).
+
+**Not done.** The CI job was not run; no real devices; the TypeScript SDK has no such recipe.
+
+## 2026-12-07: the npm launcher prunes old versions (D1294, branch v021/tidy)
+
+From X8. `node --test packaging/npm/test/launcher.test.js`: `a start removes the cached versions older than the newest two` failed first; then `pass 11, fail 0`. A scratch cache of four versions after one start holds two; the Python SDK's `cached_binary` finds the newest; `pytest tests/test_launcher.py` `8 passed`.
+
+**Not done.** Not run on Windows (the tests that start a fake release are POSIX only). The TypeScript SDK's launcher tests were not run (no change to it).
+
+## 2026-12-07: `init --remove` (D1295, branch v021/tidy)
+
+From X8. `cargo test --locked -p phonedriver --test all -- init::` on the mini: the four `init_remove_*` tests failed first (`unexpected argument '--remove'`), then `32 passed; 0 failed`. `--lib every_shown_verb` failed with `1 not in docs/reference.md: init --remove`, then passed. Real runs with every config location in a scratch folder: `claude` on the mini and `codex` 0.172.0 on the MacBook, add then remove then nothing to remove; the machines' own configs unchanged.
+
+**Found, not fixed.** `init` itself replaces a symlinked config file with a regular one (the linked file keeps its old text) and writes it 0644 where it was 0600: reproduced with a scratch `~/.cursor/mcp.json`.
+
+**Not done.** Not run on Windows. No Gemini CLI or VS Code was started to read the edited files.
+
+## 2026-12-07: the README counts 20 MCP tools (D1296, branch v021/tidy)
+
+A default server's `tools/list` printed 20 tools on the mini, `files` not among them. The README's summary says 20 and names `files` as the 21st, with `PHONEDRIVER_FILES`.
+
+**Not done.** `site/` still says 21 in `docs/vs-code.md`, `docs/cursor-and-mcp-clients.md`, `compare/zerotap.md`, `compare/maestro.md`, `compare/argent.md` and `lib/data.ts`.
+
+## 2026-12-07: the unreleased changelog is grouped (D1296, branch v021/tidy)
+
+57 lines under six headings; the D1219 line (a bug D1234 fixes) is removed, and `comm` of the bullets before and after shows that one line gone and none added or reworded. `node --test packaging/test/release-notes.test.js`: `pass 6, fail 0`. `release-notes.js` on the section: 17,759 bytes, published whole (limit 100,000).
+
+**Not done.** No version, no date.

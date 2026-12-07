@@ -1,5 +1,8 @@
 import subprocess, sys, os
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import limit
+
 OUT = "target/verify-approval-guard"
 os.makedirs(OUT, exist_ok=True)
 BREAKS = {
@@ -27,13 +30,14 @@ src = open(f, "rb").read()
 old, new = (t.encode().replace(b"\n", b"\r\n" if b"\r\n" in src else b"\n") for t in (old, new))
 assert src.count(old) == 1, (name, src.count(old))
 open(f, "wb").write(src.replace(old, new))
+command = ["cargo", "test", "-p", "phonedriver", "--test", "all", "guard_property::"]
 try:
-    r = subprocess.run(["cargo","test","-p","phonedriver","--test", "all", "guard_property::"], capture_output=True, text=True)
-    out = r.stdout + r.stderr
+    subprocess.run(command + ["--no-run"], capture_output=True)
+    code, out = limit.run(command, f"{OUT}/break-{name}.txt")
 finally:
     open(f, "wb").write(src)
-open(f"{OUT}/break-{name}.txt","w").write(out)
-print(name, "EXIT", r.returncode)
+status = limit.report(name, code, out)
 for l in out.splitlines():
     if l.startswith("test ") or l.startswith("Test failed") or "error[" in l or "error:" in l:
         print("   ", l[:300])
+sys.exit(status)

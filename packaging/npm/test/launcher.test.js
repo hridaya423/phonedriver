@@ -135,3 +135,58 @@ test("on Windows the archive is unpacked by the system tar, not the first tar on
   assert.strictEqual(tarProgram("linux", {}), "tar");
   assert.strictEqual(tarProgram("darwin", {}), "tar");
 });
+
+function cached(cache, version, extra = []) {
+  const dir = path.join(cache, version, targetFor(process.platform, process.arch));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "phonedriver"), "old");
+  for (const name of extra) fs.writeFileSync(path.join(cache, version, name), "");
+}
+
+test("a start removes the cached versions older than the newest two, and never the one running", { skip: !posix }, () => {
+  const { release } = fakeRelease("#!/bin/sh\necho hi\n");
+  const cache = tmp();
+  for (const v of ["0.0.9", "0.1.8", "0.1.9-rc.1", "0.1.9"]) cached(cache, v);
+  assert.strictEqual(run(["--version"], release, cache).status, 0);
+  assert.deepStrictEqual(fs.readdirSync(cache).sort(), ["0.1.9", pkg.version]);
+
+  const ahead = tmp();
+  for (const v of ["0.1.0", "98.0.0", "99.0.0"]) cached(ahead, v);
+  assert.strictEqual(run(["--version"], release, ahead).status, 0);
+  assert.deepStrictEqual(fs.readdirSync(ahead).sort(), [pkg.version, "98.0.0", "99.0.0"]);
+});
+
+test("a start leaves what the launcher did not put in its cache, and a download in progress", { skip: !posix }, () => {
+  const { release } = fakeRelease("#!/bin/sh\necho hi\n");
+  const cache = tmp();
+  const outside = tmp();
+  cached(outside, "0.0.1");
+  fs.symlinkSync(path.join(outside, "0.0.1"), path.join(cache, "0.0.1"));
+  cached(cache, "0.0.2", [".dl-123-x"]);
+  cached(cache, "0.0.3", ["notes.txt"]);
+  fs.mkdirSync(path.join(cache, "photos"));
+  cached(cache, "98.0.0");
+  cached(cache, "99.0.0");
+  assert.strictEqual(run(["--version"], release, cache).status, 0);
+  assert.deepStrictEqual(fs.readdirSync(cache).sort(), ["0.0.1", "0.0.2", "0.0.3", pkg.version, "98.0.0", "99.0.0", "photos"].sort());
+  assert.strictEqual(fs.readdirSync(path.join(outside, "0.0.1")).length, 1);
+});
+
+test("a cached version that cannot be removed is left without a word", { skip: !posix || process.getuid() === 0 }, () => {
+  const { release } = fakeRelease("#!/bin/sh\necho hi\n");
+  const cache = tmp();
+  for (const v of ["0.0.1", "98.0.0", "99.0.0"]) cached(cache, v);
+  run(["--version"], release, cache);
+  cached(cache, "0.0.1");
+  const stuck = path.join(cache, "0.0.1", targetFor(process.platform, process.arch));
+  fs.chmodSync(stuck, 0o500);
+  try {
+    const r = run(["--version"], release, cache);
+    assert.strictEqual(r.status, 0);
+    assert.strictEqual(r.stderr, "");
+    assert.strictEqual(r.stdout, "hi\n");
+    assert.ok(fs.existsSync(path.join(stuck, "phonedriver")));
+  } finally {
+    fs.chmodSync(stuck, 0o700);
+  }
+});
