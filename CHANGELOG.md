@@ -37,6 +37,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **Three dead ends name the next call** (D1256): `find` with a pattern says it matches words and `A|B`; the refusal of `setting open` for a screen that shows an app names `shell` with `am start -a android.settings.APPLICATION_DETAILS_SETTINGS`; a tap on text with nothing under it that takes a tap says `no change: @e5 is text and takes no tap`.
 - **A tap that changed nothing says the app may still be working** (D1257): `nothing changed; the tap may have missed, the app may still be working (`wait` for what you expect), or it changed only what the element list does not show (a web checkbox)`.
 - **A recording is not cut by an idle lease, and `daemon stop` ends it** (D1258): a lease that a running recording holds does not lapse after 600 s, so a long manual recording keeps its device and `record stop` still finds the file; a daemon told to stop finishes the file's index first.
+- **A daemon that keeps running prunes every six hours and removes the folders it empties** (D1259): traces older than 7 days and `tmp` files older than 24 hours went only when the daemon started, and folders stayed behind.
 
 ## 0.2.0
 

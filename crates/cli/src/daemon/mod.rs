@@ -44,7 +44,7 @@ mod why;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -125,6 +125,12 @@ const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 const PROFILE_END_LIMIT: Duration = Duration::from_secs(420);
 const TMP_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 const TRACE_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+const PRUNE_EVERY: Duration = Duration::from_secs(6 * 3600);
+
+fn prune(home: &std::path::Path) {
+    trace::clean_older_than(&home.join("tmp"), TMP_MAX_AGE);
+    trace::clean_older_than(&home.join("traces"), TRACE_MAX_AGE);
+}
 
 pub struct Config {
     pub home: PathBuf,
@@ -467,6 +473,7 @@ pub struct Daemon {
     greeted: AtomicUsize,
     farm: farm::Farm,
     last_activity: Mutex<Instant>,
+    prune_every_ms: AtomicU64,
     stop: Notify,
     human: String,
     /// The connections that watch with the human token: a question is shown only while one is open (decision D1160).
@@ -507,8 +514,7 @@ impl Daemon {
         policy: policy::Policy,
         app_scope: Option<AppScope>,
     ) -> Arc<Daemon> {
-        trace::clean_older_than(&config.home.join("tmp"), TMP_MAX_AGE);
-        trace::clean_older_than(&config.home.join("traces"), TRACE_MAX_AGE);
+        prune(&config.home);
         let source = Arc::new(policy::Gated::new(source, policy));
         let secrets = Arc::<secrets::Secrets>::default();
         let notices = notify::Desk::new(source.clone(), secrets.clone(), config.home.clone());
@@ -542,6 +548,7 @@ impl Daemon {
             greeted: AtomicUsize::new(0),
             farm: farm::Farm::default(),
             last_activity: Mutex::new(Instant::now()),
+            prune_every_ms: AtomicU64::new(PRUNE_EVERY.as_millis() as u64),
             stop: Notify::new(),
             human,
             pages: AtomicUsize::new(0),
@@ -557,6 +564,12 @@ impl Daemon {
     /// Raises them through the system's own tool: what `phonedriver daemon` does.
     pub fn notify_on_the_desktop(&self) {
         self.notices.notifier.to_the_desktop();
+    }
+
+    /// How often a daemon that keeps running prunes old traces and temporary files again: every six hours.
+    pub fn prune_every(&self, every: Duration) {
+        self.prune_every_ms
+            .store(every.as_millis() as u64, Ordering::SeqCst);
     }
 
     pub fn shutdown(&self) {
@@ -1739,6 +1752,7 @@ impl Daemon {
 
     async fn accept(self: Arc<Self>, listener: socket::Listener) -> std::io::Result<()> {
         use interprocess::local_socket::traits::tokio::Listener as _;
+        let mut pruned = Instant::now();
         loop {
             let deadline =
                 *self.last_activity.lock().unwrap_or_else(|e| e.into_inner()) + IDLE_EXIT;
@@ -1755,6 +1769,12 @@ impl Daemon {
                     });
                 }
                 () = self.stop.notified() => break,
+                () = tokio::time::sleep_until(
+                    pruned + Duration::from_millis(self.prune_every_ms.load(Ordering::SeqCst))
+                ) => {
+                    prune(&self.home);
+                    pruned = Instant::now();
+                }
                 () = tokio::time::sleep_until(deadline) => {
                     let idle = self.connections.load(Ordering::SeqCst) == 0
                         && !self.farm.is_up()

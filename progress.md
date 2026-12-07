@@ -10612,3 +10612,9 @@ From L6-5, the wording part only. The hint in `show.rs` read `the tap may have m
 From L9. Held by the code: `actor.rs` filtered the expiry on `teaching` only. Tests written first (`daemon::an_idle_lease_does_not_end_a_recording_in_progress`, `daemon::a_daemon_that_is_told_to_stop_ends_the_recording_it_holds`); green on win-pc with the rest of `daemon::` (`605 passed; 0 failed` over `setting::`, `mcp::`, `daemon::`).
 
 **Not done.** The red run timed out in the build queue. The file's index after `daemon stop` was proven with the fake device (`RecordStop` seen), not with a real file on an emulator; `record.rs` is unchanged. No live run.
+
+## 2026-12-06: a running daemon prunes every six hours and removes the folders it empties (D1259, branch v021/wording)
+
+From L8. Held by the code (`daemon/mod.rs` pruned once, in `start`; `trace.rs` removed files only). Test written first (it did not compile without `prune_every`, so its red is a build error, not a quoted assertion); green on win-pc with the rest of `daemon::` (`605 passed; 0 failed`).
+
+**Not done.** The release of each device's `why` ring and of idle actors (the other half of L8). The Unix side (the symlink test) was not run on the mini.

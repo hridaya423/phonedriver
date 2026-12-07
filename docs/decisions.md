@@ -12120,3 +12120,15 @@ In the first sitting the tap after the cancelled shell took 8.3 s; its trace put
 **Costs.** A recording nobody stops holds the device for good: only `record stop`, `release` or the daemon's end frees it. Its size is bounded by the encoder's 8 Mbit/s. A session of command lines (30 s hold, D52) still yields, and the recording goes on under the holder it had.
 
 **Reopen if.** A device stays held with no one recording.
+
+## D1259. A daemon that keeps running prunes old traces and temporary files every six hours (2026-12-06, amends D52)
+
+**Problem.** Traces older than 7 days and files in `tmp` older than 24 hours were removed only when the daemon started, and only files: the `tmp/android_*` folders of a MacBook had been empty since 16 November. An editor-held daemon that runs for weeks never pruned (audit L8).
+
+**Choice.** `accept` prunes again every six hours (`PRUNE_EVERY`); the same function runs at start. A folder that a pass leaves empty goes, and so does one that was empty and older than the limit; a folder made a moment ago is kept, and the folder pruned from (`tmp`, `traces`) stays. A symbolic link to a folder is still not followed. `Daemon::prune_every` sets the interval for a test.
+
+**Measured.** `daemon::a_daemon_that_keeps_running_prunes_old_files_and_the_folders_they_leave_again` (an interval of 50 ms; a folder holding a file 3 days old is gone with its file, a fresh empty folder stays) and the existing `clean_does_not_follow_a_symlink_to_a_folder` pass on win-pc (Windows; the symlink test is Unix only and was not run on the mini).
+
+**Costs.** A folder emptied by a pass could have been about to be written to by a call that made it a moment before; the folder is older than 24 hours in every case except the one this pass emptied, and a failed write there is a plain error of that call. Each device's `why` ring and the actors are still never released while the daemon lives (the audit's second half of L8): not built, the estimate was up to 64 MB per distinct device.
+
+**Reopen if.** A daemon that ran for days holds `tmp` or `traces` files past their limits.

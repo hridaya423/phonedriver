@@ -720,6 +720,36 @@ async fn a_lease_expires_after_ten_minutes_without_calls() {
     ok(&d, "y", "snapshot", json!({})).await;
 }
 
+#[tokio::test]
+async fn a_daemon_that_keeps_running_prunes_old_files_and_the_folders_they_leave_again() {
+    let (source, _) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, home) = daemon(source);
+    let old = std::time::SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
+    let made = |dir: &Path, file: Option<&str>| {
+        std::fs::create_dir_all(dir).unwrap();
+        if let Some(file) = file {
+            let f = std::fs::File::create(dir.join(file)).unwrap();
+            f.set_modified(old).unwrap();
+        }
+    };
+    let stale = home.path().join("tmp/android_stale");
+    let fresh = home.path().join("tmp/android_fresh");
+    made(&stale, Some("a.png"));
+    made(&fresh, None);
+    d.prune_every(Duration::from_millis(50));
+    let path = local_socket(home.path(), "d.sock");
+    tokio::spawn(d.clone().serve(path.clone()));
+    wait_for_socket(&path).await;
+    for _ in 0..100 {
+        if !stale.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!stale.exists(), "the old file and its folder were kept");
+    assert!(fresh.exists(), "a folder made a moment ago was removed");
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_idle_lease_does_not_end_a_recording_in_progress() {
     let (source, fake) = FakeSource::with(vec![tree(&["One"])]);

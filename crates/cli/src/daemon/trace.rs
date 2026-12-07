@@ -410,29 +410,42 @@ fn redact(v: &mut Value) {
     }
 }
 
-/// Removes files older than `age` under `dir`. A symbolic link to a folder is not followed: it may point outside
-/// phonedriver's home (a user keeping evidence), and only what is really under `dir` is ours to clean.
+/// Removes files older than `age` under `dir`, and the folders under it that this left empty or that were empty and
+/// older than `age`. A symbolic link to a folder is not followed: it may point outside phonedriver's home (a user
+/// keeping evidence), and only what is really under `dir` is ours to clean.
 pub fn clean_older_than(dir: &std::path::Path, age: Duration) {
+    sweep(dir, age);
+}
+
+fn sweep(dir: &std::path::Path, age: Duration) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+        return false;
     };
+    let older = |entry: &std::fs::DirEntry| {
+        entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|m| m.elapsed().ok())
+            .is_some_and(|e| e > age)
+    };
+    let mut removed = false;
     for entry in entries.flatten() {
         let path = entry.path();
         let Ok(kind) = entry.file_type() else {
             continue;
         };
         if kind.is_dir() {
-            clean_older_than(&path, age);
-        } else if entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|m| m.elapsed().ok())
-            .is_some_and(|e| e > age)
-        {
-            let _ = std::fs::remove_file(path);
+            let emptied = sweep(&path, age);
+            if (emptied || older(&entry)) && std::fs::remove_dir(&path).is_ok() {
+                removed = true;
+            }
+            removed |= emptied;
+        } else if older(&entry) && std::fs::remove_file(path).is_ok() {
+            removed = true;
         }
     }
+    removed
 }
 
 #[cfg(all(test, unix))]
