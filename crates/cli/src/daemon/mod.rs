@@ -1948,7 +1948,7 @@ impl Daemon {
                         Vec::new()
                     };
                     let hangup = Arc::new(AtomicBool::new(false));
-                    let (mut result, remote) = {
+                    let (result, remote) = {
                         let call = progress::hung_up_by(
                             Some(hangup.clone()),
                             progress::told((wants_progress || watched).then_some(sink), async {
