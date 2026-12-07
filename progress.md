@@ -10645,3 +10645,113 @@ From V8. `verify-secrets/SKILL.md` 79,011 to 14,927 bytes, `verify-approval-guar
 - Proof: `diff` of the old file's non-dated, non-blank lines against the new file's non-blank lines: only `20a21 > The dated record of every run of this check is in \`HISTORY.md\` ...` in each. `cmp` of `grep '^20..-'` of the old file against `HISTORY.md`: identical, 96 and 40 lines, same order.
 
 **Not done.** The sync commits (`4810ba8`, `4fc2204`) were left as they are. The two property tests were not run: no code changed.
+
+## 2026-12-06: doctor leaves a Simulator alone that has an app in front (D1247, branch v021/polish)
+
+From X10. Reproduced: `crates/cli/tests/doctor_touch.rs` runs `doctor::touch_on` against a real daemon with a fake device that shows `com.example` in front. Before the change, `cargo test --locked -p phonedriver --test all -- doctor_touch` on win-pc failed with `touch sim:ABCD ... not checked: home did not bring up the home screen (com.example stayed in front)`, which is the walk's own line, so Home had been pressed. After: both tests pass, the unnamed one with `not checked: com.example is in front and the Simulator was not named, so doctor left it alone` and no gesture, key, button or launch on the fake; the named one sends input as before.
+
+- `touch_on` reads the front app first (a snapshot, no input); `touch_arrives` and the `ios()` call site pass whether `--device` was given.
+
+**Not done.** Not run on a real Simulator (the fake shows what is sent, not what a Simulator does with it). The `touch` line stays a warning, so `init` still exits 0.
+
+## 2026-12-06: doctor leaves a Simulator alone that has an app in front (D1247, branch v021/polish)
+
+From X10. Reproduced: `crates/cli/tests/doctor_touch.rs` runs `doctor::touch_on` against a real daemon with a fake device that shows `com.example` in front. Before the change, `cargo test --locked -p phonedriver --test all -- doctor_touch` on win-pc failed with `touch sim:ABCD ... not checked: home did not bring up the home screen (com.example stayed in front)`, which is the walk's own line, so Home had been pressed. After: both tests pass, the unnamed one with `not checked: com.example is in front and the Simulator was not named, so doctor left it alone` and no gesture, key, button or launch on the fake; the named one sends input as before.
+
+- `touch_on` reads the front app first (a snapshot, no input); `touch_arrives` and the `ios()` call site pass whether `--device` was given.
+
+**Not done.** Not run on a real Simulator (the fake shows what is sent, not what a Simulator does with it). The `touch` line stays a warning, so `init` still exits 0.
+
+## 2026-12-06: the other doctor fixes that said "read the output" (D1248, branch v021/polish)
+
+From X5. The five lines held: daemon not answering (two sites), the agent's log, the runner's log, the profile expiry. The red run of the unit tests failed on the old strings (`Run `phonedriver daemon` in a terminal and read what it prints.`, `The daemon log is `daemon.log` in the phonedriver home.`, `The runner log is in the phonedriver home under runner/<udid>.log.`, `Read ExpirationDate in /h/embedded.mobileprovision.`); green: `cargo test --locked -p phonedriver --lib doctor::` 34 passed.
+
+- `cannot_reach_daemon` also uses the error's own hint when it has one (a daemon of another version); `a_daemon_of_another_version_is_told_its_own_hint_not_the_generic_fix` passed before the wording change because that part went in with the refactor, not because the old code did it.
+
+**Not done.** The adb lines were D1213's. The profile line's `security cms -D -i` was not run on a real profile here.
+
+## 2026-12-06: doctor leaves a Simulator alone that has an app in front (D1247, branch v021/polish)
+
+From X10. Reproduced: `crates/cli/tests/doctor_touch.rs` runs `doctor::touch_on` against a real daemon with a fake device that shows `com.example` in front. Before the change, `cargo test --locked -p phonedriver --test all -- doctor_touch` on win-pc failed with `touch sim:ABCD ... not checked: home did not bring up the home screen (com.example stayed in front)`, which is the walk's own line, so Home had been pressed. After: both tests pass, the unnamed one with `not checked: com.example is in front and the Simulator was not named, so doctor left it alone` and no gesture, key, button or launch on the fake; the named one sends input as before.
+
+- `touch_on` reads the front app first (a snapshot, no input); `touch_arrives` and the `ios()` call site pass whether `--device` was given.
+
+**Not done.** Not run on a real Simulator (the fake shows what is sent, not what a Simulator does with it). The `touch` line stays a warning, so `init` still exits 0.
+
+## 2026-12-06: the other doctor fixes that said "read the output" (D1248, branch v021/polish)
+
+From X5. The five lines held: daemon not answering (two sites), the agent's log, the runner's log, the profile expiry. The red run of the unit tests failed on the old strings (`Run `phonedriver daemon` in a terminal and read what it prints.`, `The daemon log is `daemon.log` in the phonedriver home.`, `The runner log is in the phonedriver home under runner/<udid>.log.`, `Read ExpirationDate in /h/embedded.mobileprovision.`); green: `cargo test --locked -p phonedriver --lib doctor::` 34 passed.
+
+- `cannot_reach_daemon` also uses the error's own hint when it has one (a daemon of another version); `a_daemon_of_another_version_is_told_its_own_hint_not_the_generic_fix` passed before the wording change because that part went in with the refactor, not because the old code did it.
+
+**Not done.** The adb lines were D1213's. The profile line's `security cms -D -i` was not run on a real profile here.
+
+## 2026-12-06: the reference and the command tree are tested against each other (D1249, branch v021/polish)
+
+From X6. `every_shown_verb_and_flag_is_in_the_reference_and_the_reference_names_no_flag_the_binary_lacks` (`commands/tests.rs`). Red on the 0.2.0 reference: `26 not in docs/reference.md` (no verb; `--expect-change`, `--share`, `fork --n`, `screenshot --output`, `--marks`, `tap --role`, `--count`, `--long`, `pinch --at`, `--distance`, `apps --file`, `swipe --distance`, `--fast`, `find --role`, `shell --time-limit`, `record --output`, `logs --paths`, `bug --output`, `--video`, `daemon --detach`, `--trace-full`, `--trace-screens`, `--stdio`, `farm up --config`, `ios setup --download-ddi`, `--ddi`). The audit counted 23. `snapshot --capture` held: it was in the app scope section and is now `snapshot --save-fixture`, said as a developer flag. Green after a table of the 26: `cargo test --locked -p phonedriver --lib doctor:: every_shown_verb` passes (lib 494 passed).
+
+**Not done.** The README's `21 MCP tools` against 20 in a default server: `mcp.rs` and `site/` are another agent's. The agent `surface` adds `then` to `set`; this test will name it at merge until the reference does.
+
+## 2026-12-06: doctor leaves a Simulator alone that has an app in front (D1247, branch v021/polish)
+
+From X10. Reproduced: `crates/cli/tests/doctor_touch.rs` runs `doctor::touch_on` against a real daemon with a fake device that shows `com.example` in front. Before the change, `cargo test --locked -p phonedriver --test all -- doctor_touch` on win-pc failed with `touch sim:ABCD ... not checked: home did not bring up the home screen (com.example stayed in front)`, which is the walk's own line, so Home had been pressed. After: both tests pass, the unnamed one with `not checked: com.example is in front and the Simulator was not named, so doctor left it alone` and no gesture, key, button or launch on the fake; the named one sends input as before.
+
+- `touch_on` reads the front app first (a snapshot, no input); `touch_arrives` and the `ios()` call site pass whether `--device` was given.
+
+**Not done.** Not run on a real Simulator (the fake shows what is sent, not what a Simulator does with it). The `touch` line stays a warning, so `init` still exits 0.
+
+## 2026-12-06: the other doctor fixes that said "read the output" (D1248, branch v021/polish)
+
+From X5. The five lines held: daemon not answering (two sites), the agent's log, the runner's log, the profile expiry. The red run of the unit tests failed on the old strings (`Run `phonedriver daemon` in a terminal and read what it prints.`, `The daemon log is `daemon.log` in the phonedriver home.`, `The runner log is in the phonedriver home under runner/<udid>.log.`, `Read ExpirationDate in /h/embedded.mobileprovision.`); green: `cargo test --locked -p phonedriver --lib doctor::` 34 passed.
+
+- `cannot_reach_daemon` also uses the error's own hint when it has one (a daemon of another version); `a_daemon_of_another_version_is_told_its_own_hint_not_the_generic_fix` passed before the wording change because that part went in with the refactor, not because the old code did it.
+
+**Not done.** The adb lines were D1213's. The profile line's `security cms -D -i` was not run on a real profile here.
+
+## 2026-12-06: the reference and the command tree are tested against each other (D1249, branch v021/polish)
+
+From X6. `every_shown_verb_and_flag_is_in_the_reference_and_the_reference_names_no_flag_the_binary_lacks` (`commands/tests.rs`). Red on the 0.2.0 reference: `26 not in docs/reference.md` (no verb; `--expect-change`, `--share`, `fork --n`, `screenshot --output`, `--marks`, `tap --role`, `--count`, `--long`, `pinch --at`, `--distance`, `apps --file`, `swipe --distance`, `--fast`, `find --role`, `shell --time-limit`, `record --output`, `logs --paths`, `bug --output`, `--video`, `daemon --detach`, `--trace-full`, `--trace-screens`, `--stdio`, `farm up --config`, `ios setup --download-ddi`, `--ddi`). The audit counted 23. `snapshot --capture` held: it was in the app scope section and is now `snapshot --save-fixture`, said as a developer flag. Green after a table of the 26: `cargo test --locked -p phonedriver --lib doctor:: every_shown_verb` passes (lib 494 passed).
+
+**Not done.** The README's `21 MCP tools` against 20 in a default server: `mcp.rs` and `site/` are another agent's. The agent `surface` adds `then` to `set`; this test will name it at merge until the reference does.
+
+## 2026-12-06: the live page says why it cannot reach the daemon (D1250, branch v021/polish)
+
+From L7. `live::a_daemon_of_another_version_is_not_reported_as_a_daemon_that_stopped` (a stand-in daemon on the page's socket that refuses `hello` as version 0.1.8). Red, with the event's `reason` left out: `{"kind":"daemon_gone","reason":null}`. Green: the event carries `daemon is version 0.1.8, client is 9.9.9. `phonedriver daemon stop` ends it; the next phonedriver command starts a new one. Then reload this page.` and the served page holds `gone(e)` and `e.reason`.
+
+**Not done.** I did not open the page in a browser; the page text is a heading, one paragraph and the status `Not connected`, set with `textContent` in the existing `looking` section.
+
+## 2026-12-06: doctor leaves a Simulator alone that has an app in front (D1247, branch v021/polish)
+
+From X10. Reproduced: `crates/cli/tests/doctor_touch.rs` runs `doctor::touch_on` against a real daemon with a fake device that shows `com.example` in front. Before the change, `cargo test --locked -p phonedriver --test all -- doctor_touch` on win-pc failed with `touch sim:ABCD ... not checked: home did not bring up the home screen (com.example stayed in front)`, which is the walk's own line, so Home had been pressed. After: both tests pass, the unnamed one with `not checked: com.example is in front and the Simulator was not named, so doctor left it alone` and no gesture, key, button or launch on the fake; the named one sends input as before.
+
+- `touch_on` reads the front app first (a snapshot, no input); `touch_arrives` and the `ios()` call site pass whether `--device` was given.
+
+**Not done.** Not run on a real Simulator (the fake shows what is sent, not what a Simulator does with it). The `touch` line stays a warning, so `init` still exits 0.
+
+## 2026-12-06: the other doctor fixes that said "read the output" (D1248, branch v021/polish)
+
+From X5. The five lines held: daemon not answering (two sites), the agent's log, the runner's log, the profile expiry. The red run of the unit tests failed on the old strings (`Run `phonedriver daemon` in a terminal and read what it prints.`, `The daemon log is `daemon.log` in the phonedriver home.`, `The runner log is in the phonedriver home under runner/<udid>.log.`, `Read ExpirationDate in /h/embedded.mobileprovision.`); green: `cargo test --locked -p phonedriver --lib doctor::` 34 passed.
+
+- `cannot_reach_daemon` also uses the error's own hint when it has one (a daemon of another version); `a_daemon_of_another_version_is_told_its_own_hint_not_the_generic_fix` passed before the wording change because that part went in with the refactor, not because the old code did it.
+
+**Not done.** The adb lines were D1213's. The profile line's `security cms -D -i` was not run on a real profile here.
+
+## 2026-12-06: the reference and the command tree are tested against each other (D1249, branch v021/polish)
+
+From X6. `every_shown_verb_and_flag_is_in_the_reference_and_the_reference_names_no_flag_the_binary_lacks` (`commands/tests.rs`). Red on the 0.2.0 reference: `26 not in docs/reference.md` (no verb; `--expect-change`, `--share`, `fork --n`, `screenshot --output`, `--marks`, `tap --role`, `--count`, `--long`, `pinch --at`, `--distance`, `apps --file`, `swipe --distance`, `--fast`, `find --role`, `shell --time-limit`, `record --output`, `logs --paths`, `bug --output`, `--video`, `daemon --detach`, `--trace-full`, `--trace-screens`, `--stdio`, `farm up --config`, `ios setup --download-ddi`, `--ddi`). The audit counted 23. `snapshot --capture` held: it was in the app scope section and is now `snapshot --save-fixture`, said as a developer flag. Green after a table of the 26: `cargo test --locked -p phonedriver --lib doctor:: every_shown_verb` passes (lib 494 passed).
+
+**Not done.** The README's `21 MCP tools` against 20 in a default server: `mcp.rs` and `site/` are another agent's. The agent `surface` adds `then` to `set`; this test will name it at merge until the reference does.
+
+## 2026-12-06: the live page says why it cannot reach the daemon (D1250, branch v021/polish)
+
+From L7. `live::a_daemon_of_another_version_is_not_reported_as_a_daemon_that_stopped` (a stand-in daemon on the page's socket that refuses `hello` as version 0.1.8). Red, with the event's `reason` left out: `{"kind":"daemon_gone","reason":null}`. Green: the event carries `daemon is version 0.1.8, client is 9.9.9. `phonedriver daemon stop` ends it; the next phonedriver command starts a new one. Then reload this page.` and the served page holds `gone(e)` and `e.reason`.
+
+**Not done.** I did not open the page in a browser; the page text is a heading, one paragraph and the status `Not connected`, set with `textContent` in the existing `looking` section.
+
+## 2026-12-06: Remove phonedriver, and the NDK line (D1251, branch v021/polish)
+
+From X8 and X12, docs only. Every claim was read in the code: the five agents' entries and the skill folders (`init.rs`), `default-device` and `start-wifi` (`start.rs`), the launcher's cache folders (`launcher.js` `cacheRoot`), the files on a phone (`agent.rs` 29, 59; `install.rs` 12), the runner's bundle id (reference, `PHONEDRIVER_BUNDLE_ID`), and `codex mcp remove` (`codex mcp --help` here lists it). The commands were not run: nothing was removed from this machine.
+
+**Final run (win-pc, tree synced at the commit):** `cargo clippy --locked --workspace --all-targets -- -D warnings` finished with no warning; `cargo test --locked --no-fail-fast -p phonedriver`: lib 494 passed, `all` 1796 passed, 68 ignored, 0 failed; `cargo fmt --all --check` on the MacBook clean.
+
+**Not done.** `init --remove` and a launcher prune. The SDK check (`generate.mjs --check`) was not run: no tool argument or reply field changed. `verify-approval-guard` and `verify-secrets` were not run: nothing they cover was touched (the live event's `reason` holds a socket path or a version, never typed text).

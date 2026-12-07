@@ -12146,3 +12146,45 @@ In the first sitting the tap after the cancelled shell took 8.3 s; its trace put
 **Costs.** A run is now written in a second file, which a person who forgets leaves the skill's own record stale; the git history of both files keeps the old text either way. The `Sync commit` lines still name `4810ba8` and `4fc2204`; moving them forward is a separate check of the covered files and was not done here.
 
 **Reopen if.** A run's note holds something the next run must read before it starts: that goes into `SKILL.md` as an instruction, not into the record.
+
+## D1247. `doctor` does the touch walk only on a Simulator that is on the home screen or was named (2026-12-06, amends D246, D101)
+
+**Problem.** The `touch` check presses Home, swipes down, presses Home and relaunches the app that was in front, on every booted Simulator no session holds. `init` runs `doctor` at its end, so `npx -y phonedriver init` did this to a Simulator a person had open on a half-filled form. Reproduced with the fake device behind a daemon (`tests/doctor_touch.rs`): a Simulator with `com.example` in front and nothing named got `not checked: home did not bring up the home screen`, which is the walk's own result, so the Home press had gone out.
+
+**Choice.** Before the walk, `touch_on` reads the front app, which is a snapshot and sends no input. With `--device` naming nothing and an app other than the home screen in front, the line is a warning, `not checked: <app> is in front and the Simulator was not named, so doctor left it alone`, with `phonedriver doctor --device <id>` as the fix. A named Simulator is walked as before. D101's scope check (a session that holds the device) and the fix of `35c5a45` (doctor honours `--device`) are untouched.
+
+**Measured.** Red: the unnamed case got the walk's line. Green on win-pc with the fake device: no gesture, key, button or launch reaches the device unnamed; the named case sends input. Not run on a real Simulator: the fake proves what is sent, not how Simulator draws it.
+
+**Costs.** A plain `doctor` no longer proves that touches reach a Simulator that has an app open; it says so and names the command. A Simulator on the home screen is still walked.
+
+**Reopen if.** A person reports a dead-touch Simulator that `doctor` passed over because an app was in front.
+
+## D1248. The `doctor` fixes that said "read the output" say what to run or where the file is (2026-12-06, after D1213)
+
+**Problem.** Of 44 fixes, D1213 rewrote the two adb ones; five still pointed at a log or at the output: a daemon that does not answer (two lines), the agent's and the runner's logs, and a profile whose expiry cannot be read.
+
+**Choice.** The daemon line says `phonedriver daemon stop` clears a stuck daemon, `phonedriver daemon` in a terminal prints why a new one cannot start, and the full path of `daemon.log`; when the error carries its own hint (a daemon of another version) that hint is used. The agent and runner lines give the file's full path (`<home>/runner/<udid>.log`). The profile line gives `security cms -D -i <file>`. Each is a function with a test.
+
+**Costs.** None beyond the longer lines. Where the code does not know the cause it still names only the file.
+
+## D1249. The reference is tested against the command tree (2026-12-06)
+
+**Problem.** The only test tying `docs/reference.md` to the CLI checked that two headings exist. The audit counted 23 missing flags, one named flag that does not exist (`snapshot --capture`; the wire key `capture` is what the hidden `--save-fixture` sends) and a tool count that differs between the README and a default server.
+
+**Choice.** `every_shown_verb_and_flag_is_in_the_reference_and_the_reference_names_no_flag_the_binary_lacks` (`commands/tests.rs`) walks the clap tree, skips hidden verbs and flags, and fails with the full list for a verb path the reference does not say as `phonedriver <path>` or in backticks and for a `--flag` it does not contain. The red run listed 26 flags, no verb. They are in a new table, `Flags the sections above do not name`. The allow-list (`NOT_IN_THE_REFERENCE`) is empty. The test does not check that a flag sits next to its own verb, only that it is named somewhere.
+
+**Not done.** The README's `21 MCP tools` against a default server's 20 is left: `files` is shown only with a files folder, and `mcp.rs` and `site/` are another agent's.
+
+## D1250. The live page names why it cannot reach the daemon (2026-12-06)
+
+**Problem.** `live/mod.rs` answered any failure of the page's first connection with `daemon_gone`, which the page words `The daemon stopped`. A daemon of another version, kept by an old MCP server, was reported like a daemon that is not running.
+
+**Choice.** The event carries `reason`. A version mismatch reads `daemon is version X, client is Y. `phonedriver daemon stop` ends it; the next phonedriver command starts a new one. Then reload this page.` (the daemon's own hint says the CLI restarts the daemon, which this connection does not); any other failure gives its message. With a reason the page sets the heading `phonedriver cannot reach its daemon`, shows the reason under it and the status `Not connected`. An event without a reason, a daemon lost later, reads as before. Test: a stand-in daemon that refuses `hello` as another version, over the real page socket.
+
+**Not done.** The page's text was not looked at in a browser here.
+
+## D1251. A removal section and the NDK line (2026-12-06)
+
+**Problem.** Nothing said what `init` and `start` leave on a machine or a phone, or where the npx launcher keeps downloaded binaries; a contributor's build without the NDK prints its note only to a build script's stderr, which cargo hides.
+
+**Choice.** `docs/reference.md` gets `Remove phonedriver`, written from the code: the five agents' entries (`init.rs`: Claude Code `claude mcp remove --scope user phonedriver`, Codex `codex mcp remove phonedriver`, and the Cursor, VS Code and Gemini CLI files), the skill folders written by `init --skill`, the phonedriver home and what `start` keeps in it, the launcher's cache folders per platform (`launcher.js` `cacheRoot`) which it never prunes, the Android files in `/data/local/tmp` and the iOS runner app. `CONTRIBUTING.md` says that a build without the NDK has no Compose reader. `init --remove` and a launcher prune stay unbuilt.

@@ -35,6 +35,8 @@ mod dev;
 mod device_choice;
 #[path = "device_list.rs"]
 mod device_list;
+#[path = "doctor_touch.rs"]
+mod doctor_touch;
 #[path = "drain.rs"]
 mod drain;
 #[path = "dx.rs"]
