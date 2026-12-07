@@ -312,6 +312,63 @@ fn the_command_list_names_every_command_and_the_help_names_no_missing_readme_sec
     );
 }
 
+const NOT_IN_THE_REFERENCE: &[&str] = &[];
+
+fn named_in(reference: &str, flag: &str) -> bool {
+    let needle = format!("--{flag}");
+    reference.match_indices(&needle).any(|(at, _)| {
+        !reference[at + needle.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-')
+    })
+}
+
+fn undocumented(cmd: &clap::Command, path: &str, reference: &str, out: &mut Vec<String>) {
+    for arg in cmd.get_arguments().filter(|a| !a.is_hide_set()) {
+        let Some(long) = arg.get_long().filter(|l| *l != "help" && *l != "version") else {
+            continue;
+        };
+        let item = format!("{path} --{long}");
+        if !named_in(reference, long) && !NOT_IN_THE_REFERENCE.contains(&item.as_str()) {
+            out.push(item);
+        }
+    }
+    for sub in cmd
+        .get_subcommands()
+        .filter(|c| !c.is_hide_set() && c.get_name() != "help")
+    {
+        let path = format!("{path} {}", sub.get_name());
+        let said = [
+            format!("phonedriver{path}"),
+            format!("`{}`", path.trim()),
+            format!("`{} ", path.trim()),
+        ];
+        if !said.iter().any(|s| reference.contains(s.as_str()))
+            && !NOT_IN_THE_REFERENCE.contains(&path.as_str())
+        {
+            out.push(path.clone());
+        }
+        undocumented(sub, &path, reference, out);
+    }
+}
+
+#[test]
+fn every_shown_verb_and_flag_is_in_the_reference_and_the_reference_names_no_flag_the_binary_lacks()
+{
+    use clap::CommandFactory;
+    let reference = include_str!("../../../../docs/reference.md");
+    let mut missing = Vec::new();
+    undocumented(&super::Cli::command(), "", reference, &mut missing);
+    assert!(
+        missing.is_empty(),
+        "{} not in docs/reference.md:\n{}",
+        missing.len(),
+        missing.join("\n")
+    );
+    assert!(
+        !reference.contains("snapshot --capture"),
+        "docs/reference.md names `snapshot --capture`, which is not a flag"
+    );
+}
+
 #[test]
 fn a_saved_step_that_is_not_an_action_gets_no_action_key_and_an_old_one_is_dropped() {
     let shell = json!({"method": "shell", "params": {"command": "exit 3"}});

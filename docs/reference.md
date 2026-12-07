@@ -341,7 +341,7 @@ The list covers what goes through the daemon. `wifi`, `ios setup` and `ios regis
 
 **Apps, logs, network, settings.** `apps` lists only apps in the scope, and `stop`, `clear`, `uninstall`, `grant`, `revoke` and `notify` on any other app are refused as if it did not exist. `logs` and `wait log` read only an app in the scope; `wait log` without `--app` uses the scope's only package and is refused when the scope names several. On the Simulator the log is filtered by the app's own container folder, so another app whose bundle has the same name is not read. `network` is allowed (it shows device state, not app content), with the owner of a VPN outside the scope shown as "an app outside the app scope". `setting` is allowed: it reads and writes typed system settings, not app content. `apps install` is allowed; it adds or updates an app, and the app cannot be used unless it is in the scope. `checkpoint` saves and rewinds the data of an app in the scope; on an emulator, where it would otherwise save the whole device, it saves the app in front instead, and rewinding to a whole-device checkpoint saved without the scope is refused, because that puts back every app's data.
 
-**Refused whole.** `shell` is refused: `am start`, `input` and `content query` go around every rule above. `record` and `snapshot --capture` are refused: a video and the raw tree hold every window.
+**Refused whole.** `shell` is refused: `am start`, `input` and `content query` go around every rule above. `record` and the raw tree capture (`snapshot --save-fixture`, a developer flag) are refused: a video and the raw tree hold every window.
 
 **iPhone and iPad.** The runner reports the front app and SpringBoard alerts only, so phonedriver cannot see a notification banner or another app's window over the front app. Reads and actions use the front app's bundle id the same way. `screenshot`, and therefore OCR, `compare` of the screen and `replay --screens`, are refused under a scope. A device whose front app is unknown (the CoreDevice tier has no tree) counts as outside the scope. `open` is refused under a scope on an iPhone, iPad or Simulator, because iOS opens a link in whatever app claims it; `launch` opens the app. `press back` and hiding the keyboard tap the front app's own buttons on iOS, so they are refused while an app outside the scope is in front; `press home` leaves it.
 
@@ -2138,6 +2138,31 @@ On a Simulator, macOS can write a crash report well after the app is gone (24 s 
 **`assert`.** `assertText(text)`, `assertNoText(text)`, `assertValue(target, expected)`, `assertScreen(landmark)`, `assertPixels(baseline, {region, tolerance, update})`, `assertAudit()`, `assertNetClean()` and `assertNetSeen(request)` (`assert_text` and so on in Python) hold the screen to a condition as the [`assert` command](#holding-the-screen-to-a-condition) does, and touch nothing. `assertText`, `assertValue`, `assertScreen` and `assertNetSeen` take `timeoutMs` (`timeout_ms`), how long to wait for it to hold: 5 s by default, 0 reads once. One that does not hold throws `AssertFailed` (in Python also an `AssertionError`) with `data.kind`, `data.expected`, `data.actual` and `data.waited_ms`.
 
 **Kept in step.** `packaging/sdk/verbs.json` and `packaging/sdk/errors.json` describe the verbs, their arguments and the error kinds. `node packaging/sdk/generate.mjs` writes both SDKs' verb and error layers from them, and `--check` fails when a committed file is stale. `mcp::the_sdks_verbs_are_tools_the_server_has_and_arguments_it_takes` calls every verb that is also an MCP tool and fails when the server does not take an argument (D397); `packaging/sdk/wire.json` lists what each verb sends, both SDKs' tests hold to it, and `daemon::the_daemon_takes_every_request_the_sdks_send` fails when the daemon does not take a method or a parameter in it.
+
+## Flags the sections above do not name
+
+`phonedriver <verb> --help` lists every flag of a verb. These are the ones no section here describes.
+
+| Flag | What it does |
+|---|---|
+| `--expect-change MS` (every command) | How long an action waits for its first visible change; default 500. |
+| `--share` (every command) | Use a device that another session holds the lease on. |
+| `tap --role ROLE`, `find --role ROLE` | With a text target, only an element with this role (`button`, `cell`, `textbox`, ...). |
+| `tap --count N`, `tap --long MS` | Tap N times, 80 ms apart; hold the press for MS milliseconds. |
+| `swipe --distance F`, `swipe --fast` | The share of the screen to cross, 0 to 1 (default 0.5); a quick drag, which lets a list fling. |
+| `pinch --at TARGET`, `pinch --distance F` | The center of the pinch (`@ref`, `x,y` or text; default the middle of the screen); how far apart the fingers end (`out`) or start (`in`), as a share of the screen's shorter side (default 0.5). |
+| `screenshot -o FILE` (`--output`), `--marks` | Write the PNG on this machine instead of printing the path on the daemon's machine; draw a box and the `@eN` ref on every element that can be tapped or typed into. |
+| `record -o FILE` (`--output`) | With `start`: write the video to this path on the daemon's machine instead of under its `tmp` folder. |
+| `apps notify --file PATH` | Read the push notification's JSON from this file. |
+| `logs --paths` | With `--net`: show request paths even after a password or code field was on screen. What a person typed there may be in them, and it cannot be masked. |
+| `shell --time-limit SECONDS` | Kill the command after this long (default 30, at most 600). |
+| `fork -n N` (`--n`) | How many copies to make, 1 to 16. |
+| `bug -o PATH` (`--output`), `bug --video PATH` | Where to write the page (or a folder for it; `bug-<date>-<time>.html` in the current folder by default); also write the kept video, about the last 30 s, to PATH (`.mp4`, or `.h264` for the raw stream). |
+| `daemon --detach` | Run detached from the terminal. The CLI starts the daemon this way when none is running. |
+| `daemon --stdio` | The host's side of a [device on another machine](#use-a-device-on-another-machine): speak the daemon's protocol on stdin and stdout, for `ssh host phonedriver daemon --stdio`. |
+| `daemon --trace-full`, `--trace-screens` | Keep observation text and text targets in the trace files; keep a copy of every screenshot next to them. `PHONEDRIVER_TRACE_FULL` and `PHONEDRIVER_TRACE_SCREENS` set the same. |
+| `farm up --config FILE` | Read this file instead of the nearest `phonedriver.toml`. |
+| `ios setup --download-ddi`, `ios setup --ddi FOLDER` | Without Xcode: download the developer disk image once from a pinned commit, checked against pinned SHA-256 hashes (D96); or mount it from a folder that holds Xcode's `BuildManifest.plist`, `Image.dmg` and `Image.dmg.trustcache`. |
 
 ## Development
 

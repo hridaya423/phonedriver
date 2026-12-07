@@ -11937,3 +11937,11 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 
 **Costs.** None beyond the longer lines. Where the code does not know the cause it still names only the file.
 
+## D1249. The reference is tested against the command tree (2026-12-06)
+
+**Problem.** The only test tying `docs/reference.md` to the CLI checked that two headings exist. The audit counted 23 missing flags, one named flag that does not exist (`snapshot --capture`; the wire key `capture` is what the hidden `--save-fixture` sends) and a tool count that differs between the README and a default server.
+
+**Choice.** `every_shown_verb_and_flag_is_in_the_reference_and_the_reference_names_no_flag_the_binary_lacks` (`commands/tests.rs`) walks the clap tree, skips hidden verbs and flags, and fails with the full list for a verb path the reference does not say as `phonedriver <path>` or in backticks and for a `--flag` it does not contain. The red run listed 26 flags, no verb. They are in a new table, `Flags the sections above do not name`. The allow-list (`NOT_IN_THE_REFERENCE`) is empty. The test does not check that a flag sits next to its own verb, only that it is named somewhere.
+
+**Not done.** The README's `21 MCP tools` against a default server's 20 is left: `files` is shown only with a files folder, and `mcp.rs` and `site/` are another agent's.
+

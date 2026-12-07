@@ -26,6 +26,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **`status_bar` and `set_value` on a Simulator ask for the attributes they read** (D1241): `status_bar` 124.8 to 94.6 ms and `set_value` 14.4 to 2.0 ms (medians of 40, iPad Simulator, one sitting); `banner` and `hit` gain under 1 ms and are left as they were.
 - **`doctor` leaves a Simulator alone that has an app in front and was not named** (D1247): the `touch` line pressed Home and swiped on every booted Simulator, also one open on a half-filled form, and `init` runs it. Now it reads which app is in front first; with an app in front and no `--device`, the line says `not checked: <app> is in front and the Simulator was not named, so doctor left it alone` and gives `phonedriver doctor --device <id>`, which still walks and brings the app back.
 - **The other `doctor` fixes that said "read the output" name what to run or where to look** (D1248, after D1213): a daemon that does not answer is told `phonedriver daemon stop` and the path of `daemon.log` (or its own hint, such as the version mismatch one); a failed agent and a runner that does not answer name their log file by its full path; a signing profile whose expiry cannot be read gets `security cms -D -i <file>`.
+- **`docs/reference.md` and the binary are tested against each other** (D1249): a test walks the command tree and fails for a shown verb or flag the reference does not name. 26 flags were missing and are in a new table; `snapshot --capture`, which is not a flag, is gone from the app scope section.
 
 ## 0.2.0
 
