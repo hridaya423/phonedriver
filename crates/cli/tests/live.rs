@@ -324,6 +324,60 @@ async fn a_page_with_a_session_is_told_the_devices_and_then_what_the_agent_does(
     );
 }
 
+#[tokio::test]
+async fn a_daemon_of_another_version_is_not_reported_as_a_daemon_that_stopped() {
+    use interprocess::local_socket::traits::tokio::Listener;
+    use phonedriver::daemon::rpc::{RpcError, VERSION_MISMATCH, reply};
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let home = tempfile::tempdir().unwrap();
+    let socket = if cfg!(windows) {
+        std::path::PathBuf::from(format!(
+            r"\\.\pipe\phonedriver-test-{}-old-daemon",
+            std::process::id()
+        ))
+    } else {
+        home.path().join("d.sock")
+    };
+    let listener = phonedriver::daemon::socket::listen(&socket).await.unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok(stream) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let (read, mut write) = tokio::io::split(stream);
+                let mut line = String::new();
+                let _ = BufReader::new(read).read_line(&mut line).await;
+                let id = serde_json::from_str::<Value>(&line).unwrap()["id"].clone();
+                let refused = RpcError::new(
+                    VERSION_MISMATCH,
+                    "daemon is version 0.1.8, client is 9.9.9",
+                    json!({"others": 1, "daemon_version": "0.1.8", "hint": "x"}),
+                );
+                let _ = write
+                    .write_all(format!("{}\n", reply(&id, Err(refused))).as_bytes())
+                    .await;
+            });
+        }
+    });
+    let addr = page(socket, "").await;
+    let t = token(addr).await;
+    let mut stream = upgraded(addr, &t).await;
+    let told = frame(&mut stream).await;
+    assert_eq!(told["kind"], "daemon_gone");
+    let reason = told["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains("daemon is version 0.1.8, client is 9.9.9")
+            && reason.contains("`phonedriver daemon stop`"),
+        "{told}"
+    );
+    let r = send(addr, get("/", Some(&good_host(addr)), "")).await;
+    assert!(
+        r.body.contains("case \"daemon_gone\": gone(e);") && r.body.contains("e.reason"),
+        "the page does not show the reason"
+    );
+}
+
 fn masked_text(text: &str) -> Vec<u8> {
     let mask = [0x12u8, 0x34, 0x56, 0x78];
     let mut out = vec![0x81, 0x80 | text.len() as u8];

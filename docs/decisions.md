@@ -11945,3 +11945,11 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 
 **Not done.** The README's `21 MCP tools` against a default server's 20 is left: `files` is shown only with a files folder, and `mcp.rs` and `site/` are another agent's.
 
+## D1250. The live page names why it cannot reach the daemon (2026-12-06)
+
+**Problem.** `live/mod.rs` answered any failure of the page's first connection with `daemon_gone`, which the page words `The daemon stopped`. A daemon of another version, kept by an old MCP server, was reported like a daemon that is not running.
+
+**Choice.** The event carries `reason`. A version mismatch reads `daemon is version X, client is Y. `phonedriver daemon stop` ends it; the next phonedriver command starts a new one. Then reload this page.` (the daemon's own hint says the CLI restarts the daemon, which this connection does not); any other failure gives its message. With a reason the page sets the heading `phonedriver cannot reach its daemon`, shows the reason under it and the status `Not connected`. An event without a reason, a daemon lost later, reads as before. Test: a stand-in daemon that refuses `hello` as another version, over the real page socket.
+
+**Not done.** The page's text was not looked at in a browser here.
+
