@@ -978,6 +978,7 @@ fn daemon_down_fix() -> String {
     )
 }
 
+#[cfg(feature = "android")]
 fn agent_log_fix() -> String {
     format!(
         "The daemon log is {}.",
@@ -2052,6 +2053,7 @@ mod tests {
         assert_eq!(c.fix.unwrap(), daemon_down_fix());
     }
 
+    #[cfg(feature = "android")]
     #[test]
     fn a_failed_agent_names_the_daemon_log_by_its_path() {
         let fix = agent_log_fix();
