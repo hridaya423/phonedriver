@@ -12328,3 +12328,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** The page now carries a number (2.59) that is an estimate, labelled as one.
 
 **Reopen if.** A pass runs with these settings: its numbers replace the estimate.
+
+## D1290. Three opaque entries in the tool list say what they do, at no added size (2026-12-07, amends D986 and D1187)
+
+**Problem.** `snapshot.source` reached a model as a bare boolean, `launch.keep` read only `For the session.`, and `checkpoint`'s description opened with a parameter rather than a purpose. The audit's fourth item, `expect` sent twice, was already gone: D1191 left `batch.expect` as `As on `launch`.`.
+
+**Choice.** `source`: `File and line of each element.` `keep`: `` `expect` lasts the session. `` `checkpoint` opens `Save and rewind a whole emulator, else `app`'s data`. The 74 characters are paid for with words that carried nothing (`the`, `with these words`, `Interruptions to handle` for `Popups`, `up to` for `at most`). `screenshot`'s description is not touched.
+
+**Measured.** `tools/list` as a model reads it: 6,747 characters before and 6,747 after; as sent: 8,776 before and after. The budgets are lowered from 6,760 and 8,790 to the measured 6,747 and 8,776.
+
+**Costs.** No agent run measured the new words. `source` still does not say which apps give lines (a Flutter or React Native debug build, Android layout views); the reply says so when there are none.
+
+**Reopen if.** An agent run shows `source`, `keep` or `checkpoint` misread.

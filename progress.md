@@ -10849,3 +10849,9 @@ The tests at the tip against the sources of `0b4bda2e` for the files tasks 2 to 
 - **D1256.** `commands::reply_tests::a_find_with_a_pattern_says_find_takes_words` failed (`left: "no match on this screen\nhint: `phonedriver scroll down --until \"@e4[3-8]\"` looks further down the list"`); `nochange::tests::a_tap_on_text_with_no_tap_action_under_it_is_said_to_take_none` failed (the reason was `None`). The control `text_inside_a_row_that_takes_a_tap_is_not_said_to_take_none` passes on the old code, as a control should. The assertion on the `setting open` refusal was not run red (a wrong test filter in that run); it asserts a string the old source does not contain, and passes after.
 - **D1257.** `commands::tests::only_a_tap_that_changed_nothing_is_told_it_may_have_missed` failed (the new hint words). The two `mcp::hints` cases pass on the old code: they map a literal string pair, so they prove the CLI-to-MCP rewrite of the new sentence, not the sentence the daemon prints.
 - **D1258, D1259.** Not run red: the tests for tasks 5 and 6 were written before the code; the prune test does not compile against the old code (no `prune_every`), which is red enough. Task 5's red is in the entry above.
+
+## 2026-12-07: three opaque entries of the tool list say what they do (D1290, branch v021/tidy)
+
+From T7 and T9. T7 did not reproduce: D1191 had already cut the second copy of `expect`'s words. T9 held: `mcp::an_argument_its_name_does_not_explain_has_words_and_checkpoint_opens_with_what_it_does` failed first on the mini (`left: ""  right: "File and line of each element."`), then `cargo test --locked -p phonedriver --test all -- mcp::` `136 passed; 0 failed`. `tools/list`: 6,747 characters read and 8,776 sent, both unchanged; the budgets are lowered to those. `generate.mjs --check --bin target/debug/phonedriver` on the mini: exit 0.
+
+**Not done.** No agent run measured the words.
