@@ -156,7 +156,11 @@ fn on_a_phone_the_human_is_asked_for_each_file_and_a_decline_copies_nothing() {
         };
 
         let r = call(json!({"push": "cat.png"})).await.unwrap();
-        assert!(text(&r).starts_with("The human declined"), "{r:?}");
+        assert!(
+            text(&r).starts_with("The human declined; nothing was copied.\n"),
+            "{}",
+            text(&r)
+        );
         assert_eq!(pushes(), 0, "a decline copies nothing");
         let prompt = asked.lock().unwrap()[0].clone();
         assert!(
@@ -199,7 +203,11 @@ fn on_a_phone_the_human_is_asked_for_each_file_and_a_decline_copies_nothing() {
                 .count()
         };
         let r = call(json!({})).await.unwrap();
-        assert!(text(&r).starts_with("The human declined"), "{r:?}");
+        assert!(
+            text(&r).starts_with("The human declined; nothing was listed.\n"),
+            "{}",
+            text(&r)
+        );
         assert_eq!(lists(), 0, "a decline names no file");
         let prompt = asked.lock().unwrap()[3].clone();
         assert!(

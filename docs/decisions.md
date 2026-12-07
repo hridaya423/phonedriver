@@ -12340,3 +12340,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** No agent run measured the new words. `source` still does not say which apps give lines (a Flutter or React Native debug build, Android layout views); the reply says so when there are none.
 
 **Reopen if.** An agent run shows `source`, `keep` or `checkpoint` misread.
+
+## D1291. A refusal says what did not happen in the words of what was asked (2026-12-07, amends D1233)
+
+**Problem.** A file copy or listing the person declined, dismissed or could not be asked about answered `nothing was tapped`: true, and no answer to whether the file moved.
+
+**Choice.** `undone` reads how the question begins: a listing says `nothing was listed`, a copy `nothing was copied`, a resume `the agent stays stopped` as before, and a retry whose question the server no longer holds `nothing was done`. A tap's question always begins `Tap "`, so an app's label cannot pick another kind's words.
+
+**Measured.** `files_mcp::` failed first with `The human declined; nothing was tapped.` over `copy cat.png to the phone's Pictures folder`, and passes with the new words; `guard::`, `guard_property::`, `mcp::` pass.
+
+**Costs.** The match is on the first words of the label (`copy `, the listing's constant), built in `actor/ops.rs`; a new file question needs its own arm, or it reads as a tap.
+
+**Reopen if.** A third kind of file question is added.

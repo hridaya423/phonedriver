@@ -10855,3 +10855,9 @@ The tests at the tip against the sources of `0b4bda2e` for the files tasks 2 to 
 From T7 and T9. T7 did not reproduce: D1191 had already cut the second copy of `expect`'s words. T9 held: `mcp::an_argument_its_name_does_not_explain_has_words_and_checkpoint_opens_with_what_it_does` failed first on the mini (`left: ""  right: "File and line of each element."`), then `cargo test --locked -p phonedriver --test all -- mcp::` `136 passed; 0 failed`. `tools/list`: 6,747 characters read and 8,776 sent, both unchanged; the budgets are lowered to those. `generate.mjs --check --bin target/debug/phonedriver` on the mini: exit 0.
 
 **Not done.** No agent run measured the words.
+
+## 2026-12-07: a declined file copy no longer says nothing was tapped (D1291, branch v021/tidy)
+
+Left over from `safety` (U9). `files_mcp::` failed first on the mini (`The human declined; nothing was tapped.` for `copy cat.png to the phone's Pictures folder`), then `--test all -- files_mcp:: guard:: mcp::` `253 passed; 0 failed`, `--lib mcp::` `33 passed`, `guard_property::` `17 passed; 0 failed`.
+
+**Not done.** No device run: a files question is asked on a person's phone only. The `nothing was done` arm (a retry whose question the server dropped) has no test of its own.

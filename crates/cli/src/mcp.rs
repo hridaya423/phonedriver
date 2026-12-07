@@ -2201,14 +2201,21 @@ fn resumes(request: &CallToolRequestParams) -> bool {
         .is_some_and(|v| v == true || v.as_str().is_some_and(|t| t.eq_ignore_ascii_case("true")))
 }
 
-/// What did not happen when the person did not say yes: a guarded tap was not tapped, or a stopped agent stays stopped.
+/// What did not happen when the person did not say yes, in the words of what was asked. A tap's question always
+/// begins `Tap "`, so an app's label cannot pass for another kind.
 fn undone(asked: &str, ran: &[String]) -> &'static str {
     if asked.starts_with(RESUME_LABEL) {
         "the agent stays stopped"
-    } else if ran.is_empty() {
-        "nothing was tapped"
-    } else {
+    } else if asked.starts_with(crate::daemon::guard::FILE_LISTING) {
+        "nothing was listed"
+    } else if asked.starts_with("copy ") {
+        "nothing was copied"
+    } else if !ran.is_empty() {
         "the step it held was not run"
+    } else if asked.is_empty() {
+        "nothing was done"
+    } else {
+        "nothing was tapped"
     }
 }
 
