@@ -2164,6 +2164,35 @@ On a Simulator, macOS can write a crash report well after the app is gone (24 s 
 | `farm up --config FILE` | Read this file instead of the nearest `phonedriver.toml`. |
 | `ios setup --download-ddi`, `ios setup --ddi FOLDER` | Without Xcode: download the developer disk image once from a pinned commit, checked against pinned SHA-256 hashes (D96); or mount it from a folder that holds Xcode's `BuildManifest.plist`, `Image.dmg` and `Image.dmg.trustcache`. |
 
+## Remove phonedriver
+
+`init` and `start` write the server entry into each agent they find, and nothing else outside the phonedriver home. Remove each one that applies:
+
+| Where | What is there | Remove it with |
+|---|---|---|
+| Claude Code | the server, for every project | `claude mcp remove --scope user phonedriver` |
+| Codex | the server | `codex mcp remove phonedriver` |
+| Cursor | `phonedriver` under `mcpServers` in `~/.cursor/mcp.json` | delete that entry |
+| VS Code | `phonedriver` under `servers` in `mcp.json` in VS Code's user folder (`~/Library/Application Support/Code/User` on macOS, `%APPDATA%\Code\User` on Windows, `~/.config/Code/User` elsewhere) | delete that entry |
+| Gemini CLI | `phonedriver` under `mcpServers` in `~/.gemini/settings.json` | delete that entry |
+| the skill, only if you ran `init --skill` | `phonedriver/SKILL.md` in the agent's skills folder: `~/.claude/skills`, `~/.copilot/skills` or `~/.agents/skills` | delete the `phonedriver` folder there |
+
+Then stop the daemon and delete its folder:
+
+```sh
+phonedriver daemon stop
+rm -rf ~/.phonedriver
+```
+
+`~/.phonedriver` (or `PHONEDRIVER_HOME`) holds the socket, `daemon.log`, `traces/`, `tmp/`, the iOS `runner/` builds, `default-device` and `start-wifi` (what `start` remembers).
+
+`npx phonedriver` keeps each version it downloads and never deletes an old one. They are under `<cache>/<version>/` in `~/Library/Caches/phonedriver/npm` on macOS, `%LOCALAPPDATA%\phonedriver\npm` on Windows, and `$XDG_CACHE_HOME/phonedriver/npm` (`~/.cache/phonedriver/npm`) elsewhere; `PHONEDRIVER_NPM_CACHE` moves it. Delete the folder, or the versions you do not use.
+
+What phonedriver put on a device stays there until you remove it:
+
+- **Android.** The helper jar `phonedriver-agent-<hash>.jar` and the owner file `phonedriver-owner` in `/data/local/tmp`, and `phonedriver-install.apk` after an `install`. `adb shell 'rm -f /data/local/tmp/phonedriver-*'` removes them. A newer phonedriver replaces an older jar by itself.
+- **iPhone or iPad.** The runner app, signed as `dev.phonedriver.runner.<team ID>.xctrunner` (or your `PHONEDRIVER_BUNDLE_ID` with `.xctrunner`). Delete it from the home screen like any app.
+
 ## Development
 
 ```sh

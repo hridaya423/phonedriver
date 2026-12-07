@@ -11917,6 +11917,8 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** The lettering needs JavaScript and a second request: with scripts off, or if the request fails, the footer shows its text without the lettering (it is `aria-hidden` decoration). The mark appears one request after the page, below the fold, with its box already reserved. Vercel serves the file with `must-revalidate`, so each page after the first costs a 304.
 
 **Reopen if.** A visitor can scroll to the footer before the file arrives on a slow connection, or the no-script footer is wanted with the lettering.
+
+
 ## D1247. `doctor` does the touch walk only on a Simulator that is on the home screen or was named (2026-12-06, amends D246, D101)
 
 **Problem.** The `touch` check presses Home, swipes down, presses Home and relaunches the app that was in front, on every booted Simulator no session holds. `init` runs `doctor` at its end, so `npx -y phonedriver init` did this to a Simulator a person had open on a half-filled form. Reproduced with the fake device behind a daemon (`tests/doctor_touch.rs`): a Simulator with `com.example` in front and nothing named got `not checked: home did not bring up the home screen`, which is the walk's own result, so the Home press had gone out.
@@ -11953,3 +11955,8 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 
 **Not done.** The page's text was not looked at in a browser here.
 
+## D1251. A removal section and the NDK line (2026-12-06)
+
+**Problem.** Nothing said what `init` and `start` leave on a machine or a phone, or where the npx launcher keeps downloaded binaries; a contributor's build without the NDK prints its note only to a build script's stderr, which cargo hides.
+
+**Choice.** `docs/reference.md` gets `Remove phonedriver`, written from the code: the five agents' entries (`init.rs`: Claude Code `claude mcp remove --scope user phonedriver`, Codex `codex mcp remove phonedriver`, and the Cursor, VS Code and Gemini CLI files), the skill folders written by `init --skill`, the phonedriver home and what `start` keeps in it, the launcher's cache folders per platform (`launcher.js` `cacheRoot`) which it never prunes, the Android files in `/data/local/tmp` and the iOS runner app. `CONTRIBUTING.md` says that a build without the NDK has no Compose reader. `init --remove` and a launcher prune stay unbuilt.

@@ -28,6 +28,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **The other `doctor` fixes that said "read the output" name what to run or where to look** (D1248, after D1213): a daemon that does not answer is told `phonedriver daemon stop` and the path of `daemon.log` (or its own hint, such as the version mismatch one); a failed agent and a runner that does not answer name their log file by its full path; a signing profile whose expiry cannot be read gets `security cms -D -i <file>`.
 - **`docs/reference.md` and the binary are tested against each other** (D1249): a test walks the command tree and fails for a shown verb or flag the reference does not name. 26 flags were missing and are in a new table; `snapshot --capture`, which is not a flag, is gone from the app scope section.
 - **The live page says why it cannot reach the daemon** (D1250): a daemon of another version is named with its version and the command that ends it, where the page said `The daemon stopped` for any failure to connect.
+- **A "Remove phonedriver" section in the reference** (D1251): where `init` and `start` wrote, where the launcher keeps downloaded binaries, what stays on a phone, and the command that removes each. `CONTRIBUTING.md` says that a build without the NDK has no Compose reader.
 
 ## 0.2.0
 
