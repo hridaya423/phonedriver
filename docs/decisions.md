@@ -12365,3 +12365,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 
 **Reopen if.** Agents that share `default` still report stale refs or wrong diffs without having been told.
 
+## D1286. Three tests wait for the event they mean, not a clock or a fixed port (2026-12-07)
+
+**Problem.** Three tests failed once under load on 7 December and passed alone. `dev::dev_with_a_build_command_builds_on_each_change_and_prints_a_failed_build` gave up when a round's line took more than 20 s; `client::late_tests::a_pid_with_no_process_has_exited_and_one_owned_by_another_user_has_not` asserted that a check took under 500 ms of wall time; two `android_forks` tests bound the console ports 5580 and 5582, which another test run on the same computer may hold.
+
+**Measured.** On the Mac mini. With a build that takes 25 s in its last round, the old `dev` wait failed `no line with "replayed checkout" in 20 s: []`, the new one passed. With 5580 and 5582 held by another process, both fork tests failed `AddrInUse` at the bind; after, all 7 `android_forks::` tests pass with both ports held. The old client test passed 20 of 20 at a load of 24 to 34 and was not seen to fail here; it fails only when the test's thread is starved for half a second, as on CI's 48 threads on 3 cores. After the change, 20 runs of each of the four tests under load (a `cargo build` of `phonedriver-core` in a loop and six `yes` processes, load 12 to 24): 20 passed, 0 failed, each.
+
+**Choice.** `dev`'s `until` waits for the line or for `dev` to close its output; five minutes with no line at all is a hang and fails. The client test runs on a paused clock and asserts that no time passed, which is what "at once" means: one poll of `wait_until_exited` would move the paused clock by 20 ms. The fork tests' console listens on a port the system picks, and the emulator it stands for is `emulator-<that port>` (the console port is read from the serial, `console.rs`).
+
+**Costs.** A `dev` that hangs is found after five minutes instead of 20 s.
+
+**Reopen if.** One of these fails again under load.
+

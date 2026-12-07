@@ -848,11 +848,15 @@ mod late_tests {
     }
 
     #[cfg(unix)]
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_pid_with_no_process_has_exited_and_one_owned_by_another_user_has_not() {
-        let began = std::time::Instant::now();
+        let began = tokio::time::Instant::now();
         assert!(wait_until_exited(i32::MAX as u32).await);
-        assert!(began.elapsed() < Duration::from_millis(500));
+        assert_eq!(
+            began.elapsed(),
+            Duration::ZERO,
+            "it was told at the first look"
+        );
         assert!(pid_alive(1));
         assert!(!pid_alive(0));
     }

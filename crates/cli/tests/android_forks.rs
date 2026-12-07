@@ -199,7 +199,22 @@ fn avd_home(dir: &std::path::Path, names: &[&str]) -> std::path::PathBuf {
 /// A console on `port` of an emulator of `Pixel_Fake` that says its AVD to `avd name`, answers `kill` as an emulator
 /// does and takes the emulator out of adb's list. It returns every line it was sent, over every connection.
 async fn console(port: u16, serials: Serials) -> tokio::task::JoinHandle<Vec<String>> {
-    let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    console_on(
+        TcpListener::bind(("127.0.0.1", port)).await.unwrap(),
+        serials,
+    )
+}
+
+/// A console on a port the system picks, so two test runs on one computer never want the same one; the emulator it
+/// stands for is `emulator-<port>`.
+async fn console_anywhere(serials: Serials) -> (u16, tokio::task::JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    (port, console_on(listener, serials))
+}
+
+fn console_on(listener: TcpListener, serials: Serials) -> tokio::task::JoinHandle<Vec<String>> {
+    let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         let mut got = Vec::new();
         loop {
@@ -501,10 +516,10 @@ async fn fork_with_stop_stops_the_avds_own_emulator_first_and_no_fork_of_it() {
     let _one = PORTS.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let _stops = Stops(dir.path().into());
-    let serials: Serials = Arc::new(Mutex::new(vec![
-        "emulator-5582".into(),
-        "emulator-5578".into(),
-    ]));
+    let serials: Serials = Arc::new(Mutex::new(vec!["emulator-5578".into()]));
+    let (own, killed) = console_anywhere(serials.clone()).await;
+    let own = format!("emulator-{own}");
+    serials.lock().unwrap().insert(0, own.clone());
     let addr = adb_server(serials.clone()).await;
     boots(dir.path(), serials.clone());
     let home = dir.path().join("home");
@@ -518,10 +533,9 @@ async fn fork_with_stop_stops_the_avds_own_emulator_first_and_no_fork_of_it() {
         .with_avd_home(avd_home(dir.path(), &["Pixel_Fake"]))
         .with_emulator(fake_emulator(dir.path()))
         .with_home(home);
-    let killed = console(5582, serials.clone()).await;
     let made = source
         .fork(
-            "android:emulator-5582",
+            &format!("android:{own}"),
             &["Pixel_Fake (fork 2)".to_string()],
             true,
         )
@@ -532,11 +546,11 @@ async fn fork_with_stop_stops_the_avds_own_emulator_first_and_no_fork_of_it() {
         .expect("the AVD's own emulator was never told to stop")
         .unwrap();
     assert_eq!(said.last().map(String::as_str), Some("kill"));
-    assert_eq!(made.stopped, ["android:emulator-5582"]);
+    assert_eq!(made.stopped, [format!("android:{own}")]);
     let args = std::fs::read_to_string(dir.path().join("args.txt")).unwrap();
     assert!(args.contains("-read-only"), "{args}");
     let left = serials.lock().unwrap().clone();
-    assert!(!left.contains(&"emulator-5582".to_string()), "{left:?}");
+    assert!(!left.contains(&own), "{left:?}");
     assert!(left.contains(&"emulator-5578".to_string()), "{left:?}");
 }
 
@@ -548,7 +562,12 @@ async fn fork_with_stop_stops_a_starting_emulator_of_the_avd_and_waits_for_its_l
     let _one = PORTS.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let _stops = Stops(dir.path().into());
-    let serials: Serials = Arc::new(Mutex::new(vec!["emulator-5580 offline".into()]));
+    let serials: Serials = Arc::new(Mutex::new(vec![]));
+    let (starting, killed) = console_anywhere(serials.clone()).await;
+    serials
+        .lock()
+        .unwrap()
+        .push(format!("emulator-{starting} offline"));
     let addr = adb_server(serials.clone()).await;
     boots(dir.path(), serials.clone());
     let home = dir.path().join("home");
@@ -568,7 +587,6 @@ async fn fork_with_stop_stops_a_starting_emulator_of_the_avd_and_waits_for_its_l
         .with_avd_home(avds)
         .with_emulator(fake_emulator(dir.path()))
         .with_home(home);
-    let killed = console(5580, serials.clone()).await;
     let forking = tokio::spawn(async move {
         source
             .fork("avd:Pixel_Fake", &["Pixel_Fake (fork 1)".to_string()], true)
@@ -594,7 +612,7 @@ async fn fork_with_stop_stops_a_starting_emulator_of_the_avd_and_waits_for_its_l
         .expect("the fork never finished")
         .unwrap()
         .unwrap();
-    assert_eq!(made.stopped, ["android:emulator-5580"]);
+    assert_eq!(made.stopped, [format!("android:emulator-{starting}")]);
     let args = std::fs::read_to_string(dir.path().join("args.txt")).unwrap();
     assert!(args.contains("-read-only"), "{args}");
 }

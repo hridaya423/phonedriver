@@ -10867,3 +10867,9 @@ From audit L8, the half D1259 left. Measured first on the Mac mini (a throwaway 
 From audit L4, the smallest step the brief asked for. Red (Mac mini): `cargo test --locked -p phonedriver --test all -- cli::a_command_line_that_shares` failed at the `told` assertion (empty stderr). Green: `cli::` `50 passed; 0 failed` (with the SKILL.md byte cap test: 3,736 of 3,800), `--lib -- client` `14 passed; 0 failed`; `node --test packaging/test/plugin.test.js` passes on the MacBook (the plugin's SKILL.md is the root one).
 
 **Not done.** Two agents whose commands never overlap are not told (D1285, Costs). No change to how sessions work.
+
+## 2026-12-07: three tests wait for their event, not a clock or a fixed port (D1286, branch v021/loose)
+
+Reds (Mac mini): with a temporary `sleep 25` in the last round's build script, `dev::dev_with_a_build_command…` failed `no line with "replayed checkout" in 20 s: []` on the old wait and passed on the new; with 5580 and 5582 held by a Python listener, `android_forks::fork_with_stop…` (2 tests) failed `Os { code: 48, kind: AddrInUse }`. The old `client::late_tests::a_pid_with_no_process…` passed 20 of 20 at load 24 to 34 (not reproduced; its sibling `a_stopped_process…` also 20 of 20). Greens: each of the four 20 of 20 under a looping `cargo build -p phonedriver-core` and six `yes` (load 12 to 24); `android_forks::` `7 passed; 0 failed` with 5580 and 5582 held.
+
+**Not done.** The Windows run of these tests (the orchestrator's gate). No changelog line: nothing a user sees changed.
