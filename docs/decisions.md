@@ -12061,6 +12061,134 @@ In the first sitting the tap after the cancelled shell took 8.3 s; its trace put
 
 **Reopen if.** A pass runs with these settings: its numbers replace the estimate.
 
+## D1264. A gesture that ends early lifts its fingers (2026-12-06, amends D238, D743)
+
+**Problem.** `Input.gesture()` cancelled the fingers it held only at its own stop check between two planned times. An exception from any later event, the person's stop landing inside `inject()` or an event Android rejects, left the pointers down and `/data/local/tmp/phonedriver-fingers` on disk. Android then refuses every later touch as an inconsistent stream until the agent restarts.
+
+**Measured** (API 37 emulator, the agent jar driven directly over its socket). A one-finger swipe joined at 300 ms by a second finger with pointer id 40, which Android rejects: with the released jar the reply was `the system rejected an input event`, the mark file stayed, `dumpsys input` showed `DeviceId(-1):[touchingPointers=[Pointer(id=0, FINGER)]` on the testbed's window, and a tap after it was rejected too, with nothing in the testbed's log. With this change the same gesture gets the same reply, no mark, no pointer held, and the tap after it lands (`{"ev":"tap","id":"b19"}`).
+
+**Choice.** The body of `gesture()` runs in a `try` whose `finally` cancels whatever is still down and deletes the mark. A cancel must name exactly the fingers that are down, and the finger whose event was rejected never landed, so the cancel drops the last finger and tries again until Android takes it, as the next agent already did for marked fingers (D743).
+
+**Costs.** None on a gesture that finishes: nothing is down at the end and the cancel is not sent.
+
+**Reopen if.** A rejected event is ever not the last finger to land, or Android starts to accept a cancel that names a finger it never saw.
+
+## D1265. A main-screen video stream releases its encoder when it ends (2026-12-06)
+
+**Problem.** `Video.run()` creates one `MediaCodec` encoder per main-screen stream and, when the stream ends, stops and resets it but never calls `release()`. `reset()` keeps the codec instance, so every stream that ended, by a close or by a newer stream taking the lane (D561, D820), held an encoder until the agent exited or the garbage collector finalized it. `Hidden.java` releases its encoders on every path. Phones have a few encoder instances for all apps.
+
+**Measured** (API 37 emulator, the agent jar driven over its socket, six main-screen video connections one second apart, each evicting the one before, counted in `dumpsys media.resource_manager` under the agent's pid). Released jar: 1, 2, 3, 4, 5, 6 `c2.android.avc.encoder` clients, and still 6 two seconds after all six sockets closed. This change: 1 after each connection, and 1 after all closed (the last stream has not yet written to its closed socket).
+
+**Choice.** `run()` holds its codec in a `try` whose `finally` releases it, after the inner `finally` has stopped and reset it as before.
+
+**Costs.** None.
+
+**Reopen if.** A stream ever has to hand its encoder to the next one, as a hidden display does (D820).
+
+## D1266. A hidden lane has one monitor thread (2026-12-06, amends D73, D820)
+
+**Problem.** `Control.run()` started a `Monitor` thread on every control connection of a hidden lane. A host that reconnects to a lane it kept (D820, or a newer connection taking it, D515) gets the same `Lane` back, so each reconnect added a thread that polled `getDisplayInfo` every 100 ms and the keyguard every 500 ms until the lane closed, and sent each `display_changed` and `state` event once per thread.
+
+**Measured** (API 37 emulator, the agent jar driven over its socket, threads named `monitor` in `/proc/<pid>/task/*/comm`). Released jar: 1 at start (the main screen's), then 2, 3, 4, 5 after four control connections to lane `a`, each closed before the next. This change: 1, then 2, 2, 2, 2.
+
+**Choice.** A lane records that its monitor runs (`Lane.monitored`), and only the first control connection starts it. The thread ends when the lane closes, as before, and a lane opened again under the same name is a new `Lane` with a monitor of its own.
+
+**Costs.** None.
+
+**Reopen if.** The monitor ever needs state of one control connection rather than of the lane.
+
+## D1267. A hello of another version is answered before the connection closes (2026-12-06)
+
+**Problem.** A control `hello` whose `version` was not the agent's put its refusal on the writer thread's queue and returned, and `Main.serve()` closed the socket at once, so the writer usually lost the race. The host then reported a dropped connection instead of the two versions.
+
+**Measured** (API 37 emulator, 40 control connections with `version` `0.0.0-wrong`, each read until a frame or the end). Released jar: the refusal 1 time, the end of the stream 39 times. This change: the refusal 40 times.
+
+**Choice.** The version is checked before the writer starts, and the refusal is written on the connection's own thread with `Main.refuse`, as a wrong lane or a locked phone already is.
+
+**Costs.** None.
+
+**Not reproduced, so not changed** (the same audit finding, V4). An empty hidden display opening the shade on the phone's own screen: on the API 37 emulator a new hidden display holds the Secondary Display Launcher, so the tree is never hollow, and a watch on the device for the kick's mark file over the first two reads saw none. The static `tooLarge` and `waitedWebViews` shared by lanes: 150 tree reads on the main screen (a Compose tab) and 150 on a hidden lane (a WebView tab) at the same time all answered `ok`.
+
+## D1271. The `set` example in `SKILL.md` is a payload the tool takes (2026-12-06, amends D1187)
+
+**Problem.** `SKILL.md` showed `set` with `{"field":"Dark theme","value":"on"}`. The tool takes `{"fields":[{"field":...,"value":...}]}` (`fields` is required), so a model that copied the line got a schema refusal and spent a turn. The `batch` step list in the same file also lacked the `snapshot` step of D1190.
+
+**Choice.** The example is the payload the tool accepts, and the list of batch steps names `snapshot` with `find`. `packaging/test/skill.test.js` parses every JSON example in `SKILL.md` and requires a `set` payload to carry a `fields` list; CI runs it beside the plugin test. The `source` argument of MCP `launch` is not touched here.
+
+**Evidence.** Red on `SKILL.md` of the 0.2.0 tip: `SKILL_UNDER_TEST=<that file> node --test packaging/test/skill.test.js` failed `AssertionError: {"field":"Dark theme","value":"on"}`; green with the change, and `packaging/test/plugin.test.js` still passes (byte parity of the plugin copy).
+
+**Costs.** 58 bytes in a file every agent that loads the skill pays for; D1272 takes more out.
+
+**Reopen if.** A tool's arguments change shape, which the test does not see for examples it cannot parse.
+
+## D1272. `SKILL.md` drops the lines the server and the tool list already say, and its test cap falls to 3,800 (2026-12-06, amends D1187)
+
+**Problem.** D1187 cut `SKILL.md` to 4,638 bytes by its own rule, to keep only what nothing else states. A second reader found 1,711 bytes (36.9%) that the server's instructions or the tool descriptions still say. The plugin's README also had no Cursor steps.
+
+**What was measured.** Each sentence against `INSTRUCTIONS` and the tool descriptions at the `v0.2.1` tip, and against `lean.rs`'s `HIDDEN` list: that list removes arguments from the tool list, so a line that names one is not a repeat unless a description names it too. The audit's list was too wide on this: `replay`'s `from` and `as`, and `snapshot`'s `source`, are hidden or undocumented, so they stay.
+
+**Choice.** Cut: `launch` by name and the diff reply, `type` `then`, "calls go one at a time", `check` and `assert` (in `batch`'s description), the `set` payload and its read-back, `tap` `select` (a schema line and `set`'s description), `scroll` `until` and `collect`, `screenshot` `unexplained`, `unlabeled` and `marks`, `wait` with `human` (in `wait`'s description), `setting` `restore` (a schema line), and `save: true`'s purpose. Kept: what a line of the screen means (`screen from N calls ago`, row against switch, `[free @e15]`, `#share`, `alert`, `under-keyboard`, `crashed:`), the whole of "The user's part" (the safety sentence among it), `source`, `emu geo fix`, `replay` `from` and `as`, `fingerprint` and Face ID, `farm up`, lanes, and the command-line paragraph, which now also lists the `batch` steps (with `snapshot`) for an agent that has no tool list. `cli::skill_prints_skill_md_exactly` caps the file at 3,800 bytes (was 4,800). `packaging/plugin/README.md` gains Cursor's install steps from the root README (D1211).
+
+**Measured.** `SKILL.md` 4,638 to 3,661 bytes (977, 21%), both copies. The audit's target of about 2,900 was not reached: the remaining lines are the ones the audit itself listed as unique, plus the user's part. `node --test packaging/test/*.test.js`: 34 pass.
+
+**Costs.** An agent that has the tool list but ignores it now learns `then` on `type`, `select`, `collect` and `until` from the schema alone; the lines were repeats there. Whether any run changes is not measured: that needs a benchmark rerun.
+
+**Reopen if.** A run shows a model missing an argument the schema names but the skill no longer does.
+
+## D1273. The two verify skills keep their instructions in `SKILL.md` and their run log in `HISTORY.md` (2026-12-06, amends D16, D27, D31, D70)
+
+**Problem.** `.claude/skills/verify-secrets/SKILL.md` was 79,011 bytes and `verify-approval-guard/SKILL.md` 37,406, of which 64,123 and 24,971 were dated paragraphs: one per run, from 16 November on. A session that touches the guard or secret handling loads the whole file on every turn, and the instructions are 15 KB and 12 KB.
+
+**Choice.** Every paragraph that starts with a date (96 and 40 of them, each one line) moved, unchanged and in the same order, to `HISTORY.md` beside its `SKILL.md`. `SKILL.md` keeps the promise, the coverage table, the commands, the break table, the findings and the limits, and gains one line after the sync-commit line that says where the record is and that a new run is appended there. No instruction and no command was changed.
+
+**Measured.** `verify-secrets/SKILL.md` 79,011 to 14,927 bytes (`HISTORY.md` 64,355); `verify-approval-guard/SKILL.md` 37,406 to 12,530 (`HISTORY.md` 25,154). The non-blank lines of each old file that do not start with a date, against the new file: `diff` shows the one added line and nothing else. The dated lines of the old file against those of `HISTORY.md`: `cmp` identical, 96 and 40 lines.
+
+**Costs.** A run is now written in a second file, which a person who forgets leaves the skill's own record stale; the git history of both files keeps the old text either way. The `Sync commit` lines still name `4810ba8` and `4fc2204`; moving them forward is a separate check of the covered files and was not done here.
+
+**Reopen if.** A run's note holds something the next run must read before it starts: that goes into `SKILL.md` as an instruction, not into the record.
+
+## D1247. `doctor` does the touch walk only on a Simulator that is on the home screen or was named (2026-12-06, amends D246, D101)
+
+**Problem.** The `touch` check presses Home, swipes down, presses Home and relaunches the app that was in front, on every booted Simulator no session holds. `init` runs `doctor` at its end, so `npx -y phonedriver init` did this to a Simulator a person had open on a half-filled form. Reproduced with the fake device behind a daemon (`tests/doctor_touch.rs`): a Simulator with `com.example` in front and nothing named got `not checked: home did not bring up the home screen`, which is the walk's own result, so the Home press had gone out.
+
+**Choice.** Before the walk, `touch_on` reads the front app, which is a snapshot and sends no input. With `--device` naming nothing and an app other than the home screen in front, the line is a warning, `not checked: <app> is in front and the Simulator was not named, so doctor left it alone`, with `phonedriver doctor --device <id>` as the fix. A named Simulator is walked as before. D101's scope check (a session that holds the device) and the fix of `35c5a45` (doctor honours `--device`) are untouched.
+
+**Measured.** Red: the unnamed case got the walk's line. Green on win-pc with the fake device: no gesture, key, button or launch reaches the device unnamed; the named case sends input. Not run on a real Simulator: the fake proves what is sent, not how Simulator draws it.
+
+**Costs.** A plain `doctor` no longer proves that touches reach a Simulator that has an app open; it says so and names the command. A Simulator on the home screen is still walked.
+
+**Reopen if.** A person reports a dead-touch Simulator that `doctor` passed over because an app was in front.
+
+## D1248. The `doctor` fixes that said "read the output" say what to run or where the file is (2026-12-06, after D1213)
+
+**Problem.** Of 44 fixes, D1213 rewrote the two adb ones; five still pointed at a log or at the output: a daemon that does not answer (two lines), the agent's and the runner's logs, and a profile whose expiry cannot be read.
+
+**Choice.** The daemon line says `phonedriver daemon stop` clears a stuck daemon, `phonedriver daemon` in a terminal prints why a new one cannot start, and the full path of `daemon.log`; when the error carries its own hint (a daemon of another version) that hint is used. The agent and runner lines give the file's full path (`<home>/runner/<udid>.log`). The profile line gives `security cms -D -i <file>`. Each is a function with a test.
+
+**Costs.** None beyond the longer lines. Where the code does not know the cause it still names only the file.
+
+## D1249. The reference is tested against the command tree (2026-12-06)
+
+**Problem.** The only test tying `docs/reference.md` to the CLI checked that two headings exist. The audit counted 23 missing flags, one named flag that does not exist (`snapshot --capture`; the wire key `capture` is what the hidden `--save-fixture` sends) and a tool count that differs between the README and a default server.
+
+**Choice.** `every_shown_verb_and_flag_is_in_the_reference_and_the_reference_names_no_flag_the_binary_lacks` (`commands/tests.rs`) walks the clap tree, skips hidden verbs and flags, and fails with the full list for a verb path the reference does not say as `phonedriver <path>` or in backticks and for a `--flag` it does not contain. The red run listed 26 flags, no verb. They are in a new table, `Flags the sections above do not name`. The allow-list (`NOT_IN_THE_REFERENCE`) is empty. The test does not check that a flag sits next to its own verb, only that it is named somewhere.
+
+**Not done.** The README's `21 MCP tools` against a default server's 20 is left: `files` is shown only with a files folder, and `mcp.rs` and `site/` are another agent's.
+
+## D1250. The live page names why it cannot reach the daemon (2026-12-06)
+
+**Problem.** `live/mod.rs` answered any failure of the page's first connection with `daemon_gone`, which the page words `The daemon stopped`. A daemon of another version, kept by an old MCP server, was reported like a daemon that is not running.
+
+**Choice.** The event carries `reason`. A version mismatch reads `daemon is version X, client is Y. `phonedriver daemon stop` ends it; the next phonedriver command starts a new one. Then reload this page.` (the daemon's own hint says the CLI restarts the daemon, which this connection does not); any other failure gives its message. With a reason the page sets the heading `phonedriver cannot reach its daemon`, shows the reason under it and the status `Not connected`. An event without a reason, a daemon lost later, reads as before. Test: a stand-in daemon that refuses `hello` as another version, over the real page socket.
+
+**Not done.** The page's text was not looked at in a browser here.
+
+## D1251. A removal section and the NDK line (2026-12-06)
+
+**Problem.** Nothing said what `init` and `start` leave on a machine or a phone, or where the npx launcher keeps downloaded binaries; a contributor's build without the NDK prints its note only to a build script's stderr, which cargo hides.
+
+**Choice.** `docs/reference.md` gets `Remove phonedriver`, written from the code: the five agents' entries (`init.rs`: Claude Code `claude mcp remove --scope user phonedriver`, Codex `codex mcp remove phonedriver`, and the Cursor, VS Code and Gemini CLI files), the skill folders written by `init --skill`, the phonedriver home and what `start` keeps in it, the launcher's cache folders per platform (`launcher.js` `cacheRoot`) which it never prunes, the Android files in `/data/local/tmp` and the iOS runner app. `CONTRIBUTING.md` says that a build without the NDK has no Compose reader. `init --remove` and a launcher prune stay unbuilt.
+
 ## D1254. A wrong-type argument is refused with the argument's name (2026-12-06, amends D999)
 
 **Problem.** An argument of the wrong type was answered `a field has the wrong type or value, expected a string`, with no field: serde does not give one, and the value is left out on purpose (a secret may sit in it). `tap` with `target: {"x":10,"y":20}` made the model guess which of its arguments was meant (audit L6-6). Not seen in the 27 runs of 5 December.

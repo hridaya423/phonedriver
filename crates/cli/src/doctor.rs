@@ -332,7 +332,7 @@ pub async fn checks(home: &Path, only: Option<&str>, all_devices: bool) -> Vec<C
             Status::Warn,
             "daemon",
             format!("did not answer: {why}"),
-            "Run `phonedriver daemon` in a terminal and read what it prints; no device was probed.",
+            format!("{} No device was probed.", daemon_down_fix()),
         ));
     }
     if scope.hidden_count > 0 {
@@ -572,8 +572,8 @@ pub async fn ios(home: &Path, only: Option<&str>, scope: &Scope) -> Vec<Check> {
     }
     for s in probed {
         checks.push(simio_reads(home, &s.udid).await);
-        checks.push(runner_answers(&format!("sim:{}", s.udid)).await);
-        checks.push(touch_arrives(&format!("sim:{}", s.udid)).await);
+        checks.push(runner_answers(home, &format!("sim:{}", s.udid)).await);
+        checks.push(touch_arrives(&format!("sim:{}", s.udid), only.is_some()).await);
     }
     checks.extend(left_alone(
         "runner",
@@ -878,10 +878,7 @@ async fn agent_checks(id: &str) -> Vec<Check> {
             Status::Fail,
             format!("agent {id}"),
             e.message(),
-            fix_for(
-                &e,
-                "The daemon log is `daemon.log` in the phonedriver home.",
-            ),
+            fix_for(&e, &agent_log_fix()),
         )],
     }
 }
@@ -970,7 +967,37 @@ fn cannot_reach_daemon(name: String, e: &Failure) -> Check {
         Status::Fail,
         name,
         format!("cannot reach the daemon: {}", e.message()),
-        "Run `phonedriver daemon` in a terminal and read what it prints.",
+        own_fix(e.hint(), &daemon_down_fix()),
+    )
+}
+
+fn daemon_down_fix() -> String {
+    format!(
+        "`phonedriver daemon stop` clears a daemon that is stuck, and `phonedriver daemon` in a terminal prints why a new one cannot start. Its log is {}.",
+        socket::home().join("daemon.log").display()
+    )
+}
+
+fn agent_log_fix() -> String {
+    format!(
+        "The daemon log is {}.",
+        socket::home().join("daemon.log").display()
+    )
+}
+
+fn runner_log_fix(home: &Path, id: &str) -> String {
+    format!(
+        "The runner log is {}.",
+        home.join("runner")
+            .join(format!("{}.log", id.trim_start_matches("sim:")))
+            .display()
+    )
+}
+
+fn profile_fix(profile: &Path) -> String {
+    format!(
+        "`security cms -D -i {}` prints the profile; its ExpirationDate says when it ends.",
+        profile.display()
     )
 }
 
@@ -1047,7 +1074,7 @@ async fn simio_reads(home: &Path, udid: &str) -> Check {
     }
 }
 
-async fn runner_answers(id: &str) -> Check {
+async fn runner_answers(home: &Path, id: &str) -> Check {
     let name = format!("runner {id}");
     let started = Instant::now();
     let mut client = match Client::connect("doctor".into()).await {
@@ -1071,10 +1098,7 @@ async fn runner_answers(id: &str) -> Check {
             Status::Fail,
             name,
             e.message(),
-            fix_for(
-                &e,
-                "The runner log is in the phonedriver home under runner/<udid>.log.",
-            ),
+            fix_for(&e, &runner_log_fix(home, id)),
         ),
     }
 }
@@ -1092,15 +1116,45 @@ struct Walk {
 
 /// Whether a touch reaches the Simulator (decision D246): from the home screen a swipe down opens Spotlight, which
 /// a Simulator always offers. The app that was in front is brought back after.
-async fn touch_arrives(id: &str) -> Check {
-    let name = format!("touch {id}");
+async fn touch_arrives(id: &str, named: bool) -> Check {
     let mut client = match Client::connect("doctor".into()).await {
         Ok(c) => c,
-        Err(e) => return cannot_reach_daemon(name, &e),
+        Err(e) => return cannot_reach_daemon(format!("touch {id}"), &e),
     };
-    let walked = walk_home_and_back(&mut client, id).await;
+    let check = touch_on(&mut client, id, named).await;
     let _ = client.call("release", json!({"device": id})).await;
-    match walked {
+    check
+}
+
+pub async fn touch_on(client: &mut Client, id: &str, named: bool) -> Check {
+    let name = format!("touch {id}");
+    if !named {
+        match in_front(client, id).await {
+            Ok(front) if front != SPRINGBOARD => {
+                return Check::bad(
+                    Status::Warn,
+                    name,
+                    format!(
+                        "not checked: {} is in front and the Simulator was not named, so doctor left it alone",
+                        called(&front)
+                    ),
+                    format!(
+                        "`phonedriver doctor --device {id}` checks it: it presses Home, swipes down and brings the app back."
+                    ),
+                );
+            }
+            Ok(_) => {}
+            Err(e) => {
+                return Check::bad(
+                    Status::Fail,
+                    name,
+                    e.message(),
+                    fix_for(&e, &boot_again(id)),
+                );
+            }
+        }
+    }
+    match walk_home_and_back(client, id).await {
         Ok(walk) => touched(id, &walk),
         Err(e) => Check::bad(
             Status::Fail,
@@ -1108,6 +1162,14 @@ async fn touch_arrives(id: &str) -> Check {
             e.message(),
             fix_for(&e, &boot_again(id)),
         ),
+    }
+}
+
+fn called(app: &str) -> String {
+    match app {
+        SPRINGBOARD => "the home screen".to_string(),
+        "" => "no app".to_string(),
+        app => app.to_string(),
     }
 }
 
@@ -1171,11 +1233,6 @@ fn boot_again(id: &str) -> String {
 
 fn touched(id: &str, walk: &Walk) -> Check {
     let name = format!("touch {id}");
-    let called = |app: &str| match app {
-        SPRINGBOARD => "the home screen".to_string(),
-        "" => "no app".to_string(),
-        app => app.to_string(),
-    };
     if walk.home != SPRINGBOARD {
         return Check::bad(
             Status::Warn,
@@ -1440,7 +1497,7 @@ fn runner_expiry(name: &str, home: &Path) -> Check {
             Status::Warn,
             label,
             "the profile's expiry cannot be read",
-            format!("Read ExpirationDate in {}.", profile.display()),
+            profile_fix(&profile),
         ),
     }
 }
@@ -1966,6 +2023,61 @@ mod tests {
             ..Scope::default()
         };
         assert!(skipped(scope.verdict("ios:00008110-ABC")).contains("device list file"));
+    }
+
+    #[test]
+    fn a_daemon_that_does_not_answer_is_told_how_to_clear_it_and_where_its_log_is() {
+        let fix = daemon_down_fix();
+        assert!(fix.contains("`phonedriver daemon stop`"), "{fix}");
+        assert!(
+            fix.contains(&socket::home().join("daemon.log").display().to_string()),
+            "{fix}"
+        );
+        assert!(!fix.contains("read what it prints"), "{fix}");
+    }
+
+    #[test]
+    fn a_daemon_of_another_version_is_told_its_own_hint_not_the_generic_fix() {
+        let mismatch = Failure::Rpc(crate::daemon::rpc::RpcError {
+            code: -32000,
+            message: "daemon is version 0.1.8, client is 0.2.1".into(),
+            data: json!({"hint": "Run the same version in both, or run `phonedriver daemon stop`."}),
+        });
+        let c = cannot_reach_daemon("agent x".into(), &mismatch);
+        assert_eq!(
+            c.fix.unwrap(),
+            "Run the same version in both, or run `phonedriver daemon stop`."
+        );
+        let c = cannot_reach_daemon("agent x".into(), &Failure::Local("refused".into()));
+        assert_eq!(c.fix.unwrap(), daemon_down_fix());
+    }
+
+    #[test]
+    fn a_failed_agent_names_the_daemon_log_by_its_path() {
+        let fix = agent_log_fix();
+        let log = socket::home().join("daemon.log").display().to_string();
+        assert!(fix.contains(&log), "{fix}");
+        assert!(!fix.contains("in the phonedriver home"), "{fix}");
+    }
+
+    #[test]
+    fn a_runner_that_does_not_answer_names_its_log_by_its_path() {
+        let home = Path::new("/h/.phonedriver");
+        let fix = runner_log_fix(home, "sim:ABCD");
+        let log = home.join("runner").join("ABCD.log").display().to_string();
+        assert!(fix.contains(&log), "{fix}");
+        assert!(!fix.contains("<udid>"), "{fix}");
+    }
+
+    #[test]
+    fn a_profile_whose_expiry_cannot_be_read_is_told_the_command_that_prints_it() {
+        let file = Path::new("/h/embedded.mobileprovision");
+        let fix = profile_fix(file);
+        assert!(
+            fix.contains(&format!("security cms -D -i {}", file.display())),
+            "{fix}"
+        );
+        assert!(fix.contains("ExpirationDate"), "{fix}");
     }
 
     #[cfg(feature = "android")]

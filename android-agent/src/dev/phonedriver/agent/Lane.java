@@ -52,6 +52,8 @@ final class Lane {
     volatile boolean streamFits;
     volatile boolean streamFull;
     volatile boolean closed;
+    /** A hidden lane's monitor runs from its first control connection until the lane closes (D1266). */
+    boolean monitored;
     int screenW;
     int screenH;
     private boolean controlTaken;

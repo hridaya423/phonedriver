@@ -10583,6 +10583,179 @@ From V9. Held on the code: the reset failure was ignored, the wait and `pkill` r
 
 **Not done.** No agent run and no device, as the brief said. Unproven until a pass: that Claude Code drops a disallowed MCP tool from the tool list, that `mobilecli` puts its socket at `$MOBILECLI_HOME/daemon.sock`, and what photos-crop costs without `shell`. A hint in a phonedriver reply that says "use `shell`" would now point at a tool that is not there; not searched for. The checks do not yet fail a core-job run that used the shell (V9's other suggestion): it would fail the 5 December runs when reproduced with `CORE_SHELL=1`.
 
+## 2026-12-06: a gesture that ends early lifts its fingers (D1264, branch v021/agentjava)
+
+From V3 of the third audit pass. Proved on emulator-5558 (API 37) with the agent jar started by `app_process` and driven over its socket by a small script (not committed), so a gesture could carry a pointer id Android rejects (40). The gesture: finger 0 swipes up from 0 to 700 ms, finger 40 lands at 300 ms.
+
+- Released jar: reply `the system rejected an input event`; `/data/local/tmp/phonedriver-fingers` still there; `dumpsys input`: `DeviceId(-1):[touchingPointers=[Pointer(id=0, FINGER)] ...]`; the next tap's reply `the system rejected an input event`, and the testbed (taps tab, `touches=1`) logged nothing.
+- This change: same reply for the gesture; no mark; no held pointer; the next tap `ok`, and the testbed logged `{"ev":"touch","a":"down","x":540,"y":1200}`, `up`, `{"ev":"tap","id":"b19"}`.
+
+**Not done.** The stop landing inside `inject()` was not timed onto a live gesture: the window is a few microseconds. It takes the same `finally`. `android-agent/test.sh` compiles only the classes without Android dependencies, so there is no unit test.
+
+## 2026-12-06: a main-screen video stream releases its encoder (D1265, branch v021/agentjava)
+
+From V1 of the third audit pass. emulator-5558 (API 37), the agent jar driven over its socket; six main-screen video connections one second apart, each evicting the one before, encoder clients counted in `dumpsys media.resource_manager` under the agent's pid.
+
+- Released jar: `stream 1: {'11312': 1}` up to `stream 6: {'11312': 6}`, `all closed: {'11312': 6}`; the agent's log has five `stream V ended: java.io.IOException: a newer video connection took this lane`.
+- This change: `{'11479': 1}` after every connection and `all closed: {'11479': 1}`.
+
+**Not done.** Not run on a phone with a hardware encoder.
+
+## 2026-12-06: hidden lanes keep one monitor, and a version refusal arrives (D1266, D1267, branch v021/agentjava)
+
+From V4 of the third audit pass. emulator-5558 (API 37), the agent jar driven over its socket.
+
+- Monitor threads (`comm` = `monitor`), four control connections to hidden lane `a`, each closed before the next: released `1, 2, 3, 4, 5`; this change `1, 2, 2, 2, 2`.
+- 40 control hellos with version `0.0.0-wrong`: released `{'message: agent is version harness, host is 0.0.0-wrong': 1, 'nothing: EOFError': 39}`; this change `{'message: ...': 40}`. The host turns the message into `the agent refused hello: {...}` (`refused_hello` in `agent.rs`), and the end of the stream into a broken connection with no versions.
+- Not reproduced: the shade kick for an empty hidden display (the display holds the Secondary Display Launcher on the emulator, 20 nodes; a device-side loop watching `/data/local/tmp/phonedriver-shade-kick` for 4 s saw nothing), and the static fields shared by lanes (300 concurrent tree reads, Compose on the main screen and a WebView on the hidden lane, all `ok`). Neither changed.
+
+**Not done.** The host side of a version mismatch was not run with the Rust binary: the host passes its own version to the agent it starts, so a mismatch needs an older agent left running.
+
+## 2026-12-06: paste waits and tree-path waste, measured and left as they are (V2, V5, branch v021/agentjava)
+
+From V2 and V5 of the third audit pass. emulator-5558 (API 37), the agent jar driven over its socket. No code changed: neither showed in samples.
+
+- **V2, paste and set into the testbed's text tab** (10 samples each, medians in ms, released jar then the audit's fix of watching the field with `refresh()` instead of clearing the cache and finding focus, in turn released, fix, released, fix): plain paste 166 / 95 / 103 / 140, password paste 162 / 101 / 92 / 93, plain set 51 / 31 / 49 / 85, set of the same value 49 / 34 / 37 / 54. No call waited the 1,000 ms limit; a native `EditText` takes `ACTION_SET_TEXT`, so `set` never reaches the paste, and the paste's text change is seen on the first poll. The testbed logged every plain paste whole (`pasted0x` to `pasted9x`) and the password lengths 0, 4, 7, 8 that were sent. Guest load rose to 5 to 8 during the later blocks, so those blocks do not count as timings either way. `clipboard_get` from the shell reads `null` on API 37 even right after a `clipboard_set`, so the restored clip could not be read back this way.
+- **V5, 100 walked `tree` reads of Settings main (155 nodes)**, eight alternating blocks, guest load 1.5 to 4.0 at each block's start and end: released 75, 49, 82, 48, 77, 65 ms medians; with the edge bars' verdict kept by window id (no root fetch for a bar already known) 47, 54, 74, 84, 71, 61. The spread between blocks of one jar (48 to 82 ms) is far larger than the two calls saved, so it was not merged. The reflection in `clearCache()` runs only below API 34 and no API 26 emulator was up (none created), and `Keyguard.call()` is on the monitor's thread, not the tree path, so neither could show in these samples. The second `JSONObject` per node in `TreeCache.walk()` was not tried after the cheaper change showed nothing. `PHONEDRIVER_TREE_AUDIT` was not run, since no tree change was kept.
+
+**Not done.** The `Shell.java` note (busy polling `exitValue()`, `destroy()` without `destroyForcibly()`) was not in this brief's tasks and was left.
+
+## 2026-12-06: the skill's `set` example is a payload the tool takes (D1271, branch v021/skill)
+
+From V6. `SKILL.md` printed `{"field":"Dark theme","value":"on"}`; the tool requires `{"fields":[{...}]}`. New `packaging/test/skill.test.js` parses the skill's JSON examples and requires `fields` on a `set` payload.
+
+- Red: `SKILL_UNDER_TEST=<SKILL.md of v0.2.1> node --test packaging/test/skill.test.js` gave `AssertionError: {"field":"Dark theme","value":"on"}` (1 pass, 1 fail). Green: `node --test packaging/test/*.test.js` 34 pass, 0 fail.
+- Corrected examples: `set` (the only one refused). The others were checked against `verbs.json` and the tool descriptions at the tip: `type`/`tap` `then`, `check`, `assert` (`that`,`text`), `as`, `--select` all hold. `batch`'s list now names `snapshot` with `find` (D1190; the brief says D1189, which is the `no element changed` hint).
+
+**Not done.** `launch`'s `source` over MCP (another agent). No Rust run for this commit; `cli::skill_prints_skill_md_exactly` runs once at the end.
+
+## 2026-12-06: the skill says nothing the server already says (D1272, branch v021/skill)
+
+From V7. Every sentence of `SKILL.md` checked against `INSTRUCTIONS`, the tool descriptions and `lean.rs`'s hidden arguments. `SKILL.md` 4,638 to 3,661 bytes (plugin copy identical); `cli.rs` cap 4,800 to 3,800 (the old file, 4,638 bytes, is over it); Cursor steps added to `packaging/plugin/README.md`.
+
+- `node --test packaging/test/*.test.js`: 34 pass, 0 fail (byte parity of the plugin copy among them).
+- win-pc, tree synced after the three commits (`pdv2 win sync skill`, `SKILL.md` 3661 bytes, `cli.rs:400` `<= 3_800`): `all-ce8b158be65bf7d5.exe cli::skill_prints` gave `test cli::skill_prints_skill_md_exactly ... ok`, `1 passed; 0 failed`. The `pdv2 win run skill` that built that binary lost its local process at the 10-minute limit of the tool that ran it, so its own output was lost; the test binary it had built was run by hand, and the orphaned `build2.lock` (owner `skill`, no process left) was removed.
+
+**Not done.** The 2,900-byte target of the audit: the rest is not repeated anywhere. No benchmark rerun to see if a model misses a dropped line.
+
+## 2026-12-06: the verify skills' run logs move to HISTORY.md (D1273, branch v021/skill)
+
+From V8. `verify-secrets/SKILL.md` 79,011 to 14,927 bytes, `verify-approval-guard/SKILL.md` 37,406 to 12,530; `HISTORY.md` beside each holds the 96 and 40 dated paragraphs.
+
+- Proof: `diff` of the old file's non-dated, non-blank lines against the new file's non-blank lines: only `20a21 > The dated record of every run of this check is in \`HISTORY.md\` ...` in each. `cmp` of `grep '^20..-'` of the old file against `HISTORY.md`: identical, 96 and 40 lines, same order.
+
+**Not done.** The sync commits (`4810ba8`, `4fc2204`) were left as they are. The two property tests were not run: no code changed.
+
+## 2026-12-06: doctor leaves a Simulator alone that has an app in front (D1247, branch v021/polish)
+
+From X10. Reproduced: `crates/cli/tests/doctor_touch.rs` runs `doctor::touch_on` against a real daemon with a fake device that shows `com.example` in front. Before the change, `cargo test --locked -p phonedriver --test all -- doctor_touch` on win-pc failed with `touch sim:ABCD ... not checked: home did not bring up the home screen (com.example stayed in front)`, which is the walk's own line, so Home had been pressed. After: both tests pass, the unnamed one with `not checked: com.example is in front and the Simulator was not named, so doctor left it alone` and no gesture, key, button or launch on the fake; the named one sends input as before.
+
+- `touch_on` reads the front app first (a snapshot, no input); `touch_arrives` and the `ios()` call site pass whether `--device` was given.
+
+**Not done.** Not run on a real Simulator (the fake shows what is sent, not what a Simulator does with it). The `touch` line stays a warning, so `init` still exits 0.
+
+## 2026-12-06: doctor leaves a Simulator alone that has an app in front (D1247, branch v021/polish)
+
+From X10. Reproduced: `crates/cli/tests/doctor_touch.rs` runs `doctor::touch_on` against a real daemon with a fake device that shows `com.example` in front. Before the change, `cargo test --locked -p phonedriver --test all -- doctor_touch` on win-pc failed with `touch sim:ABCD ... not checked: home did not bring up the home screen (com.example stayed in front)`, which is the walk's own line, so Home had been pressed. After: both tests pass, the unnamed one with `not checked: com.example is in front and the Simulator was not named, so doctor left it alone` and no gesture, key, button or launch on the fake; the named one sends input as before.
+
+- `touch_on` reads the front app first (a snapshot, no input); `touch_arrives` and the `ios()` call site pass whether `--device` was given.
+
+**Not done.** Not run on a real Simulator (the fake shows what is sent, not what a Simulator does with it). The `touch` line stays a warning, so `init` still exits 0.
+
+## 2026-12-06: the other doctor fixes that said "read the output" (D1248, branch v021/polish)
+
+From X5. The five lines held: daemon not answering (two sites), the agent's log, the runner's log, the profile expiry. The red run of the unit tests failed on the old strings (`Run `phonedriver daemon` in a terminal and read what it prints.`, `The daemon log is `daemon.log` in the phonedriver home.`, `The runner log is in the phonedriver home under runner/<udid>.log.`, `Read ExpirationDate in /h/embedded.mobileprovision.`); green: `cargo test --locked -p phonedriver --lib doctor::` 34 passed.
+
+- `cannot_reach_daemon` also uses the error's own hint when it has one (a daemon of another version); `a_daemon_of_another_version_is_told_its_own_hint_not_the_generic_fix` passed before the wording change because that part went in with the refactor, not because the old code did it.
+
+**Not done.** The adb lines were D1213's. The profile line's `security cms -D -i` was not run on a real profile here.
+
+## 2026-12-06: doctor leaves a Simulator alone that has an app in front (D1247, branch v021/polish)
+
+From X10. Reproduced: `crates/cli/tests/doctor_touch.rs` runs `doctor::touch_on` against a real daemon with a fake device that shows `com.example` in front. Before the change, `cargo test --locked -p phonedriver --test all -- doctor_touch` on win-pc failed with `touch sim:ABCD ... not checked: home did not bring up the home screen (com.example stayed in front)`, which is the walk's own line, so Home had been pressed. After: both tests pass, the unnamed one with `not checked: com.example is in front and the Simulator was not named, so doctor left it alone` and no gesture, key, button or launch on the fake; the named one sends input as before.
+
+- `touch_on` reads the front app first (a snapshot, no input); `touch_arrives` and the `ios()` call site pass whether `--device` was given.
+
+**Not done.** Not run on a real Simulator (the fake shows what is sent, not what a Simulator does with it). The `touch` line stays a warning, so `init` still exits 0.
+
+## 2026-12-06: the other doctor fixes that said "read the output" (D1248, branch v021/polish)
+
+From X5. The five lines held: daemon not answering (two sites), the agent's log, the runner's log, the profile expiry. The red run of the unit tests failed on the old strings (`Run `phonedriver daemon` in a terminal and read what it prints.`, `The daemon log is `daemon.log` in the phonedriver home.`, `The runner log is in the phonedriver home under runner/<udid>.log.`, `Read ExpirationDate in /h/embedded.mobileprovision.`); green: `cargo test --locked -p phonedriver --lib doctor::` 34 passed.
+
+- `cannot_reach_daemon` also uses the error's own hint when it has one (a daemon of another version); `a_daemon_of_another_version_is_told_its_own_hint_not_the_generic_fix` passed before the wording change because that part went in with the refactor, not because the old code did it.
+
+**Not done.** The adb lines were D1213's. The profile line's `security cms -D -i` was not run on a real profile here.
+
+## 2026-12-06: the reference and the command tree are tested against each other (D1249, branch v021/polish)
+
+From X6. `every_shown_verb_and_flag_is_in_the_reference_and_the_reference_names_no_flag_the_binary_lacks` (`commands/tests.rs`). Red on the 0.2.0 reference: `26 not in docs/reference.md` (no verb; `--expect-change`, `--share`, `fork --n`, `screenshot --output`, `--marks`, `tap --role`, `--count`, `--long`, `pinch --at`, `--distance`, `apps --file`, `swipe --distance`, `--fast`, `find --role`, `shell --time-limit`, `record --output`, `logs --paths`, `bug --output`, `--video`, `daemon --detach`, `--trace-full`, `--trace-screens`, `--stdio`, `farm up --config`, `ios setup --download-ddi`, `--ddi`). The audit counted 23. `snapshot --capture` held: it was in the app scope section and is now `snapshot --save-fixture`, said as a developer flag. Green after a table of the 26: `cargo test --locked -p phonedriver --lib doctor:: every_shown_verb` passes (lib 494 passed).
+
+**Not done.** The README's `21 MCP tools` against 20 in a default server: `mcp.rs` and `site/` are another agent's. The agent `surface` adds `then` to `set`; this test will name it at merge until the reference does.
+
+## 2026-12-06: doctor leaves a Simulator alone that has an app in front (D1247, branch v021/polish)
+
+From X10. Reproduced: `crates/cli/tests/doctor_touch.rs` runs `doctor::touch_on` against a real daemon with a fake device that shows `com.example` in front. Before the change, `cargo test --locked -p phonedriver --test all -- doctor_touch` on win-pc failed with `touch sim:ABCD ... not checked: home did not bring up the home screen (com.example stayed in front)`, which is the walk's own line, so Home had been pressed. After: both tests pass, the unnamed one with `not checked: com.example is in front and the Simulator was not named, so doctor left it alone` and no gesture, key, button or launch on the fake; the named one sends input as before.
+
+- `touch_on` reads the front app first (a snapshot, no input); `touch_arrives` and the `ios()` call site pass whether `--device` was given.
+
+**Not done.** Not run on a real Simulator (the fake shows what is sent, not what a Simulator does with it). The `touch` line stays a warning, so `init` still exits 0.
+
+## 2026-12-06: the other doctor fixes that said "read the output" (D1248, branch v021/polish)
+
+From X5. The five lines held: daemon not answering (two sites), the agent's log, the runner's log, the profile expiry. The red run of the unit tests failed on the old strings (`Run `phonedriver daemon` in a terminal and read what it prints.`, `The daemon log is `daemon.log` in the phonedriver home.`, `The runner log is in the phonedriver home under runner/<udid>.log.`, `Read ExpirationDate in /h/embedded.mobileprovision.`); green: `cargo test --locked -p phonedriver --lib doctor::` 34 passed.
+
+- `cannot_reach_daemon` also uses the error's own hint when it has one (a daemon of another version); `a_daemon_of_another_version_is_told_its_own_hint_not_the_generic_fix` passed before the wording change because that part went in with the refactor, not because the old code did it.
+
+**Not done.** The adb lines were D1213's. The profile line's `security cms -D -i` was not run on a real profile here.
+
+## 2026-12-06: the reference and the command tree are tested against each other (D1249, branch v021/polish)
+
+From X6. `every_shown_verb_and_flag_is_in_the_reference_and_the_reference_names_no_flag_the_binary_lacks` (`commands/tests.rs`). Red on the 0.2.0 reference: `26 not in docs/reference.md` (no verb; `--expect-change`, `--share`, `fork --n`, `screenshot --output`, `--marks`, `tap --role`, `--count`, `--long`, `pinch --at`, `--distance`, `apps --file`, `swipe --distance`, `--fast`, `find --role`, `shell --time-limit`, `record --output`, `logs --paths`, `bug --output`, `--video`, `daemon --detach`, `--trace-full`, `--trace-screens`, `--stdio`, `farm up --config`, `ios setup --download-ddi`, `--ddi`). The audit counted 23. `snapshot --capture` held: it was in the app scope section and is now `snapshot --save-fixture`, said as a developer flag. Green after a table of the 26: `cargo test --locked -p phonedriver --lib doctor:: every_shown_verb` passes (lib 494 passed).
+
+**Not done.** The README's `21 MCP tools` against 20 in a default server: `mcp.rs` and `site/` are another agent's. The agent `surface` adds `then` to `set`; this test will name it at merge until the reference does.
+
+## 2026-12-06: the live page says why it cannot reach the daemon (D1250, branch v021/polish)
+
+From L7. `live::a_daemon_of_another_version_is_not_reported_as_a_daemon_that_stopped` (a stand-in daemon on the page's socket that refuses `hello` as version 0.1.8). Red, with the event's `reason` left out: `{"kind":"daemon_gone","reason":null}`. Green: the event carries `daemon is version 0.1.8, client is 9.9.9. `phonedriver daemon stop` ends it; the next phonedriver command starts a new one. Then reload this page.` and the served page holds `gone(e)` and `e.reason`.
+
+**Not done.** I did not open the page in a browser; the page text is a heading, one paragraph and the status `Not connected`, set with `textContent` in the existing `looking` section.
+
+## 2026-12-06: doctor leaves a Simulator alone that has an app in front (D1247, branch v021/polish)
+
+From X10. Reproduced: `crates/cli/tests/doctor_touch.rs` runs `doctor::touch_on` against a real daemon with a fake device that shows `com.example` in front. Before the change, `cargo test --locked -p phonedriver --test all -- doctor_touch` on win-pc failed with `touch sim:ABCD ... not checked: home did not bring up the home screen (com.example stayed in front)`, which is the walk's own line, so Home had been pressed. After: both tests pass, the unnamed one with `not checked: com.example is in front and the Simulator was not named, so doctor left it alone` and no gesture, key, button or launch on the fake; the named one sends input as before.
+
+- `touch_on` reads the front app first (a snapshot, no input); `touch_arrives` and the `ios()` call site pass whether `--device` was given.
+
+**Not done.** Not run on a real Simulator (the fake shows what is sent, not what a Simulator does with it). The `touch` line stays a warning, so `init` still exits 0.
+
+## 2026-12-06: the other doctor fixes that said "read the output" (D1248, branch v021/polish)
+
+From X5. The five lines held: daemon not answering (two sites), the agent's log, the runner's log, the profile expiry. The red run of the unit tests failed on the old strings (`Run `phonedriver daemon` in a terminal and read what it prints.`, `The daemon log is `daemon.log` in the phonedriver home.`, `The runner log is in the phonedriver home under runner/<udid>.log.`, `Read ExpirationDate in /h/embedded.mobileprovision.`); green: `cargo test --locked -p phonedriver --lib doctor::` 34 passed.
+
+- `cannot_reach_daemon` also uses the error's own hint when it has one (a daemon of another version); `a_daemon_of_another_version_is_told_its_own_hint_not_the_generic_fix` passed before the wording change because that part went in with the refactor, not because the old code did it.
+
+**Not done.** The adb lines were D1213's. The profile line's `security cms -D -i` was not run on a real profile here.
+
+## 2026-12-06: the reference and the command tree are tested against each other (D1249, branch v021/polish)
+
+From X6. `every_shown_verb_and_flag_is_in_the_reference_and_the_reference_names_no_flag_the_binary_lacks` (`commands/tests.rs`). Red on the 0.2.0 reference: `26 not in docs/reference.md` (no verb; `--expect-change`, `--share`, `fork --n`, `screenshot --output`, `--marks`, `tap --role`, `--count`, `--long`, `pinch --at`, `--distance`, `apps --file`, `swipe --distance`, `--fast`, `find --role`, `shell --time-limit`, `record --output`, `logs --paths`, `bug --output`, `--video`, `daemon --detach`, `--trace-full`, `--trace-screens`, `--stdio`, `farm up --config`, `ios setup --download-ddi`, `--ddi`). The audit counted 23. `snapshot --capture` held: it was in the app scope section and is now `snapshot --save-fixture`, said as a developer flag. Green after a table of the 26: `cargo test --locked -p phonedriver --lib doctor:: every_shown_verb` passes (lib 494 passed).
+
+**Not done.** The README's `21 MCP tools` against 20 in a default server: `mcp.rs` and `site/` are another agent's. The agent `surface` adds `then` to `set`; this test will name it at merge until the reference does.
+
+## 2026-12-06: the live page says why it cannot reach the daemon (D1250, branch v021/polish)
+
+From L7. `live::a_daemon_of_another_version_is_not_reported_as_a_daemon_that_stopped` (a stand-in daemon on the page's socket that refuses `hello` as version 0.1.8). Red, with the event's `reason` left out: `{"kind":"daemon_gone","reason":null}`. Green: the event carries `daemon is version 0.1.8, client is 9.9.9. `phonedriver daemon stop` ends it; the next phonedriver command starts a new one. Then reload this page.` and the served page holds `gone(e)` and `e.reason`.
+
+**Not done.** I did not open the page in a browser; the page text is a heading, one paragraph and the status `Not connected`, set with `textContent` in the existing `looking` section.
+
+## 2026-12-06: Remove phonedriver, and the NDK line (D1251, branch v021/polish)
+
+From X8 and X12, docs only. Every claim was read in the code: the five agents' entries and the skill folders (`init.rs`), `default-device` and `start-wifi` (`start.rs`), the launcher's cache folders (`launcher.js` `cacheRoot`), the files on a phone (`agent.rs` 29, 59; `install.rs` 12), the runner's bundle id (reference, `PHONEDRIVER_BUNDLE_ID`), and `codex mcp remove` (`codex mcp --help` here lists it). The commands were not run: nothing was removed from this machine.
+
+**Final run (win-pc, tree synced at the commit):** `cargo clippy --locked --workspace --all-targets -- -D warnings` finished with no warning; `cargo test --locked --no-fail-fast -p phonedriver`: lib 494 passed, `all` 1796 passed, 68 ignored, 0 failed; `cargo fmt --all --check` on the MacBook clean.
+
+**Not done.** `init --remove` and a launcher prune. The SDK check (`generate.mjs --check`) was not run: no tool argument or reply field changed. `verify-approval-guard` and `verify-secrets` were not run: nothing they cover was touched (the live event's `reason` holds a socket path or a version, never typed text).
+
 ## 2026-12-06: a wrong-type argument names the argument (D1254, branch v021/wording)
 
 From L6-6. Held: on `v0.2.1`, `snapshot {"find": 5}` answered `the arguments do not fit the tool: a field has the wrong type or value, expected a string`. Test `mcp::an_argument_of_the_wrong_type_is_refused_with_its_name` (six tools, one in a `batch` step) failed first, then `cargo test --locked -p phonedriver --test all -- mcp::an_argument` on win-pc: `2 passed; 0 failed`.
