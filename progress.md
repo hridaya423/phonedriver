@@ -10887,3 +10887,9 @@ From X8. `cargo test --locked -p phonedriver --test all -- init::` on the mini: 
 **Found, not fixed.** `init` itself replaces a symlinked config file with a regular one (the linked file keeps its old text) and writes it 0644 where it was 0600: reproduced with a scratch `~/.cursor/mcp.json`.
 
 **Not done.** Not run on Windows. No Gemini CLI or VS Code was started to read the edited files.
+
+## 2026-12-07: the README counts 20 MCP tools (D1296, branch v021/tidy)
+
+A default server's `tools/list` printed 20 tools on the mini, `files` not among them. The README's summary says 20 and names `files` as the 21st, with `PHONEDRIVER_FILES`.
+
+**Not done.** `site/` still says 21 in `docs/vs-code.md`, `docs/cursor-and-mcp-clients.md`, `compare/zerotap.md`, `compare/maestro.md`, `compare/argent.md` and `lib/data.ts`.

@@ -12400,3 +12400,13 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** A skill written by an older version is left, to be deleted by hand: its text cannot be told from one a person edited. An emptied `mcpServers` object stays. The tests are Unix only, like the rest of `init`'s; not run on Windows.
 
 **Reopen if.** An agent changes how `mcp get --json` names its command, or where it keeps user servers.
+
+## D1296. The README counts what a default server lists, and the changelog's unreleased lines are grouped (2026-12-07)
+
+**Problem.** The README said `The 21 MCP tools`; a server with no files folder lists 20. The Unreleased section was 59 lines in the order they were merged, and one of them (D1219) described a bug that a later line (D1234) fixes.
+
+**Choice.** The README says 20, and that `PHONEDRIVER_FILES` adds `files`. The Unreleased section is grouped under six headings (safety and secrets; agents; speed; setup and docs; the benchmark; fixes), the D1219 line is removed, and no other line is reworded. The version and the date are the owner's.
+
+**Costs.** The site's pages still say 21.
+
+**Reopen if.** `files` is listed without a folder.
