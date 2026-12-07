@@ -58,6 +58,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **The tool list says what `source`, `keep` and `checkpoint` do** (D1290): `snapshot`'s `source` had no words, `launch`'s `keep` said `For the session.` and `checkpoint` opened with a parameter. The list is the same size.
 - **A declined file copy no longer says nothing was tapped** (D1291): the refusal says `nothing was copied` or `nothing was listed`.
 - **A verification skill's break that hangs is stopped** (D1292): after 30 minutes the test run's own processes are stopped, and a break counts as caught only if a test had already failed.
+- **The plugin README says to run `doctor` once, and the Python SDK says how to give each test worker its own device** (D1293): a plugin-only install otherwise downloads the binary while the agent waits for the server.
 
 ## 0.2.0
 

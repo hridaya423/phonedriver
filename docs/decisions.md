@@ -12364,3 +12364,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** A machine so loaded that the check takes over 30 minutes would read as hung. B4 and B13 were not run again here.
 
 **Reopen if.** A run says `HUNG` on a machine where the unbroken check also takes that long.
+
+## D1293. The plugin and SDK pages say how to warm the download and how to give each test worker a device (2026-12-07)
+
+**Problem.** A plugin-only install never runs `start`, so the first start of the MCP server downloads the binary while the agent waits for `initialize` (X3). The pytest plugin takes one `--phonedriver-device`, and no page said how workers get one each (X9).
+
+**Choice.** The plugin README says to run `npx -y phonedriver@<release> doctor` once. The version is written out because the launcher's cache is per version, so a bare `npx -y phonedriver` can warm another one; `packaging/test/plugin.test.js` fails when the line and the release differ. The Python SDK README gives a `phonedriver_options` override that sets `PHONEDRIVER_DEVICE` from `PYTEST_XDIST_WORKER`, and a CI job for each device.
+
+**Measured.** The recipe with pytest 9.2.0 and pytest-xdist 3.8.0, `-n 2`, six tests, against `fake-phonedriver.mjs`: two sessions' processes, each sending only its own device, six taps each. The plugin test failed before the README had the line. The CI job was not run, and the page says so.
+
+**Costs.** A release bumps one more line, held by the test. The download's timeout in the clients was not measured.
+
+**Reopen if.** The launcher answers `initialize` before it downloads, or the pytest plugin takes a list of devices.

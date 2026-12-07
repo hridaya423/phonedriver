@@ -10867,3 +10867,9 @@ Left over from `safety` (U9). `files_mcp::` failed first on the mini (`The human
 `.claude/skills/limit.py`, used by both `breaks.py`. `python3 .claude/skills/test_limit.py`: `Ran 3 tests ... OK` (red before: `No module named 'limit'`). Mini: `breaks.py B8-opt-in-categories-ignored` `EXIT 101`, eight `FAILED`; with `BREAK_LIMIT_S=8`, `HUNG: stopped after 8 s`, exit 1, no process of the tree left, `guard.rs` md5 unchanged.
 
 **Not done.** The whole break sets (many builds), B4 and B13 among them. The Windows arm (`taskkill /T /PID`) was not run.
+
+## 2026-12-07: the plugin README warms the download; one device for each pytest worker (D1293, branch v021/tidy)
+
+From X3 and X9. `node --test packaging/test/plugin.test.js`: red on the new case, then 13 passed. The README's `conftest.py`, run with `pytest -n 2` against the fake daemon: `6 passed`, the log shows each worker's session sending one device only (`emulator-5554` 6 taps, `emulator-5556` 6).
+
+**Not done.** The CI job was not run; no real devices; the TypeScript SDK has no such recipe.
