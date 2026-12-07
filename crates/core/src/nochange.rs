@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::element::{Actions, ElementState, Ref};
+use crate::element::{Actions, ElementState, Ref, Role};
 use crate::geometry::{Point, Rect};
 use crate::motion::Drawn;
 use crate::raw::{NodeFlags, RawTree};
@@ -26,6 +26,11 @@ pub enum NoChange {
         label: Option<String>,
         #[serde(skip_serializing_if = "std::ops::Not::not", default)]
         panel: bool,
+    },
+    /// The target is text and no element under the tap reports a tap action.
+    NoTap {
+        #[serde(rename = "ref")]
+        r#ref: Ref,
     },
     /// The frames differ inside the target and nowhere else, and the tree's text did not change.
     Drew {
@@ -80,6 +85,7 @@ impl NoChange {
                 let holds = if *panel { "a panel that holds " } else { "" };
                 format!("no change: covered by {holds}@{by}{label}, which took the tap")
             }
+            NoChange::NoTap { r#ref } => format!("no change: @{ref} is text and takes no tap"),
             NoChange::Drew { r#ref, area_pt2 } => format!(
                 "no text change, pixels changed in @{ref} ({} pt²)",
                 grouped(area_pt2.round() as u64)
@@ -183,6 +189,15 @@ pub fn explain(
             label: by.label.clone(),
             panel: true,
         });
+    }
+    if e.role == Role::Text
+        && !rendered.elements.iter().any(|c| {
+            holds(c.bounds, tap.at)
+                && c.actions
+                    .intersects(Actions::TAP | Actions::LONG_PRESS | Actions::EDIT)
+        })
+    {
+        return Some(NoChange::NoTap { r#ref: e.r#ref });
     }
     let d = drawn(e.bounds)?;
     if d.outside_ever > noise() || d.inside_quiet < Config::action().quiet {
@@ -543,6 +558,43 @@ mod tests {
         let submit = element(&rendered, "Submit").r#ref;
         let said = dead_tap(&tree, &rendered, submit).unwrap();
         assert!(said.words("").contains("a panel that holds @e"), "{said:?}");
+    }
+
+    #[test]
+    fn a_tap_on_text_with_no_tap_action_under_it_is_said_to_take_none() {
+        let (tree, rendered) = made(&content(&[(
+            1,
+            "TextView",
+            Some("Total: 3"),
+            [100, 600, 400, 700],
+            &[],
+            1,
+        )]));
+        let total = element(&rendered, "Total: 3").r#ref;
+        let said = dead_tap(&tree, &rendered, total).unwrap();
+        assert_eq!(
+            said.words("tapped"),
+            format!("no change: @{total} is text and takes no tap")
+        );
+        assert_eq!(
+            serde_json::to_value(&said).unwrap(),
+            serde_json::json!({"reason": "no_tap", "ref": total})
+        );
+    }
+
+    #[test]
+    fn text_inside_a_row_that_takes_a_tap_is_not_said_to_take_none() {
+        let (tree, rendered) = made(&content(&[
+            (1, "LinearLayout", None, [100, 800, 900, 900], &["tap"], 1),
+            (3, "TextView", Some("Row"), [100, 800, 300, 900], &[], 1),
+        ]));
+        if let Some(row) = rendered
+            .elements
+            .iter()
+            .find(|e| e.label.as_deref() == Some("Row"))
+        {
+            assert_eq!(dead_tap(&tree, &rendered, row.r#ref), None);
+        }
     }
 
     /// Another node with the target's frame, in a branch drawn above the panel, is not the target.

@@ -12084,3 +12084,15 @@ In the first sitting the tap after the cancelled shell took 8.3 s; its trace put
 **Costs.** A client that treats a missing hint more strictly than the specification would see a different tool; none is known. Claude Code still asks permission for the same tools only if it applies the same defaults: not run in a session.
 
 **Reopen if.** A client asks permission for a read-only tool, or stops asking for one that changes the device.
+
+## D1256. Three small refusals and hints say the next call (2026-12-06, amends D1189, D1195)
+
+**Problem.** Three replies named no way on (audit L6-9). `find` with a pattern (`@e4[3-8]`) answered `no match on this screen` and a hint to scroll down until the pattern shows. `setting open` of a screen that shows one item (an app, a SIM) said it cannot be opened by key and named nothing else; 3 of 3 `wakelock-restrict` runs then found `am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:<id>` themselves. A tap on text with no tap action under it was told `the tap may have missed`. The fourth item of the brief, the `snapshot` hint under a failed `then` that already shows the screen, was fixed by D1192: `reply_tests` holds `Use what the screen above shows.`
+
+**Choice.** A `find` that holds `[`, `(` or `\` answers `` hint: `find` matches words and A|B, not patterns ``. The refusal of `setting open` ends with `` `shell` with `am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:<id>` opens an app's page ``. A dead tap whose target is text, with no element holding the tap's point that reports a tap, an edit or a long press, is a new reason, `no_tap` (`core::nochange`): `no change: @e5 is text and takes no tap`. A text inside a row that takes a tap is not one.
+
+**Measured.** One assertion each, on win-pc: `commands::reply_tests::a_find_with_a_pattern_says_find_takes_words`, `setting::` (the refusal), `nochange::tests::a_tap_on_text_with_no_tap_action_under_it_is_said_to_take_none` and the control `text_inside_a_row_that_takes_a_tap_is_not_said_to_take_none`; `phonedriver-core` `nochange` 9 passed, `phonedriver` lib 490 passed.
+
+**Costs.** `no_tap` is read from the tree: a label that takes a tap through a gesture the app does not report is told it takes none; the words say what the tree reports, and 0 such cases were seen in 27 runs (nor any of the tap on text). The `setting open` line is about 110 characters in one refusal. No device run.
+
+**Reopen if.** A tap on text the tree reports as dead works anyway on a device.

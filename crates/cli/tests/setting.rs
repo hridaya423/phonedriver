@@ -257,6 +257,13 @@ async fn open_opens_the_screens_link_and_returns_the_screen() {
     let e = err(&d, json!({"open": "nfc_screen"})).await;
     assert_eq!(e.code, -32025);
     assert!(e.message.contains("cannot be opened"), "{}", e.message);
+    assert!(
+        e.message.contains(
+            "`shell` with `am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:<id>` opens an app's page"
+        ),
+        "{}",
+        e.message
+    );
     let e = err(&d, json!({"open": "nope"})).await;
     assert!(
         e.message.contains("no settings screen has the key"),

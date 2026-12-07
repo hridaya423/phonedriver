@@ -558,6 +558,8 @@ pub(super) fn no_match(text: &str) -> String {
         .all(|q| crate::daemon::session::ref_query(q).is_some());
     if refs {
         "no match on this screen\nhint: those refs are not on the current screen; run `phonedriver snapshot` to see current refs".to_string()
+    } else if text.contains(['[', '(', '\\']) {
+        "no match on this screen\nhint: `find` matches words and A|B, not patterns".to_string()
     } else {
         format!(
             "no match on this screen\nhint: `phonedriver scroll down --until {text:?}` looks further down the list"
