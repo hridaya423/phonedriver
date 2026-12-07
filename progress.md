@@ -10596,3 +10596,9 @@ From `v0.2.1` at `6abd12d5`. Built and tested on win-pc (`pdv2`), the Unix path 
 - **Takeover (optional item).** D172's "no limit" stays; a cancel now ends a call waiting for a person (D1225's note).
 
 **Not done.** A `launch` that starts the iOS runner is not cut by a cancel. A shell command keeps running on the device after a cancel (only the wait for it ends). Ctrl-C of a CLI batch was not run live; the flag and loop are the ones the MCP cancel proved live.
+
+## 2026-12-06: each call keeps its own open question (D1234)
+
+D1219's ignored test, run: `--test all -- guard::two_guarded_taps` failed on 2026-07-28 with `Place order: Needs the human's approval; nothing was tapped (no answer: the approval prompt was dismissed).` `Held` is now a list keyed by call (at most 8); a retry takes only its own. After: both variants pass; `guard:: mcp:: files_mcp::` 250 passed; `guard_property::` 17 passed, at 60 cases 17 passed; `breaks.py` caught all 15 breaks (B3, B4, B6, B6b, B9, B12 rewritten to current code; B13 new). B4 and B13 hang one case after failing two tests; the hung processes were stopped by PID.
+
+**Not done.** `breaks.py` has no time limit, so a break that hangs a case needs a person to stop it.

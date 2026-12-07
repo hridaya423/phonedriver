@@ -47,7 +47,7 @@ pub struct Mcp {
     device: Arc<std::sync::Mutex<Option<String>>>,
     client: Arc<Mutex<Option<Client>>>,
     ask: Vec<Category>,
-    held: Arc<Mutex<Option<Held>>>,
+    held: Arc<Mutex<Vec<Held>>>,
     told: Told,
     /// The last screenshot this server returned, for `compare`.
     last_shot: Arc<Mutex<Option<Shot>>>,
@@ -68,6 +68,10 @@ fn held_key(call: &serde_json::Value) -> String {
         std::sync::LazyLock::new(std::hash::RandomState::new);
     format!("{:016x}", KEYS.hash_one(call.to_string()))
 }
+
+/// The most questions open at once on 2026-07-28; the oldest is dropped past it, and its retry is told the prompt
+/// was dismissed (decision D1234).
+const HELD_MOST: usize = 8;
 
 /// The question a 2026-07-28 call returned: the call it belongs to, the batch step it holds and what it asked.
 /// A retry's answer counts only for the call that was asked.
@@ -1333,7 +1337,7 @@ impl Mcp {
             let reply = match &channel {
                 Channel::Mrtr { can_ask: true, .. } => match question(&prompt, session) {
                     Ok(q) => {
-                        *self.held.lock().await = Some(Held {
+                        self.hold(Held {
                             key,
                             step: 0,
                             earlier: Earlier::default(),
@@ -1343,7 +1347,8 @@ impl Mcp {
                             page: for_page,
                             at: std::time::Instant::now(),
                             asks,
-                        });
+                        })
+                        .await;
                         return Outcome::Ask(q);
                     }
                     Err(why) => return Outcome::Done(cannot_ask(&asked, &why, &[])),
@@ -1486,7 +1491,7 @@ impl Mcp {
                     answer: _,
                 } => match question(&prompt, session) {
                     Ok(q) => {
-                        *self.held.lock().await = Some(Held {
+                        self.hold(Held {
                             key,
                             step: held,
                             earlier,
@@ -1496,7 +1501,8 @@ impl Mcp {
                             page: for_page,
                             at: std::time::Instant::now(),
                             asks: 0,
-                        });
+                        })
+                        .await;
                         return Outcome::Ask(q);
                     }
                     Err(why) => return Outcome::Done(cannot_ask(&asked, &why, &ran)),
@@ -1602,14 +1608,21 @@ impl Mcp {
         }
     }
 
-    /// The open question, if `key` is the call it was asked for; another call's answer leaves it open.
-    async fn take_held(&self, key: &str) -> Option<Held> {
-        let mut slot = self.held.lock().await;
-        if slot.as_ref().is_some_and(|h| h.key == key) {
-            slot.take()
-        } else {
-            None
+    /// Keeps a call's open question beside the others' (decision D1234); a call asked again replaces its own.
+    async fn hold(&self, held: Held) {
+        let mut open = self.held.lock().await;
+        open.retain(|h| h.key != held.key);
+        if open.len() == HELD_MOST {
+            open.remove(0);
         }
+        open.push(held);
+    }
+
+    /// The open question asked for `key`; another call's answer leaves every other question open.
+    async fn take_held(&self, key: &str) -> Option<Held> {
+        let mut open = self.held.lock().await;
+        let at = open.iter().position(|h| h.key == key)?;
+        Some(open.remove(at))
     }
 
     async fn ask(

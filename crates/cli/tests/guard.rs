@@ -2202,7 +2202,6 @@ fn two_guarded_taps_sent_together_are_asked_and_answered_one_by_one_on_the_open_
 }
 
 #[test]
-#[ignore = "fails: the server keeps one open question, so the first of two guarded taps sent together is told the prompt was dismissed (D1219)"]
 fn two_guarded_taps_sent_together_are_asked_and_answered_one_by_one_on_the_retry_protocol() {
     phonedriver::mcp::server_runtime().unwrap().block_on(
         two_guarded_taps_sent_together_each_get_their_own_answer(ProtocolVersion::V_2026_07_28),
