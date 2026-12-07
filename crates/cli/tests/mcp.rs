@@ -647,10 +647,8 @@ async fn every_tool_says_whether_it_only_reads_and_the_five_that_do_are_marked()
             .as_ref()
             .unwrap_or_else(|| panic!("{} has no annotations", t.name));
         assert!(a.title.is_some(), "{}", t.name);
-        match a.read_only_hint {
-            Some(true) => read_only.push(t.name.to_string()),
-            Some(false) => assert!(a.destructive_hint.is_some(), "{}", t.name),
-            None => panic!("{} does not say", t.name),
+        if a.read_only_hint == Some(true) {
+            read_only.push(t.name.to_string());
         }
     }
     read_only.sort();
@@ -665,6 +663,58 @@ async fn every_tool_says_whether_it_only_reads_and_the_five_that_do_are_marked()
             .contains("\"then\"")
     };
     assert!(then("tap") && then("type"));
+}
+
+#[tokio::test]
+async fn an_annotation_equal_to_the_protocol_default_is_not_sent_and_none_changes_meaning() {
+    let rig = rig(vec![tree(&["One"])]).await;
+    let tools = rig.client.list_all_tools().await.unwrap();
+    let meaning = [
+        ("devices", (false, false, true, false)),
+        ("shell", (false, true, false, true)),
+        ("setting", (false, true, true, true)),
+        ("network", (true, true, false, true)),
+        ("logs", (true, true, false, true)),
+        ("replay", (false, true, false, true)),
+        ("clipboard", (false, false, true, false)),
+        ("files", (false, false, false, false)),
+        ("checkpoint", (false, true, false, false)),
+        ("apps", (false, true, false, true)),
+        ("snapshot", (true, true, false, true)),
+        ("screenshot", (true, true, false, true)),
+        ("tap", (false, true, false, true)),
+        ("type", (false, true, false, true)),
+        ("swipe", (false, true, false, true)),
+        ("scroll", (false, false, false, true)),
+        ("press", (false, false, false, true)),
+        ("launch", (false, false, false, true)),
+        ("set", (false, true, true, true)),
+        ("batch", (false, true, false, true)),
+        ("wait", (true, true, false, true)),
+    ];
+    for t in &tools {
+        let a = t.annotations.as_ref().unwrap();
+        let name = t.name.to_string();
+        for (hint, default) in [
+            (a.read_only_hint, false),
+            (a.destructive_hint, true),
+            (a.idempotent_hint, false),
+            (a.open_world_hint, true),
+        ] {
+            assert_ne!(hint, Some(default), "{name} sends a default: {a:?}");
+        }
+        let (_, want) = meaning
+            .iter()
+            .find(|(n, _)| *n == name)
+            .unwrap_or_else(|| panic!("{name} is not in the table"));
+        let got = (
+            a.read_only_hint.unwrap_or(false),
+            a.destructive_hint.unwrap_or(true),
+            a.idempotent_hint.unwrap_or(false),
+            a.open_world_hint.unwrap_or(true),
+        );
+        assert_eq!(got, *want, "{name}");
+    }
 }
 
 #[tokio::test]
@@ -685,8 +735,8 @@ async fn the_tool_list_every_turn_re_reads_fits_a_budget_and_hides_what_agents_n
     );
     let full = serde_json::to_string(&tools).unwrap().len();
     assert!(
-        full <= 9_945,
-        "tools/list as sent is {full} characters (10,733 before `files` was listed only with a folder set; 9,930 with D1216)"
+        full <= 8_790,
+        "tools/list as sent is {full} characters (10,733 before `files` was listed only with a folder set; 9,930 with D1216; 8,776 with D1255, which leaves out the 1,199 characters of annotations that equal the protocol's defaults)"
     );
     for t in &tools {
         let text = serde_json::to_string(&*t.input_schema).unwrap();

@@ -12072,3 +12072,15 @@ In the first sitting the tap after the cancelled shell took 8.3 s; its trace put
 **Costs.** A call with two wrong arguments names the first in the call's order that fits both tests. The schema is read from the tool router on the error path only.
 
 **Reopen if.** A reply names the wrong argument.
+
+## D1255. A tool's annotation that equals the protocol's default is not sent (2026-12-06)
+
+**Problem.** Every tool carried all four hints: 1,199 of the 2,100 annotation characters were values the MCP specification already assumes when a hint is missing (`readOnlyHint: false` on 16 tools, `destructiveHint: true` on 10, `idempotentHint: false` on 12, `openWorldHint: true` on 17). A client that puts annotations in the model's prompt pays about 490 tokens a request for them (audit T2, estimated; Claude Code does not seem to, so 0 there).
+
+**Choice.** An annotation is left out when it equals the default: `readOnlyHint` false, `destructiveHint` true, `idempotentHint` false, `openWorldHint` true. A read-only tool keeps `readOnlyHint: true` and loses `openWorldHint: true`; the titles stay. What each tool means to a client that applies the defaults does not change: `mcp::an_annotation_equal_to_the_protocol_default_is_not_sent_and_none_changes_meaning` holds a table of the four effective values of each of the 21 tools, taken from the blocks as they stood, and checks them with the defaults applied. The test of the five read-only tools no longer needs `readOnlyHint: false` on the rest.
+
+**Measured.** 1,199 characters fewer in `tools/list` as sent; the budget of that test goes from 9,945 to 8,790 (the list measures 8,776).
+
+**Costs.** A client that treats a missing hint more strictly than the specification would see a different tool; none is known. Claude Code still asks permission for the same tools only if it applies the same defaults: not run in a session.
+
+**Reopen if.** A client asks permission for a read-only tool, or stops asking for one that changes the device.

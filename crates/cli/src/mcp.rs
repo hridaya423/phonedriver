@@ -2676,7 +2676,6 @@ impl Mcp {
         description = "List devices. `use` an id for later calls (`device` on one call overrides); `<id>+name` is a lane, a screen of your own (Android 13+). `release` ends your hold. `boot` starts an emulator or simulator.",
         annotations(
             title = "List devices",
-            read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = true,
             open_world_hint = false
@@ -2712,13 +2711,7 @@ impl Mcp {
 
     #[tool(
         description = "Run a device shell command: exit code, output, screen change. For intents, keys, state, settings `setting` lacks: `cmd uimode night yes`; Simulator: `simctl ui appearance dark`. None on a physical iPhone.",
-        annotations(
-            title = "Run a shell command",
-            read_only_hint = false,
-            destructive_hint = true,
-            idempotent_hint = false,
-            open_world_hint = true
-        )
+        annotations(title = "Run a shell command")
     )]
     async fn shell(&self, Parameters(a): Parameters<ShellArgs>) -> CallToolResult {
         let secret = a.secret.unwrap_or(false);
@@ -2742,13 +2735,7 @@ impl Mcp {
 
     #[tool(
         description = "System settings by key, no screens (Android 17+; else `shell`). `find` lists keys and values; `values` {key: value} writes; `key` reads one; `open` a key shows its screen.",
-        annotations(
-            title = "Read or change a setting",
-            read_only_hint = false,
-            destructive_hint = true,
-            idempotent_hint = true,
-            open_world_hint = true
-        )
+        annotations(title = "Read or change a setting", idempotent_hint = true)
     )]
     async fn setting(&self, Parameters(a): Parameters<SettingArgs>) -> CallToolResult {
         let values = a.values.filter(|v| !v.is_empty());
@@ -2788,11 +2775,7 @@ impl Mcp {
 
     #[tool(
         description = "Android networks: Wi-Fi, cellular, VPN (app, user), default, DNS, always-on VPN.",
-        annotations(
-            title = "Read the networks",
-            read_only_hint = true,
-            open_world_hint = true
-        )
+        annotations(title = "Read the networks", read_only_hint = true)
     )]
     async fn network(&self, Parameters(a): Parameters<NetworkArgs>) -> CallToolResult {
         let verb = Verb::Sensor(SensorVerb {
@@ -2803,11 +2786,7 @@ impl Mcp {
 
     #[tool(
         description = "An app's last log lines and crash (Android; `app` default the one in front). `grep` keeps lines with these words.",
-        annotations(
-            title = "Read an app's logs",
-            read_only_hint = true,
-            open_world_hint = true
-        )
+        annotations(title = "Read an app's logs", read_only_hint = true)
     )]
     async fn logs(&self, Parameters(a): Parameters<LogsArgs>) -> CallToolResult {
         let verb = Verb::Logs(LogsVerb {
@@ -2824,13 +2803,7 @@ impl Mcp {
 
     #[tool(
         description = "Run a saved steps file; stops at the first failure. `vars` {name: text} fills `{{name}}`. `save: true` writes this session's actions to it; as `paths/<app id>/<name>.steps` it is a `launch` path.",
-        annotations(
-            title = "Replay saved steps",
-            read_only_hint = false,
-            destructive_hint = true,
-            idempotent_hint = false,
-            open_world_hint = true
-        )
+        annotations(title = "Replay saved steps")
     )]
     async fn replay(&self, Parameters(mut a): Parameters<ReplayArgs>) -> CallToolResult {
         let folder = match self.working_folder() {
@@ -2903,7 +2876,6 @@ impl Mcp {
         description = "Read the clipboard, or `set` it.",
         annotations(
             title = "Clipboard",
-            read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = true,
             open_world_hint = false
@@ -2929,13 +2901,7 @@ impl Mcp {
 
     #[tool(
         description = "The phone's Download, Pictures, DCIM (Simulator: DCIM, no push). No argument lists the newest; `push` a file from the user's PHONEDRIVER_FILES folder; `pull` `Download/a.pdf` into it. Size and SHA-256, never contents.",
-        annotations(
-            title = "Files",
-            read_only_hint = false,
-            destructive_hint = false,
-            idempotent_hint = false,
-            open_world_hint = false
-        )
+        annotations(title = "Files", destructive_hint = false, open_world_hint = false)
     )]
     async fn files(
         &self,
@@ -2976,13 +2942,7 @@ impl Mcp {
 
     #[tool(
         description = "`action` save `name` (a whole emulator, else `app`'s data, default the one in front), rewind to it, list, rm.",
-        annotations(
-            title = "Checkpoint",
-            read_only_hint = false,
-            destructive_hint = true,
-            idempotent_hint = false,
-            open_world_hint = false
-        )
+        annotations(title = "Checkpoint", open_world_hint = false)
     )]
     async fn checkpoint(&self, Parameters(a): Parameters<CheckpointArgs>) -> CallToolResult {
         let name = || {
@@ -3025,13 +2985,7 @@ impl Mcp {
 
     #[tool(
         description = "List apps (`name  id`; `grep` filters), or `action`: install (file in `app`), stop, clear, uninstall, grant, revoke (`permissions` list), notify (`payload` JSON, iOS Simulator).",
-        annotations(
-            title = "Apps",
-            read_only_hint = false,
-            destructive_hint = true,
-            idempotent_hint = false,
-            open_world_hint = true
-        )
+        annotations(title = "Apps")
     )]
     async fn apps(&self, Parameters(a): Parameters<AppsArgs>) -> CallToolResult {
         if a.grep.is_some() && a.action.is_some() {
@@ -3062,11 +3016,7 @@ impl Mcp {
 
     #[tool(
         description = "The screen as lines like `@e4 button \"Save\"`; refs name elements for other tools. `find` keeps matching lines (`A|B`). `audit` adds accessibility problems.",
-        annotations(
-            title = "Read the screen",
-            read_only_hint = true,
-            open_world_hint = true
-        )
+        annotations(title = "Read the screen", read_only_hint = true)
     )]
     async fn snapshot(&self, Parameters(a): Parameters<SnapshotArgs>) -> CallToolResult {
         let (page, notifications) = (a.page == Some(true), a.notifications == Some(true));
@@ -3127,7 +3077,7 @@ impl Mcp {
 
     #[tool(
         description = "Image of the screen, for what the snapshot lacks (canvas, map, photo): `unexplained` gives just those parts. `marks` boxes @refs; `within` @ref crops; `unlabeled`: unnamed controls. `compare: true`: changes since your last, as text. `record` start/stop: a video.",
-        annotations(title = "Screenshot", read_only_hint = true, open_world_hint = true)
+        annotations(title = "Screenshot", read_only_hint = true)
     )]
     async fn screenshot(&self, Parameters(a): Parameters<ScreenshotArgs>) -> CallToolResult {
         if let Some(action) = a.record {
@@ -3271,13 +3221,7 @@ impl Mcp {
 
     #[tool(
         description = "Tap by @ref, #id, text (scrolls if off screen) or x,y (from a screenshot). `long` holds that many ms (context menus). The reply is what changed; tools go one at a time.",
-        annotations(
-            title = "Tap",
-            read_only_hint = false,
-            destructive_hint = true,
-            idempotent_hint = false,
-            open_world_hint = true
-        )
+        annotations(title = "Tap")
     )]
     async fn tap(
         &self,
@@ -3292,13 +3236,7 @@ impl Mcp {
     #[tool(
         name = "type",
         description = "Replace a field's text and read it back; empty clears. `secret` for any password or code.",
-        annotations(
-            title = "Type text",
-            read_only_hint = false,
-            destructive_hint = true,
-            idempotent_hint = false,
-            open_world_hint = true
-        )
+        annotations(title = "Type text")
     )]
     async fn r#type(
         &self,
@@ -3312,13 +3250,7 @@ impl Mcp {
 
     #[tool(
         description = "Finger moves `direction`: flip pages, dismiss. `to` drags `from` to a target; `pinch` (in, out) zooms. Use `scroll` for lists.",
-        annotations(
-            title = "Swipe",
-            read_only_hint = false,
-            destructive_hint = true,
-            idempotent_hint = false,
-            open_world_hint = true
-        )
+        annotations(title = "Swipe")
     )]
     async fn swipe(
         &self,
@@ -3332,13 +3264,7 @@ impl Mcp {
 
     #[tool(
         description = "Reveal what lies `direction` (the finger moves the other way), or until `until` (text or @ref) shows.",
-        annotations(
-            title = "Scroll",
-            read_only_hint = false,
-            destructive_hint = false,
-            idempotent_hint = false,
-            open_world_hint = true
-        )
+        annotations(title = "Scroll", destructive_hint = false)
     )]
     async fn scroll(
         &self,
@@ -3352,13 +3278,7 @@ impl Mcp {
 
     #[tool(
         description = "Press home, back, recents, notifications, lock, volume-up, volume-down, enter, hide-keyboard, landscape, portrait, fingerprint or wrong-fingerprint (also Face ID; emulator, Simulator).",
-        annotations(
-            title = "Press a key",
-            read_only_hint = false,
-            destructive_hint = false,
-            idempotent_hint = false,
-            open_world_hint = true
-        )
+        annotations(title = "Press a key", destructive_hint = false)
     )]
     async fn press(
         &self,
@@ -3372,13 +3292,7 @@ impl Mcp {
 
     #[tool(
         description = "Open an app (part of its name, or id) or a `url` (in `app` if given); returns its screen, as left unless `restart`. `path` follows a saved path; `grant` pre-allows permissions.",
-        annotations(
-            title = "Open an app",
-            read_only_hint = false,
-            destructive_hint = false,
-            idempotent_hint = false,
-            open_world_hint = true
-        )
+        annotations(title = "Open an app", destructive_hint = false)
     )]
     async fn launch(
         &self,
@@ -3392,13 +3306,7 @@ impl Mcp {
 
     #[tool(
         description = "Fill fields in order, each read back; stops at the first failure. `value`: on/off, 50% or a number (slider), 2026-12-18 or 19:45 (picker), text, or an option. `secret` for a password.",
-        annotations(
-            title = "Set fields",
-            read_only_hint = false,
-            destructive_hint = true,
-            idempotent_hint = true,
-            open_world_hint = true
-        )
+        annotations(title = "Set fields", idempotent_hint = true)
     )]
     async fn set(
         &self,
@@ -3412,13 +3320,7 @@ impl Mcp {
 
     #[tool(
         description = "Steps in order, one diff back; stops at first failure. A step: {\"tool\":\"tap\",\"target\":\"@e3\"}; tools tap, type, set, swipe, scroll, press, launch, wait, snapshot (`find` optional; read into this reply), check (`target`'s value must `equals`), assert (`that` text|no-text|screen + `text`; value|audit|net-clean|net-seen|perf|storage).",
-        annotations(
-            title = "Run steps",
-            read_only_hint = false,
-            destructive_hint = true,
-            idempotent_hint = false,
-            open_world_hint = true
-        )
+        annotations(title = "Run steps")
     )]
     async fn batch(
         &self,
@@ -3432,7 +3334,7 @@ impl Mcp {
 
     #[tool(
         description = "Wait until `condition`: `settled`, a text (`A|B`) or @ref shows, `gone:<text>`. Or `vpn` up or down, a `log` line (of `app`) from now on. `human`: what a person must do (password, code, captcha) until `condition`.",
-        annotations(title = "Wait", read_only_hint = true, open_world_hint = true)
+        annotations(title = "Wait", read_only_hint = true)
     )]
     async fn wait(&self, Parameters(a): Parameters<WaitArgs>) -> CallToolResult {
         let (device, timeout_ms) = (a.device.clone(), a.timeout_ms);

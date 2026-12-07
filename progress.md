@@ -10588,3 +10588,9 @@ From V9. Held on the code: the reset failure was ignored, the wait and `pkill` r
 From L6-6. Held: on `v0.2.1`, `snapshot {"find": 5}` answered `the arguments do not fit the tool: a field has the wrong type or value, expected a string`. Test `mcp::an_argument_of_the_wrong_type_is_refused_with_its_name` (six tools, one in a `batch` step) failed first, then `cargo test --locked -p phonedriver --test all -- mcp::an_argument` on win-pc: `2 passed; 0 failed`.
 
 **Not done.** The guarded path (`call_guarded`, protocol 2026-07-28) shares the helper but has no test of its own; the live run was not needed (a reply wording).
+
+## 2026-12-06: annotations that equal the protocol's defaults are not sent (D1255, branch v021/wording)
+
+From T2. The new test (`mcp::an_annotation_equal_to_the_protocol_default_is_not_sent_and_none_changes_meaning`, a table of each tool's four effective values) and the budget test of `tools/list` as sent, lowered to 8,790 (the list measures 8,776), pass on win-pc with the rest of `mcp::` (`605 passed; 0 failed`, with `setting::` and `daemon::`). 1,199 characters leave the list (counted from the blocks: the audit's figure).
+
+**Not done.** The red run of this task timed out in the build queue (the run was stopped at 30 minutes), so the failing side is the test's own `assert_ne!` against the old blocks, not a quoted line. A session of Claude Code was not run to see that it asks permission for the same tools. `generate.mjs --check` was not run: no tool's arguments changed.
