@@ -10795,3 +10795,11 @@ From L8. Held by the code (`daemon/mod.rs` pruned once, in `start`; `trace.rs` r
 ## 2026-12-06: MCP `launch` and `source` not built (D1260, branch v021/wording)
 
 From V6, last part. Not reproduced as a gap: `phonedriver launch --source` is refused in this release (`device.rs` `launch_sourced`, `COMPOSE_LINES` off), so the MCP `launch` has nothing to reach. No code, no test; the reasoning is in D1260.
+
+## 2026-12-06: a recording keeps an agent's lease only while the agent is connected (D1258 rewritten, branch v021/wording)
+
+From the orchestrator's review. A recording nobody stops would hold the device for good if its agent died. Read first: when an MCP or SDK connection closes, `forget` sends `Call::Forget`, which releases the lease and ends the recording (`end_recording_for_release`), so a dead agent never leaves a recording behind; a lease of command lines has no connection to watch (each command is its own), so it is the one that needed a bound. Now the exemption holds for a lease that is not `terminal` only, and a lease that lapses with a recording running ends it through the same call first.
+
+Red, at the tip before the change (win-pc): `daemon::a_recording_a_command_line_started_ends_with_its_lease_on_the_ordinary_clock` failed (no `RecordStop` after 11 minutes). `daemon::a_recording_an_mcp_server_started_ends_the_moment_its_connection_closes` passed on the old code: the connection-close path already ended the recording, so it guards that path and proves nothing about the change. Green: `daemon::a_recording`, `an_idle_lease`, `a_daemon_that_is_told`, `a_lease_expires_after_ten_minutes_without_calls` `7 passed; 0 failed` with `setting::open_opens...`; whole run of `phonedriver` 1818 passed, 1 failed (the new test's own step order, a call by the first session after another had taken the device; fixed and rerun green), `phonedriver-core` 498 passed, clippy `-D warnings` clean on win-pc, `cargo fmt --all --check` clean. `PROPTEST_CASES=60 guard_property::` `17 passed; 0 failed; finished in 675.29s`.
+
+**Not done.** A connected MCP client that hangs holds the device and a growing file until it closes; the daemon cannot tell it from a person recording (D1258, Costs).

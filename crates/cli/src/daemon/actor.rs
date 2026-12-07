@@ -715,7 +715,11 @@ impl Actor {
             let expiry = self
                 .lease
                 .as_ref()
-                .filter(|l| !l.person && self.teaching.is_none() && self.recording.is_none())
+                .filter(|l| {
+                    !l.person
+                        && self.teaching.is_none()
+                        && !(self.recording.is_some() && !l.terminal)
+                })
                 .map(|l| l.last_call + LEASE_TTL);
             tokio::select! {
                 job = rx.recv() => {
@@ -790,7 +794,10 @@ impl Actor {
                         Some(t) => tokio::time::sleep_until(t).await,
                         None => pending().await,
                     }
-                } => self.drop_lease(),
+                } => {
+                    self.end_recording_for_release().await;
+                    self.drop_lease();
+                }
                 sig = next_signal(&mut self.live) => {
                     let at = self.now();
                     let input = self.absorb(sig, at);

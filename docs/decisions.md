@@ -12237,17 +12237,17 @@ In the first sitting the tap after the cancelled shell took 8.3 s; its trace put
 
 **Reopen if.** A run shows `wait` called after a dead tap that no wait would have helped, more than once in ten.
 
-## D1258. A recording keeps its lease, and a daemon that is told to stop ends it (2026-12-06, amends D59, D523)
+## D1258. A recording keeps an agent's lease while the agent is connected, and a daemon that stops ends it (2026-12-06, amends D59, D523)
 
 **Problem.** The lease of an MCP server lapses after 600 s without a call, and the actor's expiry ignored a running recording (`actor.rs`): a person who records a long manual run while the agent is idle lost the lease, another session could take the device, and `record stop` came back with an error that still named the file (audit L9). A daemon told to stop (`daemon stop`, `shutdown`) left a running recording to the process's exit.
 
-**Choice.** The actor does not expire a lease while it holds a recording, as it does not while a person teaches (`teaching`). It ends with `record stop` or `release`, as before. `Held` carries `recording`, and the daemon's shutdown, which already ends every lane's profile, ends a running recording first through the same call, so the file gets its index. A daemon that is killed still leaves a file without one (D59).
+**Choice.** The actor does not expire a lease while it holds a recording, as it does not while a person teaches (`teaching`), but only for a lease of an MCP server or an SDK client: the daemon knows that holder is still there, because the connection closing runs `forget`, which releases the lease and ends the recording through the release call (D523), the file gets its index and a later `record stop` answers with it. A lease of command lines (`terminal`: each command is its own connection, so nothing says the person is still there) expires on the ordinary clock, 600 s after its last call. When any lease lapses with a recording running, the daemon ends the recording first through the same call (`end_recording_for_release`), so the file is finished and not cut. `Held` carries `recording`, and the daemon's shutdown, which already ends every lane's profile, ends a running recording through that call too. A daemon that is killed still leaves a file without an index (D59).
 
-**Measured.** `daemon::an_idle_lease_does_not_end_a_recording_in_progress` (11 minutes of paused time: another session is told `device_busy`, `record stop` answers the file, and the lease then lapses after 10 more minutes) and `daemon::a_daemon_that_is_told_to_stop_ends_the_recording_it_holds` (the fake device saw `RecordStop`) pass on win-pc, with `a_lease_expires_after_ten_minutes_without_calls`.
+**Measured.** On win-pc: `daemon::an_idle_lease_does_not_end_a_recording_in_progress` (a connected holder idle 11 minutes: another session is told `device_busy` and `record stop` answers the file); `daemon::a_recording_a_command_line_started_ends_with_its_lease_on_the_ordinary_clock` (no `RecordStop` at 9 minutes, one at 11, then another session takes the device and the first `record stop` answers the file); `daemon::a_recording_an_mcp_server_started_ends_the_moment_its_connection_closes` (the fake device sees `RecordStop` after the connection is dropped, and another session takes the device); `daemon::a_daemon_that_is_told_to_stop_ends_the_recording_it_holds`.
 
-**Costs.** A recording nobody stops holds the device for good: only `record stop`, `release` or the daemon's end frees it. Its size is bounded by the encoder's 8 Mbit/s. A session of command lines (30 s hold, D52) still yields, and the recording goes on under the holder it had.
+**Costs.** An MCP client that is connected but hung holds the device for as long as the connection stays open, with a recording growing at up to about 1 MB a second (8 Mbit/s cap): the daemon cannot tell a hung client from a person recording. `record stop`, `release` or the connection closing end it. A command line's recording ends at 600 s without a call from the same session, so a long recording started from a terminal needs a call (any) in between; that is the old behaviour, now finishing the file instead of cutting it.
 
-**Reopen if.** A device stays held with no one recording.
+**Reopen if.** A device stays held with no one recording and no client connected, or a recording a person was making ends at 600 s.
 
 ## D1259. A daemon that keeps running prunes old traces and temporary files every six hours (2026-12-06, amends D52)
 
