@@ -10893,3 +10893,9 @@ From X8. `cargo test --locked -p phonedriver --test all -- init::` on the mini: 
 A default server's `tools/list` printed 20 tools on the mini, `files` not among them. The README's summary says 20 and names `files` as the 21st, with `PHONEDRIVER_FILES`.
 
 **Not done.** `site/` still says 21 in `docs/vs-code.md`, `docs/cursor-and-mcp-clients.md`, `compare/zerotap.md`, `compare/maestro.md`, `compare/argent.md` and `lib/data.ts`.
+
+## 2026-12-07: the unreleased changelog is grouped (D1296, branch v021/tidy)
+
+57 lines under six headings; the D1219 line (a bug D1234 fixes) is removed, and `comm` of the bullets before and after shows that one line gone and none added or reworded. `node --test packaging/test/release-notes.test.js`: `pass 6, fail 0`. `release-notes.js` on the section: 17,759 bytes, published whole (limit 100,000).
+
+**Not done.** No version, no date.
