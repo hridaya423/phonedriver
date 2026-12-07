@@ -694,6 +694,81 @@ async fn the_trace_options_can_come_from_the_environment_as_1() {
 
 #[cfg(unix)]
 #[test]
+fn two_daemons_started_at_once_on_a_leftover_socket_leave_one_serving_and_one_that_says_why() {
+    use std::io::{BufRead, Read};
+    use std::process::{Child, Stdio};
+    use std::time::{Duration, Instant};
+    struct Reaped([Child; 2]);
+    impl Drop for Reaped {
+        fn drop(&mut self) {
+            for c in &mut self.0 {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+    }
+    let exe = assert_cmd::cargo::cargo_bin("phonedriver");
+    for round in 0..20 {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("run").join("daemon.sock");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+        let start = || {
+            std::process::Command::new(&exe)
+                .env("PHONEDRIVER_HOME", home.path())
+                .env_remove("PHONEDRIVER_SOCKET")
+                .arg("daemon")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+        let mut both = Reaped([start(), start()]);
+        let until = Instant::now() + Duration::from_secs(10);
+        let loser = loop {
+            if let Some(i) = (0..2).find(|&i| both.0[i].try_wait().unwrap().is_some()) {
+                break i;
+            }
+            assert!(
+                Instant::now() < until,
+                "round {round}: both daemons still run after 10 s"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let mut why = String::new();
+        both.0[loser]
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut why)
+            .unwrap();
+        assert_eq!(
+            both.0[loser].try_wait().unwrap().and_then(|s| s.code()),
+            Some(1),
+            "round {round}: {why}"
+        );
+        assert!(
+            why.contains("a phonedriver daemon is already listening"),
+            "round {round}: {why}"
+        );
+        let winner = &mut both.0[1 - loser];
+        let mut ready = String::new();
+        std::io::BufReader::new(winner.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+        assert_eq!(ready, format!("ready {}\n", winner.id()), "round {round}");
+        assert!(
+            winner.try_wait().unwrap().is_none(),
+            "round {round}: the daemon that bound exited"
+        );
+        std::os::unix::net::UnixStream::connect(&path)
+            .unwrap_or_else(|e| panic!("round {round}: nothing answers the socket: {e}"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn a_socket_that_nothing_serves_names_the_variable_in_the_error() {
     let home = tempfile::tempdir().unwrap();
     let out = Command::cargo_bin("phonedriver")

@@ -55,6 +55,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **`docs/reference.md` and the binary are tested against each other** (D1249): a test walks the command tree and fails for a shown verb or flag the reference does not name. 26 flags were missing and are in a new table; `snapshot --capture`, which is not a flag, is gone from the app scope section.
 - **The live page says why it cannot reach the daemon** (D1250): a daemon of another version is named with its version and the command that ends it, where the page said `The daemon stopped` for any failure to connect.
 - **A "Remove phonedriver" section in the reference** (D1251): where `init` and `start` wrote, where the launcher keeps downloaded binaries, what stays on a phone, and the command that removes each. `CONTRIBUTING.md` says that a build without the NDK has no Compose reader.
+- **Two daemons that start at once on a dead daemon's socket leave one running and one that says so** (D1283): both used to remove the leftover file, so one could delete the other's fresh socket, or exit with `No such file or directory` or `Address already in use`. On macOS and Linux the check and the bind now run under a lock on `daemon.lock`, and the second exits with `a phonedriver daemon is already listening`.
 
 ## 0.2.0
 

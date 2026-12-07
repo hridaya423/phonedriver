@@ -12328,3 +12328,16 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** The page now carries a number (2.59) that is an estimate, labelled as one.
 
 **Reopen if.** A pass runs with these settings: its numbers replace the estimate.
+
+## D1283. A daemon checks for a leftover socket and binds under a lock (2026-12-07, amends D105)
+
+**Problem.** Two daemons that start at once on a socket file left by a dead daemon both found the file, both failed to connect, and both went on to remove it and bind (audit L6). Three outcomes followed, depending on timing: one removed the file the other had just bound and both served, the second to know only of its own; the loser's `remove_file` found nothing and it exited with `No such file or directory (os error 2)`; or the loser found no file, bound after the winner and exited with `Address already in use (os error 48)`. The last two do not say a daemon is running.
+
+**Measured.** On the Mac mini, before the change: `daemon::socket::tests::of_two_daemons_that_start_on_one_leftover_socket_one_listens_and_the_other_is_told` (two threads at a barrier, 20 rounds) failed in round 14 with `No such file or directory (os error 2)`; `cli::two_daemons_started_at_once_on_a_leftover_socket_leave_one_serving_and_one_that_says_why` (two `phonedriver daemon` processes on one `PHONEDRIVER_HOME`, 20 rounds) failed in round 0 with `cannot listen on …/run/daemon.sock: Address already in use (os error 48)`. After: both pass, 20 of 20 rounds each.
+
+**Choice.** On Unix, `socket::listen` takes an exclusive lock on `daemon.lock` beside the socket (`File::lock`, an `flock`), then checks for a listener with a plain connect, removes a dead file and binds, and lets the lock go once the socket listens. A second daemon that waited on the lock finds the first listening and exits with `a phonedriver daemon is already listening`. Windows is unchanged: the pipe is made with `FILE_FLAG_FIRST_PIPE_INSTANCE` (interprocess 2.4), so a second daemon's create fails while the first holds it, and a pipe leaves no file when its daemon dies, so there is nothing stale to remove.
+
+**Costs.** A file `daemon.lock` stays in the socket's folder. The lock is held only across a connect to a local socket and a bind; a daemon that waits for it waits that long. A daemon that exits closes its listener before `interprocess` removes the file, so a daemon that starts in that gap and binds can lose its fresh file to the old one's removal; no failure of this kind has been seen, and the lock is not held there.
+
+**Reopen if.** A daemon runs with no socket file while another serves, or a daemon start waits on `daemon.lock`.
+
