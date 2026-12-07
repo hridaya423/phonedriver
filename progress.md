@@ -10600,3 +10600,9 @@ From T2. The new test (`mcp::an_annotation_equal_to_the_protocol_default_is_not_
 From L6-9 and R5. The `then` item of R5 is gone: D1192 already puts `Use what the screen above shows.` under a failed step that shows the screen (`reply_tests.rs`). The other three held, by reading the code and the strings: `no_match("@e4[3-8]")` gave the scroll hint, the `setting open` refusal ended at `must be told`, and a dead tap on text got `the tap may have missed`. Tests written first (assertions on the new strings, the new `no_tap` reason with a control); green on win-pc: `cargo test --locked -p phonedriver-core --lib -- nochange` `9 passed; 0 failed`, `-p phonedriver --lib` `490 passed; 0 failed`, `--test all -- setting:: mcp:: daemon::` `605 passed; 0 failed`.
 
 **Not done.** The red run of this task timed out in the build queue (stopped at 30 minutes), so no failing line is quoted. No device run: `no_tap` is proven on the fixture's tree only, and the wire shape `{"reason": "no_tap", "ref": ...}` is in `docs/protocol.md`; `packaging/sdk/generate.mjs --check` was not run (no tool argument changed).
+
+## 2026-12-06: the no-change hint says the app may still be working (D1257, branch v021/wording)
+
+From L6-5, the wording part only. The hint in `show.rs` read `the tap may have missed, or changed only what the element list does not show`; it now has the third reading and `wait`. Test strings changed first in `commands/tests.rs` and `mcp/hints.rs`; `cargo test --locked -p phonedriver --lib` on win-pc: `490 passed; 0 failed`. The site's `SettleScopeView.tsx` quotes the hint and is changed with it.
+
+**Not done.** The red run timed out in the build queue. A testbed screen that answers 2.5 s after a tap (the audit's proof) was not built; nothing says the new words change what a model does.

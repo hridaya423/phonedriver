@@ -362,6 +362,10 @@ pub(super) fn unchanged(summary: &str) -> Value {
 #[test]
 fn only_a_tap_that_changed_nothing_is_told_it_may_have_missed() {
     let said = |summary: &str| show_action(&unchanged(summary), false).unwrap();
+    assert!(
+        said("tapped @e3 button \"Save\"")
+            .contains("the app may still be working (`wait` for what you expect)")
+    );
     assert!(said("tapped @e3 button \"Save\"").contains("the tap may have missed"));
     assert!(said("long-pressed 600 ms @e3 button \"Save\"").contains("the tap may have missed"));
     for other in [

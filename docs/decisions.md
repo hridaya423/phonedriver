@@ -12096,3 +12096,15 @@ In the first sitting the tap after the cancelled shell took 8.3 s; its trace put
 **Costs.** `no_tap` is read from the tree: a label that takes a tap through a gesture the app does not report is told it takes none; the words say what the tree reports, and 0 such cases were seen in 27 runs (nor any of the tap on text). The `setting open` line is about 110 characters in one refusal. No device run.
 
 **Reopen if.** A tap on text the tree reports as dead works anyway on a device.
+
+## D1257. The no-change hint names a slow app as a reading (2026-12-06, amends D1189)
+
+**Problem.** A tap whose answer comes after the settle's watch (1.0 to 1.5 s) is answered `no change after Nms`, and the change shows in the next call's diff as if that call had made it. The one seen case: `launch` of Google Photos answered `No Photos`, the picture arrived two calls later, and the model ran 6 `shell` calls over 3 runs to find out why (audit L6-5, one observation).
+
+**Choice.** Wording only, and the settle constants (D288) stay. The generic hint of a tap that changed nothing reads `nothing changed; the tap may have missed, the app may still be working (`wait` for what you expect), or it changed only what the element list does not show (a web checkbox): ...`. It sits in the list D1196 to D1198 left as it was; no reason or order changed. The site's settle figure quotes the same hint and says the same.
+
+**Measured.** 38 characters added to a hint that follows a dead tap. `commands::tests::only_a_tap_that_changed_nothing_is_told_it_may_have_missed` and the `for_mcp` cases of `mcp::hints` hold both forms; `phonedriver` lib 490 passed on win-pc.
+
+**Costs.** The hint now says `wait` after every dead tap, also one on a button that does nothing. A bigger fix (a `since your last call` marker on a diff whose first change predates the action) needs a time per tree read and is not built. Whether a model that reads the line waits instead of taking a `shell` detour was not run: it needs an agent run.
+
+**Reopen if.** A run shows `wait` called after a dead tap that no wait would have helped, more than once in ten.

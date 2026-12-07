@@ -35,6 +35,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **A wrong-type argument is refused with its name** (D1254): `` `target` has the wrong type or value, expected a string `` where the reply said `a field has ...`. The value is still never quoted.
 - **A tool no longer sends the annotations that equal the protocol's defaults** (D1255): `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false` and `openWorldHint: true` are what a client assumes, so 1,199 characters leave `tools/list` (about 490 tokens a request on a client that forwards annotations).
 - **Three dead ends name the next call** (D1256): `find` with a pattern says it matches words and `A|B`; the refusal of `setting open` for a screen that shows an app names `shell` with `am start -a android.settings.APPLICATION_DETAILS_SETTINGS`; a tap on text with nothing under it that takes a tap says `no change: @e5 is text and takes no tap`.
+- **A tap that changed nothing says the app may still be working** (D1257): `nothing changed; the tap may have missed, the app may still be working (`wait` for what you expect), or it changed only what the element list does not show (a web checkbox)`.
 
 ## 0.2.0
 
