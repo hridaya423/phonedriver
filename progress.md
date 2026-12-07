@@ -10861,3 +10861,9 @@ From T7 and T9. T7 did not reproduce: D1191 had already cut the second copy of `
 Left over from `safety` (U9). `files_mcp::` failed first on the mini (`The human declined; nothing was tapped.` for `copy cat.png to the phone's Pictures folder`), then `--test all -- files_mcp:: guard:: mcp::` `253 passed; 0 failed`, `--lib mcp::` `33 passed`, `guard_property::` `17 passed; 0 failed`.
 
 **Not done.** No device run: a files question is asked on a person's phone only. The `nothing was done` arm (a retry whose question the server dropped) has no test of its own.
+
+## 2026-12-07: a hung break of a verification skill is stopped (D1292, branch v021/tidy)
+
+`.claude/skills/limit.py`, used by both `breaks.py`. `python3 .claude/skills/test_limit.py`: `Ran 3 tests ... OK` (red before: `No module named 'limit'`). Mini: `breaks.py B8-opt-in-categories-ignored` `EXIT 101`, eight `FAILED`; with `BREAK_LIMIT_S=8`, `HUNG: stopped after 8 s`, exit 1, no process of the tree left, `guard.rs` md5 unchanged.
+
+**Not done.** The whole break sets (many builds), B4 and B13 among them. The Windows arm (`taskkill /T /PID`) was not run.

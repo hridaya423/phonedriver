@@ -12352,3 +12352,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** The match is on the first words of the label (`copy `, the listing's constant), built in `actor/ops.rs`; a new file question needs its own arm, or it reads as a tap.
 
 **Reopen if.** A third kind of file question is added.
+
+## D1292. A break of a verification skill has a time limit (2026-12-07)
+
+**Problem.** On 7 December two breaks of `verify-approval-guard` (B4, B13) failed two tests and then hung on a third; their processes were found and stopped by hand.
+
+**Choice.** `.claude/skills/limit.py` runs the check in a process group of its own and, after 30 minutes (`BREAK_LIMIT_S`), stops that group (on Windows `taskkill /T` on the PID it started): never by name. The build is done before the clock starts. A stopped run counts as caught only if a test had already printed `FAILED`; otherwise it prints `HUNG` and `breaks.py` exits 1. Both skills use it.
+
+**Measured.** `python3 .claude/skills/test_limit.py` (a made-up command that prints, starts a child and sleeps): the child is gone after the limit, a printed failure is caught, none is `HUNG`; it failed first with `No module named 'limit'`. On the mini, `breaks.py B8-opt-in-categories-ignored` ends `EXIT 101` with eight tests `FAILED`, and with `BREAK_LIMIT_S=8` it ends `HUNG`, exit 1, nothing of the tree left running, `guard.rs` byte for byte as before. The unbroken check takes 77 s there.
+
+**Costs.** A machine so loaded that the check takes over 30 minutes would read as hung. B4 and B13 were not run again here.
+
+**Reopen if.** A run says `HUNG` on a machine where the unbroken check also takes that long.

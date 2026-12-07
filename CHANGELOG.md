@@ -57,6 +57,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **A "Remove phonedriver" section in the reference** (D1251): where `init` and `start` wrote, where the launcher keeps downloaded binaries, what stays on a phone, and the command that removes each. `CONTRIBUTING.md` says that a build without the NDK has no Compose reader.
 - **The tool list says what `source`, `keep` and `checkpoint` do** (D1290): `snapshot`'s `source` had no words, `launch`'s `keep` said `For the session.` and `checkpoint` opened with a parameter. The list is the same size.
 - **A declined file copy no longer says nothing was tapped** (D1291): the refusal says `nothing was copied` or `nothing was listed`.
+- **A verification skill's break that hangs is stopped** (D1292): after 30 minutes the test run's own processes are stopped, and a break counts as caught only if a test had already failed.
 
 ## 0.2.0
 

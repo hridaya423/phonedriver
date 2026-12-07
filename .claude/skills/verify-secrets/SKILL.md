@@ -66,7 +66,7 @@ A **modelling error** is when the fake phone did something no phone can. The two
 
 If `every_kind_of_step_works_on_the_fake_phone` fails, fix the harness first: the other results mean nothing until it passes.
 
-To see the check fail on purpose: `python3 .claude/skills/verify-secrets/breaks.py <name>` applies one break to the product code, runs the check, writes the file back as it was, and saves the output under `target/verify-secrets/`. Run it with no argument for the names.
+To see the check fail on purpose: `python3 .claude/skills/verify-secrets/breaks.py <name>` applies one break to the product code, runs the check, writes the file back as it was, and saves the output under `target/verify-secrets/`. Run it with no argument for the names. A run still going after 30 minutes (`BREAK_LIMIT_S`, `.claude/skills/limit.py`) is stopped: the break counts as caught only if a test had already printed `FAILED`, else it says `HUNG` and exits 1.
 
 The script writes the file back with a new modification time, which is what makes cargo build it again. If you then copy the tree to another machine with `rsync -a` (or anything that sets times back), cargo there keeps the broken build and the check fails on correct code: `touch` the file on that machine.
 

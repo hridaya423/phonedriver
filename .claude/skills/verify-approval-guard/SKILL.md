@@ -57,7 +57,7 @@ A **modelling error** is when the code did what the product intends and the orac
 
 A failure that mentions "finished without asking" or "asked, but the promise says no hold" means the question flow itself is off (or the Discover handshake was lost); fix the harness first.
 
-To see the check fail on purpose: `python3 .claude/skills/verify-approval-guard/breaks.py <name>` applies one break to the product code, runs the check, writes the file back byte for byte as it was (its line endings and uncommitted edits too), and saves the output under `target/verify-approval-guard/`. Run it with no argument for the names:
+To see the check fail on purpose: `python3 .claude/skills/verify-approval-guard/breaks.py <name>` applies one break to the product code, runs the check, writes the file back byte for byte as it was (its line endings and uncommitted edits too), and saves the output under `target/verify-approval-guard/`. Run it with no argument for the names: A run still going after 30 minutes (`BREAK_LIMIT_S`, `.claude/skills/limit.py`) is stopped: the break counts as caught only if a test had already printed `FAILED`, else it says `HUNG` and exits 1.
 
 | Break | Caught by |
 |---|---|
