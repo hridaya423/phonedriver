@@ -10879,3 +10879,11 @@ From X3 and X9. `node --test packaging/test/plugin.test.js`: red on the new case
 From X8. `node --test packaging/npm/test/launcher.test.js`: `a start removes the cached versions older than the newest two` failed first; then `pass 11, fail 0`. A scratch cache of four versions after one start holds two; the Python SDK's `cached_binary` finds the newest; `pytest tests/test_launcher.py` `8 passed`.
 
 **Not done.** Not run on Windows (the tests that start a fake release are POSIX only). The TypeScript SDK's launcher tests were not run (no change to it).
+
+## 2026-12-07: `init --remove` (D1295, branch v021/tidy)
+
+From X8. `cargo test --locked -p phonedriver --test all -- init::` on the mini: the four `init_remove_*` tests failed first (`unexpected argument '--remove'`), then `32 passed; 0 failed`. `--lib every_shown_verb` failed with `1 not in docs/reference.md: init --remove`, then passed. Real runs with every config location in a scratch folder: `claude` on the mini and `codex` 0.172.0 on the MacBook, add then remove then nothing to remove; the machines' own configs unchanged.
+
+**Found, not fixed.** `init` itself replaces a symlinked config file with a regular one (the linked file keeps its old text) and writes it 0644 where it was 0600: reproduced with a scratch `~/.cursor/mcp.json`.
+
+**Not done.** Not run on Windows. No Gemini CLI or VS Code was started to read the edited files.

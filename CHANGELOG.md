@@ -60,6 +60,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 - **A verification skill's break that hangs is stopped** (D1292): after 30 minutes the test run's own processes are stopped, and a break counts as caught only if a test had already failed.
 - **The plugin README says to run `doctor` once, and the Python SDK says how to give each test worker its own device** (D1293): a plugin-only install otherwise downloads the binary while the agent waits for the server.
 - **`npx phonedriver` deletes old downloads** (D1294): each start keeps the newest two cached versions and the one it runs, where every release left about 40 MB behind.
+- **`phonedriver init --remove` takes phonedriver out of your agents** (D1295): the server entry in each, and the skill `--skill` wrote. It prints each thing it removed, cuts only its own entry out of a JSON file, and leaves and names anything it did not write. `--dry-run` shows it first.
 
 ## 0.2.0
 

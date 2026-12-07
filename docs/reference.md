@@ -2168,7 +2168,18 @@ On a Simulator, macOS can write a crash report well after the app is gone (24 s 
 
 ## Remove phonedriver
 
-`init` and `start` write the server entry into each agent they find, and nothing else outside the phonedriver home. Remove each one that applies:
+`init` and `start` write the server entry into each agent they find, and nothing else outside the phonedriver home. `init --remove` takes it out again, one line for each agent (`--dry-run` shows what it would do):
+
+```
+$ npx -y phonedriver init --remove
+Claude Code  removed the server, for every project
+Codex        nothing to remove
+Cursor       removed `phonedriver` from /Users/you/.cursor/mcp.json · removed the skill at /Users/you/.agents/skills/phonedriver/SKILL.md
+VS Code      not found
+Gemini CLI   nothing to remove
+```
+
+It removes only what `init` could have written: a `phonedriver` entry that runs `phonedriver mcp` or `npx -y phonedriver mcp` (with any `env` you added to it), and a `SKILL.md` whose text is this version's. Another command under that name, a skill with other text or behind a link, and a file that is not plain JSON are left, and the line says so. In a JSON file only that entry is cut out: the other bytes, the permissions and a symlink stay, and an empty `mcpServers` or `servers` object may remain. It does not remove a plugin, the daemon's folder, the cached downloads or anything on a device. By hand, or for a skill of an older version:
 
 | Where | What is there | Remove it with |
 |---|---|---|

@@ -14,6 +14,11 @@ if [ "$1" = plugin ]; then
   exit 0
 fi
 echo "$@" >> "$HOME/claude.log"
+if [ "$2" = remove ]; then
+  /bin/rm -f "$HOME/claude.has"
+  echo '{}' > "$HOME/.claude.json"
+  exit 0
+fi
 if [ -e "$HOME/claude.has" ]; then
   echo "MCP server phonedriver already exists in user config"
   exit 1
@@ -24,8 +29,15 @@ echo "Added stdio MCP server phonedriver"
 
 const FAKE_CODEX: &str = r#"#!/bin/sh
 echo "$@" >> "$HOME/codex.log"
+if [ "$2" = remove ]; then
+  /bin/rm -f "$HOME/codex.has"
+  exit 0
+fi
 if [ "$2" = get ]; then
-  [ -e "$HOME/codex.has" ] && exit 0
+  if [ -e "$HOME/codex.has" ]; then
+    if read -r entry < "$HOME/codex.json"; then echo "$entry"; fi
+    exit 0
+  fi
   echo "Error: No MCP server named 'phonedriver' found." >&2
   exit 1
 fi
@@ -626,4 +638,228 @@ fn init_skill_writes_no_second_copy_of_the_skill_beside_the_plugin() {
         2,
         "{out}"
     );
+}
+
+const OURS: &str = r#"{"command": "npx", "args": ["-y", "phonedriver", "mcp"]}"#;
+
+fn registered(m: &Machine) {
+    fs::write(
+        m.path(".claude.json"),
+        format!(r#"{{"mcpServers": {{"phonedriver": {OURS}}}}}"#),
+    )
+    .unwrap();
+    fs::write(
+        m.path("codex.json"),
+        format!(r#"{{"name": "phonedriver", "transport": {OURS}}}"#) + "\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn init_remove_undoes_what_init_wrote_and_says_each_thing() {
+    let m = Machine::new().with_every_agent();
+    crate::scratch::with_vs_code(m.0.path());
+    m.out(&["--register-only", "--skill"]);
+    registered(&m);
+    let out = m.out(&["--remove"]);
+    let log = |name: &str| fs::read_to_string(m.path(name)).unwrap();
+    assert!(
+        log("claude.log").ends_with("mcp remove --scope user phonedriver\n"),
+        "{}",
+        log("claude.log")
+    );
+    assert!(
+        log("codex.log").ends_with("mcp get phonedriver --json\nmcp remove phonedriver\n"),
+        "{}",
+        log("codex.log")
+    );
+    assert_eq!(
+        json(&m.path(".cursor/mcp.json")),
+        serde_json::json!({"mcpServers": {}})
+    );
+    let gemini = json(&m.path(".gemini/settings.json"));
+    assert_eq!(gemini["theme"], "dark");
+    assert_eq!(
+        gemini["mcpServers"],
+        serde_json::json!({"other": {"command": "x", "args": []}})
+    );
+    for folder in [".claude/skills", ".agents/skills", ".copilot/skills"] {
+        assert!(
+            !m.path(folder).join("phonedriver").exists(),
+            "{folder}:\n{out}"
+        );
+        assert!(m.path(folder).is_dir(), "{folder}");
+    }
+    for line in [
+        "Claude Code  removed the server, for every project",
+        "Codex        removed the server",
+        "Cursor       removed `phonedriver` from ",
+        "VS Code      removed `phonedriver` from ",
+        "Gemini CLI   removed `phonedriver` from ",
+        "· removed the skill at ",
+        "stays; `phonedriver daemon stop`, then delete it",
+    ] {
+        assert!(out.contains(line), "no {line:?} in:\n{out}");
+    }
+    assert!(
+        !out.contains("adb"),
+        "no doctor checks after a removal:\n{out}"
+    );
+    let again = m.out(&["--remove"]);
+    for agent in [
+        "Claude Code",
+        "Codex      ",
+        "Cursor     ",
+        "VS Code    ",
+        "Gemini CLI ",
+    ] {
+        let line = again
+            .lines()
+            .find(|l| l.starts_with(agent.trim_end()))
+            .unwrap();
+        assert!(line.ends_with("nothing to remove"), "{again}");
+    }
+}
+
+#[test]
+fn init_remove_takes_out_its_entry_and_keeps_every_other_byte() {
+    let m = Machine::new();
+    crate::scratch::with_vs_code(m.0.path());
+    let code = ["config/Code/User", "Library/Application Support/Code/User"]
+        .map(|d| m.path(d).join("mcp.json"));
+    let cursor = m.path(".cursor/mcp.json");
+    let kept = m.path("dotfiles-settings.json");
+    fs::create_dir(m.path(".cursor")).unwrap();
+    fs::create_dir(m.path(".gemini")).unwrap();
+    fs::write(
+        &cursor,
+        "{\n\t\"z\": 1.50,\n\t\"mcpServers\": {\n\t\t\"b\": {\"command\":\"b\"},\n\t\t\"phonedriver\": {\n\t\t\t\"command\": \"/opt/x/phonedriver\",\n\t\t\t\"args\": [\"mcp\"],\n\t\t\t\"env\": {\"PHONEDRIVER_DEVICE\": \"a\"}\n\t\t},\n\t\t\"a\": {}\n\t}\n}",
+    )
+    .unwrap();
+    fs::set_permissions(&cursor, fs::Permissions::from_mode(0o600)).unwrap();
+    for file in &code {
+        fs::write(file, "{\"servers\":{\"a\":{},  \"phonedriver\": {\"type\":\"stdio\",\"command\":\"cmd\",\"args\":[\"/c\",\"npx\",\"-y\",\"phonedriver@0.2.0\",\"mcp\"]}},\"inputs\":[]}\n").unwrap();
+    }
+    fs::write(
+        &kept,
+        format!("{{\"mcpServers\": {{ \"phonedriver\": {OURS} }}, \"theme\": \"d\"}}\n"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&kept, m.path(".gemini/settings.json")).unwrap();
+    let out = m
+        .init(&["--remove"])
+        .env("PHONEDRIVER_SCRATCH_ROOT", "/")
+        .assert()
+        .success();
+    let out = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    assert_eq!(
+        fs::read_to_string(&cursor).unwrap(),
+        "{\n\t\"z\": 1.50,\n\t\"mcpServers\": {\n\t\t\"b\": {\"command\":\"b\"},\n\t\t\"a\": {}\n\t}\n}",
+        "{out}"
+    );
+    assert_eq!(
+        fs::metadata(&cursor).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let code = if cfg!(target_os = "macos") {
+        &code[1]
+    } else {
+        &code[0]
+    };
+    assert_eq!(
+        fs::read_to_string(code).unwrap(),
+        "{\"servers\":{\"a\":{}},\"inputs\":[]}\n",
+        "{out}"
+    );
+    assert_eq!(
+        fs::read_to_string(&kept).unwrap(),
+        "{\"mcpServers\": {}, \"theme\": \"d\"}\n",
+        "{out}"
+    );
+    assert!(
+        fs::symlink_metadata(m.path(".gemini/settings.json"))
+            .unwrap()
+            .is_symlink(),
+        "{out}"
+    );
+}
+
+#[test]
+fn init_remove_leaves_what_init_did_not_write() {
+    let m = Machine::new().with_every_agent();
+    crate::scratch::with_vs_code(m.0.path());
+    fs::write(m.path("claude.has"), "").unwrap();
+    fs::write(
+        m.path(".claude.json"),
+        r#"{"mcpServers": {"phonedriver": {"command": "my-wrapper", "args": ["mcp"]}}}"#,
+    )
+    .unwrap();
+    let cursor = r#"{"mcpServers": {"phonedriver": {"command": "phonedriver", "args": ["mcp", "--device", "x"]}}}"#;
+    fs::write(m.path(".cursor/mcp.json"), cursor).unwrap();
+    let commented = "// mine\n{\"mcpServers\": {\"phonedriver\": {}}}\n";
+    fs::write(m.path(".gemini/settings.json"), commented).unwrap();
+    let mine = m.path(".claude/skills/phonedriver");
+    fs::create_dir_all(&mine).unwrap();
+    fs::write(mine.join("SKILL.md"), "my own words").unwrap();
+    let elsewhere = m.path("repo");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::write(elsewhere.join("SKILL.md"), skill()).unwrap();
+    fs::create_dir_all(m.path(".agents/skills")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, m.path(".agents/skills/phonedriver")).unwrap();
+    let out = m.out(&["--remove"]);
+    assert!(!m.path("claude.log").exists(), "{out}");
+    assert_eq!(
+        fs::read_to_string(m.path(".cursor/mcp.json")).unwrap(),
+        cursor
+    );
+    assert_eq!(
+        fs::read_to_string(m.path(".gemini/settings.json")).unwrap(),
+        commented
+    );
+    assert_eq!(
+        fs::read_to_string(mine.join("SKILL.md")).unwrap(),
+        "my own words"
+    );
+    assert!(elsewhere.join("SKILL.md").exists(), "{out}");
+    for line in [
+        "Claude Code  not changed: its `phonedriver` server runs `my-wrapper`",
+        "Cursor       not changed: its `phonedriver` server runs `phonedriver`",
+        "is not plain JSON; delete the `phonedriver` entry by hand",
+        "skill left: ",
+        "is not this version's",
+        "is a link",
+        "VS Code      nothing to remove",
+    ] {
+        assert!(out.contains(line), "no {line:?} in:\n{out}");
+    }
+}
+
+#[test]
+fn init_remove_with_a_dry_run_changes_nothing_and_runs_no_removal() {
+    let m = Machine::new().with_every_agent();
+    m.out(&["--register-only", "--skill"]);
+    registered(&m);
+    let before = fs::read_to_string(m.path(".cursor/mcp.json")).unwrap();
+    let claude = fs::read_to_string(m.path("claude.log")).unwrap();
+    let out = m.out(&["--remove", "--dry-run"]);
+    assert_eq!(
+        fs::read_to_string(m.path(".cursor/mcp.json")).unwrap(),
+        before
+    );
+    assert_eq!(fs::read_to_string(m.path("claude.log")).unwrap(), claude);
+    assert!(
+        !fs::read_to_string(m.path("codex.log"))
+            .unwrap()
+            .contains("remove")
+    );
+    assert!(m.path(".claude/skills/phonedriver/SKILL.md").exists());
+    for line in [
+        "would run: claude mcp remove --scope user phonedriver",
+        "would run: codex mcp remove phonedriver",
+        "would remove `phonedriver` from ",
+        "would remove the skill at ",
+    ] {
+        assert!(out.contains(line), "no {line:?} in:\n{out}");
+    }
+    m.init(&["--remove", "--skill"]).assert().failure();
 }

@@ -174,8 +174,14 @@ pub fn run(cli: Cli) -> ExitCode {
         }
         Verb::Init(InitVerb {
             dry_run,
+            remove: true,
+            ..
+        }) => crate::init::remove(&socket::home(), dry_run),
+        Verb::Init(InitVerb {
+            dry_run,
             register_only,
             skill,
+            remove: false,
         }) => crate::init::run(
             &socket::home(),
             cli.device.as_deref(),

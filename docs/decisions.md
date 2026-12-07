@@ -12388,3 +12388,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** With three or more versions in use at once (a plugin pinned to an old release beside newer ones), a newer start deletes the old one and its next start downloads it again, inside the MCP handshake. Not run on Windows.
 
 **Reopen if.** Anyone reports a download that comes back at every start.
+
+## D1295. `init --remove` cuts out what `init` wrote and leaves everything else (2026-12-07, amends D1251)
+
+**Problem.** `init` and `start` write the server into up to five agents and, with `--skill`, three skill folders; taking them out was six places by hand (X8).
+
+**Choice.** `init --remove` (with `--dry-run`) goes through the agents as `init` does and prints one line each. Claude Code and Codex are asked with their own `mcp remove`. Cursor, VS Code and Gemini CLI have only the `phonedriver` member cut out of the JSON text, never a re-serialized file, and the result is parsed and compared with the original minus that entry before it is written; permissions and a symlink are kept. Only an entry that runs `phonedriver mcp` (by name or path) or `npx -y phonedriver[@v] mcp` (through `cmd /c` too) is ours; an `env` a person added goes with it. A `SKILL.md` is removed only when its text is this binary's and neither it nor its folder is a link. Whatever is left is named with the reason. `--skill` and `--register-only` are refused beside it. The daemon's folder, the plugin, the launcher's cache and the files on a device stay.
+
+**Measured.** Four tests in `tests/init.rs` failed first (`unexpected argument '--remove'`) and pass; they cover the entry first, last and alone in its object, byte for byte. On the Mac mini with a scratch `HOME` and the real `claude`: `init --register-only --skill`, then `--remove` removed all four agents' entries and three skills, a second run found nothing, and the mini's own configs held the same `phonedriver` counts before and after. With the real `codex` 0.172.0 (`CODEX_HOME` at a scratch folder): added, removed, nothing left.
+
+**Costs.** A skill written by an older version is left, to be deleted by hand: its text cannot be told from one a person edited. An emptied `mcpServers` object stays. The tests are Unix only, like the rest of `init`'s; not run on Windows.
+
+**Reopen if.** An agent changes how `mcp get --json` names its command, or where it keeps user servers.

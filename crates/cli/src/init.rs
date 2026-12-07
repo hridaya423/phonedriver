@@ -7,11 +7,14 @@
 //!
 //! With `--skill` each agent found also gets `SKILL.md` in the folder it reads a person's own skills from
 //! (decision D137). Plain `init` writes none: beside the MCP server the skill cost tokens and saved no turn (D136).
+//! `--remove` takes both out again (decision D1295).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use serde_json::{Value, json};
+
+mod remove;
 
 const NAME: &str = "phonedriver";
 
@@ -91,6 +94,11 @@ impl Server {
             json!(self.command)
         )
     }
+}
+
+/// `init --remove`.
+pub fn remove(home: &Path, dry_run: bool) -> ExitCode {
+    remove::run(home, dry_run)
 }
 
 pub(crate) fn on_path(program: &str) -> Option<PathBuf> {
@@ -282,6 +290,13 @@ fn claude(server: &Server, dry_run: bool) -> Outcome {
     }
 }
 
+fn codex_home() -> PathBuf {
+    std::env::var_os("CODEX_HOME").map_or_else(
+        || std::env::home_dir().unwrap_or_default().join(".codex"),
+        PathBuf::from,
+    )
+}
+
 fn codex(server: &Server, dry_run: bool) -> Outcome {
     let Some(program) = on_path("codex") else {
         return Outcome::NotFound;
@@ -291,11 +306,7 @@ fn codex(server: &Server, dry_run: bool) -> Outcome {
     if dry_run {
         return Outcome::Did(format!("would run: codex {}", args.join(" ")));
     }
-    let codex_home = std::env::var_os("CODEX_HOME").map_or_else(
-        || std::env::home_dir().unwrap_or_default().join(".codex"),
-        PathBuf::from,
-    );
-    if let Some(why) = outside_scratch(&codex_home) {
+    if let Some(why) = outside_scratch(&codex_home()) {
         return Outcome::Failed(why);
     }
     let has = Command::new(&program).args(["mcp", "get", NAME]).output();
