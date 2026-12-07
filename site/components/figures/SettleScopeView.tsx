@@ -29,7 +29,7 @@ const NAMES: Record<Case, string> = { caret: "a blinking caret", toggle: "a Mate
 const TAP: Record<Case, [number, number]> = { caret: [24, 104], toggle: [76, 61], spinner: [45, 62], page: [70, 61] };
 
 const CMD: Record<Case, string> = { caret: "@e2", toggle: "@e4", spinner: "@e3", page: "@e5" };
-const NOTHING = "hint: nothing changed; the tap may have missed, or changed only what the element list does not show (a web checkbox): `phonedriver screenshot` shows the picture";
+const NOTHING = "hint: nothing changed; the tap may have missed, the app may still be working (`wait` for what you expect), or it changed only what the element list does not show (a web checkbox): `phonedriver screenshot` shows the picture";
 
 type Props = { first: number; sig: number; expect: number; quiet: number };
 

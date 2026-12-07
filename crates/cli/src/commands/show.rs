@@ -751,7 +751,7 @@ pub(crate) fn show_action(result: &Value, json: bool) -> Result<String, Failure>
     } else if r.settled && !r.changed && !r.animating.is_empty() {
         out.push_str("\nhint: nothing changed outside what keeps moving, and a change inside it is not watched: `phonedriver screenshot` shows the picture");
     } else if r.settled && !r.changed && net.is_empty() && taps(&r.summary) {
-        out.push_str("\nhint: nothing changed; the tap may have missed, or changed only what the element list does not show (a web checkbox): `phonedriver screenshot` shows the picture");
+        out.push_str("\nhint: nothing changed; the tap may have missed, the app may still be working (`wait` for what you expect), or it changed only what the element list does not show (a web checkbox): `phonedriver screenshot` shows the picture");
     } else if r.settled
         && !r.changed
         && net.is_empty()

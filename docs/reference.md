@@ -1373,6 +1373,8 @@ ok tapped at 180,330 · no change: covered by @e11 "Cookie notice", which took t
 $ phonedriver tap @e1
 ok tapped @e1 "Hide Navigation Drawer" · no change: covered by a panel that holds @e10 "Google Photos", which took the tap
 hint: `phonedriver press back` usually closes it, or tap what it holds
+$ phonedriver tap @e5
+ok tapped @e5 "Total: 3" · no change: @e5 is text and takes no tap
 $ phonedriver tap "Canvas"
 ok tapped @e14 "Canvas" · no text change, pixels changed in @e14 (3,136 pt²)
 hint: `phonedriver screenshot --unexplained` crops what the snapshot has no text for, `phonedriver screenshot --within @e14` that element

@@ -10755,3 +10755,59 @@ From X8 and X12, docs only. Every claim was read in the code: the five agents' e
 **Final run (win-pc, tree synced at the commit):** `cargo clippy --locked --workspace --all-targets -- -D warnings` finished with no warning; `cargo test --locked --no-fail-fast -p phonedriver`: lib 494 passed, `all` 1796 passed, 68 ignored, 0 failed; `cargo fmt --all --check` on the MacBook clean.
 
 **Not done.** `init --remove` and a launcher prune. The SDK check (`generate.mjs --check`) was not run: no tool argument or reply field changed. `verify-approval-guard` and `verify-secrets` were not run: nothing they cover was touched (the live event's `reason` holds a socket path or a version, never typed text).
+
+## 2026-12-06: a wrong-type argument names the argument (D1254, branch v021/wording)
+
+From L6-6. Held: on `v0.2.1`, `snapshot {"find": 5}` answered `the arguments do not fit the tool: a field has the wrong type or value, expected a string`. Test `mcp::an_argument_of_the_wrong_type_is_refused_with_its_name` (six tools, one in a `batch` step) failed first, then `cargo test --locked -p phonedriver --test all -- mcp::an_argument` on win-pc: `2 passed; 0 failed`.
+
+**Not done.** The guarded path (`call_guarded`, protocol 2026-07-28) shares the helper but has no test of its own; the live run was not needed (a reply wording).
+
+## 2026-12-06: annotations that equal the protocol's defaults are not sent (D1255, branch v021/wording)
+
+From T2. The new test (`mcp::an_annotation_equal_to_the_protocol_default_is_not_sent_and_none_changes_meaning`, a table of each tool's four effective values) and the budget test of `tools/list` as sent, lowered to 8,790 (the list measures 8,776), pass on win-pc with the rest of `mcp::` (`605 passed; 0 failed`, with `setting::` and `daemon::`). 1,199 characters leave the list (counted from the blocks: the audit's figure).
+
+**Not done.** The red run of this task timed out in the build queue (the run was stopped at 30 minutes), so the failing side is the test's own `assert_ne!` against the old blocks, not a quoted line. A session of Claude Code was not run to see that it asks permission for the same tools. `generate.mjs --check` was not run: no tool's arguments changed.
+
+## 2026-12-06: `find` patterns, `setting open` and a tap on text say what to do (D1256, branch v021/wording)
+
+From L6-9 and R5. The `then` item of R5 is gone: D1192 already puts `Use what the screen above shows.` under a failed step that shows the screen (`reply_tests.rs`). The other three held, by reading the code and the strings: `no_match("@e4[3-8]")` gave the scroll hint, the `setting open` refusal ended at `must be told`, and a dead tap on text got `the tap may have missed`. Tests written first (assertions on the new strings, the new `no_tap` reason with a control); green on win-pc: `cargo test --locked -p phonedriver-core --lib -- nochange` `9 passed; 0 failed`, `-p phonedriver --lib` `490 passed; 0 failed`, `--test all -- setting:: mcp:: daemon::` `605 passed; 0 failed`.
+
+**Not done.** The red run of this task timed out in the build queue (stopped at 30 minutes), so no failing line is quoted. No device run: `no_tap` is proven on the fixture's tree only, and the wire shape `{"reason": "no_tap", "ref": ...}` is in `docs/protocol.md`; `packaging/sdk/generate.mjs --check` was not run (no tool argument changed).
+
+## 2026-12-06: the no-change hint says the app may still be working (D1257, branch v021/wording)
+
+From L6-5, the wording part only. The hint in `show.rs` read `the tap may have missed, or changed only what the element list does not show`; it now has the third reading and `wait`. Test strings changed first in `commands/tests.rs` and `mcp/hints.rs`; `cargo test --locked -p phonedriver --lib` on win-pc: `490 passed; 0 failed`. The site's `SettleScopeView.tsx` quotes the hint and is changed with it.
+
+**Not done.** The red run timed out in the build queue. A testbed screen that answers 2.5 s after a tap (the audit's proof) was not built; nothing says the new words change what a model does.
+
+## 2026-12-06: a running recording keeps its lease, and a stopped daemon ends it (D1258, branch v021/wording)
+
+From L9. Held by the code: `actor.rs` filtered the expiry on `teaching` only. Tests written first (`daemon::an_idle_lease_does_not_end_a_recording_in_progress`, `daemon::a_daemon_that_is_told_to_stop_ends_the_recording_it_holds`); green on win-pc with the rest of `daemon::` (`605 passed; 0 failed` over `setting::`, `mcp::`, `daemon::`).
+
+**Not done.** The red run timed out in the build queue. The file's index after `daemon stop` was proven with the fake device (`RecordStop` seen), not with a real file on an emulator; `record.rs` is unchanged. No live run.
+
+## 2026-12-06: a running daemon prunes every six hours and removes the folders it empties (D1259, branch v021/wording)
+
+From L8. Held by the code (`daemon/mod.rs` pruned once, in `start`; `trace.rs` removed files only). Test written first (it did not compile without `prune_every`, so its red is a build error, not a quoted assertion); green on win-pc with the rest of `daemon::` (`605 passed; 0 failed`).
+
+**Not done.** The release of each device's `why` ring and of idle actors (the other half of L8). The Unix side (the symlink test) was not run on the mini.
+
+## 2026-12-06: MCP `launch` and `source` not built (D1260, branch v021/wording)
+
+From V6, last part. Not reproduced as a gap: `phonedriver launch --source` is refused in this release (`device.rs` `launch_sourced`, `COMPOSE_LINES` off), so the MCP `launch` has nothing to reach. No code, no test; the reasoning is in D1260.
+
+## 2026-12-06: a recording keeps an agent's lease only while the agent is connected (D1258 rewritten, branch v021/wording)
+
+From the orchestrator's review. A recording nobody stops would hold the device for good if its agent died. Read first: when an MCP or SDK connection closes, `forget` sends `Call::Forget`, which releases the lease and ends the recording (`end_recording_for_release`), so a dead agent never leaves a recording behind; a lease of command lines has no connection to watch (each command is its own), so it is the one that needed a bound. Now the exemption holds for a lease that is not `terminal` only, and a lease that lapses with a recording running ends it through the same call first.
+
+Red, at the tip before the change (win-pc): `daemon::a_recording_a_command_line_started_ends_with_its_lease_on_the_ordinary_clock` failed (no `RecordStop` after 11 minutes). `daemon::a_recording_an_mcp_server_started_ends_the_moment_its_connection_closes` passed on the old code: the connection-close path already ended the recording, so it guards that path and proves nothing about the change. Green: `daemon::a_recording`, `an_idle_lease`, `a_daemon_that_is_told`, `a_lease_expires_after_ten_minutes_without_calls` `7 passed; 0 failed` with `setting::open_opens...`; whole run of `phonedriver` 1818 passed, 1 failed (the new test's own step order, a call by the first session after another had taken the device; fixed and rerun green), `phonedriver-core` 498 passed, clippy `-D warnings` clean on win-pc, `cargo fmt --all --check` clean. `PROPTEST_CASES=60 guard_property::` `17 passed; 0 failed; finished in 675.29s`.
+
+**Not done.** A connected MCP client that hangs holds the device and a growing file until it closes; the daemon cannot tell it from a person recording (D1258, Costs).
+
+## 2026-12-06: red runs of tasks 2 to 6 (branch v021/wording)
+
+The tests at the tip against the sources of `0b4bda2e` for the files tasks 2 to 4 changed (the source hunks of those commits reversed, tests kept), on win-pc:
+- **D1255.** `mcp::an_annotation_equal_to_the_protocol_default_is_not_sent_and_none_changes_meaning` failed: `apps sends a default: ToolAnnotations { title: Some("Apps"), read_only_hint: Some(false), destructive_hint: Some(true), ... }`; `mcp::the_tool_list_every_turn_re_reads_fits_a_budget...` failed: `tools/list as sent is 9931 characters` against 8,790. (The 9,931 and the 8,776 after it differ by the 1,155 characters of the defaults that the list carried.)
+- **D1256.** `commands::reply_tests::a_find_with_a_pattern_says_find_takes_words` failed (`left: "no match on this screen\nhint: `phonedriver scroll down --until \"@e4[3-8]\"` looks further down the list"`); `nochange::tests::a_tap_on_text_with_no_tap_action_under_it_is_said_to_take_none` failed (the reason was `None`). The control `text_inside_a_row_that_takes_a_tap_is_not_said_to_take_none` passes on the old code, as a control should. The assertion on the `setting open` refusal was not run red (a wrong test filter in that run); it asserts a string the old source does not contain, and passes after.
+- **D1257.** `commands::tests::only_a_tap_that_changed_nothing_is_told_it_may_have_missed` failed (the new hint words). The two `mcp::hints` cases pass on the old code: they map a literal string pair, so they prove the CLI-to-MCP rewrite of the new sentence, not the sentence the daemon prints.
+- **D1258, D1259.** Not run red: the tests for tasks 5 and 6 were written before the code; the prune test does not compile against the old code (no `prune_every`), which is red enough. Task 5's red is in the entry above.

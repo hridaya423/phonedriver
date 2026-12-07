@@ -12188,3 +12188,85 @@ In the first sitting the tap after the cancelled shell took 8.3 s; its trace put
 **Problem.** Nothing said what `init` and `start` leave on a machine or a phone, or where the npx launcher keeps downloaded binaries; a contributor's build without the NDK prints its note only to a build script's stderr, which cargo hides.
 
 **Choice.** `docs/reference.md` gets `Remove phonedriver`, written from the code: the five agents' entries (`init.rs`: Claude Code `claude mcp remove --scope user phonedriver`, Codex `codex mcp remove phonedriver`, and the Cursor, VS Code and Gemini CLI files), the skill folders written by `init --skill`, the phonedriver home and what `start` keeps in it, the launcher's cache folders per platform (`launcher.js` `cacheRoot`) which it never prunes, the Android files in `/data/local/tmp` and the iOS runner app. `CONTRIBUTING.md` says that a build without the NDK has no Compose reader. `init --remove` and a launcher prune stay unbuilt.
+
+## D1254. A wrong-type argument is refused with the argument's name (2026-12-06, amends D999)
+
+**Problem.** An argument of the wrong type was answered `a field has the wrong type or value, expected a string`, with no field: serde does not give one, and the value is left out on purpose (a secret may sit in it). `tap` with `target: {"x":10,"y":20}` made the model guess which of its arguments was meant (audit L6-6). Not seen in the 27 runs of 5 December.
+
+**Choice.** The server finds the argument itself: the first one whose JSON type the tool's schema does not allow and, when serde names a kind (`invalid type: map`), whose value is of that kind. The reply reads `` `target` has the wrong type or value, expected a string ``. It covers the tools rmcp routes, the guarded touch tools and the steps of a `batch` (`step 2: `target` has ...`). When no argument qualifies (a value of the right type but out of range, an enum), the old wording stays. No crate was added and the value is still never quoted.
+
+**Measured.** `mcp::an_argument_of_the_wrong_type_is_refused_with_its_name` failed on the tip of `v0.2.1` (`snapshot: the arguments do not fit the tool: a field has the wrong type or value, expected a string`) and passes for `snapshot`, `tap`, `swipe`, `set`, `shell` and a `batch` step.
+
+**Costs.** A call with two wrong arguments names the first in the call's order that fits both tests. The schema is read from the tool router on the error path only.
+
+**Reopen if.** A reply names the wrong argument.
+
+## D1255. A tool's annotation that equals the protocol's default is not sent (2026-12-06)
+
+**Problem.** Every tool carried all four hints: 1,199 of the 2,100 annotation characters were values the MCP specification already assumes when a hint is missing (`readOnlyHint: false` on 16 tools, `destructiveHint: true` on 10, `idempotentHint: false` on 12, `openWorldHint: true` on 17). A client that puts annotations in the model's prompt pays about 490 tokens a request for them (audit T2, estimated; Claude Code does not seem to, so 0 there).
+
+**Choice.** An annotation is left out when it equals the default: `readOnlyHint` false, `destructiveHint` true, `idempotentHint` false, `openWorldHint` true. A read-only tool keeps `readOnlyHint: true` and loses `openWorldHint: true`; the titles stay. What each tool means to a client that applies the defaults does not change: `mcp::an_annotation_equal_to_the_protocol_default_is_not_sent_and_none_changes_meaning` holds a table of the four effective values of each of the 21 tools, taken from the blocks as they stood, and checks them with the defaults applied. The test of the five read-only tools no longer needs `readOnlyHint: false` on the rest.
+
+**Measured.** 1,199 characters fewer in `tools/list` as sent; the budget of that test goes from 9,945 to 8,790 (the list measures 8,776).
+
+**Costs.** A client that treats a missing hint more strictly than the specification would see a different tool; none is known. Claude Code still asks permission for the same tools only if it applies the same defaults: not run in a session.
+
+**Reopen if.** A client asks permission for a read-only tool, or stops asking for one that changes the device.
+
+## D1256. Three small refusals and hints say the next call (2026-12-06, amends D1189, D1195)
+
+**Problem.** Three replies named no way on (audit L6-9). `find` with a pattern (`@e4[3-8]`) answered `no match on this screen` and a hint to scroll down until the pattern shows. `setting open` of a screen that shows one item (an app, a SIM) said it cannot be opened by key and named nothing else; 3 of 3 `wakelock-restrict` runs then found `am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:<id>` themselves. A tap on text with no tap action under it was told `the tap may have missed`. The fourth item of the brief, the `snapshot` hint under a failed `then` that already shows the screen, was fixed by D1192: `reply_tests` holds `Use what the screen above shows.`
+
+**Choice.** A `find` that holds `[`, `(` or `\` answers `` hint: `find` matches words and A|B, not patterns ``. The refusal of `setting open` ends with `` `shell` with `am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:<id>` opens an app's page ``. A dead tap whose target is text, with no element holding the tap's point that reports a tap, an edit or a long press, is a new reason, `no_tap` (`core::nochange`): `no change: @e5 is text and takes no tap`. A text inside a row that takes a tap is not one.
+
+**Measured.** One assertion each, on win-pc: `commands::reply_tests::a_find_with_a_pattern_says_find_takes_words`, `setting::` (the refusal), `nochange::tests::a_tap_on_text_with_no_tap_action_under_it_is_said_to_take_none` and the control `text_inside_a_row_that_takes_a_tap_is_not_said_to_take_none`; `phonedriver-core` `nochange` 9 passed, `phonedriver` lib 490 passed.
+
+**Costs.** `no_tap` is read from the tree: a label that takes a tap through a gesture the app does not report is told it takes none; the words say what the tree reports, and 0 such cases were seen in 27 runs (nor any of the tap on text). The `setting open` line is about 110 characters in one refusal. No device run.
+
+**Reopen if.** A tap on text the tree reports as dead works anyway on a device.
+
+## D1257. The no-change hint names a slow app as a reading (2026-12-06, amends D1189)
+
+**Problem.** A tap whose answer comes after the settle's watch (1.0 to 1.5 s) is answered `no change after Nms`, and the change shows in the next call's diff as if that call had made it. The one seen case: `launch` of Google Photos answered `No Photos`, the picture arrived two calls later, and the model ran 6 `shell` calls over 3 runs to find out why (audit L6-5, one observation).
+
+**Choice.** Wording only, and the settle constants (D288) stay. The generic hint of a tap that changed nothing reads `nothing changed; the tap may have missed, the app may still be working (`wait` for what you expect), or it changed only what the element list does not show (a web checkbox): ...`. It sits in the list D1196 to D1198 left as it was; no reason or order changed. The site's settle figure quotes the same hint and says the same.
+
+**Measured.** 38 characters added to a hint that follows a dead tap. `commands::tests::only_a_tap_that_changed_nothing_is_told_it_may_have_missed` and the `for_mcp` cases of `mcp::hints` hold both forms; `phonedriver` lib 490 passed on win-pc.
+
+**Costs.** The hint now says `wait` after every dead tap, also one on a button that does nothing. A bigger fix (a `since your last call` marker on a diff whose first change predates the action) needs a time per tree read and is not built. Whether a model that reads the line waits instead of taking a `shell` detour was not run: it needs an agent run.
+
+**Reopen if.** A run shows `wait` called after a dead tap that no wait would have helped, more than once in ten.
+
+## D1258. A recording keeps an agent's lease while the agent is connected, and a daemon that stops ends it (2026-12-06, amends D59, D523)
+
+**Problem.** The lease of an MCP server lapses after 600 s without a call, and the actor's expiry ignored a running recording (`actor.rs`): a person who records a long manual run while the agent is idle lost the lease, another session could take the device, and `record stop` came back with an error that still named the file (audit L9). A daemon told to stop (`daemon stop`, `shutdown`) left a running recording to the process's exit.
+
+**Choice.** The actor does not expire a lease while it holds a recording, as it does not while a person teaches (`teaching`), but only for a lease of an MCP server or an SDK client: the daemon knows that holder is still there, because the connection closing runs `forget`, which releases the lease and ends the recording through the release call (D523), the file gets its index and a later `record stop` answers with it. A lease of command lines (`terminal`: each command is its own connection, so nothing says the person is still there) expires on the ordinary clock, 600 s after its last call. When any lease lapses with a recording running, the daemon ends the recording first through the same call (`end_recording_for_release`), so the file is finished and not cut. `Held` carries `recording`, and the daemon's shutdown, which already ends every lane's profile, ends a running recording through that call too. A daemon that is killed still leaves a file without an index (D59).
+
+**Measured.** On win-pc: `daemon::an_idle_lease_does_not_end_a_recording_in_progress` (a connected holder idle 11 minutes: another session is told `device_busy` and `record stop` answers the file); `daemon::a_recording_a_command_line_started_ends_with_its_lease_on_the_ordinary_clock` (no `RecordStop` at 9 minutes, one at 11, then another session takes the device and the first `record stop` answers the file); `daemon::a_recording_an_mcp_server_started_ends_the_moment_its_connection_closes` (the fake device sees `RecordStop` after the connection is dropped, and another session takes the device); `daemon::a_daemon_that_is_told_to_stop_ends_the_recording_it_holds`.
+
+**Costs.** An MCP client that is connected but hung holds the device for as long as the connection stays open, with a recording growing at up to about 1 MB a second (8 Mbit/s cap): the daemon cannot tell a hung client from a person recording. `record stop`, `release` or the connection closing end it. A command line's recording ends at 600 s without a call from the same session, so a long recording started from a terminal needs a call (any) in between; that is the old behaviour, now finishing the file instead of cutting it.
+
+**Reopen if.** A device stays held with no one recording and no client connected, or a recording a person was making ends at 600 s.
+
+## D1259. A daemon that keeps running prunes old traces and temporary files every six hours (2026-12-06, amends D52)
+
+**Problem.** Traces older than 7 days and files in `tmp` older than 24 hours were removed only when the daemon started, and only files: the `tmp/android_*` folders of a MacBook had been empty since 16 November. An editor-held daemon that runs for weeks never pruned (audit L8).
+
+**Choice.** `accept` prunes again every six hours (`PRUNE_EVERY`); the same function runs at start. A folder that a pass leaves empty goes, and so does one that was empty and older than the limit; a folder made a moment ago is kept, and the folder pruned from (`tmp`, `traces`) stays. A symbolic link to a folder is still not followed. `Daemon::prune_every` sets the interval for a test.
+
+**Measured.** `daemon::a_daemon_that_keeps_running_prunes_old_files_and_the_folders_they_leave_again` (an interval of 50 ms; a folder holding a file 3 days old is gone with its file, a fresh empty folder stays) and the existing `clean_does_not_follow_a_symlink_to_a_folder` pass on win-pc (Windows; the symlink test is Unix only and was not run on the mini).
+
+**Costs.** A folder emptied by a pass could have been about to be written to by a call that made it a moment before; the folder is older than 24 hours in every case except the one this pass emptied, and a failed write there is a plain error of that call. Each device's `why` ring and the actors are still never released while the daemon lives (the audit's second half of L8): not built, the estimate was up to 64 MB per distinct device.
+
+**Reopen if.** A daemon that ran for days holds `tmp` or `traces` files past their limits.
+
+## D1260. MCP `launch` does not take `source` while Compose lines are off (2026-12-06, amends D864, D865)
+
+**Problem.** The audit (V6) found that `LaunchArgs` in `mcp.rs` sets `source: false`, so an MCP agent cannot start a Compose app with its reader as `phonedriver launch --source` does.
+
+**What was found.** On this release `launch --source` is refused: `launch_sourced` in `crates/android/src/device.rs` answers `Compose source lines are not in this release, so `launch <app> --source` has nothing to start; launch it without `--source`` (D910), and `reference.md` says so. An MCP argument that reaches that verb could only carry the same refusal, at the cost of a hidden argument, a `LaunchArgs` field, its SDK entry and a test, so the finding's premise (that the CLI route works) does not hold.
+
+**Choice.** Not built. `source` is added to `LaunchArgs` (hidden in `lean.rs`, as `vars` is) in the change that switches Compose lines on again.
+
+**Reopen if.** `native::COMPOSE_LINES` is set.

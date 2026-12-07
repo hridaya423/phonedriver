@@ -720,6 +720,141 @@ async fn a_lease_expires_after_ten_minutes_without_calls() {
     ok(&d, "y", "snapshot", json!({})).await;
 }
 
+#[tokio::test]
+async fn a_daemon_that_keeps_running_prunes_old_files_and_the_folders_they_leave_again() {
+    let (source, _) = FakeSource::with(vec![tree(&["One"])]);
+    let (d, home) = daemon(source);
+    let old = std::time::SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
+    let made = |dir: &Path, file: Option<&str>| {
+        std::fs::create_dir_all(dir).unwrap();
+        if let Some(file) = file {
+            let f = std::fs::File::create(dir.join(file)).unwrap();
+            f.set_modified(old).unwrap();
+        }
+    };
+    let stale = home.path().join("tmp/android_stale");
+    let fresh = home.path().join("tmp/android_fresh");
+    made(&stale, Some("a.png"));
+    made(&fresh, None);
+    d.prune_every(Duration::from_millis(50));
+    let path = local_socket(home.path(), "d.sock");
+    tokio::spawn(d.clone().serve(path.clone()));
+    wait_for_socket(&path).await;
+    for _ in 0..100 {
+        if !stale.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!stale.exists(), "the old file and its folder were kept");
+    assert!(fresh.exists(), "a folder made a moment ago was removed");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_idle_lease_does_not_end_a_recording_in_progress() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.with_recorder();
+    let (d, home) = daemon(source);
+    ok(
+        &d,
+        "x",
+        "hello",
+        json!({"client": "mcp", "version": env!("CARGO_PKG_VERSION")}),
+    )
+    .await;
+    let path = home.path().join("r.mp4");
+    ok(&d, "x", "record", json!({"action": "start", "path": path})).await;
+    tokio::time::sleep(Duration::from_secs(11 * 60)).await;
+    assert_eq!(err(&d, "y", "snapshot", json!({})).await.code, -32004);
+    let stopped = ok(&d, "x", "record", json!({"action": "stop"})).await;
+    assert_eq!(stopped["path"], json!(path), "{stopped}");
+    tokio::time::sleep(Duration::from_secs(10 * 60 + 1)).await;
+    ok(&d, "y", "snapshot", json!({})).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recording_a_command_line_started_ends_with_its_lease_on_the_ordinary_clock() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.with_recorder();
+    let (d, home) = daemon(source);
+    let path = home.path().join("r.mp4");
+    ok(&d, "t", "record", json!({"action": "start", "path": path})).await;
+    tokio::time::sleep(Duration::from_secs(9 * 60)).await;
+    assert!(!fake.calls().contains(&Call::RecordStop));
+    tokio::time::sleep(Duration::from_secs(2 * 60)).await;
+    assert!(
+        fake.calls().contains(&Call::RecordStop),
+        "{:?}",
+        fake.calls()
+    );
+    let stopped = ok(&d, "t", "record", json!({"action": "stop"})).await;
+    assert_eq!(stopped["path"], json!(path), "{stopped}");
+    tokio::time::sleep(Duration::from_secs(31)).await;
+    ok(&d, "y", "snapshot", json!({})).await;
+}
+
+#[tokio::test]
+async fn a_recording_an_mcp_server_started_ends_the_moment_its_connection_closes() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.with_recorder();
+    let (d, home) = daemon(source);
+    let path = local_socket(home.path(), "d.sock");
+    tokio::spawn(d.clone().serve(path.clone()));
+    wait_for_socket(&path).await;
+    let stream = phonedriver::daemon::socket::connect(&path).await.unwrap();
+    let (read, mut write) = tokio::io::split(stream);
+    let mut lines = BufReader::new(read);
+    let file = home.path().join("r.mp4");
+    for (id, method, params) in [
+        (
+            1,
+            "hello",
+            json!({"client": "mcp", "version": env!("CARGO_PKG_VERSION")}),
+        ),
+        (2, "record", json!({"action": "start", "path": file})),
+    ] {
+        let mut params = params;
+        params["session"] = "mcp-1".into();
+        let req = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        write
+            .write_all(format!("{req}\n").as_bytes())
+            .await
+            .unwrap();
+        let mut line = String::new();
+        lines.read_line(&mut line).await.unwrap();
+        assert!(line.contains("\"result\""), "{line}");
+    }
+    drop(write);
+    drop(lines);
+    for _ in 0..100 {
+        if fake.calls().contains(&Call::RecordStop) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        fake.calls().contains(&Call::RecordStop),
+        "{:?}",
+        fake.calls()
+    );
+    ok(&d, "y", "snapshot", json!({})).await;
+}
+
+#[tokio::test]
+async fn a_daemon_that_is_told_to_stop_ends_the_recording_it_holds() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.with_recorder();
+    let (d, home) = daemon(source);
+    let path = home.path().join("r.mp4");
+    ok(&d, "s", "record", json!({"action": "start", "path": path})).await;
+    ok(&d, "s", "shutdown", json!({})).await;
+    assert!(
+        fake.calls().contains(&Call::RecordStop),
+        "{:?}",
+        fake.calls()
+    );
+}
+
 /// A banner over a touch holds it back (decisions D357, D879). What the screen did meanwhile is not the app's answer:
 /// the wait for that starts when the touch is made, or the reply reads the app in the middle of its answer (D882).
 #[tokio::test(start_paused = true)]
