@@ -10606,3 +10606,9 @@ From L6-9 and R5. The `then` item of R5 is gone: D1192 already puts `Use what th
 From L6-5, the wording part only. The hint in `show.rs` read `the tap may have missed, or changed only what the element list does not show`; it now has the third reading and `wait`. Test strings changed first in `commands/tests.rs` and `mcp/hints.rs`; `cargo test --locked -p phonedriver --lib` on win-pc: `490 passed; 0 failed`. The site's `SettleScopeView.tsx` quotes the hint and is changed with it.
 
 **Not done.** The red run timed out in the build queue. A testbed screen that answers 2.5 s after a tap (the audit's proof) was not built; nothing says the new words change what a model does.
+
+## 2026-12-06: a running recording keeps its lease, and a stopped daemon ends it (D1258, branch v021/wording)
+
+From L9. Held by the code: `actor.rs` filtered the expiry on `teaching` only. Tests written first (`daemon::an_idle_lease_does_not_end_a_recording_in_progress`, `daemon::a_daemon_that_is_told_to_stop_ends_the_recording_it_holds`); green on win-pc with the rest of `daemon::` (`605 passed; 0 failed` over `setting::`, `mcp::`, `daemon::`).
+
+**Not done.** The red run timed out in the build queue. The file's index after `daemon stop` was proven with the fake device (`RecordStop` seen), not with a real file on an emulator; `record.rs` is unchanged. No live run.

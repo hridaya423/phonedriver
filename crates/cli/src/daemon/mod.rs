@@ -2211,7 +2211,10 @@ impl Daemon {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .filter(|(_, a)| a.held.borrow().profile)
+            .filter(|(_, a)| {
+                let held = a.held.borrow();
+                held.profile || held.recording
+            })
             .map(|(id, _)| id.clone())
             .collect();
         let mut reply = json!({});

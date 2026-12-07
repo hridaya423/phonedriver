@@ -259,6 +259,7 @@ pub struct Held {
     pub device: Option<Arc<dyn Device>>,
     /// The device has a profile of this lane, or one is being made: a daemon that stops has it to remove.
     pub profile: bool,
+    pub recording: bool,
     /// The screen the last call left its session with, and the screen's size in points, for a page's inspector
     /// (decision D173) and for `why` (D218).
     pub seen: Option<(Arc<Rendered>, Size)>,
@@ -714,7 +715,7 @@ impl Actor {
             let expiry = self
                 .lease
                 .as_ref()
-                .filter(|l| !l.person && self.teaching.is_none())
+                .filter(|l| !l.person && self.teaching.is_none() && self.recording.is_none())
                 .map(|l| l.last_call + LEASE_TTL);
             tokio::select! {
                 job = rx.recv() => {
@@ -842,6 +843,7 @@ impl Actor {
             hidden_display: self.live.as_ref().and_then(|l| l.device.hidden_display()),
             device: self.live.as_ref().map(|l| l.device.clone()),
             profile: self.kept.is_some() || self.making_profile,
+            recording: self.recording.is_some(),
             seen: self.seen.clone(),
         });
     }

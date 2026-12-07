@@ -720,6 +720,43 @@ async fn a_lease_expires_after_ten_minutes_without_calls() {
     ok(&d, "y", "snapshot", json!({})).await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_idle_lease_does_not_end_a_recording_in_progress() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.with_recorder();
+    let (d, home) = daemon(source);
+    ok(
+        &d,
+        "x",
+        "hello",
+        json!({"client": "mcp", "version": env!("CARGO_PKG_VERSION")}),
+    )
+    .await;
+    let path = home.path().join("r.mp4");
+    ok(&d, "x", "record", json!({"action": "start", "path": path})).await;
+    tokio::time::sleep(Duration::from_secs(11 * 60)).await;
+    assert_eq!(err(&d, "y", "snapshot", json!({})).await.code, -32004);
+    let stopped = ok(&d, "x", "record", json!({"action": "stop"})).await;
+    assert_eq!(stopped["path"], json!(path), "{stopped}");
+    tokio::time::sleep(Duration::from_secs(10 * 60 + 1)).await;
+    ok(&d, "y", "snapshot", json!({})).await;
+}
+
+#[tokio::test]
+async fn a_daemon_that_is_told_to_stop_ends_the_recording_it_holds() {
+    let (source, fake) = FakeSource::with(vec![tree(&["One"])]);
+    fake.with_recorder();
+    let (d, home) = daemon(source);
+    let path = home.path().join("r.mp4");
+    ok(&d, "s", "record", json!({"action": "start", "path": path})).await;
+    ok(&d, "s", "shutdown", json!({})).await;
+    assert!(
+        fake.calls().contains(&Call::RecordStop),
+        "{:?}",
+        fake.calls()
+    );
+}
+
 /// A banner over a touch holds it back (decisions D357, D879). What the screen did meanwhile is not the app's answer:
 /// the wait for that starts when the touch is made, or the reply reads the app in the middle of its answer (D882).
 #[tokio::test(start_paused = true)]

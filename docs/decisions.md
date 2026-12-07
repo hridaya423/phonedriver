@@ -12108,3 +12108,15 @@ In the first sitting the tap after the cancelled shell took 8.3 s; its trace put
 **Costs.** The hint now says `wait` after every dead tap, also one on a button that does nothing. A bigger fix (a `since your last call` marker on a diff whose first change predates the action) needs a time per tree read and is not built. Whether a model that reads the line waits instead of taking a `shell` detour was not run: it needs an agent run.
 
 **Reopen if.** A run shows `wait` called after a dead tap that no wait would have helped, more than once in ten.
+
+## D1258. A recording keeps its lease, and a daemon that is told to stop ends it (2026-12-06, amends D59, D523)
+
+**Problem.** The lease of an MCP server lapses after 600 s without a call, and the actor's expiry ignored a running recording (`actor.rs`): a person who records a long manual run while the agent is idle lost the lease, another session could take the device, and `record stop` came back with an error that still named the file (audit L9). A daemon told to stop (`daemon stop`, `shutdown`) left a running recording to the process's exit.
+
+**Choice.** The actor does not expire a lease while it holds a recording, as it does not while a person teaches (`teaching`). It ends with `record stop` or `release`, as before. `Held` carries `recording`, and the daemon's shutdown, which already ends every lane's profile, ends a running recording first through the same call, so the file gets its index. A daemon that is killed still leaves a file without one (D59).
+
+**Measured.** `daemon::an_idle_lease_does_not_end_a_recording_in_progress` (11 minutes of paused time: another session is told `device_busy`, `record stop` answers the file, and the lease then lapses after 10 more minutes) and `daemon::a_daemon_that_is_told_to_stop_ends_the_recording_it_holds` (the fake device saw `RecordStop`) pass on win-pc, with `a_lease_expires_after_ten_minutes_without_calls`.
+
+**Costs.** A recording nobody stops holds the device for good: only `record stop`, `release` or the daemon's end frees it. Its size is bounded by the encoder's 8 Mbit/s. A session of command lines (30 s hold, D52) still yields, and the recording goes on under the holder it had.
+
+**Reopen if.** A device stays held with no one recording.
