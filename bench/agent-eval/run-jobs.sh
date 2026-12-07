@@ -6,5 +6,5 @@ set -u
 harness=$1; out=$2; shift 2
 here=$(cd "$(dirname "$0")" && pwd)
 for task in "$@"; do
-  "$here/run-harness.sh" "$harness" "$task" "$out"
+  "$here/run-harness.sh" "$harness" "$task" "$out" || exit 1
 done

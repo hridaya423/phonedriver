@@ -1039,3 +1039,13 @@ fn a_find_with_no_match_points_refs_at_a_snapshot_and_text_at_a_scroll() {
     );
     assert!(super::look::no_match("@e43|Checkout").contains("scroll down --until"));
 }
+
+#[test]
+fn a_find_with_a_pattern_says_find_takes_words() {
+    for pattern in ["@e4[3-8]", "Total (USD)", "a\\d+"] {
+        assert_eq!(
+            super::look::no_match(pattern),
+            "no match on this screen\nhint: `find` matches words and A|B, not patterns"
+        );
+    }
+}

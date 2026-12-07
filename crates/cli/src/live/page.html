@@ -1651,8 +1651,16 @@ function onEvent(e) {
     }
     case "screen": screenState(e); break;
     case "mode": screenMode(e); break;
-    case "daemon_gone": setStatus("lost", "The daemon stopped"); break;
+    case "daemon_gone": gone(e); break;
   }
+}
+
+function gone(e) {
+  if (!e.reason) { setStatus("lost", "The daemon stopped"); return; }
+  $("looking-h").textContent = "phonedriver cannot reach its daemon";
+  $("looking").querySelector("p").textContent = e.reason;
+  $("looking").hidden = false;
+  setStatus("lost", "Not connected");
 }
 
 /* the room: a tiny copy of each phone's screen where the phone sits, blurred by CSS; it follows a few times a second

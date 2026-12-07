@@ -25,6 +25,14 @@ pub fn without_value(message: &str) -> String {
     }
 }
 
+/// `reason` (from `without_value`) with the argument it is about, when one is known.
+pub fn naming(reason: String, field: Option<&str>) -> String {
+    match (reason.strip_prefix("a field has"), field) {
+        (Some(rest), Some(field)) => format!("`{field}` has{rest}"),
+        _ => reason,
+    }
+}
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// How long `wait human` waits when the call names no time, in milliseconds.

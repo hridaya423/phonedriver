@@ -119,7 +119,7 @@ phonedriver 0.2.0
 
 To use a binary you built instead of the npm package, register it with your client by its full path: `claude mcp add phonedriver -- "$PWD/target/release/phonedriver" mcp`.
 
-Run `phonedriver doctor`. It checks adb, each Android device, the agent, UiAutomation, the video stream, Xcode, the simulators, and the permissions of the daemon socket. Each line says `ok`, `warn` or `fail`, and a fix follows every line that is not `ok`. Android allows one UiAutomation client, so while phonedriver's agent runs, `adb shell uiautomator dump` and other UiAutomation tools are killed (exit 137); the `uiautomation` line says so, and `phonedriver daemon stop` frees it. Without `--device` it checks the host and lists every device, and it probes (starts the agent or the runner on) only emulators and Simulators that no live session holds; a physical phone or tablet, and any device another live session holds, is listed with one `not probed` line that says why and gives `phonedriver doctor --device <id>`. `--all-devices` probes physical devices too, still skipping devices another live session holds. `--device <id>` probes that device and nothing else, even if a session holds it. Android draws no frame while nothing on the screen changes, so the `video` line is `ok` on a still screen that is on, once the stream has drawn and is current (D978). On each Simulator it probes, the `touch` line checks that a touch arrives: from the home screen it swipes down, which opens Spotlight, then brings back the app that was in front. When nothing opens, the line fails with `touches are not reaching this Simulator` and says to shut the Simulator down and boot it; in a terminal `doctor` offers to do that, `[y/N]` (D246). Devices the [device list](#devices-an-agent-must-not-touch) hides are not shown. `--device` takes what every other command takes, a Simulator's name in any case included: a name nothing has is refused with exit code 4, and a Simulator that is off is said to be off. `--json` prints `{"ok", "checks": [{"status", "name", "detail", "fix"}]}` and asks nothing; with `--install-adb` it is refused (D963). `phonedriver init` runs the default form.
+Run `phonedriver doctor`. It checks adb, each Android device, the agent, UiAutomation, the video stream, Xcode, the simulators, and the permissions of the daemon socket. Each line says `ok`, `warn` or `fail`, and a fix follows every line that is not `ok`. Android allows one UiAutomation client, so while phonedriver's agent runs, `adb shell uiautomator dump` and other UiAutomation tools are killed (exit 137); the `uiautomation` line says so, and `phonedriver daemon stop` frees it. Without `--device` it checks the host and lists every device, and it probes (starts the agent or the runner on) only emulators and Simulators that no live session holds; a physical phone or tablet, and any device another live session holds, is listed with one `not probed` line that says why and gives `phonedriver doctor --device <id>`. `--all-devices` probes physical devices too, still skipping devices another live session holds. `--device <id>` probes that device and nothing else, even if a session holds it. Android draws no frame while nothing on the screen changes, so the `video` line is `ok` on a still screen that is on, once the stream has drawn and is current (D978). On each Simulator it probes, the `touch` line checks that a touch arrives: from the home screen it swipes down, which opens Spotlight, then brings back the app that was in front. It presses Home first, so a Simulator with an app in front that `--device` did not name is left alone: the line says `not checked` and gives the command that does the walk (D1247). When nothing opens, the line fails with `touches are not reaching this Simulator` and says to shut the Simulator down and boot it; in a terminal `doctor` offers to do that, `[y/N]` (D246). Devices the [device list](#devices-an-agent-must-not-touch) hides are not shown. `--device` takes what every other command takes, a Simulator's name in any case included: a name nothing has is refused with exit code 4, and a Simulator that is off is said to be off. `--json` prints `{"ok", "checks": [{"status", "name", "detail", "fix"}]}` and asks nothing; with `--install-adb` it is refused (D963). `phonedriver init` runs the default form.
 
 With no adb installed (none on the `PATH`, in the SDK `ANDROID_HOME` names or in Android Studio's), `doctor` and `init` in a terminal offer to download Google's Android Platform-Tools 37.0.3 (16.6 MB on macOS) into `<home>/platform-tools`, after you accept Google's [Android SDK License Agreement](https://developer.android.com/studio/terms). The file is checked against a pinned SHA-256, and an adb installed elsewhere always wins. An agent has no terminal to ask in: `doctor` then prints `adb  not installed`, and the agent asks you before it runs `phonedriver doctor --install-adb`. Decision D146.
 
@@ -341,7 +341,7 @@ The list covers what goes through the daemon. `wifi`, `ios setup` and `ios regis
 
 **Apps, logs, network, settings.** `apps` lists only apps in the scope, and `stop`, `clear`, `uninstall`, `grant`, `revoke` and `notify` on any other app are refused as if it did not exist. `logs` and `wait log` read only an app in the scope; `wait log` without `--app` uses the scope's only package and is refused when the scope names several. On the Simulator the log is filtered by the app's own container folder, so another app whose bundle has the same name is not read. `network` is allowed (it shows device state, not app content), with the owner of a VPN outside the scope shown as "an app outside the app scope". `setting` is allowed: it reads and writes typed system settings, not app content. `apps install` is allowed; it adds or updates an app, and the app cannot be used unless it is in the scope. `checkpoint` saves and rewinds the data of an app in the scope; on an emulator, where it would otherwise save the whole device, it saves the app in front instead, and rewinding to a whole-device checkpoint saved without the scope is refused, because that puts back every app's data.
 
-**Refused whole.** `shell` is refused: `am start`, `input` and `content query` go around every rule above. `record` and `snapshot --capture` are refused: a video and the raw tree hold every window.
+**Refused whole.** `shell` is refused: `am start`, `input` and `content query` go around every rule above. `record` and the raw tree capture (`snapshot --save-fixture`, a developer flag) are refused: a video and the raw tree hold every window.
 
 **iPhone and iPad.** The runner reports the front app and SpringBoard alerts only, so phonedriver cannot see a notification banner or another app's window over the front app. Reads and actions use the front app's bundle id the same way. `screenshot`, and therefore OCR, `compare` of the screen and `replay --screens`, are refused under a scope. A device whose front app is unknown (the CoreDevice tier has no tree) counts as outside the scope. `open` is refused under a scope on an iPhone, iPad or Simulator, because iOS opens a link in whatever app claims it; `launch` opens the app. `press back` and hiding the keyboard tap the front app's own buttons on iOS, so they are refused while an app outside the scope is in front; `press home` leaves it.
 
@@ -1373,6 +1373,8 @@ ok tapped at 180,330 · no change: covered by @e11 "Cookie notice", which took t
 $ phonedriver tap @e1
 ok tapped @e1 "Hide Navigation Drawer" · no change: covered by a panel that holds @e10 "Google Photos", which took the tap
 hint: `phonedriver press back` usually closes it, or tap what it holds
+$ phonedriver tap @e5
+ok tapped @e5 "Total: 3" · no change: @e5 is text and takes no tap
 $ phonedriver tap "Canvas"
 ok tapped @e14 "Canvas" · no text change, pixels changed in @e14 (3,136 pt²)
 hint: `phonedriver screenshot --unexplained` crops what the snapshot has no text for, `phonedriver screenshot --within @e14` that element
@@ -2138,6 +2140,60 @@ On a Simulator, macOS can write a crash report well after the app is gone (24 s 
 **`assert`.** `assertText(text)`, `assertNoText(text)`, `assertValue(target, expected)`, `assertScreen(landmark)`, `assertPixels(baseline, {region, tolerance, update})`, `assertAudit()`, `assertNetClean()` and `assertNetSeen(request)` (`assert_text` and so on in Python) hold the screen to a condition as the [`assert` command](#holding-the-screen-to-a-condition) does, and touch nothing. `assertText`, `assertValue`, `assertScreen` and `assertNetSeen` take `timeoutMs` (`timeout_ms`), how long to wait for it to hold: 5 s by default, 0 reads once. One that does not hold throws `AssertFailed` (in Python also an `AssertionError`) with `data.kind`, `data.expected`, `data.actual` and `data.waited_ms`.
 
 **Kept in step.** `packaging/sdk/verbs.json` and `packaging/sdk/errors.json` describe the verbs, their arguments and the error kinds. `node packaging/sdk/generate.mjs` writes both SDKs' verb and error layers from them, and `--check` fails when a committed file is stale. `mcp::the_sdks_verbs_are_tools_the_server_has_and_arguments_it_takes` calls every verb that is also an MCP tool and fails when the server does not take an argument (D397); `packaging/sdk/wire.json` lists what each verb sends, both SDKs' tests hold to it, and `daemon::the_daemon_takes_every_request_the_sdks_send` fails when the daemon does not take a method or a parameter in it.
+
+## Flags the sections above do not name
+
+`phonedriver <verb> --help` lists every flag of a verb. These are the ones no section here describes.
+
+| Flag | What it does |
+|---|---|
+| `--expect-change MS` (every command) | How long an action waits for its first visible change; default 500. |
+| `--share` (every command) | Use a device that another session holds the lease on. |
+| `tap --role ROLE`, `find --role ROLE` | With a text target, only an element with this role (`button`, `cell`, `textbox`, ...). |
+| `tap --count N`, `tap --long MS` | Tap N times, 80 ms apart; hold the press for MS milliseconds. |
+| `swipe --distance F`, `swipe --fast` | The share of the screen to cross, 0 to 1 (default 0.5); a quick drag, which lets a list fling. |
+| `pinch --at TARGET`, `pinch --distance F` | The center of the pinch (`@ref`, `x,y` or text; default the middle of the screen); how far apart the fingers end (`out`) or start (`in`), as a share of the screen's shorter side (default 0.5). |
+| `screenshot -o FILE` (`--output`), `--marks` | Write the PNG on this machine instead of printing the path on the daemon's machine; draw a box and the `@eN` ref on every element that can be tapped or typed into. |
+| `record -o FILE` (`--output`) | With `start`: write the video to this path on the daemon's machine instead of under its `tmp` folder. |
+| `apps notify --file PATH` | Read the push notification's JSON from this file. |
+| `logs --paths` | With `--net`: show request paths even after a password or code field was on screen. What a person typed there may be in them, and it cannot be masked. |
+| `shell --time-limit SECONDS` | Kill the command after this long (default 30, at most 600). |
+| `fork -n N` (`--n`) | How many copies to make, 1 to 16. |
+| `bug -o PATH` (`--output`), `bug --video PATH` | Where to write the page (or a folder for it; `bug-<date>-<time>.html` in the current folder by default); also write the kept video, about the last 30 s, to PATH (`.mp4`, or `.h264` for the raw stream). |
+| `daemon --detach` | Run detached from the terminal. The CLI starts the daemon this way when none is running. |
+| `daemon --stdio` | The host's side of a [device on another machine](#use-a-device-on-another-machine): speak the daemon's protocol on stdin and stdout, for `ssh host phonedriver daemon --stdio`. |
+| `daemon --trace-full`, `--trace-screens` | Keep observation text and text targets in the trace files; keep a copy of every screenshot next to them. `PHONEDRIVER_TRACE_FULL` and `PHONEDRIVER_TRACE_SCREENS` set the same. |
+| `farm up --config FILE` | Read this file instead of the nearest `phonedriver.toml`. |
+| `ios setup --download-ddi`, `ios setup --ddi FOLDER` | Without Xcode: download the developer disk image once from a pinned commit, checked against pinned SHA-256 hashes (D96); or mount it from a folder that holds Xcode's `BuildManifest.plist`, `Image.dmg` and `Image.dmg.trustcache`. |
+
+## Remove phonedriver
+
+`init` and `start` write the server entry into each agent they find, and nothing else outside the phonedriver home. Remove each one that applies:
+
+| Where | What is there | Remove it with |
+|---|---|---|
+| Claude Code | the server, for every project | `claude mcp remove --scope user phonedriver` |
+| Codex | the server | `codex mcp remove phonedriver` |
+| Cursor | `phonedriver` under `mcpServers` in `~/.cursor/mcp.json` | delete that entry |
+| VS Code | `phonedriver` under `servers` in `mcp.json` in VS Code's user folder (`~/Library/Application Support/Code/User` on macOS, `%APPDATA%\Code\User` on Windows, `~/.config/Code/User` elsewhere) | delete that entry |
+| Gemini CLI | `phonedriver` under `mcpServers` in `~/.gemini/settings.json` | delete that entry |
+| the skill, only if you ran `init --skill` | `phonedriver/SKILL.md` in the agent's skills folder: `~/.claude/skills`, `~/.copilot/skills` or `~/.agents/skills` | delete the `phonedriver` folder there |
+
+Then stop the daemon and delete its folder:
+
+```sh
+phonedriver daemon stop
+rm -rf ~/.phonedriver
+```
+
+`~/.phonedriver` (or `PHONEDRIVER_HOME`) holds the socket, `daemon.log`, `traces/`, `tmp/`, the iOS `runner/` builds, `default-device` and `start-wifi` (what `start` remembers).
+
+`npx phonedriver` keeps each version it downloads and never deletes an old one. They are under `<cache>/<version>/` in `~/Library/Caches/phonedriver/npm` on macOS, `%LOCALAPPDATA%\phonedriver\npm` on Windows, and `$XDG_CACHE_HOME/phonedriver/npm` (`~/.cache/phonedriver/npm`) elsewhere; `PHONEDRIVER_NPM_CACHE` moves it. Delete the folder, or the versions you do not use.
+
+What phonedriver put on a device stays there until you remove it:
+
+- **Android.** The helper jar `phonedriver-agent-<hash>.jar` and the owner file `phonedriver-owner` in `/data/local/tmp`, and `phonedriver-install.apk` after an `install`. `adb shell 'rm -f /data/local/tmp/phonedriver-*'` removes them. A newer phonedriver replaces an older jar by itself.
+- **iPhone or iPad.** The runner app, signed as `dev.phonedriver.runner.<team ID>.xctrunner` (or your `PHONEDRIVER_BUNDLE_ID` with `.xctrunner`). Delete it from the home screen like any app.
 
 ## Development
 

@@ -466,8 +466,8 @@ mod tests {
                 "`device: android:emulator-5554+b` is a screen of your own beside it",
             ),
             (
-                "nothing changed; the tap may have missed, or changed only what the element list does not show (a web checkbox): `phonedriver screenshot` shows the picture",
-                "nothing changed; the tap may have missed, or changed only what the element list does not show (a web checkbox): `screenshot` shows the picture",
+                "nothing changed; the tap may have missed, the app may still be working (`wait` for what you expect), or it changed only what the element list does not show (a web checkbox): `phonedriver screenshot` shows the picture",
+                "nothing changed; the tap may have missed, the app may still be working (`wait` for what you expect), or it changed only what the element list does not show (a web checkbox): `screenshot` shows the picture",
             ),
         ];
         for (from, to) in cases {

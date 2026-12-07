@@ -19,6 +19,6 @@ case $focus in ""|*"=null"*|*"Not Responding"*) echo "no usable window focus on 
 [ ! -e "$out/results.jsonl" ] || { echo "$out already holds a pass" >&2; exit 1; }
 mkdir -p "$out"
 echo "$(date -u +%FT%TZ) start $harness load $(guest "cat /proc/loadavg" | cut -d' ' -f1-3)" >"$out/pass.txt"
-[ "$harness" = adb ] || "$here/run-jobs.sh" "$harness" "$out" qa-signup qa-shop relay-code chrome-prefs clock-settings messages-pin-archive photos-crop
-ALLOW_ADB=1 "$here/run-jobs.sh" "$harness" "$out" wakelock-restrict log-code
+[ "$harness" = adb ] || "$here/run-jobs.sh" "$harness" "$out" qa-signup qa-shop relay-code chrome-prefs clock-settings messages-pin-archive photos-crop || exit 1
+ALLOW_ADB=1 "$here/run-jobs.sh" "$harness" "$out" wakelock-restrict log-code || exit 1
 echo "$(date -u +%FT%TZ) end load $(guest "cat /proc/loadavg" | cut -d' ' -f1-3)" >>"$out/pass.txt"

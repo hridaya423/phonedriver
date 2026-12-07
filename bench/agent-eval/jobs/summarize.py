@@ -11,6 +11,7 @@ met their independent check. `--md` prints the markdown tables instead.
 
 import json
 import os
+import pathlib
 import statistics
 import sys
 from collections import defaultdict
@@ -38,13 +39,17 @@ def estimated_tokens(path):
 
 
 def rescored(path, d):
-    """The bug-report jobs under the current rubric (sections as well as sentences); the log checks stand as run."""
+    """The bug-report jobs under the current rubric (sections as well as sentences); the log checks stand as run.
+    A check that did not run to its end (a traceback, an adb error, any line that is not one of its own reasons) keeps its verdict."""
     base = f"{path}/{d['harness']}-{d['task']}"
     try:
-        report = open(f"{base}.answer.txt").read()
-        log_failures = [l for l in open(f"{base}.check.txt").read().splitlines() if l.startswith("log:")]
+        report = pathlib.Path(f"{base}.answer.txt").read_text()
+        reasons = jobs.check_reasons(pathlib.Path(f"{base}.check.txt").read_text())
     except OSError:
         return d["success"]
+    if any(not known for _, known in reasons):
+        return d["success"]
+    log_failures = [r for r, _ in reasons if r.startswith("log:")]
     ok = all(jobs.found_bugs(report, jobs.BUGS[d["task"]]).values()) and jobs.has_steps(report)
     return ok and not log_failures
 

@@ -737,7 +737,7 @@ impl Actor {
             let screen = found.key.clone();
             let link = found.link.clone().ok_or_else(|| Error::Refused {
                 detail: format!(
-                    "the settings screen {screen} cannot be opened by key: it shows one item (an app, a SIM) the device must be told"
+                    "the settings screen {screen} cannot be opened by key: it shows one item (an app, a SIM) the device must be told; `shell` with `am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:<id>` opens an app's page"
                 ),
             })?;
             let act = ActParams {

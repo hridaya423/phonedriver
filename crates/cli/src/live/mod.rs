@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::client::Client;
+use crate::client::{Client, Failure};
 use crate::daemon::notify::LiveLink;
 use crate::daemon::video;
 
@@ -464,17 +464,31 @@ fn upgrade(state: &State, request: &Request) -> Result<Vec<u8>, Vec<u8>> {
     .into_bytes())
 }
 
+/// What the page says when its first connection to the daemon fails. A daemon of another version is told by the
+/// version it runs; the daemon's own hint about restarting does not hold here, since this connection does not restart.
+fn why_not_connected(e: &Failure) -> String {
+    match e {
+        Failure::Rpc(r) if r.code == crate::daemon::rpc::VERSION_MISMATCH => format!(
+            "{}. `phonedriver daemon stop` ends it; the next phonedriver command starts a new one. Then reload this page.",
+            r.message
+        ),
+        _ => e.message(),
+    }
+}
+
 /// One page's connection: what the daemon tells a watcher goes to the page as text frames, and a screen it asks for
 /// as binary frames: a flags byte (`video::KEYFRAME`, `CONFIG`, `RESET`, 8 for a JPEG, 16 for a PNG), the screen's
 /// number from its `screen` message, the unit's time in microseconds (8 bytes, big endian), then the bytes.
 async fn watch(state: &State, stream: TcpStream) {
     let (mut read, mut write) = stream.into_split();
     let session = format!("live-{}", random_hex());
-    let Ok(mut daemon) = Client::connect_to_as(&state.socket, &session, "live").await else {
-        let _ = write
-            .write_all(&ws::text(&json!({"kind": "daemon_gone"}).to_string()))
-            .await;
-        return;
+    let mut daemon = match Client::connect_to_as(&state.socket, &session, "live").await {
+        Ok(daemon) => daemon,
+        Err(e) => {
+            let event = json!({"kind": "daemon_gone", "reason": why_not_connected(&e)});
+            let _ = write.write_all(&ws::text(&event.to_string())).await;
+            return;
+        }
     };
     let Ok(answers) = Client::connect_to_as(&state.socket, &format!("{session}-a"), "live").await
     else {

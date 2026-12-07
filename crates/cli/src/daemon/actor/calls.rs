@@ -119,6 +119,9 @@ impl Actor {
         self.stuck = None;
         (self.once_spent, self.guarded_out) = (false, false);
         if matches!(call, Call::ProfileEnd) {
+            if session == "daemon" {
+                self.end_recording_for_release().await;
+            }
             let mut reply = json!({});
             self.end_profile(&mut reply).await;
             return Ok(reply);
