@@ -167,12 +167,15 @@ enum Step {
     Snapshot,
     /// `snapshot --layout` of a screen with two elements over each other, which its lines quote.
     Layout,
+    /// With `short`, the text is that many characters (1 to 3), which the daemon masks only where it is a whole
+    /// text (decision D1230).
     Type {
         flagged: bool,
         into: Aim,
         submit: bool,
         append: bool,
         in_batch: bool,
+        short: usize,
     },
     Shell {
         flagged: bool,
@@ -258,14 +261,18 @@ fn steps() -> impl Strategy<Value = Vec<Step>> {
         any::<bool>(),
         any::<bool>(),
         any::<bool>(),
+        prop_oneof![2 => Just(0usize), 1 => 1..=3usize],
     )
-        .prop_map(|(flagged, into, submit, append, in_batch)| Step::Type {
-            flagged,
-            into,
-            submit,
-            append,
-            in_batch,
-        });
+        .prop_map(
+            |(flagged, into, submit, append, in_batch, short)| Step::Type {
+                flagged,
+                into,
+                submit,
+                append,
+                in_batch,
+                short,
+            },
+        );
     let step = prop_oneof![
         4 => typed,
         2 => any::<(bool, bool)>().prop_map(|(flagged, echoes)| Step::Shell { flagged, echoes }),
@@ -902,8 +909,12 @@ async fn session(
                 submit,
                 append,
                 in_batch,
+                short,
             } => {
-                let text = format!("Ty{i}mW4zR8nB3c");
+                let text = match short {
+                    0 => format!("Ty{i}mW4zR8nB3c"),
+                    n => (0..*n).map(|k| SHORT[(i + k) % SHORT.len()]).collect(),
+                };
                 let target = match into {
                     Aim::Note => Some(json!({"ref": "e1"})),
                     Aim::Password => Some(json!({"ref": "e2"})),
@@ -1065,14 +1076,14 @@ async fn session(
             })
             .collect();
         for secret in secrets.iter().chain(&by_hand).chain(&heads) {
-            if said.contains(secret.as_str()) {
+            if shows(&said, secret) {
                 seen.leaks.push(format!(
                     "step {i} ({what}): the reply holds the secret {secret}: {}",
                     said.chars().take(400).collect::<String>()
                 ));
             }
             for (file, text) in &on_disk {
-                if text.contains(secret.as_str()) {
+                if shows(text, secret) {
                     seen.leaks.push(format!(
                         "step {i} ({what}): {} holds the secret {secret}",
                         file.strip_prefix(home).unwrap_or(file).display()
@@ -1083,7 +1094,7 @@ async fn session(
     }
     let (_, saved) = call("s", "journal", json!({})).await;
     for secret in secrets.iter().chain(&by_hand).chain(&heads) {
-        if saved.contains(secret.as_str()) {
+        if shows(&saved, secret) {
             seen.leaks.push(format!(
                 "the steps `save` would write hold the secret {secret}: {saved}"
             ));
@@ -1121,11 +1132,11 @@ async fn session(
         let file = phonedriver::why::page(&page);
         let kept = kept.to_string();
         for secret in secrets.iter().chain(&by_hand).chain(&heads) {
-            if kept.contains(secret.as_str()) || file.contains(secret.as_str()) {
+            if shows(&kept, secret) || shows(&file, secret) {
                 seen.leaks
                     .push(format!("the page `bug` writes holds the secret {secret}"));
             }
-            if steps.contains(secret.as_str()) {
+            if shows(&steps, secret) {
                 seen.leaks.push(format!(
                     "the steps file `why` writes holds the secret {secret}: {steps}"
                 ));
@@ -1134,7 +1145,7 @@ async fn session(
     }
     let debug = format!("{:?}", fake.calls());
     for secret in secrets.iter().chain(&by_hand) {
-        if debug.contains(secret.as_str()) {
+        if shows(&debug, secret) {
             seen.leaks
                 .push(format!("the device's call log prints the secret {secret}"));
         }
@@ -1198,6 +1209,21 @@ proptest! {
     }
 }
 
+/// Letters no reply of the daemon's own holds, for secrets of one to three characters.
+const SHORT: [char; 6] = ['Ʒ', 'Ꝗ', 'Ǯ', 'Ꞁ', 'Ɋ', 'Ȣ'];
+
+/// Whether `text` shows `secret`: anywhere for a secret of four characters or more, and for a shorter one where it
+/// is a whole text, a string of JSON or a quoted string of a snapshot (decision D1230).
+fn shows(text: &str, secret: &str) -> bool {
+    if secret.chars().count() >= 4 {
+        return text.contains(secret);
+    }
+    ["\"{s}\"", "\\\"{s}\\\"", "&quot;{s}&quot;", ">{s}<"]
+        .iter()
+        .any(|form| text.contains(&form.replace("{s}", secret)))
+        || text == secret
+}
+
 fn typed(flagged: bool, into: Aim, in_batch: bool) -> Step {
     Step::Type {
         flagged,
@@ -1205,6 +1231,7 @@ fn typed(flagged: bool, into: Aim, in_batch: bool) -> Step {
         submit: false,
         append: false,
         in_batch,
+        short: 0,
     }
 }
 
@@ -1410,6 +1437,7 @@ fn every_kind_of_step_works_on_the_fake_phone() {
             submit: false,
             append: false,
             in_batch: false,
+            short: 0,
         },
         Step::Type {
             flagged: true,
@@ -1417,6 +1445,7 @@ fn every_kind_of_step_works_on_the_fake_phone() {
             submit: false,
             append: false,
             in_batch: false,
+            short: 0,
         },
         Step::Type {
             flagged: true,
@@ -1424,6 +1453,7 @@ fn every_kind_of_step_works_on_the_fake_phone() {
             submit: false,
             append: true,
             in_batch: false,
+            short: 0,
         },
         Step::Shell {
             flagged: true,

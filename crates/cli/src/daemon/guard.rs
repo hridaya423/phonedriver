@@ -39,6 +39,20 @@ pub fn stance(s: &mut Session, approval: Option<Approval>, category: Category) -
     }
 }
 
+/// How a listing of a phone's files begins its question. A listing allowed for the session is not asked again; every
+/// copy is.
+pub const FILE_LISTING: &str = "list the names of the files in the phone's ";
+
+/// Whether an answer for the session is kept for later questions of this kind: not for a file copied to or from a
+/// phone, which is asked about each time, and not for letting a stopped agent go on (D255).
+pub fn session_kept(category: Category, label: &str) -> bool {
+    match category {
+        Category::Resume => false,
+        Category::Files => label.starts_with(FILE_LISTING),
+        _ => true,
+    }
+}
+
 /// Whether a tap of this category is held: payments and account deletion always, the rest when the human asked.
 pub fn asks(category: Category, ask: &[Category]) -> bool {
     category.always() || ask.contains(&category)

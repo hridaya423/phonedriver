@@ -991,7 +991,7 @@ function activity(p) {
   if (p.gone) { a = "idle"; word = "Disconnected"; on = ""; tick = ""; detail = "phonedriver lost this phone. It shows here again when it comes back."; }
   if (p.needs) { a = "needs"; word = "The phone needs you"; on = ""; tick = ""; detail = p.needs; }
   else if (p.running && p.progress.startsWith(PERSON)) { a = "needs"; word = "The phone needs you"; on = ""; tick = ""; detail = p.progress.slice(PERSON.length); }
-  if (question && question.device === p.id) { a = "asks"; word = "Your agent is asking you"; on = ""; tick = ""; detail = 'Tap "' + question.label + '"?'; }
+  if (question && question.device === p.id) { a = "asks"; word = "Your agent is asking you"; on = ""; tick = ""; detail = asked(question).title; }
   if (p.stopped) { a = "needs"; word = "The agent is stopped"; on = ""; tick = ""; detail = stoppedWhere(p.stopped) + ". Nothing reaches the phone until you resume."; }
   if (p.yours) { a = "yours"; word = "You have the phone"; on = ""; tick = ""; detail = "The agent's calls wait until you hand it back."; }
   else if (p.takenElsewhere) { a = "yours"; word = "A person has the phone"; on = ""; tick = ""; detail = "Taken over on another page. The agent's calls wait."; }
@@ -1495,9 +1495,19 @@ function wireScreen(p) {
 }
 
 /* the question */
+function asked(q) {
+  if (q.category !== "files" && q.category !== "resume") {
+    return { title: 'Tap "' + q.label + '"?', said: "tap " + q.label, after: "Allow taps it once. Decline taps nothing, and the agent is told so.",
+      allowed: "Allowed. The agent taps it now.", declined: "Declined. Nothing was tapped.", log: 'tap "' + q.label + '"' };
+  }
+  const what = q.label.charAt(0).toUpperCase() + q.label.slice(1);
+  return { title: what + "?", said: q.label, after: "Allow lets it happen once. Decline stops it, and the agent is told so.",
+    allowed: "Allowed. The agent goes on now.", declined: "Declined. Nothing was done.", log: q.label };
+}
 function ask(e) {
   if (question && question.id === e.id) return;
-  question = { id: e.id, device: e.device, label: e.label };
+  question = { id: e.id, device: e.device, label: e.label, category: e.category };
+  const words = asked(question);
   const p = phone(e.device || "");
   if (phones.size > 1) focus(p.id);
   const card = el("div", "card");
@@ -1508,7 +1518,7 @@ function ask(e) {
   card.tabIndex = -1;
   const kicker = el("p", "kicker");
   kicker.append(el("span", "", "Your agent is asking you"), el("span", "", p.info ? p.info.model : e.device));
-  const h = el("h2", "", 'Tap "' + e.label + '"?');
+  const h = el("h2", "", words.title);
   h.id = "ask-h";
   const app = el("p", "app", e.app ? "in " + e.app : "");
   const why = el("p", "why", "This " + (e.why || "needs your word") + ". Nothing happens until you answer.");
@@ -1523,7 +1533,7 @@ function ask(e) {
   yes.type = "button";
   yes.innerHTML = "Allow <kbd>A</kbd>";
   answers.append(no, yes);
-  const after = el("p", "after", "Allow taps it once. Decline taps nothing, and the agent is told so.");
+  const after = el("p", "after", words.after);
   const done = el("p", "done");
   done.setAttribute("role", "status");
   card.append(kicker, h, app, why, list, answers, after, done);
@@ -1531,7 +1541,7 @@ function ask(e) {
     if (card.dataset.answer) return;
     send({ op: "answer", id: e.id, allow });
     card.dataset.answer = allow ? "allow" : "decline";
-    done.textContent = allow ? "Allowed. The agent taps it now." : "Declined. Nothing was tapped.";
+    done.textContent = allow ? words.allowed : words.declined;
     question.answered = allow ? "allow" : "decline";
     setTimeout(() => settle(e.id), 1600);
   };
@@ -1545,7 +1555,7 @@ function ask(e) {
   activity(p);
   if (namer.open) namer.close();
   card.focus({ preventScroll: true });
-  say("Your agent is asking you: tap " + e.label + (e.app ? " in " + e.app : "") + "? Press A to allow or D to decline.");
+  say("Your agent is asking you: " + words.said + (e.app ? " in " + e.app : "") + "? Press A to allow or D to decline.");
 }
 function showTarget(p, label) {
   const hit = label && p.elements.find((x) => x.line.includes('"' + label + '"'));
@@ -1567,7 +1577,7 @@ function settle(id) {
     const r = row(p, Date.now());
     r.li.dataset.state = "asked";
     const verb = { allow: "You allowed", decline: "You declined", undefined: "Nobody answered here" }[question.answered];
-    r.line.textContent = verb + ': tap "' + question.label + '"';
+    r.line.textContent = verb + ": " + asked(question).log;
     append(p, r.li, true);
   }
   question = null;

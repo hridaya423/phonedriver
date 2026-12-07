@@ -11,9 +11,10 @@ use super::rpc::RpcError;
 
 pub const MASK: &str = "•••";
 
-/// A shorter secret is masked only in the reply to the call that carried it. Remembered, `12` would blank every
-/// label and count that holds those digits.
-const REMEMBERED_FROM: usize = 4;
+/// A shorter secret is masked inside other text only in the reply to the call that carried it: `12` would blank every
+/// label and count that holds those digits. From then on it is masked where it is a whole text: a field's value, a
+/// string of JSON, a quoted string of a snapshot (decision D1230).
+const WITHIN_FROM: usize = 4;
 
 /// The most secrets remembered at once; the one carried least lately is forgotten first (decision D1161).
 const REMEMBERED_MOST: usize = 256;
@@ -93,20 +94,15 @@ struct Known {
 }
 
 impl Secrets {
-    /// Remembers what a call carried and returns every text to mask in its reply, longest first, so a secret that
-    /// holds another is masked whole.
+    /// Remembers what a call carried and returns every text to mask, longest first, so a secret that holds another
+    /// is masked whole.
     pub fn with(&self, carried: Vec<String>) -> Vec<String> {
         let mut known = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut changed = false;
-        let mut short = Vec::new();
         for secret in carried {
             if let Some(at) = known.order.iter().position(|s| *s == secret) {
                 let again = known.order.remove(at).expect("found above");
                 known.order.push_back(again);
-            } else if secret.chars().count() < REMEMBERED_FROM {
-                if !short.contains(&secret) {
-                    short.push(secret);
-                }
             } else {
                 if known.order.len() == REMEMBERED_MOST {
                     known.order.pop_front();
@@ -120,24 +116,22 @@ impl Secrets {
             sorted.sort_by_key(|s| std::cmp::Reverse(s.len()));
             known.longest_first = sorted;
         }
-        let mut all = known.longest_first.clone();
-        if !short.is_empty() {
-            all.extend(short);
-            all.sort_by_key(|s| std::cmp::Reverse(s.len()));
-        }
-        all
+        known.longest_first.clone()
     }
 
     /// `tree` without the start of a remembered secret at the end of a value the device cut, where the mask for a cut
     /// text would pass it: one or two characters, or any number with separators between them (decision D860). It
     /// is dropped where the screen is read, since only there is it known which `…` ends a cut value.
     pub fn without_cut_heads<'a>(&self, tree: &'a RawTree) -> Cow<'a, RawTree> {
-        let known = self
+        let known: Vec<String> = self
             .0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .longest_first
-            .clone();
+            .iter()
+            .filter(|s| !is_short(s))
+            .cloned()
+            .collect();
         let head = |node: &phonedriver_core::raw::RawNode| {
             let read = node
                 .value
@@ -214,8 +208,16 @@ fn forms(secret: &str) -> Vec<String> {
     forms
 }
 
+fn is_short(secret: &str) -> bool {
+    secret.chars().count() < WITHIN_FROM
+}
+
 fn hide_text(text: &mut String, secrets: &[String]) {
     for secret in secrets {
+        if is_short(secret) {
+            hide_whole(text, secret);
+            continue;
+        }
         for form in forms(secret) {
             if text.contains(form.as_str()) {
                 *text = text.replace(form.as_str(), MASK);
@@ -224,6 +226,45 @@ fn hide_text(text: &mut String, secrets: &[String]) {
         hide_spaced(text, secret);
     }
     hide_cut(text, secrets);
+}
+
+/// Masks a short `secret` where it is the whole of `text` or of a quoted string in it, as a field's value is.
+fn hide_whole(text: &mut String, secret: &str) {
+    for form in forms(secret) {
+        if *text == form {
+            *text = MASK.to_string();
+            return;
+        }
+        for (open, close) in [("\\\"", "\\\""), ("\"", "\"")] {
+            let quoted = format!("{open}{form}{close}");
+            if text.contains(&quoted) {
+                *text = text.replace(&quoted, &format!("{open}{MASK}{close}"));
+            }
+        }
+    }
+}
+
+/// Masks each of `carried` under four characters inside any text of a reply: the call that carried them is the one
+/// place they are masked inside other text.
+pub fn hide_own(result: &mut Result<Value, RpcError>, carried: &[String]) {
+    let short: Vec<String> = carried.iter().filter(|s| is_short(s)).cloned().collect();
+    if short.is_empty() {
+        return;
+    }
+    let mut within = |text: &mut String| {
+        for form in short.iter().flat_map(|s| forms(s)) {
+            if text.contains(form.as_str()) {
+                *text = text.replace(form.as_str(), MASK);
+            }
+        }
+    };
+    match result {
+        Ok(v) => each_string(v, &mut within),
+        Err(e) => {
+            within(&mut e.message);
+            each_string(&mut e.data, &mut within);
+        }
+    }
 }
 
 /// Masks `secret` where it shows with separators between its characters: `4000 1234 1234 1234` for
@@ -293,6 +334,7 @@ fn hide_cut(text: &mut String, secrets: &[String]) {
         let before = &text[..at];
         let longest = secrets
             .iter()
+            .filter(|s| !is_short(s))
             .flat_map(|s| forms(s.as_str()))
             .filter_map(|form| {
                 let chars: Vec<(usize, char)> = form.char_indices().collect();
@@ -321,13 +363,17 @@ pub fn masked_with(text: &str, secrets: &[String]) -> String {
 
 /// Masks `secrets` in every string of `value`. A screenshot's pixels (`data_b64`) are left as they are.
 pub fn hide_value(value: &mut Value, secrets: &[String]) {
+    each_string(value, &mut |s| hide_text(s, secrets));
+}
+
+fn each_string(value: &mut Value, f: &mut impl FnMut(&mut String)) {
     match value {
-        Value::String(s) => hide_text(s, secrets),
-        Value::Array(items) => items.iter_mut().for_each(|v| hide_value(v, secrets)),
+        Value::String(s) => f(s),
+        Value::Array(items) => items.iter_mut().for_each(|v| each_string(v, f)),
         Value::Object(fields) => {
             for (key, v) in fields {
                 if key != "data_b64" {
-                    hide_value(v, secrets);
+                    each_string(v, f);
                 }
             }
         }
@@ -566,11 +612,39 @@ mod tests {
     }
 
     #[test]
-    fn a_short_secret_is_masked_in_its_own_reply_and_forgotten_after() {
+    fn a_short_secret_is_masked_inside_text_in_its_own_reply_and_after_only_as_a_whole_text() {
         let secrets = Secrets::default();
-        let own = secrets.with(carried("shell", &json!({"command": "id", "secret": true})));
-        assert_eq!(own, ["id"]);
-        assert!(secrets.with(Vec::new()).is_empty());
+        let code = carried(
+            "act",
+            &json!({"action": {"kind": "type", "text": "4X7", "secret": true}}),
+        );
+        let own = secrets.with(code.clone());
+        let mut reply = Ok(
+            json!({"text": "@e1 textbox \"CVV\" \"4X7\"", "said": "failed: 4X7", "value": "4X7"}),
+        );
+        hide(&mut reply, &own);
+        hide_own(&mut reply, &code);
+        assert_eq!(
+            reply.unwrap(),
+            json!({"text": "@e1 textbox \"CVV\" \"•••\"", "said": "failed: •••", "value": "•••"})
+        );
+        let later = secrets.with(Vec::new());
+        let mut reply = Ok(json!({
+            "text": "@e1 textbox \"CVV\" \"4X7\"\n@e2 text \"Order 4X7-21\"",
+            "elements": [{"value": "4X7"}, {"label": "4X7 left"}],
+            "raw": "{\"text\":\"4X7\"}",
+        }));
+        hide(&mut reply, &later);
+        assert_eq!(
+            reply.unwrap(),
+            json!({
+                "text": "@e1 textbox \"CVV\" \"•••\"\n@e2 text \"Order 4X7-21\"",
+                "elements": [{"value": "•••"}, {"label": "4X7 left"}],
+                "raw": "{\"text\":\"•••\"}",
+            })
+        );
+        assert_eq!(secrets.masked("4X7"), MASK);
+        assert_eq!(secrets.masked("Loading 4X…"), "Loading 4X…");
         assert!(
             carried(
                 "act",

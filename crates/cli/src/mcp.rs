@@ -47,7 +47,7 @@ pub struct Mcp {
     device: Arc<std::sync::Mutex<Option<String>>>,
     client: Arc<Mutex<Option<Client>>>,
     ask: Vec<Category>,
-    held: Arc<Mutex<Option<Held>>>,
+    held: Arc<Mutex<Vec<Held>>>,
     told: Told,
     /// The last screenshot this server returned, for `compare`.
     last_shot: Arc<Mutex<Option<Shot>>>,
@@ -69,6 +69,10 @@ fn held_key(call: &serde_json::Value) -> String {
     format!("{:016x}", KEYS.hash_one(call.to_string()))
 }
 
+/// The most questions open at once on 2026-07-28; the oldest is dropped past it, and its retry is told the prompt
+/// was dismissed (decision D1234).
+const HELD_MOST: usize = 8;
+
 /// The question a 2026-07-28 call returned: the call it belongs to, the batch step it holds and what it asked.
 /// A retry's answer counts only for the call that was asked.
 struct Held {
@@ -82,6 +86,8 @@ struct Held {
     shown: Approved,
     page: serde_json::Value,
     at: std::time::Instant,
+    /// How many times this call asked about a screen that changed under each answer, up to `ASKED_MOST`.
+    asks: usize,
 }
 
 /// Claude Code 2.1 run with `-p` declares elicitation and dismisses every prompt at once. A dismissal this quick was
@@ -1294,6 +1300,7 @@ impl Mcp {
         if autonomous {
             globals.approval = Some(Approval::Autonomous);
         }
+        let mut asks = 0;
         if let Channel::Mrtr {
             answer: Some(reply),
             ..
@@ -1304,95 +1311,96 @@ impl Mcp {
                 Ok(held) => held,
                 Err(r) => return Outcome::Done(r),
             };
+            asks = held.asks;
             globals.approved = Some(held.shown);
         }
-        let first = self
-            .with_client(async |client| {
-                let verb = next(globals.approved.as_ref());
-                execute_with(client, verb, secret.clone(), &globals).await
-            })
-            .await;
-        let Some((label, app, category, details)) = first.as_ref().err().and_then(approval_needed)
-        else {
-            return Outcome::Done(self.reply(&globals, first).await);
-        };
-        let asked = commitment(&label, app.as_deref(), category, &details);
-        let for_page = page_question(&label, app.as_deref(), category, &details);
-        let shown = Approved {
-            label,
-            details,
-            app,
-        };
-        let prompt = format!("Your agent wants to do this on your phone:\n{asked}\nAllow it?");
-        let on_page;
-        let reply = match channel {
-            Channel::Mrtr {
-                can_ask: true,
-                answer: None,
-            } => match question(&prompt) {
-                Ok(q) => {
-                    *self.held.lock().await = Some(Held {
-                        key,
-                        step: 0,
-                        earlier: Earlier::default(),
-                        ran: Vec::new(),
-                        asked,
-                        shown,
-                        page: for_page,
-                        at: std::time::Instant::now(),
-                    });
-                    return Outcome::Ask(q);
-                }
-                Err(why) => return Outcome::Done(cannot_ask(&asked, &why, &[])),
-            },
-            Channel::Peer(peer)
-                if peer
-                    .supported_elicitation_modes()
-                    .contains(&ElicitationMode::Form) =>
-            {
-                let at = std::time::Instant::now();
-                match Self::ask(peer, &prompt).await {
-                    Ok(r) => {
-                        let (r, asked_on_page) =
-                            self.read_by_someone(r, at, &globals, for_page).await;
-                        on_page = asked_on_page;
-                        r
+        loop {
+            let result = self
+                .with_client(async |client| {
+                    let verb = next(globals.approved.as_ref());
+                    execute_with(client, verb, secret.clone(), &globals).await
+                })
+                .await;
+            let Some((label, app, category, details)) =
+                result.as_ref().err().and_then(approval_needed)
+            else {
+                return Outcome::Done(self.reply(&globals, result).await);
+            };
+            let asked = commitment(&label, app.as_deref(), category, &details);
+            if asks == ASKED_MOST {
+                return Outcome::Done(kept_changing(&asked, asks));
+            }
+            asks += 1;
+            let for_page = page_question(&label, app.as_deref(), category, &details);
+            let session = crate::daemon::guard::session_kept(category, &label);
+            let shown = Approved {
+                label,
+                details,
+                app,
+            };
+            let prompt = format!("Your agent wants to do this on your phone:\n{asked}\nAllow it?");
+            let on_page;
+            let reply = match &channel {
+                Channel::Mrtr { can_ask: true, .. } => match question(&prompt, session) {
+                    Ok(q) => {
+                        self.hold(Held {
+                            key,
+                            step: 0,
+                            earlier: Earlier::default(),
+                            ran: Vec::new(),
+                            asked,
+                            shown,
+                            page: for_page,
+                            at: std::time::Instant::now(),
+                            asks,
+                        })
+                        .await;
+                        return Outcome::Ask(q);
                     }
-                    Err(why) => match self.on_the_page(&globals, for_page).await {
-                        Some(r) => {
-                            on_page = true;
+                    Err(why) => return Outcome::Done(cannot_ask(&asked, &why, &[])),
+                },
+                Channel::Peer(peer)
+                    if peer
+                        .supported_elicitation_modes()
+                        .contains(&ElicitationMode::Form) =>
+                {
+                    let at = std::time::Instant::now();
+                    match Self::ask(peer, &prompt, session).await {
+                        Ok(r) => {
+                            let (r, asked_on_page) =
+                                self.read_by_someone(r, at, &globals, for_page).await;
+                            on_page = asked_on_page;
                             r
                         }
-                        None => return Outcome::Done(cannot_ask(&asked, &why, &[])),
-                    },
+                        Err(why) => match self.on_the_page(&globals, for_page).await {
+                            Some(r) => {
+                                on_page = true;
+                                r
+                            }
+                            None => return Outcome::Done(cannot_ask(&asked, &why, &[])),
+                        },
+                    }
                 }
-            }
-            _ => match self.on_the_page(&globals, for_page).await {
-                Some(r) => {
-                    on_page = true;
-                    r
+                _ => match self.on_the_page(&globals, for_page).await {
+                    Some(r) => {
+                        on_page = true;
+                        r
+                    }
+                    None => {
+                        return Outcome::Done(cannot_ask(
+                            &asked,
+                            "this client cannot ask the human",
+                            &[],
+                        ));
+                    }
+                },
+            };
+            match approval(&reply, on_page, &asked, &[]) {
+                Err(r) => return Outcome::Done(r),
+                Ok(chosen) => {
+                    globals.approval = Some(chosen);
+                    globals.approved = Some(shown);
                 }
-                None => {
-                    return Outcome::Done(cannot_ask(
-                        &asked,
-                        "this client cannot ask the human",
-                        &[],
-                    ));
-                }
-            },
-        };
-        match approval(&reply, on_page, &asked, &[]) {
-            Err(r) => Outcome::Done(r),
-            Ok(chosen) => {
-                globals.approval = Some(chosen);
-                globals.approved = Some(shown);
-                let second = self
-                    .with_client(async |client| {
-                        let verb = next(globals.approved.as_ref());
-                        execute_with(client, verb, secret, &globals).await
-                    })
-                    .await;
-                Outcome::Done(self.reply(&globals, second).await)
             }
         }
     }
@@ -1475,6 +1483,7 @@ impl Mcp {
             earlier = steps.earlier(held, result.as_ref().err());
             let asked = commitment(&label, app.as_deref(), category, &details);
             let for_page = page_question(&label, app.as_deref(), category, &details);
+            let session = crate::daemon::guard::session_kept(category, &label);
             let shown = Approved {
                 label,
                 details,
@@ -1486,9 +1495,9 @@ impl Mcp {
                 Channel::Mrtr {
                     can_ask: true,
                     answer: _,
-                } => match question(&prompt) {
+                } => match question(&prompt, session) {
                     Ok(q) => {
-                        *self.held.lock().await = Some(Held {
+                        self.hold(Held {
                             key,
                             step: held,
                             earlier,
@@ -1497,7 +1506,9 @@ impl Mcp {
                             shown,
                             page: for_page,
                             at: std::time::Instant::now(),
-                        });
+                            asks: 0,
+                        })
+                        .await;
                         return Outcome::Ask(q);
                     }
                     Err(why) => return Outcome::Done(cannot_ask(&asked, &why, &ran)),
@@ -1508,7 +1519,7 @@ impl Mcp {
                         .contains(&ElicitationMode::Form) =>
                 {
                     let at = std::time::Instant::now();
-                    match Self::ask(peer, &prompt).await {
+                    match Self::ask(peer, &prompt, session).await {
                         Ok(r) => {
                             let (r, asked_on_page) =
                                 self.read_by_someone(r, at, &globals, for_page).await;
@@ -1603,22 +1614,33 @@ impl Mcp {
         }
     }
 
-    /// The open question, if `key` is the call it was asked for; another call's answer leaves it open.
-    async fn take_held(&self, key: &str) -> Option<Held> {
-        let mut slot = self.held.lock().await;
-        if slot.as_ref().is_some_and(|h| h.key == key) {
-            slot.take()
-        } else {
-            None
+    /// Keeps a call's open question beside the others' (decision D1234); a call asked again replaces its own.
+    async fn hold(&self, held: Held) {
+        let mut open = self.held.lock().await;
+        open.retain(|h| h.key != held.key);
+        if open.len() == HELD_MOST {
+            open.remove(0);
         }
+        open.push(held);
     }
 
-    async fn ask(peer: &Peer<RoleServer>, prompt: &str) -> Result<serde_json::Value, String> {
+    /// The open question asked for `key`; another call's answer leaves every other question open.
+    async fn take_held(&self, key: &str) -> Option<Held> {
+        let mut open = self.held.lock().await;
+        let at = open.iter().position(|h| h.key == key)?;
+        Some(open.remove(at))
+    }
+
+    async fn ask(
+        peer: &Peer<RoleServer>,
+        prompt: &str,
+        session: bool,
+    ) -> Result<serde_json::Value, String> {
         let reply = peer
             .create_elicitation(ElicitRequestParams::FormElicitationParams {
                 meta: None,
                 message: prompt.to_string(),
-                requested_schema: schema(prompt)?,
+                requested_schema: schema(session)?,
             })
             .await
             .map_err(|e| format!("the client could not ask: {e}"))?;
@@ -2268,13 +2290,9 @@ impl Outcome {
     }
 }
 
-/// The answers a prompt offers. Letting a stopped agent go on is for this stop alone, so it has no session answer.
-fn schema(prompt: &str) -> Result<ElicitationSchema, String> {
-    let resume = prompt
-        .lines()
-        .nth(1)
-        .is_some_and(|l| l.starts_with(RESUME_LABEL));
-    let (choices, titles) = if resume {
+/// The answers a prompt offers: the session answer only where the daemon keeps it (`guard::session_kept`).
+fn schema(session: bool) -> Result<ElicitationSchema, String> {
+    let (choices, titles) = if !session {
         (vec![ALLOW.into()], vec!["Allow".into()])
     } else {
         (
@@ -2292,11 +2310,11 @@ fn schema(prompt: &str) -> Result<ElicitationSchema, String> {
         .map_err(|e| e.to_string())
 }
 
-fn question(prompt: &str) -> Result<InputRequiredResult, String> {
+fn question(prompt: &str, session: bool) -> Result<InputRequiredResult, String> {
     let ask = ElicitRequest::new(ElicitRequestParams::FormElicitationParams {
         meta: None,
         message: prompt.to_string(),
-        requested_schema: schema(prompt)?,
+        requested_schema: schema(session)?,
     });
     Ok(InputRequiredResult::from_input_requests(
         [(APPROVAL_KEY.to_string(), InputRequest::Elicitation(ask))].into(),
@@ -2351,6 +2369,17 @@ fn dismissed(asked: Option<&str>, ran: &[String]) -> CallToolResult {
         "Needs the human's approval; {} (no answer: the approval prompt was dismissed).\n{}{ASK_IN_CHAT}",
         undone(asked.unwrap_or_default(), ran),
         asked.map(|a| format!("{a}\n")).unwrap_or_default() + &already(ran)
+    )))
+}
+
+/// A guarded action is asked about at most this many times in one call: a screen that changed under each answer
+/// (a countdown, a total that ticks) would otherwise be asked about without end.
+const ASKED_MOST: usize = 3;
+
+fn kept_changing(asked: &str, asks: usize) -> CallToolResult {
+    needs_approval(text_result(format!(
+        "The screen changed after each of the human's {asks} answers, so {}.\n{asked}\nRead the screen; call again when it holds still, and the human is asked once more.",
+        undone(asked, &[])
     )))
 }
 
@@ -3838,7 +3867,7 @@ mod tests {
 
     #[test]
     fn the_approval_prompt_has_no_answer_chosen_in_advance() {
-        let schema = serde_json::to_value(schema("").unwrap()).unwrap();
+        let schema = serde_json::to_value(schema(true).unwrap()).unwrap();
         assert!(
             schema["properties"]["choice"].get("default").is_none(),
             "{schema}"

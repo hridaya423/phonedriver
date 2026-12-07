@@ -76,6 +76,17 @@ class SimioTests(unittest.TestCase):
         self.assertFalse(replies[0]["ok"])
         self.assertEqual(replies[1]["error"], "unknown op nope")
 
+    def test_no_request_line_is_left_in_memory_after_its_answer(self):
+        requests = [
+            {"op": "set_value", "app": "com.example", "frame": [0, 0, 10, 10], "value": "Zq-made-up-91", "id": 7},
+            {"op": "keys", "keys": [[4, 0]], "id": 8},
+            {"op": "front", "id": 9},
+        ]
+        done = self.run_case("left", stdin="".join(json.dumps(r) + "\n" for r in requests))
+        self.assertEqual(done.returncode, 0, done.stderr[-400:])
+        left = [line for line in done.stderr.splitlines() if line.startswith("left ")]
+        self.assertEqual(left, ["left 0"] * 3)
+
 
 if __name__ == "__main__":
     unittest.main()

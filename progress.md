@@ -10459,6 +10459,14 @@ A read-only second pass by another model (Gemini 4 Neon) read the merged `v0.2.1
 
 All run on the MacBook (node and Python only, no Rust).
 
+## 2026-12-06: a secret under four characters stays masked after its own reply (D1230)
+
+Reproduced first: a three-character card code typed with `secret`, left by a person during a takeover, and left during `wait human` each showed in the next read, and the property, its generator widened to 1 to 3 characters, failed. Now every secret is remembered; a short one is masked where it is a whole text and, in its own reply, anywhere.
+
+Commands (win-pc): before, `cargo test --locked -p phonedriver --test all -- a_three_character secret_property::a_secret_reaches`: 4 failed (`the snapshot after holds the code`, `a later reply holds the code: snapshot`, `the hand-back error holds the code`, `step 1 (a remark): the reply holds the secret Ʒ`). After: `secret_property:: why:: human:: watch:: a_three_character` 58 passed; `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed; `--lib secrets` 10 passed; survey `0 kinds of leak`. Live on emulator-5558: a three-character secret typed into the testbed's plain field read back as `@e32 textbox "•••" focused`, `ok "plain" = "•••"`, `"value":"•••"`; the testbed log had the text event; 0 files under the home held it.
+
+**Not done.** A short secret inside other text after its own reply still shows (a label `code 7Qz sent`); a whole label equal to one is masked for the daemon's life.
+
 ## 2026-12-06: D1211's three review defects (D1214)
 
 `init.rs`: `claude_plugin_scope` replaces `claude_has_plugin`, the new outcome `Both` is printed by `init` and `start`, and `--skill` skips an agent with the plugin. Tests: `crates/cli/tests/init.rs`, six new. Red (Mac mini, `init::`): `22 passed; 6 failed`. Green: `28 passed; 0 failed`. Clippy `-D warnings` on the mini clean; `cargo fmt --all --check` clean. Live results are in D1214. Only the `init::` tests were run, as asked.
@@ -10532,6 +10540,30 @@ From U7. All nine differences held. The playground's old `guard-rules.ts` agains
 
 **Not done.** The caption's "all 277 labels of the guard's eleven-language test" is not what the check covers; I did not touch the copy. The Rust side lives in `guard.rs` (one `mod parity;` line under `cfg(test)`) and `guard/parity.rs`; the batch `safety` also edits `guard.rs`.
 
+## 2026-12-06: the Simulator helper wipes every request line (D1231)
+
+`PUAnswer` in `ios-runner/SimIO/simio.m` wiped the line after `keys` only; a `set_value` (a Simulator's `--secret`) stayed in the buffer. Now every line is wiped after its answer.
+
+Command (Mac mini): `python3 ios-runner/tests/test_simio.py -v`. Before: `test_no_request_line_is_left_in_memory_after_its_answer` failed with `['left 102', 'left 0', 'left 25']`. After: 6 tests OK.
+
+**Not done.** The daemon's serialized copy is not wiped (D1231 says why); the JSON objects the helper parsed are freed uncleared.
+
+## 2026-12-06: a guarded single action asks again when the screen changed (D1232)
+
+`guarded` in `mcp.rs` now loops like `guarded_steps`, bounded at three questions per call (`ASKED_MOST`, carried in `Held::asks` on the retry protocol); at the bound it answers `The screen changed after each of the human's 3 answers, so nothing was tapped.` and never the `autonomous` hint.
+
+Commands (win-pc): before, `--test all -- guard::a_changed_price guard::a_price_that_changes`: 4 failed (elicitation, retry protocol, live page, countdown). After: `guard:: mcp::` 238 passed.
+
+**Not done.** A batch's loop is not bounded (each round needs an answer). No device run: the change is in the MCP server and the guard rig drives the real daemon against the fake phone.
+
+## 2026-12-06: approval questions offer only kept answers; the live page words files and resumes (D1233)
+
+Both U9 claims held. Over MCP a file copy offered `Allow for this session`, which the daemon never keeps for a copy; the live page said `Tap "…"?` for files and resumes. `guard::session_kept` now chooses the answers, and the page's `asked(q)` the words.
+
+Commands: before, win-pc `--test all -- files_mcp::`: `left: ["allow", "session"]`, `right: ["allow"]`; MacBook `node --test packaging/test/live-page.test.js`: the files card read `Tap "copy Download/report.pdf from the phone"?`. After: 33 packaging tests passed; win-pc 305 + 67 passed, clippy clean.
+
+**Not done.** A declined file's refusal still says `nothing was tapped`.
+
 ## 2026-12-06: the site's footer lettering is one cached file (D1244, branch v021/site)
 
 From the second-pass finding U4. `site/` on a production build, before and after, same sources: HTML over 50 pages 8,469,867 to 4,225,629 bytes, `.txt` payloads over 245 files 11,564,216 to 6,226,420, `/` 451,726 to 366,755 raw and 86,492 to 72,462 gzipped, `/docs/` 144,305 to 59,422 raw and 27,435 to 12,838 gzipped. The 37,119-byte `public/assets/footer-mark.svg` (6,757 gzipped) is fetched once and cached.
@@ -10564,6 +10596,12 @@ From `v0.2.1` at `6abd12d5`. Built and tested on win-pc (`pdv2`), the Unix path 
 - **Takeover (optional item).** D172's "no limit" stays; a cancel now ends a call waiting for a person (D1225's note).
 
 **Not done.** A `launch` that starts the iOS runner is not cut by a cancel. A shell command keeps running on the device after a cancel (only the wait for it ends). Ctrl-C of a CLI batch was not run live; the flag and loop are the ones the MCP cancel proved live.
+
+## 2026-12-06: each call keeps its own open question (D1234)
+
+D1219's ignored test, run: `--test all -- guard::two_guarded_taps` failed on 2026-07-28 with `Place order: Needs the human's approval; nothing was tapped (no answer: the approval prompt was dismissed).` `Held` is now a list keyed by call (at most 8); a retry takes only its own. After: both variants pass; `guard:: mcp:: files_mcp::` 250 passed; `guard_property::` 17 passed, at 60 cases 17 passed; `breaks.py` caught all 15 breaks (B3, B4, B6, B6b, B9, B12 rewritten to current code; B13 new). B4 and B13 hang one case after failing two tests; the hung processes were stopped by PID.
+
+**Not done.** `breaks.py` has no time limit, so a break that hangs a case needs a person to stop it.
 
 ## 2026-12-06: the benchmark's bug-report checks need evidence (D1274, branch v021/bench)
 

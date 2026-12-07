@@ -6,12 +6,17 @@ int main(int argc, char **argv)
 {
     @autoreleasepool {
         NSString *which = argc > 1 ? @(argv[1]) : @"";
-        if ([which isEqualToString:@"answers"]) {
+        if ([which isEqualToString:@"answers"] || [which isEqualToString:@"left"]) {
             char *line = NULL;
             size_t capacity = 0;
             while (getline(&line, &capacity, stdin) > 0) {
                 @autoreleasepool {
                     PUReply(PUAnswer(line, capacity));
+                }
+                if ([which isEqualToString:@"left"]) {
+                    size_t left = 0;
+                    for (size_t i = 0; i < capacity; i++) left += line[i] != 0;
+                    fprintf(stderr, "left %zu\n", left);
                 }
             }
             return 0;

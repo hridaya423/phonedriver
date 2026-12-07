@@ -11781,6 +11781,20 @@ That is 7.45 MB less on disk (18%) and 1.2 MB less to download (7.6%) per macOS 
 
 **Limits.** A parent that is in the list but does not come before its child, or two nodes that name each other, is not rejected here: it would loop in the keyboard window walk instead of panicking. The runner is our own code, so this takes a runner bug or a runner of another build.
 
+## D1230. A secret under four characters is remembered and masked where it is a whole text (2026-12-06, amends D70, D209)
+
+**Problem.** D70 masked a secret of fewer than four characters only in the reply to the call that carried it, so that `12` would not blank every label and count holding those digits. A card security code is three characters. Typed with `secret` (or `secret_env`) into a field that shows its text, or left in a code field by a person during a takeover (D209) or a `wait human` (D165), it showed in the next `snapshot`, `find`, `check` and diff, in the hand-back error, and in a full trace. D30 classes such a field as a card code, but the class only refuses plain text; it masks nothing. The property test never saw it because it generated secrets of 12 to 18 characters.
+
+**Choice.** The daemon remembers every secret, whatever its length. One of four characters or more is masked inside any text, as before. A shorter one is masked where it is a whole text: a string of JSON that is exactly it (a field's `value` in `elements`), and a quoted string (`"7Qz"` in a snapshot line, a diff, a `check` summary, an error that quotes the screen, or the same escaped inside JSON). In the reply to the call that carried it, it is still masked inside other text too (`secrets::hide_own`). A cut value's head (D860) and a cut text (`hide_cut`) consider long secrets only.
+
+**Why this shape.** It covers every door the list already reaches (replies, errors, traces, `why`, watchers, notifications, the recording's steps) with no new path, and it keeps D70's reason: a short secret never blanks a part of a label. Masking the values of fields `secret_field::kind` classes as a code was weighed: it needs the element model to carry a display flag through render, diff, `elements`, `find` and `check` separately, misses a short secret typed into a field whose label names no code, and still leaves the trace's own copy to the list.
+
+**What an agent loses.** It cannot read back a short code it typed with `secret`, as it cannot read a long one. A label or a value whose whole text equals a remembered short secret reads `•••` for the rest of the daemon's life (a badge that shows `12` after `12` was typed as a secret). A short secret appended to text a field already held, or shown inside a longer text (`code 7Qz sent`), shows after its own reply.
+
+**Evidence.** On win-pc, before (tree at v0.2.1 tip plus the tests): `cargo test --locked -p phonedriver --test all -- a_three_character secret_property::a_secret_reaches`: 4 failed: `the snapshot after holds the code` (handoff), `a later reply holds the code: snapshot: …"elements"…` (typed with `secret`), `the hand-back error holds the code` (takeover), and the property with its widened generator, `step 1 (a remark): the reply holds the secret Ʒ`. After: those 4 pass, and `secret_property:: why:: human:: watch::` 58 passed. `PROPTEST_CASES=3000 secret_property::a_secret_reaches` passed (120 s), `--lib -- secrets` 10 passed, and the survey printed `0 kinds of leak`. On the API 37 emulator (emulator-5558), the testbed's Text tab, `PHONEDRIVER_SECRET=<3 characters> type --secret --into plain` answered `ok typed into @e32 · verified`; the next `snapshot` read `@e32 textbox "•••" focused`, `find plain` the same, `check plain` `ok "plain" = "•••"`, `snapshot --json` `"value":"•••"`; the testbed's log had the field's text event with the code (`PUTB {"ev":"text","field":"plain",…}`), and `grep -rl` for the code under the run's `PHONEDRIVER_HOME` found 0 files.
+
+**Limits.** The oracle of the property searches a short secret as a whole text only, which is the promise; one inside other text after its own reply is not searched. Screenshots and recordings show what the phone shows. A daemon that restarts forgets, as D70 says.
+
 ## D1214. The plugin check sees the server beside it, the plugin's scope, and its skill (2026-12-06, amends D1211)
 
 **Problem.** A second reader found three defects in D1211. (1) The README orders "Start" before "Plugins", so a person who follows it has the server first and the plugin after; a later `start` or `init` found the plugin first and printed a green tick while the tools were listed twice. (2) A plugin installed with `--scope project` or `--scope local` made `init`, run in that project, skip the user-scoped server, leaving every other project without phonedriver. (3) `init --skill` wrote `SKILL.md` beside a plugin that bundles it.
@@ -11906,6 +11920,38 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 
 **Reopen if.** The rules change shape (the guard reads more than a label) or the site gains a second figure that uses `classify`.
 
+## D1231. The Simulator helper wipes every request line after its answer (2026-12-06, amends D625)
+
+**Problem.** `simio.m` wiped the `getline` buffer after a `keys` request only. A `set_value` request, D625's route for `--secret` on a Simulator, carries the secret as plain JSON, and the helper lives as long as the daemon's connection, so the line stayed in its memory until a longer request overwrote it.
+
+**Choice.** `PUAnswer` wipes the line after every request, with the one `memset_s` that was there for `keys`. It runs on a line of a few hundred bytes, after the answer is made, and also when a handler threw. The daemon's own copy of the serialized line (`simio.rs` `ask`) is not wiped: the daemon keeps every secret in memory until it stops to mask it (D70, D1230), so clearing that copy would not change what its memory holds.
+
+**Evidence.** On the Mac mini, `python3 ios-runner/tests/test_simio.py -v`, new test `test_no_request_line_is_left_in_memory_after_its_answer` (a `set_value` with a made-up value, `keys`, `front`, each followed by a count of the line's nonzero bytes): before, `['left 102', 'left 0', 'left 25']`; after, 6 tests OK. Before the merge of D1238, the same count printed from the helper on an iPhone 17 Simulator (iOS 26.5) after a `set_value` and a `front`: `102 nonzero bytes of 128` and `101` before, `0` and `0` after.
+
+**Limits.** The NSString and NSData that JSON parsing made from the line are freed without being cleared, as they were for `keys`.
+
+## D1232. A single guarded action asks again about a screen that changed while the person decided, at most three times (2026-12-06, amends D27, D104, D560)
+
+**Problem.** `guarded` in `mcp.rs` ran an approved action once and sent whatever came back. When the button's label or the amounts near it changed while the person read the question, the daemon answered `NeedsApproval` again (D104), and the model got an error whose hint said to pass `autonomous`, where the docs promised "you're asked again". On protocol 2026-07-28 the retry that carried the answer fell to the live page or to `cannot ask` for the same reason. `guarded_steps` (a batch) already asked again.
+
+**Choice.** `guarded` loops as `guarded_steps` does: each `NeedsApproval` after an answer is a new question about the screen as it is now, on the channel the call has (elicitation, the retry protocol's question, the live page). One call asks at most three times (`ASKED_MOST`, kept across retry-protocol rounds in `Held::asks`). At the fourth hold the call ends with nothing done: `The screen changed after each of the human's 3 answers, so nothing was tapped.`, the question as asked, and `Read the screen; call again when it holds still, and the human is asked once more.` It is a `needs_approval` refusal and never names `autonomous`. The person sees no further question for that call.
+
+**Why three.** A price that moved once while the person read is the common case and needs one more question; a countdown that ticks every second would otherwise ask for as long as the person keeps allowing. Three answers to a moving screen is enough to say it will not hold still.
+
+**Evidence.** On win-pc, `cargo test --locked -p phonedriver --test all -- guard::a_changed_price guard::a_price_that_changes`, before: 4 failed (open connection: one question, then `"Place order · $35.20" … needs the human's approval`; retry protocol: `Needs the human's approval; nothing was tapped (this client cannot ask the human)`; live page: `the page was shown no question in 10 s`; the countdown: one question). After: `guard:: mcp::` 238 passed; `verify-approval-guard`: `guard_property::` 17 passed, and with `PROPTEST_CASES=60` 17 passed (699 s).
+
+**Limits.** A batch keeps its own loop with no bound (each round still needs the person's answer). The bound counts questions about one call; a new call starts at zero.
+
+## D1233. An approval question offers only answers the daemon keeps, and the live page words a file or a resume as what it is (2026-12-06, amends D170, D255)
+
+**Problem.** Over MCP the question for a file copied to or from a phone offered `Allow for this session`, which `transfer_allowed` does not keep (each copy is asked about, D255's rule for files), so a person who chose it was asked again at the next file. The server chose the answers by reading the prompt's second line for the resume label. On the `phonedriver live` page every question read `Tap "<label>"?`, `Allow taps it once`, `The agent taps it now` and `You allowed: tap "<label>"`, also for `copy Download/report.pdf from the phone` and `Let the agent use Pixel 9 again`.
+
+**Choice.** `guard::session_kept(category, label)` says where a session answer is kept: not for a resume, not for a file copy, yes for a listing of the phone's files (whose label begins with `guard::FILE_LISTING`, now shared with `ops.rs`) and for every tap category. `schema`, `question` and `ask` take that flag instead of reading the prompt. On the page, `asked(q)` gives a tap the words it had and a file or a resume its label as the question (`Copy Download/report.pdf from the phone?`), `Allow lets it happen once. Decline stops it, and the agent is told so.`, `Allowed. The agent goes on now.` / `Declined. Nothing was done.`, and the log line `You allowed: copy …`. No rule of the guard changed.
+
+**Evidence.** On win-pc, `--test all -- files_mcp::`, before: `a copy is asked about each time, so the session answer is not offered for it`, `left: ["allow", "session"]`, `right: ["allow"]`. On the MacBook, `node --test packaging/test/live-page.test.js`, before: `a question about a file or a resume is not worded as a tap` failed with the card `Tap "copy Download/report.pdf from the phone"?`, `Allow taps it once…`, `Allowed. The agent taps it now.`; after: 8 passed, and all 33 packaging tests passed. On win-pc after: `files_mcp:: guard:: mcp:: live:: watch:: guard_property:: secret_property::` 305 passed, `--lib -- mcp:: guard secrets` 67 passed, clippy `-D warnings` clean.
+
+**Limits.** A refusal's text for a file the person declined still says `nothing was tapped` (`undone`); U9 did not name it and the model reads it with the label beside it.
+
 ## D1244. The footer lettering is one cached file, not a prop on every page (2026-12-06, amends D37, D39)
 
 **Problem.** `Footer.tsx` generated the 37 KB halftone SVG of the lettering and passed it as a string prop into the `"use client"` `FootMark`. Next.js writes a client prop twice: in the HTML and again in the page's RSC payload. On a production build of `site/` the footer alone was 4.2 MB of the 8.5 MB of HTML over 50 pages and 5.0 MB of the 11.6 MB of `.txt` payloads. A docs page weighed 144,305 bytes raw and 27,435 gzipped, of which 84,883 and 14,597 were the footer mark.
@@ -12002,6 +12048,18 @@ In the first sitting the tap after the cancelled shell took 8.3 s; its trace put
 **Limits.** `Held` is published when a call takes the lease and after each call, so a lease that lapsed or was released in the last instant is still seen: the margin of a second covers lapsing; a release that lands while the second call is checked gives one `device_busy` that the next try does not get.
 
 **A takeover left open.** D172 chose that an agent's call waits for a person with no limit of its own and listed the cost ("a waiting call holds the agent's turn"). With D1223 an MCP client that gives up can cancel that wait (the call is then not run) and tell its person, so the reason D172 gave for no limit still holds and it is left as it is.
+
+## D1234. Each call's open question is kept on its own, so two guarded taps sent together are both asked and answered (2026-12-06, amends D27, D1219)
+
+**Problem.** D1219: on protocol 2026-07-28 the server kept one open question (`Held`). Two guarded taps sent in one turn (`Place order`, `Delete photo`) each returned a question; the second replaced the first, so the first call's retry, carrying the human's Allow, found no question of its own and was told `Needs the human's approval; nothing was tapped (no answer: the approval prompt was dismissed)` and `Do not call this tool again until they say yes`. It failed closed, but the reply was false.
+
+**Choice.** The server keeps a list of open questions, one per call (`held_key`, a keyed hash of the tool and its arguments). A call that asks puts its question in the list, replacing only its own earlier one; a retry takes only the question with its own key, so one call's answer can never open another's, and every other question stays open. Each retry is answered when it comes, so the questions are answered in the order the client sends the retries. At most 8 are open (`HELD_MOST`); past that the oldest is dropped, and its retry is answered as a dismissed prompt, as any retry with no question is. Nothing else about an answer changed: it still counts only for its own call and the screen it was asked about (D104).
+
+**Why a list and not more.** The calls already run one at a time on the server's one daemon connection (D1219), so the only shared state was the single slot. Two calls with the same tool and arguments share a key, as they did; the second asks again and replaces the first's question, which is the old behaviour for that case.
+
+**Evidence.** On win-pc, `--test all -- guard::two_guarded_taps`, with the `#[ignore]` removed, before: `Place order: Needs the human's approval; nothing was tapped (no answer: the approval prompt was dismissed).` After: both protocol variants pass, and `guard:: mcp:: files_mcp::` 250 passed. `verify-approval-guard`: `guard_property::` 17 passed, `PROPTEST_CASES=60` 17 passed (596 s), and every break in `breaks.py` was caught. B3 and B4 named the single slot and were rewritten for the list; B6, B6b, B9 and B12 had stopped matching the code before this change and were rewritten to the lines that now carry them; B13, a retry that takes the newest question whatever its key, is new. B4 and B13 each failed `f2_a_stray_answer_does_not_cancel_the_pending_question` and a stale-retry property, then hung on one case of it and were stopped by hand.
+
+**Limits.** A client that never retries leaves its question in the list until 8 newer ones push it out; the list holds no typed secret, since a call is named by a keyed hash.
 
 ## D1274. The bug-report checks need evidence, not matching words, and a crashed check is not a pass (2026-12-06, amends the rubric v2 of docs/bench/jobs.md)
 
