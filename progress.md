@@ -10877,3 +10877,7 @@ Reds (Mac mini): with a temporary `sleep 25` in the last round's build script, `
 ## 2026-12-07: `Shell.java` timeout left alone (branch v021/loose)
 
 The note at the end of the audit's third pass (`Shell.run()` polls `exitValue()` every 2 ms and calls `destroy()` without `destroyForcibly()`). Not reproduced and not changed: the brief allowed the `sh -c "sleep 60 & wait"` run through the agent jar only with an emulator free and win-pc quiet, and at 09:40 UTC win-pc ran 31 compiler processes of another project at 100 % CPU.
+
+## 2026-12-07: the fork tests' fake emulator exits with its folder (branch v021/loose)
+
+Found while cleaning up after D1286: the fake `emulator` script waited for a `stop` file that `Stops` writes just before the test's temporary folder is deleted, so it never saw it and looped every 50 ms for good. On the Mac mini, 69 such loops from this tree's runs, and 10 each from `base` and `tidy` (left alone: not this tree's). It now also exits when its folder is gone. `android_forks::` `7 passed; 0 failed`, and `pgrep` finds 0 loops of this tree after the run (69 stopped by pid before it).

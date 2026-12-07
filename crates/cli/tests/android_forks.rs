@@ -114,7 +114,8 @@ async fn serve(mut s: TcpStream, serials: Serials) {
 }
 
 /// An `emulator` program that writes the arguments of each start as a line of `args.txt` and stays up until the test
-/// ends (the file `stop`), or on Unix until a file `die-<its -port>` appears, when it says why and exits 1.
+/// ends (the file `stop`, or its folder gone), or on Unix until a file `die-<its -port>` appears, when it says why and
+/// exits 1.
 fn fake_emulator(dir: &std::path::Path) -> std::path::PathBuf {
     let args = dir.join("args.txt");
     let stop = dir.join("stop");
@@ -123,9 +124,10 @@ fn fake_emulator(dir: &std::path::Path) -> std::path::PathBuf {
         std::fs::write(
             &program,
             format!(
-                "@echo %* >> \"{}\"\r\n:wait\r\n@if exist \"{}\" exit /b 0\r\n@ping -n 2 127.0.0.1 > nul\r\n@goto wait\r\n",
+                "@echo %* >> \"{}\"\r\n:wait\r\n@if exist \"{}\" exit /b 0\r\n@if not exist \"{}\" exit /b 0\r\n@ping -n 2 127.0.0.1 > nul\r\n@goto wait\r\n",
                 args.display(),
-                stop.display()
+                stop.display(),
+                dir.display()
             ),
         )
         .unwrap();
@@ -135,7 +137,7 @@ fn fake_emulator(dir: &std::path::Path) -> std::path::PathBuf {
         std::fs::write(
             &program,
             format!(
-                "#!/bin/sh\necho \"$@\" >> '{args}'\nport=$(echo \"$@\" | sed 's/.*-port \\([0-9]*\\).*/\\1/')\nwhile [ ! -e '{stop}' ]; do\n  if [ -e '{dir}/die-'$port ]; then echo 'PANIC: told to stop'; exit 1; fi\n  sleep 0.05\ndone\n",
+                "#!/bin/sh\necho \"$@\" >> '{args}'\nport=$(echo \"$@\" | sed 's/.*-port \\([0-9]*\\).*/\\1/')\nwhile [ ! -e '{stop}' ] && [ -d '{dir}' ]; do\n  if [ -e '{dir}/die-'$port ]; then echo 'PANIC: told to stop'; exit 1; fi\n  sleep 0.05\ndone\n",
                 args = args.display(),
                 stop = stop.display(),
                 dir = dir.display()
