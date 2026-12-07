@@ -827,6 +827,43 @@ async fn cli(home: &tempfile::TempDir, socket: &PathBuf, args: &[&str]) -> Strin
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_command_line_that_shares_the_default_session_with_another_process_is_told_once() {
+    let (home, socket) = fake_daemon(vec![fakes::tree(&["One"])]).await;
+    let stderr_of = |args: &'static [&'static str]| {
+        let mut c = Command::cargo_bin("phonedriver").unwrap();
+        c.env("PHONEDRIVER_HOME", home.path())
+            .env("PHONEDRIVER_SOCKET", &socket)
+            .env_remove("PHONEDRIVER_SESSION")
+            .env_remove("PHONEDRIVER_DEVICE")
+            .args(args);
+        tokio::task::spawn_blocking(move || {
+            String::from_utf8(c.assert().success().get_output().stderr.clone()).unwrap()
+        })
+    };
+    let alone = stderr_of(&["snapshot"]).await.unwrap();
+    assert!(!alone.contains("note:"), "{alone}");
+    let other = phonedriver::daemon::socket::connect(&socket).await.unwrap();
+    let (read, mut write) = tokio::io::split(other);
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {
+        "version": phonedriver::wire::VERSION, "client": "cli", "session": "default", "pid": 1}});
+    write
+        .write_all(format!("{hello}\n").as_bytes())
+        .await
+        .unwrap();
+    let mut greeted = String::new();
+    BufReader::new(read).read_line(&mut greeted).await.unwrap();
+    assert!(!greeted.contains("note"), "{greeted}");
+    let told = stderr_of(&["snapshot"]).await.unwrap();
+    assert!(
+        told.contains("note: ") && told.contains("PHONEDRIVER_SESSION=<name>"),
+        "{told}"
+    );
+    let again = stderr_of(&["snapshot"]).await.unwrap();
+    assert!(!again.contains("note:"), "said once: {again}");
+    drop(write);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_cli_prints_the_device_line_once_per_session_and_again_when_it_changes() {
     let (home, socket) = fake_daemon(vec![fakes::tree(&["One", "Two"])]).await;
     let first = cli(&home, &socket, &["snapshot"]).await;

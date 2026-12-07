@@ -117,6 +117,8 @@ pub const ACTOR_METHODS: &[&str] = &[
 
 pub use farm::routed_to_a_host;
 
+/// What a command line is told when another process uses the session `default` at the same time (decision D1285).
+const SHARED_DEFAULT: &str = "another process is using the session `default` too, so the two share one device lease, one set of refs and one baseline; give each agent its own with PHONEDRIVER_SESSION=<name>";
 const IDLE_EXIT: Duration = Duration::from_secs(15 * 60);
 const NEEDS_USER: i32 = -32005;
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
@@ -452,6 +454,10 @@ pub struct Daemon {
     source: Arc<policy::Gated>,
     home: PathBuf,
     actors: Mutex<HashMap<String, actor::Handle>>,
+    /// The connections open now of command lines on the session `default`, by process, and whether one was told it
+    /// shares that session with another process (decision D1285).
+    default_lines: Mutex<HashMap<u64, usize>>,
+    told_shared: AtomicBool,
     /// The Android devices calls have gone to, each until it has stayed away for `BACK_WAIT`.
     in_use: Mutex<std::collections::HashSet<String>>,
     traces: Traces,
@@ -538,6 +544,8 @@ impl Daemon {
             taken: Mutex::default(),
             handed: Notify::new(),
             actors: Mutex::default(),
+            default_lines: Mutex::default(),
+            told_shared: AtomicBool::new(false),
             in_use: Mutex::default(),
             told: Mutex::default(),
             told_unread: Mutex::default(),
@@ -1793,6 +1801,15 @@ impl Daemon {
         Ok(())
     }
 
+    /// Counts a command line's connection on the session `default`; true the first time another process has one open
+    /// too, since the two then share one lease, one set of refs and one baseline (decision D1285).
+    fn one_more_default_line(&self, pid: u64) -> bool {
+        let mut lines = self.default_lines.lock().unwrap_or_else(|e| e.into_inner());
+        let others = lines.keys().any(|p| *p != pid);
+        *lines.entry(pid).or_default() += 1;
+        others && !self.told_shared.swap(true, Ordering::SeqCst)
+    }
+
     async fn connection(self: Arc<Self>, stream: socket::Stream) {
         let (read, mut write) = split(stream);
         let mut lines = BufReader::new(read).lines();
@@ -1813,6 +1830,7 @@ impl Daemon {
         let mut human = false;
         let mut hello: Option<Value> = None;
         let mut a_page = false;
+        let mut default_line: Option<u64> = None;
         loop {
             if hung_up {
                 break;
@@ -1930,7 +1948,7 @@ impl Daemon {
                         Vec::new()
                     };
                     let hangup = Arc::new(AtomicBool::new(false));
-                    let (result, remote) = {
+                    let (mut result, remote) = {
                         let call = progress::hung_up_by(
                             Some(hangup.clone()),
                             progress::told((wants_progress || watched).then_some(sink), async {
@@ -2115,6 +2133,17 @@ impl Daemon {
                     if req.method == "hello" && result.is_ok() && !greeted {
                         greeted = true;
                         self.greeted.fetch_add(1, Ordering::SeqCst);
+                        if let Some(said) = &hello
+                            && said["client"] == "cli"
+                            && session == "default"
+                            && let Some(pid) = said["pid"].as_u64()
+                            && let Ok(r) = &mut result
+                        {
+                            default_line = Some(pid);
+                            if self.one_more_default_line(pid) {
+                                r["note"] = json!(SHARED_DEFAULT);
+                            }
+                        }
                     }
                     (req.id, result)
                 }
@@ -2132,6 +2161,15 @@ impl Daemon {
         }
         if greeted {
             self.greeted.fetch_sub(1, Ordering::SeqCst);
+        }
+        if let Some(pid) = default_line {
+            let mut lines = self.default_lines.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(open) = lines.get_mut(&pid) {
+                *open -= 1;
+                if *open == 0 {
+                    lines.remove(&pid);
+                }
+            }
         }
         if a_page {
             self.pages.fetch_sub(1, Ordering::SeqCst);

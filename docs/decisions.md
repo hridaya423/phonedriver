@@ -12353,3 +12353,15 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 
 **Reopen if.** A long-running daemon's live memory grows with the number of devices it has seen past about 10 MB each.
 
+## D1285. A command line that shares the session `default` with another process is told once (2026-12-07, amends D52)
+
+**Problem.** Every command line that does not set `PHONEDRIVER_SESSION` is the session `default`, so two agents that drive phonedriver through a shell share one lease, one set of refs and one diff baseline: no `device_busy`, and one agent's `snapshot` changes what the other's next reply calls changed. Nothing told either (audit L4).
+
+**Measured.** `cli::a_command_line_that_shares_the_default_session_with_another_process_is_told_once` (a fake daemon; a connection that greets as `cli` on `default` with another pid stays open while `phonedriver snapshot` runs) failed before the change: the command's stderr was empty. After, on the Mac mini, it passes: a command alone is told nothing, the one that overlaps another process is told, and the next is not.
+
+**Choice.** `hello` carries the client's pid. The daemon counts the open connections of `cli` clients on `default` by pid; a `hello` that arrives while another pid has one open gets `note` in its result, once a daemon, and the CLI prints `note: another process is using the session `default` too, so the two share one device lease, one set of refs and one baseline; give each agent its own with PHONEDRIVER_SESSION=<name>` on stderr. A second connection of the same process (`Client::beside`) is not another process. `SKILL.md`, which `init --skill` writes, says that two agents on one machine each set their own `PHONEDRIVER_SESSION=<name>` (75 bytes; the file is 3,736 of its 3,800). How sessions work is unchanged.
+
+**Costs.** Only overlapping commands are seen: two agents whose commands never run at the same moment are not told, and one agent that runs a command in the background beside another is told once without cause. The note is said once a daemon, to the client that arrived second.
+
+**Reopen if.** Agents that share `default` still report stale refs or wrong diffs without having been told.
+

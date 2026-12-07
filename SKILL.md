@@ -16,7 +16,7 @@ phonedriver shows an Android or iOS screen as text and operates it, through MCP 
 - An emulator's console: `shell` with `emu geo fix <lon> <lat>`.
 - Work you will be asked again: `replay` with `save: true`. When a replay stops at a step, do that step, then replay with `from` the next. A scene names people: `as: {"alice":"<device>","bob":"<device>"}`.
 
-On the command line a parameter is a flag (`--select 19:45`), `page`, `notifications` and `save <file>` are verbs, calls go one at a time, and steps in a row are one `batch` (tap, type, set, swipe, scroll, press, launch, wait, snapshot with `find`, check, assert); `phonedriver <verb> --help` has the rest.
+On the command line a parameter is a flag (`--select 19:45`), `page`, `notifications` and `save <file>` are verbs, calls go one at a time, and steps in a row are one `batch` (tap, type, set, swipe, scroll, press, launch, wait, snapshot with `find`, check, assert); `phonedriver <verb> --help` has the rest. Two agents on one machine each set their own `PHONEDRIVER_SESSION=<name>`.
 
 ## Reading the screen
 

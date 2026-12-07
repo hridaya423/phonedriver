@@ -23,7 +23,7 @@ Cancel: while a request runs, a client may send `{"jsonrpc":"2.0","method":"canc
 
 | Method | Params | Result |
 |---|---|---|
-| `hello` | `version, client, progress?` | `version, pid` |
+| `hello` | `version, client, progress?, pid?` | `version, pid, note?`: `note` goes, once a daemon, to a `cli` client on the session `default` whose `pid` (the client's process) differs from one that has a connection open on it (D1285); the CLI prints it on stderr |
 | `mask` | `text` | `{text}`: the text with every secret the daemon remembers masked (D105), for text a client made from the screen, such as what a screenshot comparison read. Traced by its length |
 | `shutdown` | none | `{pid}` (the daemon exits, ending the iOS runners it started) |
 | `devices` | none | `[DeviceSummary]` |

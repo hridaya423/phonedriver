@@ -66,7 +66,8 @@ pub fn can_ask_a_person() -> bool {
 fn hello(kind: &str, session: &str) -> Value {
     let progress =
         kind == "mcp" || kind == "teach" || kind == "cli" && std::io::stderr().is_terminal();
-    json!({"version": VERSION, "client": kind, "progress": progress, "session": session, "app_scope": app_scope()})
+    json!({"version": VERSION, "client": kind, "progress": progress, "session": session, "app_scope": app_scope(),
+           "pid": std::process::id()})
 }
 
 /// The app scope this client's environment sets, normalized, so the daemon can refuse to serve a client that asked
@@ -209,7 +210,12 @@ impl Client {
             }
         };
         match client.call_raw("hello", hello(kind, &session)).await {
-            Ok(_) => Ok(client),
+            Ok(greeted) => {
+                if let Some(note) = greeted["note"].as_str() {
+                    eprintln!("note: {note}");
+                }
+                Ok(client)
+            }
             Err(e) if e.code == VERSION_MISMATCH && e.data["others"].as_u64().unwrap_or(0) == 0 => {
                 let _ = client.call_raw("shutdown", json!({})).await;
                 drop(client);

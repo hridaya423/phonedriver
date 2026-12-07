@@ -10861,3 +10861,9 @@ From audit L6. Reproduced on the Mac mini before the change, tests written first
 From audit L8, the half D1259 left. Measured first on the Mac mini (a throwaway `--ignored` test, not committed: 20 fake devices, each taken, sent 30 one-megabyte units and released; live bytes from `heap`): 0.6 MB at the start, 32.2 MB at 1 device idle, 158.5 MB at 5, 632.0 MB at 20 (`1024KB[600]`). Non-video state per device about 140 KB, so the actors stay. Red: `cargo test --locked -p phonedriver --lib -- daemon::why::tests::a_span` failed `left: 30000, right: 10000`. Green: `daemon::why` `10 passed; 0 failed`; `--test all -- why bug` `47 passed; 0 failed`; the measurement 31 s after the last release: `All zones: 5887 nodes (212518224 bytes)`, `1024KB[200]`.
 
 **Not done.** RSS on macOS does not fall (the allocator keeps the freed blocks for reuse). Not measured on an emulator's real stream.
+
+## 2026-12-07: a command line that shares `default` with another process is told once (D1285, branch v021/loose)
+
+From audit L4, the smallest step the brief asked for. Red (Mac mini): `cargo test --locked -p phonedriver --test all -- cli::a_command_line_that_shares` failed at the `told` assertion (empty stderr). Green: `cli::` `50 passed; 0 failed` (with the SKILL.md byte cap test: 3,736 of 3,800), `--lib -- client` `14 passed; 0 failed`; `node --test packaging/test/plugin.test.js` passes on the MacBook (the plugin's SKILL.md is the root one).
+
+**Not done.** Two agents whose commands never overlap are not told (D1285, Costs). No change to how sessions work.
