@@ -10,8 +10,8 @@ use serde_json::value::RawValue;
 
 use super::{
     CLAUDE_SKILLS, COPILOT_SKILLS, NAME, SHARED_SKILLS, SKILL, claude_config_file,
-    claude_plugin_scope, codex_home, cursor_has_plugin, first_line, on_path, outside_scratch, said,
-    vs_code_user,
+    claude_plugin_scope, codex_home, cursor_has_plugin, first_line, on_path, outside_scratch,
+    replace, said, vs_code_user,
 };
 
 const NOTHING: &str = "nothing to remove";
@@ -67,21 +67,6 @@ fn without_entry(text: &str, key: &str) -> Option<String> {
     (serde_json::from_str::<Value>(&new).ok()? == wanted).then_some(new)
 }
 
-fn rewrite(file: &Path, text: &str) -> std::io::Result<()> {
-    let target = if file.symlink_metadata()?.is_symlink() {
-        file.canonicalize()?
-    } else {
-        file.to_path_buf()
-    };
-    if let Some(why) = outside_scratch(&target) {
-        return Err(std::io::Error::other(why));
-    }
-    let partial = target.with_extension("json.phonedriver-partial");
-    std::fs::copy(&target, &partial)?;
-    std::fs::write(&partial, text)?;
-    std::fs::rename(&partial, &target)
-}
-
 fn from_file(dir: PathBuf, name: &str, key: &str, dry_run: bool) -> Option<Removal> {
     if !dir.is_dir() {
         return None;
@@ -90,8 +75,15 @@ fn from_file(dir: PathBuf, name: &str, key: &str, dry_run: bool) -> Option<Remov
     if let Some(why) = outside_scratch(&file) {
         return Some(Err(why));
     }
-    let Ok(text) = std::fs::read_to_string(&file) else {
-        return Some(Ok(NOTHING.into()));
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Ok(NOTHING.into())),
+        Err(e) => {
+            return Some(Ok(format!(
+                "not changed: {} cannot be read ({e})",
+                file.display()
+            )));
+        }
     };
     let by_hand = |why: &str| {
         Some(Ok(format!(
@@ -119,7 +111,7 @@ fn from_file(dir: PathBuf, name: &str, key: &str, dry_run: bool) -> Option<Remov
     if dry_run {
         return Some(Ok(format!("would remove `{NAME}` from {}", file.display())));
     }
-    Some(match rewrite(&file, &new) {
+    Some(match replace(&file, &new) {
         Ok(()) => Ok(format!("removed `{NAME}` from {}", file.display())),
         Err(e) => Err(format!("failed: cannot write {}: {e}", file.display())),
     })

@@ -171,18 +171,81 @@ fn with_server(
 /// files.
 fn outside_scratch(path: &Path) -> Option<String> {
     let root = std::env::var_os("PHONEDRIVER_SCRATCH_ROOT")?;
-    let plain = |p: &Path| p.to_string_lossy().replace('\\', "/").to_lowercase();
+    let plain = |p: &Path| real(p).to_string_lossy().replace('\\', "/").to_lowercase();
     let root = plain(&PathBuf::from(root));
     let target = plain(path);
     (!target.starts_with(root.trim_end_matches('/')))
         .then(|| format!("{} is outside PHONEDRIVER_SCRATCH_ROOT", path.display()))
 }
 
+/// `path` with the links and `..` of the part of it that exists resolved.
+fn real(path: &Path) -> PathBuf {
+    path.canonicalize()
+        .unwrap_or_else(|_| match (path.parent(), path.file_name()) {
+            (Some(dir), Some(name)) => real(dir).join(name),
+            _ => path.to_path_buf(),
+        })
+}
+
+/// The file a write to `file` lands in: `file`, or what a link there names, whether or not that exists yet.
+fn behind_links(file: &Path) -> std::io::Result<PathBuf> {
+    let mut path = file.to_path_buf();
+    for _ in 0..32 {
+        match std::fs::read_link(&path) {
+            Ok(to) => path = path.parent().unwrap_or(Path::new("")).join(to),
+            Err(_) => return Ok(path),
+        }
+    }
+    Err(std::io::Error::other("too many symbolic links"))
+}
+
+/// Writes `text` beside the file and renames it into place, through a link to the file it names. A file that was
+/// there keeps its mode, set before the text goes in: it may hold other servers' tokens (decision D1297).
+fn replace(file: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let target = behind_links(file)?;
+    if let Some(why) = outside_scratch(&target) {
+        return Err(std::io::Error::other(why));
+    }
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(".phonedriver-partial");
+    let partial = target.with_file_name(name);
+    let _ = std::fs::remove_file(&partial);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial)
+        .and_then(|mut new| {
+            // Windows has no mode to keep, and its read-only bit on the new file would stop the rename.
+            if !cfg!(windows)
+                && let Ok(was) = std::fs::metadata(&target)
+            {
+                new.set_permissions(was.permissions())?;
+            }
+            new.write_all(text.as_bytes())
+        })
+        .and_then(|()| std::fs::rename(&partial, &target));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    written
+}
+
 fn in_file(file: &Path, key: &str, server: &Server, dry_run: bool) -> Outcome {
     if let Some(why) = outside_scratch(file) {
         return Outcome::Failed(why);
     }
-    let existing = std::fs::read_to_string(file).ok();
+    let existing = match std::fs::read_to_string(file) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Outcome::NotChanged(format!(
+                "{} cannot be read ({e}). The entry:\n{}",
+                file.display(),
+                server.to_paste(key)
+            ));
+        }
+    };
     let text = match with_server(existing.as_deref(), key, server) {
         Ok(None) => return Outcome::Already,
         Ok(Some(text)) => text,
@@ -197,8 +260,7 @@ fn in_file(file: &Path, key: &str, server: &Server, dry_run: bool) -> Outcome {
     if dry_run {
         return Outcome::Did(format!("would add to {}", file.display()));
     }
-    let partial = file.with_extension("json.phonedriver-partial");
-    match std::fs::write(&partial, text).and_then(|()| std::fs::rename(&partial, file)) {
+    match replace(file, &text) {
         Ok(()) => Outcome::Did(format!("added to {}", file.display())),
         Err(e) => Outcome::Failed(format!("cannot write {}: {e}", file.display())),
     }

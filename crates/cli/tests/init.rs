@@ -746,12 +746,7 @@ fn init_remove_takes_out_its_entry_and_keeps_every_other_byte() {
     )
     .unwrap();
     std::os::unix::fs::symlink(&kept, m.path(".gemini/settings.json")).unwrap();
-    let out = m
-        .init(&["--remove"])
-        .env("PHONEDRIVER_SCRATCH_ROOT", "/")
-        .assert()
-        .success();
-    let out = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    let out = m.out(&["--remove"]);
     assert_eq!(
         fs::read_to_string(&cursor).unwrap(),
         "{\n\t\"z\": 1.50,\n\t\"mcpServers\": {\n\t\t\"b\": {\"command\":\"b\"},\n\t\t\"a\": {}\n\t}\n}",
@@ -862,4 +857,163 @@ fn init_remove_with_a_dry_run_changes_nothing_and_runs_no_removal() {
         assert!(out.contains(line), "no {line:?} in:\n{out}");
     }
     m.init(&["--remove", "--skill"]).assert().failure();
+}
+
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).unwrap().is_symlink()
+}
+
+/// The three JSON configs, each a link into a dotfiles folder: one absolute, one relative, one through a second link.
+fn linked_configs(m: &Machine) -> [(std::path::PathBuf, std::path::PathBuf, &'static str); 3] {
+    use std::os::unix::fs::symlink;
+    crate::scratch::with_vs_code(m.0.path());
+    let code = if cfg!(target_os = "macos") {
+        "Library/Application Support/Code/User"
+    } else {
+        "config/Code/User"
+    };
+    for dir in ["dotfiles", ".cursor", ".gemini"] {
+        fs::create_dir_all(m.path(dir)).unwrap();
+    }
+    let kept = ["cursor.json", "gemini.json", "code.json"].map(|n| m.path("dotfiles").join(n));
+    for (file, key) in kept.iter().zip(["mcpServers", "mcpServers", "servers"]) {
+        fs::write(file, format!("{{\"{key}\": {{\"other\": {{}}}}}}\n")).unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let [cursor, gemini, vs_code] = kept;
+    let links = [
+        m.path(".cursor/mcp.json"),
+        m.path(".gemini/settings.json"),
+        m.path(code).join("mcp.json"),
+    ];
+    symlink(&cursor, &links[0]).unwrap();
+    symlink("../dotfiles/gemini.json", &links[1]).unwrap();
+    symlink(&vs_code, m.path("dotfiles/hop.json")).unwrap();
+    symlink(m.path("dotfiles/hop.json"), &links[2]).unwrap();
+    let [a, b, c] = links;
+    [
+        (a, cursor, "mcpServers"),
+        (b, gemini, "mcpServers"),
+        (c, vs_code, "servers"),
+    ]
+}
+
+#[test]
+fn a_linked_config_stays_a_link_and_its_private_target_gets_the_entry() {
+    let m = Machine::new();
+    let configs = linked_configs(&m);
+    let out = m.out(&["--register-only"]);
+    for (link, target, key) in &configs {
+        assert!(is_link(link), "{}:\n{out}", link.display());
+        assert_eq!(json(target)[key]["phonedriver"]["command"], "npx", "{out}");
+        assert_eq!(json(target)[key]["other"], serde_json::json!({}), "{out}");
+        assert_eq!(mode(target), 0o600, "{}:\n{out}", target.display());
+    }
+    let removed = m.out(&["--remove"]);
+    for (link, target, key) in &configs {
+        assert!(is_link(link), "{}:\n{removed}", link.display());
+        assert!(json(target)[key]["phonedriver"].is_null(), "{removed}");
+        assert_eq!(mode(target), 0o600, "{removed}");
+    }
+    let left: Vec<_> = fs::read_dir(m.path("dotfiles"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.contains("partial"))
+        .collect();
+    assert_eq!(left, Vec::<String>::new());
+}
+
+#[test]
+fn a_private_config_keeps_its_mode_and_a_new_one_gets_the_ordinary_mode() {
+    let m = Machine::new().with_every_agent();
+    let settings = m.path(".gemini/settings.json");
+    fs::set_permissions(&settings, fs::Permissions::from_mode(0o600)).unwrap();
+    m.out(&["--register-only"]);
+    assert_eq!(mode(&settings), 0o600);
+    let ordinary = m.path("ordinary");
+    fs::write(&ordinary, "").unwrap();
+    assert_eq!(mode(&m.path(".cursor/mcp.json")), mode(&ordinary));
+}
+
+#[test]
+fn a_link_to_a_config_not_there_yet_is_kept_and_its_target_made() {
+    let m = Machine::new();
+    fs::create_dir(m.path(".cursor")).unwrap();
+    fs::create_dir(m.path("dotfiles")).unwrap();
+    let link = m.path(".cursor/mcp.json");
+    std::os::unix::fs::symlink("../dotfiles/cursor.json", &link).unwrap();
+    let out = m.out(&["--register-only"]);
+    assert!(is_link(&link), "{out}");
+    assert_eq!(
+        json(&m.path("dotfiles/cursor.json"))["mcpServers"]["phonedriver"]["command"],
+        "npx",
+        "{out}"
+    );
+}
+
+#[test]
+fn a_config_that_cannot_be_read_as_text_is_not_written_over() {
+    let m = Machine::new();
+    fs::create_dir(m.path(".cursor")).unwrap();
+    let file = m.path(".cursor/mcp.json");
+    let utf16 = [0xff, 0xfe, b'{', 0, b'}', 0];
+    fs::write(&file, utf16).unwrap();
+    let out = m.init(&["--register-only"]).assert().success();
+    let out = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), utf16, "{out}");
+    assert!(out.contains("Cursor       not changed: "), "{out}");
+    assert!(out.contains("cannot be read"), "{out}");
+    let removed = m.out(&["--remove"]);
+    assert_eq!(fs::read(&file).unwrap(), utf16, "{removed}");
+    assert!(removed.contains("Cursor       not changed: "), "{removed}");
+}
+
+#[test]
+fn a_link_that_leaves_the_scratch_root_is_not_written_through() {
+    let m = Machine::new();
+    let elsewhere = tempfile::tempdir().unwrap();
+    fs::create_dir(m.path(".cursor")).unwrap();
+    let theirs = elsewhere.path().join("mcp.json");
+    fs::write(&theirs, "{}").unwrap();
+    let up = Path::new("../..").join(elsewhere.path().file_name().unwrap());
+    for link_to in [theirs.clone(), up.join("mcp.json"), up.join("new.json")] {
+        let link = m.path(".cursor/mcp.json");
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(&link_to, &link).unwrap();
+        let out = m.init(&["--register-only"]).assert().failure();
+        let out = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+        assert!(out.contains("outside PHONEDRIVER_SCRATCH_ROOT"), "{out}");
+        assert_eq!(fs::read_to_string(&theirs).unwrap(), "{}", "{out}");
+        assert!(!elsewhere.path().join("new.json").exists(), "{out}");
+    }
+}
+
+#[test]
+fn start_writes_a_linked_private_config_the_same_way() {
+    let m = Machine::new();
+    let [(link, target, key), ..] = linked_configs(&m);
+    let mut start = Command::cargo_bin("phonedriver").unwrap();
+    start.arg("start").env_clear();
+    for (k, v) in crate::scratch::env(m.0.path()) {
+        start.env(k, v);
+    }
+    let out = start
+        .env("PATH", m.path("bin"))
+        .env("PHONEDRIVER_HOME", m.path("pd"))
+        .env("PHONEDRIVER_NPX", "1")
+        .env("ADB_SERVER_SOCKET", "tcp:127.0.0.1:1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(is_link(&link), "{text}");
+    assert_eq!(
+        json(&target)[key]["phonedriver"]["command"],
+        "npx",
+        "{text}"
+    );
+    assert_eq!(mode(&target), 0o600, "{text}");
 }

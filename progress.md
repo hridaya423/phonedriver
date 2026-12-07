@@ -10899,3 +10899,9 @@ A default server's `tools/list` printed 20 tools on the mini, `files` not among 
 57 lines under six headings; the D1219 line (a bug D1234 fixes) is removed, and `comm` of the bullets before and after shows that one line gone and none added or reworded. `node --test packaging/test/release-notes.test.js`: `pass 6, fail 0`. `release-notes.js` on the section: 17,759 bytes, published whole (limit 100,000).
 
 **Not done.** No version, no date.
+
+## 2026-12-07: a config is written through its link and keeps its mode (D1297, branch v021/tidy)
+
+Found while building `init --remove`. Red on the mini (`--test all -- init::`, `31 passed; 6 failed`): the link replaced, `left: 420 right: 384`, a UTF-16 config written over, and `--remove` through a link refused by the scratch guard. Green: `38 passed; 0 failed` (with `cli::`, 85 passed before the `start` case was added); `cargo clippy --locked --workspace --all-targets -- -D warnings` clean.
+
+**Not done.** Not built or run on Windows. The whole `phonedriver` suite was not run again.

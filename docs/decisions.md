@@ -12410,3 +12410,17 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** The site's pages still say 21.
 
 **Reopen if.** `files` is listed without a folder.
+
+## D1297. A config is written through its link and keeps its mode (2026-12-07, amends D1295)
+
+**Problem.** `init` (and `start`, through the same function) wrote a partial file beside a JSON config and renamed it over the path. In 0.2.0 a symlinked `~/.cursor/mcp.json` became a plain file, its target unchanged, and a 0600 file came back 0644 although it may hold other servers' tokens. The same read took any error for "no file": a config that is not UTF-8 text was replaced by one holding only phonedriver's entry.
+
+**Choice.** One writer for `init` and `init --remove`. It follows the links of the path (relative and chained ones, and one whose target is not there yet), writes beside that target and renames onto it. A file that was there gives its mode to the new one before the text goes in; a new file gets the mode it always got. Only `not found` reads as no file; any other read error leaves the file and says so. `PHONEDRIVER_SCRATCH_ROOT` is now judged on resolved paths, so a link in a scratch home cannot lead a test to a real file.
+
+**Windows.** It has no mode, and none is set. A symlinked file had the same detaching defect by the same code and is followed the same way; a junction is a folder, which the system already passes through. Not built or run there.
+
+**Measured.** In `tests/init.rs` on the mini, before the change: the linked, private-mode, missing-target, UTF-16 and outside-the-root cases failed (mode `420` where `384` was wanted); after: 38 `init` tests pass.
+
+**Costs.** Owner, extended attributes and hard links of the old file are still not carried over, as before. A link whose target folder does not exist is now a failed write, where it became a plain file.
+
+**Reopen if.** An agent writes its config by a path this does not follow.
