@@ -10548,3 +10548,19 @@ From X10. Reproduced: `crates/cli/tests/doctor_touch.rs` runs `doctor::touch_on`
 - `touch_on` reads the front app first (a snapshot, no input); `touch_arrives` and the `ios()` call site pass whether `--device` was given.
 
 **Not done.** Not run on a real Simulator (the fake shows what is sent, not what a Simulator does with it). The `touch` line stays a warning, so `init` still exits 0.
+
+## 2026-12-06: doctor leaves a Simulator alone that has an app in front (D1247, branch v021/polish)
+
+From X10. Reproduced: `crates/cli/tests/doctor_touch.rs` runs `doctor::touch_on` against a real daemon with a fake device that shows `com.example` in front. Before the change, `cargo test --locked -p phonedriver --test all -- doctor_touch` on win-pc failed with `touch sim:ABCD ... not checked: home did not bring up the home screen (com.example stayed in front)`, which is the walk's own line, so Home had been pressed. After: both tests pass, the unnamed one with `not checked: com.example is in front and the Simulator was not named, so doctor left it alone` and no gesture, key, button or launch on the fake; the named one sends input as before.
+
+- `touch_on` reads the front app first (a snapshot, no input); `touch_arrives` and the `ios()` call site pass whether `--device` was given.
+
+**Not done.** Not run on a real Simulator (the fake shows what is sent, not what a Simulator does with it). The `touch` line stays a warning, so `init` still exits 0.
+
+## 2026-12-06: the other doctor fixes that said "read the output" (D1248, branch v021/polish)
+
+From X5. The five lines held: daemon not answering (two sites), the agent's log, the runner's log, the profile expiry. The red run of the unit tests failed on the old strings (`Run `phonedriver daemon` in a terminal and read what it prints.`, `The daemon log is `daemon.log` in the phonedriver home.`, `The runner log is in the phonedriver home under runner/<udid>.log.`, `Read ExpirationDate in /h/embedded.mobileprovision.`); green: `cargo test --locked -p phonedriver --lib doctor::` 34 passed.
+
+- `cannot_reach_daemon` also uses the error's own hint when it has one (a daemon of another version); `a_daemon_of_another_version_is_told_its_own_hint_not_the_generic_fix` passed before the wording change because that part went in with the refactor, not because the old code did it.
+
+**Not done.** The adb lines were D1213's. The profile line's `security cms -D -i` was not run on a real profile here.

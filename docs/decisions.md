@@ -11929,3 +11929,11 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 
 **Reopen if.** A person reports a dead-touch Simulator that `doctor` passed over because an app was in front.
 
+## D1248. The `doctor` fixes that said "read the output" say what to run or where the file is (2026-12-06, after D1213)
+
+**Problem.** Of 44 fixes, D1213 rewrote the two adb ones; five still pointed at a log or at the output: a daemon that does not answer (two lines), the agent's and the runner's logs, and a profile whose expiry cannot be read.
+
+**Choice.** The daemon line says `phonedriver daemon stop` clears a stuck daemon, `phonedriver daemon` in a terminal prints why a new one cannot start, and the full path of `daemon.log`; when the error carries its own hint (a daemon of another version) that hint is used. The agent and runner lines give the file's full path (`<home>/runner/<udid>.log`). The profile line gives `security cms -D -i <file>`. Each is a function with a test.
+
+**Costs.** None beyond the longer lines. Where the code does not know the cause it still names only the file.
+
