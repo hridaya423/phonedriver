@@ -10975,3 +10975,9 @@ The plugin version check caught `0.2.1 !== 0.2.0`. Changing just the SDK version
 `node --test packaging/test/*.test.js packaging/npm/test/*.test.js packaging/sdk/test/*.test.mjs` passed 56 tests. In packaging/sdk-ts, `npm test` passed 285. `PYTHONPATH=packaging/sdk-py python3 -m pytest -q -p phonedriver.pytest_plugin packaging/sdk-py/tests` passed 289. The packed Node package (ESM and CommonJS) and Python wheel reported 0.2.1. On Windows the three CLI version and reuse tests passed and `phonedriver --version` printed `phonedriver 0.2.1`.
 
 `dist generate --check` passed. `dist plan --tag=v0.2.1 --output-format=json` planned phonedriver 0.2.1 with 16 artifacts. This is a local candidate. No tag, upload, publication or site version change.
+
+## 2026-12-12. X7, Android cold start without a name
+
+The reference still listed this case as unverified. On win-pc with no connected device, a fresh scratch profile and only the Pixel_API_37 AVD visible, ran the Windows 0.2.1 binary as `start </dev/null`. The emulator used `-no-window -no-snapshot -read-only`. It selected Pixel_API_37, printed 72 s and read the launcher. `adb -s emulator-5554 shell getprop sys.boot_completed` returned 1 and `ro.boot.qemu.avd_name` was Pixel_API_37.
+
+Ran `launch dev.phonedriver.testbed` and `tap @e36`. The installed testbed's own `adb -s emulator-5554 logcat -d -s PUTB:I` line was `{"ev":"tap","id":"b7","x_dp":360,"y_dp":321.90475}`. No APK was rebuilt or replaced. One functional run on a busy host gives no speed estimate.

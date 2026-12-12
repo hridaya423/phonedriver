@@ -20,7 +20,7 @@ claude mcp add phonedriver -- npx -y phonedriver mcp      # or add it to Claude 
 
 1. The device list. With a device connected, the next step is 4.
 2. `doctor`'s checks of adb and Xcode, and its offer to download adb when none is installed (asked only where there is no Xcode: on a Mac only Android needs adb).
-3. `boot` of the first device that can be started: a Simulator on a Mac, an Android virtual device elsewhere. `--device <name>` starts that one. The Simulator start was run on a Mac with nothing connected; on Android a virtual device named with `--device` was run from its saved state, and a start with nothing named or from a cold boot was not proven.
+3. `boot` of the first device that can be started: a Simulator on a Mac, an Android virtual device elsewhere. `--device <name>` starts that one. With no devices connected and no name supplied, `start` has been tested on a Mac with a Simulator and on Windows with a cold Android 17 emulator.
 4. `init`'s agents: each agent found gets the server, as `init --register-only` does.
 5. One snapshot. When it fails, `doctor`'s checks of that device follow with their fixes.
 
