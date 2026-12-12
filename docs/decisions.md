@@ -12522,3 +12522,11 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 **Choice.** When the element belongs to the screen, use its position in the slice. A separately owned copy still resolves by ref. Return an empty diff immediately for identical screens. On a changed screen check coverage even for an otherwise unchanged element. A field that gained a covered parent can now be above the keyboard. Keep a set of refs already printed for fields with multiple changes.
 
 **Cost.** An equality check can scan a common prefix of elements twice when a change occurs near the end. The previous code took 50.5 ms to compare and print a single edit to the last of 4,000 rows with a keyboard open. The new code took 3.5 ms in the same diagnostic. These are test profile timings on a shared machine.
+
+## D1304. Preserve the adb error when the Android agent starts (2026-12-12)
+
+**Problem.** Two starts on an API 37 emulator stalled on disk ended with an empty diagnostic after the 10-second limit. The host checked only whether its timer expired. It lost errors from the stream inside the timer. A test with an invalid shell packet reported exit code `-1` even though the agent had sent no exit code.
+
+**Choice.** Pass through a read error. Report a stream that closed before `ready` separately from a process exit. Name the device when the agent timed out, the stream closed or the agent exited. Add log text only when present. Keep the specific diagnoses for ownership, automation conflicts and a missing accessibility service.
+
+**Cost.** The diagnostic text changes. The wire format, startup deadline and number of requests stay the same.

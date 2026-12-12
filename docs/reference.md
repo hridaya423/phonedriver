@@ -136,6 +136,8 @@ ok    daemon socket    /Users/you/.phonedriver/run/daemon.sock mode 600 in a dir
 
 On a machine with a phone attached, the phone's line is `warn  agent android:R5CT123  not probed: a physical device, which doctor leaves alone unless asked`, followed by `fix: Run `phonedriver doctor --device android:R5CT123` to probe it.`
 
+If the Android agent takes more than 10 seconds to start, the error names the device that timed out. If adb disconnects first, phonedriver reports the closed stream or the read error. Run `phonedriver doctor` to check the connection.
+
 The CLI runs the same loop. `phonedriver skill` prints [`SKILL.md`](../SKILL.md), the instructions an agent reads before it uses the tools.
 
 ```sh

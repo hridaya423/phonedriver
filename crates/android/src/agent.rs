@@ -307,12 +307,16 @@ async fn wait_ready(
                 }
                 Some(ShellPacket::Stderr(d)) => err.feed(&d, |l| log.push(l)),
                 Some(ShellPacket::Exit(code)) => exit = Some(code),
-                None => exit = Some(-1),
+                None => break,
             }
         }
         Ok::<(), Error>(())
     };
-    let timed_out = tokio::time::timeout(limit, wait).await.is_err();
+    let timed_out = match tokio::time::timeout(limit, wait).await {
+        Ok(Ok(())) => false,
+        Ok(Err(e)) => return Err(e),
+        Err(_) => true,
+    };
     if ready {
         return Ok(true);
     }
@@ -358,12 +362,6 @@ fn not_ready(
             holder: CONFLICT_HOLDER.to_string(),
         };
     }
-    if timed_out {
-        return transport(format!(
-            "the agent did not print `ready` within {} s: {tail}",
-            limit.as_secs()
-        ));
-    }
     // Observed on the API 37 emulator after its system server died (bench task alarm-gym): the agent's stack ended in
     // a null `IAccessibilityManager`, 1,200 characters with "Ask the user to run `doctor`" under them, three times.
     if tail.contains("IAccessibilityManager") && tail.contains("null object reference") {
@@ -378,10 +376,21 @@ fn not_ready(
             "the agent was stopped before it was ready; starting an agent kills the running one, so another phonedriver daemon using this device does this",
         );
     }
-    transport(format!(
-        "the agent exited with code {} before it was ready: {tail}",
-        exit.unwrap_or(-1)
-    ))
+    let mut detail = if timed_out {
+        format!(
+            "the agent on {serial} did not print `ready` within {} s",
+            limit.as_secs()
+        )
+    } else if let Some(code) = exit {
+        format!("the agent on {serial} exited with code {code} before it was ready")
+    } else {
+        format!("adb closed the stream to {serial} before the agent was ready")
+    };
+    if !tail.trim().is_empty() {
+        detail.push_str(": ");
+        detail.push_str(&tail);
+    }
+    transport(detail)
 }
 
 /// An owner that has just exited still shows until its agent has seen its connections close, so an owned device is
@@ -1166,6 +1175,39 @@ mod tests {
             "{text}"
         );
         assert!(e.hint().contains("kill 4242"), "{}", e.hint());
+    }
+
+    #[tokio::test]
+    async fn startup_preserves_the_adb_read_error() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adb = Adb::with_addr(&listener.local_addr().unwrap().to_string());
+        let (shell, _peer) = tokio::join!(adb.shell_stream("test", "start"), async {
+            let (mut s, _) = listener.accept().await.unwrap();
+            s.write_all(b"OKAYOKAY\x09\0\0\0\0").await.unwrap();
+            s
+        });
+        let e = wait_ready(
+            &mut shell.unwrap(),
+            &AgentLog::default(),
+            READY_TIMEOUT,
+            "test",
+        )
+        .await
+        .unwrap_err();
+        assert!(e.to_string().contains("unknown shell packet id 9"), "{e}");
+    }
+
+    #[test]
+    fn startup_names_the_device_when_the_agent_says_nothing() {
+        for (exit, timed_out, cause) in [
+            (None, true, "within 10 s"),
+            (Some(1), false, "exited with code 1"),
+            (None, false, "adb closed the stream"),
+        ] {
+            let e = not_ready(exit, timed_out, READY_TIMEOUT, &[], "emulator-5554").to_string();
+            assert!(e.contains("emulator-5554") && e.contains(cause), "{e}");
+            assert!(!e.trim_end().ends_with(':'), "{e}");
+        }
     }
 
     #[test]

@@ -11031,3 +11031,11 @@ On the mini, `cargo clippy --locked -p phonedriver-android --all-targets -- -D w
 Before this removal, `cargo test --locked --workspace --no-fail-fast` ran 17 suites per host. Windows passed 3,624 with 115 ignored. macOS passed 3,735 with 166 ignored. Both had zero failures and passed Clippy for all workspace targets and for the CLI without default features. These runs used the build farm's Cargo. The pinned Blaze failed compiling async functions on the mini with an internal layout error. A separate comparison of 4,096 generated screen pairs found identical diff data and reply text before and after D1303.
 
 Local release checks passed for packaging (56 Node tests and 3 Python tests), the offline benchmark harness (5 Node tests, 15 shell checks and 27 job tests), both workflow files with actionlint and `cargo fmt --all --check`. The live model benchmark and hosted release jobs remain unrun.
+
+## 2026-12-12. Android startup preserves the adb error (D1304)
+
+On the read-only API 37 emulator, two attempts to start the agent through `snapshot --max-lines 2` ended with `the agent did not print \`ready\` within 10 s:` and no text after it. The guest reported `full avg10=94.35` in `/proc/pressure/io`. The process was waiting on a file page. I stopped only this emulator and released its lock. The command under test never reached Shell.run, so the background-child timeout question remains open. No testbed was changed.
+
+On the mini, `cargo test --locked -p phonedriver-android --lib agent::tests::startup_` first reported two failures. An invalid packet on a loopback adb connection surfaced as `the agent exited with code -1`, and the empty timeout message did not name its device. Both tests now pass. A disconnect no longer looks like a process exit. The 10-second limit did not change.
+
+`cargo test --locked -p phonedriver-android --quiet` passed 302 tests on the mini and 293 on Windows, with 41 ignored on each. Android Clippy passed on the mini. The new messages were checked on a socket and in unit tests. No live device timing is claimed.
