@@ -11,10 +11,16 @@ function notesFor(manifest, repo) {
   const at = body.lastIndexOf("\n## Install ");
   const install = at < 0 ? "" : body.slice(at + 1);
   const lines = body.slice(0, at < 0 ? body.length : at).split("\n").slice(1);
-  const first = lines.findIndex((l) => l.startsWith("- "));
+  const first = lines.findIndex((l) => l.startsWith("- ") || /^#{1,6}\s/.test(l));
   const intro = first < 0 ? "" : lines.slice(0, first).join("\n").trim();
   const entries = lines.filter((l) => l.startsWith("- ")).length;
-  const version = manifest.releases[0].app_version;
+  const release = manifest.releases[0];
+  const version = release.app_version;
+  if (!repo) {
+    const github = release.hosting?.github;
+    if (!github?.owner || !github.repo) throw new Error("No GitHub repository for the changelog link");
+    repo = `${github.owner}/${github.repo}`;
+  }
   const anchor = version.toLowerCase().replace(/[^a-z0-9_-]/g, "");
   const link = `https://github.com/${repo}/blob/${manifest.announcement_tag}/CHANGELOG.md#${anchor}`;
   const parts = ["## Release Notes"];
@@ -32,7 +38,7 @@ if (require.main === module) {
   fs.writeFileSync(out, notes);
   const body = manifest.announcement_github_body ?? "";
   const whole = notes === body;
-  console.log(`release notes: ${Buffer.byteLength(body)} bytes from dist, ${Buffer.byteLength(notes)} published (${whole ? "whole" : "short form"})`);
+  console.log(`release notes: ${Buffer.byteLength(body)} bytes from dist, ${Buffer.byteLength(notes)} bytes written (${whole ? "whole" : "short form"})`);
 }
 
 module.exports = { notesFor };

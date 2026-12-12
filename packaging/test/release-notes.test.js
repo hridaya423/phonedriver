@@ -59,6 +59,18 @@ test("a section over GitHub's limit becomes a summary, a link to its changelog h
   assert.ok(!/^- /m.test(notes));
 });
 
+test("a local preview takes the changelog link from dist and omits empty headings", () => {
+  const m = manifest(1000, "Released today.\n\n### Fixes");
+  assert.throws(() => load().notesFor(m), /repository/);
+  m.releases[0].hosting = { github: { owner: "local", repo: "example" } };
+  const notes = load().notesFor(m);
+  assert.ok(notes.includes("https://github.com/local/example/blob/v9.9.9/CHANGELOG.md#999"));
+  assert.ok(notes.includes("Released today."));
+  assert.ok(!notes.includes("### Fixes"));
+  assert.ok(notes.endsWith(INSTALL));
+  assert.ok(load().notesFor(m, "org/repo").includes("https://github.com/org/repo/blob/"));
+});
+
 test("a long section with no entries in it still becomes a short page", () => {
   const m = manifest(0, "prose ".repeat(40000).trim());
   assert.ok(Buffer.byteLength(m.announcement_github_body) > 200000);
@@ -80,7 +92,7 @@ test("the script reads the manifest file and writes the notes file", (t) => {
     assert.strictEqual(run.status, 0, run.stderr);
     const notes = fs.readFileSync(out, "utf8");
     assert.strictEqual(notes, body ? load().notesFor(input, "o/r") : "");
-    assert.match(run.stdout, body ? /short/ : /0 bytes from dist, 0 published \(whole\)/);
+    assert.match(run.stdout, body ? /bytes written \(short form\)/ : /0 bytes from dist, 0 bytes written \(whole\)/);
   }
 });
 

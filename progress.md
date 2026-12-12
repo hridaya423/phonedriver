@@ -11053,3 +11053,9 @@ Three regression tests reproduced a division by zero, a false 45,000-token media
 Recomputed summaries from the 276 saved runs in `docs/bench/jobs.json`. The previous and new scripts produced identical medians, totals, tables and 1,815 comparisons between pairs of passes on the same harness. `compare.py docs/bench/jobs.json --base p18,p19 --new p21,p22,p23` also matched byte for byte. This checks the scoring code. It is not a new model run.
 
 `dist generate --check` and `dist plan --tag=v0.2.1 --output-format=json` passed with 16 planned artifacts and the D1304 fix in the release notes. All 56 Node packaging tests passed. The MacBook fell below 1 GB free, so I removed only this session's generated site dependencies and output after the 49-page check. The local checkout has no Rust target directory.
+
+## 2026-12-12. Preview shortened release notes without publishing
+
+Ran `node .github/scripts/release-notes.js` without `GITHUB_REPOSITORY` on a copy of the candidate plan with its changelog repeated seven times. It produced a link under `github.com/undefined`, left a heading with no entries and reported the size as published. Two CLI and formatting tests failed before the change.
+
+The script now uses the repository in dist's GitHub hosting metadata when the environment does not name one. A long body without either source stops with a clear error. The same 143,984-byte fixture produced 2,331 bytes with the right tag, changelog anchor and install block. The actual 22,412-byte 0.2.1 notes matched the original output byte for byte with `cmp`. The message now says how many bytes it wrote. All 57 Node packaging tests passed. No release was created.
