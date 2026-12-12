@@ -11021,3 +11021,13 @@ Replayed both cases with the rebuilt Windows CLI. The rejected write exited 1 wi
 The new check on the built page failed with `CHANGELOG STARTS WITH 0.2.1 EXPECTED 0.2.0`. The page now starts at the exact heading for the version advertised by the site. A version missing from the source stops the build.
 
 In site, `NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next build`, `./node_modules/.bin/tsc --noEmit` and `node scripts/check.mjs` passed. Checked the generated HTML again. Its first release heading and latest version both read 0.2.0. The 49-page check reports zero problems. Release notes for the 0.2.1 candidate stay in the repository and the local dist plan.
+
+## 2026-12-12. Android builds without the unused base64 dependency
+
+The macOS workspace build printed `unused dependency` for base64 in phonedriver-android even though Clippy passed. The crate no longer uses base64. Removed its entry from the manifest and that crate's list in the lockfile. Other crates still use it.
+
+On the mini, `cargo clippy --locked -p phonedriver-android --all-targets -- -D warnings` finished without the warning and `cargo test --locked -p phonedriver-android --quiet` passed 267 unit and 33 integration tests, with 41 ignored. `cargo build --locked --profile dist -p phonedriver` produced a 33,590,960-byte macOS binary under the 36,000,000 limit. It reports phonedriver 0.2.1 and passes `node packaging/sdk/generate.mjs --check --bin` against the built binary. `cargo metadata --locked --no-deps --format-version=1` lists no direct Android dependency on base64.
+
+Before this removal, `cargo test --locked --workspace --no-fail-fast` ran 17 suites per host. Windows passed 3,624 with 115 ignored. macOS passed 3,735 with 166 ignored. Both had zero failures and passed Clippy for all workspace targets and for the CLI without default features. These runs used the build farm's Cargo. The pinned Blaze failed compiling async functions on the mini with an internal layout error. A separate comparison of 4,096 generated screen pairs found identical diff data and reply text before and after D1303.
+
+Local release checks passed for packaging (56 Node tests and 3 Python tests), the offline benchmark harness (5 Node tests, 15 shell checks and 27 job tests), both workflow files with actionlint and `cargo fmt --all --check`. The live model benchmark and hosted release jobs remain unrun.
