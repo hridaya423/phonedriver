@@ -10987,3 +10987,9 @@ Ran `launch dev.phonedriver.testbed` and `tap @e36`. The installed testbed's own
 A check against the Windows binary's default `tools/list` found ten source files counting 21 and three install guides listing the optional `files` command as a default. The same comparison now reports `default tools 20 errors []`. The guides name `PHONEDRIVER_FILES`. The SDK page no longer hardcodes the repository version.
 
 In site, ran `node scripts/sync-assets.mjs`, `node scripts/footer-mark.ts`, `NEXT_TELEMETRY_DISABLED=1 pnpm exec next build`, `pnpm run typecheck` and `node scripts/check.mjs`. Result was 49 pages, zero problems and none of the five previous description length warnings. A search of the built HTML found none of the old tool counts. Checked content and metadata only. No deployment.
+
+## 2026-12-12. Check the tested tag again before publication (D1298)
+
+The new workflow test failed because the publish step used the event commit without reading the tag again. Tag names now reach shell commands as quoted arguments. The last step fetches the ref, peels an annotated tag and checks the commit. It also passes `--verify-tag`.
+
+`python3 -m pytest -q packaging/test/test_workflows.py` went from one failure to three passes. Ran the actual step with `bash -eo pipefail` and a temporary local Git fixture, replacing the final GitHub call with a recorder. Regular and annotated tags reached it. Removed and moved tags stopped before it. `actionlint .github/workflows/{ci,release}.yml` and `dist generate --check` passed, including the five previous ShellCheck findings. No hosted run or publication. There is still a small interval between the read and the write.

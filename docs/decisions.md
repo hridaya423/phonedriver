@@ -12479,7 +12479,7 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 
 **Choice.** One Linux job in `ci.yml` builds the jar or restores it by source hash. It checks `classes.dex` and all four Compose readers with `unzip -t` before uploading. Every consumer downloads that artifact. On Windows the jar goes on the Dev Drive beside the checkout.
 
-On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same commit with read access and no release secrets. The tag build skips the jar cache and keeps the release's pinned Android tools. Both `dist host --steps=create` and publication wait for CI to pass. Pull requests still run `dist plan`. Deleting a tag skips the release.
+On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same commit with read access and no release secrets. The tag build skips the jar cache and keeps the release's pinned Android tools. Both `dist host --steps=create` and publication wait for CI to pass. Pull requests still run `dist plan`. Deleting a tag skips the release. Immediately before creating the GitHub release, the job fetches the tag again and compares its commit with the one CI tested. A missing or moved tag stops the job. `gh release create --verify-tag` also refuses to create a missing tag. The check and GitHub's write are separate operations, so a tag could still move between them.
 
 **Costs.** The eight jobs wait for the jar. A release runs CI again even if the same commit passed on `main`. No timings yet.
 

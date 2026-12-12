@@ -41,3 +41,17 @@ def test_release_waits_for_ci_at_the_tag():
     assert "needs.ci.result == 'success'" in jobs["plan"]["if"]
     assert "ci" in jobs["host"]["needs"]
     assert "always()" not in jobs["host"]["if"]
+
+
+def test_release_rechecks_the_tag_before_publishing():
+    jobs = workflow("release")["jobs"]
+    publish = next(s for s in jobs["host"]["steps"] if s.get("name") == "Create GitHub Release")
+    script = publish["run"]
+    assert publish["env"]["RELEASE_COMMIT"] == "${{ github.sha }}"
+    assert script.index('origin "refs/tags/$TAG"') < script.index("FETCH_HEAD^{commit}") < script.index("gh release create")
+    assert '--verify-tag' in script
+    for job in jobs.values():
+        for step in job.get("steps", []):
+            script = step.get("run", "")
+            assert "github.ref_name" not in script
+            assert "needs.plan.outputs.tag-flag" not in script
