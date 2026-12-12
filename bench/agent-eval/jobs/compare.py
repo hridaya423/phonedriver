@@ -12,6 +12,8 @@ import statistics
 import sys
 from collections import defaultdict
 
+from summarize import token_median, token_text
+
 
 def verdict(base, new):
     if max(new) < min(base):
@@ -36,13 +38,14 @@ def rows(runs, base, new, harness):
         row = {"task": task}
         for side in ("base", "new"):
             row[f"{side}_passed"] = f"{sum(r['success'] for r in g[side])}/{len(g[side])}"
-        for key, name in (("total_tokens", "tokens"), ("wall_s", "wall_s")):
+        for key, name, median in (("total_tokens", "tokens", token_median), ("wall_s", "wall_s", statistics.median)):
             b = [r[key] for r in g["base"]]
             n = [r[key] for r in g["new"]]
-            row[f"base_{name}"] = statistics.median(b)
-            row[f"new_{name}"] = statistics.median(n)
-            row[f"{name}_change_pct"] = round(100 * (statistics.median(n) - statistics.median(b)) / statistics.median(b), 1)
-            row[f"{name}_verdict"] = verdict(b, n)
+            before, after = median(b), median(n)
+            row[f"base_{name}"] = before
+            row[f"new_{name}"] = after
+            row[f"{name}_change_pct"] = round(100 * (after - before) / before, 1) if before and after is not None else None
+            row[f"{name}_verdict"] = "unavailable" if None in (before, after) else verdict(b, n)
         out.append(row)
     return out
 
@@ -53,9 +56,11 @@ def markdown(table):
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in table:
+        change = r["tokens_change_pct"]
+        percent = "n/a" if change is None else f"{change:+.1f}%"
         lines.append(
-            f"| {r['task']} | {r['base_passed']} | {r['new_passed']} | {r['base_tokens']:,.0f} | {r['new_tokens']:,.0f} | "
-            f"{r['tokens_change_pct']:+.1f}% | {r['tokens_verdict']} | {r['base_wall_s']:g} | {r['new_wall_s']:g} | {r['wall_s_verdict']} |"
+            f"| {r['task']} | {r['base_passed']} | {r['new_passed']} | {token_text(r['base_tokens'])} | {token_text(r['new_tokens'])} | "
+            f"{percent} | {r['tokens_verdict']} | {r['base_wall_s']:g} | {r['new_wall_s']:g} | {r['wall_s_verdict']} |"
         )
     return "\n".join(lines)
 

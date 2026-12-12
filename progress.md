@@ -11045,3 +11045,11 @@ On the mini, `cargo test --locked -p phonedriver-android --lib agent::tests::sta
 `bash bench/agent-eval/test-run-harness.sh` failed 16 checks on the old scripts. Tuning, learning a replay and running saved steps all wrote scores after a failed reset. The runner also started a model with a misspelled harness or missing prompt, and a relative output path lost the transcript. A separate failure to list tasks returned success.
 
 All 38 checks passed three times with the fixes. A saved replay still runs when the prompt is unavailable. The new CI step ran locally with 38 shell checks and 27 Python tests passing. `shellcheck -x -P bench/agent-eval` on the five changed scripts, `actionlint` on both workflows, the three workflow tests, `cargo fmt --all --check` and Windows workspace Clippy passed. No model ran or device was touched by these checks.
+
+## 2026-12-12. Missing benchmark usage (D1306)
+
+Three regression tests reproduced a division by zero, a false 45,000-token median and an incomplete total presented as 80,000. `python3 -m unittest discover -s bench/agent-eval/jobs` now passes all 30 tests. Ran `summarize.py` on an empty transcript and one with only assistant usage. It returned an unavailable total and a 200-token estimate respectively.
+
+Recomputed summaries from the 276 saved runs in `docs/bench/jobs.json`. The previous and new scripts produced identical medians, totals, tables and 1,815 comparisons between pairs of passes on the same harness. `compare.py docs/bench/jobs.json --base p18,p19 --new p21,p22,p23` also matched byte for byte. This checks the scoring code. It is not a new model run.
+
+`dist generate --check` and `dist plan --tag=v0.2.1 --output-format=json` passed with 16 planned artifacts and the D1304 fix in the release notes. All 56 Node packaging tests passed. The MacBook fell below 1 GB free, so I removed only this session's generated site dependencies and output after the 49-page check. The local checkout has no Rust target directory.

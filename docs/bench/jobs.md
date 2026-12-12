@@ -374,3 +374,7 @@ From this commit on, `run-harness.sh` runs the same test for both:
 - A failed `bench reset` ends the run with exit 1 before an agent starts. The wait of 10 s and the stop of `mobilecli` on the device happen for mobile-mcp only (they cost 270 s over 27 phonedriver runs). Each mobile-mcp run has its own `MOBILECLI_HOME`, so its daemon is its own, and only the processes of that run (those with the run's working folder open, and the holder of its daemon socket) are stopped.
 
 The published numbers, the README and the site are not changed. The 5 December runs stay as run, and the next run with these settings gets its own section.
+
+## Missing usage in a run (2026-12-12)
+
+When a transcript has no final usage count, `summarize.py` still estimates tokens from assistant messages. If those also give no count, the affected job's token median and the harness token total are unavailable (`null` in JSON and `n/a` in the table). `compare.py` shows the other group's median and withholds the percentage and verdict. Pass counts, calls and wall times still count. A zero-second baseline has no percentage change.

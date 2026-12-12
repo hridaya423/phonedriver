@@ -247,6 +247,33 @@ class Compare(unittest.TestCase):
         (row,) = compare.rows(runs, ["b0", "b1", "b2"], ["a0", "a1"], "phonedriver")
         self.assertEqual(row["tokens_verdict"], "higher")
 
+    def test_missing_usage_is_not_a_token_saving_or_a_zero_baseline(self):
+        for base, new in [(0, 70_000), (70_000, 0)]:
+            runs = self.runs("a", [base]) + self.runs("b", [new])
+            runs[0]["wall_s"] = 0
+            (row,) = compare.rows(runs, ["a0"], ["b0"], "phonedriver")
+            self.assertIsNone(row["tokens_change_pct"])
+            self.assertEqual(row["tokens_verdict"], "unavailable")
+            self.assertIsNone(row["wall_s_change_pct"])
+            self.assertEqual(row["wall_s_verdict"], "higher")
+            self.assertIn("| n/a | unavailable |", compare.markdown([row]))
+
+    def test_unknown_usage_does_not_turn_into_a_zero_in_summary_totals(self):
+        runs = self.runs("a", [80_000]) + self.runs("b", [0])
+        runs[1]["task"] = "log-code"
+        medians = summarize.medians(runs)
+        totals = summarize.totals(medians)["phonedriver"]
+        self.assertIsNone(totals["sum_median_tokens"])
+        self.assertEqual((totals["passed"], totals["runs"], totals["sum_median_wall_s"]), (2, 2, 76))
+        self.assertIn("| n/a |", summarize.markdown(runs, medians))
+
+    def test_one_missing_measurement_cannot_lower_the_median(self):
+        runs = self.runs("a", [80_000]) + self.runs("b", [0, 90_000])
+        (row,) = compare.rows(runs, ["a0"], ["b0", "b1"], "phonedriver")
+        self.assertIsNone(row["new_tokens"])
+        self.assertEqual(row["base_tokens"], 80_000)
+        self.assertEqual(row["new_passed"], "2/2")
+
     def test_a_job_that_passed_before_and_fails_now_is_reported(self):
         runs = self.runs("a", [70_000]) + self.runs("b", [70_000])
         runs[1]["success"] = False

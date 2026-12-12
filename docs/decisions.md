@@ -12538,3 +12538,11 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 **Choice.** The three runners share prompt and reset checks. Read a nonempty prompt before resetting for an agent. An existing recording needs no prompt. A failed reset gets one cleanup attempt and stops the run. Resolve output paths before changing directories. Reject unknown harnesses before contacting the device. Run the offline checks in CI.
 
 **Cost.** The runners need the adjacent `prepare.sh` file. The check uses stand-ins for the agent and the device. It does not measure a model or test the apps.
+
+## D1306. A missing token count cannot earn a saving (2026-12-12)
+
+**Problem.** An empty transcript produced zero tokens. A comparison with zero as the baseline divided by zero. One missing count alongside a 90,000-token run produced a median of 45,000. A whole missing job contributed zero to the total.
+
+**Choice.** If any token count is still missing after estimation, withhold the affected median, total and comparison. Keep every pass in the success counts and compare wall time independently. A zero-second baseline has no percentage. The earlier 276 runs all have token counts. Their summaries and 1,815 pairwise job comparisons are unchanged.
+
+**Cost.** A consumer of new results must handle `null` in place of a missing token median, token total or percentage. Published data is unchanged.

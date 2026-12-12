@@ -2,7 +2,7 @@
 """Usage: summarize.py <label=run-dir>... > jobs.json
 
 A run killed by the 10-minute watchdog has no result event; its tokens are then summed from the assistant messages
-(`tokens_estimated`).
+(`tokens_estimated`). With no usage to sum, the token median and any total that includes it are unavailable.
 
 Reads each run dir's results.jsonl (one line per run, written by run-harness.sh) and prints per-run rows and, per
 harness and task, the median tokens, tool calls and wall time over the labelled passes plus the number of passes that
@@ -81,6 +81,14 @@ def load(args):
     return runs
 
 
+def token_median(counts):
+    return statistics.median(counts) if all(counts) else None
+
+
+def token_text(count):
+    return "n/a" if count is None else f"{count:,.0f}"
+
+
 def medians(runs):
     groups = defaultdict(list)
     for r in runs:
@@ -93,7 +101,7 @@ def medians(runs):
                 "task": task,
                 "runs": len(rs),
                 "passed": sum(r["success"] for r in rs),
-                "median_tokens": statistics.median(r["total_tokens"] for r in rs),
+                "median_tokens": token_median([r["total_tokens"] for r in rs]),
                 "median_tool_calls": statistics.median(r["tool_calls"] for r in rs),
                 "median_wall_s": statistics.median(r["wall_s"] for r in rs),
             }
@@ -107,7 +115,10 @@ def totals(med):
         t = by[m["harness"]]
         t[0] += m["passed"]
         t[1] += m["runs"]
-        t[2] += m["median_tokens"]
+        if m["median_tokens"] is None:
+            t[2] = None
+        elif t[2] is not None:
+            t[2] += m["median_tokens"]
         t[3] += m["median_tool_calls"]
         t[4] += m["median_wall_s"]
     return {
@@ -126,7 +137,7 @@ def markdown(runs, med):
     lines = ["| Job | Harness | Passes | Median tokens | Median calls | Median wall s |", "|---|---|---|---|---|---|"]
     for m in med:
         lines.append(
-            f"| {m['task']} | {m['harness']} | {m['passed']}/{m['runs']} | {m['median_tokens']:,.0f} | {m['median_tool_calls']:g} | {m['median_wall_s']:g} |"
+            f"| {m['task']} | {m['harness']} | {m['passed']}/{m['runs']} | {token_text(m['median_tokens'])} | {m['median_tool_calls']:g} | {m['median_wall_s']:g} |"
         )
     return "\n".join(lines)
 
