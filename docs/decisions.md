@@ -12482,3 +12482,11 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same commit with read access and no release secrets. The tag build skips the jar cache and keeps the release's pinned Android tools. Both `dist host --steps=create` and publication wait for CI to pass. Pull requests still run `dist plan`. Deleting a tag skips the release.
 
 **Costs.** The eight jobs wait for the jar. A release runs CI again even if the same commit passed on `main`. No timings yet.
+
+## D1299. The npm launcher removes only known cached binaries (2026-12-12, amends D1294)
+
+**Problem.** The cache cleanup accepted any folder starting with three numbers and recursed through any folder with a target name. A test put a notes file next to an old binary. Both files disappeared. Empty folders could also displace a working version.
+
+**Choice.** Count only version directories that contain real target directories, each holding just its expected binary. Leave links, unrecognised names, empty directories and downloads in progress alone. Keep the newest two qualifying versions, the package being run and the real path of its binary. Unlink each old binary and remove only empty directories.
+
+**Cost.** With more than two candidate folders the launcher reads their target directories. An incomplete download can leave empty folders for the owner to remove.

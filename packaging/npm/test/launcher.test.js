@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { pathToFileURL } = require("node:url");
 
 const pkg = require("../package.json");
 const { targetFor, archiveName, tarProgram } = require("../lib/launcher");
@@ -13,8 +14,11 @@ const { targetFor, archiveName, tarProgram } = require("../lib/launcher");
 const BIN = path.join(__dirname, "..", "bin", "phonedriver.js");
 const posix = process.platform !== "win32";
 
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "pd-npm-test-"));
+test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+
 function tmp() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "pd-npm-test-"));
+  return fs.mkdtempSync(path.join(scratch, "test-"));
 }
 
 function fakeRelease(script, { badSum = false } = {}) {
@@ -33,13 +37,14 @@ function fakeRelease(script, { badSum = false } = {}) {
   return { release, root };
 }
 
-function run(args, release, cache, input) {
-  return spawnSync(process.execPath, [BIN, ...args], {
+function run(args, release, cache, input, node = process.execPath) {
+  return spawnSync(node, [BIN, ...args], {
     encoding: "utf8",
     input,
     env: {
       ...process.env,
-      PHONEDRIVER_RELEASE_BASE_URL: `file://${release}`,
+      NODE: process.execPath,
+      PHONEDRIVER_RELEASE_BASE_URL: pathToFileURL(release).href,
       PHONEDRIVER_NPM_CACHE: cache,
     },
   });
@@ -136,57 +141,119 @@ test("on Windows the archive is unpacked by the system tar, not the first tar on
   assert.strictEqual(tarProgram("darwin", {}), "tar");
 });
 
+const target = targetFor(process.platform, process.arch);
+const exe = posix ? "phonedriver" : "phonedriver.exe";
+
 function cached(cache, version, extra = []) {
-  const dir = path.join(cache, version, targetFor(process.platform, process.arch));
+  const dir = path.join(cache, version, target);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "phonedriver"), "old");
+  const binary = path.join(dir, exe);
+  fs.writeFileSync(binary, "old");
   for (const name of extra) fs.writeFileSync(path.join(cache, version, name), "");
+  return binary;
 }
 
-test("a start removes the cached versions older than the newest two, and never the one running", { skip: !posix }, () => {
-  const { release } = fakeRelease("#!/bin/sh\necho hi\n");
+const nodeCopy = path.join(scratch, "node");
+if (posix) fs.writeFileSync(nodeCopy, '#!/bin/sh\nexec "$NODE" "$@"\n', { mode: 0o755 });
+else fs.copyFileSync(process.execPath, nodeCopy);
+
+function start(cache, node = process.execPath) {
+  const dir = path.join(cache, pkg.version, target);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.linkSync(nodeCopy, path.join(dir, exe));
+  const r = run(["--version"], cache, cache, undefined, node);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.stdout.trim(), process.version);
+  assert.strictEqual(r.stderr, "");
+}
+
+test("a start removes the cached versions older than the newest two, and never the one running", () => {
   const cache = tmp();
   for (const v of ["0.0.9", "0.1.8", "0.1.9-rc.1", "0.1.9"]) cached(cache, v);
-  assert.strictEqual(run(["--version"], release, cache).status, 0);
+  start(cache);
   assert.deepStrictEqual(fs.readdirSync(cache).sort(), ["0.1.9", pkg.version]);
 
   const ahead = tmp();
   for (const v of ["0.1.0", "98.0.0", "99.0.0"]) cached(ahead, v);
-  assert.strictEqual(run(["--version"], release, ahead).status, 0);
+  start(ahead);
   assert.deepStrictEqual(fs.readdirSync(ahead).sort(), [pkg.version, "98.0.0", "99.0.0"]);
 });
 
-test("a start leaves what the launcher did not put in its cache, and a download in progress", { skip: !posix }, () => {
-  const { release } = fakeRelease("#!/bin/sh\necho hi\n");
+test("a start leaves what the launcher did not put in its cache, and a download in progress", () => {
   const cache = tmp();
   const outside = tmp();
-  cached(outside, "0.0.1");
-  fs.symlinkSync(path.join(outside, "0.0.1"), path.join(cache, "0.0.1"));
+  const original = cached(outside, "0.0.1");
+  fs.symlinkSync(path.join(outside, "0.0.1"), path.join(cache, "0.0.1"), "junction");
   cached(cache, "0.0.2", [".dl-123-x"]);
   cached(cache, "0.0.3", ["notes.txt"]);
   fs.mkdirSync(path.join(cache, "photos"));
   cached(cache, "98.0.0");
   cached(cache, "99.0.0");
-  assert.strictEqual(run(["--version"], release, cache).status, 0);
+  start(cache);
   assert.deepStrictEqual(fs.readdirSync(cache).sort(), ["0.0.1", "0.0.2", "0.0.3", pkg.version, "98.0.0", "99.0.0", "photos"].sort());
-  assert.strictEqual(fs.readdirSync(path.join(outside, "0.0.1")).length, 1);
+  assert.strictEqual(fs.readFileSync(original, "utf8"), "old");
 });
 
-test("a cached version that cannot be removed is left without a word", { skip: !posix || process.getuid() === 0 }, () => {
-  const { release } = fakeRelease("#!/bin/sh\necho hi\n");
+test("a target with personal files or a symlink is left intact", () => {
   const cache = tmp();
-  for (const v of ["0.0.1", "98.0.0", "99.0.0"]) cached(cache, v);
-  run(["--version"], release, cache);
-  cached(cache, "0.0.1");
-  const stuck = path.join(cache, "0.0.1", targetFor(process.platform, process.arch));
-  fs.chmodSync(stuck, 0o500);
+  const personal = path.join(path.dirname(cached(cache, "0.0.1")), "notes.txt");
+  fs.writeFileSync(personal, "keep");
+  const original = cached(tmp(), "0.0.2");
+  fs.mkdirSync(path.join(cache, "0.0.2"));
+  const link = path.join(cache, "0.0.2", target);
+  fs.symlinkSync(path.dirname(original), link, "junction");
+  const linked = cached(cache, "0.0.3");
+  fs.unlinkSync(linked);
+  if (posix) fs.symlinkSync(original, linked);
+  else fs.symlinkSync(path.dirname(original), linked, "junction");
+  cached(cache, "98.0.0");
+  start(cache);
+  assert.strictEqual(fs.readFileSync(personal, "utf8"), "keep");
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.ok(fs.lstatSync(linked).isSymbolicLink());
+  assert.strictEqual(fs.readFileSync(original, "utf8"), "old");
+});
+
+test("names that only start with a version are left alone", () => {
+  const cache = tmp();
+  const names = ["0.0.1notes", "0.0.2.old", "00.0.3", "0.0.4-", "0.0.5-rc..1"];
+  for (const name of names) cached(cache, name);
+  cached(cache, "98.0.0");
+  start(cache);
+  assert.deepStrictEqual(fs.readdirSync(cache).sort(), [...names, pkg.version, "98.0.0"].sort());
+});
+
+test("empty versions and empty targets never displace a cached binary", () => {
+  const cache = tmp();
+  const previous = cached(cache, "0.1.9");
+  fs.mkdirSync(path.join(cache, "98.0.0"));
+  fs.mkdirSync(path.join(cache, "99.0.0", target), { recursive: true });
+  start(cache);
+  assert.strictEqual(fs.readFileSync(previous, "utf8"), "old");
+});
+
+test("a linked target keeps the actual running binary", () => {
+  const cache = tmp();
+  const actual = path.join(cache, "0.0.1", target);
+  fs.mkdirSync(actual, { recursive: true });
+  fs.mkdirSync(path.join(cache, pkg.version));
+  fs.symlinkSync(actual, path.join(cache, pkg.version, target), "junction");
+  cached(cache, "98.0.0");
+  cached(cache, "99.0.0");
+  start(cache);
+  assert.ok(fs.existsSync(path.join(actual, exe)));
+});
+
+test("a cached version that cannot be removed is left without a word", { skip: posix && process.getuid() === 0 }, () => {
+  const cache = tmp();
+  cached(cache, "98.0.0");
+  const stuck = cached(cache, "0.0.1");
+  if (posix) fs.chmodSync(path.dirname(stuck), 0o500);
+  else fs.copyFileSync(process.execPath, stuck);
   try {
-    const r = run(["--version"], release, cache);
-    assert.strictEqual(r.status, 0);
-    assert.strictEqual(r.stderr, "");
-    assert.strictEqual(r.stdout, "hi\n");
-    assert.ok(fs.existsSync(path.join(stuck, "phonedriver")));
+    start(cache, posix ? process.execPath : stuck);
+    assert.ok(fs.existsSync(stuck));
   } finally {
-    fs.chmodSync(stuck, 0o700);
+    if (posix) fs.chmodSync(path.dirname(stuck), 0o700);
   }
 });

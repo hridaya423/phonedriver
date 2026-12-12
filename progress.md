@@ -10955,3 +10955,9 @@ Ran the workflow's `bash android-agent/build.sh` and `unzip -tq` with JDK 17 and
 `dist generate --check` passed. `dist plan --output-format=json` reported five targets and PR mode `plan`. `actionlint` passed on CI and with `-shellcheck ''` on both workflows. With ShellCheck enabled, the same five findings remain in unchanged release steps (SC2086 twice, SC2129 twice, SC2001 once).
 
 **Unverified.** No hosted Actions run, Windows runner, tag push or publication. The separate replay and install workflows are unchanged.
+
+## 2026-12-12. Cache cleanup leaves personal files alone (D1299)
+
+The previous Windows launcher run passed five tests and skipped all three cleanup tests. The new fixtures use a real executable on Windows. Four tests failed on the original implementation, including ENOENT for a notes file and loss of a binary used through a linked target.
+
+`node --test --test-reporter=spec packaging/npm/test/launcher.test.js` passed 15 of 15 on macOS. On Windows 12 passed and three POSIX archive fixtures skipped. All cache cases ran, including the locked executable. `python .claude/skills/test_limit.py` on Windows ran 3 tests in 4.55 s and reported OK, including both 2 s hangs.
