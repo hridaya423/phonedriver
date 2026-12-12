@@ -11003,3 +11003,9 @@ The tighter test failed at 6,747 bytes before the edit. On Windows `cargo test -
 Ran the Windows 0.2.1 binary with `init --register-only` in a temporary profile. With `PHONEDRIVER_SCRATCH_ROOT` set to `work`, the old binary wrote `work-other/appdata/Code/User/mcp.json` and exited 0. The tightened CLI test also failed. With the right root it removed a neighbouring file named `mcp.json.phonedriver-partial`.
 
 The rebuilt executable printed `outside PHONEDRIVER_SCRATCH_ROOT`, exited 1 and left the sibling alone. With the right root it added the server and preserved the neighbour's contents. This run also exposed a misleading restart prompt when the write failed. Windows does not exercise Unix permissions.
+
+## 2026-12-12. Keyboard and unchanged-screen diffs (D1303)
+
+A temporary `measure_keyboard_diff` test on win-pc timed `diff(&a, &b).text(&b)` for synthetic lists of 100, 1,000 and 4,000 rows, median of five. At 4,000 rows the unchanged screen with a keyboard took 47,460 µs before and 72 µs after, the last field changing took 50,541 and 3,546 µs, and opening the keyboard took 42,170 and 2,917 µs. All 15 output lengths matched. A second experiment indexing the reply by ref added code without a measurable win on 4,000 label changes (26,595 vs 27,498 µs), so it was removed. These timings exclude device work and the shared host was busy.
+
+`cargo test --locked -p phonedriver-core --quiet` passed 501 unit and 7 integration tests on Windows. This includes a reversed screen with two changes per button, the captured keyboard fixtures and checks on separately owned copies. `cargo clippy --locked -p phonedriver-core --all-targets -- -D warnings` passed.

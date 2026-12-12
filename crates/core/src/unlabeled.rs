@@ -110,7 +110,7 @@ impl Rendered {
             && blank(e.label.as_deref())
             && blank(shown_value(e).as_deref())
             && blank(shown_hint(e).as_deref())
-            && !self.in_keyboard(e.r#ref)
+            && !self.in_keyboard(e)
     }
 
     /// The unlabeled controls in snapshot order. With `within`, only those inside that element, which can be the

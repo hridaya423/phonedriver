@@ -48,7 +48,7 @@ impl Rendered {
     /// nor around it, and are not known to be behind it.
     pub fn rivals(&self, i: usize) -> Vec<Rival> {
         let e = &self.elements[i];
-        if self.in_keyboard(e.r#ref) {
+        if self.in_keyboard(e) {
             return Vec::new();
         }
         let dialog = std::iter::once(i)
@@ -72,7 +72,7 @@ impl Rendered {
                     || twin
                     || self.ancestors(i).any(|a| a == j)
                     || self.ancestors(j).any(|a| a == i)
-                    || self.in_keyboard(o.r#ref)
+                    || self.in_keyboard(o)
                     || (above.is_none()
                         && dialog.is_some_and(|d| !self.ancestors(j).any(|a| a == d)))
                     // The box around a link that wraps takes in its neighbors and text that is not the link.

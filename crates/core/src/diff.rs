@@ -200,6 +200,9 @@ pub fn diff(prev: &Rendered, next: &Rendered) -> DiffOrFull {
     if prev.header.cut != next.header.cut {
         return DiffOrFull::Full;
     }
+    if prev == next {
+        return DiffOrFull::Diff(Vec::new());
+    }
     let was = |e: &&Element| prev.listed(e);
     let listed = |e: &&Element| next.listed(e);
     let before: HashMap<Ref, &Element> = prev
@@ -244,7 +247,17 @@ pub fn diff(prev: &Rendered, next: &Rendered) -> DiffOrFull {
             changes.push(Change::Added(r));
             continue;
         };
-        if *old == e && prev.header.keyboard.is_none() && next.header.keyboard.is_none() {
+        let before_cover = prev.cover_word(old);
+        let after_cover = next.cover_word(e);
+        if *old == e {
+            if before_cover != after_cover {
+                changes.push(Change::Changed {
+                    r#ref: r,
+                    field: Field::Covered,
+                    from: covered(before_cover),
+                    to: covered(after_cover),
+                });
+            }
             continue;
         }
         let was = if focus_moved && focused(old) && !focused(e) {
@@ -266,11 +279,7 @@ pub fn diff(prev: &Rendered, next: &Rendered) -> DiffOrFull {
             (Field::Value, value.0, value.1),
             (Field::Hint, opt(shown_hint(old)), opt(shown_hint(e))),
             (Field::State, was, words(e)),
-            (
-                Field::Covered,
-                covered(prev.cover_word(old)),
-                covered(next.cover_word(e)),
-            ),
+            (Field::Covered, covered(before_cover), covered(after_cover)),
             (Field::Rows, size(old), size(e)),
         ];
         for (field, from, to) in fields {
@@ -393,6 +402,9 @@ impl DiffOrFull {
         let DiffOrFull::Diff(changes) = self else {
             return String::new();
         };
+        if changes.is_empty() {
+            return String::new();
+        }
         let mut lines: Vec<String> = Vec::new();
         let mut removing = false;
         let mut covering: Vec<(&str, &str, Vec<Ref>)> = Vec::new();
@@ -404,7 +416,7 @@ impl DiffOrFull {
                 *fields.entry(*r#ref).or_default() += 1;
             }
         }
-        let mut told: Vec<Ref> = Vec::new();
+        let mut told = HashSet::new();
         let mut added = vec![false; next.elements.len()];
         for c in changes {
             if let Change::Added(r) = c
@@ -491,8 +503,7 @@ impl DiffOrFull {
                         continue;
                     }
                     if fields.get(r#ref).is_some_and(|n| *n > 1) && !is_secure(e) {
-                        if !told.contains(r#ref) {
-                            told.push(*r#ref);
+                        if told.insert(*r#ref) {
                             lines.push(format!("~ {}", next.line(e).trim_start()));
                         }
                         removing = false;
@@ -626,6 +637,25 @@ mod tests {
         let a = screen(&mut t, &[cell("General", long)]);
         let b = screen(&mut t, &[cell(long, "")]);
         assert_eq!(diff(&a, &b).text(&b), format!("~ @e1 button \"{long}\""));
+    }
+
+    #[test]
+    fn a_large_diff_lists_each_changed_ref_once_in_screen_order() {
+        let a = screen(&mut RefTable::default(), &buttons(&["Old"; 20]));
+        let mut b = a.clone();
+        b.elements.reverse();
+        for (i, e) in b.elements.iter_mut().enumerate() {
+            e.label = Some(format!("Row {i}"));
+            e.hint = Some("Updated".into());
+        }
+        let expected = b
+            .elements
+            .iter()
+            .map(|e| format!("~ {}", b.line(e)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(b.elements.len(), 20);
+        assert_eq!(diff(&a, &b).text(&b), expected);
     }
 
     #[test]

@@ -12514,3 +12514,11 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 **Choice.** Compare resolved path components. Reject an empty root or a path with an unresolved parent component. Create a unique file next to the resolved destination and persist it in place. On Unix a replacement starts private and takes the existing mode before any text goes in. A new config still uses the normal creation mode. A metadata error other than absence stops the write.
 
 **Cost.** Each save uses a random file name. An interrupted process can leave a temporary file, which a later run leaves alone.
+
+## D1303. Compare keyboard coverage without a search per element (2026-12-12, amends D1300)
+
+**Problem.** With a keyboard open, checking whether each element or its parent was covered searched the screen for its ref. Comparing two identical screens also built two maps and planned the text layout for a reply with no lines.
+
+**Choice.** When the element belongs to the screen, use its position in the slice. A separately owned copy still resolves by ref. Return an empty diff immediately for identical screens. On a changed screen check coverage even for an otherwise unchanged element. A field that gained a covered parent can now be above the keyboard. Keep a set of refs already printed for fields with multiple changes.
+
+**Cost.** An equality check can scan a common prefix of elements twice when a change occurs near the end. The previous code took 50.5 ms to compare and print a single edit to the last of 4,000 rows with a keyboard open. The new code took 3.5 ms in the same diagnostic. These are test profile timings on a shared machine.

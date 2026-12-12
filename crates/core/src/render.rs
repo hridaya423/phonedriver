@@ -186,9 +186,15 @@ impl Rendered {
         self.elements.iter().position(|e| e.r#ref == r)
     }
 
+    fn position_of(&self, element: &Element) -> Option<usize> {
+        self.elements
+            .element_offset(element)
+            .or_else(|| self.index_of(element.r#ref))
+    }
+
     /// The element is a keyboard or one of its keys (an iOS keyboard is part of the app's tree).
-    pub(crate) fn in_keyboard(&self, r: Ref) -> bool {
-        let mut at = self.index_of(r);
+    pub(crate) fn in_keyboard(&self, element: &Element) -> bool {
+        let mut at = self.position_of(element);
         while let Some(i) = at {
             if self.elements[i].role == Role::Keyboard {
                 return true;
@@ -207,7 +213,7 @@ impl Rendered {
                 && b.x < k.x + k.w
                 && b.x + b.w > k.x
                 && k.y - b.y < KEYBOARD_EDGE
-                && !self.in_keyboard(e.r#ref)
+                && !self.in_keyboard(e)
         })
     }
 
@@ -216,7 +222,7 @@ impl Rendered {
     pub fn cover_word(&self, e: &Element) -> Option<&'static str> {
         self.header.keyboard?;
         let parent = self
-            .index_of(e.r#ref)
+            .position_of(e)
             .and_then(|i| self.parents[i])
             .is_some_and(|p| self.under_keyboard(&self.elements[p]));
         match (self.under_keyboard(e), parent) {
@@ -1499,9 +1505,13 @@ mod tests {
             w: 400.0,
             h: 300.0,
         });
-        let text = Rendered::build(nodes, &refs, h)
-            .text(&Filters::default())
-            .unwrap();
+        let screen = Rendered::build(nodes, &refs, h);
+        for element in &screen.elements {
+            let copy = element.clone();
+            assert_eq!(screen.under_keyboard(element), screen.under_keyboard(&copy));
+            assert_eq!(screen.cover_word(element), screen.cover_word(&copy));
+        }
+        let text = screen.text(&Filters::default()).unwrap();
         assert!(text.contains("button \"Hidden\" under-keyboard"), "{text}");
         assert!(text.contains("keyboard"), "{text}");
         assert!(
