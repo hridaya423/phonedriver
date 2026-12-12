@@ -2,7 +2,7 @@
 
 Every release of phonedriver, newest first. Binaries and checksums for each version are on [GitHub Releases](https://github.com/hridaya423/phonedriver/releases).
 
-## Unreleased
+## 0.2.1
 
 ### Safety and secrets
 

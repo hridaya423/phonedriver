@@ -5,7 +5,7 @@ import { PhonedriverError, ServerError } from "./errors.js";
 import { ERROR_CLASSES, ERROR_CODES } from "./generated.js";
 import { dial, socketPath } from "./socket.js";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.2.1";
 
 const START_TIMEOUT_MS = 30_000;
 const READY_WAIT_MS = 3000;

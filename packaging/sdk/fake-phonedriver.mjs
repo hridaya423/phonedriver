@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const errors = JSON.parse(readFileSync(new URL("./errors.json", import.meta.url), "utf8")).errors;
 const env = process.env;
-const VERSION = env.FAKE_VERSION ?? "0.2.0";
+const VERSION = env.FAKE_VERSION ?? JSON.parse(readFileSync(new URL("../sdk-ts/package.json", import.meta.url), "utf8")).version;
 const MASK = "•••";
 const PNG = Buffer.from("not really a png").toString("base64");
 const BUSY = env.FAKE_LOG ? `${env.FAKE_LOG}.busy` : undefined;

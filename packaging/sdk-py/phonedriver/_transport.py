@@ -13,7 +13,7 @@ from ._errors import PhonedriverError, ServerError
 from ._generated import ERROR_CLASSES, ERROR_CODES
 from ._socket import Stream, socket_path
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 
 _START_TIMEOUT = 30.0
 _READY_WAIT = 3.0

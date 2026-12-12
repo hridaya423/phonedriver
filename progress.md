@@ -10967,3 +10967,11 @@ The previous Windows launcher run passed five tests and skipped all three cleanu
 Windows, through the build farm's Cargo path (Blaze has no Windows build). `cargo test --locked -p phonedriver-core --lib -- diff::tests` reproduced `~ @e1 list reordered` for a list with no line, and a second test said `moved before @e3` for an invisible group. The final test uses preorder and checks the group's first visible child, @e4. `cargo test --locked -p phonedriver-core --quiet` passed 500 unit and 7 integration tests. `cargo clippy --locked -p phonedriver-core --all-targets -- -D warnings` passed.
 
 A temporary test timed just `diff` on one synthetic list with 9,999 children, median of seven calls in the test profile. Unchanged went from 294,157 to 5,099 µs, one row pinned from 2,136,253 to 7,293 µs and reverse order after pinning from 1,025,052 to 6,564 µs. Other builds were running, so these are diagnostic measurements only. No device time or agent benchmark is included. A separate permutation check matched the previous search in 322,520 cases.
+
+## 2026-12-12. Prepare 0.2.1 packages
+
+The plugin version check caught `0.2.1 !== 0.2.0`. Changing just the SDK versions broke the existing greeting and shutdown fixtures in both languages. The manifests, install commands and SDK greetings now agree. Both SDKs still accept a 0.2.0 daemon. The iOS runner protocol stays at its existing version.
+
+`node --test packaging/test/*.test.js packaging/npm/test/*.test.js packaging/sdk/test/*.test.mjs` passed 56 tests. In packaging/sdk-ts, `npm test` passed 285. `PYTHONPATH=packaging/sdk-py python3 -m pytest -q -p phonedriver.pytest_plugin packaging/sdk-py/tests` passed 289. The packed Node package (ESM and CommonJS) and Python wheel reported 0.2.1. On Windows the three CLI version and reuse tests passed and `phonedriver --version` printed `phonedriver 0.2.1`.
+
+`dist generate --check` passed. `dist plan --tag=v0.2.1 --output-format=json` planned phonedriver 0.2.1 with 16 artifacts. This is a local candidate. No tag, upload, publication or site version change.

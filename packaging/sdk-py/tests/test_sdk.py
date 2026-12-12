@@ -343,7 +343,7 @@ def test_hello_names_an_sdk_client_with_a_session_close_releases_before_it_hangs
         phone.close()
         hello, tap, release = [l for l in at.lines() if "method" in l]
         session = hello["params"]["session"]
-        assert hello["params"] == {"version": "0.2.0", "client": "sdk", "progress": False, "session": session, "app_scope": ""}
+        assert hello["params"] == {"version": _transport.VERSION, "client": "sdk", "progress": False, "session": session, "app_scope": ""}
         assert session.startswith(f"sdk-{os.getpid()}-")
         assert (tap["params"]["session"], release["method"], release["params"]) == (session, "release", {"session": session})
         time.sleep(0.2)
@@ -409,13 +409,10 @@ def greeted(at: Fake) -> List[str]:
     return [l["params"]["version"] for l in at.lines() if l.get("method") == "hello"]
 
 
-@pytest.mark.parametrize(
-    "version,hellos",
-    [("0.2.0", ["0.2.0"]), ("0.2.1", ["0.2.0", "0.2.1"]), ("0.10.0", ["0.2.0", "0.10.0"]), ("1.0.0", ["0.2.0", "1.0.0"])],
-)
-def test_a_daemon_of_the_binarys_version_is_joined_at_that_version(fakes: Any, version: str, hellos: List[str]) -> None:
+@pytest.mark.parametrize("version", [_transport.VERSION, "0.2.0", "0.2.7", "0.10.0", "1.0.0"])
+def test_a_daemon_of_the_binarys_version_is_joined_at_that_version(fakes: Any, version: str) -> None:
     _, at = fakes({"FAKE_VERSION": version})
-    assert greeted(at) == hellos
+    assert greeted(at) == ([version] if version == _transport.VERSION else [_transport.VERSION, version])
 
 
 def refused_as_too_old(env: Dict[str, str]) -> None:
@@ -430,7 +427,7 @@ def test_a_binary_older_than_0_2_0_does_not_join_its_own_daemon_and_leaves_it_ru
     at = Fake({"FAKE_VERSION": "0.1.9"}).serve()
     try:
         refused_as_too_old(at.env)
-        assert (greeted(at), [l for l in at.lines() if l.get("method") == "shutdown"]) == (["0.2.0"], [])
+        assert (greeted(at), [l for l in at.lines() if l.get("method") == "shutdown"]) == ([_transport.VERSION], [])
     finally:
         at.stop()
 
@@ -455,7 +452,7 @@ def test_a_daemon_older_than_the_binary_is_replaced_by_one_of_the_binarys_versio
 @pytest.mark.parametrize("how", ["answers and stays", "refuses", "silent"])
 def test_a_daemon_that_will_not_stop_is_given_up_on_not_dialed_forever(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
     monkeypatch.setattr(_transport, "_READY_WAIT", 0.5)
-    at = Fake({"FAKE_VERSION": "0.2.1", "FAKE_WEDGED": how}).serve()
+    at = Fake({"FAKE_VERSION": "0.2.0", "FAKE_WEDGED": how}).serve()
     ended: List[BaseException] = []
 
     def join() -> None:
@@ -469,7 +466,8 @@ def test_a_daemon_that_will_not_stop_is_given_up_on_not_dialed_forever(monkeypat
         thread.start()
         thread.join(10)
         assert not thread.is_alive(), "still dialing after 10 s"
-        assert isinstance(ended[0], ServerError), ended
+        assert len([l for l in at.lines() if l.get("method") == "shutdown"]) == 1
+        assert len(ended) == 1 and isinstance(ended[0], ServerError), ended
         assert re.search(r"did not stop in 0\.5 s.*phonedriver daemon stop", ended[0].reason), ended[0].reason
     finally:
         at.stop()
@@ -615,7 +613,7 @@ def test_a_reconnect_that_fails_does_not_brick_the_phone(fakes: Any) -> None:
     "extra", [{"FAKE_OTHERS": "1"}, {"FAKE_OTHERS": "none"}, {"FAKE_LIVE_LEASE": "1"}], ids=["another client", "who else is not said", "a live lease"]
 )
 def test_a_daemon_of_another_version_is_left_running_when_it_may_be_in_use(extra: Dict[str, str]) -> None:
-    at = Fake({"FAKE_VERSION": "0.2.1", **extra}).serve()
+    at = Fake({"FAKE_VERSION": "0.2.0", **extra}).serve()
     try:
         with pytest.raises(PhonedriverError) as e:
             connect(bin=BIN, env={**at.env, "FAKE_VERSION": "0.2.7"})

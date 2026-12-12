@@ -12,6 +12,7 @@ import {
 } from "../src/index.js";
 import { dial as dialSocket } from "../src/socket.js";
 import { callTimeout } from "../src/phone.js";
+import { VERSION } from "../src/transport.js";
 import { Forked, Forks, Recording, ReplayReply } from "../src/results.js";
 import { replayReply, storeShotsReply } from "../src/workflows.js";
 
@@ -299,20 +300,20 @@ describe("secrets", () => {
 });
 
 describe("the session", () => {
-  test("hello names an SDK client with a session of its own, which close releases before it hangs up", async () => {
+  test("hello names an SDK client with a session of its own, which close releases before it hangs up", async (t) => {
     const at = await daemon();
+    t.after(() => at.stop());
     const phone = await connect({ bin, device: "fake:1", env: at.env });
     await phone.tap("A");
     await phone.close();
     await phone.close();
     const [hello, tap, release] = at.lines().filter((l) => l.method);
-    assert.deepEqual({ ...hello!.params, session: "" }, { version: "0.2.0", client: "sdk", progress: false, session: "", app_scope: "" });
+    assert.deepEqual({ ...hello!.params, session: "" }, { version: VERSION, client: "sdk", progress: false, session: "", app_scope: "" });
     assert.match(hello!.params.session, /^sdk-\d+-[0-9a-f]+$/);
     assert.deepEqual([tap!.params.session, release!.method, release!.params], [hello!.params.session, "release", { session: hello!.params.session }]);
     await new Promise((r) => setTimeout(r, 100));
     assert.ok(at.lines().some((l) => l.closed));
     await assert.rejects(phone.tap("B"), ServerError);
-    at.stop();
   });
 
   test("two phones of one process are two sessions", async (t) => {
@@ -380,10 +381,10 @@ describe("the connection", () => {
 
   const greeted = (at: Fake) => at.lines().filter((l) => l.method === "hello").map((l) => l.params.version);
 
-  for (const [version, hellos] of [["0.2.0", ["0.2.0"]], ["0.2.1", ["0.2.0", "0.2.1"]], ["0.10.0", ["0.2.0", "0.10.0"]], ["1.0.0", ["0.2.0", "1.0.0"]]] as const) {
+  for (const version of [VERSION, "0.2.0", "0.2.7", "0.10.0", "1.0.0"]) {
     test(`a daemon of the binary's version ${version} is joined at that version`, async (t) => {
       const { at } = await phoneOn(t, { FAKE_VERSION: version });
-      assert.deepEqual(greeted(at), hellos);
+      assert.deepEqual(greeted(at), version === VERSION ? [VERSION] : [VERSION, version]);
     });
   }
 
@@ -394,7 +395,7 @@ describe("the connection", () => {
     const at = await daemon({ FAKE_VERSION: "0.1.9" });
     t.after(() => at.stop());
     await assert.rejects(connect({ bin, env: at.env }), tooOld);
-    assert.deepEqual([greeted(at), at.lines().filter((l) => l.method === "shutdown")], [["0.2.0"], []]);
+    assert.deepEqual([greeted(at), at.lines().filter((l) => l.method === "shutdown")], [[VERSION], []]);
   });
 
   test("a binary older than 0.2.0 that cannot start a daemon is a version mismatch", async (t) => {
@@ -413,13 +414,14 @@ describe("the connection", () => {
 
   for (const how of ["answers and stays", "refuses", "silent"]) {
     test(`a daemon whose shutdown ${how} is given up on, not dialed forever`, { timeout: 20_000 }, async (t) => {
-      const at = await daemon({ FAKE_VERSION: "0.2.1", FAKE_WEDGED: how });
+      const at = await daemon({ FAKE_VERSION: "0.2.0", FAKE_WEDGED: how });
       t.after(() => at.stop());
       const started = Date.now();
       const connecting = connect({ bin, env: { ...at.env, FAKE_VERSION: "0.2.7" } });
       const hung = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("still dialing after 12 s")), 12_000).unref());
       await assert.rejects(Promise.race([connecting, hung]), (e: unknown) => e instanceof ServerError && /did not stop in 3 s.*phonedriver daemon stop/.test(e.reason));
       assert.ok(Date.now() - started < 12_000);
+      assert.equal(at.lines().filter((l) => l.method === "shutdown").length, 1);
     });
   }
 
@@ -544,7 +546,7 @@ describe("the connection", () => {
 
   for (const [why, extra] of [["another client", { FAKE_OTHERS: "1" }], ["a daemon that does not say who else is there", { FAKE_OTHERS: "none" }], ["a live lease", { FAKE_LIVE_LEASE: "1" }]] as const) {
     test(`a daemon of another version is left running when ${why} may be using it`, async (t) => {
-      const at = await daemon({ FAKE_VERSION: "0.2.1", ...extra });
+      const at = await daemon({ FAKE_VERSION: "0.2.0", ...extra });
       t.after(() => at.stop());
       await assert.rejects(connect({ bin, env: { ...at.env, FAKE_VERSION: "0.2.7" } }), (e: unknown) => e instanceof PhonedriverError && e.kind === "version_mismatch" && /phonedriver daemon stop/.test(e.hint ?? ""));
       assert.equal(at.lines().filter((l) => l.method === "shutdown").length, 0);

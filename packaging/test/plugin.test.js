@@ -12,6 +12,20 @@ const json = (...p) => JSON.parse(read(...p));
 const release = /^version = "([^"]+)"/m.exec(read(repo, "Cargo.toml"))[1];
 const launch = { command: "npx", args: ["-y", `phonedriver@${release}`, "mcp"] };
 
+test("Gemini starts the release and both SDKs greet the daemon with it", () => {
+  const gemini = json(repo, "gemini-extension.json");
+  assert.strictEqual(gemini.version, release);
+  assert.deepStrictEqual(gemini.mcpServers.phonedriver, launch);
+  const ts = path.join(repo, "packaging", "sdk-ts");
+  const py = path.join(repo, "packaging", "sdk-py");
+  assert.strictEqual(json(ts, "package.json").version, release);
+  assert.strictEqual(json(ts, "package-lock.json").packages[""].version, release);
+  assert.strictEqual(/^version = "([^"]+)"/m.exec(read(py, "pyproject.toml"))[1], release);
+  for (const source of [read(ts, "src", "transport.ts"), read(py, "phonedriver", "_transport.py")]) {
+    assert.strictEqual(/\bVERSION = "([^"]+)"/.exec(source)[1], release);
+  }
+});
+
 test("the bundled skill is the repository's SKILL.md, byte for byte", () => {
   assert.strictEqual(read(plugin, "skills", "phonedriver", "SKILL.md"), read(repo, "SKILL.md"));
 });
