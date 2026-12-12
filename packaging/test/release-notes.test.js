@@ -68,19 +68,20 @@ test("a long section with no entries in it still becomes a short page", () => {
   assert.ok(notes.endsWith(INSTALL));
 });
 
-test("a manifest with no notes publishes an empty page", () => {
-  assert.strictEqual(load().notesFor({ ...manifest(1), announcement_github_body: null }, "o/r"), "");
-});
-
-test("the script reads the manifest file and writes the notes file", () => {
+test("the script reads the manifest file and writes the notes file", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "notes-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const m = path.join(dir, "dist-manifest.json");
   const out = path.join(dir, "notes.md");
-  fs.writeFileSync(m, JSON.stringify(manifest(3000)));
-  const run = spawnSync(process.execPath, [script, m, out], { env: { ...process.env, GITHUB_REPOSITORY: "o/r" }, encoding: "utf8" });
-  assert.strictEqual(run.status, 0, run.stderr);
-  assert.ok(fs.statSync(out).size < 5000);
-  assert.match(run.stdout, /short/);
+  for (const body of [manifest(3000).announcement_github_body, null, undefined]) {
+    const input = { ...manifest(1), announcement_github_body: body };
+    fs.writeFileSync(m, JSON.stringify(input));
+    const run = spawnSync(process.execPath, [script, m, out], { env: { ...process.env, GITHUB_REPOSITORY: "o/r" }, encoding: "utf8" });
+    assert.strictEqual(run.status, 0, run.stderr);
+    const notes = fs.readFileSync(out, "utf8");
+    assert.strictEqual(notes, body ? load().notesFor(input, "o/r") : "");
+    assert.match(run.stdout, body ? /short/ : /0 bytes from dist, 0 published \(whole\)/);
+  }
 });
 
 test("the release workflow hands the notes and the plan to its steps as files, never as variables", () => {

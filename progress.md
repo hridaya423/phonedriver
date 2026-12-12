@@ -10937,3 +10937,11 @@ The note at the end of the audit's third pass (`Shell.run()` polls `exitValue()`
 ## 2026-12-07: the fork tests' fake emulator exits with its folder (branch v021/loose)
 
 Found while cleaning up after D1286: the fake `emulator` script waited for a `stop` file that `Stops` writes just before the test's temporary folder is deleted, so it never saw it and looped every 50 ms for good. On the Mac mini, 69 such loops from this tree's runs, and 10 each from `base` and `tidy` (left alone: not this tree's). It now also exits when its folder is gone. `android_forks::` `7 passed; 0 failed`, and `pgrep` finds 0 loops of this tree after the run (69 stopped by pid before it).
+
+## 2026-12-12. The release command accepts a manifest without notes (D1209)
+
+The helper returned an empty string for a missing or null body. After writing the file, the command still took the byte count of the original value and exited 1. The command now measures the same empty string. The test runs the script on a large body, a null body and an absent key, reusing the output file to catch stale notes.
+
+`node --test packaging/test/release-notes.test.js` failed with `ERR_INVALID_ARG_TYPE` at `Buffer.byteLength` and `Received null`. With the fix, 5 passed and 0 failed. No hosted release ran. The large manifest fix from 7 December was already on this branch.
+
+Remaining checks include screen diff cost and accuracy, tool size, CI, release version parity and the device runs. Windows Device discovery reported npm missing twice although non-interactive SSH returned npm 11.19.0. The local shots cache was absent. The 5 December benchmark inputs and the installed testbed stay untouched.

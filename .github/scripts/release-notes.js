@@ -30,8 +30,9 @@ if (require.main === module) {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   const notes = notesFor(manifest, process.env.GITHUB_REPOSITORY);
   fs.writeFileSync(out, notes);
-  const whole = notes === manifest.announcement_github_body;
-  console.log(`release notes: ${Buffer.byteLength(manifest.announcement_github_body)} bytes from dist, ${Buffer.byteLength(notes)} published (${whole ? "whole" : "short form"})`);
+  const body = manifest.announcement_github_body ?? "";
+  const whole = notes === body;
+  console.log(`release notes: ${Buffer.byteLength(body)} bytes from dist, ${Buffer.byteLength(notes)} published (${whole ? "whole" : "short form"})`);
 }
 
 module.exports = { notesFor };
