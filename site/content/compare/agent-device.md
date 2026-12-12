@@ -25,7 +25,7 @@ The two tools are built the same way: a CLI and an MCP server over one runtime, 
 | Profiling and debugging | App logs and crashes; the requests behind an action (`launch --net`); `perf` for frames and memory on Android and for memory and CPU on iOS; `drain` and `storage`; source lines for Flutter and React Native debug builds, experimental ([app sight](/docs/app-sight/)). No traces and no React Native render profiles | Logs, network data, traces, performance samples, crash details, React Native render profiles (its README) |
 | Several agents on one phone | Yes on Android 13+: each agent gets a hidden screen of its own | Sessions and device ownership (its README); I have not tested it with several agents on one device |
 | Approval before spending money | Yes, through MCP elicitation | Not documented |
-| MCP tools | 17, 1,849 tokens (in the benchmark, 0.1.5; 21 in 0.2.0) | 63, 27,918 tokens (in the benchmark, 0.21.39) |
+| MCP tools | 17, 1,849 tokens (in the benchmark, 0.1.5; 20 by default in 0.2.0) | 63, 27,918 tokens (in the benchmark, 0.21.39) |
 | Telemetry | None | Its README does not mention any. I have not checked what it sends |
 | Install | `npx -y phonedriver start`, or `claude mcp add phonedriver -- npx -y phonedriver mcp` ([install](/docs/install/)) | `npm install -g agent-device@latest`, Node.js 22.12 or newer (its README) |
 | License | AGPL-3.0-only | MIT |

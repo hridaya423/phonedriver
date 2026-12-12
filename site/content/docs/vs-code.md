@@ -48,7 +48,9 @@ Boot an [Android emulator](/docs/android-emulator/), plug in an [Android phone](
 
 > Open Settings and turn on dark mode.
 
-All 21 tools (`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `set`, `checkpoint`, `clipboard`, `files`, `shell`, `setting`, `logs`, `network`, `replay`) become available, with `snapshot`, `screenshot`, `wait`, `logs`, and `network` annotated read-only.
+The server lists 20 tools by default (`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `set`, `checkpoint`, `clipboard`, `shell`, `setting`, `logs`, `network` and `replay`). Set `PHONEDRIVER_FILES` to a local folder to add `files`.
+
+VS Code can identify five read-only tools from their annotations. They are `snapshot`, `screenshot`, `wait`, `logs` and `network`.
 
 ## Approval prompts
 

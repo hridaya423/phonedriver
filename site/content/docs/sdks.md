@@ -2,7 +2,7 @@
 title: How to write a mobile test in TypeScript or Python
 seo: Mobile UI tests in TypeScript or Python, with no model
 nav: TypeScript and Python SDKs
-meta: phonedriver's TypeScript and Python SDKs drive a phone from your own test code with no model in the loop. Install from the repository; not on npm or PyPI yet.
+meta: Install the TypeScript or Python SDK from the repository and write mobile UI tests that call the phonedriver daemon directly.
 description: The TypeScript and Python SDKs call the phonedriver daemon from your own test code, with no model in the loop. A refusal is a typed error, and both install from the repository today.
 updated: 2026-12-04
 date: 2026-12-04
@@ -10,7 +10,7 @@ date: 2026-12-04
 
 The SDKs let a test say `phone.tap("Sign in")` in the language your team already uses. Each call goes straight to the phonedriver daemon that an agent's tools use, so a test gets the same settled screen and the same refusals, with no model in the loop.
 
-Both are version 0.2.0 and have no runtime dependencies. Neither is on npm or PyPI yet: install them from a clone of the repository.
+Both SDKs have no runtime dependencies. Install them from a clone of the repository until they are available on npm and PyPI.
 
 ## Install from the repository
 

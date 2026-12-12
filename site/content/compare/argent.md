@@ -22,7 +22,7 @@ Argent, by Software Mansion, does far more than drive a screen. It profiles and 
 | Reply after an action | The lines that changed | In the benchmark, the screen after the action: a screenshot and the element list |
 | Profiling and debugging | No profiler and no debugger. Since 0.2.0: `perf` (frames, jank and memory on Android; memory and CPU on iOS), the requests behind an action (`launch --net`), `drain`, `storage`, and source lines for Flutter and React Native debug builds, experimental ([app sight](/docs/app-sight/)) | Hermes, React DevTools, Xcode Instruments, Perfetto; logs, network, JS evaluation (its README) |
 | Approval before spending money | Yes, through MCP elicitation | Not documented |
-| MCP tools | 17, 1,849 tokens (0.1.5; 21 tools in 0.2.0) | 71, 36,826 tokens (the benchmark's tool lists) |
+| MCP tools | 17, 1,849 tokens (0.1.5; 20 by default in 0.2.0) | 71, 36,826 tokens (the benchmark's tool lists) |
 | Telemetry | None | On by default: "Telemetry is opt-out: `argent telemetry disable`" (its README) |
 | Install | `claude mcp add phonedriver -- npx -y phonedriver mcp`, or Homebrew or a shell installer ([install](/docs/install/)) | `npx @swmansion/argent@latest init` (its README) |
 | License | AGPL-3.0-only | Source under Apache-2.0; the `simulator-server` and `ax-service` binaries and some `.dylib` files are proprietary (its README) |
@@ -72,7 +72,7 @@ phonedriver has no profiler like Hermes or Instruments, no debugger, no JS evalu
 
 - **A settled diff.** Every action waits for the screen to stop changing and returns the lines that changed, so the agent does not re-read the screen after each tap.
 - **Saved runs.** `phonedriver save` writes what the agent did to a file, and `phonedriver replay` runs it again with no model and stops at the first screen that changed. A [GitHub Action](/docs/replay-in-ci/) replays saved runs on every commit.
-- **A short tool list.** 17 tools in 1,849 tokens in the benchmark (0.1.5); 21 tools in 0.2.0.
+- **A short tool list.** 17 tools in 1,849 tokens in the benchmark (0.1.5); 20 by default in 0.2.0.
 - **The approval guard.** phonedriver asks before a tap that spends money. See [the guard](/docs/approval-guard/).
 - **No telemetry.** Argent's is on by default and can be turned off. Its privacy notice says it collects which tools are called and the environment, and no tool inputs, file paths or source code.
 - **All of it is open source.** phonedriver is AGPL-3.0-only with no closed parts. Argent's README says its source is Apache-2.0 and some of its binaries are proprietary. Apache-2.0 is the more permissive license for the source.

@@ -2,7 +2,7 @@
 title: How to see the code, requests and cost behind a mobile screen
 seo: Source lines, network requests and frame costs for a mobile app
 nav: Source lines, requests and cost
-meta: phonedriver names the source line that made an element, the request behind a tap, and what an action cost in frames, memory, battery and disk. With the limits of each.
+meta: Trace a tap to its source line and network request. See where phonedriver can measure frame time, memory, battery use and disk space.
 description: phonedriver can name the line of your code that made an element, the request behind a tap, and what an action cost in frames, memory, battery and disk. dev returns to the screen you are editing after each build.
 updated: 2026-12-04
 date: 2026-12-04

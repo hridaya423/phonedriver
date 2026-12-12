@@ -2,7 +2,7 @@
 title: "phonedriver 0.2.0: an iOS Simulator without XCTest, and the feature I switched off"
 seo: "phonedriver 0.2.0: the iOS Simulator without XCTest"
 short: "0.2.0: the Simulator without XCTest"
-meta: How phonedriver 0.2.0 reads and types on an iOS Simulator with no XCTest runner, answers an unchanged Android screen with same, and why Compose source lines shipped switched off.
+meta: How phonedriver 0.2.0 drives the iOS Simulator without XCTest, skips unchanged Android screens and keeps Compose source lines off by default.
 description: A Simulator that answers in 314 ms with no runner, a keyboard that lost every Shift, an Android read that answers same, and 74 wrong lines that took a feature out of the release.
 date: 2026-12-04
 updated: 2026-12-05

@@ -35,7 +35,7 @@ Sources checked on 29 November 2026: [zerotap.app](https://zerotap.app) and [zer
 
 ## Where phonedriver wins
 
-- **iPhones, iPads, emulators, and simulators.** zerotap is Android-only; phonedriver runs the same 21 MCP tools on Android phones, Android emulators, the iOS Simulator, and real iPhones from macOS or Windows.
+- **iPhones, iPads, emulators, and simulators.** zerotap runs on Android. phonedriver lists 20 MCP tools by default. It supports Android phones and emulators, iPhones and iPads from macOS or Windows, and the iOS Simulator on macOS.
 - **No installed Android app or Accessibility Service.** phonedriver leaves no APK on the phone and works cleanly on fresh headless emulators in CI.
 - **Hidden screens for agents.** On Android 13+, `PHONEDRIVER_DISPLAY=hidden` and `+a`/`+b` lanes let agents work on virtual displays while you keep using your own screen.
 - **Token-saving diffs and zero-model CI replay.** Every tap waits for the screen to settle and returns only what changed, and `save`/`replay` turns working flows into deterministic GitHub Actions tests.

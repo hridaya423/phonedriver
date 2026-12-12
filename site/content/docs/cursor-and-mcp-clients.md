@@ -65,7 +65,9 @@ Point any other stdio MCP client at `npx -y phonedriver mcp`. If your client can
 
 ## Tools & token footprint
 
-All 21 tools (`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `set`, `checkpoint`, `clipboard`, `files`, `shell`, `setting`, `logs`, `network`, `replay`) mirror the CLI's text output word for word; `apps` also installs, stops, clears and uninstalls. In Claude Code's wrapper a tool costs about 51 tokens whatever its text. Measured when the server had 14 tools, they added ~5,606 tokens on turn one ([token benchmark](/benchmarks/#tokens)).
+The server lists 20 tools by default (`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `set`, `checkpoint`, `clipboard`, `shell`, `setting`, `logs`, `network` and `replay`). Set `PHONEDRIVER_FILES` to a local folder to add `files`. The `apps` tool also installs, stops, clears and uninstalls apps.
+
+In a [Claude Code benchmark](/benchmarks/#tokens) with 14 tools, the first turn cost 5,606 tokens. Claude Code added about 51 tokens per tool for its wrapper.
 
 ## Approval prompts need elicitation
 

@@ -93,4 +93,4 @@ It helps. The MCP server includes a short built-in summary, while the skill teac
 
 ### How many tokens do the tools cost?
 
-In Claude Code, turn one of a bare `claude -p` costs 5,606 tokens with the 14 tools it had then attached (it has 21 now). I haven't measured the Codex wrapper separately ([token benchmark](/benchmarks/#tokens)).
+The first turn of `claude -p` used 5,606 tokens when phonedriver had 14 tools. Today the server lists 20 by default. Setting `PHONEDRIVER_FILES` adds `files`. I haven't measured the Codex wrapper separately ([token benchmark](/benchmarks/#tokens)).

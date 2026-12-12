@@ -2,7 +2,7 @@
 title: How to assert, heal and compare builds in a saved mobile test
 seo: Assertions, self-healing replays and build diffs for mobile CI
 nav: QA and CI
-meta: Turn a saved phonedriver run into a test with no model. Assertions, replay --heal, chaos and personas, a locale and theme matrix, store pictures and a diff of two builds.
+meta: Turn a phonedriver run into a repeatable test. Check assertions, replay across locales and themes, capture store images and compare two builds.
 description: A saved run becomes a test with no model in it. assert holds the screen to a condition, replay --heal rebinds a renamed control, matrix runs one file under every setting, and diff-builds compares two builds.
 updated: 2026-12-04
 date: 2026-12-04

@@ -12,7 +12,7 @@ export const QUICK_FACTS = [
   "Price: free. No paid tier, no account, no sign-up. License AGPL-3.0-only.",
   `Version ${VERSION}, released ${LATEST}. One Rust binary; \`npx -y phonedriver\` downloads it for macOS, Linux or Windows.`,
   "Devices: Android phones and emulators from macOS, Linux or Windows; the iOS Simulator from a Mac with Xcode; iPhones and iPads from a Mac or Windows, signed with a free Apple ID.",
-  "Agents: any stdio MCP client (Claude Code, Codex, Cursor, VS Code, Gemini CLI, Zed, Cline) through 21 MCP tools, or any agent with a shell through the same CLI commands.",
+  "Agents: any stdio MCP client (Claude Code, Codex, Cursor, VS Code, Gemini CLI, Zed, Cline) through 20 default MCP tools, or any agent with a shell through the same CLI commands.",
   "Several agents on one Android phone (Android 13+): device ids `emulator-5554+a`, `+b` give each agent a hidden screen of its own.",
   "Replay with no model: `save` writes a run, `replay` runs it again, and a GitHub Action replays saved runs in CI. `assert` holds a step to a condition, `diff-builds` compares two builds of an app on one saved run, and `matrix` replays a run under every locale, theme and font size.",
   "Tests with no model: TypeScript and Python SDKs call the same server from test code. They install from the repository (`packaging/sdk-ts`, `packaging/sdk-py`); neither is on npm or PyPI yet.",
@@ -80,7 +80,7 @@ export const FAQ_MORE = [
   ],
   [
     "Which AI agents and MCP clients work with it?",
-    "Any stdio MCP client—Claude Code, Codex, Cursor, VS Code, Gemini CLI, Zed, Cline—plus any shell-capable agent via the CLI. Claude Code is the primary client tested in benchmarks; all 21 MCP tools return the same text as the CLI."
+    "Any stdio MCP client, including Claude Code, Codex, Cursor, VS Code, Gemini CLI, Zed and Cline. The server lists 20 tools by default. Set PHONEDRIVER_FILES to a folder to add the files tool. Agents with shell access can use the CLI. Claude Code is the main client in our benchmarks."
   ],
   [
     "Does it work on a real iPhone and a real Android phone?",
@@ -108,7 +108,7 @@ export const FAQ_MORE = [
   ],
   [
     "How many tokens does it use?",
-    "Across nine real Android jobs (Claude Sonnet 5.5, 5 December 2026), phonedriver 0.2.0 summed to 1,226,236 tokens (26/27 passed) vs. 3,328,365 for mobile-mcp 1.0.21 (2.7x, 18/18 passed). On 10 November 2026, with 0.1.0 and an earlier Claude Code, its sum was 657,542. Measured when the server had 14 tools, the tool list added ~5,600 tokens on turn one; it has 21 now. See [the benchmarks](/benchmarks/#jobs)."
+    "Across nine real Android jobs (Claude Sonnet 5.5, 5 December 2026), phonedriver 0.2.0 summed to 1,226,236 tokens (26/27 passed) vs. 3,328,365 for mobile-mcp 1.0.21 (2.7x, 18/18 passed). On 10 November 2026, with 0.1.0 and an earlier Claude Code, its sum was 657,542. Measured when the server had 14 tools, the tool list added ~5,600 tokens on turn one. The server now lists 20 tools by default. See [the benchmarks](/benchmarks/#jobs)."
   ],
   [
     "Can the agent work without taking over my screen?",

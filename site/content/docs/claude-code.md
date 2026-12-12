@@ -79,7 +79,9 @@ ok tapped @e41 "Dark Appearance"
 
 ## What Claude gets
 
-Twenty-one tools (`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `set`, `checkpoint`, `clipboard`, `files`, `shell`, `setting`, `logs`, `network`, and `replay`), all returning the exact same text as the CLI. `phonedriver skill` prints the full `SKILL.md` guide; the MCP server ships a compact version built in.
+The server lists 20 tools by default (`devices`, `apps`, `snapshot`, `screenshot`, `tap`, `type`, `swipe`, `scroll`, `press`, `launch`, `wait`, `batch`, `set`, `checkpoint`, `clipboard`, `shell`, `setting`, `logs`, `network` and `replay`). Set `PHONEDRIVER_FILES` to a local folder to add `files`.
+
+The server includes a short guide. Run `phonedriver skill` for the full workflow.
 
 ## Approvals and passwords
 

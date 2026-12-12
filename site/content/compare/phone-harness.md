@@ -2,7 +2,7 @@
 title: phonedriver vs phone-harness
 seo: phonedriver vs phone-harness: speed, tokens and iOS paths
 updated: 2026-12-05
-meta: phonedriver vs phone-harness 0.3.3: 27/27 vs 14/18 passed on nine phone jobs on 10 November 2026, 4.4x faster wall time, Unicode typing, zero telemetry, and iPhone Mirroring.
+meta: On nine Android jobs in November 2026, phonedriver passed 27 of 27 runs and phone-harness 0.3.3 passed 14 of 18. Compare time, tokens and iOS support.
 description: On 10 November 2026 phonedriver passed 27/27 runs in 306 s where phone-harness 0.3.3 passed 14/18 in 1,360.5 s. phone-harness still won two jobs on tokens and drives iPhones without Xcode.
 ---
 
