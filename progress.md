@@ -11039,3 +11039,9 @@ On the read-only API 37 emulator, two attempts to start the agent through `snaps
 On the mini, `cargo test --locked -p phonedriver-android --lib agent::tests::startup_` first reported two failures. An invalid packet on a loopback adb connection surfaced as `the agent exited with code -1`, and the empty timeout message did not name its device. Both tests now pass. A disconnect no longer looks like a process exit. The 10-second limit did not change.
 
 `cargo test --locked -p phonedriver-android --quiet` passed 302 tests on the mini and 293 on Windows, with 41 ignored on each. Android Clippy passed on the mini. The new messages were checked on a socket and in unit tests. No live device timing is claimed.
+
+## 2026-12-12. Benchmark setup stops before a wasted agent run (D1305)
+
+`bash bench/agent-eval/test-run-harness.sh` failed 16 checks on the old scripts. Tuning, learning a replay and running saved steps all wrote scores after a failed reset. The runner also started a model with a misspelled harness or missing prompt, and a relative output path lost the transcript. A separate failure to list tasks returned success.
+
+All 38 checks passed three times with the fixes. A saved replay still runs when the prompt is unavailable. The new CI step ran locally with 38 shell checks and 27 Python tests passing. `shellcheck -x -P bench/agent-eval` on the five changed scripts, `actionlint` on both workflows, the three workflow tests, `cargo fmt --all --check` and Windows workspace Clippy passed. No model ran or device was touched by these checks.

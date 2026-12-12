@@ -12530,3 +12530,11 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 **Choice.** Pass through a read error. Report a stream that closed before `ready` separately from a process exit. Name the device when the agent timed out, the stream closed or the agent exited. Add log text only when present. Keep the specific diagnoses for ownership, automation conflicts and a missing accessibility service.
 
 **Cost.** The diagnostic text changes. The wire format, startup deadline and number of requests stay the same.
+
+## D1305. Stop a benchmark before scoring a failed setup (2026-12-12, amends D1275)
+
+**Problem.** D1275 covered the comparison harness. The tuning and replay scripts still started an agent or replay and recorded a score after a failed reset. The comparison harness accepted a misspelled harness name and an empty prompt. A relative tuning output path lost the transcript when the agent changed directories.
+
+**Choice.** The three runners share prompt and reset checks. Read a nonempty prompt before resetting for an agent. An existing recording needs no prompt. A failed reset gets one cleanup attempt and stops the run. Resolve output paths before changing directories. Reject unknown harnesses before contacting the device. Run the offline checks in CI.
+
+**Cost.** The runners need the adjacent `prepare.sh` file. The check uses stand-ins for the agent and the device. It does not measure a model or test the apps.

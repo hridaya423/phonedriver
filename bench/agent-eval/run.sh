@@ -7,22 +7,22 @@ runs=$2
 out=$3
 only=${4:-}
 here=$(cd "$(dirname "$0")" && pwd)
-tasks=$here/tasks.yaml
-mkdir -p "$out"
+source "$here/prepare.sh" || exit 1
+mkdir -p "$out" && out=$(cd "$out" && pwd) || exit 1
 workdir=$(mktemp -d)
 limit=${EVAL_TIMEOUT_S:-600}
-bench() { "$PHONEDRIVER_BENCH" eval "$@"; }
 
-for task in $(bench list "$tasks" "$set_name"); do
+names=$(bench list "$tasks" "$set_name") || exit 1
+for task in $names; do
   [ -n "$only" ] && [ "$task" != "$only" ] && continue
+  prompt=$(task_prompt "$task") || exit 1
   for run in $(seq 1 "$runs"); do
     id=$task-$run
     home=$(mktemp -d)
-    bench reset "$tasks" "$task" "$PHONEDRIVER_BIN" "$PHONEDRIVER_DEVICE" >"$out/$id.reset.txt" 2>&1 || echo "reset failed for $id: $(cat "$out/$id.reset.txt")" >&2
+    reset_task "$task" "$PHONEDRIVER_DEVICE" "$out/$id.reset.txt" || exit 1
     sed -e "s#\${PHONEDRIVER_BIN}#$PHONEDRIVER_BIN#" -e "s#\${PHONEDRIVER_HOME}#$home#" \
         -e "s#\${PHONEDRIVER_DEVICE}#$PHONEDRIVER_DEVICE#" -e "s#\${ADB_SERVER_SOCKET}#$ADB_SERVER_SOCKET#" \
         "$here/mcp.json" >"$out/$id.mcp.json"
-    prompt=$(bench prompt "$tasks" "$task")
     start=$(date +%s)
     (cd "$workdir" && claude -p "$prompt" --mcp-config "$out/$id.mcp.json" --strict-mcp-config \
         --allowedTools "mcp__phonedriver__*" --tools "" --disable-slash-commands --setting-sources "" \

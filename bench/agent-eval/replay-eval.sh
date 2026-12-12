@@ -10,10 +10,9 @@ set -u
 out=$1; replays=$2; shift 2
 serial=${SERIAL:-emulator-5554}
 here=$(cd "$(dirname "$0")" && pwd)
-tasks=$here/tasks.yaml
-mkdir -p "$out"; out=$(cd "$out" && pwd)
+source "$here/prepare.sh" || exit 1
+mkdir -p "$out" && out=$(cd "$out" && pwd) || exit 1
 dev=android:$serial
-bench() { "$PHONEDRIVER_BENCH" eval "$@"; }
 stop_daemon() { for p in $(lsof -t "$1/run/daemon.sock" 2>/dev/null); do kill "$p" 2>/dev/null; done; sleep 1; }
 : >"$out/empty.txt"
 for task in "$@"; do
@@ -21,9 +20,10 @@ for task in "$@"; do
   home=$(mktemp -d); workdir=$(mktemp -d)
   export PHONEDRIVER_HOME=$home
   if [ ! -s "$steps" ]; then
-    bench reset "$tasks" "$task" "$PHONEDRIVER_BIN" "$dev" >"$out/$task.reset.txt" 2>&1 || echo "reset failed: $(cat "$out/$task.reset.txt")" >&2
+    prompt=$(task_prompt "$task") || exit 1
+    reset_task "$task" "$dev" "$out/$task.reset.txt" || exit 1
     stop_daemon "$home"
-    prompt="$(bench prompt "$tasks" "$task") When that is done, save what you did: call the replay tool with save true and file $steps."
+    prompt="$prompt When that is done, save what you did: call the replay tool with save true and file $steps."
     cat >"$out/$task.mcp.json" <<J
 {"mcpServers":{"phonedriver":{"command":"$PHONEDRIVER_BIN","args":["mcp"],"env":{"PHONEDRIVER_HOME":"$home","PHONEDRIVER_DEVICE":"$dev","ADB_SERVER_SOCKET":"$ADB_SERVER_SOCKET"}}}}
 J
@@ -47,7 +47,7 @@ J
   fi
   [ -s "$steps" ] || continue
   for i in $(seq 1 "$replays"); do
-    bench reset "$tasks" "$task" "$PHONEDRIVER_BIN" "$dev" >"$out/$task.reset.txt" 2>&1 || echo "reset failed: $(cat "$out/$task.reset.txt")" >&2
+    reset_task "$task" "$dev" "$out/$task.reset.txt" || exit 1
     start=$(python3 -c 'import time; print(time.time())')
     "$PHONEDRIVER_BIN" --device "$dev" replay "$steps" >"$out/$task.replay-$i.txt" 2>&1; code=$?
     took=$(python3 -c 'import time,sys; print(round(time.time()-float(sys.argv[1]),1))' "$start")
