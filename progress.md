@@ -10997,3 +10997,9 @@ The new workflow test failed because the publish step used the event commit with
 ## 2026-12-12. Default MCP list (D1301)
 
 The tighter test failed at 6,747 bytes before the edit. On Windows `cargo test --locked -p phonedriver --test all -- the_tool_list_every_turn_re_reads` passed in the same run as the failing scratch regression. Read the built binary's tools with `toolsOf` from `packaging/sdk/check-tools.mjs` and excluded the opt-in files tool. Compared all fields before and after. Only 18 descriptions changed. The 20 default tools measured 6,431 bytes for names, descriptions and inputs, 8,460 bytes for the array and 2,112 tokens with `o200k_base` (104 fewer).
+
+## 2026-12-12. Scratch paths and partial files (D1302)
+
+Ran the Windows 0.2.1 binary with `init --register-only` in a temporary profile. With `PHONEDRIVER_SCRATCH_ROOT` set to `work`, the old binary wrote `work-other/appdata/Code/User/mcp.json` and exited 0. The tightened CLI test also failed. With the right root it removed a neighbouring file named `mcp.json.phonedriver-partial`.
+
+The rebuilt executable printed `outside PHONEDRIVER_SCRATCH_ROOT`, exited 1 and left the sibling alone. With the right root it added the server and preserved the neighbour's contents. This run also exposed a misleading restart prompt when the write failed. Windows does not exercise Unix permissions.

@@ -171,11 +171,13 @@ fn with_server(
 /// files.
 fn outside_scratch(path: &Path) -> Option<String> {
     let root = std::env::var_os("PHONEDRIVER_SCRATCH_ROOT")?;
-    let plain = |p: &Path| real(p).to_string_lossy().replace('\\', "/").to_lowercase();
-    let root = plain(&PathBuf::from(root));
-    let target = plain(path);
-    (!target.starts_with(root.trim_end_matches('/')))
-        .then(|| format!("{} is outside PHONEDRIVER_SCRATCH_ROOT", path.display()))
+    let target = real(path);
+    (root.is_empty()
+        || !target.starts_with(real(Path::new(&root)))
+        || target
+            .components()
+            .any(|c| c == std::path::Component::ParentDir))
+    .then(|| format!("{} is outside PHONEDRIVER_SCRATCH_ROOT", path.display()))
 }
 
 /// `path` with the links and `..` of the part of it that exists resolved.
@@ -207,28 +209,24 @@ fn replace(file: &Path, text: &str) -> std::io::Result<()> {
     if let Some(why) = outside_scratch(&target) {
         return Err(std::io::Error::other(why));
     }
-    let mut name = target.file_name().unwrap_or_default().to_os_string();
-    name.push(".phonedriver-partial");
-    let partial = target.with_file_name(name);
-    let _ = std::fs::remove_file(&partial);
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&partial)
-        .and_then(|mut new| {
-            // Windows has no mode to keep, and its read-only bit on the new file would stop the rename.
-            if !cfg!(windows)
-                && let Ok(was) = std::fs::metadata(&target)
-            {
-                new.set_permissions(was.permissions())?;
+    let dir = target.parent().unwrap_or(Path::new("."));
+    let mut partial = match std::fs::metadata(&target) {
+        Ok(was) => {
+            let file = tempfile::NamedTempFile::new_in(dir)?;
+            // A read-only bit on Windows would stop the rename.
+            if !cfg!(windows) {
+                file.as_file().set_permissions(was.permissions())?;
             }
-            new.write_all(text.as_bytes())
-        })
-        .and_then(|()| std::fs::rename(&partial, &target));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&partial);
-    }
-    written
+            file
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tempfile::Builder::new().make_in(dir, |p| std::fs::File::create_new(p))?
+        }
+        Err(e) => return Err(e),
+    };
+    partial.write_all(text.as_bytes())?;
+    partial.persist(&target).map_err(|e| e.error)?;
+    Ok(())
 }
 
 fn in_file(file: &Path, key: &str, server: &Server, dry_run: bool) -> Outcome {
@@ -590,6 +588,17 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn saving_a_config_leaves_an_existing_partial_file_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("mcp.json");
+        let other = dir.path().join("mcp.json.phonedriver-partial");
+        std::fs::write(&other, "keep").unwrap();
+        replace(&config, "{}").unwrap();
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), "{}");
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "keep");
+    }
 
     fn npx() -> Server {
         Server {

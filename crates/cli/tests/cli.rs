@@ -616,20 +616,20 @@ async fn init_probes_only_the_device_it_is_given() {
     );
 }
 
-/// A config path the scratch environment missed is refused, not written: here VS Code's folder is made in the scratch
-/// directory and the environment points the rest of the machine somewhere else.
 #[tokio::test(flavor = "multi_thread")]
 async fn init_refuses_a_config_outside_the_scratch_root_and_writes_nothing() {
     let env = Env::new(DEVICES).await;
-    let person = tempfile::tempdir().unwrap();
-    let elsewhere = tempfile::tempdir().unwrap();
-    crate::scratch::with_vs_code(person.path());
+    let root = tempfile::tempdir().unwrap();
+    let elsewhere = root.path().join("work");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let person = root.path().join("work-other");
+    crate::scratch::with_vs_code(&person);
     let mut c = env.cmd();
-    for (k, v) in crate::scratch::env(person.path()) {
+    for (k, v) in crate::scratch::env(&person) {
         c.env(k, v);
     }
     let out = c
-        .env("PHONEDRIVER_SCRATCH_ROOT", elsewhere.path())
+        .env("PHONEDRIVER_SCRATCH_ROOT", &elsewhere)
         .env("PATH", env.home.path().join("bin"))
         .args(["init", "--register-only"])
         .output()
@@ -641,10 +641,7 @@ async fn init_refuses_a_config_outside_the_scratch_root_and_writes_nothing() {
         "config/Code/User",
         "Library/Application Support/Code/User",
     ] {
-        assert!(
-            !person.path().join(user).join("mcp.json").exists(),
-            "{user}"
-        );
+        assert!(!person.join(user).join("mcp.json").exists(), "{user}");
     }
     assert_eq!(out.status.code(), Some(1));
 }

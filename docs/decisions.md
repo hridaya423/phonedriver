@@ -12506,3 +12506,11 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 **Choice.** Shorten 18 descriptions. Keep the target examples, direction of scrolling, units, limits on devices, secret handling and order of calls. Leave `screenshot` unchanged for the planned comparison. The new test caps the names, descriptions and input schemas at 6,450 bytes and the serialized array at 8,480 bytes.
 
 **Evidence.** The default list from two Windows binaries fell from 6,747 to 6,431 bytes for names, descriptions and inputs and from 8,776 to 8,460 bytes for the array. The compact JSON went from 2,216 to 2,112 tokens with `o200k_base`. Client formatting and caching can change the cost. No task completion or billing data was collected.
+
+## D1302. Config writes stay inside the scratch root and own their temporary file (2026-12-12, amends D1297)
+
+**Problem.** A scratch root ending in `work` allowed a write to `work-other`. A file named `mcp.json.phonedriver-partial` disappeared when the config next to it was saved.
+
+**Choice.** Compare resolved path components. Reject an empty root or a path with an unresolved parent component. Create a unique file next to the resolved destination and persist it in place. On Unix a replacement starts private and takes the existing mode before any text goes in. A new config still uses the normal creation mode. A metadata error other than absence stops the write.
+
+**Cost.** Each save uses a random file name. An interrupted process can leave a temporary file, which a later run leaves alone.
