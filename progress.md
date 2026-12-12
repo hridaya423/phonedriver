@@ -10993,3 +10993,7 @@ In site, ran `node scripts/sync-assets.mjs`, `node scripts/footer-mark.ts`, `NEX
 The new workflow test failed because the publish step used the event commit without reading the tag again. Tag names now reach shell commands as quoted arguments. The last step fetches the ref, peels an annotated tag and checks the commit. It also passes `--verify-tag`.
 
 `python3 -m pytest -q packaging/test/test_workflows.py` went from one failure to three passes. Ran the actual step with `bash -eo pipefail` and a temporary local Git fixture, replacing the final GitHub call with a recorder. Regular and annotated tags reached it. Removed and moved tags stopped before it. `actionlint .github/workflows/{ci,release}.yml` and `dist generate --check` passed, including the five previous ShellCheck findings. No hosted run or publication. There is still a small interval between the read and the write.
+
+## 2026-12-12. Default MCP list (D1301)
+
+The tighter test failed at 6,747 bytes before the edit. On Windows `cargo test --locked -p phonedriver --test all -- the_tool_list_every_turn_re_reads` passed in the same run as the failing scratch regression. Read the built binary's tools with `toolsOf` from `packaging/sdk/check-tools.mjs` and excluded the opt-in files tool. Compared all fields before and after. Only 18 descriptions changed. The 20 default tools measured 6,431 bytes for names, descriptions and inputs, 8,460 bytes for the array and 2,112 tokens with `o200k_base` (104 fewer).

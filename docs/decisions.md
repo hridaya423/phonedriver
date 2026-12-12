@@ -12498,3 +12498,11 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 **Choice.** Name the first listed element of the following group, or say `last` if none follows. A group with no line of its own says `rows reordered`. Index parents and row positions once. When the child refs agree in order, skip the search for moves. When they differ, the best run of rows that stayed in order needs only the previous four candidates. A wider gap skips at least four rows, already enough to say `reordered`. As before, prefer to report a row whose state also changed. Skip field formatting for identical elements with no keyboard in either observation.
 
 **Evidence.** The bounded and original searches gave the same moved rows or the same summary on 322,520 combinations of permutations and state changes up to eight rows. The limit remains three individual moves. A keyboard can still cover an unchanged row, so a comparison with a keyboard in either observation still checks coverage.
+
+## D1301. Shorter descriptions for the default MCP tools (2026-12-12, amends D1290)
+
+**Problem.** The same tool descriptions accompany many agent turns. They repeated details such as how to supply a filter or the fact that a tool returns a reply.
+
+**Choice.** Shorten 18 descriptions. Keep the target examples, direction of scrolling, units, limits on devices, secret handling and order of calls. Leave `screenshot` unchanged for the planned comparison. The new test caps the names, descriptions and input schemas at 6,450 bytes and the serialized array at 8,480 bytes.
+
+**Evidence.** The default list from two Windows binaries fell from 6,747 to 6,431 bytes for names, descriptions and inputs and from 8,776 to 8,460 bytes for the array. The compact JSON went from 2,216 to 2,112 tokens with `o200k_base`. Client formatting and caching can change the cost. No task completion or billing data was collected.
