@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::element::{Element, ElementState, Ref, Role};
 use crate::render::{
@@ -244,6 +244,9 @@ pub fn diff(prev: &Rendered, next: &Rendered) -> DiffOrFull {
             changes.push(Change::Added(r));
             continue;
         };
+        if *old == e && prev.header.keyboard.is_none() && next.header.keyboard.is_none() {
+            continue;
+        }
         let was = if focus_moved && focused(old) && !focused(e) {
             let mut unfocused = (*old).clone();
             unfocused.state.remove(ElementState::FOCUSED);
@@ -297,43 +300,49 @@ const MOVES_LISTED: usize = 3;
 /// When either of two rows could be called the one that moved, it is the one that also changed (the pinned row was
 /// the selected one).
 fn moves(prev: &Rendered, next: &Rendered, changes: &[Change]) -> Vec<Change> {
-    let changed = |r: &Ref| {
-        changes
-            .iter()
-            .any(|c| matches!(c, Change::Changed { r#ref, .. } if r#ref == r))
-    };
+    let parents: HashMap<_, _> = prev
+        .elements
+        .iter()
+        .filter(|p| p.children.len() >= 2)
+        .map(|p| (p.r#ref, p))
+        .collect();
+    let changed: HashSet<_> = changes
+        .iter()
+        .filter_map(|c| match c {
+            Change::Changed { r#ref, .. } => Some(*r#ref),
+            _ => None,
+        })
+        .collect();
     let mut out = Vec::new();
-    for parent in &next.elements {
-        let Some(old) = prev.index_of(parent.r#ref).map(|i| &prev.elements[i]) else {
+    for (index, parent) in next.elements.iter().enumerate() {
+        if parent.children.len() < 2 {
+            continue;
+        }
+        let Some(old) = parents.get(&parent.r#ref) else {
             continue;
         };
-        let now: Vec<Ref> = parent
-            .children
-            .iter()
-            .map(|&i| next.elements[i].r#ref)
+        let now = parent.children.iter().map(|&i| next.elements[i].r#ref);
+        let was = old.children.iter().map(|&i| prev.elements[i].r#ref);
+        if now.clone().eq(was.clone()) {
+            continue;
+        }
+        let positions: HashMap<_, _> = was.enumerate().map(|(i, r)| (r, i)).collect();
+        let kept: Vec<_> = now
+            .enumerate()
+            .filter_map(|(i, r)| Some((i, *positions.get(&r)?, r)))
             .collect();
-        let was: Vec<Ref> = old
-            .children
-            .iter()
-            .map(|&i| prev.elements[i].r#ref)
-            .filter(|r| now.contains(r))
-            .collect();
-        let kept: Vec<usize> = now
-            .iter()
-            .filter_map(|r| was.iter().position(|w| w == r))
-            .collect();
-        if kept.is_sorted() {
+        if kept.is_sorted_by_key(|&(_, old, _)| old) {
             continue;
         }
         let weight: Vec<usize> = kept
             .iter()
-            .map(|&k| if changed(&was[k]) { 1000 } else { 1001 })
+            .map(|(_, _, r)| if changed.contains(r) { 1000 } else { 1001 })
             .collect();
         let mut run = weight.clone();
         let mut from = vec![usize::MAX; kept.len()];
         for i in 0..kept.len() {
-            for j in 0..i {
-                if kept[j] < kept[i] && run[j] + weight[i] > run[i] {
+            for j in i.saturating_sub(MOVES_LISTED + 1)..i {
+                if kept[j].1 < kept[i].1 && run[j] + weight[i] > run[i] {
                     run[i] = run[j] + weight[i];
                     from[i] = j;
                 }
@@ -345,11 +354,11 @@ fn moves(prev: &Rendered, next: &Rendered, changes: &[Change]) -> Vec<Change> {
             stayed[at] = true;
             at = from[at];
         }
-        let moved: Vec<Ref> = kept
+        let moved: Vec<_> = kept
             .iter()
             .zip(&stayed)
             .filter(|(_, s)| !**s)
-            .map(|(&k, _)| was[k])
+            .map(|(&(place, _, r), _)| (place, r))
             .collect();
         if moved.len() > MOVES_LISTED {
             out.push(Change::Changed {
@@ -360,15 +369,18 @@ fn moves(prev: &Rendered, next: &Rendered, changes: &[Change]) -> Vec<Change> {
             });
             continue;
         }
-        for r in moved {
-            let place = now.iter().position(|n| *n == r).unwrap_or(0);
+        for (place, r) in moved {
+            let following = parent.children.get(place + 1).and_then(|&start| {
+                (start..next.elements.len())
+                    .take_while(|&i| next.ancestors(i).any(|a| a == index))
+                    .map(|i| &next.elements[i])
+                    .find(|e| next.listed(e))
+            });
             out.push(Change::Changed {
                 r#ref: r,
                 field: Field::Order,
                 from: String::new(),
-                to: now
-                    .get(place + 1)
-                    .map_or_else(|| "last".into(), |n| format!("before @{n}")),
+                to: following.map_or_else(|| "last".into(), |e| format!("before @{}", e.r#ref)),
             });
         }
     }
@@ -466,6 +478,11 @@ impl DiffOrFull {
                         continue;
                     }
                     if *field == Field::Order {
+                        if !next.listed(e) {
+                            lines.push("rows reordered".into());
+                            removing = false;
+                            continue;
+                        }
                         let name = e.label.as_deref().map(quote).unwrap_or_default();
                         let verb = if to == "reordered" { "" } else { "moved " };
                         let head = format!("~ @{} {} {name}", r#ref, e.role.name());
@@ -915,6 +932,49 @@ mod tests {
         assert_eq!(diff(&e, &f).text(&f), "~ @e1 list \"Chats\" reordered");
         let d = screen(&mut t, &list(&["Carol", "Alice", "Dan"]));
         assert_eq!(diff(&b, &d).text(&d), "- @e3");
+    }
+
+    #[test]
+    fn reordering_a_list_with_no_line_never_names_its_hidden_ref() {
+        let mut a = screen(
+            &mut RefTable::default(),
+            &buttons(&["list", "A", "B", "C", "D", "E"]),
+        );
+        a.elements[0].role = Role::List;
+        a.elements[0].label = None;
+        a.elements[0].actions = Default::default();
+        a.elements[0].children = (1..6).collect();
+        a.parents[1..].fill(Some(0));
+        assert!(!a.listed(&a.elements[0]));
+        let mut b = a.clone();
+        b.elements[1..].reverse();
+        assert_eq!(diff(&a, &b).text(&b), "rows reordered");
+    }
+
+    #[test]
+    fn a_move_before_a_hidden_group_names_the_next_visible_row() {
+        let mut a = screen(
+            &mut RefTable::default(),
+            &buttons(&["Chats", "A", "group", "C", "D", "E"]),
+        );
+        a.elements[0].children = vec![1, 2, 4, 5];
+        a.parents[1..].fill(Some(0));
+        a.elements[2].role = Role::List;
+        a.elements[2].label = None;
+        a.elements[2].actions = Default::default();
+        a.elements[2].children = vec![3];
+        a.parents[3] = Some(2);
+        assert!(!a.listed(&a.elements[2]));
+        let mut b = a.clone();
+        b.elements[2..].rotate_right(1);
+        b.elements[0].children = vec![1, 2, 3, 5];
+        b.elements[3].children = vec![4];
+        b.parents[3] = Some(0);
+        b.parents[4] = Some(3);
+        assert_eq!(
+            diff(&a, &b).text(&b),
+            r#"~ @e6 button "E" moved before @e4"#
+        );
     }
 
     #[test]

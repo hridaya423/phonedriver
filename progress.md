@@ -10961,3 +10961,9 @@ Ran the workflow's `bash android-agent/build.sh` and `unzip -tq` with JDK 17 and
 The previous Windows launcher run passed five tests and skipped all three cleanup tests. The new fixtures use a real executable on Windows. Four tests failed on the original implementation, including ENOENT for a notes file and loss of a binary used through a linked target.
 
 `node --test --test-reporter=spec packaging/npm/test/launcher.test.js` passed 15 of 15 on macOS. On Windows 12 passed and three POSIX archive fixtures skipped. All cache cases ran, including the locked executable. `python .claude/skills/test_limit.py` on Windows ran 3 tests in 4.55 s and reported OK, including both 2 s hangs.
+
+## 2026-12-12. Screen diffs on long lists (D1300)
+
+Windows, through the build farm's Cargo path (Blaze has no Windows build). `cargo test --locked -p phonedriver-core --lib -- diff::tests` reproduced `~ @e1 list reordered` for a list with no line, and a second test said `moved before @e3` for an invisible group. The final test uses preorder and checks the group's first visible child, @e4. `cargo test --locked -p phonedriver-core --quiet` passed 500 unit and 7 integration tests. `cargo clippy --locked -p phonedriver-core --all-targets -- -D warnings` passed.
+
+A temporary test timed just `diff` on one synthetic list with 9,999 children, median of seven calls in the test profile. Unchanged went from 294,157 to 5,099 µs, one row pinned from 2,136,253 to 7,293 µs and reverse order after pinning from 1,025,052 to 6,564 µs. Other builds were running, so these are diagnostic measurements only. No device time or agent benchmark is included. A separate permutation check matched the previous search in 322,520 cases.

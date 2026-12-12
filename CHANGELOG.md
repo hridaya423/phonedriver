@@ -41,6 +41,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ### Speed
 
+- Comparing long lists after a tap takes fewer passes over the rows. A moved row now names a neighbour the snapshot shows (D1300).
 - **`shell` answers a read without waiting for the screen** (D1202): `content query`, `cmd appops get`, `cmd package list`, `am get-*` and `sed` without `-i` or `w` were treated as commands that might draw, and a `|` or `;` inside quotes split the command, so 17 reads in 27 runs on 5 December paid 264 to 1,056 ms and carried a `screen:` line and a screenshot hint. On an emulator a read of two commands takes 88 ms instead of 346. `dumpsys battery set`, `date` with a time, `sort -o` and `find -fprint` are now commands that write.
 - **`status_bar` and `set_value` on a Simulator ask for the attributes they read** (D1241): `status_bar` 124.8 to 94.6 ms and `set_value` 14.4 to 2.0 ms (medians of 40, iPad Simulator, one sitting); `banner` and `hit` gain under 1 ms and are left as they were.
 

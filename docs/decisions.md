@@ -12490,3 +12490,11 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 **Choice.** Count only version directories that contain real target directories, each holding just its expected binary. Leave links, unrecognised names, empty directories and downloads in progress alone. Keep the newest two qualifying versions, the package being run and the real path of its binary. Unlink each old binary and remove only empty directories.
 
 **Cost.** With more than two candidate folders the launcher reads their target directories. An incomplete download can leave empty folders for the owner to remove.
+
+## D1300. A moved row names a visible neighbour (2026-12-12, amends D87)
+
+**Problem.** When a list changed order, the reply could name a container that the snapshot had skipped. Even a list that stayed in order cost two searches through all its rows for each row, on top of one parent search per element.
+
+**Choice.** Name the first listed element of the following group, or say `last` if none follows. A group with no line of its own says `rows reordered`. Index parents and row positions once. When the child refs agree in order, skip the search for moves. When they differ, the best run of rows that stayed in order needs only the previous four candidates. A wider gap skips at least four rows, already enough to say `reordered`. As before, prefer to report a row whose state also changed. Skip field formatting for identical elements with no keyboard in either observation.
+
+**Evidence.** The bounded and original searches gave the same moved rows or the same summary on 322,520 combinations of permutations and state changes up to eight rows. The limit remains three individual moves. A keyboard can still cover an unchanged row, so a comparison with a keyboard in either observation still checks coverage.

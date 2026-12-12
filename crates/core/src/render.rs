@@ -214,6 +214,7 @@ impl Rendered {
     /// What a line says about the keyboard: `under-keyboard` for an element it covers in a parent it does not, and
     /// `above-keyboard` for one it does not cover in a parent it does. A child says only what its parent does not.
     pub fn cover_word(&self, e: &Element) -> Option<&'static str> {
+        self.header.keyboard?;
         let parent = self
             .index_of(e.r#ref)
             .and_then(|i| self.parents[i])
