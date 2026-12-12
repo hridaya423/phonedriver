@@ -10945,3 +10945,13 @@ The helper returned an empty string for a missing or null body. After writing th
 `node --test packaging/test/release-notes.test.js` failed with `ERR_INVALID_ARG_TYPE` at `Buffer.byteLength` and `Received null`. With the fix, 5 passed and 0 failed. No hosted release ran. The large manifest fix from 7 December was already on this branch.
 
 Remaining checks include screen diff cost and accuracy, tool size, CI, release version parity and the device runs. Windows Device discovery reported npm missing twice although non-interactive SSH returned npm 11.19.0. The local shots cache was absent. The 5 December benchmark inputs and the installed testbed stay untouched.
+
+## 12 December 2026. CI and the release share one Android agent jar (X11, D1298)
+
+The tag workflow now waits for CI at the same commit. Its release builds download the jar CI tested. `python3 -m pytest -q packaging/test/test_workflows.py` failed twice on the previous workflows (five jobs defined a build and CI had no `workflow_call`) and passed both tests after. With `PYTHONPATH=packaging/sdk-py python3 -m pytest -q -p phonedriver.pytest_plugin packaging/sdk-py/tests packaging/test/test_workflows.py`, 290 passed. The release notes suite passed all five tests.
+
+Ran the workflow's `bash android-agent/build.sh` and `unzip -tq` with JDK 17 and NDK 27.1 in a scratch copy. It checked five files. Removing each one in turn with `zip -d` made the check exit 11. The shell step wrote the expected path for a Windows drive with spaces and a Unix workspace.
+
+`dist generate --check` passed. `dist plan --output-format=json` reported five targets and PR mode `plan`. `actionlint` passed on CI and with `-shellcheck ''` on both workflows. With ShellCheck enabled, the same five findings remain in unchanged release steps (SC2086 twice, SC2129 twice, SC2001 once).
+
+**Unverified.** No hosted Actions run, Windows runner, tag push or publication. The separate replay and install workflows are unchanged.

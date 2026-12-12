@@ -12472,3 +12472,13 @@ For the rules themselves, `crates/cli/src/daemon/guard/cases.json` holds 150 lab
 **Costs.** Owner, extended attributes and hard links of the old file are still not carried over, as before. A link whose target folder does not exist is now a failed write, where it became a plain file.
 
 **Reopen if.** An agent writes its config by a path this does not follow.
+
+## D1298. Each release runs CI on the tag and ships the jar CI tested (2026-12-12, amends D871)
+
+**Problem.** On a cold cache, six lint and test jobs, the size check and the SDK job could each build the Android agent. The release built another copy and could publish without a passing CI run (X11).
+
+**Choice.** One Linux job in `ci.yml` builds the jar or restores it by source hash. It checks `classes.dex` and all four Compose readers with `unzip -t` before uploading. Every consumer downloads that artifact. On Windows the jar goes on the Dev Drive beside the checkout.
+
+On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same commit with read access and no release secrets. The tag build skips the jar cache and keeps the release's pinned Android tools. Both `dist host --steps=create` and publication wait for CI to pass. Pull requests still run `dist plan`. Deleting a tag skips the release.
+
+**Costs.** The eight jobs wait for the jar. A release runs CI again even if the same commit passed on `main`. No timings yet.

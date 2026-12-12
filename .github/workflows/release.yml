@@ -45,8 +45,14 @@ on:
       - '**[0-9]+.[0-9]+.[0-9]+*'
 
 jobs:
+  ci:
+    if: github.ref_type == 'tag' && !github.event.deleted
+    uses: ./.github/workflows/ci.yml
+
   # Run 'dist plan' (or host) to determine what tasks we need to do
   plan:
+    needs: ci
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.ci.result == 'success') }}
     runs-on: "ubuntu-22.04"
     outputs:
       val: ${{ steps.plan.outputs.manifest }}
@@ -87,45 +93,10 @@ jobs:
           name: artifacts-plan-dist-manifest
           path: plan-dist-manifest.json
 
-  # The Android agent jar is the same for every platform, and the Android build-tools do not run on every runner.
-  agent-jar:
-    runs-on: "ubuntu-22.04"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "17"
-      - name: Install Android SDK build-tools 37.0.0 and platform android-37.0
-        run: |
-          set -euo pipefail
-          SDK="$RUNNER_TEMP/android-sdk"
-          mkdir -p "$SDK/cmdline-tools"
-          curl -fsSL -o "$RUNNER_TEMP/cmdline-tools.zip" "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
-          echo "2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258  $RUNNER_TEMP/cmdline-tools.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$SDK/cmdline-tools"
-          mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
-          (yes || true) | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "build-tools;37.0.0" "platforms;android-37.0" > /dev/null
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-      - name: Build the Android agent jar
-        run: |
-          set -euo pipefail
-          bash android-agent/build.sh
-          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
-            unzip -l android-agent/build/phonedriver-agent.jar | grep -q "jvmti/$abi/libphonedriver-compose.so" || { echo "::error::the agent jar has no Compose reader for $abi: the runner image's ANDROID_NDK_HOME holds no NDK"; exit 1; }
-          done
-          sha256sum android-agent/build/phonedriver-agent.jar
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: agent-jar
-          path: android-agent/build/phonedriver-agent.jar
-          if-no-files-found: error
-
   # The iOS runner for a computer without Xcode, unsigned: the person signs and installs it (D96). Each release carries
   # the runner built from its own commit, so `phonedriver ios setup` downloads the one its version speaks to.
   runner-ipa:
+    if: ${{ !github.event.deleted }}
     runs-on: "macos-latest"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -174,7 +145,6 @@ jobs:
     # Let the initial task tell us to not run (currently very blunt)
     needs:
       - plan
-      - agent-jar
     if: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix.include != null && (needs.plan.outputs.publishing == 'true' || fromJson(needs.plan.outputs.val).ci.github.pr_run_mode == 'upload') }}
     strategy:
       fail-fast: false
@@ -307,12 +277,12 @@ jobs:
   # Determines if we should publish/announce
   host:
     needs:
+      - ci
       - plan
       - build-local-artifacts
       - build-global-artifacts
       - runner-ipa
-    # Only run if we're "publishing", and only if plan, local and global didn't fail (skipped is fine)
-    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.publishing == 'true' && (needs.build-global-artifacts.result == 'skipped' || needs.build-global-artifacts.result == 'success') && (needs.build-local-artifacts.result == 'skipped' || needs.build-local-artifacts.result == 'success') && needs.runner-ipa.result == 'success' }}
+    if: ${{ needs.plan.outputs.publishing == 'true' }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     permissions:

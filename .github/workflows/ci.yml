@@ -1,5 +1,6 @@
 name: ci
 on:
+  workflow_call:
   push:
     branches: [main]
     paths-ignore: &notes
@@ -25,7 +26,51 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
+  # The Android agent jar is the same for every platform, and the Android build-tools do not run on every runner.
+  agent-jar:
+    runs-on: ${{ github.ref_type == 'tag' && 'ubuntu-22.04' || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android SDK build-tools 37.0.0 and platform android-37.0
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          SDK="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK/cmdline-tools"
+          curl -fsSL -o "$RUNNER_TEMP/cmdline-tools.zip" "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+          echo "2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258  $RUNNER_TEMP/cmdline-tools.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$SDK/cmdline-tools"
+          mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          (yes || true) | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "build-tools;37.0.0" "platforms;android-37.0" > /dev/null
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: jar
+        if: github.ref_type != 'tag'
+        with:
+          path: android-agent/build/phonedriver-agent.jar
+          key: agent-jar-${{ runner.os }}-${{ hashFiles('android-agent/src/**', 'android-agent/aidl/**', 'android-agent/jvmti/**', 'android-agent/build.sh') }}
+      - name: Build the Android agent jar
+        if: steps.jar.outputs.cache-hit != 'true'
+        run: bash android-agent/build.sh
+      - name: Check the dex and all four Compose readers
+        run: |
+          jar=android-agent/build/phonedriver-agent.jar
+          unzip -tq "$jar" classes.dex jvmti/{arm64-v8a,armeabi-v7a,x86_64,x86}/libphonedriver-compose.so
+          sha256sum "$jar"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: agent-jar
+          path: android-agent/build/phonedriver-agent.jar
+          if-no-files-found: error
+
   lint:
+    needs: agent-jar
     strategy:
       fail-fast: false
       matrix:
@@ -55,18 +100,17 @@ jobs:
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - &download-agent
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        id: agent
         with:
-          path: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}/android-agent/build/phonedriver-agent.jar
-          key: agent-jar-${{ runner.os }}-${{ hashFiles('android-agent/src/**', 'android-agent/aidl/**', 'android-agent/jvmti/**', 'android-agent/build.sh') }}
-      - name: Build the Android agent jar
+          name: agent-jar
+          path: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}/android-agent/build
+      - &use-agent
         shell: bash
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env:
-          ROOT: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-        run: |
-          [ -f android-agent/build/phonedriver-agent.jar ] || bash android-agent/build.sh
-          echo "PHONEDRIVER_AGENT_JAR=$ROOT/android-agent/build/phonedriver-agent.jar" >> "$GITHUB_ENV"
+          DIR: ${{ steps.agent.outputs.download-path }}
+        run: printf 'PHONEDRIVER_AGENT_JAR=%s/phonedriver-agent.jar\n' "$DIR" >> "$GITHUB_ENV"
       - name: Lint
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -74,6 +118,7 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo clippy --locked -p phonedriver --no-default-features --all-targets -- -D warnings
   test:
+    needs: agent-jar
     strategy:
       fail-fast: false
       matrix:
@@ -105,18 +150,8 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: ${{ env.DEV_DRIVE_WORKSPACE || '.' }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}/android-agent/build/phonedriver-agent.jar
-          key: agent-jar-${{ runner.os }}-${{ hashFiles('android-agent/src/**', 'android-agent/aidl/**', 'android-agent/jvmti/**', 'android-agent/build.sh') }}
-      - name: Build the Android agent jar
-        shell: bash
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-        env:
-          ROOT: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-        run: |
-          [ -f android-agent/build/phonedriver-agent.jar ] || bash android-agent/build.sh
-          echo "PHONEDRIVER_AGENT_JAR=$ROOT/android-agent/build/phonedriver-agent.jar" >> "$GITHUB_ENV"
+      - *download-agent
+      - *use-agent
       - name: Test
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         run: cargo nextest run --locked --workspace --profile ci
@@ -129,6 +164,7 @@ jobs:
       - run: node --test packaging/npm/test/launcher.test.js
       - run: node --test packaging/test/release-notes.test.js
   size:
+    needs: agent-jar
     runs-on: macos-latest
     env:
       BUDGET_BYTES: "36000000"
@@ -142,14 +178,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ github.workspace }}/android-agent/build/phonedriver-agent.jar
-          key: agent-jar-${{ runner.os }}-${{ hashFiles('android-agent/src/**', 'android-agent/aidl/**', 'android-agent/jvmti/**', 'android-agent/build.sh') }}
-      - name: Build the Android agent jar
-        run: |
-          [ -f android-agent/build/phonedriver-agent.jar ] || bash android-agent/build.sh
-          echo "PHONEDRIVER_AGENT_JAR=$GITHUB_WORKSPACE/android-agent/build/phonedriver-agent.jar" >> "$GITHUB_ENV"
+      - *download-agent
+      - *use-agent
       - name: Build the release binary
         run: cargo build --locked --profile dist -p phonedriver
       - name: The release binary stays within its size budget
@@ -159,6 +189,7 @@ jobs:
           echo "release binary: $size bytes, $gz gzipped, budget $BUDGET_BYTES"
           [ "$size" -le "$BUDGET_BYTES" ] || { echo "::error::the release binary is $size bytes, over the budget of $BUDGET_BYTES; see D1210 before raising it"; exit 1; }
   sdk:
+    needs: agent-jar
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -170,14 +201,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ github.workspace }}/android-agent/build/phonedriver-agent.jar
-          key: agent-jar-${{ runner.os }}-${{ hashFiles('android-agent/src/**', 'android-agent/aidl/**', 'android-agent/jvmti/**', 'android-agent/build.sh') }}
-      - name: Build the Android agent jar
-        run: |
-          [ -f android-agent/build/phonedriver-agent.jar ] || bash android-agent/build.sh
-          echo "PHONEDRIVER_AGENT_JAR=$GITHUB_WORKSPACE/android-agent/build/phonedriver-agent.jar" >> "$GITHUB_ENV"
+      - *download-agent
+      - *use-agent
       - name: Build phonedriver
         run: cargo build --locked -p phonedriver
       - name: The SDKs' generated code and verbs match phonedriver mcp
@@ -194,5 +219,5 @@ jobs:
           npm test
       - name: Python SDK
         run: |
-          python -m pip install pytest ./packaging/sdk-py
-          python -m pytest packaging/sdk-py/tests
+          python -m pip install pytest PyYAML ./packaging/sdk-py
+          python -m pytest packaging/sdk-py/tests packaging/test/test_workflows.py
