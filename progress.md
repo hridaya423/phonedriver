@@ -11009,3 +11009,9 @@ The rebuilt executable printed `outside PHONEDRIVER_SCRATCH_ROOT`, exited 1 and 
 A temporary `measure_keyboard_diff` test on win-pc timed `diff(&a, &b).text(&b)` for synthetic lists of 100, 1,000 and 4,000 rows, median of five. At 4,000 rows the unchanged screen with a keyboard took 47,460 µs before and 72 µs after, the last field changing took 50,541 and 3,546 µs, and opening the keyboard took 42,170 and 2,917 µs. All 15 output lengths matched. A second experiment indexing the reply by ref added code without a measurable win on 4,000 label changes (26,595 vs 27,498 µs), so it was removed. These timings exclude device work and the shared host was busy.
 
 `cargo test --locked -p phonedriver-core --quiet` passed 501 unit and 7 integration tests on Windows. This includes a reversed screen with two changes per button, the captured keyboard fixtures and checks on separately owned copies. `cargo clippy --locked -p phonedriver-core --all-targets -- -D warnings` passed.
+
+## 2026-12-12. Registration feedback and closed pipes
+
+The scratch check showed `Restart your agent` after the only registration failed. Closing a reader during `init --register-only` produced `failed printing to stdout` with Windows error 232. Setup now reports through a fallible writer and only suggests a restart if an agent has the server or plugin.
+
+Replayed both cases with the rebuilt Windows CLI. The rejected write exited 1 with no restart prompt. The successful write added phonedriver, kept the neighbouring file and printed the prompt. With pipefail enabled, `init --register-only | head -n0` exited 0 with empty stderr. A CLI regression test closes the pipe before starting registration and checks the resulting config.

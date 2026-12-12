@@ -636,6 +636,7 @@ async fn init_refuses_a_config_outside_the_scratch_root_and_writes_nothing() {
         .unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("outside PHONEDRIVER_SCRATCH_ROOT"), "{text}");
+    assert!(!text.contains("Restart your agent"), "{text}");
     for user in [
         "appdata/Code/User",
         "config/Code/User",
@@ -644,6 +645,29 @@ async fn init_refuses_a_config_outside_the_scratch_root_and_writes_nothing() {
         assert!(!person.join(user).join("mcp.json").exists(), "{user}");
     }
     assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn init_can_finish_registration_when_the_reader_closes_its_pipe() {
+    let home = tempfile::tempdir().unwrap();
+    let cursor = home.path().join(".cursor");
+    std::fs::create_dir(&cursor).unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_phonedriver"))
+        .envs(crate::scratch::env(home.path()))
+        .env("PHONEDRIVER_HOME", home.path())
+        .env("PATH", home.path().join("bin"))
+        .args(["init", "--register-only"])
+        .stdout(writer)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(cursor.join("mcp.json").is_file());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -479,6 +479,8 @@ pub fn run(
     register_only: bool,
     skill: bool,
 ) -> ExitCode {
+    use std::io::Write;
+    let mut out = std::io::stdout();
     let server = Server::here();
     let user = std::env::home_dir().unwrap_or_default();
     let agents = agents(&server, dry_run);
@@ -508,15 +510,24 @@ pub fn run(
             });
             line = format!("{line} · {said}");
         }
-        println!("{name:<12} {line}");
+        let _ = writeln!(out, "{name:<12} {line}");
     }
     if agents.iter().all(|(_, o, _)| *o == Outcome::NotFound) {
-        println!(
+        let _ = writeln!(
+            out,
             "\nNo agent found on this machine. Add this to your agent's MCP servers:\n{}",
             server.to_paste("mcpServers")
         );
-    } else if !dry_run {
-        println!(
+    } else if !dry_run
+        && agents.iter().any(|(_, o, _)| {
+            matches!(
+                o,
+                Outcome::Did(_) | Outcome::Already | Outcome::Plugin(_) | Outcome::Both(_)
+            )
+        })
+    {
+        let _ = writeln!(
+            out,
             "\nRestart your agent so that it loads phonedriver, then ask it: Open Settings and turn on dark mode."
         );
     }
@@ -524,8 +535,7 @@ pub fn run(
         || agents
             .iter()
             .any(|(_, o, _)| matches!(o, Outcome::Failed(_)));
-    if !register_only && !dry_run {
-        println!();
+    if !register_only && !dry_run && writeln!(out).is_ok() {
         let _ = crate::doctor::run(home, device, false, false, false);
     }
     if failed {

@@ -53,6 +53,8 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ### Setup and docs
 
+- `init` skips the restart prompt if no agent could be configured. Closing the output pipe during registration no longer causes a panic.
+
 - **The release binary has no symbol table, and CI watches its size** (D1210): `[profile.dist]` now strips symbols, which takes the macOS arm64 binary from 40,382,112 to 32,928,704 bytes and its archive from 15.8 MB to 14.6 MB. A panic still prints its message and `file:line`; only a `RUST_BACKTRACE=1` backtrace loses its function names. A `size` job in `ci` fails when that binary passes 36,000,000 bytes.
 - **`start` and `init` leave a Claude Code or Cursor that has the phonedriver plugin without the server** (D1211): the plugin carries it, and both would list the tools twice. The line says so and gives the command that adds the server anyway. `claude plugin list --json` and Cursor's `plugins/local` folder are read; Codex already named the plugin's server and a `codex mcp add` entry alike, so it never had two. An agent that has both is warned, with the command that removes the server (D1214); a plugin of project or local scope does not stop the user-scoped server; `init --skill` writes no second skill beside the plugin.
 - **The TypeScript and Python SDKs find the binary `npx -y phonedriver --version` downloaded** (D1212): with no `bin` and no `PHONEDRIVER_BIN` they use `phonedriver` on the path, else the newest binary in the launcher's cache. The README's Start block now says Node 18 or later is needed.
