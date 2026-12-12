@@ -12,9 +12,10 @@ export const metadata = meta({
   description: `Release notes for phonedriver, the MCP server that lets AI agents use a phone. The latest version is ${VERSION}. What was added and fixed in each release.`,
 });
 
-const SOURCE = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8");
-const RELEASED_AT = SOURCE.search(/\n## \d/);
-const BODY = SOURCE.slice(RELEASED_AT >= 0 ? RELEASED_AT : SOURCE.indexOf("\n## "));
+const SOURCE = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8").split(/\r?\n/);
+const RELEASED_AT = SOURCE.indexOf(`## ${VERSION}`);
+if (RELEASED_AT < 0) throw new Error(`CHANGELOG.md has no section for ${VERSION}`);
+const BODY = SOURCE.slice(RELEASED_AT).join("\n");
 
 export default function Changelog() {
   return (

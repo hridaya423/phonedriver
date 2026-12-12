@@ -11015,3 +11015,9 @@ A temporary `measure_keyboard_diff` test on win-pc timed `diff(&a, &b).text(&b)`
 The scratch check showed `Restart your agent` after the only registration failed. Closing a reader during `init --register-only` produced `failed printing to stdout` with Windows error 232. Setup now reports through a fallible writer and only suggests a restart if an agent has the server or plugin.
 
 Replayed both cases with the rebuilt Windows CLI. The rejected write exited 1 with no restart prompt. The successful write added phonedriver, kept the neighbouring file and printed the prompt. With pipefail enabled, `init --register-only | head -n0` exited 0 with empty stderr. A CLI regression test closes the pipe before starting registration and checks the resulting config.
+
+## 2026-12-12. Show only published releases on the public changelog
+
+The new check on the built page failed with `CHANGELOG STARTS WITH 0.2.1 EXPECTED 0.2.0`. The page now starts at the exact heading for the version advertised by the site. A version missing from the source stops the build.
+
+In site, `NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next build`, `./node_modules/.bin/tsc --noEmit` and `node scripts/check.mjs` passed. Checked the generated HTML again. Its first release heading and latest version both read 0.2.0. The 49-page check reports zero problems. Release notes for the 0.2.1 candidate stay in the repository and the local dist plan.
