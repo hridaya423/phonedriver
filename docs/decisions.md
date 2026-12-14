@@ -12546,3 +12546,14 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 **Choice.** If any token count is still missing after estimation, withhold the affected median, total and comparison. Keep every pass in the success counts and compare wall time independently. A zero-second baseline has no percentage. The earlier 276 runs all have token counts. Their summaries and 1,815 pairwise job comparisons are unchanged.
 
 **Cost.** A consumer of new results must handle `null` in place of a missing token median, token total or percentage. Published data is unchanged.
+
+## D1307. A touch by points may go into a System UI panel that was already open (2026-12-14, amends D362)
+
+**Problem.** Issue #80: on an Android 13 head unit, a swipe down from the top opened the control center and the reply said `System UI is over the screen`. The next call, a swipe up from the panel's handle by points, was refused with `another app took the screen (System UI); nothing was sent`. D362 aims a touch with no element at the front application window, so the panel over it counted as a cover. The agent could not close a panel it had just been shown.
+
+**Choice.** At a call's first read, note the System UI windows over the front app that are not a call (a shade, quick settings, a control center). A touch with no element may go into one of them. A call's screen or pill is still refused, a System UI window that appears after that first read is still refused, and a touch aimed at an app's element under the panel is still refused. A `batch` keeps the panels noted at its start, as it keeps its aim. Opening the shade and closing it are two calls: in one batch the opening drag already ends `a window appeared over the touch` (D517), with or without this change.
+
+**Proof.** `aimed::a_swipe_by_points_goes_into_a_system_ui_panel_that_was_open_when_the_call_began` failed on v0.2.1 with the issue's exact error and passes with the fix. `taken::tests::a_point_touch_goes_into_a_system_ui_panel_that_was_already_over_the_app_but_never_into_a_call` covers the call pill and the element under the panel. The API 37 Pixel emulator does not reproduce the issue: with the shade open, both v0.2.1 and the fix send `swipe up --from 205,900`, the shade closes and the launcher has focus again. There the expanded shade is the only window listed over the launcher's, not a cover of it as on the head unit, so the fix is proven against a tree built from the issue's description, not against that device.
+
+**Cost.** A heads-up notification that was up when a call began no longer stops a touch by points under it; the previous reply named it as over the screen. Not run on an automotive head unit.
+

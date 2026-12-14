@@ -205,6 +205,7 @@ impl Actor {
                     }
                     if leaves || matches!(&params.action, Action::Press { .. }) {
                         self.aimed = None;
+                        self.aimed_panels = None;
                     }
                     if leaves {
                         cold = self.started_cold;

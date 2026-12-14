@@ -383,6 +383,7 @@ pub fn spawn(
         guard_view: None,
         front_seen: Mutex::new(None),
         aimed: None,
+        aimed_panels: None,
         aimed_sent: 0,
         hold_aim: false,
         windows_heard: 0,
@@ -524,6 +525,9 @@ struct Actor {
     front_seen: Mutex<Option<aim::Seen>>,
     /// The front application window the call in hand was aimed at, from its first read (decision D362).
     aimed: Option<phonedriver_core::taken::Front>,
+    /// The System UI panels over the app at the aimed call's first read, which a touch with no element may go into
+    /// (decision D1307).
+    aimed_panels: Option<Vec<i32>>,
     /// The touches the call in hand has been cleared to send.
     aimed_sent: u32,
     /// A batch keeps one aim for all its steps, so a step cannot be aimed at an app another took the screen for (D357).
