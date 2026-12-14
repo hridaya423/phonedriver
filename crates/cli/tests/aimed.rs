@@ -280,6 +280,38 @@ async fn a_swipe_across_the_banner_is_not_sent_and_one_below_it_is() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_swipe_by_points_goes_into_a_system_ui_panel_that_was_open_when_the_call_began() {
+    let windows = r#"{"id":9,"type":"system","package":"com.android.systemui","layer":2,"bounds":[0,0,360,800]},
+        {"id":1,"type":"application","package":"com.android.launcher3","bounds":[0,0,360,800]}"#;
+    let shade = screen_of(
+        windows,
+        1,
+        &["Phone"],
+        r#",{"p":-1,"w":9,"cls":"android.widget.TextView","text":"Wi-Fi","b":[10,30,350,120],"f":"vVe"}"#,
+    );
+    let (d, fake, _home) = setup(vec![shade]);
+    d.call("default", "snapshot", json!({})).await.unwrap();
+    act(
+        &d,
+        json!({"action": {"kind": "gesture", "fingers": [[
+            {"x": 180.0, "y": 780.0, "t_ms": 0},
+            {"x": 180.0, "y": 500.0, "t_ms": 100},
+            {"x": 180.0, "y": 200.0, "t_ms": 200}]]}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sent(&fake), 1);
+    let e = act(
+        &d,
+        json!({"action": {"kind": "tap", "target": {"text": "Phone"}}}),
+    )
+    .await
+    .unwrap_err();
+    assert!(e.message.contains("took the screen (System UI)"), "{e:?}");
+    assert_eq!(sent(&fake), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_tap_that_opens_another_app_is_sent_and_the_next_step_aims_at_that_app() {
     let (d, fake, _home) = setup(vec![
         app("com.example", &["Open it"]),

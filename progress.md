@@ -11059,3 +11059,11 @@ Recomputed summaries from the 276 saved runs in `docs/bench/jobs.json`. The prev
 Ran `node .github/scripts/release-notes.js` without `GITHUB_REPOSITORY` on a copy of the candidate plan with its changelog repeated seven times. It produced a link under `github.com/undefined`, left a heading with no entries and reported the size as published. Two CLI and formatting tests failed before the change.
 
 The script now uses the repository in dist's GitHub hosting metadata when the environment does not name one. A long body without either source stops with a clear error. The same 143,984-byte fixture produced 2,331 bytes with the right tag, changelog anchor and install block. The actual 22,412-byte 0.2.1 notes matched the original output byte for byte with `cmp`. The message now says how many bytes it wrote. All 57 Node packaging tests passed. No release was created.
+
+## 2026-12-14. A swipe by points reaches an open System UI panel (#80, D1307)
+
+Issue #80: on an Android 13 head unit, with the control center open, `swipe` by points was refused with `another app took the screen (System UI); nothing was sent`. v0.2.1 had the same check, so the bug was still there.
+
+Red on the mini with v0.2.1 code: `cargo test -p phonedriver --test all aimed::a_swipe_by_points` failed with `RpcError { code: -32025, message: "another app took the screen (System UI); nothing was sent" }`. Green with the fix: `aimed` 68 passed, the full `--test all` 1879 passed (88 ignored), `phonedriver-core` 502 passed, and clippy on both crates printed no warnings.
+
+On the win-pc emulator-5554 (API 37 Pixel), both v0.2.1 and the fix closed an open shade with `swipe up --from 205,900` (focus `NotificationShade`, then the launcher), so the emulator does not reproduce the head unit. Nothing was run on an automotive device.

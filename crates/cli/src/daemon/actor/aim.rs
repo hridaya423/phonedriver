@@ -77,6 +77,7 @@ impl Actor {
         }
         if !self.hold_aim {
             self.aimed = None;
+            self.aimed_panels = None;
             self.aimed_sent = 0;
         }
         self.power_heard = false;
@@ -105,6 +106,7 @@ impl Actor {
     pub(super) fn aim_read(&mut self, tree: &RawTree, heard: u64) {
         if self.aimed.is_none() {
             self.aimed = Some(taken::front(tree, self.screen_size()));
+            self.aimed_panels = Some(taken::panels_over_front(tree, self.screen_size()));
         }
         self.see(tree, heard);
     }
@@ -236,12 +238,15 @@ impl Actor {
             self.aim_read(&tree, heard);
         }
         let heard_at = std::mem::take(&mut self.window_heard_at);
+        let screen = self.screen_size();
         let (refused, note, other_app, ids) = {
             let guard = self.front_seen.lock().unwrap_or_else(|e| e.into_inner());
             let Some(seen) = guard.as_ref() else {
                 return Ok(());
             };
-            let screen = self.screen_size();
+            let panels = self
+                .aimed_panels
+                .get_or_insert_with(|| taken::panels_over_front(&seen.tree, screen));
             let aimed = start.map(|e| Aimed {
                 bounds: e.bounds,
                 label: e.label.as_deref(),
@@ -253,7 +258,9 @@ impl Actor {
                 front.package.is_some() && want.package.is_some() && front.package != want.package;
             let refused = if front.call && !names_a_control {
                 Some((true, front.package.clone()))
-            } else if let Some(cover) = taken::covering(&seen.tree, screen, path, aimed.as_ref()) {
+            } else if let Some(cover) =
+                taken::covering(&seen.tree, screen, path, aimed.as_ref(), panels)
+            {
                 Some((cover.call, cover.package))
             } else {
                 other_app.then(|| (false, front.package.clone()))

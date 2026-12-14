@@ -144,19 +144,34 @@ fn owner(tree: &RawTree, e: &Aimed) -> Option<i32> {
 /// The window above (a higher layer than) the one a touch is aimed at that the touch would land on instead: any window over it that holds
 /// a point of `path` in its touchable bounds, except the keyboard, system alerts, the system's bars and windows of
 /// the same app (its popups). The touch is aimed at `target`'s window, or at the front application window when it
-/// has no element (decision D362).
+/// has no element (decision D362). A touch with no element may go into one of `panels`, the System UI panels that
+/// were already over the app when its call began (decision D1307).
 pub fn covering(
     tree: &RawTree,
     screen: Size,
     path: &[Point],
     target: Option<&Aimed>,
+    panels: &[i32],
 ) -> Option<Cover> {
     let front = front_window(tree, screen)?;
     let aimed = target.and_then(|e| owner(tree, e)).unwrap_or(front.id);
     over(tree, screen, aimed, |w| {
         path.iter().any(|p| w.bounds.contains_point(*p))
+            && !(target.is_none() && panels.contains(&w.id) && !rings(tree, w))
     })
     .map(|w| cover(tree, w))
+}
+
+/// The System UI windows over the front application window that are not a call: a notification shade, quick
+/// settings or a control center the agent was shown and may swipe at by its points (decision D1307).
+pub fn panels_over_front(tree: &RawTree, screen: Size) -> Vec<i32> {
+    let Some(front) = front_window(tree, screen) else {
+        return Vec::new();
+    };
+    above(tree, screen, front.id)
+        .filter(|w| w.package.as_deref() == Some(scope::SYSTEM_UI) && !rings(tree, w))
+        .map(|w| w.id)
+        .collect()
 }
 
 /// The first window over the front application window that is not the keyboard, an alert, a bar or the app's own,
@@ -387,7 +402,7 @@ mod tests {
                 "nodes":[{"p":-1,"w":4,"cls":"android.widget.TextView","text":"Incoming call","b":[0,0,360,100],"f":"vVe"},
                          {"p":-1,"w":1,"cls":"android.widget.TextView","text":"Row","b":[0,100,360,150],"f":"vVe"}]}"#,
         );
-        assert!(covering(&tree, PHONE, &here(10.0, 10.0), None).is_some_and(|c| c.call));
+        assert!(covering(&tree, PHONE, &here(10.0, 10.0), None, &[]).is_some_and(|c| c.call));
     }
 
     #[test]
@@ -443,7 +458,7 @@ mod tests {
         let bar = lane_under(&format!("{},{}", button("back", 183), button("home", 251)));
         assert_eq!(over_front(&bar, screen), None);
         assert!(
-            covering(&bar, screen, &here(200.0, 890.0), None).is_some(),
+            covering(&bar, screen, &here(200.0, 890.0), None, &[]).is_some(),
             "a tap there presses Back"
         );
         let filling = lane_under(
@@ -489,7 +504,7 @@ mod tests {
         );
         let screen = Size { w: 411.0, h: 923.0 };
         assert_eq!(over_front(&tree, screen), None);
-        assert!(covering(&tree, screen, &here(200.0, 890.0), None).is_some());
+        assert!(covering(&tree, screen, &here(200.0, 890.0), None, &[]).is_some());
     }
 
     /// The launcher's window under an app on a phone's own display with three-button navigation (API 37), with
@@ -533,7 +548,7 @@ mod tests {
         assert_eq!(over_front(&tree, screen), None);
         assert_eq!(system_over_front(&tree, screen), None);
         assert!(
-            covering(&tree, screen, &here(200.0, 899.0), None).is_some(),
+            covering(&tree, screen, &here(200.0, 899.0), None, &[]).is_some(),
             "a tap there presses Home"
         );
     }
@@ -571,9 +586,9 @@ mod tests {
         assert_eq!(tree.status_bar, Some(52.0));
         let ids: Vec<_> = tree.windows.iter().map(|w| w.id).collect();
         assert_eq!(ids, [9, 5, 1], "the agent is shown every window it has");
-        assert_eq!(covering(&tree, screen, &here(100.0, 20.0), None), None);
+        assert_eq!(covering(&tree, screen, &here(100.0, 20.0), None, &[]), None);
         assert!(
-            covering(&tree, screen, &here(899.0, 205.0), None).is_some(),
+            covering(&tree, screen, &here(899.0, 205.0), None, &[]).is_some(),
             "a tap there presses Home"
         );
     }
@@ -626,7 +641,7 @@ mod tests {
         let screen = Size { w: 360.0, h: 796.0 };
         assert_eq!(over_front(&honor, screen), None);
         for x in [8.0, 352.0] {
-            assert_eq!(covering(&honor, screen, &here(x, 400.0), None), None);
+            assert_eq!(covering(&honor, screen, &here(x, 400.0), None, &[]), None);
         }
     }
 
@@ -636,15 +651,18 @@ mod tests {
             r#"{"id":9,"type":"system","package":"com.panel","layer":2,"bounds":[348,200,360,500]},"#,
             r#",{"p":-1,"w":9,"cls":"android.view.View","desc":"Panel handle","b":[348,200,360,500],"f":"vVe"}"#,
         );
-        assert!(covering(&handle, PHONE, &here(354.0, 300.0), None).is_some());
+        assert!(covering(&handle, PHONE, &here(354.0, 300.0), None, &[]).is_some());
     }
 
     #[test]
     fn a_touch_under_a_call_pill_is_covered_and_one_beside_it_is_not() {
-        let cover = covering(&pill(), PHONE, &here(100.0, 60.0), None).unwrap();
+        let cover = covering(&pill(), PHONE, &here(100.0, 60.0), None, &[]).unwrap();
         assert_eq!(cover.package.as_deref(), Some("com.android.systemui"));
         assert!(cover.call);
-        assert_eq!(covering(&pill(), PHONE, &here(100.0, 300.0), None), None);
+        assert_eq!(
+            covering(&pill(), PHONE, &here(100.0, 300.0), None, &[]),
+            None
+        );
     }
 
     #[test]
@@ -653,8 +671,34 @@ mod tests {
             r#"{"id":9,"type":"system","package":"com.android.systemui","layer":2,"bounds":[10,30,350,120]},"#,
             r#",{"p":-1,"w":9,"cls":"android.widget.TextView","text":"Timer expired","b":[10,30,350,120],"f":"vVe"}"#,
         );
-        let cover = covering(&timer, PHONE, &here(100.0, 60.0), None).unwrap();
+        let cover = covering(&timer, PHONE, &here(100.0, 60.0), None, &[]).unwrap();
         assert!(!cover.call);
+    }
+
+    #[test]
+    fn a_point_touch_goes_into_a_system_ui_panel_that_was_already_over_the_app_but_never_into_a_call()
+     {
+        let shade = over_app(
+            r#"{"id":9,"type":"system","package":"com.android.systemui","layer":2,"bounds":[0,0,360,800]},"#,
+            r#",{"p":-1,"w":9,"cls":"android.widget.TextView","text":"Wi-Fi","b":[10,30,350,120],"f":"vVe"}"#,
+        );
+        let swipe = [Point { x: 180.0, y: 780.0 }, Point { x: 180.0, y: 200.0 }];
+        assert_eq!(panels_over_front(&shade, PHONE), vec![9]);
+        assert_eq!(covering(&shade, PHONE, &swipe, None, &[9]), None);
+        assert!(covering(&shade, PHONE, &swipe, None, &[]).is_some());
+        let row = Aimed {
+            bounds: Rect {
+                x: 0.0,
+                y: 100.0,
+                w: 360.0,
+                h: 50.0,
+            },
+            label: Some("Row"),
+            id: None,
+        };
+        assert!(covering(&shade, PHONE, &swipe, Some(&row), &[9]).is_some());
+        assert_eq!(panels_over_front(&pill(), PHONE), Vec::<i32>::new());
+        assert!(covering(&pill(), PHONE, &here(100.0, 60.0), None, &[9]).is_some_and(|c| c.call));
     }
 
     #[test]
@@ -665,9 +709,9 @@ mod tests {
             r#"{"id":7,"type":"system","package":"com.android.systemui","layer":3,"bounds":[0,0,360,24]},"#,
         ] {
             let tree = over_app(window, "");
-            assert_eq!(covering(&tree, PHONE, &here(100.0, 10.0), None), None);
-            assert_eq!(covering(&tree, PHONE, &here(100.0, 400.0), None), None);
-            assert_eq!(covering(&tree, PHONE, &here(100.0, 600.0), None), None);
+            assert_eq!(covering(&tree, PHONE, &here(100.0, 10.0), None, &[]), None);
+            assert_eq!(covering(&tree, PHONE, &here(100.0, 400.0), None, &[]), None);
+            assert_eq!(covering(&tree, PHONE, &here(100.0, 600.0), None, &[]), None);
         }
     }
 
@@ -684,7 +728,7 @@ mod tests {
             id: None,
         };
         assert_eq!(
-            covering(&pill(), PHONE, &here(90.0, 70.0), Some(&target)),
+            covering(&pill(), PHONE, &here(90.0, 70.0), Some(&target), &[]),
             None
         );
     }
@@ -701,13 +745,13 @@ mod tests {
             label: Some("Row"),
             id: None,
         };
-        assert!(covering(&pill(), PHONE, &here(180.0, 100.0), Some(&target)).is_some());
+        assert!(covering(&pill(), PHONE, &here(180.0, 100.0), Some(&target), &[]).is_some());
     }
 
     #[test]
     fn an_app_with_nothing_over_it_has_no_cover() {
         assert_eq!(
-            covering(&app("com.example"), PHONE, &here(100.0, 120.0), None),
+            covering(&app("com.example"), PHONE, &here(100.0, 120.0), None, &[]),
             None
         );
     }
