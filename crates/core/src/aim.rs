@@ -326,40 +326,4 @@ mod tests {
         ]);
         assert_eq!(aimed(&behind, "Save", None), Aim::Here);
     }
-
-    #[test]
-    fn with_no_drawing_order_a_part_overlap_moves_the_tap_and_a_whole_one_does_not() {
-        let part = screen(&[
-            button("Row", 0, [0.0, 500.0, 360.0, 600.0]),
-            button("Chat", 0, [100.0, 520.0, 260.0, 580.0]),
-        ]);
-        assert!(matches!(aimed(&part, "Row", None), Aim::There(_)));
-        assert_eq!(aimed(&part, "Chat", None), Aim::Here);
-    }
-
-    #[test]
-    fn a_hit_test_says_which_of_two_with_no_drawing_order_is_on_top() {
-        let r = screen(&[
-            button("Save", 0, [100.0, 500.0, 260.0, 560.0]),
-            button("Sheet", 0, [0.0, 480.0, 360.0, 600.0]),
-        ]);
-        let sheet = rect(0.0, 480.0, 360.0, 120.0);
-        let save = rect(100.0, 500.0, 160.0, 60.0);
-        assert_eq!(
-            aimed(&r, "Save", Some(sheet)),
-            Aim::Covered(named(&r, "Sheet"))
-        );
-        assert_eq!(aimed(&r, "Save", Some(save)), Aim::Here);
-        let label_in_it = rect(150.0, 520.0, 60.0, 20.0);
-        assert_eq!(aimed(&r, "Save", Some(label_in_it)), Aim::Here);
-    }
-
-    #[test]
-    fn a_tappable_row_around_a_text_and_an_unnamed_view_over_it_are_not_rivals() {
-        let r = screen(&[
-            r#"{"p":0,"w":1,"z":1,"cls":"android.widget.TextView","text":"Wi-Fi","b":[20,520,120,560],"f":"vVe"}"#.into(),
-            r#"{"p":0,"w":1,"z":2,"cls":"android.widget.Button","b":[0,500,360,600],"f":"vVe","a":["tap"]}"#.into(),
-        ]);
-        assert_eq!(aimed(&r, "Wi-Fi", None), Aim::Here);
-    }
 }

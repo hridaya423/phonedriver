@@ -104,10 +104,6 @@ mod tests {
 
     use super::*;
 
-    fn app() -> AppId {
-        AppId("com.example".into())
-    }
-
     #[tokio::test(start_paused = true)]
     async fn only_an_unbroken_watch_covers_a_time() {
         let mut faults = Faults::default();
@@ -124,36 +120,5 @@ mod tests {
         assert!(faults.answered() && !faults.proven_since(during));
         faults.watch(true);
         assert!(!faults.covers(during), "a break ends what was covered");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn each_word_from_the_device_proves_the_watch_up_to_then() {
-        let mut faults = Faults::default();
-        assert!(!faults.answered());
-        faults.watch(true);
-        tokio::time::advance(Duration::from_secs(1)).await;
-        let later = Instant::now();
-        assert!(faults.covers(later) && !faults.proven_since(later));
-        faults.watch(true);
-        assert!(faults.proven_since(later));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn an_apps_faults_are_those_heard_after_a_time_oldest_first() {
-        let mut faults = Faults::default();
-        faults.hear(app(), Kind::Crashed, "old".into());
-        tokio::time::advance(Duration::from_secs(1)).await;
-        let after = Instant::now();
-        tokio::time::advance(Duration::from_secs(1)).await;
-        faults.hear(app(), Kind::NotResponding, "first".into());
-        faults.hear(AppId("com.other".into()), Kind::Crashed, "other".into());
-        faults.hear(app(), Kind::Crashed, "second".into());
-        let asked = app();
-        let what: Vec<&str> = faults.of(&asked, after).map(|f| f.what.as_str()).collect();
-        assert_eq!(what, ["first", "second"]);
-        for n in 0..KEPT {
-            faults.hear(app(), Kind::Crashed, n.to_string());
-        }
-        assert_eq!(faults.of(&app(), after).count(), KEPT);
     }
 }

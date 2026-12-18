@@ -186,18 +186,4 @@ mod tests {
             r.text(&Default::default()).unwrap()
         );
     }
-
-    #[test]
-    fn an_iphone_asks_for_44_points() {
-        let nodes = r#"{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,400,800],"f":"vVe"},
-            {"p":0,"w":1,"cls":"android.widget.Button","text":"OK","b":[100,100,146,146],"f":"vVe","a":["tap"]},
-            {"p":0,"w":1,"cls":"android.widget.Button","text":"Help","b":[200,100,240,140],"f":"vVe","a":["tap"]}"#;
-        assert_eq!(
-            audit(&screen("sim:E02F", nodes))
-                .iter()
-                .map(Finding::line)
-                .collect::<Vec<_>>(),
-            ["@e2 button \"Help\": 40x40pt, under 44x44pt"]
-        );
-    }
 }

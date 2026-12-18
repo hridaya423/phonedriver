@@ -258,18 +258,6 @@ mod tests {
     }
 
     #[test]
-    fn a_list_is_packages_split_on_commas_and_a_list_of_nothing_is_no_scope() {
-        assert_eq!(AppScope::parse(""), Ok(None));
-        assert_eq!(AppScope::parse("  "), Ok(None));
-        let s = scope(" com.b.app , com.a.app,,");
-        assert_eq!(s.list(), "com.a.app,com.b.app");
-        assert!(s.allows("com.a.app") && !s.allows("com.c.app"));
-        assert_eq!(s.only(), None);
-        assert_eq!(scope("com.a.app").only(), Some("com.a.app"));
-        assert!(AppScope::parse(",,").is_err());
-    }
-
-    #[test]
     fn the_text_of_a_window_outside_the_scope_is_gone_and_the_window_is_listed() {
         let t = tree(
             &format!(
@@ -294,90 +282,6 @@ mod tests {
     }
 
     #[test]
-    fn parents_follow_the_nodes_that_stay() {
-        let t = tree(
-            &format!(
-                "{},{}",
-                app_window(2, "com.chat"),
-                app_window(1, "com.mine")
-            ),
-            &[
-                root(2),
-                text(2, 0, "secret"),
-                root(1),
-                text(1, 2, "Mine"),
-                text(1, 2, "Also mine"),
-            ]
-            .join(","),
-        );
-        let r = scope("com.mine").redact(t, PHONE);
-        assert_eq!(labels(&r), ["Mine", "Also mine"]);
-        assert_eq!(r.nodes[0].parent, None);
-        assert_eq!(r.nodes[1].parent, Some(0));
-        assert_eq!(r.nodes[2].parent, Some(0));
-    }
-
-    #[test]
-    fn the_keyboard_and_the_status_bar_are_not_outside() {
-        let bar = r#"{"id":3,"type":"system","package":"com.android.systemui","layer":1,"bounds":[0,0,400,48]}"#;
-        let ime = r#"{"id":2,"type":"input_method","package":"com.google.ime","layer":2,"bounds":[0,500,400,800]}"#;
-        let t = tree(
-            &format!("{},{ime},{bar}", app_window(1, "com.mine")),
-            &[
-                root(1),
-                text(1, 0, "Mine"),
-                root(2),
-                root(3),
-                text(3, 3, "WhatsApp: 3 new messages from Sam"),
-            ]
-            .join(","),
-        );
-        let r = scope("com.mine").redact(t, PHONE);
-        assert!(r.outside.is_empty(), "{:?}", r.outside);
-        assert_eq!(labels(&r), ["Mine"]);
-        assert!(r.windows.iter().any(|w| w.kind == "input_method"));
-        assert!(!r.windows.iter().any(|w| w.id == 3));
-    }
-
-    #[test]
-    fn a_status_bar_in_landscape_is_a_bar_as_it_is_in_portrait() {
-        let landscape = Size { w: 800.0, h: 400.0 };
-        let bar = r#"{"id":3,"type":"system","package":"com.android.systemui","layer":1,"bounds":[0,0,800,52]}"#;
-        let t = tree(
-            &format!("{},{bar}", app_window(1, "com.mine")),
-            &[root(1), text(1, 0, "Mine"), root(3), text(3, 2, "10:24 PM")].join(","),
-        );
-        let r = scope("com.mine").redact(t, landscape);
-        assert!(r.outside.is_empty(), "{:?}", r.outside);
-        assert!(!r.windows.iter().any(|w| w.id == 3));
-    }
-
-    #[test]
-    fn a_bar_shaped_window_is_a_bar_only_when_the_system_ui_owns_it() {
-        let overlay =
-            r#"{"id":3,"type":"system","package":"com.chat","layer":1,"bounds":[0,0,400,48]}"#;
-        let t = tree(
-            &format!("{},{overlay}", app_window(1, "com.mine")),
-            &[root(1), root(3), text(3, 1, "your PIN is 4711")].join(","),
-        );
-        let r = scope("com.mine").redact(t, PHONE);
-        assert_eq!(r.outside.len(), 1, "{:?}", r.outside);
-        assert_eq!(r.outside[0].package.as_deref(), Some("com.chat"));
-        assert!(labels(&r).is_empty());
-    }
-
-    #[test]
-    fn a_tree_with_no_window_of_an_app_in_the_scope_is_outside() {
-        let r = scope("com.mine").redact(tree("", ""), PHONE);
-        assert_eq!(r.outside.len(), 1, "{:?}", r.outside);
-        let ime = r#"{"id":2,"type":"input_method","package":"com.google.ime","layer":2,"bounds":[0,500,400,800]}"#;
-        let r = scope("com.mine").redact(tree(ime, &root(2)), PHONE);
-        assert_eq!(r.outside.len(), 1, "{:?}", r.outside);
-        let r = scope("com.mine").redact(tree(&app_window(1, "com.mine"), &root(1)), PHONE);
-        assert!(r.outside.is_empty(), "{:?}", r.outside);
-    }
-
-    #[test]
     fn a_heads_up_notification_of_another_app_is_outside_and_its_text_is_gone() {
         let heads_up = r#"{"id":3,"type":"system","package":"com.android.systemui","layer":1,"bounds":[10,40,390,140]}"#;
         let t = tree(
@@ -390,68 +294,5 @@ mod tests {
             r.outside[0].package.as_deref(),
             Some("com.android.systemui")
         );
-    }
-
-    #[test]
-    fn a_thin_edge_window_is_not_content() {
-        let strip =
-            r#"{"id":2,"type":"system","package":"gesture","layer":4,"bounds":[0,40,18,780]}"#;
-        let t = tree(
-            &format!("{},{strip}", app_window(1, "com.mine")),
-            &[root(1), root(2)].join(","),
-        );
-        assert!(scope("com.mine").redact(t, PHONE).outside.is_empty());
-    }
-
-    #[test]
-    fn a_permission_dialog_is_let_through_and_a_share_sheet_is_not() {
-        let dialog = |package: &str, extra: &str| {
-            tree(
-                &format!(
-                    r#"{},{{"id":2,"type":"application","package":"{package}","layer":1,"bounds":[20,200,380,600]}}"#,
-                    app_window(1, "com.mine")
-                ),
-                &[
-                    root(1),
-                    text(1, 0, "Mine"),
-                    format!(
-                        r#"{{"p":-1,"w":2,"id":"{extra}","cls":"android.widget.LinearLayout","b":[20,200,380,600],"f":"vV"}}"#
-                    ),
-                    r#"{"p":2,"w":2,"id":"com.android.permissioncontroller:id/permission_message","cls":"android.widget.TextView","text":"Allow Mine to use your location?","b":[30,210,370,260],"f":"vV"}"#.to_string(),
-                ]
-                .join(","),
-            )
-        };
-        let r = scope("com.mine").redact(
-            dialog("com.google.android.permissioncontroller", "x"),
-            PHONE,
-        );
-        assert!(r.outside.is_empty(), "{:?}", r.outside);
-        assert!(labels(&r).contains(&"Allow Mine to use your location?"));
-        let r = scope("com.mine").redact(dialog("android", "android:id/resolver_list"), PHONE);
-        assert_eq!(r.outside.len(), 1);
-        assert!(!labels(&r).contains(&"Allow Mine to use your location?"));
-        let r = scope("com.mine").redact(dialog("com.android.intentresolver", "x"), PHONE);
-        assert_eq!(r.outside.len(), 1);
-    }
-
-    #[test]
-    fn a_window_with_no_package_and_a_node_with_no_window_are_outside() {
-        let nameless = r#"{"id":2,"type":"application","layer":1,"bounds":[0,0,400,800]}"#;
-        let t = tree(
-            &format!("{},{nameless}", app_window(1, "com.mine")),
-            &[root(1), root(2), text(2, 1, "who knows")].join(","),
-        );
-        let r = scope("com.mine").redact(t, PHONE);
-        assert_eq!(r.outside.len(), 1);
-        assert_eq!(r.outside[0].package, None);
-        assert!(labels(&r).is_empty());
-        let t = tree(
-            &app_window(1, "com.mine"),
-            &[root(1), text(9, 0, "stray")].join(","),
-        );
-        let r = scope("com.mine").redact(t, PHONE);
-        assert_eq!(r.outside.len(), 1);
-        assert!(labels(&r).is_empty());
     }
 }

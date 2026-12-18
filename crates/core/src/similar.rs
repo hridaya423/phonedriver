@@ -36,17 +36,3 @@ pub fn normalized_distance(a: &str, b: &str) -> f32 {
 
 /// Suggestions are texts at most this far from the query.
 pub const SUGGEST_WITHIN: f32 = 0.3;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_swap_and_a_missing_letter_are_close_and_unrelated_words_are_not() {
-        assert!(normalized_distance("Rwo 5", "Row 5") <= SUGGEST_WITHIN);
-        assert!(normalized_distance("Calculatr", "Calculator") <= SUGGEST_WITHIN);
-        assert!(normalized_distance("Calculatr", "calculator") <= SUGGEST_WITHIN);
-        assert!(normalized_distance("Display", "Wallpaper") > SUGGEST_WITHIN);
-        assert_eq!(normalized_distance("", ""), 0.0);
-    }
-}

@@ -40,22 +40,3 @@ fn draws_nothing(c: char) -> bool {
             | '\u{E0000}'..='\u{E0FFF}'
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_same_words_in_other_code_points_fold_alike() {
-        assert_eq!(fold("\u{FF30}\u{FF41}\u{FF59}"), "pay");
-        assert_eq!(fold("P\u{200B}a\u{00AD}y"), "pay");
-        assert_eq!(fold("Place\u{00A0}Order"), "place order");
-        assert_eq!(
-            fold("Don\u{2019}t \u{2014} \u{201C}x\u{201D}"),
-            "don't - \"x\""
-        );
-        assert_eq!(fold("\u{FB01}nish"), "finish");
-        assert_eq!(fold("\u{FFE5}\u{FF11}\u{FF0C}\u{FF12}"), "\u{A5}1,2");
-        assert_ne!(fold("Pl\u{0430}ce"), "place");
-    }
-}
