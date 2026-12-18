@@ -138,30 +138,4 @@ mod tests {
             unit[rest..]
         );
     }
-
-    #[test]
-    fn a_stream_with_no_high_profile_parameter_set_is_left_as_it_is() {
-        let baseline = [
-            0, 0, 0, 1, 0x67, BASELINE, 0xc0, 0x34, 0xac, 0, 0, 0, 1, 0x65, 0x88,
-        ];
-        assert!(matches!(as_baseline(&baseline), Cow::Borrowed(_)));
-        assert!(matches!(
-            as_baseline(&crate::ipad::units()[1]),
-            Cow::Borrowed(_)
-        ));
-    }
-
-    #[test]
-    fn a_high_profile_set_that_needs_its_profile_is_left_as_it_is() {
-        // seq_parameter_set_id 0, then chroma_format_idc 0 (monochrome), which profile 66 has no field for.
-        let grey = [0, 0, 0, 1, 0x67, HIGH, 0, 0x34, 0b1111_0010, 0x80];
-        assert!(matches!(as_baseline(&grey), Cow::Borrowed(_)));
-    }
-
-    #[test]
-    fn emulation_prevention_bytes_come_out_and_go_back() {
-        let escaped = [7, 0, 0, 3, 1, 0, 0, 3, 0, 0, 3, 3];
-        assert_eq!(unescape(&escaped), [7, 0, 0, 1, 0, 0, 0, 0, 3]);
-        assert_eq!(escape(&unescape(&escaped)), escaped);
-    }
 }

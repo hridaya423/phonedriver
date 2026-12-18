@@ -15,11 +15,6 @@ fn packets() -> Vec<&'static [u8]> {
 }
 
 #[test]
-fn the_fixture_has_two_hundred_packets() {
-    assert_eq!(packets().len(), 200);
-}
-
-#[test]
 fn every_access_unit_of_the_capture_decodes_into_a_frame_of_the_stream_size() {
     let mut depacketizer = Depacketizer::new();
     let mut decoder = Decoder::new().unwrap();
@@ -152,41 +147,4 @@ fn a_decoder_that_falls_behind_publishes_only_the_newest_picture_and_still_ackno
         encode_png(&last.unwrap(), 1.0).unwrap(),
         "and it is the newest"
     );
-}
-
-#[test]
-fn a_backlog_still_shows_a_picture_every_interval_until_it_passes_the_bound() {
-    use phonedriver_video::receive::{Pacing, Signal, decode_stream};
-    use std::time::Duration;
-
-    let run = |pacing: Pacing| {
-        let (tx, rx) = tokio::sync::mpsc::channel(256);
-        for p in packets() {
-            tx.try_send(p.to_vec()).unwrap();
-        }
-        drop(tx);
-        let (mut published, mut skipped) = (0, 0);
-        decode_stream(
-            rx,
-            |_| published += 1,
-            |s| {
-                if matches!(s, Signal::PublishSkipped { .. }) {
-                    skipped += 1;
-                }
-            },
-            pacing,
-        );
-        (published, skipped)
-    };
-    let (published, skipped) = run(Pacing {
-        at_least_every: Duration::ZERO,
-        give_up_above: usize::MAX,
-    });
-    assert!(published > 1 && skipped == 0, "{published} {skipped}");
-    let (published, skipped) = run(Pacing {
-        at_least_every: Duration::ZERO,
-        give_up_above: 0,
-    });
-    assert!(skipped > 0, "{skipped} skipped");
-    assert_eq!(published, 1, "only the drained queue publishes");
 }

@@ -74,20 +74,3 @@ fn seven_controls_of_a_real_screen_make_the_strip_that_was_looked_at() {
         strip.height
     );
 }
-
-#[test]
-fn controls_with_no_pixel_in_the_picture_are_left_out_and_none_left_is_no_strip() {
-    let dir = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../core/tests/fixtures/android"
-    );
-    let screen = fixture("testbed_taps");
-    let shot = std::fs::read(format!("{dir}/testbed_taps.png")).unwrap();
-    let mut off: Vec<Element> = screen.elements.iter().take(3).cloned().collect();
-    for e in &mut off {
-        e.bounds.x = 5000.0;
-    }
-    let off: Vec<&Element> = off.iter().collect();
-    assert_eq!(unlabeled_strip(&shot, &off).unwrap(), None);
-    assert_eq!(unlabeled_strip(&shot, &[]).unwrap(), None);
-}

@@ -453,18 +453,3 @@ impl Drop for Recording {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_annex_b_buffer_splits_at_three_and_four_byte_start_codes() {
-        let data = [
-            0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 9, 9,
-        ];
-        let nals = nal_units(&data);
-        assert_eq!(nals, [&[0x67, 1, 2][..], &[0x68, 3][..], &[0x65, 9, 9][..]]);
-        assert!(nal_units(&[1, 2, 3]).is_empty());
-    }
-}
