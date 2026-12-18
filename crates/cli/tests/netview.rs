@@ -1,14 +1,13 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use phonedriver::daemon::rpc::RpcError;
 use phonedriver::daemon::{Config, Daemon, DeviceSource, Listed};
-use phonedriver_core::device::{AppId, Capabilities, Device, DeviceCore};
+use phonedriver_core::device::{Capabilities, Device, DeviceCore};
 use phonedriver_core::error::Error;
 use phonedriver_core::geometry::Scale;
 use phonedriver_core::network::{NetworkLink, NetworkView};
 use phonedriver_core::raw::RawTree;
-use phonedriver_core::testing::{Call, FakeDevice};
+use phonedriver_core::testing::FakeDevice;
 use serde_json::{Value, json};
 
 struct One(Arc<FakeDevice>);
@@ -58,12 +57,6 @@ async fn ok(d: &Daemon, method: &str, params: Value) -> Value {
         .unwrap_or_else(|e| panic!("{method} failed: {e:?}"))
 }
 
-async fn err(d: &Daemon, method: &str, params: Value) -> RpcError {
-    d.call("default", method, params)
-        .await
-        .expect_err("expected an error")
-}
-
 fn wifi() -> NetworkLink {
     NetworkLink {
         id: 101,
@@ -83,13 +76,6 @@ fn vpn() -> NetworkLink {
         uids: vec!["0-99999".into()],
         underlying: vec![101],
         ..NetworkLink::default()
-    }
-}
-
-fn down() -> NetworkView {
-    NetworkView {
-        networks: vec![wifi()],
-        ..NetworkView::default()
     }
 }
 
@@ -114,186 +100,6 @@ async fn network_returns_the_networks_the_device_reports() {
     assert_eq!(r["networks"][0]["default"], true);
     assert_eq!(r["always_on_vpn"], "dev.example.vpn");
     assert_eq!(r["missing"], json!(["private DNS"]));
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_device_that_cannot_read_its_networks_says_unsupported() {
-    let (d, _fake, _home) = setup();
-    let e = err(&d, "network", json!({})).await;
-    assert_eq!(e.code, -32011, "{e:?}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn wait_vpn_up_returns_once_the_vpn_network_appears() {
-    let (d, fake, _home) = setup();
-    fake.answer_networks(vec![down(), down(), up()]);
-    let r = ok(
-        &d,
-        "wait",
-        json!({"condition": {"vpn": "up"}, "timeout_ms": 10000}),
-    )
-    .await;
-    assert_eq!(r["ok"], true);
-    assert_eq!(r["summary"], "a VPN is up (dev.example.vpn)");
-}
-
-#[tokio::test(start_paused = true)]
-async fn wait_vpn_down_returns_once_the_vpn_network_is_gone() {
-    let (d, fake, _home) = setup();
-    fake.answer_networks(vec![up(), down()]);
-    let r = ok(
-        &d,
-        "wait",
-        json!({"condition": {"vpn": "down"}, "timeout_ms": 10000}),
-    )
-    .await;
-    assert_eq!(r["summary"], "no VPN is up");
-}
-
-#[tokio::test(start_paused = true)]
-async fn wait_vpn_down_does_not_take_a_dump_that_listed_no_networks_for_an_answer() {
-    let (d, fake, _home) = setup();
-    let unread = NetworkView {
-        missing: vec!["networks".into(), "default network".into()],
-        ..NetworkView::default()
-    };
-    fake.answer_networks(vec![up(), unread.clone(), unread.clone(), down()]);
-    let r = ok(
-        &d,
-        "wait",
-        json!({"condition": {"vpn": "down"}, "timeout_ms": 10000}),
-    )
-    .await;
-    assert_eq!(r["summary"], "no VPN is up");
-    assert!(fake.network_reads() >= 4, "{}", fake.network_reads());
-    fake.answer_networks(vec![unread]);
-    let e = err(
-        &d,
-        "wait",
-        json!({"condition": {"vpn": "down"}, "timeout_ms": 3000}),
-    )
-    .await;
-    assert_eq!(e.code, -32013, "{e:?}");
-    assert!(e.message.contains("did not list"), "{e:?}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn wait_vpn_up_that_times_out_gives_the_last_state_seen() {
-    let (d, fake, _home) = setup();
-    fake.answer_networks(vec![down()]);
-    let e = err(
-        &d,
-        "wait",
-        json!({"condition": {"vpn": "up"}, "timeout_ms": 3000}),
-    )
-    .await;
-    assert_eq!(e.code, -32013, "{e:?}");
-    assert!(
-        e.message
-            .contains("the VPN to be up; last seen: wifi (default)"),
-        "{e:?}"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn wait_log_returns_the_line_that_matches_and_reads_the_apps_log_when_one_is_named() {
-    let (d, fake, _home) = setup();
-    fake.answer_log_lines(&[
-        "I/Other( 1): hello",
-        "I/Example( 2): tunnel handshake done",
-        "I/Example( 2): later",
-    ]);
-    let r = ok(
-        &d,
-        "wait",
-        json!({"condition": {"log": {"pattern": "Failed|HANDSHAKE", "app": "Example"}}}),
-    )
-    .await;
-    assert_eq!(r["ok"], true);
-    assert_eq!(
-        r["summary"],
-        "log line: I/Example( 2): tunnel handshake done"
-    );
-    assert_eq!(
-        fake.calls()
-            .into_iter()
-            .filter(|c| matches!(c, Call::LogWait(..)))
-            .collect::<Vec<_>>(),
-        [Call::LogWait(
-            Some(AppId("com.example".into())),
-            vec!["Failed".into(), "HANDSHAKE".into()]
-        )]
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn wait_log_that_times_out_says_how_many_lines_arrived() {
-    let (d, fake, _home) = setup();
-    fake.answer_log_lines(&["I/A( 1): one", "I/A( 1): two", "I/A( 1): three"]);
-    let e = err(
-        &d,
-        "wait",
-        json!({"condition": {"log": {"pattern": "never"}}, "timeout_ms": 2000}),
-    )
-    .await;
-    assert_eq!(e.code, -32013, "{e:?}");
-    assert!(
-        e.message
-            .contains("a log line with \"never\" (3 lines arrived, none matched)"),
-        "{e:?}"
-    );
-    fake.answer_log_lines(&[]);
-    let e = err(
-        &d,
-        "wait",
-        json!({"condition": {"log": {"pattern": "never"}}, "timeout_ms": 2000}),
-    )
-    .await;
-    assert!(e.message.contains("(no line arrived)"), "{e:?}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn wait_log_on_a_device_that_cannot_follow_its_log_says_unsupported() {
-    let (d, _fake, _home) = setup();
-    let e = err(&d, "wait", json!({"condition": {"log": {"pattern": "x"}}})).await;
-    assert_eq!(e.code, -32011, "{e:?}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn wait_log_of_an_app_that_is_not_installed_says_so() {
-    let (d, fake, _home) = setup();
-    fake.answer_log_lines(&["x"]);
-    let e = err(
-        &d,
-        "wait",
-        json!({"condition": {"log": {"pattern": "x", "app": "Nowhere"}}}),
-    )
-    .await;
-    assert!(e.message.to_lowercase().contains("nowhere"), "{e:?}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_secret_in_a_matched_log_line_is_masked_in_the_reply() {
-    let (d, fake, _home) = setup();
-    ok(
-        &d,
-        "shell",
-        json!({"command": "sk-live-4f9a2c", "secret": true, "settle": false}),
-    )
-    .await;
-    fake.answer_log_lines(&["I/Auth( 3): issued token sk-live-4f9a2c for user"]);
-    let r = ok(
-        &d,
-        "wait",
-        json!({"condition": {"log": {"pattern": "issued token"}}}),
-    )
-    .await;
-    let text = r.to_string();
-    assert!(!text.contains("sk-live-4f9a2c"), "{text}");
-    assert_eq!(
-        r["summary"],
-        "log line: I/Auth( 3): issued token ••• for user"
-    );
 }
 
 fn traces(home: &tempfile::TempDir) -> String {

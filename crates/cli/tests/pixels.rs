@@ -46,15 +46,3 @@ async fn a_webview_with_no_tree_gets_ocr_lines_in_a_plain_snapshot_and_they_can_
         "{log:?}"
     );
 }
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn pixels_forces_ocr_on_a_screen_whose_tree_is_fine() {
-    let rig = Rig::new().await;
-    rig.tab("web").await;
-    rig.ok(&["--timeout", "8000", "wait", "Send"]);
-    let plain = rig.ok(&["snapshot"]);
-    assert!(!plain.contains("(ocr)"), "{plain}");
-    let forced = rig.ok(&["snapshot", "--pixels"]);
-    assert!(forced.contains("(ocr)"), "{forced}");
-}

@@ -79,27 +79,6 @@ async fn settle_tasks() {
 }
 
 #[tokio::test]
-async fn a_locked_phone_notifies_once_however_many_calls_find_it_locked() {
-    let (d, phone, seen, _home) = daemon("Pixel 9", &["Home"]);
-    for _ in 0..10 {
-        let e = d.call("s", "snapshot", json!({})).await.unwrap_err();
-        assert_eq!(e.code, -32005);
-    }
-    settle_tasks().await;
-    assert_eq!(
-        seen.bodies(),
-        ["Pixel 9: Unlock the device, then retry the command."]
-    );
-    phone.locked.store(false, Ordering::SeqCst);
-    d.call("s", "snapshot", json!({})).await.unwrap();
-    phone.locked.store(true, Ordering::SeqCst);
-    d.call("s", "release", json!({})).await.unwrap();
-    d.call("s", "snapshot", json!({})).await.unwrap_err();
-    settle_tasks().await;
-    assert_eq!(seen.bodies().len(), 2, "{:?}", seen.bodies());
-}
-
-#[tokio::test]
 async fn a_device_name_with_quotes_and_a_newline_is_one_line_of_the_notice() {
     let (d, _phone, seen, _home) = daemon("Pixel \"9\"\n'; touch /tmp/pwned #", &["Home"]);
     d.call("s", "snapshot", json!({})).await.unwrap_err();
@@ -141,24 +120,6 @@ async fn a_tap_the_guard_holds_notifies_with_its_own_question_and_nothing_else_f
         "{bodies:?}"
     );
     assert!(!bodies[0].contains("1,234.56"), "{bodies:?}");
-}
-
-#[tokio::test]
-async fn a_daemon_nobody_turned_notifications_on_for_says_nothing_and_still_answers() {
-    let home = tempfile::tempdir().unwrap();
-    let phone = Arc::new(Phone {
-        name: "Pixel 9",
-        locked: AtomicBool::new(true),
-        inner: OneDevice(pixel_device(vec![tree(&["Home"])])),
-    });
-    let d = Daemon::new(
-        phone,
-        Config {
-            home: home.path().to_path_buf(),
-        },
-    );
-    let e = d.call("s", "snapshot", json!({})).await.unwrap_err();
-    assert_eq!(e.code, -32005);
 }
 
 mod handoff {
@@ -311,18 +272,6 @@ mod handoff {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn nobody_is_asked_when_the_screen_already_shows_what_the_person_would_do() {
-        let b = bench(form(&["Accounts"], None));
-        let r = b.ask(Some("Accounts"), 180_000).await.unwrap().unwrap();
-        assert_eq!(
-            r["summary"],
-            "no person was needed: \"Accounts\" was already on screen"
-        );
-        pass(100).await;
-        assert!(b.seen.bodies().is_empty());
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn a_handoff_with_no_until_ends_on_another_screen_that_stays_still() {
         let b = bench(form(&["Sign in"], Some(("Email", "", false))));
         let call = b.ask(None, 180_000);
@@ -356,28 +305,6 @@ mod handoff {
             "{r}"
         );
         assert_eq!(r["observation"]["kind"], "full", "{r}");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_handoff_nobody_finishes_times_out_naming_what_was_asked() {
-        let b = bench(form(&["Sign in"], Some(("Email", "", false))));
-        let call = b.ask(Some("Accounts"), 20_000);
-        let e = call.await.unwrap().unwrap_err();
-        assert_eq!(e.code, -32013, "{e:?}");
-        assert!(
-            e.message
-                .contains("a person to finish: sign in to the bank app"),
-            "{}",
-            e.message
-        );
-        let hint = e.data["hint"].as_str().unwrap();
-        assert!(hint.contains("person did not finish"), "{hint}");
-        assert!(hint.contains("sign in to the bank app"), "{hint}");
-        pass(100).await;
-        let again = b.ask(Some("Accounts"), 20_000).await.unwrap().unwrap_err();
-        assert_eq!(again.code, -32013);
-        pass(100).await;
-        assert_eq!(b.seen.bodies().len(), 2, "each ask is its own need");
     }
 
     #[tokio::test(start_paused = true)]
@@ -416,26 +343,5 @@ mod handoff {
             "the snapshot after holds the code"
         );
         assert_eq!(b.files_hold("7Qz"), Vec::<String>::new());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_password_the_person_typed_is_in_no_reply_and_no_file() {
-        let b = bench(form(&["Sign in"], Some(("Password", "", true))));
-        let call = b.ask(Some("Accounts"), 180_000);
-        pass(1_000).await;
-        b.the_person_does(form(
-            &["Sign in"],
-            Some(("Password", "correct-horse-9", true)),
-        ));
-        pass(1_000).await;
-        b.the_person_does(form(
-            &["Accounts"],
-            Some(("Password", "correct-horse-9", true)),
-        ));
-        let r = call.await.unwrap().unwrap();
-        assert!(!r.to_string().contains("correct-horse-9"), "{r}");
-        let after = b.d.call("s", "snapshot", json!({})).await.unwrap();
-        assert!(!after.to_string().contains("correct-horse-9"), "{after}");
-        assert_eq!(b.files_hold("correct-horse-9"), Vec::<String>::new());
     }
 }

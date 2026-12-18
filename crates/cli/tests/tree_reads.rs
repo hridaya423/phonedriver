@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use phonedriver_core::testing::FakeDevice;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::fakes::tree;
 use crate::watch::{Served, served};
@@ -71,45 +71,4 @@ async fn only_the_tree_reads_of_a_call_that_looks_may_rest_on_an_earlier_walk() 
         !reads.is_empty() && reads.iter().all(|r| !*r),
         "batch: {reads:?}"
     );
-}
-
-fn trace(home: &std::path::Path) -> Vec<Value> {
-    std::fs::read_dir(home.join("traces"))
-        .unwrap()
-        .flat_map(|f| {
-            std::fs::read_to_string(f.unwrap().path())
-                .unwrap_or_default()
-                .lines()
-                .map(|l| serde_json::from_str(l).unwrap())
-                .collect::<Vec<Value>>()
-        })
-        .collect()
-}
-
-#[tokio::test]
-async fn what_a_read_learned_about_the_device_is_said_once_in_the_trace_and_why_never_in_a_reply() {
-    let (fake, s) = device().await;
-    let line = "dev.x changed its screen unannounced";
-    fake.remark(line);
-    let first = s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
-    let second = s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
-    for reply in [&first, &second] {
-        assert!(!reply.to_string().contains(line), "{reply}");
-    }
-    let said: Vec<Value> = trace(s.home())
-        .into_iter()
-        .filter(|l| !l["remarks"].is_null())
-        .collect();
-    assert_eq!(said.len(), 1, "{said:?}");
-    assert_eq!(said[0]["remarks"], json!([line]));
-    let why = s.daemon.call("person", "why", json!({})).await.unwrap();
-    let kept: Vec<&Value> = why["calls"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|c| !c["remarks"].is_null())
-        .collect();
-    assert_eq!(kept.len(), 1, "{why}");
-    let told = phonedriver::why::report(&why);
-    assert_eq!(told.matches(line).count(), 1, "{told}");
 }

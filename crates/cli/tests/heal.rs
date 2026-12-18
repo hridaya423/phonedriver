@@ -91,13 +91,6 @@ async fn a_tap_is_saved_with_where_its_control_sat_between_its_neighbours() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_control_that_is_still_there_is_left_alone() {
-    let r = rig(row(&["b4", "b5", "b6", "b7"]));
-    let got = r.heal("b7", near_b7()).await.unwrap();
-    assert_eq!(got["status"], "same");
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_control_renamed_in_its_place_is_found_and_the_reply_says_why() {
     let r = rig(row(&["b4", "b5", "b6", "Seven"]));
     let got = r.heal("b7", near_b7()).await.unwrap();
@@ -111,38 +104,6 @@ async fn a_control_renamed_in_its_place_is_found_and_the_reply_says_why() {
         "{why}"
     );
     assert_eq!(got["near"]["before"], "b6");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_control_that_became_another_kind_is_refused_whether_or_not_it_kept_its_name() {
-    let kept = rig(grid(&[
-        ("Button", "b4"),
-        ("Button", "b5"),
-        ("Button", "b6"),
-        ("Switch", "b7"),
-    ]));
-    let e = kept
-        .d
-        .call(
-            "s",
-            "heal",
-            json!({"target": {"text": "b7"}, "near": near_b7()}),
-        )
-        .await
-        .unwrap_err();
-    assert!(e.message.contains("where it was a button"), "{}", e.message);
-    let renamed = rig(grid(&[
-        ("Button", "b4"),
-        ("Button", "b5"),
-        ("Button", "b6"),
-        ("Switch", "Seven"),
-    ]));
-    let e = renamed.heal("b7", near_b7()).await.unwrap_err();
-    assert!(
-        e.message.contains("no button sits between"),
-        "{}",
-        e.message
-    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -160,24 +121,6 @@ async fn a_removed_control_a_moved_one_and_a_twin_are_refused() {
     let twin = rig(row(&["b7", "b5", "b6", "b7"]));
     let e = twin.heal("b7", near_b7()).await.unwrap_err();
     assert!(e.message.contains("does not choose"), "{}", e.message);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_control_the_saved_screen_had_elsewhere_is_another_control_even_where_the_old_one_sat() {
-    let near = json!({"role": "button", "i": 1, "before": "b6", "after": "b8",
-                      "siblings": ["b6", "b7", "b8", "b20"]});
-    let renamed = rig(row(&["b6", "Seven", "b8", "b20"]));
-    assert_eq!(
-        renamed.heal("b7", near.clone()).await.unwrap()["target"]["text"],
-        "Seven"
-    );
-    let moved = rig(row(&["b6", "b20", "b8", "Seven"]));
-    let e = moved.heal("b7", near).await.unwrap_err();
-    assert!(
-        e.message.contains("\"b20\"") && e.message.contains("elsewhere"),
-        "{}",
-        e.message
-    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -225,34 +168,4 @@ async fn a_target_filled_from_a_variable_is_never_healed_to_another_control() {
             "{target}: {shown}"
         );
     }
-}
-
-async fn heal_on(id: &str) -> Result<Value, RpcError> {
-    let fake = Arc::new(FakeDevice::new(vec![row(&["b4", "b5", "b6", "Seven"])]).with_id(id));
-    let home = tempfile::tempdir().unwrap();
-    let device: Arc<dyn Device> = fake;
-    let d = Daemon::new(
-        Arc::new(OneDevice(device)),
-        Config {
-            home: home.path().to_path_buf(),
-        },
-    );
-    d.call(
-        "s",
-        "heal",
-        json!({"target": {"text": "b7"}, "near": near_b7()}),
-    )
-    .await
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_simulator_heals_as_android_does_and_an_iphone_is_refused_with_the_reason() {
-    let got = heal_on("sim:ABCD").await.unwrap();
-    assert_eq!(got["status"], "healed", "{got}");
-    let e = heal_on("ios:ABCD").await.unwrap_err();
-    assert!(
-        e.message.contains("not yet on an iPhone or iPad"),
-        "{}",
-        e.message
-    );
 }

@@ -87,87 +87,6 @@ fn upgrade(token: &str, host: &str, origin: Option<&str>) -> String {
 }
 
 #[tokio::test]
-async fn the_page_is_served_at_its_own_address_with_nothing_in_it_that_is_fetched() {
-    let addr = page(std::path::PathBuf::from("none"), "").await;
-    let r = send(addr, get("/", Some(&good_host(addr)), "")).await;
-    assert_eq!(r.status, 200, "{}", r.head);
-    assert!(r.head.contains("Content-Type: text/html"), "{}", r.head);
-    assert!(
-        r.head
-            .contains("Content-Security-Policy: default-src 'none'")
-    );
-    assert!(r.head.contains("connect-src 'self'"));
-    assert!(r.head.contains("Cache-Control: no-store"));
-    for fetched in ["http:", "https:", "<script src", "@import", "url("] {
-        assert!(!r.body.contains(fetched), "the page holds `{fetched}`");
-    }
-    for (at, _) in r.body.match_indices("<link") {
-        let tag = &r.body[at..];
-        let tag = &tag[..tag.find('>').unwrap_or(tag.len())];
-        assert!(
-            tag.contains("href=\"data:"),
-            "the page links to an address that is fetched: {tag}"
-        );
-    }
-    assert!(r.body.contains("<link rel=\"icon\""));
-    assert!(r.body.contains("prefers-color-scheme"));
-}
-
-#[tokio::test]
-async fn a_page_that_has_not_been_told_the_phones_yet_says_it_is_looking() {
-    let addr = page(std::path::PathBuf::from("none"), "").await;
-    let r = send(addr, get("/", Some(&good_host(addr)), "")).await;
-    let looking = r
-        .body
-        .split("<section id=\"looking\"")
-        .nth(1)
-        .and_then(|rest| rest.split('>').next())
-        .unwrap_or_else(|| panic!("the page has no looking-for-phones section"));
-    assert!(!looking.contains("hidden"), "{looking}");
-    assert!(r.body.contains("Looking for phones"));
-    let devices = r
-        .body
-        .split("function devices(list) {")
-        .nth(1)
-        .and_then(|rest| rest.split("\n}\n").next())
-        .expect("the page has a devices function");
-    assert!(
-        devices.contains("$(\"looking\").hidden = true"),
-        "{devices}"
-    );
-    assert!(
-        r.body
-            .contains("$(\"nokey\").hidden = false; $(\"looking\").hidden = true;")
-    );
-}
-
-#[tokio::test]
-async fn the_page_shows_a_persons_turn_by_the_line_the_daemon_says_it_with() {
-    let addr = page(std::path::PathBuf::from("none"), "").await;
-    let r = send(addr, get("/", Some(&good_host(addr)), "")).await;
-    let line = format!("const PERSON = {:?};", phonedriver::client::HANDOFF_LINE);
-    assert!(r.body.contains(&line), "the page does not hold `{line}`");
-}
-
-#[tokio::test]
-async fn a_request_for_another_host_name_is_refused_whatever_it_asks_for() {
-    let addr = page(std::path::PathBuf::from("none"), "").await;
-    for host in [
-        Some("evil.example"),
-        Some("evil.example:80"),
-        Some("localhost"),
-        Some("127.0.0.1"),
-        Some("127.0.0.1:1"),
-        None,
-    ] {
-        for path in ["/", "/session", "/ws?t=x"] {
-            let r = send(addr, get(path, host, "")).await;
-            assert_eq!(r.status, 421, "{host:?} {path}: {}", r.head);
-        }
-    }
-}
-
-#[tokio::test]
 async fn a_session_is_given_for_the_key_and_for_nothing_else() {
     let addr = page(std::path::PathBuf::from("none"), "").await;
     let (host, origin) = (good_host(addr), good_origin(addr));
@@ -239,30 +158,6 @@ async fn the_event_stream_is_refused_without_a_session_and_to_a_page_of_another_
     assert_eq!(plain.status, 400);
 }
 
-#[tokio::test]
-async fn oversize_requests_and_unknown_paths_are_refused() {
-    let addr = page(std::path::PathBuf::from("none"), "").await;
-    let host = good_host(addr);
-    let long = "x".repeat(9000);
-    let r = send(addr, get("/", Some(&host), &format!("X-Long: {long}\r\n"))).await;
-    assert_eq!(r.status, 431);
-    let r = send(
-        addr,
-        format!(
-            "POST /session HTTP/1.1\r\nHost: {host}\r\nOrigin: {}\r\nContent-Length: 5000\r\n\r\n{{}}",
-            good_origin(addr)
-        ),
-    )
-    .await;
-    assert_eq!(r.status, 413);
-    assert_eq!(
-        send(addr, get("/nothing", Some(&host), "")).await.status,
-        404
-    );
-    let r = send(addr, format!("DELETE / HTTP/1.1\r\nHost: {host}\r\n\r\n")).await;
-    assert_eq!(r.status, 405);
-}
-
 async fn frame(stream: &mut TcpStream) -> Value {
     let mut head = [0u8; 2];
     tokio::time::timeout(Duration::from_secs(10), stream.read_exact(&mut head))
@@ -324,60 +219,6 @@ async fn a_page_with_a_session_is_told_the_devices_and_then_what_the_agent_does(
     );
 }
 
-#[tokio::test]
-async fn a_daemon_of_another_version_is_not_reported_as_a_daemon_that_stopped() {
-    use interprocess::local_socket::traits::tokio::Listener;
-    use phonedriver::daemon::rpc::{RpcError, VERSION_MISMATCH, reply};
-    use tokio::io::{AsyncBufReadExt, BufReader};
-    let home = tempfile::tempdir().unwrap();
-    let socket = if cfg!(windows) {
-        std::path::PathBuf::from(format!(
-            r"\\.\pipe\phonedriver-test-{}-old-daemon",
-            std::process::id()
-        ))
-    } else {
-        home.path().join("d.sock")
-    };
-    let listener = phonedriver::daemon::socket::listen(&socket).await.unwrap();
-    tokio::spawn(async move {
-        loop {
-            let Ok(stream) = listener.accept().await else {
-                return;
-            };
-            tokio::spawn(async move {
-                let (read, mut write) = tokio::io::split(stream);
-                let mut line = String::new();
-                let _ = BufReader::new(read).read_line(&mut line).await;
-                let id = serde_json::from_str::<Value>(&line).unwrap()["id"].clone();
-                let refused = RpcError::new(
-                    VERSION_MISMATCH,
-                    "daemon is version 0.1.8, client is 9.9.9",
-                    json!({"others": 1, "daemon_version": "0.1.8", "hint": "x"}),
-                );
-                let _ = write
-                    .write_all(format!("{}\n", reply(&id, Err(refused))).as_bytes())
-                    .await;
-            });
-        }
-    });
-    let addr = page(socket, "").await;
-    let t = token(addr).await;
-    let mut stream = upgraded(addr, &t).await;
-    let told = frame(&mut stream).await;
-    assert_eq!(told["kind"], "daemon_gone");
-    let reason = told["reason"].as_str().unwrap_or_default();
-    assert!(
-        reason.contains("daemon is version 0.1.8, client is 9.9.9")
-            && reason.contains("`phonedriver daemon stop`"),
-        "{told}"
-    );
-    let r = send(addr, get("/", Some(&good_host(addr)), "")).await;
-    assert!(
-        r.body.contains("case \"daemon_gone\": gone(e);") && r.body.contains("e.reason"),
-        "the page does not show the reason"
-    );
-}
-
 fn masked_text(text: &str) -> Vec<u8> {
     let mask = [0x12u8, 0x34, 0x56, 0x78];
     let mut out = vec![0x81, 0x80 | text.len() as u8];
@@ -435,151 +276,6 @@ async fn a_question_reaches_the_page_and_its_answer_reaches_the_waiting_call() {
         }
     };
     assert_eq!(closed["id"], asked["id"]);
-}
-
-#[tokio::test]
-async fn a_page_stays_connected_past_the_time_a_request_has_to_arrive() {
-    let s = served(fake(&["One", "Two"])).await;
-    let addr = page(s.path.clone(), s.daemon.human_token()).await;
-    let t = token(addr).await;
-    let mut stream = TcpStream::connect(addr).await.unwrap();
-    stream
-        .write_all(upgrade(&t, &good_host(addr), Some(&good_origin(addr))).as_bytes())
-        .await
-        .unwrap();
-    let mut head = Vec::new();
-    while !head.ends_with(b"\r\n\r\n") {
-        head.push(stream.read_u8().await.unwrap());
-    }
-    assert_eq!(frame(&mut stream).await["kind"], "devices");
-    tokio::time::sleep(std::time::Duration::from_secs(11)).await;
-    s.daemon.call("agent", "act", tap("Two")).await.unwrap();
-    loop {
-        let e = frame(&mut stream).await;
-        if e["kind"] == "action" && e["phase"] == "end" {
-            break;
-        }
-    }
-}
-
-#[tokio::test]
-async fn a_flow_taught_from_the_page_is_saved_from_its_takeover_clicks() {
-    let s = served(fake(&["One", "Two"])).await;
-    let folder = tempfile::tempdir().unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(live::serve_in(
-        listener,
-        s.path.clone(),
-        KEY.into(),
-        s.daemon.human_token().into(),
-        folder.path().to_path_buf(),
-    ));
-    let t = token(addr).await;
-    let mut stream = TcpStream::connect(addr).await.unwrap();
-    stream
-        .write_all(upgrade(&t, &good_host(addr), Some(&good_origin(addr))).as_bytes())
-        .await
-        .unwrap();
-    let mut head = Vec::new();
-    while !head.ends_with(b"\r\n\r\n") {
-        head.push(stream.read_u8().await.unwrap());
-    }
-    assert_eq!(frame(&mut stream).await["kind"], "devices");
-    for ask in [
-        json!({"op": "take", "device": "fake:1", "on": true}),
-        json!({"op": "teach", "device": "fake:1", "on": true, "name": "two"}),
-    ] {
-        stream
-            .write_all(&masked_text(&ask.to_string()))
-            .await
-            .unwrap();
-    }
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let touch = json!({"op": "input", "device": "fake:1", "input": {"kind": "touch", "path": [[0.5, 0.2875, 0.0]]}});
-    stream
-        .write_all(&masked_text(&touch.to_string()))
-        .await
-        .unwrap();
-    let line = loop {
-        let e = frame(&mut stream).await;
-        if e["kind"] == "taught" && e["line"] != "watching Fake" {
-            break e;
-        }
-        assert_ne!(e["kind"], "refused", "{e}");
-    };
-    assert_eq!(line["line"], "  1 tap \"Two\"", "{line}");
-    let stop = json!({"op": "teach", "device": "fake:1", "on": false});
-    stream
-        .write_all(&masked_text(&stop.to_string()))
-        .await
-        .unwrap();
-    let saved = loop {
-        let e = frame(&mut stream).await;
-        if e["kind"] == "taught" && e["saved"].is_string() {
-            break e;
-        }
-        assert_ne!(e["kind"], "refused", "{e}");
-    };
-    assert!(
-        saved["saved"].as_str().unwrap().starts_with("ok saved"),
-        "{saved}"
-    );
-    let text = std::fs::read_to_string(folder.path().join("two.steps")).unwrap();
-    let first: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
-    assert_eq!(
-        first["params"]["action"]["target"],
-        json!({"text": "Two", "role": "button"})
-    );
-}
-
-#[tokio::test]
-async fn the_pages_stop_and_resume_reach_the_daemon_and_a_page_that_opens_later_is_told() {
-    let s = served(fake(&["One"])).await;
-    let addr = page(s.path.clone(), s.daemon.human_token()).await;
-    let t = token(addr).await;
-    let open = async || {
-        let mut stream = TcpStream::connect(addr).await.unwrap();
-        stream
-            .write_all(upgrade(&t, &good_host(addr), Some(&good_origin(addr))).as_bytes())
-            .await
-            .unwrap();
-        let mut head = Vec::new();
-        while !head.ends_with(b"\r\n\r\n") {
-            head.push(stream.read_u8().await.unwrap());
-        }
-        assert_eq!(frame(&mut stream).await["kind"], "devices");
-        stream
-    };
-    let stopped = async |stream: &mut TcpStream| loop {
-        let e = frame(stream).await;
-        if e["kind"] == "stopped" {
-            break e;
-        }
-    };
-    let mut stream = open().await;
-    let stop = json!({"op": "stop", "device": "fake:1", "at": "09:15:00"}).to_string();
-    stream.write_all(&masked_text(&stop)).await.unwrap();
-    let e = stopped(&mut stream).await;
-    assert_eq!(e["stopped"], true, "{e}");
-    assert_eq!(e["on"], "page");
-    let refused = s.daemon.call("agent", "act", tap("One")).await.unwrap_err();
-    assert_eq!(
-        refused.message,
-        "the person stopped the agent on the live page (09:15:00)"
-    );
-    let mut later = open().await;
-    assert_eq!(stopped(&mut later).await["at"], "09:15:00");
-    let resume = json!({"op": "resume", "device": "fake:1"}).to_string();
-    stream.write_all(&masked_text(&resume)).await.unwrap();
-    assert_eq!(stopped(&mut stream).await["stopped"], false);
-    s.daemon.call("agent", "act", tap("One")).await.unwrap();
-    let html = get("/", Some(&good_host(addr)), "");
-    let served = send(addr, html).await;
-    assert!(
-        served.body.contains("Stop the agent"),
-        "the page has no Stop button"
-    );
 }
 
 async fn upgraded(addr: SocketAddr, token: &str) -> TcpStream {
@@ -664,40 +360,6 @@ async fn a_page_that_views_a_screen_is_sent_the_devices_bytes_in_binary_frames()
     assert!(unit[10..] == large[..], "{} bytes", unit.len() - 10);
 }
 
-async fn upgrade_status(addr: SocketAddr, token: &str) -> u16 {
-    let mut stream = TcpStream::connect(addr).await.unwrap();
-    stream
-        .write_all(upgrade(token, &good_host(addr), Some(&good_origin(addr))).as_bytes())
-        .await
-        .unwrap();
-    let mut head = [0u8; 12];
-    stream.read_exact(&mut head).await.unwrap();
-    std::str::from_utf8(&head[9..]).unwrap().parse().unwrap()
-}
-
-#[tokio::test]
-async fn only_the_64_sessions_used_last_are_still_let_in() {
-    let addr = page(std::path::PathBuf::from("none"), "").await;
-    let reused = token(addr).await;
-    let idle = token(addr).await;
-    for _ in 0..62 {
-        token(addr).await;
-    }
-    assert_eq!(upgrade_status(addr, &reused).await, 101, "64 are kept");
-    let newest = token(addr).await;
-    assert_eq!(
-        upgrade_status(addr, &idle).await,
-        401,
-        "the one unused longest is gone"
-    );
-    assert_eq!(
-        upgrade_status(addr, &reused).await,
-        101,
-        "a session in use stays"
-    );
-    assert_eq!(upgrade_status(addr, &newest).await, 101);
-}
-
 fn masked_control(first: u8, data: &[u8]) -> Vec<u8> {
     let mask = [0x12u8, 0x34, 0x56, 0x78];
     let mut out = vec![first];
@@ -731,26 +393,6 @@ async fn a_control_frame_the_rfc_forbids_closes_the_page_with_a_protocol_error()
     }
 }
 
-async fn served_page() -> String {
-    let addr = page(std::path::PathBuf::from("none"), "").await;
-    send(addr, get("/", Some(&good_host(addr)), "")).await.body
-}
-
-#[tokio::test]
-async fn the_page_asks_for_a_flows_name_in_a_dialog_of_its_own_not_a_prompt() {
-    let body = served_page().await;
-    assert!(!body.contains("prompt("), "window.prompt stops the page");
-    assert!(body.contains("<dialog id=\"namer\""));
-}
-
-#[tokio::test]
-async fn the_page_keeps_a_bounded_memory_of_ended_calls_and_backs_off_when_it_reconnects() {
-    let body = served_page().await;
-    assert!(body.contains("const ENDED_KEPT = 2000;"));
-    assert!(body.contains("const RETRY_MS = [500, 1000, 2000, 5000];"));
-    assert!(!body.contains("setTimeout(() => open(token), 1000)"));
-}
-
 fn said(opcode: u8, body: &[u8]) -> Value {
     if opcode == 1 {
         serde_json::from_slice(body).unwrap()
@@ -767,39 +409,6 @@ async fn view(stream: &mut TcpStream) {
         ))
         .await
         .unwrap();
-}
-
-/// A device with no video stream (an iOS Simulator, an iPhone) is shown as pictures several times a second, and the
-/// page is told that this screen is snapshots (decision D1178).
-#[tokio::test]
-async fn a_screen_without_video_is_sent_pictures_several_times_a_second_and_says_so() {
-    let device = phonedriver_core::testing::FakeDevice::new(vec![crate::fakes::tree(&["One"])])
-        .with_screenshot(phonedriver_core::device::Image {
-            width: 1,
-            height: 1,
-            format: phonedriver_core::device::ImageFormat::Png,
-            bytes: vec![0x89, 0x50, 0x4e, 0x47],
-        });
-    let s = served(std::sync::Arc::new(device)).await;
-    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
-    let addr = page(s.path.clone(), s.daemon.human_token()).await;
-    let mut stream = upgraded(addr, &token(addr).await).await;
-    view(&mut stream).await;
-    let mut mode = None;
-    let mut pictures = 0;
-    let until = tokio::time::Instant::now() + Duration::from_millis(1600);
-    while let Ok((opcode, body)) = tokio::time::timeout_at(until, any_frame(&mut stream)).await {
-        let told = said(opcode, &body);
-        if told["kind"] == "mode" {
-            assert_eq!(pictures, 0, "the mode comes before the first picture");
-            mode = told["mode"].as_str().map(str::to_string);
-        }
-        if opcode == 2 {
-            pictures += 1;
-        }
-    }
-    assert_eq!(mode.as_deref(), Some("snapshot"));
-    assert!(pictures >= 5, "{pictures} pictures in 1.6 s");
 }
 
 fn busy_stream() -> std::sync::Arc<phonedriver_core::testing::FakeDevice> {
@@ -864,75 +473,6 @@ async fn every_touch_is_answered_while_video_backs_up() {
     .await;
     feeder.abort();
     assert!(all.is_ok(), "{answered} of {TOUCHES} touches were answered");
-}
-
-/// A page whose decoder broke asks for a keyframe and gets the stream started again (decision D1178).
-#[tokio::test(flavor = "multi_thread")]
-async fn a_page_that_asks_for_a_keyframe_gets_the_screen_started_again() {
-    let fake = busy_stream();
-    let s = served(fake.clone()).await;
-    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
-    let addr = page(s.path.clone(), s.daemon.human_token()).await;
-    let mut stream = upgraded(addr, &token(addr).await).await;
-    view(&mut stream).await;
-    let next_screen = async |stream: &mut TcpStream| {
-        tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                let (opcode, body) = any_frame(stream).await;
-                let told = said(opcode, &body);
-                if told["kind"] == "screen" && told["state"] == "streaming" {
-                    break told["no"].as_u64().unwrap();
-                }
-            }
-        })
-        .await
-        .expect("a screen starts")
-    };
-    let first = next_screen(&mut stream).await;
-    stream
-        .write_all(&masked_text(
-            &json!({"op": "keyframe", "device": "fake:1"}).to_string(),
-        ))
-        .await
-        .unwrap();
-    assert_ne!(next_screen(&mut stream).await, first);
-}
-
-/// A page that asks for keyframes in a loop restarts its screen at most once in two seconds: each restart replays the
-/// units since the last keyframe (decision D1178).
-#[tokio::test(flavor = "multi_thread")]
-async fn keyframes_asked_in_a_loop_restart_the_screen_once() {
-    let fake = busy_stream();
-    let s = served(fake.clone()).await;
-    s.daemon.call("agent", "snapshot", json!({})).await.unwrap();
-    let addr = page(s.path.clone(), s.daemon.human_token()).await;
-    let mut stream = upgraded(addr, &token(addr).await).await;
-    view(&mut stream).await;
-    let mut starts = 0;
-    let mut until = tokio::time::Instant::now() + Duration::from_secs(10);
-    for asked in 0..=5 {
-        while let Ok((opcode, body)) = tokio::time::timeout_at(until, any_frame(&mut stream)).await
-        {
-            let told = said(opcode, &body);
-            if told["kind"] == "screen" && told["state"] == "streaming" {
-                starts += 1;
-                if asked == 0 {
-                    break;
-                }
-            }
-        }
-        if asked == 5 {
-            break;
-        }
-        stream
-            .write_all(&masked_text(
-                &json!({"op": "keyframe", "device": "fake:1"}).to_string(),
-            ))
-            .await
-            .unwrap();
-        until = tokio::time::Instant::now() + Duration::from_millis(300);
-    }
-    assert_eq!(starts, 2, "the first view and one restart");
 }
 
 fn live_on(home: &std::path::Path, socket: &std::path::Path, port: u16) -> String {

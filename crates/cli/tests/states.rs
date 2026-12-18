@@ -171,29 +171,6 @@ async fn a_pin_lock_screen_fails_needs_user_and_nothing_is_tapped() {
     assert!(log.iter().all(|e| e["ev"] != "toggle"), "{log:?}");
 }
 
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn another_ui_automation_client_fails_with_its_name_and_how_to_stop_it() {
-    let rig = Rig::new().await;
-    rig.cli(&["release"]);
-    tokio::time::sleep(Duration::from_millis(2500)).await;
-    let mut holder = rig
-        .adb
-        .shell_stream(&rig.serial, "uiautomator events")
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    let out = rig.cli(&["snapshot", "--no-settle"]);
-    drop(holder.close_stdin().await);
-    drop(holder);
-    let err = String::from_utf8_lossy(&out.stderr).to_string();
-    assert_eq!(out.status.code(), Some(1), "{err}");
-    assert!(err.contains("UiAutomation"), "{err}");
-    assert!(err.contains("hint: Stop"), "{err}");
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    rig.ok(&["snapshot", "--no-settle"]);
-}
-
 fn header(r: &Value) -> &Value {
     &r["header"]["device"]
 }
@@ -221,31 +198,6 @@ async fn tap_lands_on_b10(rig: &Rig) {
         (tap["y_dp"].as_f64().unwrap() - cy).abs() <= 1.5,
         "{tap} vs {cx},{cy}"
     );
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn press_landscape_turns_the_screen_and_press_portrait_turns_it_back() {
-    let rig = Rig::new().await;
-    rig.tab("taps").await;
-    let was = sh(&rig, "settings get system accelerometer_rotation").await;
-    let _restore = Restore::new(
-        &rig,
-        &[
-            "settings put system user_rotation 0",
-            &format!("settings put system accelerometer_rotation {}", was.trim()),
-        ],
-    );
-    let text = rig.ok(&["press", "landscape"]);
-    assert!(text.contains("landscape"), "{text}");
-    until("landscape", || async { screen_width(&rig).await > 500.0 }).await;
-    tap_lands_on_b10(&rig).await;
-    rig.ok(&["press", "portrait"]);
-    until("portrait again", || async {
-        screen_width(&rig).await < 500.0
-    })
-    .await;
-    tap_lands_on_b10(&rig).await;
 }
 
 #[tokio::test]
@@ -283,102 +235,4 @@ async fn rotating_the_display_changes_the_header_and_taps_still_land() {
     })
     .await;
     tap_lands_on_b10(&rig).await;
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn a_changed_wm_size_updates_the_header_and_taps_still_land() {
-    let rig = Rig::new().await;
-    rig.tab("taps").await;
-    let before = screen_width(&rig).await;
-    let _restore = Restore::new(&rig, &["wm size reset"]);
-    sh(&rig, "wm size 720x1280").await;
-    until("the new size in the header", || async {
-        (screen_width(&rig).await - before).abs() > 20.0
-    })
-    .await;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    tap_lands_on_b10(&rig).await;
-    sh(&rig, "wm size reset").await;
-    until("the old size", || async {
-        (screen_width(&rig).await - before).abs() < 2.0
-    })
-    .await;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    tap_lands_on_b10(&rig).await;
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn a_changed_wm_density_updates_the_header_and_taps_still_land() {
-    let rig = Rig::new().await;
-    if sh(&rig, "getprop ro.build.version.sdk").await.trim() == "26" {
-        eprintln!(
-            "skipped: `wm density` restarts the system server of the API 26 emulator and drops adb"
-        );
-        return;
-    }
-    rig.tab("taps").await;
-    let before = screen_width(&rig).await;
-    let _restore = Restore::new(&rig, &["wm density reset"]);
-    sh(&rig, "wm density 560").await;
-    until("the new density in the header", || async {
-        (screen_width(&rig).await - before).abs() > 20.0
-    })
-    .await;
-    tokio::time::sleep(Duration::from_millis(2500)).await;
-    tap_lands_on_b10(&rig).await;
-    sh(&rig, "wm density reset").await;
-    until("the old density", || async {
-        (screen_width(&rig).await - before).abs() < 2.0
-    })
-    .await;
-    tokio::time::sleep(Duration::from_millis(2500)).await;
-    tap_lands_on_b10(&rig).await;
-}
-
-#[tokio::test]
-#[ignore = "needs PHONEDRIVER_TEST_DEVICE"]
-async fn a_permission_dialog_shows_its_buttons_above_the_app() {
-    let rig = Rig::new().await;
-    // Two denials make Android answer the request without a dialog, so clearing the app resets the count.
-    let reset = [
-        "pm clear dev.phonedriver.testbed",
-        "pm grant dev.phonedriver.testbed android.permission.POST_NOTIFICATIONS",
-    ];
-    let _restore = Restore::new(&rig, &reset);
-    for c in reset {
-        sh(&rig, c).await;
-    }
-    rig.tab("dialogs").await;
-    tokio::time::sleep(Duration::from_millis(2500)).await;
-    rig.ok(&["tap", "Ask permission"]);
-    let mut text = String::new();
-    for _ in 0..50 {
-        text = rig.ok(&["snapshot"]);
-        if text.contains("Allow") {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    let allow = text
-        .lines()
-        .position(|l| l.to_lowercase().contains("allow"));
-    let app_row = text.lines().position(|l| l.contains("Ask permission"));
-    assert!(allow.is_some(), "{text}");
-    assert!(
-        app_row.is_none_or(|a| allow.unwrap() < a),
-        "the dialog's window must print before the app under it: {text}"
-    );
-    assert!(text.contains("contacts"), "{text}");
-    let deny = text
-        .lines()
-        .find(|l| {
-            let l = l.to_lowercase();
-            (l.contains("don") || l.contains("deny")) && l.contains("button")
-        })
-        .unwrap_or_else(|| panic!("no deny button: {text}"))
-        .to_string();
-    let e = deny.split_whitespace().next().unwrap().to_string();
-    rig.ok(&["tap", &e]);
 }

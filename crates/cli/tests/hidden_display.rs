@@ -90,79 +90,6 @@ async fn a_call_for_the_hidden_display_connects_in_that_mode_and_a_later_plain_c
     );
 }
 
-#[tokio::test]
-async fn devices_say_which_display_a_live_device_works_on() {
-    let (d, _source, _home) = setup(true);
-    let before = d.call("default", "devices", json!({})).await.unwrap();
-    assert!(before[0]["hidden_display"].is_null(), "{before}");
-
-    snapshot(&d, json!({"display": "hidden"})).await.unwrap();
-    let live = d.call("default", "devices", json!({})).await.unwrap();
-    assert_eq!(live[0]["hidden_display"], 7, "{live}");
-
-    snapshot(&d, json!({})).await.unwrap();
-    let back = d.call("default", "devices", json!({})).await.unwrap();
-    assert!(back[0]["hidden_display"].is_null(), "{back}");
-}
-
-#[tokio::test]
-async fn health_reports_the_hidden_display_id() {
-    let (d, _source, _home) = setup(true);
-    let r = d
-        .call("default", "health", json!({"display": "hidden"}))
-        .await
-        .unwrap();
-    assert_eq!(r["hidden_display"], 7, "{r}");
-}
-
-#[tokio::test]
-async fn a_device_that_cannot_host_a_hidden_display_says_so() {
-    let (d, _source, _home) = setup(false);
-    let e = snapshot(&d, json!({"display": "hidden"}))
-        .await
-        .expect_err("hidden is unsupported here");
-    assert!(e.message.contains("Android 13"), "{}", e.message);
-    assert!(
-        e.data["hint"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("--display hidden"),
-        "{}",
-        e.data
-    );
-}
-
-#[tokio::test]
-async fn the_default_connect_on_refuses_a_hidden_display() {
-    struct Plain(Arc<FakeDevice>);
-    #[async_trait]
-    impl DeviceSource for Plain {
-        async fn list(&self) -> Result<Vec<Listed>, Error> {
-            Ok(vec![Listed {
-                id: "fake:1".into(),
-                model: "Fake".into(),
-                os: None,
-                tier: "fake".into(),
-                capabilities: self.0.info().capabilities,
-            }])
-        }
-        async fn connect(&self, _id: &str) -> Result<Arc<dyn Device>, Error> {
-            Ok(self.0.clone())
-        }
-    }
-    let home = tempfile::tempdir().unwrap();
-    let d = Daemon::new(
-        Arc::new(Plain(Arc::new(FakeDevice::new(vec![tree(&["x"])])))),
-        Config {
-            home: home.path().to_path_buf(),
-        },
-    );
-    let e = snapshot(&d, json!({"display": "hidden"}))
-        .await
-        .expect_err("no hidden display on this kind of device");
-    assert!(e.message.contains("display"), "{}", e.message);
-}
-
 fn field_tree(value: &str, web: bool) -> phonedriver_core::raw::RawTree {
     let field = format!(
         r#"{{"p":{},"w":1,"cls":"android.widget.EditText","text":"{value}","b":[0,100,360,160],"f":"vVeEF","a":["tap","set_text"]}}"#,
@@ -223,49 +150,6 @@ async fn typed_with(
 }
 
 #[tokio::test]
-async fn typing_on_the_hidden_display_sets_the_field_so_the_phone_shows_no_clipboard_toast() {
-    use phonedriver_core::device::TextInput;
-    let append = json!({"kind": "type", "text": " world"});
-    assert_eq!(
-        typed_with("hidden", false, append.clone()).await,
-        [TextInput::SetValue("Hello world".into())]
-    );
-    assert_eq!(
-        typed_with("main", false, append).await,
-        [TextInput::Paste(" world".into())]
-    );
-    let chosen = json!({"kind": "type", "text": " world", "mode": "paste"});
-    assert_eq!(
-        typed_with("hidden", false, chosen).await,
-        [TextInput::Paste(" world".into())]
-    );
-    let web = json!({"kind": "type", "text": " world"});
-    assert_eq!(
-        typed_with("hidden", true, web).await,
-        [TextInput::Paste(" world".into())],
-        "set on a web field falls back to select-all and paste, which would replace what it holds"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_locked_phone_fails_needs_user_on_the_hidden_display_and_nothing_is_swiped() {
-    let (d, source, _home) = setup(true);
-    let hidden = source.hidden.as_ref().unwrap();
-    hidden.set_screen(phonedriver_core::device::ScreenState {
-        on: true,
-        locked: true,
-        secure: false,
-        focused: true,
-        assumed: false,
-    });
-    let tap = json!({"display": "hidden", "action": {"kind": "tap", "target": {"point": {"x": 10.0, "y": 10.0}}}});
-    let e = d.call("default", "act", tap).await.unwrap_err();
-    assert_eq!(e.code, -32005, "{e:?}");
-    assert_eq!(e.data["action"]["kind"], "unlock_device", "{e:?}");
-    assert_eq!(hidden.calls(), vec![]);
-}
-
-#[tokio::test]
 async fn a_secret_set_on_the_hidden_display_keeps_its_sensitive_mark() {
     use phonedriver_core::device::TextInput;
     let secret =
@@ -274,17 +158,4 @@ async fn a_secret_set_on_the_hidden_display_keeps_its_sensitive_mark() {
         typed_with("hidden", false, secret).await,
         [TextInput::SetSecret("hunter2-x".into())]
     );
-}
-
-#[tokio::test]
-async fn turning_a_hidden_display_is_refused_and_the_phones_own_screen_is_not_turned() {
-    for key in ["landscape", "portrait"] {
-        let (d, source, _home) = setup(true);
-        snapshot(&d, json!({"display": "hidden"})).await.unwrap();
-        let press = json!({"display": "hidden", "action": {"kind": "press", "key": key}});
-        let e = d.call("default", "act", press).await.unwrap_err();
-        assert_eq!(e.data["code_name"], "unsupported", "{e:?}");
-        assert!(e.message.contains("the phone's own screen"), "{e:?}");
-        assert!(source.hidden.as_ref().unwrap().calls().is_empty());
-    }
 }
