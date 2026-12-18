@@ -257,6 +257,7 @@ impl Actor {
         } else if call.ends_when_its_client_goes() {
             let what = match call {
                 Call::Wait(_) => "wait",
+                Call::Assert(_) => "assert",
                 _ => "wait for the command",
             };
             tokio::select! {

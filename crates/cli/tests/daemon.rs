@@ -1105,32 +1105,45 @@ async fn a_wait_answers_with_what_changed_since_the_screen_the_agent_saw() {
 }
 
 #[tokio::test]
-async fn a_wait_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_behind_it() {
-    let (source, _fake) = FakeSource::with(vec![tree(&["One"])]);
-    let (d, home) = daemon(source);
-    let path = local_socket(home.path(), "d.sock");
-    tokio::spawn(d.clone().serve(path.clone()));
-    wait_for_socket(&path).await;
-    rpc(&path, "s", "snapshot", json!({})).await;
-    let stream = phonedriver::daemon::socket::connect(&path).await.unwrap();
-    let (read, mut write) = tokio::io::split(stream);
-    let req = json!({"jsonrpc": "2.0", "id": 1, "method": "wait", "params": {
-        "session": "s", "condition": {"appears": {"text": "Never"}}, "timeout_ms": 30000}});
-    write
-        .write_all(format!("{req}\n").as_bytes())
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    drop(write);
-    drop(read);
-    let started = std::time::Instant::now();
-    let reply = rpc(&path, "s", "snapshot", json!({})).await;
-    assert!(reply.get("result").is_some(), "{reply}");
-    assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "the next call waited {:?} behind a wait nobody was listening to",
-        started.elapsed()
-    );
+async fn a_wait_or_a_waiting_assert_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_behind_it()
+ {
+    let requests = [
+        (
+            "wait",
+            json!({"condition": {"appears": {"text": "Never"}}, "timeout_ms": 30000}),
+        ),
+        (
+            "assert",
+            json!({"that": "text", "text": "Never", "timeout_ms": 30000}),
+        ),
+    ];
+    for (method, mut params) in requests {
+        let (source, _fake) = FakeSource::with(vec![tree(&["One"])]);
+        let (d, home) = daemon(source);
+        let path = local_socket(home.path(), "d.sock");
+        tokio::spawn(d.clone().serve(path.clone()));
+        wait_for_socket(&path).await;
+        rpc(&path, "s", "snapshot", json!({})).await;
+        let stream = phonedriver::daemon::socket::connect(&path).await.unwrap();
+        let (read, mut write) = tokio::io::split(stream);
+        params["session"] = json!("s");
+        let req = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        write
+            .write_all(format!("{req}\n").as_bytes())
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drop(write);
+        drop(read);
+        let started = std::time::Instant::now();
+        let reply = rpc(&path, "s", "snapshot", json!({})).await;
+        assert!(reply.get("result").is_some(), "{reply}");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the next call waited {:?} behind a {method} nobody was listening to",
+            started.elapsed()
+        );
+    }
 }
 
 fn flutter_field_tree(value: &str, focused: bool) -> RawTree {
@@ -4720,4 +4733,90 @@ async fn a_three_character_card_code_typed_as_a_secret_is_in_no_later_reply_and_
         );
     }
     assert_eq!(files_holding(home.path(), code), Vec::<String>::new());
+}
+
+fn password_screen(in_web_view: bool) -> RawTree {
+    let parent = if in_web_view { 1 } else { 0 };
+    let page = if in_web_view {
+        r#"{"p":0,"w":1,"cls":"android.webkit.WebView","b":[0,0,360,800],"f":"vVe"},"#
+    } else {
+        ""
+    };
+    let json = format!(
+        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"nodes":[
+        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}},{page}
+        {{"p":{parent},"w":1,"cls":"android.widget.EditText","hint":"Password","b":[0,100,360,160],"f":"vVeFE","a":["tap","set_text"]}}]}}"#
+    );
+    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
+}
+
+/// The screen changed by itself after the last reply: the field the agent names is now a web page's, which can never be
+/// set, so a secret must not be typed into it.
+#[tokio::test(start_paused = true)]
+async fn a_secret_for_a_field_that_became_a_web_page_s_is_refused() {
+    let (source, fake) = FakeSource::of(
+        FakeDevice::new(vec![password_screen(false)])
+            .with_id("sim:AAAA")
+            .setting_fields(),
+    );
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    fake.set_tree(password_screen(true));
+    let e = err(
+        &d,
+        "default",
+        "act",
+        json!({"action": {"kind": "type", "text": "hunter2", "secret": true, "into": {"text": "Password"}}}),
+    )
+    .await;
+    assert_eq!(e.code, -32025, "{e:?}");
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|c| format!("{c:?}").contains("hunter2")),
+        "{:?}",
+        fake.calls()
+    );
+}
+
+/// A switch that repaints after the screen settled but inside the confirm window: the reply tells the flip, and the
+/// next call's diff does not tell it again.
+#[tokio::test(start_paused = true)]
+async fn a_switch_that_repaints_late_is_told_in_its_own_reply_and_not_in_the_next_call() {
+    let (source, fake) = FakeSource::with(vec![stateful_tree("Home", false, false)]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let later = tokio::spawn({
+        let fake = fake.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            fake.set_tree(stateful_tree("Home", true, false));
+        }
+    });
+    let r = ok(&d, "default", "act", tap_text("Alarm")).await;
+    later.await.unwrap();
+    assert!(summary(&r).starts_with("tapped"), "{r}");
+    assert!(
+        r["observation"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Alarm"),
+        "{r}"
+    );
+    assert!(r.get("nochange").is_none_or(Value::is_null), "{r}");
+    let next = ok(
+        &d,
+        "default",
+        "wait",
+        json!({"condition": {"settled": true}}),
+    )
+    .await;
+    assert!(
+        !next["observation"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Alarm"),
+        "{next}"
+    );
 }

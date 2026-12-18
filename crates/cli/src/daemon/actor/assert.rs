@@ -61,7 +61,7 @@ fn kind(that: &Assertion) -> &'static str {
     }
 }
 
-fn waits(that: &Assertion) -> bool {
+pub(super) fn waits(that: &Assertion) -> bool {
     matches!(
         that,
         Assertion::Text { .. }
@@ -226,6 +226,11 @@ impl Actor {
                 no @ Held::No { .. } => {
                     if began.elapsed() >= timeout {
                         break no;
+                    }
+                    if crate::daemon::progress::client_gone() {
+                        return Err(Error::Refused {
+                            detail: "the client went away, so the assert ended".into(),
+                        });
                     }
                     tokio::time::sleep(POLL).await;
                 }

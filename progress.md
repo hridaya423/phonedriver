@@ -11138,3 +11138,15 @@ Film 14. 19:28 UTC. Delivery complete in /Users/hridyaagrawal/Honey/phonedriver-
 2026-12-18. Test cull g6 (crates/ios), branch v025/cull-g6: 485 tests before, 143 after (114 lib, 4 axp_parity, 25 ignored live). On the mini: `cargo check --locked --tests -p phonedriver-ios` Finished, no warnings; `cargo clippy --locked -p phonedriver-ios --all-targets -- -D warnings` Finished, no warnings; `cargo test --locked -p phonedriver-ios --lib` ok. 114 passed; `--test all` ok. 4 passed; 25 ignored (live).
 
 2026-12-18. Test cull, group g7 (owner's cull, branch v025/cull-g7). Tests before and after: crates/android 343 to 98, crates/video 83 to 32, bench 10 to 0, Python 166 to 25, JavaScript 59 to 5 (663 to 162 with the two Java programs, which stay; the audit's 158 plus the four Android shell-injection guards the owner kept). Rust on win-pc: `cargo check --locked --tests -p phonedriver-android -p phonedriver-video -p phonedriver-bench` and `cargo clippy --locked ... --all-targets -- -D warnings` both ended `Finished`, no warnings. `cargo test --locked -p phonedriver-android -p phonedriver-video`: android lib 71 passed, android all 7 passed 19 ignored (live), video lib 12 passed, video all 18 passed (the Unix-only and macOS-only kept tests did not run there). MacBook: `node --test packaging/npm/test/launcher.test.js packaging/test/live-screen.test.js` pass 5 of 5; `python3 -m pytest -q packaging/sdk-py/tests` 166 passed (one table test); `python3 -m unittest discover -s action` 4 passed; ios-runner `test_server.py` 3 and `test_simio.py` 1 passed. `test_runner.py` and the live Android tests need a device and were not run.
+
+## 2026-12-18. A switch that repaints late is told in its own reply (D1319)
+
+Red on v0.2.5 (mini, `cargo test --locked -p phonedriver --test all -- a_switch_that_repaints_late`): the reply for a tap on a switch that flipped 900 ms later had `"changed":false` and empty text. Green with the fix; `daemon:: assert:: set:: aimed::` 554 passed and `cargo clippy --locked -p phonedriver --all-targets -- -D warnings` clean on the mini. Fake device only; the confirm window is a constant, not measured on an emulator.
+
+## 2026-12-18. A waiting assert ends when its client goes away (D1320)
+
+Red on v0.2.5 (mini, `--test all -- a_wait_or_a_waiting_assert`): `the next call waited 29.711833833s behind a assert nobody was listening to`. Green with the fix; the existing wait case still passes in the same test. Same wider run and clippy as D1319. Not run over MCP cancel or on a device.
+
+## 2026-12-18. type judges its field on the screen it aimed at (D1321)
+
+Red on v0.2.5 (mini, `--test all -- a_secret_for_a_field_that_became`): the call succeeded, `typed into @e1`, `via: set`: the secret went into a field that is inside a web view. Green with the fix. `verify-secrets` on the mini: `secret_property::` 5 passed, `--lib secrets` 10 passed; break B10 failed 3 of 5 and B9 failed 1 of 5 (both restored). `verify-approval-guard` not run: no file or function it lists changed (`ends_when_its_client_goes` in actor.rs is not a guard function).

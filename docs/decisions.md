@@ -12557,3 +12557,28 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 
 **Cost.** A heads-up notification that was up when a call began no longer stops a touch by points under it; the previous reply named it as over the screen. Not run on an automotive head unit.
 
+## D1319. A switch that repaints after the settle is told in its own reply (2026-12-18, amends D379)
+
+**Problem.** `Actor::confirm` waits up to `CONFIRM_WAIT` (1 s) for a tapped switch, checkbox, radio or tab to show its new state. When the state arrived in that window it returned the reply as it was: no change, `s.last` still the screen from before the repaint. The agent was told nothing changed and the flip showed up in the diff of its next call.
+
+**Choice.** A late `Some(true)` verdict read from a fresh screen builds the reply's changes with `answer` against the session's last screen, adds them to what the reply already said (or replaces it when the whole screen is new), marks the reply changed, drops the `nochange` explanation and makes the fresh screen the session's last.
+
+**Proof.** `daemon::a_switch_that_repaints_late_is_told_in_its_own_reply_and_not_in_the_next_call`: a switch that flips 900 ms after the tap. Red on `v0.2.5`: the reply's observation text was empty and `changed` false (`settle_ms` 500). Green with the change (mini, 554 passed in `daemon:: assert:: set:: aimed::`). A flip at 500 ms was already told (the settle saw it); at 2 s the reply says `not confirmed ... is still off`, as before.
+
+**Limits.** A flip that comes after the confirm window is still told by the next call. Seen on the fake device only; the window is a constant, not a timing measured on an emulator.
+
+## D1320. A waiting assert ends when its client goes away (2026-12-18, amends D1223)
+
+**Problem.** D1223 made `wait` and `shell` end on a cancel or a closed socket. A waiting `assert` (text, screen, value, net-seen) was missed: a cancelled `assert ... --timeout-ms 30000` held the device until its timeout and the next call queued behind it.
+
+**Choice.** `Call::ends_when_its_client_goes` includes an `assert` whose condition waits (`assert::waits`); the assert's poll loop also stops with `the client went away, so the assert ended` when the flag is set, so an assert inside a batch stops polling as well. An assert that reads once (perf, storage, pixels, no-text) is not cut: it ends after one read.
+
+**Proof.** `daemon::a_wait_or_a_waiting_assert_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_behind_it` (the existing wait test, now run for both calls). Red on `v0.2.5`: `the next call waited 29.711833833s behind a assert nobody was listening to`; green with the change. Not run on a device or over MCP cancel: it takes the same flag as a closed socket.
+
+## D1321. `type` judges its field on the screen it aimed at (2026-12-18, amends D70)
+
+**Problem.** The `Type` arm read three things from `s.last`, the screen the agent was last shown: whether the named field is inside a web view (twice) and the text field inside a tapped container. The target is resolved on a fresh read (`aimed_on`), so a screen that changed by itself after the last reply was judged on the old one. A field that had become a web page's was not recognised, and a secret skipped the guard that refuses to set one on a web page's field.
+
+**Choice.** Those three reads use `aimed_on` and fall back to `s.last` when no read was made (`self.aimed_on.as_ref().or(s.last.as_ref())`), as the refusal for a text-only element beside them already did.
+
+**Proof.** `daemon::a_secret_for_a_field_that_became_a_web_page_s_is_refused`: a Simulator device whose focused Password field is swapped for one inside a web view after the last reply; `type --secret` into it. Red on `v0.2.5`: the call succeeded (`typed into @e1`, via `set`), the secret reached the device. Green: refused (code -32025) and the secret is in no device call. `verify-secrets` on the mini: `secret_property::` 5 passed, `--lib secrets` 10 passed; break B10 failed 3 of 5 and B9 failed 1 of 5.
