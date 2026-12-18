@@ -11,7 +11,7 @@ phonedriver lets AI agents see and operate Android and iOS devices. The design i
 ## Rules
 
 - **Plans are the contract.** If reality disagrees with a plan (a spike result, an API that does not exist), update the plan, `docs/architecture.md`, and `docs/decisions.md` in the same commit, and say why in `progress.md`. Do not silently diverge.
-- **Test first.** Each task starts with a failing test. Device behavior is proven against the testbed apps' event logs, not against our own replies.
+- **Tests earn their place.** A test is a claim about what a caller observes. Keep it only if a plausible bug fails it and a refactor that keeps behavior does not. Add one only for: a property over a hard algorithm, a safety invariant (secrets, the approval guard, never clobbering user files), one contract per reply shape, a recorded device format, a regression in a hard path (diff, refs, settle, races, device protocol), or the only live proof of a capability. Prefer a row in an existing table over a new function. No tests of wording, constants, call counts, derives or private helpers, and no twins per platform or entry point. Device behavior is proven against the testbed apps' event logs, not against our own replies.
 - **Evidence.** After each task, append to `progress.md`: what changed, the command you ran, and the output that proved it. Look at every screenshot and rendered snapshot you claim is right.
 - **Build with blaze.** `blaze build`, `blaze test`, `blaze check`. Use `cargo` only for `add`, `update`, `fmt`, `clippy`, and what blaze does not cover.
 - **No comments** except license headers, public API docs, and external constraints the code cannot express (for example "dtuhidd drops HID events unless a media stream is active").
