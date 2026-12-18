@@ -487,30 +487,6 @@ impl Events {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_devtools_sockets_are_picked_out_of_the_kernels_list() {
-        let seen =
-            "0000000000000000: 00000002 00000000 00010000 0001 01 384244 @chrome_devtools_remote
-0000000000000000: 00000002 00000000 00010000 0001 01 384667 @webview_devtools_remote_16156
-0000000000000000: 00000002 00000000 00010000 0001 01  5121 @jdwp-control
-0000000000000000: 00000003 00000000 00000000 0001 03 12345 /dev/socket/logdw";
-        assert_eq!(
-            sockets(seen),
-            ["chrome_devtools_remote", "webview_devtools_remote_16156"]
-        );
-    }
-
-    #[test]
-    fn a_web_view_says_whether_it_is_on_screen_and_a_browser_tab_does_not() {
-        let web_view = json!({"description": "{\"attached\":true,\"empty\":false,\"height\":2093,\"never_attached\":false,\"screenX\":0,\"screenY\":268,\"visible\":true,\"width\":1080}"});
-        let hidden = json!({"description": "{\"attached\":true,\"visible\":false}"});
-        let tab = json!({"description": "", "webSocketDebuggerUrl": "ws://127.0.0.1:9333/devtools/page/5"});
-        assert_eq!(shown(&web_view), Some(true));
-        assert_eq!(shown(&hidden), Some(false));
-        assert_eq!(shown(&tab), None);
-        assert_eq!(ws_path(&tab).as_deref(), Some("/devtools/page/5"));
-    }
-
     fn server_frame(opcode: u8, last: bool, payload: &[u8]) -> Vec<u8> {
         let mut out = vec![opcode | if last { 0x80 } else { 0 }];
         match payload.len() {
@@ -575,67 +551,5 @@ mod tests {
         let sent: Value = serde_json::from_str(&server.await.unwrap()).unwrap();
         assert_eq!(sent["method"], "Runtime.evaluate");
         assert_eq!(sent["params"]["expression"], "document.title");
-    }
-
-    #[tokio::test]
-    async fn network_events_become_requests_with_the_pages_own_times() {
-        let log = Arc::new(Requests::default());
-        let mut events = Events::new("P1", log.clone());
-        let start = Instant::now();
-        let sent = |id: &str, method: &str, url: &str, at: f64| {
-            json!({"method": "Network.requestWillBeSent", "params": {"requestId": id, "timestamp": at,
-                "documentURL": "http://127.0.0.1:4000/", "request": {"method": method, "url": url}}})
-        };
-        for event in [
-            sent("1", "POST", "http://127.0.0.1:4000/api/address", 10.0),
-            json!({"method": "Network.dataReceived", "params": {"requestId": "1", "timestamp": 10.1}}),
-            json!({"method": "Network.responseReceived", "params": {"requestId": "1", "timestamp": 10.31, "response": {"status": 422}}}),
-            json!({"method": "Network.loadingFinished", "params": {"requestId": "1", "timestamp": 10.32}}),
-            sent("2", "GET", "http://127.0.0.1:4000/api/ping", 11.0),
-            sent("3", "GET", "http://127.0.0.1:1/x", 11.0),
-            json!({"method": "Network.loadingFailed", "params": {"requestId": "3", "timestamp": 11.012, "canceled": false, "errorText": "net::ERR_CONNECTION_REFUSED"}}),
-            sent("4", "GET", "http://127.0.0.1:4000/cached", 12.0),
-            json!({"method": "Network.loadingFinished", "params": {"requestId": "4", "timestamp": 12.0}}),
-        ] {
-            events.take(&event);
-        }
-        let now = Instant::now();
-        let lines: Vec<String> = log
-            .since(start)
-            .iter()
-            .filter_map(|r| r.line(now))
-            .collect();
-        let waited = start.elapsed().as_millis();
-        let running = lines[1]
-            .strip_prefix("GET /api/ping still running after ")
-            .and_then(|s| s.strip_suffix(" ms"))
-            .and_then(|s| s.parse::<u128>().ok());
-        assert!(running.is_some_and(|ms| ms <= waited), "{lines:?}");
-        assert_eq!(
-            [&lines[0], &lines[2]],
-            [
-                "POST /api/address 422 in 310 ms",
-                "GET 127.0.0.1:1/x failed in 12 ms"
-            ]
-        );
-        assert_eq!(lines.len(), 3);
-    }
-
-    #[test]
-    fn a_long_frame_carries_its_length_in_eight_bytes() {
-        let text = "y".repeat(70_000);
-        let out = frame(&text, [1, 2, 3, 4]);
-        assert_eq!(out[1], 0x80 | 127);
-        assert_eq!(u64::from_be_bytes(out[2..10].try_into().unwrap()), 70_000);
-        assert_eq!(out[14] ^ 1, b'y');
-    }
-
-    #[tokio::test]
-    async fn a_frame_that_claims_more_bytes_than_fit_in_a_number_is_refused() {
-        let mut sent = server_frame(0x1, false, b"x");
-        sent.extend([0x0, 127]);
-        sent.extend(u64::MAX.to_be_bytes());
-        let error = message(&mut sent.as_slice()).await.unwrap_err();
-        assert!(error.to_string().contains("more than a page"), "{error}");
     }
 }

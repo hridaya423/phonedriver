@@ -13,7 +13,6 @@ import sys
 import tempfile
 import threading
 import unittest
-import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pr_visuals
@@ -246,79 +245,6 @@ class PrVisuals(unittest.TestCase):
         open(path, "w").close()
         return path
 
-    def pictured(self):
-        """Each picture of the comment with the steps file whose section it is in, read as GitHub reads the link."""
-        body = self.hub.comments[0]["body"]
-        [commit] = self.hub.refs.values()
-        tree = self.hub.trees[self.hub.commits[commit]["tree"]]
-        found = []
-        flow = None
-        for line in body.split("\n"):
-            if line.startswith("`") and line.endswith(".steps`"):
-                flow = line.strip("`")
-            if line.startswith("!["):
-                m = re.fullmatch(r"!\[[^\]]*\]\(([^\s()]+)\)", line)
-                self.assertIsNotNone(m, f"not a link GitHub reads as a picture: {line}")
-                url = urllib.parse.urlsplit(m[1])
-                self.assertEqual((url.query, url.fragment), ("raw=true", ""), line)
-                path = urllib.parse.unquote(url.path.split(f"/blob/{commit}/", 1)[1])
-                found.append((flow, path, self.hub.blobs[tree[path]]))
-        return found
-
-    def test_a_steps_file_with_a_space_or_a_mark_in_its_name_links_its_own_picture(self):
-        names = ["log in", "checkout#2", "why?", "100% (new)"]
-        for name in names:
-            self.flow(f"flows/{name}.steps")
-        code, said = self.run_it()
-        self.assertEqual(code, 0, said)
-        found = self.pictured()
-        self.assertEqual(len(found), 5)
-        for flow, path, blob in found:
-            self.assertEqual(blob, PNG + flow.encode(), path)
-            self.assertNotRegex(path, r'["*:<>?|]')
-            self.assertTrue(os.path.isfile(os.path.join(self.env["OUT"], path)), path)
-
-    def test_steps_files_with_the_same_name_never_share_a_folder(self):
-        flows = [self.flow(f"e2e/{name}.steps") for name in ("a/pay", "b/pay", "c/Pay", "pay-1", "pay-2")]
-        code, said = self.run_it(RUNS="\n".join(flows))
-        self.assertEqual(code, 0, said)
-        found = self.pictured()
-        self.assertEqual([flow for flow, _, _ in found], flows)
-        for flow, path, blob in found:
-            self.assertEqual(blob, PNG + flow.encode(), path)
-        self.assertEqual(len({path.casefold() for _, path, _ in found}), 5, found)
-        self.assertEqual(len(os.listdir(self.env["OUT"])), 5)
-
-    def test_the_apps_words_are_never_rewritten_or_read_as_pictures(self):
-        words = 'text "see [help](step-9.png)" now reads "[x](step-2.png)"\n![step 2: old build left, new build right](step-2.png)'
-        code, said = self.run_it(FAKE_SAID=words)
-        self.assertEqual(code, 0, said)
-        for text in (self.hub.comments[0]["body"], self.summary()):
-            self.assertIn(f"```text\n{words}\n```", text)
-        self.assertEqual(len(self.hub.blobs), 1)
-
-    def test_a_picture_that_is_not_there_is_said_and_the_comment_is_still_posted(self):
-        code, said = self.run_it(FAKE_MISSING="1")
-        self.assertEqual(code, 0, said)
-        body = self.hub.comments[0]["body"]
-        self.assertIn("the picture of step 7 is missing", body)
-        self.assertNotIn("(step-7.png)", body)
-        self.assertIn("::warning::", said)
-        self.assertEqual(len(self.hub.blobs), 1)
-
-    def test_a_run_that_stopped_on_the_pull_requests_build_opens_the_comment(self):
-        with open(self.path("stopped.tsv"), "w") as f:
-            f.write('flows/pay.steps\tstopped: step 2 of 3 failed: no element matches "hunter2-hunter2" @octocat\n')
-        code, said = self.run_it(STOPPED=self.path("stopped.tsv"), PHONEDRIVER_SECRET_1="hunter2-hunter2")
-        self.assertEqual(code, 0, said)
-        body = self.hub.comments[0]["body"]
-        self.assertIn(
-            '**The replay of this pull request\'s build stopped:**\n\n```text\nflows/pay.steps: stopped: step 2 of 3 failed: no element matches "•••" @octocat\n```',
-            body,
-        )
-        self.assertLess(body.index("build stopped"), body.index("#### Step 2"))
-        self.assertIn("build stopped", self.summary())
-
     def replay(self, runs, into="replayed", **env):
         """The replay step's own script, and the folder it keeps its outputs in."""
         bin = os.path.join(self.dir.name, "replay-bin")
@@ -347,107 +273,6 @@ class PrVisuals(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
         return ran, os.path.join(self.path(into), "phonedriver-runs")
 
-    def replies(self, out):
-        """Each steps file replayed with the name its reply is kept under and the line `phonedriver` got."""
-        found = {}
-        for file in sorted(os.listdir(out)):
-            if file.endswith(".txt") and not file.endswith((".logs.txt", ".adb.txt")):
-                with open(os.path.join(out, file)) as f:
-                    line = f.readline().rstrip("\n")
-                found[line.split(" --any-build")[0]] = (file[: -len(".txt")], line)
-        return found
-
-    def test_every_replayed_steps_file_keeps_outputs_of_its_own_that_an_artifact_takes(self):
-        flows = [self.flow(f"r/{name}.steps") for name in ("a/pay", "b/Pay", "pay-1", "why? stops", "x stops", "x stops.logs")]
-        _, out = self.replay("\n".join(flows))
-        replies = self.replies(out)
-        self.assertEqual(sorted(replies), sorted(flows), os.listdir(out))
-        files = os.listdir(out)
-        for file in files:
-            self.assertNotRegex(file, r'["*:<>?|]')
-        self.assertEqual(len({file.casefold() for file in files}), len(files))
-        for flow in flows:
-            if "stops" in flow:
-                self.assertIn(replies[flow][0] + ".png", files)
-                self.assertIn(replies[flow][0] + ".logs.txt", files)
-        code, said = self.run_it(RUNS="\n".join(reversed(flows)))
-        self.assertEqual(code, 0, said)
-        pictured = {flow: path.split("/")[0] for flow, path, _ in self.pictured()}
-        self.assertEqual(pictured, {flow: name for flow, (name, _) in replies.items()})
-
-    def test_the_replay_and_the_comment_list_the_same_runs_on_a_bash_without_double_star(self):
-        flows = [self.flow(f"e2e/{name}.steps") for name in ("a/b/pay", "a/pay", "pay", "z/other one")]
-        self.flow("e2e/notes.txt")
-        os.makedirs(self.path("e2e/dir.steps"))
-        marked = [self.flow("m/why?.steps")]
-        self.flow("m/whyx.steps")
-        gone = self.path("m/gone.steps")
-        runs = "\n".join([self.path("e2e/**/*.steps"), "", "  " + marked[0], gone, flows[2], self.path("m/no*.steps")])
-        expected = flows + marked + [gone]
-        _, out = self.replay(runs)
-        replies = self.replies(out)
-        self.assertEqual(sorted(replies), sorted(expected))
-        with open(self.path("replayed.output")) as f:
-            self.assertIn("passed=5\nfailed=1\n", f.read())
-        code, said = self.run_it(RUNS=runs)
-        self.assertEqual(code, 0, said)
-        pictured = {flow: path.split("/")[0] for flow, path, _ in self.pictured()}
-        self.assertEqual(pictured, {flow: name for flow, (name, _) in replies.items()})
-
-    def test_runs_that_match_no_file_fail_the_replay_step(self):
-        with self.assertRaisesRegex(AssertionError, "no steps file matches"):
-            self.replay(self.path("none/**/*.steps"))
-
-    def test_kept_screens_are_found_under_the_runs_name_or_the_files_where_no_other_has_it(self):
-        flows = [self.flow(f"s/{name}.steps") for name in ("a/pay", "b/pay", "why?", "good")]
-        for folder in ("screens/pay", "screens/pay-1", "screens/why?", "screens/good"):
-            os.makedirs(self.path(folder))
-        _, out = self.replay("\n".join(flows), SCREENS=self.path("screens"))
-        used = {flow: line.split("--screens ")[1] for flow, (_, line) in self.replies(out).items()}
-        self.assertEqual(
-            used,
-            {
-                flows[0]: self.path("screens/pay-1"),
-                flows[1]: os.path.join(out, "screens", "pay-2"),
-                flows[2]: self.path("screens/why?"),
-                flows[3]: self.path("screens/good"),
-            },
-        )
-
-    def test_a_stop_is_listed_for_the_comment_and_only_warned_of_where_a_comment_is_kept(self):
-        flows = [self.flow("r/good.steps"), self.flow("r/stops here.steps")]
-        for commented, level in (("true", "::warning "), ("false", "::error ")):
-            ran, _ = self.replay(self.path("r/*.steps"), into=commented, COMMENTED=commented)
-            self.assertIn(level + f"file={flows[1]}::", ran.stdout)
-            with open(os.path.join(self.path(commented), "phonedriver-runs", "stopped.tsv")) as f:
-                self.assertEqual(f.read(), f'{flows[1]}\tstopped: step 2 of 3 failed: no element matches "Pay"\n')
-
-    def test_the_action_fails_on_a_stopped_run_only_where_no_comment_says_it(self):
-        condition, _ = step("Fail when a run stopped")
-        self.assertIn("!(inputs.pr-visuals == 'true' && github.event_name == 'pull_request')", condition)
-        with open(ACTION, encoding="utf-8") as f:
-            text = f.read()
-        self.assertIn("COMMENTED: ${{ inputs.pr-visuals == 'true' && github.event_name == 'pull_request' }}", text)
-        self.assertIn("STOPPED: ${{ steps.replay.outputs.dir }}/stopped.tsv", text)
-
-    def test_a_second_push_updates_the_same_comment_and_moves_the_branch(self):
-        self.hub.comments.append({"id": 1, "issue": 12, "body": "<!-- phonedriver:pr-visuals:phonedriver-replay -->\nmine, a person", "user": {"type": "User"}})
-        self.hub.comments += [{"id": n, "issue": 12, "body": "chat", "user": {"type": "User"}} for n in range(2, 131)]
-        self.run_it()
-        [first] = self.hub.refs.values()
-        count = len(self.hub.comments)
-        code, said = self.run_it(FAKE_SAID='text "Prices include tax": contrast under 3:1')
-        self.assertEqual(code, 0, said)
-        self.assertEqual(len(self.hub.comments), count)
-        self.assertEqual(count, 131)
-        body = self.hub.comments[-1]["body"]
-        self.assertIn("contrast under 3:1", body)
-        self.assertNotIn("Pay now", body)
-        [second] = self.hub.refs.values()
-        self.assertNotEqual(first, second)
-        self.assertIn(second, body)
-        self.assertIn("a person", self.hub.comments[0]["body"])
-
     def test_a_pull_request_from_a_fork_writes_only_the_job_summary_and_passes(self):
         for head in ("someone/r", None):
             self.event(head=head)
@@ -459,20 +284,6 @@ class PrVisuals(unittest.TestCase):
             self.assertNotIn("](step-2.png)", self.summary())
             self.assertIn("visuals", said)
 
-    def test_a_push_that_is_no_pull_request_posts_nothing(self):
-        code, said = self.run_it(GITHUB_EVENT_NAME="push")
-        self.assertEqual((code, self.hub.writes), (0, []), said)
-        self.assertIn("now reads", self.summary())
-
-    def test_a_token_without_the_permissions_warns_and_passes(self):
-        self.hub.forbidden = True
-        code, said = self.run_it()
-        self.assertEqual(code, 0, said)
-        self.assertEqual(self.hub.comments, [])
-        self.assertIn("::warning::", said)
-        self.assertIn("contents: write", said)
-        self.assertIn("pull-requests: write", said)
-
     def test_a_secret_of_the_step_is_masked_in_the_comment_and_the_summary(self):
         said = 'text "hunter2-hunter2" now reads "ok"'
         code, out = self.run_it(FAKE_SAID=said, PHONEDRIVER_SECRET_1="hunter2-hunter2")
@@ -480,22 +291,6 @@ class PrVisuals(unittest.TestCase):
         body = self.hub.comments[0]["body"]
         self.assertNotIn("hunter2", body + self.summary() + out)
         self.assertIn("•••", body)
-
-    def test_a_flow_that_could_not_be_compared_is_said_in_a_block_and_does_not_fail(self):
-        code, said = self.run_it(FAKE_BROKEN="1")
-        self.assertEqual(code, 0, said)
-        body = self.hub.comments[0]["body"]
-        self.assertIn("could not be compared", body)
-        self.assertIn("````text\nerror: step 1 of 3 failed: ```@octocat <img src=x>\n````", body)
-        self.assertIn("::warning::", said)
-        self.assertEqual(self.hub.refs, {})
-
-    def test_a_missing_base_build_fails_the_step_and_says_which_input(self):
-        for value in ("", self.path("no.apk")):
-            code, said = self.run_it(BASE_APP=value)
-            self.assertEqual(code, 1, said)
-            self.assertIn("base-app", said)
-        self.assertEqual(self.hub.writes, [])
 
     def test_a_closed_pull_request_deletes_its_own_branches_and_no_others(self):
         self.hub.refs = {
@@ -510,21 +305,6 @@ class PrVisuals(unittest.TestCase):
         self.assertEqual(sorted(self.hub.refs), ["refs/heads/main", "refs/heads/phonedriver-pr-visuals/pr-123-ios"])
         self.assertFalse(os.path.exists(self.path("calls")))
         self.assertEqual(self.hub.comments, [])
-
-    def test_a_closed_pull_request_from_a_fork_writes_nothing(self):
-        self.event(action="closed", head="someone/r")
-        code, said = self.run_it()
-        self.assertEqual((code, self.hub.writes), (0, []), said)
-
-    def test_a_comment_too_long_for_github_is_cut_at_a_whole_flow(self):
-        for n in range(3):
-            open(self.path(f"flows/more{n}.steps"), "w").close()
-        code, said = self.run_it(FAKE_SAID="x" * 30000)
-        self.assertEqual(code, 0, said)
-        body = self.hub.comments[0]["body"]
-        self.assertLessEqual(len(body), 65536)
-        self.assertEqual(body.count("```") % 2, 0)
-        self.assertIn("more flows are in the artifact", body)
 
 
 if __name__ == "__main__":

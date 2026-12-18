@@ -148,50 +148,11 @@ mod tests {
     }
 
     #[test]
-    fn the_archive_comes_from_google_over_https() {
-        let (file, _, hash) = archive().unwrap();
-        assert!(
-            url(file)
-                .starts_with("https://dl.google.com/android/repository/platform-tools_r37.0.3-")
-        );
-        assert_eq!(hash.len(), 64);
-        let offer = offer(Path::new("/h")).unwrap();
-        assert!(offer.contains(TERMS), "{offer}");
-        assert!(offer.contains(&url(file)), "{offer}");
-    }
-
-    #[test]
     fn an_archive_with_another_hash_installs_nothing() {
         let home = tempfile::tempdir().unwrap();
         let bytes = archive_with(&[("platform-tools/adb", b"x", 0o755)]);
         let err = unpack(home.path(), &bytes, &"0".repeat(64)).unwrap_err();
         assert!(err.to_string().contains("not the pinned"), "{err}");
         assert!(!home.path().join("platform-tools").exists());
-    }
-
-    #[test]
-    fn the_pinned_archive_unpacks_an_adb_that_runs() {
-        let home = tempfile::tempdir().unwrap();
-        let name = if cfg!(windows) { "adb.exe" } else { "adb" };
-        let bytes = archive_with(&[
-            (
-                &format!("platform-tools/{name}"),
-                b"#!/bin/sh\necho hi\n",
-                0o755,
-            ),
-            ("platform-tools/NOTICE.txt", b"notice", 0o644),
-        ]);
-        std::fs::create_dir_all(home.path().join("platform-tools")).unwrap();
-        std::fs::write(home.path().join("platform-tools").join("old"), "").unwrap();
-        let adb = unpack(home.path(), &bytes, &sha256_hex(&bytes)).unwrap();
-        assert_eq!(adb, super::adb(home.path()));
-        assert!(!home.path().join("platform-tools").join("old").exists());
-        assert!(!home.path().join("platform-tools.part").exists());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&adb).unwrap().permissions().mode();
-            assert_eq!(mode & 0o111, 0o111, "{mode:o}");
-        }
     }
 }

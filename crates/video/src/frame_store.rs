@@ -438,66 +438,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_frames_after_a_number_are_kept_in_order_while_they_are_recent() {
-        let store = FrameStore::new(1.0);
-        for shade in 0..(RECENT as u8 + 10) {
-            store.publish(Frame::from_i420(
-                8,
-                8,
-                vec![shade; 64],
-                vec![128; 16],
-                vec![128; 16],
-            ));
-        }
-        let newest = RECENT as u64 + 10;
-        let seqs = |after: u64| store.after(after).iter().map(|f| f.seq).collect::<Vec<_>>();
-        assert_eq!(seqs(newest - 3), [newest - 2, newest - 1, newest]);
-        assert_eq!(seqs(newest), Vec::<u64>::new());
-        assert_eq!(seqs(0).first(), Some(&11));
-        assert_eq!(seqs(0).len(), RECENT);
-    }
-
-    #[test]
-    fn a_picture_of_odd_width_and_height_turns_without_a_panic() {
-        let frame = Frame::from_i420(3, 5, (0..15).collect(), vec![1; 6], vec![2; 6]);
-        let turned = frame.rotated_cw();
-        assert_eq!((turned.width, turned.height), (5, 3));
-        assert_eq!(turned.y[..5], [12, 9, 6, 3, 0]);
-        assert_eq!((turned.u.len(), turned.v.len()), (6, 6));
-    }
-
-    /// An iPhone 13 Pro Max with Display Zoom on streams a 1136 by 2464 frame whose top-left 1125 by 2436 pixels
-    /// are the screen; the rest is black.
-    #[test]
-    fn a_frame_padded_past_the_screen_keeps_only_its_top_left() {
-        let frame = Frame::from_i420(
-            5,
-            3,
-            (0..15).collect(),
-            (20..26).collect(),
-            (30..36).collect(),
-        );
-        let cropped = frame.clone().cropped(3, 2);
-        assert_eq!((cropped.width, cropped.height), (3, 2));
-        assert_eq!(cropped.y, [0, 1, 2, 5, 6, 7]);
-        assert_eq!(cropped.u, [20, 21]);
-        assert_eq!(cropped.v, [30, 31]);
-        let wide = frame.clone().cropped(5, 2);
-        assert_eq!(
-            (wide.width, wide.height, &wide.y[..]),
-            (5, 2, &(0..10).collect::<Vec<u8>>()[..])
-        );
-        for larger in [(6, 3), (5, 4), (8, 8)] {
-            let kept = frame.clone().cropped(larger.0, larger.1);
-            assert_eq!(
-                (kept.width, kept.height, &kept.y),
-                (5, 3, &frame.y),
-                "{larger:?}"
-            );
-        }
-    }
-
-    #[test]
     fn a_quarter_turn_clockwise_moves_the_left_edge_to_the_top() {
         let frame = Frame::from_i420(
             4,

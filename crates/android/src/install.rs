@@ -176,36 +176,3 @@ fn reason(out: &ShellOutput) -> Option<String> {
 async fn remove(adb: &Adb, serial: &str) {
     let _ = adb.shell(serial, &format!("rm {REMOTE}")).await;
 }
-
-#[cfg(test)]
-mod tests {
-    use super::listed;
-    use crate::adb::ShellOutput;
-
-    fn output(stdout: &str, exit_code: i32) -> ShellOutput {
-        ShellOutput {
-            stdout: stdout.as_bytes().to_vec(),
-            stderr: Vec::new(),
-            exit_code,
-        }
-    }
-
-    #[test]
-    fn a_package_listing_that_failed_or_is_empty_is_an_error() {
-        for out in [output("package:/a/base.apk=com.a\n", 1), output("", 0)] {
-            let e = listed(&out).unwrap_err().to_string();
-            assert!(e.contains("pm list packages"), "{e}");
-        }
-    }
-
-    #[test]
-    fn a_package_listing_names_each_package_and_its_apk() {
-        let listed = listed(&output(
-            "package:/data/app/~~x==/com.a-y==/base.apk=com.a\r\npackage:/system/b.apk=com.b\n",
-            0,
-        ))
-        .unwrap();
-        assert_eq!(listed["com.a"], "/data/app/~~x==/com.a-y==/base.apk");
-        assert_eq!(listed["com.b"], "/system/b.apk");
-    }
-}

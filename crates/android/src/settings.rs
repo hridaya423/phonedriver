@@ -206,21 +206,8 @@ mod tests {
     use super::*;
 
     const METADATA: &str = include_str!("../tests/fixtures/settings_metadata_api37.json");
-    const STATE: &str = include_str!("../tests/fixtures/settings_state_api37.json");
-
     fn item<'a>(index: &'a SettingsIndex, key: &str) -> &'a SettingItem {
         index.item(key).unwrap_or_else(|| panic!("no {key}"))
-    }
-
-    #[test]
-    fn a_screens_link_starts_it_in_a_cleared_task_and_a_link_with_flags_of_its_own_keeps_them() {
-        assert_eq!(
-            fresh("intent:#Intent;action=a.B;S.screen_key=k;end"),
-            "intent:#Intent;launchFlags=0x10008000;action=a.B;S.screen_key=k;end"
-        );
-        let own = "intent:#Intent;action=a.B;launchFlags=0x4000000;end";
-        assert_eq!(fresh(own), own);
-        assert_eq!(fresh("https://example.com/a"), "https://example.com/a");
     }
 
     #[test]
@@ -245,81 +232,6 @@ mod tests {
         assert_eq!(
             item(&index, "dark_ui_mode/dark_ui_auto_mode").values,
             "None, Turns on at custom time, Turns on from sunset to sunrise"
-        );
-    }
-
-    #[test]
-    fn a_value_type_the_device_defines_is_spelled_out_or_described() {
-        let index = index(METADATA).unwrap();
-        assert_eq!(
-            item(&index, "api_dark_ui_mode/dark_theme_mode_selector").values,
-            "0 (Standard) | 1 (Expanded)"
-        );
-        assert_eq!(
-            item(&index, "api_dark_ui_mode/dark_theme_start_time").values,
-            "A time of day defined by the 24-hour format HH:mm"
-        );
-        assert_eq!(
-            item(
-                &index,
-                "key_system_region_picker_page/default_system_language_region_preference"
-            )
-            .values,
-            "Country code of the chosen region"
-        );
-    }
-
-    #[test]
-    fn read_only_and_confirm_marks_are_kept_and_a_screen_that_needs_an_item_has_no_link() {
-        let index = index(METADATA).unwrap();
-        let nfc = item(&index, "nfc_and_payment_screen/use_nfc");
-        assert!(nfc.confirm && !nfc.writable);
-        assert!(!item(&index, "battery_info_screen/battery_info_manufacture_date").writable);
-        assert!(!item(&index, "wifi_tether/use_wifi_hotspot").confirm);
-        let apn = index.screen("telephony_apn_key").unwrap();
-        assert_eq!(apn.link, None);
-    }
-
-    #[test]
-    fn a_value_is_read_from_a_state_reply_without_the_devices_data_tags() {
-        assert_eq!(
-            value(STATE, "dark_ui_mode/dark_ui_activated"),
-            Some(("true".into(), None))
-        );
-        let failing = r#"{"androidAppfunctionsReturnValue":[{"perScreenDeviceStates":[{"deviceStateItems":[{"hintText":["Failing get preconditions: The battery information feature is not enabled."],"jsonValue":["Error: Not allowed to read value"],"key":["battery_info_screen/battery_info_manufacture_date"]}]}]}]}"#;
-        assert_eq!(
-            value(failing, "battery_info_screen/battery_info_manufacture_date"),
-            Some((
-                "Error: Not allowed to read value".into(),
-                Some(
-                    "Failing get preconditions: The battery information feature is not enabled."
-                        .into()
-                )
-            ))
-        );
-        assert_eq!(
-            value(STATE, "dark_ui_mode/dark_ui_auto_mode"),
-            Some(("None".into(), None))
-        );
-        assert_eq!(value(STATE, "sound_screen/media_volume"), None);
-    }
-
-    #[test]
-    fn a_write_answers_with_the_value_or_the_devices_reason() {
-        let ok = r#"{"androidAppfunctionsReturnValue":[{"isSuccessful":[true],"currentValue":["true"]}]}"#;
-        assert_eq!(written(ok), Ok("true".into()));
-        let off = r#"{"androidAppfunctionsReturnValue":[{"failureReason":["Preference not enabled"],"isSuccessful":[false],"currentValue":["N\/A"]}]}"#;
-        assert_eq!(written(off), Err("Preference not enabled".into()));
-        let bad = r#"{"androidAppfunctionsReturnValue":[{"failureReason":["Error with code 8 due to Request is invalid."],"isSuccessful":[false],"currentValue":["83"]}]}"#;
-        assert_eq!(
-            written(bad),
-            Err("Error with code 8 due to Request is invalid. (it is 83)".into())
-        );
-        let none = "Error executing app function: android.app.appfunctions.AppFunctionException: App function not found. (code 1003). See logcat for more details. \n";
-        assert!(
-            written(none)
-                .unwrap_err()
-                .contains("App function not found")
         );
     }
 

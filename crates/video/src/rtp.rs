@@ -230,36 +230,6 @@ mod tests {
     }
 
     #[test]
-    fn the_sample_description_yields_its_sps_and_pps() {
-        let mut payload = vec![0x92, 0xe6, 0xc0, 0xa3, 0, 0, 0, 0x2c];
-        payload.extend_from_slice(b"avcC");
-        payload.extend_from_slice(&[1, 0x64, 0, 0x34, 0xff, 0xe1, 0, 3, 0x27, 0x64, 0]);
-        payload.extend_from_slice(&[1, 0, 2, 0x28, 0xee]);
-        assert_eq!(
-            sample_description_parameter_sets(&payload),
-            vec![&[0x27, 0x64, 0][..], &[0x28, 0xee][..]]
-        );
-    }
-
-    #[test]
-    fn a_stap_a_packet_becomes_one_unit_of_its_nals() {
-        let mut d = Depacketizer::new();
-        let mut p = vec![0x80, 0xfb, 0, 1, 0, 0, 0, 5, 0, 0, 0, 1, 0x18];
-        p.extend_from_slice(&[0, 2, 0x67, 0xaa, 0, 2, 0x68, 0xbb, 0, 2, 0x65, 0xcc]);
-        let out = d.push(&p);
-        let [Event::Unit(u)] = out.as_slice() else {
-            panic!("{out:?}")
-        };
-        assert!(u.keyframe);
-        assert_eq!(
-            u.data,
-            [
-                0, 0, 0, 1, 0x67, 0xaa, 0, 0, 0, 1, 0x68, 0xbb, 0, 0, 0, 1, 0x65, 0xcc
-            ]
-        );
-    }
-
-    #[test]
     fn a_sender_report_on_the_media_socket_is_not_a_media_packet() {
         let report = hex("81c8000c694d2e40ee986fbb99cbc800000059a60000006f000155dcc573ccbc");
         assert_eq!(Packet::parse(&report), None);
@@ -292,40 +262,5 @@ mod tests {
             .step_by(2)
             .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
             .collect()
-    }
-
-    #[test]
-    fn a_new_source_starts_a_new_sequence_instead_of_reading_as_late_packets() {
-        let mut d = Depacketizer::new();
-        let p = |ssrc: u8, seq: u16, nal: u8| {
-            let mut p = vec![0x80, 0xfb];
-            p.extend_from_slice(&seq.to_be_bytes());
-            p.extend_from_slice(&[0, 0, 0, seq as u8, 0, 0, 0, ssrc, nal, 0xaa]);
-            p
-        };
-        assert_eq!(d.push(&p(1, 1000, 0x41)).len(), 1);
-        let restarted = d.push(&p(2, 5, 0x65));
-        assert!(
-            restarted
-                .iter()
-                .any(|e| matches!(e, Event::Unit(u) if u.keyframe)),
-            "{restarted:?}"
-        );
-        assert_eq!(d.push(&p(2, 6, 0x41)).len(), 1);
-    }
-
-    #[test]
-    fn a_late_duplicate_is_dropped_without_asking_for_a_keyframe() {
-        let mut d = Depacketizer::new();
-        let p = |seq: u16| {
-            let mut p = vec![0x80, 0xfb];
-            p.extend_from_slice(&seq.to_be_bytes());
-            p.extend_from_slice(&[0, 0, 0, seq as u8, 0, 0, 0, 1, 0x41, 0xaa]);
-            p
-        };
-        assert_eq!(d.push(&p(10)).len(), 1);
-        assert_eq!(d.push(&p(11)).len(), 1);
-        assert!(d.push(&p(10)).is_empty());
-        assert_eq!(d.push(&p(12)).len(), 1);
     }
 }

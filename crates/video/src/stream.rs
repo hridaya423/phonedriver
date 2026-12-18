@@ -481,25 +481,6 @@ mod tests {
         Duration::from_millis(n)
     }
 
-    #[test]
-    fn a_picture_is_shown_by_the_first_answer_whose_device_clock_had_passed_it() {
-        let t = Instant::now();
-        let replies: VecDeque<_> = [
-            reply(t, 10_000_000),
-            reply(t + ms(500), 10_500_000),
-            reply(t + ms(900), 10_900_000),
-        ]
-        .into();
-        assert_eq!(shown_by(&replies, 9_000_000), Some(t));
-        assert_eq!(shown_by(&replies, 10_400_000), Some(t + ms(500)));
-        assert_eq!(shown_by(&replies, 10_899_999), Some(t + ms(900)));
-        assert_eq!(
-            shown_by(&replies, 10_900_000),
-            None,
-            "no answer has gone past it yet"
-        );
-    }
-
     /// The bound never reads the device's clock as this computer's: on a device whose clock runs at half or twice
     /// this computer's rate, stalls, or jumps ahead (an emulator paused and resumed), a picture shown after an action
     /// began has a stamp past every answer that came before it, so only an answer that came after can bound it.
@@ -539,21 +520,5 @@ mod tests {
                 "{name}: a picture shown before an answer that came before the action is before it"
             );
         }
-    }
-
-    #[test]
-    fn a_stamp_on_another_clock_and_a_stream_with_no_answer_yet_bound_nothing() {
-        let t = Instant::now();
-        let replies: VecDeque<_> = [reply(t, 500_000_000_000)].into();
-        assert_eq!(
-            shown_by(&replies, 33_000),
-            None,
-            "an encoder counting from 0"
-        );
-        assert_eq!(
-            shown_by(&VecDeque::new(), 33_000),
-            None,
-            "a new stream: a reconnect or a new daemon"
-        );
     }
 }

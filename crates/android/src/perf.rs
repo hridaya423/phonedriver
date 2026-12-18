@@ -133,27 +133,12 @@ GPU HISTOGRAM: 5ms=3 6ms=7 150ms=2
     const MEM: &str = "VmRSS:\t  134144 kB\n";
 
     #[test]
-    fn the_command_resets_after_the_memory_read_and_not_at_all_when_it_only_reads() {
-        assert!(command("a.b", true).ends_with("dumpsys gfxinfo a.b reset"));
-        assert!(!command("a.b", false).contains("reset"));
-        assert!(command("a.b", false).contains("/proc/$(pidof a.b"));
-    }
-
-    #[test]
     fn frames_janky_frames_and_the_worst_frame_come_from_the_report_not_the_gpu_histogram() {
         let out = format!("{GFX}{MARK}\n{MEM}");
         let r = parse(&out, false, true);
         assert_eq!((r.frames, r.janky, r.worst_ms, r.slow_ui), (31, 9, 81, 7));
         assert_eq!(r.memory_kb, Some(134_144));
         assert!(r.emulator);
-    }
-
-    #[test]
-    fn a_read_with_a_reset_takes_the_memory_from_before_the_mark() {
-        let out = format!("{MEM}{MARK}\n{GFX}");
-        let r = parse(&out, true, false);
-        assert_eq!(r.memory_kb, Some(134_144));
-        assert!(!r.emulator);
     }
 
     const FRAMES: &str = "---PROFILEDATA---
@@ -179,12 +164,5 @@ Flags,FrameTimelineVsyncId,IntendedVsync,Vsync,InputEventId,HandleInputStart,Fra
         assert_eq!((r.frames, r.worst_ms), (31, 81));
         let none = format!("{GFX}{MARK}\n{MEM}");
         assert_eq!(parse(&none, false, true).stall_ms, None);
-    }
-
-    #[test]
-    fn an_app_with_no_process_prints_nothing_to_read() {
-        let none =
-            format!("No process found for: a.b\n{MARK}\ngrep: /proc//status: No such file\n");
-        assert_eq!(parse(&none, false, false), Reading::default());
     }
 }

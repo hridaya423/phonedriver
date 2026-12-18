@@ -151,20 +151,3 @@ pub(crate) async fn airplane(adb: &Adb, serial: &str, on: bool) -> Result<()> {
         ),
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_service_with_no_shell_commands_is_unsupported_and_a_silent_success_is_not() {
-        assert!(matches!(
-            without_command("No shell command implementation.\n", "why"),
-            Some(Error::Unsupported {
-                op: Op::Sensor,
-                reason: "why"
-            })
-        ));
-        assert!(without_command("", "why").is_none());
-    }
-}

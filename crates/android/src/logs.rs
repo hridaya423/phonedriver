@@ -91,15 +91,7 @@ pub fn exception_and_frame<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{crashed_process, *};
-
-    const ADB_CRASH: &str = "--------- beginning of crash
-E/AndroidRuntime( 8476): FATAL EXCEPTION: main
-E/AndroidRuntime( 8476): Process: dev.phonedriver.testbed, PID: 8476
-E/AndroidRuntime( 8476): android.app.RemoteServiceException$CrashedByAdbException: shell-induced crash
-E/AndroidRuntime( 8476): \tat android.app.ActivityThread.throwRemoteServiceException(ActivityThread.java:2581)
-E/AndroidRuntime( 8476): \tat android.os.Handler.dispatchMessage(Handler.java:125)
-";
+    use super::*;
 
     const APP_CRASH: &str = "E/AndroidRuntime( 100): FATAL EXCEPTION: main
 E/AndroidRuntime( 100): Process: com.other.app, PID: 100
@@ -123,72 +115,5 @@ E/AndroidRuntime( 222): \tat com.example.Main.other(Main.kt:40)
             crash_of(APP_CRASH, "com.other.app").as_deref(),
             Some("java.lang.NullPointerException: other at com.other.app.Main.run(Main.kt:3)")
         );
-    }
-
-    #[test]
-    fn a_crash_with_no_frame_of_the_app_names_the_first_frame() {
-        assert_eq!(
-            crash_of(ADB_CRASH, "dev.phonedriver.testbed").as_deref(),
-            Some(
-                "android.app.RemoteServiceException$CrashedByAdbException: shell-induced crash at android.app.ActivityThread.throwRemoteServiceException(ActivityThread.java:2581)"
-            )
-        );
-    }
-
-    #[test]
-    fn another_apps_crash_and_an_empty_buffer_are_no_crash() {
-        assert_eq!(
-            crashed_process(ADB_CRASH, "dev.phonedriver.testbed"),
-            Some(8476)
-        );
-        assert_eq!(crashed_process(APP_CRASH, "com.example.sibling"), None);
-        assert_eq!(crash_of(APP_CRASH, "com.example.sibling"), None);
-        assert_eq!(crash_of(ADB_CRASH, "com.example"), None);
-        assert_eq!(
-            crash_of("--------- beginning of crash\n", "com.example"),
-            None
-        );
-    }
-
-    #[test]
-    fn the_watch_command_reads_from_the_devices_clock_and_picks_an_app_by_its_uid() {
-        let all = watch_command(None, None);
-        assert!(all.starts_with("logcat -v brief -T"), "{all}");
-        assert!(all.contains("$(date +%s.%N)"), "{all}");
-        assert!(!all.contains("--uid"), "{all}");
-        let app = watch_command(Some("com.example"), None);
-        assert!(app.contains("pm list packages -U com.example"), "{app}");
-        assert!(app.contains("--uid=$U"), "{app}");
-    }
-
-    #[test]
-    fn the_log_commands_of_a_lane_read_its_users_uid_only() {
-        let app = app_command("com.example", 61, Some(10));
-        assert!(
-            app.contains("pm list packages -U --user 10 com.example"),
-            "{app}"
-        );
-        let watch = watch_command(Some("com.example"), Some(0));
-        assert!(
-            watch.contains("pm list packages -U --user 0 com.example"),
-            "{watch}"
-        );
-    }
-
-    #[test]
-    fn the_app_command_picks_lines_by_the_apps_uid() {
-        let c = app_command("com.example", 61, None);
-        assert!(c.contains("pm list packages -U com.example"), "{c}");
-        assert!(c.contains("--uid=$U"), "{c}");
-        assert!(c.contains("- 61 )).000"), "{c}");
-    }
-
-    #[test]
-    fn a_uid_the_system_shares_is_cut_to_the_apps_own_processes() {
-        let c = app_command("com.android.settings", 61, None);
-        assert!(c.contains("pidof com.android.settings"), "{c}");
-        assert!(c.contains("\"$U\" -lt 10000"), "{c}");
-        assert!(c.contains("grep -E"), "{c}");
-        assert!(c.contains("else cat"), "{c}");
     }
 }

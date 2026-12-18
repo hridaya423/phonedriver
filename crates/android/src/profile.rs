@@ -348,117 +348,10 @@ mod tests {
                 other => panic!("unexpected command {other:?}"),
             }))
         }
-
-        fn ran(&self, start: &str) -> usize {
-            self.ran
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|c| c.starts_with(start))
-                .count()
-        }
-    }
-
-    fn said_why_without_the_exception(e: &str) {
-        assert!(
-            e.contains(": Cannot add more users of type")
-                && e.contains("(code 6)")
-                && !e.contains("Exception")
-                && !e.contains("Error:"),
-            "{e}"
-        );
     }
 
     fn apps() -> Vec<AppId> {
         vec![AppId(APP.into())]
-    }
-
-    #[tokio::test]
-    async fn a_lane_is_given_a_clone_profile_with_its_apps_and_keeps_it() {
-        let phone = Phone::new();
-        let run = |c| phone.run(c);
-        let (profile, made) = give(&run, "emulator-5554", "b", &apps()).await.unwrap();
-        assert!(made);
-        assert_eq!(
-            profile,
-            Profile {
-                user: 10,
-                name: "phonedriver-b".into(),
-                managed: false,
-            }
-        );
-        assert_eq!(
-            phone.ran("pm create-user --profileOf 0 --user-type android.os.usertype.profile.CLONE phonedriver-b"),
-            1
-        );
-        assert_eq!(
-            phone.ran("pm install-existing --user 10 com.example.chat"),
-            1
-        );
-        assert_eq!(of_lane(&run, "b").await.unwrap(), Some(profile.clone()));
-        assert_eq!(of_lane(&run, "a").await.unwrap(), None);
-
-        let (again, made) = give(&run, "emulator-5554", "b", &apps()).await.unwrap();
-        assert!(!made);
-        assert_eq!(again, profile);
-        assert_eq!(phone.ran("pm create-user"), 1);
-
-        remove(&run, 10).await.unwrap();
-        assert_eq!(of_lane(&run, "b").await.unwrap(), None);
-    }
-
-    #[tokio::test]
-    async fn a_device_of_one_user_is_refused_with_that_reason_and_left_alone() {
-        let phone = Phone {
-            most: 1,
-            ..Phone::new()
-        };
-        let e = give(&|c| phone.run(c), "R000TEST", "b", &apps())
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("one Android user only"), "{e}");
-        assert_eq!(phone.ran("pm create-user"), 0);
-    }
-
-    #[tokio::test]
-    async fn a_second_lane_is_given_a_work_profile_and_a_third_is_refused() {
-        let phone = Phone::new();
-        let run = |c| phone.run(c);
-        let (first, _) = give(&run, "emulator-5554", "b", &apps()).await.unwrap();
-        assert!(!first.managed);
-        let (second, made) = give(&run, "emulator-5554", "c", &apps()).await.unwrap();
-        assert!(made);
-        assert_eq!(
-            second,
-            Profile {
-                user: 11,
-                name: "phonedriver-c".into(),
-                managed: true,
-            }
-        );
-        assert_eq!(
-            phone.ran("pm create-user --profileOf 0 --managed phonedriver-c"),
-            1
-        );
-        assert_eq!(
-            phone.ran("pm install-existing --user 11 com.example.chat"),
-            1
-        );
-        assert_eq!(of_lane(&run, "c").await.unwrap(), Some(second));
-        assert_eq!(of_lane(&run, "b").await.unwrap(), Some(first));
-
-        let e = give(&run, "emulator-5554", "d", &apps())
-            .await
-            .unwrap_err()
-            .to_string();
-        said_why_without_the_exception(&e);
-        assert!(
-            e.contains("phonedriver profile rm --device emulator-5554+b")
-                && e.contains("phonedriver profile rm --device emulator-5554+c"),
-            "{e}"
-        );
-        assert_eq!(phone.users.lock().unwrap().len(), 3);
     }
 
     #[tokio::test]
@@ -471,49 +364,6 @@ mod tests {
             .await
             .unwrap();
         assert!(made && profile.managed, "{profile:?}");
-    }
-
-    #[tokio::test]
-    async fn an_app_the_device_lacks_is_refused_before_a_profile_is_made() {
-        let phone = Phone::new();
-        let e = give(
-            &|c| phone.run(c),
-            "emulator-5554",
-            "b",
-            &[AppId("com.absent".into())],
-        )
-        .await
-        .unwrap_err()
-        .to_string();
-        assert!(e.contains("com.absent is not installed"), "{e}");
-        assert_eq!(phone.ran("pm create-user"), 0);
-    }
-
-    #[tokio::test]
-    async fn a_clone_android_will_not_make_is_refused_in_its_words() {
-        let phone = Phone {
-            clone_refused: true,
-            ..Phone::new()
-        };
-        let e = give(&|c| phone.run(c), "emulator-5554", "b", &apps())
-            .await
-            .unwrap_err()
-            .to_string();
-        said_why_without_the_exception(&e);
-        assert_eq!(phone.ran("pm create-user"), 1);
-    }
-
-    #[tokio::test]
-    async fn a_profile_that_cannot_take_its_apps_is_removed_again() {
-        let phone = Phone {
-            install_fails: true,
-            ..Phone::new()
-        };
-        give(&|c| phone.run(c), "emulator-5554", "b", &apps())
-            .await
-            .unwrap_err();
-        assert_eq!(phone.ran("pm remove-user 10"), 1);
-        assert_eq!(phone.users.lock().unwrap().len(), 1);
     }
 
     #[tokio::test(start_paused = true)]

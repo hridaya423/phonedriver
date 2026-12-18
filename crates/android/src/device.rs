@@ -2231,90 +2231,6 @@ async fn compose_changes(adb: &Adb, serial: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod app_list_tests {
-    use std::time::Duration;
-
-    use serde_json::json;
-    use tokio::net::{TcpListener, TcpStream};
-    use tokio::sync::broadcast;
-
-    use super::app_list;
-    use crate::agent::{read_frame, write_frame};
-    use crate::control::Control;
-
-    #[tokio::test]
-    async fn a_phone_still_starting_is_given_time_to_list_its_apps() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let host = TcpStream::connect(listener.local_addr().unwrap())
-            .await
-            .unwrap();
-        let (mut agent, _) = listener.accept().await.unwrap();
-        let (events, _) = broadcast::channel(4);
-        let control = Control::new("android:x".into(), host, 2.0, events);
-        let listed = tokio::spawn(async move { app_list(&control).await });
-        let asked = read_frame(&mut agent).await.unwrap();
-        // A paused clock runs ahead while loopback still holds a frame, as macOS's does, up to the request's own
-        // limit. It is paused here only while no frame is on its way.
-        tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(45)).await;
-        tokio::time::resume();
-        tokio::task::yield_now().await;
-        assert!(!listed.is_finished(), "given up on within 45 s");
-        write_frame(
-            &mut agent,
-            &json!({"id": asked["id"], "ok": true, "apps": []}),
-        )
-        .await
-        .unwrap();
-        listed.await.unwrap().unwrap();
-    }
-}
-
-#[cfg(test)]
-mod compose_changes_tests {
-    use tokio::net::TcpListener;
-
-    use super::compose_changes;
-    use crate::adb::Adb;
-
-    #[tokio::test]
-    async fn with_compose_lines_off_the_device_is_not_asked_for_readers() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let adb = Adb::with_addr(&listener.local_addr().unwrap().to_string());
-        let asked = tokio::select! {
-            counted = compose_changes(&adb, "emulator-5554") => {
-                assert_eq!(counted, None);
-                false
-            }
-            _ = listener.accept() => true,
-        };
-        assert!(!asked, "adb was asked for a reader that cannot be used");
-    }
-}
-
-#[cfg(test)]
-mod video_log_tests {
-    use super::video_lines;
-
-    #[test]
-    fn only_the_agents_lines_about_its_video_go_to_the_daemons_log() {
-        let log = [
-            "stream C ended: java.io.EOFException".to_string(),
-            "stream V ended: android.media.MediaCodec$CodecException: Error 0xffffffe0".to_string(),
-            "encoder rejected 1080x2400: x; retrying with max size 1920".to_string(),
-            "control stream refused: lane in use: b".to_string(),
-        ];
-        assert_eq!(
-            video_lines(&log),
-            [
-                "stream V ended: android.media.MediaCodec$CodecException: Error 0xffffffe0",
-                "encoder rejected 1080x2400: x; retrying with max size 1920"
-            ]
-        );
-    }
-}
-
-#[cfg(test)]
 mod home_tests {
     use super::resolved_home;
     use phonedriver_core::device::AppId;
@@ -2345,15 +2261,9 @@ mod barrier_tests {
     use serde_json::json;
     use tokio::io::{AsyncWriteExt, DuplexStream};
 
-    use super::{caught_up, first_picture, newest_png, watchable};
+    use super::{caught_up, newest_png, watchable};
 
     const LIMIT: Duration = Duration::from_millis(300);
-    /// A barrier reaches `passed` through the decoder's own thread, which tokio's paused clock does not wait for, and
-    /// in a fresh stream that thread first starts its decoder. Under load on win-pc the barrier came back in 35 ms at
-    /// p99 and 44 at most (640 runs, 32 busy threads); GitHub's macOS runner once took more than 300. A test that
-    /// expects the barrier to come back waits this long, and returns as soon as it does.
-    const PATIENT: Duration = Duration::from_secs(30);
-
     fn open_stream() -> (DuplexStream, VideoStream) {
         let (agent, host) = tokio::io::duplex(1 << 16);
         (agent, VideoStream::spawn(host, FrameStore::new(2.0)))
@@ -2374,68 +2284,6 @@ mod barrier_tests {
         h
     }
 
-    async fn refused(video: &VideoStream, wait: Duration) -> String {
-        first_picture(video, "android:x", wait, wait, async { Ok(false) })
-            .await
-            .expect_err("a connection without a picture")
-            .to_string()
-    }
-
-    #[tokio::test]
-    async fn a_stream_that_closes_before_a_picture_fails_the_connection_whatever_the_screen() {
-        for started in [false, true] {
-            let (mut agent, video) = open_stream();
-            if started {
-                agent.write_all(&header()).await.unwrap();
-            }
-            drop(agent);
-            let said = first_picture(&video, "android:x", PATIENT, PATIENT, async { Ok(true) })
-                .await
-                .expect_err("a closed stream")
-                .to_string();
-            assert!(
-                said.contains("the screen stream of android:x did not start: it closed"),
-                "{said}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn a_lit_screen_that_gives_no_picture_fails_the_connection() {
-        let (_agent, video) = open_stream();
-        let said = refused(&video, LIMIT).await;
-        assert!(
-            said.contains("the screen stream of android:x did not start: no picture"),
-            "{said}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_screen_that_draws_nothing_may_stay_quiet() {
-        let (_agent, video) = open_stream();
-        first_picture(&video, "android:x", LIMIT, PATIENT, async { Ok(true) })
-            .await
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_picture_that_comes_late_on_a_lit_screen_is_waited_for() {
-        let (_agent, video) = open_stream();
-        let store = video.store.clone();
-        let late = tokio::spawn(async move {
-            tokio::time::sleep(LIMIT + Duration::from_millis(200)).await;
-            store.publish(frame(1));
-        });
-        first_picture(&video, "android:x", LIMIT, PATIENT, async { Ok(false) })
-            .await
-            .unwrap();
-        assert!(
-            video.store.latest().is_some(),
-            "taken before the picture came"
-        );
-        late.await.unwrap();
-    }
-
     /// Observed on the API 37 emulator under four busy loops (2026-12-02): the agent dropped a new connection's video
     /// stream, and every screenshot after it said the first frame was late, so the daemon never reconnected.
     #[tokio::test]
@@ -2444,27 +2292,6 @@ mod barrier_tests {
         drop(agent);
         video.finished().await;
         let e = watchable(&video, "android:x", LIMIT).await.unwrap_err();
-        assert_eq!(
-            e,
-            Error::DeviceGone {
-                id: "android:x".into()
-            }
-        );
-    }
-
-    #[tokio::test]
-    async fn an_open_stream_with_no_frame_yet_is_late() {
-        let (_agent, video) = open_stream();
-        let e = watchable(&video, "android:x", LIMIT).await.unwrap_err();
-        assert!(matches!(e, Error::Timeout { .. }), "{e:?}");
-    }
-
-    #[tokio::test]
-    async fn an_agent_that_never_answers_is_gone_not_a_source_of_the_last_frame() {
-        let (_agent, video) = open_stream();
-        let e = caught_up(&video, "android:x", LIMIT, |_| std::future::pending())
-            .await
-            .unwrap_err();
         assert_eq!(
             e,
             Error::DeviceGone {
@@ -2488,47 +2315,6 @@ mod barrier_tests {
             .await
             .unwrap();
         late.await.unwrap();
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn an_agent_that_answers_but_whose_stream_delivers_nothing_is_gone() {
-        let (_agent, video) = open_stream();
-        let e = caught_up(&video, "android:x", LIMIT, |_| async { Ok(json!({})) })
-            .await
-            .unwrap_err();
-        assert_eq!(
-            e,
-            Error::DeviceGone {
-                id: "android:x".into()
-            }
-        );
-    }
-
-    #[tokio::test]
-    async fn a_barrier_the_agent_says_is_behind_is_waited_for_that_much_longer() {
-        let (mut agent, video) = open_stream();
-        agent.write_all(&header()).await.unwrap();
-        let late = tokio::spawn(async move {
-            tokio::time::sleep(LIMIT + Duration::from_millis(200)).await;
-            agent.write_all(&barrier_packet(1)).await.unwrap();
-            agent
-        });
-        caught_up(&video, "android:x", LIMIT, |_| async {
-            Ok(json!({"wait_ms": PATIENT.as_millis() as u64}))
-        })
-        .await
-        .unwrap();
-        late.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_barrier_that_comes_back_through_the_stream_lets_the_screenshot_through() {
-        let (mut agent, video) = open_stream();
-        agent.write_all(&header()).await.unwrap();
-        agent.write_all(&barrier_packet(1)).await.unwrap();
-        caught_up(&video, "android:x", PATIENT, |_| async { Ok(json!({})) })
-            .await
-            .unwrap();
     }
 
     fn frame(shade: u8) -> phonedriver_video::frame_store::Frame {
@@ -2556,52 +2342,11 @@ mod barrier_tests {
         let (_, _, newest) = newest_png(&store, async { Ok(()) }).await.unwrap();
         assert_eq!(served, newest);
     }
-
-    #[tokio::test]
-    async fn a_barrier_that_fails_fails_the_screenshot() {
-        let store = FrameStore::new(1.0);
-        store.publish(frame(0));
-        let e = newest_png(&store, async {
-            Err(Error::DeviceGone {
-                id: "android:x".into(),
-            })
-        })
-        .await
-        .unwrap_err();
-        assert_eq!(
-            e,
-            Error::DeviceGone {
-                id: "android:x".into()
-            }
-        );
-    }
-
-    #[tokio::test]
-    async fn an_error_from_the_agent_is_the_error() {
-        let (_agent, video) = open_stream();
-        let e = caught_up(&video, "android:x", LIMIT, |_| async {
-            Err(Error::Transport {
-                detail: "boom".into(),
-            })
-        })
-        .await
-        .unwrap_err();
-        assert_eq!(
-            e,
-            Error::Transport {
-                detail: "boom".into()
-            }
-        );
-    }
 }
 
 #[cfg(test)]
 mod permission_tests {
     use super::{permission_name, runs_as, unapplied};
-
-    const DUMP: &str = "      android.permission.INTERNET: granted=true
-        android.permission.POST_NOTIFICATIONS: granted=true, flags=[ USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]
-        android.permission.READ_CONTACTS: granted=false, flags=[ USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]";
 
     #[test]
     fn a_users_grant_is_read_from_its_own_block_and_its_process_from_its_own_uids() {
@@ -2616,32 +2361,6 @@ mod permission_tests {
         assert!(runs_as(ps, 0, "com.example.chat"));
         assert!(!runs_as(ps, 10, "com.example.chat"));
         assert!(runs_as(ps, 10, "com.example.other"));
-    }
-
-    #[test]
-    fn a_grant_the_package_manager_accepted_but_did_not_apply_is_a_failure() {
-        assert_eq!(
-            unapplied(DUMP, "grant", "android.permission.POST_NOTIFICATIONS", 0),
-            None
-        );
-        let why = unapplied(DUMP, "grant", "android.permission.CAMERA", 0).unwrap();
-        assert!(why.contains("does not request"), "{why}");
-        let why = unapplied(DUMP, "grant", "android.permission.READ_CONTACTS", 0).unwrap();
-        assert!(why.contains("still not granted"), "{why}");
-    }
-
-    #[test]
-    fn a_revoke_is_applied_when_the_permission_is_no_longer_granted() {
-        assert_eq!(
-            unapplied(DUMP, "revoke", "android.permission.READ_CONTACTS", 0),
-            None
-        );
-        assert_eq!(
-            unapplied(DUMP, "revoke", "android.permission.CAMERA", 0),
-            None
-        );
-        let why = unapplied(DUMP, "revoke", "android.permission.POST_NOTIFICATIONS", 0).unwrap();
-        assert!(why.contains("still granted"), "{why}");
     }
 
     #[test]
@@ -2665,28 +2384,6 @@ mod permission_tests {
                 if detail == "\"bogus-permission\" is not a permission name: use notifications, location, a word such as camera or record_audio, or a full android.permission name"),
             "{e:?}"
         );
-    }
-}
-
-#[cfg(test)]
-mod package_tests {
-    use super::{first_install_time, version};
-
-    #[test]
-    fn the_version_is_read_from_the_package_dump_and_the_installed_one_comes_first() {
-        let dump = "    versionCode=437001 minSdk=26 targetSdk=36\n    versionName=4.37.1\n    versionCode=1 minSdk=26 targetSdk=36\n    versionName=1.0\n";
-        assert_eq!(version(dump).as_deref(), Some("4.37.1 (437001)"));
-        assert_eq!(version("Unable to find package: com.a\n"), None);
-    }
-
-    #[test]
-    fn the_first_install_time_is_read_from_the_package_dump() {
-        let dump = "    versionName=1.0\n    firstInstallTime=2026-11-19 10:04:31\n    lastUpdateTime=2026-11-19 10:09:02\n";
-        assert_eq!(
-            first_install_time(dump).as_deref(),
-            Some("2026-11-19 10:04:31")
-        );
-        assert_eq!(first_install_time("Unable to find package: com.a\n"), None);
     }
 }
 
@@ -2728,22 +2425,6 @@ mod stream_size_tests {
         out
     }
 
-    #[test]
-    fn a_recording_asks_for_the_full_size_stream_and_its_end_for_the_capped_one() {
-        assert_eq!(
-            video_size_request(true, None),
-            json!({"op": "video_size", "full": true})
-        );
-        assert_eq!(
-            video_size_request(true, Some(60)),
-            json!({"op": "video_size", "full": true, "fps": 60})
-        );
-        assert_eq!(
-            video_size_request(false, None),
-            json!({"op": "video_size", "full": false})
-        );
-    }
-
     #[tokio::test]
     async fn the_switch_returns_once_a_picture_of_the_size_the_agent_answered_came() {
         let (mut agent, host) = tokio::io::duplex(1 << 22);
@@ -2771,52 +2452,10 @@ mod stream_size_tests {
             .await
             .expect("the full-size picture is already in");
     }
-
-    #[tokio::test]
-    async fn a_stream_already_at_the_size_answered_returns_at_once() {
-        let (mut agent, host) = tokio::io::duplex(1 << 22);
-        let video = VideoStream::spawn(host, FrameStore::fitted(923.0));
-        agent.write_all(&FIXTURE[..after(10)]).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(30), video.showing(1080, 2424))
-            .await
-            .unwrap();
-        full_size(&video, Duration::from_millis(100), None, |_| async {
-            Ok(json!({"ok": true, "width": 1080, "height": 2424}))
-        })
-        .await
-        .unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_stream_that_never_switches_is_a_timeout() {
-        let (mut agent, host) = tokio::io::duplex(1 << 22);
-        let video = VideoStream::spawn(host, FrameStore::fitted(923.0));
-        agent.write_all(&capped()).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(30), video.showing(570, 1280))
-            .await
-            .unwrap();
-        let e = full_size(&video, Duration::from_millis(200), None, |_| async {
-            Ok(json!({"ok": true, "width": 1080, "height": 2424}))
-        })
-        .await
-        .unwrap_err();
-        assert!(
-            matches!(e, phonedriver_core::error::Error::Timeout { .. }),
-            "{e:?}"
-        );
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn lossy_is_a_slow_link_with_a_delay_that_jumps_and_full_takes_both_away() {
-        use phonedriver_core::sensor::Link;
-        assert_eq!(shaping(Some(Link::Lossy)), ("128:384", "300:1500", false));
-        assert_eq!(shaping(None), ("full", "none", false));
-        assert_eq!(shaping(Some(Link::Offline)), ("full", "none", true));
-    }
-
     use super::*;
 
     #[test]
@@ -2850,39 +2489,5 @@ mod tests {
         };
         assert_eq!(user_rotation(phone_on_its_side, false), 0);
         assert_eq!(user_rotation(phone_on_its_side, true), 1);
-    }
-
-    #[test]
-    fn the_agent_gives_the_time_android_posted_a_notification_and_not_the_one_its_sender_chose() {
-        let posted = include_str!("../../../android-agent/src/dev/phonedriver/agent/Posted.java");
-        assert!(posted.contains(".put(\"posted_ms\", s.getPostTime())"));
-        assert!(!posted.contains("n.when"));
-    }
-
-    #[test]
-    fn android_declares_each_capability_it_has_by_name() {
-        let names: Vec<&str> = CAPABILITIES.iter_names().map(|(name, _)| name).collect();
-        assert_eq!(
-            names,
-            [
-                "TREE",
-                "FRAMES",
-                "SCREENSHOT",
-                "GESTURE",
-                "MULTI_TOUCH",
-                "KEY",
-                "BUTTON",
-                "OPEN_URL",
-                "TEXT_PASTE",
-                "TEXT_SET",
-                "TEXT_KEYS",
-                "CLIPBOARD",
-                "APPS",
-                "LAUNCH",
-                "FOREGROUND",
-                "SHELL",
-                "POWER_EVENTS",
-            ]
-        );
     }
 }

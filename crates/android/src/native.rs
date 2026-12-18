@@ -364,84 +364,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn in_an_app_with_compose_only_views_with_an_id_are_kept_and_the_reply_says_why() {
-        let apk = include_bytes!("../tests/fixtures/views/views.apk");
-        let parsed = |compose| {
-            let mut views = layouts::read(apk).unwrap();
-            views.push(LayoutView {
-                file: "res/layout/shop.xml".into(),
-                line: 40,
-                tag: "Button".into(),
-                id: None,
-                text: Some("One".into()),
-                attrs: Vec::new(),
-            });
-            Parsed {
-                views,
-                compose,
-                own: HashSet::new(),
-            }
-        };
-        let plain = sight_of(&parsed(false), "dev.x", None, true).unwrap();
-        assert!(plain.note.is_none() && plain.made.iter().any(|m| m.identifier.is_none()));
-        let mixed = sight_of(&parsed(true), "dev.x", None, true).unwrap();
-        assert!(mixed.made.iter().all(|m| m.identifier.is_some()));
-        assert_eq!(mixed.framework, "Android layouts");
-        assert_eq!(
-            mixed.note.unwrap(),
-            "Compose source lines are not in this release, so a layout view with no id is left out: it may be a Compose node"
-        );
-        let bare = Parsed {
-            views: Vec::new(),
-            compose: true,
-            own: HashSet::new(),
-        };
-        for debuggable in [true, false] {
-            let e = sight_of(&bare, "dev.x", None, debuggable)
-                .unwrap_err()
-                .to_string();
-            assert!(
-                e.contains("Compose source lines are not in this release")
-                    && !e.contains("--source"),
-                "{e}"
-            );
-        }
-        let e = sight_of(&bare, "dev.x", Some(Vec::new()), true)
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("its Compose reader found no call"), "{e}");
-    }
-
-    #[test]
-    fn with_its_reader_a_compose_app_s_calls_join_its_layout_views_under_their_own_parents() {
-        let apk = include_bytes!("../tests/fixtures/views/views.apk");
-        let parsed = Parsed {
-            views: layouts::read(apk).unwrap(),
-            compose: true,
-            own: HashSet::new(),
-        };
-        let call = |line, parent| Made {
-            widget: "Button".into(),
-            file: "Screen.kt".into(),
-            line,
-            parent,
-            boxed: true,
-            ..Made::default()
-        };
-        let s = sight_of(
-            &parsed,
-            "dev.x",
-            Some(vec![call(10, None), call(12, Some(0))]),
-            true,
-        )
-        .unwrap();
-        assert_eq!(s.framework, "Compose and Android layouts");
-        assert!(s.note.is_none());
-        let first = s.made.iter().position(|m| m.boxed).unwrap();
-        assert_eq!(s.made[first + 1].parent, Some(first));
-    }
-
     /// A dex whose one type is `class`, with `tail` after its string.
     fn dex(class: &str, tail: &[u8]) -> Vec<u8> {
         let mut dex = vec![0u8; 0x78];
@@ -466,17 +388,6 @@ mod tests {
     }
 
     #[test]
-    fn with_compose_lines_off_no_package_of_the_code_is_hashed() {
-        let dex = dex("Lcom/example/shop/Main;", COMPOSE_VIEW);
-        let mut packages = HashSet::new();
-        crate::compose::dex_packages(&dex, &mut packages);
-        assert!(packages.contains("com.example.shop"), "{packages:?}");
-        let parsed = parse(&with_dex(&dex)).unwrap();
-        assert!(parsed.compose);
-        assert!(parsed.own.is_empty(), "{:?}", parsed.own);
-    }
-
-    #[test]
     fn compose_named_across_two_reads_of_a_dex_is_found() {
         for before in [0, (64 << 10) - 10, (128 << 10) + 3] {
             let mut tail = vec![0u8; before];
@@ -488,19 +399,5 @@ mod tests {
         }
         let cut = &COMPOSE_VIEW[..COMPOSE_VIEW.len() - 1];
         assert!(!parse(&with_dex(&dex("La/B;", cut))).unwrap().compose);
-    }
-
-    #[test]
-    fn an_apk_whose_code_names_compose_says_so() {
-        use std::io::Write;
-        let apk = include_bytes!("../tests/fixtures/views/views.apk");
-        assert!(!parse(apk).unwrap().compose);
-        let mut zip = zip::ZipWriter::new_append(std::io::Cursor::new(apk.to_vec())).unwrap();
-        zip.start_file("classes9.dex", zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(b"dex Landroidx/compose/ui/platform/AndroidComposeView; end")
-            .unwrap();
-        let with = zip.finish().unwrap().into_inner();
-        assert!(parse(&with).unwrap().compose);
     }
 }

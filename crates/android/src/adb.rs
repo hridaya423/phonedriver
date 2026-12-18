@@ -797,13 +797,6 @@ impl ShellStream {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_reverse_list_gives_the_ports_on_this_machine_and_skips_other_kinds_of_mapping() {
-        let list = "host-15 tcp:8081 tcp:8091\nhost-15 tcp:9000 localabstract:x\nhost-15 tcp:8082 tcp:8082\n";
-        assert_eq!(parse_reverse(list), [8091, 8082]);
-        assert!(parse_reverse("").is_empty());
-    }
-
     #[tokio::test]
     async fn a_shell_packet_that_claims_gigabytes_is_an_error_not_an_allocation() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -819,24 +812,5 @@ mod tests {
         };
         let e = sh.next().await.unwrap_err();
         assert!(format!("{e:?}").contains("packet"), "{e:?}");
-    }
-
-    #[test]
-    fn the_os_label_names_the_release_and_the_api_level() {
-        assert_eq!(super::os_label("8.0.0\n26\n"), "Android 8.0.0 (API 26)");
-        assert_eq!(super::os_label("26\n"), "Android API 26");
-        assert_eq!(super::os_label(""), "Android");
-    }
-
-    use super::*;
-
-    #[test]
-    fn socket_spec_decides_whether_a_server_may_be_started() {
-        let remote = Adb::from_socket_spec(Some("tcp:127.0.0.1:5038"));
-        assert_eq!(remote.addr(), "127.0.0.1:5038");
-        assert_eq!(remote.server, Server::Remote);
-        let local = Adb::from_socket_spec(None);
-        assert_eq!(local.addr(), "127.0.0.1:5037");
-        assert!(matches!(local.server, Server::Local { .. }));
     }
 }

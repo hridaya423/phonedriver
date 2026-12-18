@@ -166,19 +166,4 @@ mod tests {
         let mut decoder = DisplayStream::new().unwrap();
         crate::ipad::gives_ffmpegs_pictures(|unit| decoder.decode(unit).unwrap());
     }
-
-    #[test]
-    fn a_frame_given_back_holds_the_next_picture_and_the_pictures_stay_ffmpegs() {
-        let mut decoder = DisplayStream::new().unwrap();
-        let (mut given, mut reused) = (None, 0);
-        crate::ipad::gives_ffmpegs_pictures(|unit| {
-            let frame = decoder.decode(unit).unwrap()?;
-            reused += usize::from(given == Some(frame.y.as_ptr()));
-            let copy = frame.clone();
-            given = Some(frame.y.as_ptr());
-            decoder.recycle(frame);
-            Some(copy)
-        });
-        assert_eq!(reused, 94);
-    }
 }

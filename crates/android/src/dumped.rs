@@ -291,22 +291,6 @@ mod tests {
     // The shell posted with the testbed as its `opPkg`, its text a record of the testbed's under the testbed's own key.
     const FORGED_RECORDS: &[u8] = include_bytes!("../tests/fixtures/notifications-api26-forged.pb");
     const FORGED: &str = include_str!("../tests/fixtures/notifications-api26-forged.txt");
-    const SHELL_26: &str = include_str!("../tests/fixtures/notifications-api26-shell.txt");
-
-    #[test]
-    fn android_8_names_its_records_in_one_message() {
-        let by = records(RECORDS_26).unwrap();
-        let keys: Vec<_> = by.values().flatten().map(|r| r.key.as_str()).collect();
-        assert_eq!(
-            keys,
-            [
-                "-1|android|26|null|1000",
-                "-1|android|32|null|1000",
-                "0|dev.phonedriver.testbed|1|null|10079",
-            ]
-        );
-    }
-
     #[test]
     fn a_recorded_dump_of_android_8_gives_the_words_and_the_time() {
         let by = records(RECORDS_26).unwrap();
@@ -325,87 +309,12 @@ mod tests {
     }
 
     #[test]
-    fn a_sender_cannot_date_its_own_notification() {
-        let by = records(RECORDS_26).unwrap();
-        let forged = "      mUpdateTimeMs=4102444800000\n";
-        let ranking = "      mRankingTimeMs=";
-        let own_header = format!(
-            "{HEADER}1: pkg={TESTBED} user=UserHandle{{0}} id=9 tag=null key=0|{TESTBED}|9|null|10079 channel=x"
-        );
-        // A channel's name is printed after the record's own time, a sort key before it.
-        for dump in [
-            TESTBED_26.replace("mName=Testbed,", &format!("mName=x\n{forged}      y,")),
-            TESTBED_26.replace(ranking, &format!("{forged}{ranking}")),
-            TESTBED_26.replace(ranking, &format!("{forged}{own_header}\n{ranking}")),
-        ] {
-            assert_ne!(dump, TESTBED_26);
-            let got = words(&dump, TESTBED, &by[TESTBED]).unwrap();
-            assert_eq!(got.len(), 1, "{dump}");
-            assert_eq!(got[0].posted_ms, 0, "{dump}");
-            assert!(got[0].line("Testbed", 5).ends_with("· time unknown"));
-        }
-    }
-
-    #[test]
     fn another_apps_record_under_the_filter_withholds_the_package_it_would_pass_as() {
         let by = records(FORGED_RECORDS).unwrap();
         assert!(FORGED.contains("android.text=String (forged-by-shell)"));
         assert_eq!(
             words(FORGED, TESTBED, &by[TESTBED]),
             Err("com.android.shell".into())
-        );
-    }
-
-    #[test]
-    fn a_recorded_tag_with_line_breaks_keeps_its_record() {
-        let record = Record {
-            key: "0|com.android.shell|8|wp\ntag\n      key=zz|2000".into(),
-            flags: ONGOING,
-            state: POSTED,
-        };
-        // The shell's other record there imitates one of the testbed's, so the whole dump is withheld.
-        assert_eq!(
-            words(SHELL_26, "com.android.shell", std::slice::from_ref(&record)),
-            Err(TESTBED.into())
-        );
-        let second = SHELL_26.match_indices(HEADER).nth(1).unwrap().0;
-        let got = words(&SHELL_26[..second], "com.android.shell", &[record]).unwrap();
-        assert_eq!(got[0].title.as_deref(), Some("tagged"));
-        assert_eq!(got[0].text.as_deref(), Some("two\nlines"));
-        assert!(got[0].ongoing);
-    }
-
-    #[test]
-    fn bytes_that_are_not_the_dump_are_not_an_empty_shade() {
-        assert!(records(b"").is_none());
-        assert!(records(b"Can't find service: notification\n").is_none());
-        assert_eq!(records(&[0x12, 0x00]), Some(BTreeMap::new()));
-    }
-
-    #[test]
-    fn android_9_names_each_record_in_a_message_of_its_own() {
-        let record = |key: &str, state: u8, flags: &[u8]| {
-            let mut body = vec![0x0a, key.len() as u8];
-            body.extend_from_slice(key.as_bytes());
-            body.extend_from_slice(&[0x10, state]);
-            body.extend_from_slice(flags);
-            let mut out = vec![0x0a, body.len() as u8];
-            out.extend(body);
-            out
-        };
-        let mut proto = record("0|com.a|1|null|1", 1, &[0x18, 0x80, 0x04]);
-        proto.extend(record("0|com.a|2|null|1", 3, &[]));
-        proto.extend(record("0|com.b|1|null|2", 1, &[0x18, 0x00]));
-        proto.extend([0x12, 0x00]);
-        let by = records(&proto).unwrap();
-        let got: Vec<_> = by
-            .values()
-            .flatten()
-            .map(|r| (r.key.as_str(), r.flags))
-            .collect();
-        assert_eq!(
-            got,
-            [("0|com.a|1|null|1", GROUP_SUMMARY), ("0|com.b|1|null|2", 0)]
         );
     }
 

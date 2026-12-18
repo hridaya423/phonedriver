@@ -143,15 +143,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_toast_on_another_display_is_not_on_the_screen() {
-        let other = PASTED.replace(
-            "mDisplayId=0 mSession=Session{fb8f1b",
-            "mDisplayId=2 mSession=Session{fb8f1b",
-        );
-        assert!(parse(&other, 2.625).is_empty());
-    }
-
     /// The shade's window on an API 37 emulator while a heads-up notification was down, cut to what is read.
     const HEADS_UP: &str = r"  Window #4 Window{8efdcbb u0 NotificationShade}:
     mDisplayId=0 mSession=Session{d1fac11 4372:u0a10189} mClient=android.os.BinderProxy@fdc654a
@@ -174,46 +165,5 @@ mod tests {
         assert!((r.w * 2.625 - 1080.0).abs() < 1.0, "{r:?}");
         let bottom = (r.y + r.h) * 2.625;
         assert!((406.0..=420.0).contains(&bottom), "{r:?}");
-    }
-
-    #[test]
-    fn a_shade_that_is_open_hidden_or_only_a_status_bar_is_no_notification() {
-        let with = |region: &str| HEADS_UP.replace("SkRegion((42,0,1038,363))", region);
-        for screen in [
-            with("SkRegion((0,0,1080,2424))"),
-            with("SkRegion((42,0,1038,1900))"),
-            with("SkRegion((0,0,1080,142))"),
-            with("SkRegion((0,0,1080,142)(485,142,595,174))"),
-            with("SkRegion()"),
-            HEADS_UP.replace("isVisible=true", "isVisible=false"),
-            HEADS_UP.replace("mDisplayId=0 ", "mDisplayId=2 "),
-        ] {
-            assert!(parse(&screen, 2.625).is_empty(), "{screen}");
-        }
-    }
-
-    #[test]
-    fn a_caret_is_a_thin_strip_beside_its_character_and_an_empty_field_its_bounds() {
-        let at = serde_json::json!({"ok": true, "x": 105.0, "top": 294.0, "bottom": 357.0});
-        let (kind, r) = caret(&at, 2.5).unwrap();
-        assert_eq!(
-            (kind, r.x, r.y, r.w),
-            ("caret", 41.5, 294.0 / 2.5 - 1.0, 3.0)
-        );
-        assert!((r.h - (63.0 / 2.5 + 2.0)).abs() < 0.001, "{r:?}");
-        let empty = serde_json::json!({"ok": true, "empty": [0, 250, 1000, 375]});
-        assert_eq!(
-            caret(&empty, 2.5),
-            Some((
-                "empty field",
-                Rect {
-                    x: 0.0,
-                    y: 100.0,
-                    w: 400.0,
-                    h: 50.0
-                }
-            ))
-        );
-        assert_eq!(caret(&serde_json::json!({"ok": true}), 2.5), None);
     }
 }

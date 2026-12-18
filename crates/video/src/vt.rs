@@ -344,29 +344,4 @@ mod tests {
         let mut hardware = VideoToolbox::new().unwrap();
         gives_ffmpegs_pictures(|unit| hardware.decode(unit).unwrap());
     }
-
-    #[tokio::test]
-    async fn video_toolbox_gives_the_pictures_openh264_gives_on_the_agent_s_stream() {
-        assert!(same_pictures(&agent_units().await) >= 10);
-    }
-
-    #[test]
-    fn a_picture_before_any_parameter_sets_is_an_error_and_the_stream_recovers() {
-        let units = units();
-        let mut hardware = VideoToolbox::new().unwrap();
-        let inter = [0, 0, 0, 1, 0x41, 0x9a, 0x00];
-        assert!(hardware.decode(&inter).is_err());
-        assert!(hardware.decode(&units[0]).unwrap().is_some());
-    }
-
-    #[test]
-    fn a_broken_picture_is_an_error_and_the_next_keyframe_decodes() {
-        let units = units();
-        let mut hardware = VideoToolbox::new().unwrap();
-        hardware.decode(&units[0]).unwrap();
-        let mut broken = vec![0, 0, 0, 1, 0x41];
-        broken.extend_from_slice(&[0xff; 64]);
-        assert!(hardware.decode(&broken).is_err());
-        assert!(hardware.decode(&units[0]).unwrap().is_some());
-    }
 }

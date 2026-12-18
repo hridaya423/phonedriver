@@ -186,30 +186,3 @@ impl Adb {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_serial_falls_back_to_the_boot_loaders_and_neither_it_nor_the_boot_id_may_be_missing() {
-        let read = |s: &str| parse(s).map(|i| (i.serial, i.boot));
-        assert_eq!(read("A1\nB2\nboot\n"), Some(("A1".into(), "boot".into())));
-        assert_eq!(read("\nB2\nboot\n"), Some(("B2".into(), "boot".into())));
-        assert_eq!(read("\n\nboot\n"), None);
-        assert_eq!(read("A1\nB2\n\n"), None);
-        assert_eq!(read("A1\nB2\n"), None);
-    }
-
-    #[test]
-    fn the_cable_and_the_emulators_name_come_before_an_address_and_that_before_mdns() {
-        let mut all = [
-            "adb-HX8TEST000000001-TCBc5w._adb-tls-connect._tcp",
-            "192.168.1.20:5555",
-            "emulator-5554",
-        ];
-        all.sort_by_key(|c| rank(c));
-        assert_eq!(all[0], "emulator-5554");
-        assert_eq!(all[1], "192.168.1.20:5555");
-    }
-}

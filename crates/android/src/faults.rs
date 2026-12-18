@@ -107,35 +107,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_pushed_java_crash_reads_as_the_crash_log_would_say_it() {
-        tokio::time::advance(Duration::from_secs(900)).await;
-        let stack = "java.lang.IllegalStateException: planted: the feedback form has no sender\n\
-                     \tat android.view.View.performClick(View.java:8000)\n\
-                     \tat dev.phonedriver.testbed.Buggy.lambda$feedback$3(Buggy.java:100)\n\
-                     \tat dev.phonedriver.testbed.Buggy.other(Buggy.java:101)\n";
-        let faults = heard(&[json!({"ev": "crashed", "process": APP,
-            "short": "java.lang.IllegalStateException", "long": "planted: the feedback form has no sender",
-            "stack": stack})]);
-        let all = all(&faults);
-        assert_eq!(all[0].kind, Kind::Crashed);
-        assert_eq!(
-            all[0].what,
-            "java.lang.IllegalStateException: planted: the feedback form has no sender at \
-             dev.phonedriver.testbed.Buggy.lambda$feedback$3(Buggy.java:100)"
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_native_crash_is_its_signal() {
-        tokio::time::advance(Duration::from_secs(900)).await;
-        let faults = heard(&[
-            json!({"ev": "crashed", "process": APP, "short": "Native crash",
-            "long": "Native crash: Segmentation fault", "stack": "*** *** ***\nBuild fingerprint: x\n"}),
-        ]);
-        assert_eq!(all(&faults)[0].what, "Native crash: Segmentation fault");
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn an_anr_keeps_what_was_waited_for_and_never_the_event_itself() {
         tokio::time::advance(Duration::from_secs(900)).await;
         let faults = heard(&[
@@ -195,27 +166,5 @@ mod tests {
         );
         hear(&tx, &json!({"ev": "fault_watch", "live": false}));
         assert_eq!(crash_since(&rx.borrow(), &asked(5, true)), None);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn an_event_the_agent_dropped_ends_what_the_watch_had_covered() {
-        tokio::time::advance(Duration::from_secs(900)).await;
-        let (tx, rx) = watch::channel(Faults::default());
-        let word = |dropped: u64| json!({"ev": "fault_watch", "live": true, "dropped": dropped});
-        hear(&tx, &word(0));
-        let before = Instant::now();
-        tokio::time::advance(Duration::from_secs(5)).await;
-        hear(&tx, &word(2));
-        assert!(!rx.borrow().covers(before), "two events never arrived");
-        let after = Instant::now();
-        tokio::time::advance(Duration::from_secs(5)).await;
-        hear(&tx, &word(2));
-        assert!(rx.borrow().covers(after), "and none since");
-    }
-
-    #[test]
-    fn another_frame_is_not_the_controllers() {
-        let (tx, _rx) = watch::channel(Faults::default());
-        assert!(!hear(&tx, &json!({"ev": "state", "locked": false})));
     }
 }

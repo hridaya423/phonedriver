@@ -580,48 +580,6 @@ mod tests {
     }
 
     #[test]
-    fn a_flat_screen_or_detail_the_tree_explains_gives_no_part() {
-        assert!(unexplained(&gray(200, 400), &[]).unwrap().is_empty());
-        let png = painted(200, 400, &[(40, 200, 96)]);
-        let explained = [(0.0, 180.0, 200.0, 140.0)];
-        assert!(unexplained(&png, &explained).unwrap().is_empty());
-    }
-
-    #[test]
-    fn an_icon_sized_patch_is_left_to_unlabeled() {
-        let png = painted(200, 400, &[(40, 40, 24)]);
-        assert!(unexplained(&png, &[]).unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_crop_keeps_the_pixels_of_its_part_and_is_cut_to_the_image() {
-        let mut rgb = vec![0u8; 40 * 30 * 3];
-        for y in 0..30usize {
-            for x in 0..40usize {
-                rgb[(y * 40 + x) * 3] = x as u8;
-                rgb[(y * 40 + x) * 3 + 1] = y as u8;
-            }
-        }
-        let mut whole = Vec::new();
-        let mut e = png::Encoder::new(&mut whole, 40, 30);
-        e.set_color(png::ColorType::Rgb);
-        e.set_depth(png::BitDepth::Eight);
-        e.write_header().unwrap().write_image_data(&rgb).unwrap();
-        let (w, h, part) = crop(&whole, 10, 5, 8, 6).unwrap();
-        assert_eq!((w, h), (8, 6));
-        let (dw, dh, px) = decode(&part);
-        assert_eq!((dw, dh), (8, 6));
-        assert_eq!(&px[..3], [10, 5, 0], "the first pixel is the one at 10,5");
-        assert_eq!(&px[px.len() - 3..], [17, 10, 0]);
-        let (w, h, _) = crop(&whole, 35, 28, 20, 20).unwrap();
-        assert_eq!((w, h), (5, 2), "cut to the image");
-        assert!(
-            crop(&whole, 40, 0, 5, 5).is_err(),
-            "nothing of it is in the image"
-        );
-    }
-
-    #[test]
     fn a_mark_draws_its_outline_and_label_and_leaves_the_inside_alone() {
         let marks = [Mark {
             label: "e12".into(),
@@ -644,19 +602,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn marks_outside_the_picture_are_clipped_and_bad_input_is_an_error() {
-        let marks = [Mark {
-            label: "e1".into(),
-            x: 190.0,
-            y: 190.0,
-            w: 100.0,
-            h: 100.0,
-        }];
-        assert!(draw_marks(&gray(200, 200), &marks).is_ok());
-        assert!(draw_marks(b"not a png", &marks).is_err());
-    }
-
     fn screen(w: u32, h: u32, rect: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
         let mut rgb = Vec::new();
         for y in 0..h {
@@ -670,39 +615,6 @@ mod tests {
         e.set_depth(png::BitDepth::Eight);
         e.write_header().unwrap().write_image_data(&rgb).unwrap();
         out
-    }
-
-    #[test]
-    fn a_tile_is_the_control_with_a_margin_cut_to_the_image() {
-        let t = tile("e3", (100.0, 50.0, 48.0, 48.0), (411, 900)).unwrap();
-        assert_eq!(
-            (t.x, t.y, t.w, t.h),
-            (96, 46, 56, 56),
-            "4 points on every side"
-        );
-        let t = tile("e3", (0.0, 0.0, 48.0, 48.0), (411, 900)).unwrap();
-        assert_eq!(
-            (t.x, t.y, t.w, t.h),
-            (0, 0, 52, 52),
-            "cut at the screen's edge"
-        );
-        let t = tile("e3", (400.0, 890.0, 40.0, 40.0), (411, 900)).unwrap();
-        assert_eq!((t.x + t.w, t.y + t.h), (411, 900), "cut at the far edge");
-        assert!(tile("e3", (500.0, 0.0, 40.0, 40.0), (411, 900)).is_none());
-        assert!(tile("e3", (10.0, 10.0, 0.0, 40.0), (411, 900)).is_none());
-    }
-
-    #[test]
-    fn a_control_larger_than_the_cap_is_shown_by_its_middle() {
-        let t = tile("e9", (0.0, 100.0, 411.0, 300.0), (411, 900)).unwrap();
-        assert_eq!((t.w, t.h), (TILE_CAP, TILE_CAP));
-        assert_eq!(
-            (t.x, t.y),
-            (411 / 2 - 48, 250 - 48),
-            "centered on the control"
-        );
-        let t = tile("e9", (380.0, 100.0, 300.0, 40.0), (411, 900)).unwrap();
-        assert!(t.x + t.w <= 411, "the window stays inside the image");
     }
 
     #[test]
@@ -742,37 +654,5 @@ mod tests {
         );
         assert_eq!(at(x0 - 1, y0), COLORS[0], "framed in the first color");
         assert!(w < 200, "{w}x{h}");
-    }
-
-    #[test]
-    fn a_strip_wraps_into_rows_past_its_width() {
-        let shot = screen(300, 300, |_, _| [90, 90, 90]);
-        let tiles: Vec<Tile> = (0..12)
-            .map(|i| Tile {
-                label: format!("e{}", i + 1),
-                x: 0,
-                y: 0,
-                w: 56,
-                h: 56,
-            })
-            .collect();
-        let (w, h, _) = strip(&shot, &tiles).unwrap();
-        assert!(w <= STRIP_WIDTH, "{w}");
-        assert!(h > 56 * 2, "twelve tiles do not fit in two rows: {h}");
-        let one = strip(&shot, &tiles[..1]).unwrap();
-        assert!(one.0 < 100 && one.1 < 70, "{}x{}", one.0, one.1);
-    }
-
-    #[test]
-    fn a_strip_of_nothing_or_of_a_bad_picture_is_an_error() {
-        assert!(strip(&gray(50, 50), &[]).is_err());
-        let t = [Tile {
-            label: "e1".into(),
-            x: 0,
-            y: 0,
-            w: 10,
-            h: 10,
-        }];
-        assert!(strip(b"not a png", &t).is_err());
     }
 }

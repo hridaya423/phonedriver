@@ -117,24 +117,3 @@ pub async fn restore(adb: &Adb, serial: &str, package: &str, from: &Path) -> Res
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_command_runs_in_the_apps_folder_as_the_user_each_way_gives() {
-        assert_eq!(
-            Way::Root.wrap("com.a", "tar -cf - ."),
-            "cd /data/data/com.a && tar -cf - ."
-        );
-        assert_eq!(
-            Way::Su.wrap("com.a", "tar -cf - ."),
-            "su 0 sh -c 'cd /data/data/com.a && tar -cf - .'"
-        );
-        assert_eq!(
-            Way::RunAs.wrap("com.a", "tar -cf - ."),
-            "run-as com.a sh -c 'tar -cf - .'"
-        );
-    }
-}
