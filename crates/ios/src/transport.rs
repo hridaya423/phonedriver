@@ -133,6 +133,27 @@ fn cabled_of(listed: Vec<UsbmuxdDevice>) -> Vec<Attached> {
     out
 }
 
+/// The devices usbmuxd lists on Wi-Fi and not on a cable. phonedriver does not reach a device through those
+/// listings (D47, D103), so `doctor` names them to explain why `devices` leaves them out.
+fn network_only_of(listed: &[UsbmuxdDevice]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for d in listed {
+        let cabled = listed
+            .iter()
+            .any(|o| o.udid == d.udid && o.connection_type == Connection::Usb);
+        if matches!(d.connection_type, Connection::Network(_)) && !cabled && !out.contains(&d.udid)
+        {
+            out.push(d.udid.clone());
+        }
+    }
+    out
+}
+
+pub async fn network_only() -> Result<Vec<String>, IdeviceError> {
+    let mut mux = usbmuxd_addr().connect(0).await?;
+    Ok(network_only_of(&mux.get_devices().await?))
+}
+
 /// One entry per device; the cable wins over the network.
 fn merge(mut cabled: Vec<Attached>, lan: Vec<Attached>) -> Vec<Attached> {
     for device in lan {
@@ -536,6 +557,20 @@ mod tests {
                 listed("B", 4, Connection::Usb),
             ]),
             vec![on_cable("B", 3)]
+        );
+    }
+
+    #[test]
+    fn a_device_usbmuxd_lists_only_on_wifi_is_named_once_and_one_on_the_cable_is_not() {
+        let wifi = |last| Connection::Network(std::net::IpAddr::from([192, 168, 1, last]));
+        assert_eq!(
+            network_only_of(&[
+                listed("A", 7, wifi(6)),
+                listed("A", 8, wifi(6)),
+                listed("B", 3, Connection::Usb),
+                listed("B", 9, wifi(7)),
+            ]),
+            vec!["A".to_string()]
         );
     }
 

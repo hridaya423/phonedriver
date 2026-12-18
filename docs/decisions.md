@@ -12557,3 +12557,13 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 
 **Cost.** A heads-up notification that was up when a call began no longer stops a touch by points under it; the previous reply named it as over the screen. Not run on an automotive head unit.
 
+
+## D1308. `wifi on` says what it waits for and ends; `doctor` names a device usbmuxd sees only on Wi-Fi (2026-12-18, amends D47, D103)
+
+**Problem.** Issue #81, Windows 11, iPhone 13 Pro Max on iOS 27.2.1, phonedriver 0.2.1. `phonedriver wifi on` on the cable held one connection to usbmuxd and never returned, with no output. With the cable out, Windows usbmuxd listed the phone as `ConnectionType: Network` while `doctor` said `0 iPhone or iPad attached` and `devices` said `no devices`.
+
+**Reading.** The second report follows from the first. phonedriver never reaches a device through usbmuxd's network listings (D47): it finds a device on Wi-Fi by its own `_apple-mobdev2._tcp` and `_remotepairing._tcp` announcements, and only for the devices `wifi on` remembered; off a Mac the services then go through the remote pairing tunnel (D103), because the device closes lockdown's services over Wi-Fi. `wifi on` never finished, so the phone was never remembered or paired. idevice parses the Windows `NetworkAddress` (family 2 in the first byte) correctly; the reporter's rewrites of it could not change the result because phonedriver drops those listings by design. Where `wifi on` waited is not known. The likeliest step is the remote pair-setup: idevice waits without limit after the device answers `awaitingUserConsent`, which on iOS 26.5 (D103) it did not send.
+
+**Choice.** Each step of `wifi on` (the lockdown switch, reading it back, the remote pairing) prints what it is waiting for after 3 s and fails after a limit, 30 s for the lockdown steps and 120 s for the pairing, naming the step and what to do. `doctor` adds a warning for each device usbmuxd lists on Wi-Fi and phonedriver does not: before `wifi on` it says to run it on the cable; after, it says no announcement was found and names multicast DNS on UDP 5353.
+
+**Proof.** Unit tests on Windows (win-pc): a step that never answers fails with its name in 120 s of paused time; a step that answers after the nudge succeeds; usbmuxd listings yield each Wi-Fi-only udid once and skip a cabled one; the two `doctor` texts. Not run against an iPhone on iOS 27.2: whether the pairing now asks on the device, and whether it then completes, is still unproven.
