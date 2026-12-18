@@ -12557,3 +12557,12 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 
 **Cost.** A heads-up notification that was up when a call began no longer stops a touch by points under it; the previous reply named it as over the screen. Not run on an automotive head unit.
 
+## D1319. A switch that repaints after the settle is told in its own reply (2026-12-18, amends D379)
+
+**Problem.** `Actor::confirm` waits up to `CONFIRM_WAIT` (1 s) for a tapped switch, checkbox, radio or tab to show its new state. When the state arrived in that window it returned the reply as it was: no change, `s.last` still the screen from before the repaint. The agent was told nothing changed and the flip showed up in the diff of its next call.
+
+**Choice.** A late `Some(true)` verdict read from a fresh screen builds the reply's changes with `answer` against the session's last screen, adds them to what the reply already said (or replaces it when the whole screen is new), marks the reply changed, drops the `nochange` explanation and makes the fresh screen the session's last.
+
+**Proof.** `daemon::a_switch_that_repaints_late_is_told_in_its_own_reply_and_not_in_the_next_call`: a switch that flips 900 ms after the tap. Red on `v0.2.5`: the reply's observation text was empty and `changed` false (`settle_ms` 500). Green with the change (mini, 554 passed in `daemon:: assert:: set:: aimed::`). A flip at 500 ms was already told (the settle saw it); at 2 s the reply says `not confirmed ... is still off`, as before.
+
+**Limits.** A flip that comes after the confirm window is still told by the next call. Seen on the fake device only; the window is a constant, not a timing measured on an emulator.

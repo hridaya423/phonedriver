@@ -9569,6 +9569,47 @@ async fn a_switch_that_flips_says_tapped() {
     assert!(summary(&r).starts_with("tapped"), "{r}");
 }
 
+/// A switch that repaints after the screen settled but inside the confirm window: the reply tells the flip, and the
+/// next call's diff does not tell it again.
+#[tokio::test(start_paused = true)]
+async fn a_switch_that_repaints_late_is_told_in_its_own_reply_and_not_in_the_next_call() {
+    let (source, fake) = FakeSource::with(vec![stateful_tree("Home", false, false)]);
+    let (d, _home) = daemon(source);
+    ok(&d, "default", "snapshot", json!({})).await;
+    let later = tokio::spawn({
+        let fake = fake.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            fake.set_tree(stateful_tree("Home", true, false));
+        }
+    });
+    let r = ok(&d, "default", "act", tap_text("Alarm")).await;
+    later.await.unwrap();
+    assert!(summary(&r).starts_with("tapped"), "{r}");
+    assert!(
+        r["observation"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Alarm"),
+        "{r}"
+    );
+    assert!(r.get("nochange").is_none_or(Value::is_null), "{r}");
+    let next = ok(
+        &d,
+        "default",
+        "wait",
+        json!({"condition": {"settled": true}}),
+    )
+    .await;
+    assert!(
+        !next["observation"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Alarm"),
+        "{next}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_tap_that_brought_up_a_dialog_is_not_judged_by_the_state_behind_it() {
     let (source, fake) = FakeSource::with(vec![stateful_tree("Home", false, false)]);

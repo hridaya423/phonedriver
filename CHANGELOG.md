@@ -76,6 +76,7 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ### Fixes
 
+- **A switch, checkbox or radio that repaints after the screen settled is told in its own reply** (D1319): the reply said nothing changed and the flip showed up in the next call. 
 - **A swipe by points reaches an open notification shade or control center on Android** ([#80](https://github.com/hridaya423/phonedriver/issues/80), D1307): with the shade already open, `swipe up --from x,y` to close it was refused with `another app took the screen (System UI); nothing was sent`. A touch given by points now goes into a System UI panel that was over the app when the call began. A call's screen or pill, and a panel that opens during the call, are still refused, and a tap on an app's element under the panel still is.
 - Android startup errors name the device when the agent times out or exits. A broken adb stream now reports the read error instead of exit code `-1` (D1304).
 - **A release whose changelog section is too long no longer fails to publish** (D1209): the release workflow passed dist's release notes and plan as environment variables, which Linux refuses over 128 KiB, so the 0.2.0 release had to be finished by hand. They are now files. A section over 100,000 bytes becomes its summary line, a link to its heading in `CHANGELOG.md` and dist's install block, because GitHub rejects a release body over 125,000 characters.
