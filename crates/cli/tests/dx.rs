@@ -27,28 +27,6 @@ fn the_secret_error_shows_how_to_pipe_it_and_not_the_top_level_usage() {
     assert!(!stderr.contains("hunter2"), "{stderr}");
 }
 
-#[cfg(unix)]
-fn start_daemon(c: &Command, out: &std::path::Path) -> (String, impl FnOnce(&str)) {
-    let started = std::process::Command::new("sh")
-        .args(["-c", r#""$0" daemon < /dev/null > "$1" 2>&1 & echo $!"#])
-        .arg(c.get_program())
-        .arg(out)
-        .envs(c.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
-        .output()
-        .unwrap();
-    assert!(started.status.success());
-    let pid = ready_pid(out);
-    (pid, |pid: &str| {
-        let alive = std::process::Command::new("kill")
-            .args(["-0", pid])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .unwrap()
-            .success();
-        assert!(!alive, "stop returned while the daemon (pid {pid}) ran");
-    })
-}
-
 fn walk(cmd: &clap::Command, path: &str, problems: &mut Vec<String>) {
     for sub in cmd.get_subcommands() {
         let name = format!("{path} {}", sub.get_name());
