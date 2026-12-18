@@ -11126,3 +11126,7 @@ Film 14. 19:28 UTC. Delivery complete in /Users/hridyaagrawal/Honey/phonedriver-
 ## 2026-12-18. A switch that repaints late is told in its own reply (D1319)
 
 Red on v0.2.5 (mini, `cargo test --locked -p phonedriver --test all -- a_switch_that_repaints_late`): the reply for a tap on a switch that flipped 900 ms later had `"changed":false` and empty text. Green with the fix; `daemon:: assert:: set:: aimed::` 554 passed and `cargo clippy --locked -p phonedriver --all-targets -- -D warnings` clean on the mini. Fake device only; the confirm window is a constant, not measured on an emulator.
+
+## 2026-12-18. A waiting assert ends when its client goes away (D1320)
+
+Red on v0.2.5 (mini, `--test all -- a_wait_or_a_waiting_assert`): `the next call waited 29.711833833s behind a assert nobody was listening to`. Green with the fix; the existing wait case still passes in the same test. Same wider run and clippy as D1319. Not run over MCP cancel or on a device.

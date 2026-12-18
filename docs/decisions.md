@@ -12566,3 +12566,11 @@ On a tag push, `release.yml` calls `./.github/workflows/ci.yml` at the same comm
 **Proof.** `daemon::a_switch_that_repaints_late_is_told_in_its_own_reply_and_not_in_the_next_call`: a switch that flips 900 ms after the tap. Red on `v0.2.5`: the reply's observation text was empty and `changed` false (`settle_ms` 500). Green with the change (mini, 554 passed in `daemon:: assert:: set:: aimed::`). A flip at 500 ms was already told (the settle saw it); at 2 s the reply says `not confirmed ... is still off`, as before.
 
 **Limits.** A flip that comes after the confirm window is still told by the next call. Seen on the fake device only; the window is a constant, not a timing measured on an emulator.
+
+## D1320. A waiting assert ends when its client goes away (2026-12-18, amends D1223)
+
+**Problem.** D1223 made `wait` and `shell` end on a cancel or a closed socket. A waiting `assert` (text, screen, value, net-seen) was missed: a cancelled `assert ... --timeout-ms 30000` held the device until its timeout and the next call queued behind it.
+
+**Choice.** `Call::ends_when_its_client_goes` includes an `assert` whose condition waits (`assert::waits`); the assert's poll loop also stops with `the client went away, so the assert ended` when the flag is set, so an assert inside a batch stops polling as well. An assert that reads once (perf, storage, pixels, no-text) is not cut: it ends after one read.
+
+**Proof.** `daemon::a_wait_or_a_waiting_assert_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_behind_it` (the existing wait test, now run for both calls). Red on `v0.2.5`: `the next call waited 29.711833833s behind a assert nobody was listening to`; green with the change. Not run on a device or over MCP cancel: it takes the same flag as a closed socket.

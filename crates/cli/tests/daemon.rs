@@ -2796,32 +2796,45 @@ async fn a_wait_answers_with_what_changed_since_the_screen_the_agent_saw() {
 }
 
 #[tokio::test]
-async fn a_wait_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_behind_it() {
-    let (source, _fake) = FakeSource::with(vec![tree(&["One"])]);
-    let (d, home) = daemon(source);
-    let path = local_socket(home.path(), "d.sock");
-    tokio::spawn(d.clone().serve(path.clone()));
-    wait_for_socket(&path).await;
-    rpc(&path, "s", "snapshot", json!({})).await;
-    let stream = phonedriver::daemon::socket::connect(&path).await.unwrap();
-    let (read, mut write) = tokio::io::split(stream);
-    let req = json!({"jsonrpc": "2.0", "id": 1, "method": "wait", "params": {
-        "session": "s", "condition": {"appears": {"text": "Never"}}, "timeout_ms": 30000}});
-    write
-        .write_all(format!("{req}\n").as_bytes())
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    drop(write);
-    drop(read);
-    let started = std::time::Instant::now();
-    let reply = rpc(&path, "s", "snapshot", json!({})).await;
-    assert!(reply.get("result").is_some(), "{reply}");
-    assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "the next call waited {:?} behind a wait nobody was listening to",
-        started.elapsed()
-    );
+async fn a_wait_or_a_waiting_assert_ends_when_its_client_goes_away_and_the_next_call_does_not_queue_behind_it()
+ {
+    let requests = [
+        (
+            "wait",
+            json!({"condition": {"appears": {"text": "Never"}}, "timeout_ms": 30000}),
+        ),
+        (
+            "assert",
+            json!({"that": "text", "text": "Never", "timeout_ms": 30000}),
+        ),
+    ];
+    for (method, mut params) in requests {
+        let (source, _fake) = FakeSource::with(vec![tree(&["One"])]);
+        let (d, home) = daemon(source);
+        let path = local_socket(home.path(), "d.sock");
+        tokio::spawn(d.clone().serve(path.clone()));
+        wait_for_socket(&path).await;
+        rpc(&path, "s", "snapshot", json!({})).await;
+        let stream = phonedriver::daemon::socket::connect(&path).await.unwrap();
+        let (read, mut write) = tokio::io::split(stream);
+        params["session"] = json!("s");
+        let req = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        write
+            .write_all(format!("{req}\n").as_bytes())
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drop(write);
+        drop(read);
+        let started = std::time::Instant::now();
+        let reply = rpc(&path, "s", "snapshot", json!({})).await;
+        assert!(reply.get("result").is_some(), "{reply}");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the next call waited {:?} behind a {method} nobody was listening to",
+            started.elapsed()
+        );
+    }
 }
 
 #[tokio::test]

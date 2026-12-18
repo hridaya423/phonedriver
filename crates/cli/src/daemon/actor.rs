@@ -131,9 +131,14 @@ impl Call {
     }
 
     /// A call that ends when its client goes away or cancels it (D354): a `wait` has sent nothing to the device, and a
-    /// `shell` has sent all it will, so only the waiting for its output stops (D1223).
+    /// `shell` has sent all it will, so only the waiting for its output stops (D1223). An `assert` that polls for its
+    /// condition touches nothing either (D1319).
     fn ends_when_its_client_goes(&self) -> bool {
-        matches!(self, Call::Wait(_) | Call::Shell(_))
+        match self {
+            Call::Wait(_) | Call::Shell(_) => true,
+            Call::Assert(p) => assert::waits(&p.that),
+            _ => false,
+        }
     }
 
     /// Whether the actor takes the lease for this call's session before running it (`Actor::handle`); the others
