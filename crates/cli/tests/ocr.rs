@@ -35,6 +35,7 @@ fn read(path: &str) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 
+#[cfg(not(target_os = "macos"))]
 fn texts(png: &[u8], w: f32, h: f32) -> Vec<String> {
     recognize(png, Size { w, h })
         .unwrap()

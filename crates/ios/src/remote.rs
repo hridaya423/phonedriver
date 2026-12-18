@@ -168,6 +168,7 @@ async fn tunnel(addr: SocketAddr, record: &mut RpPairingFile) -> Result<Tunnel, 
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     const KEY: [u8; 16] = [7; 16];
 
     #[test]

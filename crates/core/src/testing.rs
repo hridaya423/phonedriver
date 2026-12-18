@@ -470,12 +470,6 @@ impl FakeDevice {
         *lock(&self.shot_failures) = errors.into_iter().rev().collect();
     }
 
-    /// After the next `screenshot()`, `tree()` returns these in order, then keeps the last: a window that appears
-    /// while the picture is taken.
-    pub fn after_screenshot(&self, trees: Vec<RawTree>) {
-        *lock(&self.after_shot) = Some(trees);
-    }
-
     /// The next `gesture()` and `scroll()` calls fail with these errors, in order, after the screen has changed.
     pub fn fail_gestures(&self, errors: Vec<Error>) {
         *lock(&self.gesture_failures) = errors.into_iter().rev().collect();
@@ -486,25 +480,9 @@ impl FakeDevice {
         *lock(&self.app_op_failures) = errors.into_iter().rev().collect();
     }
 
-    /// The next `launch()` calls fail with these errors, in order, before one succeeds.
-    pub fn fail_launches(&self, errors: Vec<Error>) {
-        *lock(&self.launch_failures) = errors.into_iter().rev().collect();
-    }
-
-    /// The next `sensor()` calls fail with these errors, in order, where `None` lets that call succeed; a failed call is
-    /// still logged.
-    pub fn fail_sensors(&self, errors: Vec<Option<Error>>) {
-        *lock(&self.sensor_failures) = errors.into_iter().rev().collect();
-    }
-
     /// The next `tree()` calls fail with these errors, in order, before one succeeds.
     pub fn fail_trees(&self, errors: Vec<Error>) {
         *lock(&self.tree_failures) = errors.into_iter().rev().collect();
-    }
-
-    /// The next `page()` calls fail with these errors, in order, before one succeeds.
-    pub fn fail_pages(&self, errors: Vec<Error>) {
-        *lock(&self.page_failures) = errors.into_iter().rev().collect();
     }
 
     /// The next `text()` calls fail with these errors, in order, before one succeeds.
@@ -515,11 +493,6 @@ impl FakeDevice {
     /// The next `text()` calls take effect and then fail with these errors: the reply was lost, not the text.
     pub fn drop_after_text(&self, errors: Vec<Error>) {
         *lock(&self.text_drops) = errors.into_iter().rev().collect();
-    }
-
-    /// The next `key()` calls fail with these errors, in order, before one succeeds.
-    pub fn fail_keys(&self, errors: Vec<Error>) {
-        *lock(&self.key_failures) = errors.into_iter().rev().collect();
     }
 
     /// `"tree"` and `"screenshot"` in the order the device was asked, to tell what a screenshot was taken after.
@@ -548,29 +521,10 @@ impl FakeDevice {
         *lock(&self.on_field) = Some(Box::new(f));
     }
 
-    /// After a `gesture` call for which `f` returns trees, `tree()` returns those in order, then keeps the last.
-    /// Frames that follow the screen without the `FRAMES` capability, as simio's on the iOS Simulator.
-    pub fn following_frames(mut self) -> FakeDevice {
-        self.info.capabilities -= Capabilities::FRAMES;
-        self.follows = true;
-        self
-    }
-
     /// Declares `FRAMES` but no longer follows the screen, as a Simulator whose simio follower ended.
     pub fn frames_lost(mut self) -> FakeDevice {
         self.frames_lost = true;
         self
-    }
-
-    /// `text()` draws a frame `shown` after it starts and returns at `confirmed`, as the iOS runner confirms text
-    /// after the app has drawn it.
-    pub fn text_shows_before_it_returns(&self, shown: Duration, confirmed: Duration) {
-        *lock(&self.text_shows) = Some((shown, confirmed));
-    }
-
-    /// `read_what_scrolls` moves the reads to these, once, as a Simulator's reads move from simio to the runner.
-    pub fn reads_what_scrolls_by_another_route(&self, trees: Vec<RawTree>) {
-        *lock(&self.other_route) = Some(trees);
     }
 
     pub fn on_gesture(&self, f: impl Fn(&Gesture) -> Option<Vec<RawTree>> + Send + Sync + 'static) {
@@ -580,14 +534,6 @@ impl FakeDevice {
     /// The screens a launch of an app shows, as an app started again opens on its first screen.
     pub fn on_launch(&self, f: impl Fn(&AppId) -> Option<Vec<RawTree>> + Send + Sync + 'static) {
         *lock(&self.on_launch) = Some(Box::new(f));
-    }
-
-    /// `tree()` returns this from now on, as a screen that changes while the daemon waits.
-    /// `tree()` returns these in order, then keeps the last.
-    /// The next `key`, `button` or `text` waits past the keyboard's turn, as `Device::key_maybe_twice` reports.
-    pub fn keyboard_late(&self) {
-        self.late_next
-            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn sent_keys(&self) {
@@ -619,12 +565,6 @@ impl FakeDevice {
         self
     }
 
-    /// The profile it makes is a managed one, as a device gives a second lane.
-    pub fn with_work_profiles(mut self) -> FakeDevice {
-        self.work_profile = true;
-        self.with_profiles()
-    }
-
     /// How long making a profile takes, as on an emulator that is busy.
     pub fn set_profile_new_takes(&self, takes: std::time::Duration) {
         *lock(&self.profile_takes) = takes;
@@ -654,37 +594,9 @@ impl FakeDevice {
             .store(quits, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// A launched app comes to the front only at the `reads`th `foreground()` call after its launch, as a slow cold
-    /// start does.
-    pub fn set_launch_takes(&self, reads: usize) {
-        self.launch_reads
-            .store(reads, std::sync::atomic::Ordering::Relaxed);
-    }
-
     /// The app in front, as `foreground` reports it until a launch changes it.
     pub fn set_foreground(&self, app: Option<AppId>) {
         *lock(&self.foreground) = app;
-    }
-
-    /// A screen of `front` that `app` opened in its own task.
-    pub fn set_shows_within(&self, app: AppId, front: AppId) {
-        lock(&self.within).push((app, front));
-    }
-
-    /// The app `home_app` reports as the system's home.
-    pub fn set_home(&self, app: Option<AppId>) {
-        *lock(&self.home) = app;
-    }
-
-    /// The app `open_url` reports as handling a link that names no app.
-    pub fn set_url_handler(&self, app: Option<AppId>) {
-        *lock(&self.url_handler) = app;
-    }
-
-    /// The apps that `running` says have a process; every other app starts cold.
-    /// Each push and pull from now on takes this long, whatever becomes of the connection.
-    pub fn stall_files(&self, takes: std::time::Duration) {
-        *lock(&self.files_take) = takes;
     }
 
     pub fn set_agent(&self, name: &str) {
@@ -702,20 +614,9 @@ impl FakeDevice {
         self
     }
 
-    pub fn with_back_via(mut self, via: &'static str) -> FakeDevice {
-        self.back_via = Some(via);
-        self
-    }
-
     /// What `system_bars` answers: the status bar and the home indicator of a phone.
     pub fn with_system_bars(mut self, bars: Vec<Rect>) -> FakeDevice {
         self.bars = bars;
-        self
-    }
-
-    /// A device whose web pages reach the tree after their web views, as an iOS Simulator read through the runner.
-    pub fn with_web_page_lag(mut self) -> FakeDevice {
-        self.web_page_lags = true;
         self
     }
 
@@ -735,16 +636,6 @@ impl FakeDevice {
     pub fn lacking(mut self, caps: Capabilities) -> FakeDevice {
         self.info.capabilities -= caps;
         self
-    }
-
-    /// How long `landed()` takes from now on, as a device that confirms its inputs late does.
-    pub fn take_to_land(&self, wait: std::time::Duration) {
-        *lock(&self.landing) = wait;
-    }
-
-    /// The next `landed()` calls fail with these errors, in order: inputs answered before the device lost them.
-    pub fn lose_inputs(&self, errors: Vec<Error>) {
-        *lock(&self.lost_inputs) = errors.into_iter().rev().collect();
     }
 
     /// Each gesture from now on is held back this long before it is made, as a touch under a notification banner is.
@@ -767,25 +658,6 @@ impl FakeDevice {
         self.zone_reads.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// The screen size `current_screen()` reports from now on, as a device that follows its own rotation does.
-    pub fn rotate_to(&self, screen: Size) {
-        *lock(&self.display) = Some(screen);
-    }
-
-    /// The apps an `install` adds to the device, none for a file that replaces an app.
-    /// The connection drops right after an install: the first read of the app in front answers that the device is
-    /// gone.
-    pub fn set_drops_after_install(&self) {
-        *lock(&self.drops_after_install) = true;
-    }
-
-    /// Installs from now on lose the connection: `found` is what is installed or replaced once it is back, and
-    /// `None` that nothing shows the install landed.
-    pub fn set_install_cut(&self, found: Option<&[&str]>) {
-        *lock(&self.install_cut) =
-            Some(found.map(|f| f.iter().map(|id| AppId((*id).into())).collect()));
-    }
-
     pub fn set_installs(&self, ids: &[&str]) {
         *lock(&self.installs) = ids.iter().map(|id| AppId((*id).into())).collect();
     }
@@ -793,12 +665,6 @@ impl FakeDevice {
     /// What `installed_at` answers for every app from now on.
     pub fn set_installed_at(&self, stamp: &str) {
         *lock(&self.installed_at) = Some(stamp.into());
-    }
-
-    /// Each install from now on replaces the app in front: it comes back only at the `returns`th `foreground()` call
-    /// after the install, with `com.android.systemui` in front until then, or with `None` the home app takes its place.
-    pub fn set_replaces_front(&self, returns: Option<usize>) {
-        *lock(&self.replaces_front) = Some(returns);
     }
 
     /// The apps whose build was asked for, in order.
@@ -819,11 +685,6 @@ impl FakeDevice {
     /// What `shortcuts()` answers for every app; unset, the device is one that cannot list them.
     pub fn set_shortcuts(&self, shortcuts: Vec<Shortcut>) {
         *lock(&self.shortcuts) = Some(shortcuts);
-    }
-
-    /// A started shortcut brings `app` to the front, as Phone's "New contact" brings Contacts.
-    pub fn set_shortcut_opens(&self, app: AppId) {
-        *lock(&self.shortcut_opens) = Some(app);
     }
 
     /// The launchable apps `apps()` reports, as `(id, name)`.
@@ -878,13 +739,6 @@ impl FakeDevice {
         });
     }
 
-    /// The status bar has no receiver for the demo clock, as the Honor X8's MagicOS: `demo on` answers that part.
-    pub fn with_demo_clock_ignored(&self) {
-        if let Some(d) = lock(&self.demo).as_mut() {
-            d.clock_ignored = true;
-        }
-    }
-
     /// The status bar's values now; `None` without `with_demo`.
     /// The device pins an environment, holding these values (`None`: it holds none for the key).
     pub fn with_env(&self, values: &[(&str, Option<&str>)]) {
@@ -904,11 +758,6 @@ impl FakeDevice {
     /// The device does not have `value` for `key`, and says `why` when asked.
     pub fn env_refuses(&self, key: &str, value: &str, why: &str) {
         lock(&self.env_refuses).push((key.into(), value.into(), why.into()));
-    }
-
-    /// Taking the demo dressing away also takes these keys away, as `simctl status_bar clear` does.
-    pub fn demo_off_clears(&self, keys: &[&str]) {
-        *lock(&self.demo_clears) = keys.iter().map(|k| (*k).to_string()).collect();
     }
 
     /// What the device holds for each key of its environment.
@@ -935,13 +784,6 @@ impl FakeDevice {
         *lock(&self.recording_rate)
     }
 
-    /// Ends a running recording the way a lost connection does: the next stop finds none.
-    pub fn lose_recording(&self) {
-        if let Some(running) = lock(&self.recorder).as_mut() {
-            *running = None;
-        }
-    }
-
     /// The same device, which tells of crashes and unanswering apps from the start, as an Android device whose
     /// crash watch registered.
     pub fn telling_faults(mut self) -> FakeDevice {
@@ -949,13 +791,6 @@ impl FakeDevice {
         faults.watch(true);
         self.faults = Some(watch::channel(faults).0);
         self
-    }
-
-    /// The device stops or starts telling of faults.
-    pub fn watch_faults(&self, on: bool) {
-        if let Some(f) = &self.faults {
-            f.send_modify(|f| f.watch(on));
-        }
     }
 
     pub fn fault(&self, app: &str, kind: crate::fault::Kind, what: &str) {
@@ -979,29 +814,9 @@ impl FakeDevice {
         *lock(&self.log_lines) = Some(lines.iter().map(|l| l.to_string()).collect());
     }
 
-    /// How long a `log_wait` takes before it answers.
-    /// Reads its tree as the iOS accessibility service does: the screen as it is when the read begins, `takes`
-    /// later.
-    pub fn with_live_tree(mut self, takes: Duration) -> FakeDevice {
-        self.info.capabilities |= Capabilities::LIVE_TREE;
-        self.tree_takes = takes;
-        self
-    }
-
     /// Every tree read from now on takes this long, as on a device that has stopped answering promptly.
     pub fn stall_trees(&self, takes: Duration) {
         *lock(&self.stall) = takes;
-    }
-
-    /// Whether `secure_content_hidden` answers yes from now on.
-    pub fn set_secure_hidden(&self, hidden: bool) {
-        self.secure_hidden
-            .store(hidden, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    pub fn with_notice(mut self, notice: &'static str) -> FakeDevice {
-        self.notice = Some(notice);
-        self
     }
 
     /// `launch` returns this long after it is called, as `simctl launch` returns after the app's first frames.
@@ -1044,11 +859,6 @@ impl FakeDevice {
     /// What `sight()` answers from now on; by default it refuses, as a native app's does.
     pub fn show_sight(&self, answer: FakeSight) {
         *lock(&self.sight) = answer;
-    }
-
-    /// What the next calls of `compose_changes()` answer, one each; after them it answers `None`.
-    pub fn count_compose_changes(&self, counts: &[&str]) {
-        *lock(&self.compose_changes) = counts.iter().map(|c| c.to_string()).collect();
     }
 
     /// The web page `page()` reads from now on; without one it refuses, as an app with no web page does.
@@ -1128,12 +938,6 @@ impl FakeDevice {
         *lock(&self.keys_stay_in) = Some(id);
     }
 
-    /// Leaves no field with input focus from now on.
-    pub fn lose_input_focus(&self) {
-        self.no_input_focus
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
     /// The field window of each `text` and Enter key, in the order they were asked for.
     pub fn keys_windows(&self) -> Vec<Option<crate::device::FieldWindow>> {
         lock(&self.keys_windows_seen).clone()
@@ -1208,29 +1012,6 @@ impl FakeDevice {
         });
     }
 
-    /// The next request for the stream to catch up goes unanswered for `waited` and fails, as when an emulator's
-    /// agent stalls (decision D284).
-    pub fn catch_up_unanswered(&self, waited: std::time::Duration) {
-        *lock(&self.unanswered) = Some(waited);
-    }
-
-    /// The next request for the stream to catch up is answered only `after`, with `frames` delivered then, as on an
-    /// emulator whose encoder ran seconds behind its screen (decision D321).
-    pub fn catch_up_late(&self, after: std::time::Duration, frames: Vec<FrameRef>) {
-        *lock(&self.caught_up_late) = Some((after, frames));
-    }
-
-    /// The fake can save and put back its whole state, as an emulator can.
-    pub fn with_snapshots(self) -> FakeDevice {
-        *lock(&self.snapshots) = Some(Default::default());
-        self
-    }
-
-    /// The screen the fake shows once a saved state is put back.
-    pub fn show_after_load(&self, tree: RawTree) {
-        *lock(&self.after_load) = Some(tree);
-    }
-
     /// What the fake app's data holds: what `app_data_save` writes and `app_data_restore` puts back.
     pub fn set_app_data(&self, data: &[u8]) {
         *lock(&self.app_data) = data.to_vec();
@@ -1243,12 +1024,6 @@ impl FakeDevice {
     /// A device whose frames come through a motion tracker, which the test feeds before it pushes each frame.
     pub fn with_motion(mut self) -> FakeDevice {
         self.motion = Some(std::sync::Arc::new(crate::motion::Tracker::new()));
-        self
-    }
-
-    /// The same device with no touches of its own to give, as a Simulator.
-    pub fn without_touches(mut self) -> FakeDevice {
-        self.no_touches = true;
         self
     }
 
@@ -1300,11 +1075,6 @@ impl FakeDevice {
         lock(&self.log_windows).clone()
     }
 
-    /// An address that holds `part` is refused, as a device that cannot parse it refuses it.
-    pub fn refuse_opening(&self, part: &str) {
-        *lock(&self.unopenable) = Some(part.to_string());
-    }
-
     pub fn queue_drain(&self, reading: crate::drain::Reading) {
         lock(self.drain.as_ref().expect("a device made `with_drain`")).push_back(reading);
     }
@@ -1317,22 +1087,10 @@ impl FakeDevice {
         lock(self.perf.as_ref().expect("a device made `with_perf`")).push_back(reading);
     }
 
-    /// The same device, which sees the requests of web pages and of nothing else, as an Android device does.
-    pub fn with_requests_from_pages_only(mut self) -> FakeDevice {
-        self.pages_only = true;
-        self.with_requests()
-    }
-
     /// The same device, whose requests are heard only from an app started for them (`launch_watched`).
     pub fn with_watched_launches(mut self) -> FakeDevice {
         self.watches = true;
         self.with_requests()
-    }
-
-    /// A device that hears an app's requests from outside it, so an app that runs is watched without a restart.
-    pub fn with_watch_from_outside(mut self) -> FakeDevice {
-        self.watch_restarts = false;
-        self.with_watched_launches()
     }
 
     /// Frames the app drew now: every read counts them until one resets the counts.

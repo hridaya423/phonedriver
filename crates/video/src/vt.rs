@@ -301,43 +301,7 @@ fn copy(image: &CVImageBuffer) -> Result<Frame, DecodeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::h264::{Decoder, WirePacket, read_header, read_packet};
-    use crate::ipad::{gives_ffmpegs_pictures, units};
-
-    const AGENT: &[u8] = include_bytes!("../tests/fixtures/settings_scroll.h264");
-
-    async fn agent_units() -> Vec<Vec<u8>> {
-        let mut rest = AGENT;
-        read_header(&mut rest).await.unwrap();
-        let mut units = Vec::new();
-        while let Ok(packet) = read_packet(&mut rest).await {
-            if let WirePacket::Access(unit) = packet {
-                units.push(unit.data);
-            }
-        }
-        units
-    }
-
-    fn same_pictures(units: &[Vec<u8>]) -> usize {
-        let mut software = Decoder::new().unwrap();
-        let mut hardware = VideoToolbox::new().unwrap();
-        let mut pictures = 0;
-        for (i, unit) in units.iter().enumerate() {
-            let expected = software.decode(unit).unwrap();
-            let got = hardware.decode(unit).unwrap();
-            let Some(expected) = expected else {
-                assert!(got.is_none(), "unit {i} is no picture");
-                continue;
-            };
-            let got = got.unwrap_or_else(|| panic!("unit {i} gave no picture"));
-            assert_eq!((got.width, got.height), (expected.width, expected.height));
-            assert!(got.y == expected.y, "unit {i}: the luma differs");
-            assert!(got.u == expected.u, "unit {i}: the U plane differs");
-            assert!(got.v == expected.v, "unit {i}: the V plane differs");
-            pictures += 1;
-        }
-        pictures
-    }
+    use crate::ipad::gives_ffmpegs_pictures;
 
     #[test]
     fn video_toolbox_gives_the_pictures_ffmpeg_gives_on_a_capture_of_the_ios_stream() {

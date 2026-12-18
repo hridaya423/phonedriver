@@ -133,6 +133,7 @@ mod routes;
 mod scenes;
 #[path = "scenes_mcp.rs"]
 mod scenes_mcp;
+#[cfg(unix)]
 #[path = "support/scratch.rs"]
 mod scratch;
 #[path = "secret_property.rs"]

@@ -23,14 +23,6 @@ fn screen_of(package: &str, nodes: &str) -> RawTree {
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
 
-pub(crate) fn with_bar(bar: u32) -> RawTree {
-    let json = format!(
-        r#"{{"windows":[{{"id":1,"type":"application","package":"com.example","bounds":[0,0,360,800]}}],"bar":{bar},"nodes":[
-        {{"p":-1,"w":1,"cls":"android.widget.FrameLayout","b":[0,0,360,800],"f":"vVe"}}]}}"#
-    );
-    RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
-}
-
 fn cart() -> RawTree {
     screen(&[
         r#"{"p":0,"w":1,"cls":"android.widget.TextView","text":"Cart","b":[0,20,360,60],"f":"vVe"}"#,
