@@ -8,6 +8,14 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 - `type --into` sets a whole native field's text on a visible Android display instead of pasting it, which spares the clipboard round trip (D1315).
 
+### Fixes
+
+- **`type` judges its field on the screen it aimed at** (D1321): after the screen changed by itself, a field that had become a web page's was not recognised, and a secret went into it instead of being refused.
+- **A cancelled `assert` that waits for its condition stops** (D1320): it held the device until its timeout, so the next call queued behind it. `wait` and `shell` already stopped (D1223).
+- **A switch, checkbox or radio that repaints after the screen settled is told in its own reply** (D1319): the reply said nothing changed and the flip showed up in the next call. 
+- **A batch names the tap that did nothing, and no longer calls a verified step "no element changed"** (D1317): in `type` then `tap`, the typing's change filled the batch's diff, so a dead second tap got no hint and the model read the old error line as acceptance. The reply now marks each tap step that drew something while no listed element changed, whatever the steps before it did, and a batch whose steps are all verified does not say `no element changed`.
+- **Screens a batch only passed through are not told as "back" later** (D1318): `batch`, `set` and standing orders showed the agent one screen, but each step had put its own into the history of screens it had seen, so a later back to one of them said "back, unchanged" against a screen the agent never saw. Only the screen the call began on and the one it ended on are remembered now.
+
 ## 0.2.1
 
 ### Safety and secrets
@@ -82,11 +90,6 @@ Every release of phonedriver, newest first. Binaries and checksums for each vers
 
 ### Fixes
 
-- **`type` judges its field on the screen it aimed at** (D1321): after the screen changed by itself, a field that had become a web page's was not recognised, and a secret went into it instead of being refused.
-- **A cancelled `assert` that waits for its condition stops** (D1320): it held the device until its timeout, so the next call queued behind it. `wait` and `shell` already stopped (D1223).
-- **A switch, checkbox or radio that repaints after the screen settled is told in its own reply** (D1319): the reply said nothing changed and the flip showed up in the next call. 
-- **A batch names the tap that did nothing, and no longer calls a verified step "no element changed"** (D1317): in `type` then `tap`, the typing's change filled the batch's diff, so a dead second tap got no hint and the model read the old error line as acceptance. The reply now marks each tap step that drew something while no listed element changed, whatever the steps before it did, and a batch whose steps are all verified does not say `no element changed`.
-- **Screens a batch only passed through are not told as "back" later** (D1318): `batch`, `set` and standing orders showed the agent one screen, but each step had put its own into the history of screens it had seen, so a later back to one of them said "back, unchanged" against a screen the agent never saw. Only the screen the call began on and the one it ended on are remembered now.
 - **A swipe by points reaches an open notification shade or control center on Android** ([#80](https://github.com/hridaya423/phonedriver/issues/80), D1307): with the shade already open, `swipe up --from x,y` to close it was refused with `another app took the screen (System UI); nothing was sent`. A touch given by points now goes into a System UI panel that was over the app when the call began. A call's screen or pill, and a panel that opens during the call, are still refused, and a tap on an app's element under the panel still is.
 - Android startup errors name the device when the agent times out or exits. A broken adb stream now reports the read error instead of exit code `-1` (D1304).
 - **A release whose changelog section is too long no longer fails to publish** (D1209): the release workflow passed dist's release notes and plan as environment variables, which Linux refuses over 128 KiB, so the 0.2.0 release had to be finished by hand. They are now files. A section over 100,000 bytes becomes its summary line, a link to its heading in `CHANGELOG.md` and dist's install block, because GitHub rejects a release body over 125,000 characters.
