@@ -11134,3 +11134,7 @@ Red on v0.2.5 (mini, `--test all -- a_wait_or_a_waiting_assert`): `the next call
 ## 2026-12-18. type judges its field on the screen it aimed at (D1321)
 
 Red on v0.2.5 (mini, `--test all -- a_secret_for_a_field_that_became`): the call succeeded, `typed into @e1`, `via: set`: the secret went into a field that is inside a web view. Green with the fix. `verify-secrets` on the mini: `secret_property::` 5 passed, `--lib secrets` 10 passed; break B10 failed 3 of 5 and B9 failed 1 of 5 (both restored). `verify-approval-guard` not run: no file or function it lists changed (`ends_when_its_client_goes` in actor.rs is not a guard function).
+
+## 2026-12-18. type no longer judges its field on a stale aimed screen (D1321 correction)
+
+Red (mini, `--test all -- a_secret_for_a_field_that_became`): tap a native Password field, open a web page with one, `type --secret` with no `into` went in (`typed into @e1`). Green with `aimed_on` used only when this call resolved `into` and did not bring the field back. `daemon:: assert:: set:: aimed::` 554 passed, clippy clean, `secret_property::` 5 passed, `--lib secrets` 10 passed, break B10 failed 3 of 5 (restored).

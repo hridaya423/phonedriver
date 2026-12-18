@@ -7571,34 +7571,39 @@ fn password_screen(in_web_view: bool) -> RawTree {
     RawTree::from_android_json(&json, Scale { density: 1.0 }).unwrap()
 }
 
-/// The screen changed by itself after the last reply: the field the agent names is now a web page's, which can never be
-/// set, so a secret must not be typed into it.
+/// The screen changed by itself after the last reply, or the agent opened a web page after tapping a native screen: the
+/// field a secret goes to is a web page's, which can never be set, so the secret must not be typed into it.
 #[tokio::test(start_paused = true)]
 async fn a_secret_for_a_field_that_became_a_web_page_s_is_refused() {
-    let (source, fake) = FakeSource::of(
-        FakeDevice::new(vec![password_screen(false)])
-            .with_id("sim:AAAA")
-            .setting_fields(),
-    );
-    let (d, _home) = daemon(source);
-    ok(&d, "default", "snapshot", json!({})).await;
-    fake.set_tree(password_screen(true));
-    let e = err(
-        &d,
-        "default",
-        "act",
-        json!({"action": {"kind": "type", "text": "hunter2", "secret": true, "into": {"text": "Password"}}}),
-    )
-    .await;
-    assert_eq!(e.code, -32025, "{e:?}");
-    assert!(
-        !fake
-            .calls()
-            .iter()
-            .any(|c| format!("{c:?}").contains("hunter2")),
-        "{:?}",
-        fake.calls()
-    );
+    for names_the_field in [true, false] {
+        let (source, fake) = FakeSource::of(
+            FakeDevice::new(vec![password_screen(false)])
+                .with_id("sim:AAAA")
+                .setting_fields(),
+        );
+        let (d, _home) = daemon(source);
+        ok(&d, "default", "snapshot", json!({})).await;
+        let mut action = json!({"kind": "type", "text": "hunter2", "secret": true});
+        if names_the_field {
+            action["into"] = json!({"text": "Password"});
+        } else {
+            ok(&d, "default", "act", tap_text("Password")).await;
+        }
+        fake.set_tree(password_screen(true));
+        if !names_the_field {
+            ok(&d, "default", "snapshot", json!({})).await;
+        }
+        let e = err(&d, "default", "act", json!({ "action": action })).await;
+        assert_eq!(e.code, -32025, "{e:?}");
+        assert!(
+            !fake
+                .calls()
+                .iter()
+                .any(|c| format!("{c:?}").contains("hunter2")),
+            "{:?}",
+            fake.calls()
+        );
+    }
 }
 
 fn launch_settings() -> Value {
