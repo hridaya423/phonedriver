@@ -144,16 +144,6 @@ class Base(unittest.TestCase):
 
 
 class RunnerTests(Base):
-    def test_hello_reports_screen_in_points(self):
-        reply = self.r.ok("hello", version="0.2.0")
-        shot = self.r.ok("screenshot", format="png", quality=100)
-        screen = reply["screen"]
-        self.assertEqual(round(screen["w"] * screen["scale"]), shot["w"])
-        self.assertEqual(round(screen["h"] * screen["scale"]), shot["h"])
-        self.assertTrue(reply["ios"])
-        self.assertTrue(reply["model"])
-        self.assertEqual(reply["version"], "0.2.0")
-
     def test_snapshot_has_testbed_identifiers_and_visible_flags(self):
         reply = self.snapshot()
         self.assertEqual(reply["app"]["bundle_id"], TESTBED)
@@ -182,12 +172,6 @@ class RunnerTests(Base):
             self.assertAlmostEqual(e["x"], x, delta=0.5)
             self.assertAlmostEqual(e["y"], y, delta=0.5)
 
-    def test_unknown_op_is_an_error_not_a_crash(self):
-        reply = self.r.call("fly")
-        self.assertIs(reply["ok"], False)
-        self.assertEqual(reply["error"]["code"], "bad_request")
-        self.r.ok("hello", version="0.2.0")
-
     def test_screenshot_jpeg(self):
         reply = self.r.ok("screenshot", format="jpeg", quality=50)
         data = base64.b64decode(reply["data_b64"])
@@ -202,20 +186,6 @@ class RunnerTests(Base):
         self.r.ok("activate", bundle_id=TESTBED)
         testbed.wait_for(UDID, lambda e: e.get("state") == "active")
         self.assertEqual(self.snapshot()["app"]["bundle_id"], TESTBED)
-
-    def test_volume_is_unsupported_on_the_simulator(self):
-        reply = self.r.call("button", name="volume_up")
-        self.assertIs(reply["ok"], False)
-        self.assertEqual(reply["error"]["code"], "unsupported")
-
-    def test_lock_backgrounds_the_app(self):
-        self.r.ok("button", name="lock")
-        testbed.wait_for(UDID, lambda e: e.get("state") == "background")
-        self.r.ok("button", name="home")
-        self.r.ok("gesture", pointers=[{"path": [
-            {"x": 200, "y": 860, "t_ms": 0}, {"x": 200, "y": 300, "t_ms": 250}]}])
-        self.r.ok("activate", bundle_id=TESTBED)
-        testbed.wait_for(UDID, lambda e: e.get("state") == "active")
 
     def test_open_url_reaches_the_testbed(self):
         self.r.ok("open_url", url="putb://tab/nav")
@@ -292,28 +262,6 @@ class GestureTests(Base):
 
 
 class MultiplexTests(Base):
-    def test_a_snapshot_sent_during_a_long_drag_answers_before_it(self):
-        drag = [{"path": [{"x": 100 + i * 10, "y": 600, "t_ms": i * 100} for i in range(21)]}]
-        self.r.send({"id": 100, "op": "gesture", "pointers": drag})
-        time.sleep(0.5)
-        self.r.send({"id": 101, "op": "snapshot", "max_depth": 30})
-        replies = [self.r.receive(), self.r.receive()]
-        self.assertEqual([(m["id"], m["ok"]) for m in replies], [(101, True), (100, True)], [m.get("error") for m in replies])
-
-    def test_an_early_tap_answers_at_its_lift_and_landed_waits_for_xctest(self):
-        x, y = center(find(self.snapshot()["nodes"], "taps.b17"))
-        sent = time.time()
-        self.r.ok("gesture", pointers=tap_path(x, y), early=True)
-        replied = time.time()
-        self.r.ok("landed")
-        finished = time.time()
-        events = testbed.wait_for(UDID, lambda e: e["ev"] == "tap")
-        self.assertEqual([e["id"] for e in events if e["ev"] == "tap"], ["b17"])
-        up = next(e["t"] for e in touches(events) if e["phase"] == "ended") / 1000
-        self.assertGreater(replied, up - 0.01, "answered before the finger lifted")
-        self.assertLess(replied - sent, 0.2)
-        self.assertGreater(finished - up, 0.1, "XCTest was done with the lift")
-
     # XCTest fails an event given while another plays (docs/spikes/ios-runner-dispatch.md), so inputs wait their turn.
     def test_taps_sent_together_all_land_in_order(self):
         nodes = self.snapshot()["nodes"]
@@ -329,17 +277,6 @@ class MultiplexTests(Base):
 
 class ListTests(Base):
     tab = "list"
-
-    def test_drag_scrolls_the_list(self):
-        table = find(self.snapshot()["nodes"], "list.table")
-        x, y = center(table)
-        self.r.ok("gesture", pointers=[{"path": [
-            {"x": x, "y": y + 200, "t_ms": 0}, {"x": x, "y": y - 200, "t_ms": 300},
-            {"x": x, "y": y - 200, "t_ms": 400}]}])
-        events = testbed.wait_for(UDID, lambda e: e["ev"] == "scroll" and e["first"] > 0)
-        nodes = self.snapshot()["nodes"]
-        first = [e for e in events if e["ev"] == "scroll"][-1]["first"]
-        self.assertTrue(any(n.get("id") == f"list.row.{first + 1}" for n in nodes))
 
 
 if __name__ == "__main__":

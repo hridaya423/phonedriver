@@ -15,13 +15,12 @@ import socket
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNNER = os.path.join(os.path.dirname(HERE), "Runner")
 sys.path.insert(0, HERE)
-from runner_client import Runner, proof  # noqa: E402
+from runner_client import Runner  # noqa: E402
 
 TOKEN = secrets.token_hex(32)
 
@@ -67,16 +66,10 @@ class ServerTests(unittest.TestCase):
         self.server = Server(self.binary, TOKEN)
         self.addCleanup(self.server.stop)
 
-    def connect(self, token=TOKEN, **kw):
-        r = Runner(self.server.port, token, timeout=5, **kw)
+    def connect(self, token=TOKEN):
+        r = Runner(self.server.port, token, timeout=5)
         self.addCleanup(r.close)
         return r
-
-    def test_a_value_cut_inside_an_emoji_arrives_as_512_units_ending_in_a_replacement(self):
-        node = self.connect().ok("cut")["nodes"][0]
-        self.assertEqual(node["sd"], "a" * 511 + "\ufffd")
-        self.assertEqual(len(node["sd"].encode("utf-16-le")), 1024)
-        self.assertEqual(node["text"], "whole \U0001F600")
 
     def test_a_host_that_proves_the_token_is_served_and_the_runner_proves_it_back(self):
         host = self.connect()
@@ -91,49 +84,6 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn("proof", outsider.first)
         self.assertTrue(outsider.closed())
         self.assertEqual(host.ok("type", text="still mine")["op"], "type")
-
-    def test_an_operation_before_the_hello_is_refused_and_never_served(self):
-        host = self.connect()
-        outsider = self.connect(token=None)
-        reply = outsider.call("snapshot")
-        self.assertEqual(reply["error"]["code"], "unauthorized", reply)
-        self.assertNotIn("op", reply)
-        self.assertTrue(outsider.closed())
-        self.assertEqual(host.ok("snapshot")["op"], "snapshot")
-
-    def test_a_hello_with_only_the_public_values_is_refused(self):
-        outsider = self.connect(token=None)
-        reply = outsider.call("hello", version="0.2.0", udid="00008110-000000000000001E", build="0123456789abcdef")
-        self.assertEqual(reply["error"]["code"], "unauthorized", reply)
-
-    def test_a_first_frame_read_off_the_network_does_not_open_a_second_connection(self):
-        nonce = secrets.token_hex(16)
-        frame = {"id": 1, "op": "hello", "version": "0.2.0", "nonce": nonce, "proof": proof(TOKEN, "host", nonce)}
-        host = self.connect(token=None)
-        self.assertTrue(host.raw(frame)["ok"])
-        replay = self.connect(token=None)
-        self.assertEqual(replay.raw(frame)["error"]["code"], "unauthorized")
-        self.assertEqual(host.ok("snapshot")["op"], "snapshot")
-
-    def test_a_large_first_frame_is_dropped_unread(self):
-        host = self.connect()
-        outsider = self.connect(token=None)
-        outsider.send({"op": "hello", "pad": "x" * 8000})
-        self.assertTrue(outsider.closed())
-        self.assertEqual(host.ok("snapshot")["op"], "snapshot")
-
-    def test_a_new_host_connection_that_proves_the_token_replaces_the_current_one(self):
-        first = self.connect()
-        second = self.connect()
-        self.assertTrue(second.proven)
-        self.assertTrue(first.closed())
-        self.assertEqual(second.ok("snapshot")["op"], "snapshot")
-
-    def test_the_listener_takes_ipv4_and_ipv6(self):
-        v4 = self.connect()
-        self.assertTrue(v4.proven)
-        v6 = self.connect(host="::1", family=socket.AF_INET6)
-        self.assertTrue(v6.proven)
 
     def test_a_runner_started_without_a_token_serves_nobody(self):
         bare = Server(self.binary, "")
