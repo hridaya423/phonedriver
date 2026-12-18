@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import { VERSION } from "../lib/site.ts";
 import { classify } from "../components/figures/guard-rules.ts";
 import { readLists } from "../components/figures/guard-lists.ts";
+import { classify as traffic } from "../lib/traffic.ts";
 
 const OUT = join(import.meta.dirname, "../out");
 const TYPES = new Set(["SoftwareApplication", "SoftwareSourceCode", "WebSite", "FAQPage", "Question", "Answer", "BreadcrumbList", "ListItem", "BlogPosting", "TechArticle", "Article", "Blog", "Dataset", "DataDownload", "Person", "Organization", "Offer", "VideoObject", "CollectionPage", "WebPage", "ItemList"]);
@@ -94,6 +95,27 @@ for (const [f, p] of pages) {
 }
 const ROOT = join(import.meta.dirname, "../..");
 const lists = readLists(ROOT);
+for (const [ref, utm, want] of [
+  ["https://chatgpt.com/", null, "ai chatgpt"],
+  ["", "chatgpt.com", "ai chatgpt"],
+  ["https://www.perplexity.ai/search?q=x", null, "ai perplexity"],
+  ["https://claude.ai/chat/1", null, "ai claude"],
+  ["https://gemini.google.com/app", null, "ai gemini"],
+  ["https://copilot.microsoft.com/", null, "ai copilot"],
+  ["https://www.google.co.uk/", null, "search google"],
+  ["https://search.brave.com/search?q=x", null, "search brave"],
+  ["https://www.bing.com/search?q=x", null, "search bing"],
+  ["https://old.reddit.com/r/ClaudeAI/", null, "social reddit"],
+  ["https://t.co/abc", null, "social x"],
+  ["https://news.ycombinator.com/item?id=1", null, "social hacker-news"],
+  ["https://glama.ai/mcp/servers", null, "referral glama.ai"],
+  ["https://phonedriver.dev/docs/", null, "internal phonedriver.dev"],
+  ["", null, "direct direct"],
+  ["not a url", "newsletter", "referral newsletter"],
+]) {
+  const got = traffic(ref, utm, "phonedriver.dev");
+  if (`${got.channel} ${got.source}` !== want) fail("TRAFFIC", JSON.stringify([ref, utm]), "GOT", got.channel, got.source, "WANT", want);
+}
 const cargo = /^version = "([^"]+)"/m.exec(readFileSync(join(ROOT, "Cargo.toml"), "utf8"))?.[1];
 if (cargo !== VERSION) fail("site/lib/site.ts VERSION", VERSION, "BUT Cargo.toml SAYS", cargo);
 const defaultTools = (readFileSync(join(ROOT, "crates/cli/src/mcp.rs"), "utf8").match(/#\[tool\(/g) ?? []).length - 1;

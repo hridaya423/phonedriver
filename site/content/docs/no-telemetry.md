@@ -4,7 +4,7 @@ nav: No telemetry
 seo: Does phonedriver send telemetry? No, and a test proves it
 meta: phonedriver sends zero telemetry. Every network connection it makes, the macOS sandbox test that kills any stray socket, and how other tools compare.
 description: Zero telemetry, enforced by a sandbox test that SIGKILLs the process if it opens an unexpected socket. Every connection phonedriver makes—and how to verify it yourself.
-updated: 2026-11-29
+updated: 2026-12-18
 ---
 
 An agent driving your phone sees your messages, photos, and banking screens. Calling home with usage analytics in a tool like that feels wrong, so phonedriver sends **zero telemetry**—no install ID, no usage pings, no crash reports, no update checks. It isn't a toggle; it's a rule enforced in CI. After the first download of the binary it talks to your device and to nothing else, with the exceptions for iPhones listed below.
@@ -74,7 +74,7 @@ PROFILE
 sandbox-exec -f /tmp/local-only.sb phonedriver snapshot
 ```
 
-The same rule holds for this website: no cookies, no analytics, no third-party scripts.
+This website is not the tool. It sets no cookies and stores nothing in your browser. It counts visits with PostHog in cookieless mode: the page, where you came from (for example a search engine or an AI answer), and a visitor count that PostHog makes from a daily hash on its servers, through phonedriver.dev itself. No session recordings, no profiles, nothing you type.
 
 ## Questions
 

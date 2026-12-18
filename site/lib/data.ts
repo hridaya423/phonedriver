@@ -104,7 +104,7 @@ export const FAQ_MORE = [
   ],
   [
     "Does phonedriver send telemetry?",
-    "Never. After the initial binary download, it talks only to your device (plus Apple when mounting an iOS developer disk image, and Google or GitHub once if you say yes to downloading adb or the disk image). A macOS sandbox test kills the process if any external socket opens, and `--secret` values never hit logs or traces. This site sets no cookies and loads no third-party scripts."
+    "Never. After the initial binary download, it talks only to your device (plus Apple when mounting an iOS developer disk image, and Google or GitHub once if you say yes to downloading adb or the disk image). A macOS sandbox test kills the process if any external socket opens, and `--secret` values never hit logs or traces. This website, unlike the tool, counts visits with PostHog in cookieless mode: no cookies, no session recordings, nothing you type."
   ],
   [
     "Does it install anything on my phone?",
