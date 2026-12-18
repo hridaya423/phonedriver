@@ -866,10 +866,10 @@ impl Actor {
         };
         self.opened = None;
         let mut standing = Standing::of(&p, leaves, s.last.clone())?;
-        standing.mark = Some(s.mark_history());
         if matches!(p.action, Action::Set { .. }) {
             standing.orders.clear();
         }
+        standing.mark = (!standing.orders.is_empty()).then(|| s.mark_history());
         let front = s
             .last
             .as_ref()
